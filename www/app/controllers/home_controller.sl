@@ -12,11 +12,11 @@ class HomeController extends Controller
             "title": "Welcome",
             "message": "The Modern MVC Framework for Soli",
             "meta": {
-                "title": "Soli — The Rails doctrine, in one binary.",
-                "description": "Convention over configuration, batteries included, one developer shipping the whole app: models, auth, jobs, mail, PDF and tests in one binary written in Rust, with no Redis or Sidekiq beside it.",
+                "title": "Soli — The Rails doctrine, in one Rust binary.",
+                "description": "Convention over configuration, enterprise auth (SAML, OIDC, SCIM), background jobs, LiveView, PDF/Factur-X and tests in a single Rust binary. No Redis, no Sidekiq, no node_modules.",
                 "path": "/"
             }
-        }, {"layout": "layouts/landing"})
+        }, {"layout": "layouts/home"})
     end
 
     # GET /ai

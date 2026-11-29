@@ -1,31 +1,21 @@
-<%# Previous / next, from the same list the sidebar renders from
-    (`docs_nav_sections()` in app/helpers/docs_nav.sl).
-
-    Rendered by the docs layout for every page, so a page carries no navigation
-    markup of its own. Before this, 48 of the 151 pages had hand-written arrows
-    and 34 of those disagreed with the sidebar; the other hundred had none. %>
+<%# Previous / next cards, from the same ordered list the sidebar renders from
+    (`docs_nav_sections()` in app/helpers/docs_nav.sl). %>
 <% nav = docs_nav_neighbours(nav_path) %>
 <% if nav["prev"].present? || nav["next"].present? %>
-<div class="flex justify-between items-center pt-8 mt-12 border-t border-white/10">
+<nav class="docs-page-nav" aria-label="Pagination">
   <% if nav["prev"].present? %>
-  <a href="<%= nav["prev"]["path"] %>" class="flex items-center gap-2 text-gray-400 hover:text-white transition-colors">
-    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-    </svg>
-    <%= nav["prev"]["label"] %>
+  <a href="<%= nav["prev"]["path"] %>" class="docs-page-nav-card is-prev">
+    <span class="docs-page-nav-label">&larr; Previous</span>
+    <span class="docs-page-nav-title"><%= nav["prev"]["label"] %></span>
   </a>
   <% else %>
-  <span></span>
+  <div></div>
   <% end %>
   <% if nav["next"].present? %>
-  <a href="<%= nav["next"]["path"] %>" class="flex items-center gap-2 text-orange-400 hover:text-orange-300 transition-colors">
-    <%= nav["next"]["label"] %>
-    <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-    </svg>
+  <a href="<%= nav["next"]["path"] %>" class="docs-page-nav-card is-next">
+    <span class="docs-page-nav-label">Next &rarr;</span>
+    <span class="docs-page-nav-title"><%= nav["next"]["label"] %></span>
   </a>
-  <% else %>
-  <span></span>
   <% end %>
-</div>
+</nav>
 <% end %>

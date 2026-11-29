@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= meta["title"] %></title>
+  <meta name="description" content="<%= meta["description"] %>" />
+  <link rel="canonical" href="https://soli.solisoft.net<%= meta["path"] %>" />
+  <meta name="theme-color" content="#09090b" />
+  <link rel="icon" type="image/svg+xml" href="<%= public_path("images/soli-logo.svg") %>" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Soli" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="<%= meta["title"] %>" />
+  <meta property="og:description" content="<%= meta["description"] %>" />
+  <meta property="og:url" content="https://soli.solisoft.net<%= meta["path"] %>" />
+  <meta property="og:image" content="https://soli.solisoft.net<%= public_path("images/og/home.png") %>" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Soli — The Rails doctrine, in one Rust binary." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="<%= meta["title"] %>" />
+  <meta name="twitter:description" content="<%= meta["description"] %>" />
+  <meta name="twitter:image" content="https://soli.solisoft.net<%= public_path("images/og/home.png") %>" />
+  <meta name="twitter:image:alt" content="Soli — The Rails doctrine, in one Rust binary." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="<%= public_path("css/home.css") %>" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <!-- Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a href="/" class="logo" aria-label="Soli home">
+        <span class="logo-mark" aria-hidden="true">S</span>
+        <span>Soli</span>
+      </a>
+      <nav class="site-nav" aria-label="Main">
+        <a href="/docs">Docs</a>
+        <a href="#ai-agents">AI Demo</a>
+        <a href="#features">Stack</a>
+        <a href="#databases">Databases</a>
+        <a href="#liveview">LiveView</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="/docs/getting-started/comparison">vs Rails</a>
+      </nav>
+      <div class="nav-actions">
+        <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener" class="btn btn-ghost">GitHub</a>
+        <a href="/docs/getting-started/installation" class="btn btn-primary">Get Started</a>
+        <button type="button" class="mobile-menu-btn" onclick="toggleHomeMenu()" aria-label="Open menu" aria-controls="homeMobileDrawer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="homeMobileDrawer" class="mobile-drawer">
+      <a href="/docs" onclick="closeHomeMenu()">Docs</a>
+      <a href="#ai-agents" onclick="closeHomeMenu()">AI Demo</a>
+      <a href="#features" onclick="closeHomeMenu()">Stack</a>
+      <a href="#databases" onclick="closeHomeMenu()">Databases</a>
+      <a href="#liveview" onclick="closeHomeMenu()">LiveView</a>
+      <a href="#benchmarks" onclick="closeHomeMenu()">Benchmarks</a>
+      <a href="/ai" onclick="closeHomeMenu()">Built for AI</a>
+      <a href="/docs/getting-started/comparison" onclick="closeHomeMenu()">vs Rails</a>
+      <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </header>
+
+  <main>
+    <%= yield %>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        &copy; Solisoft &bull; MIT License &bull; Built in France with Rust.
+        <span id="version-badge" class="footer-version"></span>
+      </div>
+      <div class="footer-links">
+        <a href="/docs">Docs</a>
+        <a href="/docs/getting-started/benchmarks">Benchmarks</a>
+        <a href="/docs/getting-started/comparison">How Soli Compares</a>
+        <a href="/docs/getting-started/changelog">Changelog</a>
+        <a href="/docs/blog">Blog</a>
+        <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      window.toggleHomeMenu = function () {
+        var drawer = document.getElementById('homeMobileDrawer');
+        if (drawer) drawer.classList.toggle('open');
+      };
+      window.closeHomeMenu = function () {
+        var drawer = document.getElementById('homeMobileDrawer');
+        if (drawer) drawer.classList.remove('open');
+      };
+
+      // Latest release badge from GitHub
+      var badge = document.getElementById('version-badge');
+      var pillVer = document.getElementById('hero-version');
+      if (badge || pillVer) {
+        fetch('https://api.github.com/repos/solisoft/soli_lang/releases/latest')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (!data || !data.tag_name) return;
+            var v = 'v' + String(data.tag_name).replace(/^v/, '');
+            if (badge) badge.textContent = v;
+            if (pillVer) pillVer.textContent = v + ' • ';
+          })
+          .catch(function () {});
+      }
+    })();
+  </script>
+</body>
+</html>

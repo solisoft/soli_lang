@@ -1,62 +1,130 @@
 <style>
-#searchInput {
-    background-color: rgba(31, 41, 55, 0.8) !important;
-    color: white !important;
-}
 .search-modal { display: none; }
 .search-modal.open { display: flex; }
+#searchModal .search-dialog {
+    background: #111116;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    box-shadow: 0 32px 80px -16px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+#searchModal .search-header {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+#searchInput {
+    background-color: #09090b !important;
+    color: #fafafa !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    border-radius: 10px !important;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+#searchInput:focus {
+    border-color: rgba(249, 115, 22, 0.55) !important;
+    box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.16) !important;
+}
+#searchInput::placeholder { color: #71717a !important; }
+#searchModal .search-kbd {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #a1a1aa;
+    font-family: 'JetBrains Mono', monospace;
+}
+#searchModal .search-result-item {
+    display: block;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    transition: background 0.15s ease, border-color 0.15s ease;
+    text-decoration: none;
+}
+#searchModal .search-result-item:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: rgba(249, 115, 22, 0.25);
+}
+html[data-theme="light"] #searchModal .search-dialog {
+    background: #ffffff;
+    border-color: #e4e4e7;
+    box-shadow: 0 24px 64px -12px rgba(9, 9, 11, 0.22);
+}
+html[data-theme="light"] #searchModal .search-header { border-bottom-color: #e4e4e7; }
+html[data-theme="light"] #searchInput {
+    background-color: #f4f4f5 !important;
+    color: #09090b !important;
+    border-color: #d4d4d8 !important;
+}
+html[data-theme="light"] #searchModal .search-kbd {
+    background: #f4f4f5;
+    border-color: #d4d4d8;
+    color: #52525b;
+}
+html[data-theme="light"] #searchModal .search-result-item:hover {
+    background: #f4f4f5;
+    border-color: rgba(234, 88, 12, 0.28);
+}
 </style>
 
 <!-- Search Modal -->
-<div id="searchModal" class="search-modal fixed inset-0 z-[100] items-start justify-center pt-20 lg:pt-24 px-4 bg-black/70 backdrop-blur-sm overflow-hidden" onclick="closeSearchModal(event)">
-    <div class="w-full max-w-2xl bg-[#171412] rounded-xl border border-white/10 shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
-        <div class="flex items-center gap-3 p-4 border-b border-white/10">
-            <svg class="w-5 h-5 text-amber-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+<div id="searchModal" class="search-modal fixed inset-0 z-[100] items-start justify-center pt-20 lg:pt-24 px-4 bg-black/75 backdrop-blur-md overflow-hidden" onclick="closeSearchModal(event)">
+    <div class="search-dialog w-full max-w-2xl overflow-hidden" onclick="event.stopPropagation()">
+        <div class="search-header flex items-center gap-3 p-4">
+            <svg class="w-5 h-5 text-orange-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
-            <input type="text" id="searchInput" class="flex-1 bg-stone-800/50 text-white placeholder-gray-500 outline-none px-4 py-2.5 rounded-lg border border-white/10 focus:border-amber-500/50 focus:ring-2 focus:ring-amber-500/20 transition-all text-base" placeholder="Search documentation..." oninput="handleSearch(this.value)" autocomplete="off" spellcheck="false">
-            <kbd class="px-2 py-1 text-xs bg-stone-800 text-gray-400 rounded border border-white/10 flex-shrink-0">ESC</kbd>
+            <input type="text" id="searchInput" class="flex-1 outline-none px-4 py-2.5 transition-all text-base" placeholder="Search documentation, builtins, guides..." oninput="handleSearch(this.value)" autocomplete="off" spellcheck="false">
+            <kbd class="search-kbd px-2 py-1 text-xs rounded-md flex-shrink-0">ESC</kbd>
         </div>
         <div id="searchResults" class="overflow-y-auto p-2" style="max-height: calc(100vh - 180px);">
-            <div class="text-center py-8 text-gray-500">Type to search...</div>
+            <div class="text-center py-8 text-sm text-gray-500">Type to search docs, language syntax, builtins &amp; blog&hellip;</div>
         </div>
     </div>
 </div>
 
 <script>
 // nav.js re-executes this inline <script> on every instant-nav <body> swap.
-// A top-level `let`/`const` throws "already declared" on the second run and
-// aborts the re-run, so keep shared state on `window` and gate the one-time
-// setup behind a flag. The function declarations below are idempotent and
-// intentionally re-run on every swap.
 if (!window.__soliSearchInit) {
     window.__soliSearchInit = true;
     window.__soliSearchFuse = null;
+    window.__soliSearchLoading = false;
 
-    // Load the search index once per document (it never changes mid-session).
-    // Routed through public_path so it cache-busts like the other assets.
-    // The blog posts come from the blog controller, built from its manifest,
-    // so a new post needs no entry here; the docs still search without them.
-    const posts = fetch('/docs/blog/search-index')
-        .then(r => r.ok ? r.json() : { entries: [] })
-        .catch(() => ({ entries: [] }));
-    Promise.all([fetch('<%= public_path("js/search-index.json") %>').then(r => r.json()), posts])
-        .then(([data, blog]) => {
+    window.__loadSoliSearchIndex = function () {
+        if (window.__soliSearchFuse || window.__soliSearchLoading) return;
+        if (typeof Fuse === 'undefined') {
+            var loader = document.getElementById('__fuse-loader');
+            if (!loader) {
+                loader = document.createElement('script');
+                loader.id = '__fuse-loader';
+                loader.src = 'https://cdn.jsdelivr.net/npm/fuse.js@7.0.0';
+                document.head.appendChild(loader);
+            }
+            loader.addEventListener('load', window.__loadSoliSearchIndex, { once: true });
+            return;
+        }
+        window.__soliSearchLoading = true;
+        var posts = fetch('/docs/blog/search-index')
+            .then(function (r) { return r.ok ? r.json() : { entries: [] }; })
+            .catch(function () { return { entries: [] }; });
+        Promise.all([
+            fetch('<%= public_path("js/search-index.json") %>').then(function (r) { return r.json(); }),
+            posts
+        ]).then(function (pair) {
+            var data = pair[0];
+            var blog = pair[1];
             window.__soliSearchFuse = new Fuse(data.entries.concat(blog.entries), {
                 keys: ['title', 'signature', 'description', 'keywords'],
                 threshold: 0.3,
-                // Without it Fuse scores a match by its distance from the
-                // start of the field: a term past the 30th character of a
-                // description (D1, R2, Cloudflare...) counted as no match.
                 ignoreLocation: true,
                 includeMatches: true
             });
-        })
-        .catch((e) => console.log('Search index not available', e));
+            var input = document.getElementById('searchInput');
+            if (input && input.value.trim()) handleSearch(input.value);
+        }).catch(function (e) {
+            window.__soliSearchLoading = false;
+            console.log('Search index not available', e);
+        });
+    };
 
-    // Bind the global key shortcuts once — re-binding on every swap would
-    // stack a fresh listener per navigation.
-    document.addEventListener('keydown', (e) => {
+    window.__loadSoliSearchIndex();
+
+    document.addEventListener('keydown', function (e) {
         if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
             e.preventDefault();
             openSearchModal();
@@ -68,52 +136,65 @@ if (!window.__soliSearchInit) {
 }
 
 function openSearchModal() {
-    document.getElementById('searchModal').classList.add('open');
-    document.getElementById('searchInput').focus();
+    var modal = document.getElementById('searchModal');
+    if (!modal) return;
+    if (window.__loadSoliSearchIndex) window.__loadSoliSearchIndex();
+    modal.classList.add('open');
+    var input = document.getElementById('searchInput');
+    if (input) input.focus();
     document.body.classList.add('overflow-hidden');
 }
 
 function closeSearchModal(e) {
-    if (e && e.target !== document.getElementById('searchModal')) return;
-    document.getElementById('searchModal').classList.remove('open');
+    var modal = document.getElementById('searchModal');
+    if (!modal) return;
+    if (e && e.target !== modal) return;
+    modal.classList.remove('open');
     document.body.classList.remove('overflow-hidden');
 }
 
 function handleSearch(query) {
-    const resultsEl = document.getElementById('searchResults');
-    const fuse = window.__soliSearchFuse;
-    if (!fuse || !query.trim()) {
-        resultsEl.innerHTML = '<div class="text-center py-8 text-gray-500">Type to search...</div>';
+    var resultsEl = document.getElementById('searchResults');
+    var fuse = window.__soliSearchFuse;
+    if (!resultsEl) return;
+    if (!query.trim()) {
+        resultsEl.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">Type to search docs, language syntax, builtins &amp; blog&hellip;</div>';
+        return;
+    }
+    if (!fuse) {
+        if (window.__loadSoliSearchIndex) window.__loadSoliSearchIndex();
+        resultsEl.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">Loading search index&hellip;</div>';
         return;
     }
 
-    const results = fuse.search(query).slice(0, 10);
+    var results = fuse.search(query).slice(0, 10);
     if (results.length === 0) {
-        resultsEl.innerHTML = '<div class="text-center py-8 text-gray-500">No results found</div>';
+        resultsEl.innerHTML = '<div class="text-center py-8 text-sm text-gray-500">No results found</div>';
         return;
     }
 
-    resultsEl.innerHTML = results.map(r => {
-        const item = r.item;
-        const typeColors = {
-            function: 'bg-blue-500/20 text-blue-400',
-            keyword: 'bg-orange-500/20 text-orange-400',
-            operator: 'bg-amber-500/20 text-amber-400',
-            type: 'bg-green-500/20 text-green-400',
-            page: 'bg-gray-500/20 text-gray-400',
-            post: 'bg-purple-500/20 text-purple-400'
-        };
-        const color = typeColors[item.type] || typeColors.page;
-        return `
-            <a href="${item.path}" onclick="closeSearchModal({ target: document.getElementById('searchModal') })" class="block p-3 rounded-lg hover:bg-white/5 transition-colors">
-                <div class="flex items-center gap-2 mb-1">
-                    <span class="px-2 py-0.5 text-xs rounded ${color}">${item.type}</span>
-                    <span class="font-medium text-white">${item.title}</span>
-                </div>
-                ${item.signature ? `<code class="text-sm text-amber-400">${item.signature}</code>` : ''}
-                <p class="text-sm text-gray-500 mt-1">${item.description || item.category}</p>
-            </a>
-        `;
+    var typeColors = {
+        function: 'bg-sky-500/15 text-sky-400 border border-sky-500/25',
+        keyword: 'bg-orange-500/15 text-orange-300 border border-orange-500/25',
+        operator: 'bg-amber-500/15 text-amber-300 border border-amber-500/25',
+        type: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/25',
+        page: 'bg-white/5 text-gray-300 border border-white/10',
+        post: 'bg-purple-500/15 text-purple-300 border border-purple-500/25'
+    };
+
+    resultsEl.innerHTML = results.map(function (r) {
+        var item = r.item;
+        var color = typeColors[item.type] || typeColors.page;
+        return (
+            '<a href="' + item.path + '" onclick="closeSearchModal({ target: document.getElementById(\'searchModal\') })" class="search-result-item">' +
+                '<div class="flex items-center gap-2 mb-1">' +
+                    '<span class="px-2 py-0.5 text-[11px] font-mono rounded-md ' + color + '">' + item.type + '</span>' +
+                    '<span class="font-semibold text-white text-sm">' + item.title + '</span>' +
+                '</div>' +
+                (item.signature ? '<code class="text-xs text-orange-300">' + item.signature + '</code>' : '') +
+                '<p class="text-xs text-gray-400 mt-1 line-clamp-2">' + (item.description || item.category || '') + '</p>' +
+            '</a>'
+        );
     }).join('');
 }
 </script>

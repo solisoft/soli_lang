@@ -1,887 +1,807 @@
-<!-- Hero: the doctrine, the code behind the numbers, and a load ramp in which
-     every stack stops at the throughput it was measured at (the "Database read
-     + HTML render" row of /docs/getting-started/benchmarks). The page renders
-     the finished state; the script at the bottom plays the ramp. -->
-<section class="lp-hero">
-    <div class="lp-wrap">
-        <div class="lp-hero-top">
-            <div class="lp-hero-copy">
-                <h1 class="lp-hero-h1"><span>The Rails doctrine,</span><br><span>in one binary.</span></h1>
-                <p class="lp-lead">
-                    Convention over configuration, batteries included, one developer shipping the whole app: the ideas
-                    that brought you to Rails, in a language and framework written in Rust. One binary beside your
-                    database, and nothing else: no Redis, no Sidekiq, no Puma fleet. And it keeps answering long after
-                    the usual stacks top out.
-                </p>
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px;">
-                    <a href="/docs/getting-started/introduction" class="lp-btn lp-btn-solid">Get started</a>
-                    <button type="button" onclick="copyNewAppCmd(this)" class="lp-btn lp-btn-line lp-chip-cmd" title="Copy to clipboard">
-                        <span style="color: var(--sun-text);" aria-hidden="true">$</span>
-                        <span>soli new blog &amp;&amp; soli serve blog</span>
-                        <span data-copy-label style="font-family: 'Instrument Sans', sans-serif; font-size: 13px; color: var(--ink-faint);">Copy</span>
-                    </button>
-                </div>
-            </div>
+<!-- Hero -->
+<section class="hero">
+  <div class="container">
+    <div class="pill">
+      <span class="pill-dot" aria-hidden="true"></span>
+      <span><span id="hero-version"></span>MIT Open Source &bull; Rust Bytecode VM &bull; Battle-tested in production</span>
+    </div>
 
-            <div class="lp-code lp-code-fit">
-                <div class="lp-code-bar"><span>app/controllers/posts_controller.sl</span><span style="color: #F2A365;">the code behind these numbers</span></div>
-<pre><code><span class="k">class</span> <span class="n">PostsController &lt; Controller</span>
-  <span class="c"># GET /db-template</span>
-  <span class="k">def</span> <span class="n">db_template</span>
-    <span class="n">render(</span><span class="s">"posts/list"</span><span class="n">, {</span>
-      <span class="s">"title"</span><span class="n">: </span><span class="s">"Posts"</span><span class="n">,</span>
-      <span class="s">"items"</span><span class="n">: Post.pluck(</span><span class="v">:id</span><span class="n">, </span><span class="v">:title</span><span class="n">, </span><span class="v">:views</span><span class="n">).all</span>
-    <span class="n">})</span>
-  <span class="k">end</span>
-<span class="k">end</span></code></pre>
-            </div>
+    <h1>
+      The Rails doctrine,<br />
+      <span class="gradient-text">in one Rust binary.</span>
+    </h1>
+
+    <p class="hero-sub">
+      Convention over configuration, enterprise SSO (SAML, OIDC, SCIM), background jobs,
+      LiveView, Factur-X PDFs, and tests &mdash; <strong>shipped in a single executable</strong>.
+      Keep Ruby&rsquo;s joy. Drop Redis, Sidekiq, Node, and the Puma fleet.
+    </p>
+
+    <div class="hero-ctas">
+      <a href="/docs/getting-started/installation" class="btn btn-primary">Start in 60 seconds &rarr;</a>
+      <a href="#ai-agents" class="btn btn-secondary">Watch an AI build a Stripe app</a>
+      <a href="/docs/getting-started/comparison" class="btn btn-ghost">Honest comparison vs Rails &rarr;</a>
+    </div>
+
+    <div>
+      <div class="cli-box">
+        <span class="cli-prompt" aria-hidden="true">$</span>
+        <code id="install-cmd">curl -sSL https://raw.githubusercontent.com/solisoft/soli_lang/main/install.sh | sh &amp;&amp; soli new app &amp;&amp; soli serve app --dev</code>
+        <button type="button" class="copy-btn" onclick="copyInstall(this)">Copy</button>
+      </div>
+    </div>
+
+    <div class="zero-strip">
+      <span><span class="x" aria-hidden="true">&times;</span> No package.json / npm</span>
+      <span><span class="x" aria-hidden="true">&times;</span> No Redis or Sidekiq</span>
+      <span><span class="x" aria-hidden="true">&times;</span> No Webpack / Vite</span>
+      <span><span class="ok" aria-hidden="true">&#10003;</span> Auto-compiled Tailwind v4</span>
+      <span><span class="ok" aria-hidden="true">&#10003;</span> SoliDB native driver (+ Postgres, MySQL, SQLite &amp; D1)</span>
+    </div>
+
+    <!-- Interactive Code Showcase (100% genuine Soli 2.43 syntax) -->
+    <div class="showcase">
+      <div class="code-window">
+        <div class="code-header">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="code-tabs" role="tablist">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-controller" data-tab="controller" data-file="app/controllers/invoices_controller.sl">Controller</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-model" data-tab="model" data-file="app/models/invoice.sl">SoliDB &amp; Models</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-jobs" data-tab="jobs" data-file="app/jobs/send_invoice_job.sl">Jobs &amp; Factur-X</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-routes" data-tab="routes" data-file="config/routes.sl">Enterprise SSO &amp; GDPR</button>
+          </div>
+          <span class="code-filename" id="code-filename">app/controllers/invoices_controller.sl</span>
         </div>
 
-        <figure class="lp-ramp" id="load-ramp">
-            <div class="lp-ramp-head">
-                <div style="display: flex; flex-direction: column; gap: 4px;">
-                    <span class="lp-ramp-label" data-ramp-label>Soli&rsquo;s ceiling on one machine, p99 1.18 ms</span>
-                    <span class="lp-ramp-load"><span data-ramp-load>278,887</span><span class="lp-ramp-unit"> req/s</span></span>
-                </div>
-            </div>
+        <div class="code-body">
+          <div class="code-panel active" id="tab-controller" role="tabpanel">
+<pre><span class="cmt"># Models, policies, and views autoload automatically — zero imports.</span>
+<span class="kw">class</span> <span class="cls">InvoicesController</span> &lt; <span class="cls">ApplicationController</span>
+  <span class="kw">static</span> {
+    <span class="kw">this</span>.layout = <span class="str">"dashboard"</span>
+  }
 
-            <div class="lp-lane is-soli" data-max="278887" data-p99="1.18 ms">
-                <span class="lp-lane-name">Soli</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 100.00%;"></div></div>
-                <span class="lp-lane-value" data-served>278,887</span>
-                <span class="lp-lane-note">max &middot; p99 1.18 ms</span>
-            </div>
-            <div class="lp-lane" data-max="192564" data-p99="1.28 ms">
-                <span class="lp-lane-name">Kemal</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 69.05%;"></div></div>
-                <span class="lp-lane-value" data-served>192,564</span>
-                <span class="lp-lane-note">max &middot; p99 1.28 ms</span>
-            </div>
-            <div class="lp-lane" data-max="72263" data-p99="4.40 ms">
-                <span class="lp-lane-name">Phoenix</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 25.91%;"></div></div>
-                <span class="lp-lane-value" data-served>72,263</span>
-                <span class="lp-lane-note">max &middot; p99 4.40 ms</span>
-            </div>
-            <div class="lp-lane" data-max="70143" data-p99="4.04 ms">
-                <span class="lp-lane-name">Express</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 25.15%;"></div></div>
-                <span class="lp-lane-value" data-served>70,143</span>
-                <span class="lp-lane-note">max &middot; p99 4.04 ms</span>
-            </div>
-            <div class="lp-lane" data-max="25024" data-p99="15.92 ms">
-                <span class="lp-lane-name">Rails + Puma</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 8.97%;"></div></div>
-                <span class="lp-lane-value" data-served>25,024</span>
-                <span class="lp-lane-note">max &middot; p99 15.92 ms</span>
-            </div>
-            <div class="lp-lane" data-max="11759" data-p99="19.04 ms">
-                <span class="lp-lane-name">Laravel Octane</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 4.22%;"></div></div>
-                <span class="lp-lane-value" data-served>11,759</span>
-                <span class="lp-lane-note">max &middot; p99 19.04 ms</span>
-            </div>
-            <div class="lp-lane" data-max="10896" data-p99="19.72 ms">
-                <span class="lp-lane-name">Django</span>
-                <div class="lp-lane-track"><div class="lp-lane-bar" style="width: 3.91%;"></div></div>
-                <span class="lp-lane-value" data-served>10,896</span>
-                <span class="lp-lane-note">max &middot; p99 19.72 ms</span>
-            </div>
+  <span class="cmt"># GET /invoices — auto-renders app/views/invoices/index.html.slv</span>
+  <span class="kw">def</span> <span class="fn">index</span>
+    <span class="ivar">@invoices</span> = <span class="cls">Invoice</span>.where({ <span class="str">"status"</span>: <span class="str">"paid"</span> }).order(<span class="str">"created_at"</span>, <span class="str">"desc"</span>).all
+  <span class="kw">end</span>
 
-            <figcaption class="lp-ramp-caption">
-                50 rows from the database rendered into a ~3&nbsp;KB HTML page. One 32-thread machine, 16 threads per
-                stack, measured 2026-09-28/29 (Soli: 2026-11-10, on SoliDB 2.9.3). Each bar stops at the throughput measured for that stack.
-                <a href="/docs/getting-started/benchmarks" class="lp-link" style="display: inline;">Method and every row</a>
-            </figcaption>
-        </figure>
+  <span class="cmt"># POST /invoices/:id/send_pdf — Invoice.find auto-404s if missing</span>
+  <span class="kw">def</span> <span class="fn">send_pdf</span>
+    invoice = <span class="cls">Invoice</span>.find(params[<span class="str">"id"</span>])
+    authorize(invoice)
+    <span class="cls">SendInvoiceJob</span>.perform_later({ <span class="str">"invoice_id"</span>: invoice.id })
+    redirect(<span class="str">"/invoices"</span>)
+  <span class="kw">end</span>
+<span class="kw">end</span></pre>
+          </div>
+
+          <div class="code-panel" id="tab-model" role="tabpanel">
+<pre><span class="cmt"># SoliDB by default (native MessagePack driver): documents, graph, vector &amp; blobs.</span>
+<span class="kw">class</span> <span class="cls">Invoice</span> &lt; <span class="cls">Model</span>
+  belongs_to(<span class="str">"customer"</span>)
+  has_many(<span class="str">"line_items"</span>)
+  validates(<span class="str">"number"</span>, { <span class="str">"presence"</span>: <span class="kw">true</span>, <span class="str">"uniqueness"</span>: <span class="kw">true</span> })
+
+  <span class="cmt"># Native ISO-4217 decimal-safe Money — splits without losing a cent</span>
+  <span class="kw">def</span> <span class="fn">installments</span> -&gt; <span class="cls">Array</span>
+    <span class="cls">Money</span>.allocate(<span class="cls">Money</span>.new(<span class="ivar">@total</span>, <span class="str">"EUR"</span>), [1, 1, 1])
+  <span class="kw">end</span>
+<span class="kw">end</span>
+
+<span class="cmt"># Vector search on SoliDB — or point any model at an existing SQL table:</span>
+matches = <span class="cls">Article</span>.similar(<span class="str">"Factur-X VAT rules"</span>, <span class="str">"embedding"</span>, 5)
+<span class="kw">class</span> <span class="cls">LegacyOrder</span> &lt; <span class="cls">Model</span>; connection <span class="str">"postgres"</span>; table <span class="str">"orders"</span>; <span class="kw">end</span></pre>
+          </div>
+
+          <div class="code-panel" id="tab-jobs" role="tabpanel">
+<pre><span class="cmt"># Background jobs, cron, PDF/A-3b Factur-X (veraPDF 146/146), and SMTP</span>
+<span class="cmt"># all run inside the same binary. No Sidekiq, no Redis, no Puppeteer.</span>
+<span class="kw">class</span> <span class="cls">SendInvoiceJob</span>
+  <span class="kw">static def</span> <span class="fn">perform</span>(args: <span class="cls">Hash</span>)
+    invoice  = <span class="cls">Invoice</span>.find(args[<span class="str">"invoice_id"</span>])
+    template = slurp(<span class="str">"pdf/invoice.json"</span>)
+
+    pdf = <span class="cls">PDF</span>.facturx_from_invoice(template, invoice.to_facturx)
+    <span class="cls">InvoiceMailer</span>.send_invoice(invoice, pdf).deliver_now
+  <span class="kw">end</span>
+<span class="kw">end</span></pre>
+          </div>
+
+          <div class="code-panel" id="tab-routes" role="tabpanel">
+<pre><span class="cmt"># Generated by: soli generate auth / saml / scim / oidc_provider / privacy</span>
+get(<span class="str">"/"</span>, <span class="str">"home#index"</span>)
+resources(<span class="str">"invoices"</span>)
+
+<span class="cmt"># Native Enterprise Identity &amp; GDPR — zero third-party auth taxes</span>
+get(<span class="str">"/saml/login"</span>,       <span class="str">"saml#login"</span>)       <span class="cmt"># Okta, Entra ID, Keycloak</span>
+post(<span class="str">"/saml/acs"</span>,        <span class="str">"saml#acs"</span>)         <span class="cmt"># Signed SAML 2.0 assertion</span>
+get(<span class="str">"/scim/v2/Users"</span>,    <span class="str">"scim#index"</span>)       <span class="cmt"># RFC 7644 directory sync</span>
+post(<span class="str">"/privacy/export"</span>,  <span class="str">"privacy#export"</span>)   <span class="cmt"># GDPR Art. 15 &amp; 20 JSON export</span>
+post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#erase"</span>)    <span class="cmt"># Delete, anonymize, or keep invoices</span></pre>
+          </div>
+        </div>
+      </div>
     </div>
+  </div>
 </section>
 
-<!-- Agents: the doctrine is what keeps an agent's code right; the project tells it when it is wrong -->
-<section id="agents" class="lp-section">
-    <style>
-        #agents .ag-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 72px); align-items: start; margin-top: 56px; }
-        #agents .ag-src { font-variant-ligatures: none; }
-        #agents .ag-src pre { font-size: 14px; line-height: 1.75; }
-        #agents .ag-no { display: inline-block; width: 2.4em; margin-right: 1.2em; text-align: right; color: #6B6153; user-select: none; }
-        #agents .ag-sq { text-decoration: underline wavy var(--sun); text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; }
-        #agents .ag-run { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 0 24px; border-top: 1px solid var(--night-line); border-bottom: 1px solid var(--night-line); font-family: 'JetBrains Mono', monospace; font-size: 13.5px; color: #E9E2D6; }
-        #agents .ag-run .ok { color: #7EC99A; }
-        #agents .ag-findings { list-style: none; margin: 0; padding: 18px 24px 22px; display: flex; flex-direction: column; gap: 14px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.6; color: #C9BFAE; }
-        #agents .ag-at { color: #F2A365; }
-        #agents .ag-rule { color: #E9E2D6; }
-        #agents .ag-msg { display: block; color: #A69C8C; }
-        #agents .ag-total { color: #E9E2D6; }
-        #agents .ag-armed .ag-findings li { opacity: 0; transition: opacity .35s ease; transition-delay: calc(var(--i) * 160ms); }
-        #agents .ag-armed.ag-done .ag-findings li { opacity: 1; }
-        #agents .ag-armed .ag-sq { text-decoration-color: transparent; transition: text-decoration-color .35s ease .2s; }
-        #agents .ag-armed.ag-done .ag-sq { text-decoration-color: var(--sun); }
-        #agents .ag-kit { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }
-        #agents .ag-kit li { padding: 18px 0; border-top: 1px solid var(--line); font-size: 16px; line-height: 1.55; color: var(--ink-soft); }
-        #agents .ag-kit strong { display: block; margin-bottom: 4px; font-weight: 600; color: var(--ink); }
-        #agents .ag-kit code { font-family: 'JetBrains Mono', monospace; font-size: 0.9em; }
-        #agents .ag-side h3 { margin: 0 0 14px; font-family: 'Fraunces', serif; font-weight: 600; font-size: 22px; letter-spacing: -0.015em; }
-        #agents .ag-side p { margin: 20px 0 0; font-size: 15px; line-height: 1.6; color: var(--ink-faint); }
-        #agents .ag-side p code { font-family: 'JetBrains Mono', monospace; font-size: 0.9em; color: var(--ink-soft); }
-        #agents .hp-prompts { border-top: 1px solid var(--night-line); }
-        #agents .hp-prompts summary { cursor: pointer; padding: 16px 24px; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; color: #F2A365; }
-        #agents .hp-prompts ol { list-style: none; margin: 0; padding: 0 24px; display: flex; flex-direction: column; gap: 18px; }
-        #agents .hp-prompt-n { display: block; margin-bottom: 6px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; color: #A69C8C; }
-        #agents .hp-prompt-text { margin: 0 0 8px; padding-left: 14px; border-left: 2px solid rgba(232, 89, 12, 0.45); font-family: 'JetBrains Mono', monospace; font-size: 13.5px; line-height: 1.7; color: #E9E2D6; }
-        #agents .hp-prompts-note { margin: 18px 24px 0; padding-bottom: 22px; font-size: 13.5px; line-height: 1.6; color: #A69C8C; }
-        #agents .hp-prompts-note code { font-family: 'JetBrains Mono', monospace; font-size: 0.92em; color: #E9E2D6; }
-        @media (max-width: 900px) { #agents .ag-layout { grid-template-columns: minmax(0, 1fr); } }
-        @media (max-width: 560px) { #agents .ag-src .lp-code-bar { flex-wrap: wrap; row-gap: 6px; padding-top: 10px; padding-bottom: 10px; } }
-        @media (prefers-reduced-motion: reduce) { #agents .ag-findings li, #agents .ag-sq { transition: none; } }
-    </style>
-    <div class="lp-wrap">
-        <div style="display: flex; flex-direction: column; gap: 20px; max-width: 760px;">
-            <h2 class="lp-h2">Conventions your agent can&rsquo;t get wrong</h2>
-            <p class="lp-lead">Writing the code is the cheap part now. What still matters is the doctrine: one way to do things, everything included, checked before it ships. <code style="font-size: 0.9em;">soli new</code> gives your agent the project&rsquo;s rules and a way to check its own work, so its Rails habits are caught before you read the diff.</p>
-        </div>
-
-        <div class="ag-layout">
-            <div class="lp-code ag-src">
-                <div class="lp-code-bar"><span>app/controllers/posts_controller.sl</span><span class="lp-tag">written by an agent</span></div>
-<pre><code><span class="ag-no">1</span><span class="k">class</span> <span class="n">PostsController &lt; Controller</span>
-<span class="ag-no">2</span>  <span class="c"># POST /posts</span>
-<span class="ag-no">3</span>  <span class="k">def</span> <span class="n">create</span>
-<span class="ag-no">4</span>    <span class="v">@post</span> <span class="n">= Post.create(</span><span class="ag-sq"><span class="n">params</span></span><span class="n">)</span>
-<span class="ag-no">5</span>    <span class="n">redirect(</span><span class="s">"/posts/"</span><span class="n"> + </span><span class="v">@post</span><span class="n">._key)</span>
-<span class="ag-no">6</span>  <span class="k">end</span>
-<span class="ag-no">7</span>
-<span class="ag-no">8</span>  <span class="c"># GET /posts/:id</span>
-<span class="ag-no">9</span>  <span class="k">def</span> <span class="n">show</span>
-<span class="ag-no">10</span>    <span class="v">@post</span> <span class="n">= Post.find(params[</span><span class="s">"id"</span><span class="n">])</span>
-<span class="ag-no">11</span>    <span class="ag-sq"><span class="k">return</span> <span class="n">halt(404, </span><span class="s">"Not found"</span><span class="n">)</span></span> <span class="k">if</span> <span class="v">@post</span> <span class="ag-sq"><span class="n">== nil</span></span>
-<span class="ag-no">12</span>
-<span class="ag-no">13</span>    <span class="v">@title</span> <span class="n">=</span> <span class="ag-sq"><span class="n">titel</span></span>
-<span class="ag-no">14</span>  <span class="k">end</span>
-<span class="ag-no">15</span><span class="k">end</span></code></pre>
-                <div class="ag-run"><span class="ok">$</span><span class="type-animation invisible">soli lint app/controllers/posts_controller.sl</span></div>
-                <ol class="ag-findings">
-<li style="--i: 0"><span class="ag-at">4:25</span> <span class="ag-rule">security/unfiltered-mass-assignment</span><span class="ag-msg">`create(...)` is given the raw request params — unlisted keys persist. Whitelist with `permit(params, { "field": true })` or `this._permit_params(params)` first</span></li>
-<li style="--i: 1"><span class="ag-at">11:5</span> <span class="ag-rule">idiom/manual-find-guard</span><span class="ag-msg">`this.post` comes from `.find(...)`, which raises when the record is missing — this nil-check never runs. Drop it, or use `find_by`/`first_by` if you want a nil result</span></li>
-<li style="--i: 2"><span class="ag-at">11:38</span> <span class="ag-rule">idiom/nil-comparison</span><span class="ag-msg">prefer `x.nil?` over `== nil` — it reads better and handles the nil case directly</span></li>
-<li style="--i: 3"><span class="ag-at">13:14</span> <span class="ag-rule">smell/undefined-local</span><span class="ag-msg">variable 'titel' is read but never assigned in this scope</span></li>
-                    <li style="--i: 4"><span class="ag-total">4 issue(s) found in 1 file(s)</span></li>
-                </ol>
-            </div>
-
-            <div class="ag-side">
-                <h3>What the agent finds on day one</h3>
-                <ul class="ag-kit" role="list">
-                <li><strong><code>CLAUDE.md</code></strong> in the project root, and in each folder that has rules of its own: controllers, models, views, middleware, tests, migrations.</li>
-                <li><strong><code>AGENTS.md</code></strong> points every other agent at the same guide.</li>
-                <li><strong><code>/soli-verify</code></strong> runs the linter, the tests and the coverage gate. The agent runs it before it says it is done.</li>
-                <li><strong><code>/soli-test</code> and <code>/soli-resource</code></strong> run one spec, or scaffold a full RESTful resource.</li>
-                <li><strong><code>soli graph query</code></strong> answers &ldquo;where is this handled?&rdquo; from a graph of the code.</li>
-                </ul>
-                <p>The generators are still there (<code>scaffold</code>, <code>auth</code>, <code>oauth</code>, <code>oidc_provider</code>) and write code in the shape these rules expect.</p>
-            </div>
-        </div>
-
-        <figure class="lp-code" style="margin: 56px 0 0;">
-            <div class="lp-code-bar"><span>A yoga studio booking site, from <code>soli new</code> to a real Stripe payment</span><span class="lp-tag">3:48 &middot; no sound</span></div>
-            <video controls preload="none" playsinline
-                   poster="/videos/agent-builds-a-booking-site.jpg"
-                   style="display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--night);">
-                <source src="/videos/agent-builds-a-booking-site.mp4" type="video/mp4">
-            </video>
-            <figcaption style="padding: 16px 24px 20px; border-top: 1px solid var(--night-line); font-size: 14px; line-height: 1.6; color: #A69C8C;">One Claude Code session, four prompts, 28 minutes, replayed faster. It ends with 151 passing specs, a Stripe test payment confirmed by a signed webhook, and the seat count updating live on another visitor&rsquo;s page.</figcaption>
-            <details class="hp-prompts">
-                <summary>The prompts, word for word</summary>
-                <ol>
-                <li><span class="hp-prompt-n">1 &middot; Schedule and back office</span><p class="hp-prompt-text">Build a booking site for a yoga studio. A class has a title, an instructor, a start time, a capacity and a price. The home page lists the classes with the seats left. Give the studio a back office at /lessons to manage the schedule, and seed three demo classes.</p><p class="hp-prompt-text">The dev server is already running on http://localhost:5011 (soli serve . --dev, hot reload): don't start another one, curl it to check your work. SoliDB is running.</p></li>
-                <li><span class="hp-prompt-n">2 &middot; Stripe payments</span><p class="hp-prompt-text">Let visitors book a seat and pay with Stripe Checkout in test mode. No SDK. A booking is only "paid" once Stripe's signed webhook says so: verify the signature on the raw body and make retries harmless. Release the seat if the checkout is cancelled or expires. The Stripe test keys are already in .env (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET) and `stripe listen` forwards webhooks to /webhooks/stripe.</p></li>
-                <li><span class="hp-prompt-n">3 &middot; Live seats and email</span><p class="hp-prompt-text">When a seat is taken or released, update the seat count live on every open schedule page, without reloading. When a booking is paid, email the customer a confirmation.</p></li>
-                <li><span class="hp-prompt-n">4 &middot; Specs</span><p class="hp-prompt-text">Write specs for the webhook and the booking form. Test the refusals, not just the happy path: forged signature, missing signature, retried delivery, expired checkout, full class, invalid email, unknown class. Then run them, and run soli lint.</p></li>
-                <li><span class="hp-prompt-n">5 &middot; Copy fix, after the session</span><p class="hp-prompt-text">The home page still says "you pay at the studio", but visitors pay online with Stripe Checkout now. Fix that copy, and any other text that still describes paying at the studio for a paid class. Keep the change small, then run soli test and soli lint. The dev server is not running; don't start one.</p></li>
-                </ol>
-                <p class="hp-prompts-note">Run with <code>claude -p</code> in a fresh <code>soli new studio</code>, prompts 1&ndash;4 as one continuing session. The fifth came afterwards, in a session of its own, because the first left one line of copy saying visitors pay at the studio.</p>
-            </details>
-        </figure>
-
-        <div style="display: flex; flex-wrap: wrap; gap: 28px; margin-top: 40px;">
-            <a href="/ai" class="lp-link">How Soli works with agents &rarr;</a>
-            <a href="/docs/development-tools/linting" class="lp-link">Every lint rule &rarr;</a>
-            <a href="/docs/development-tools/scaffold" class="lp-link">Generators &rarr;</a>
-        </div>
+<!-- Proof #1: Built for AI Coding Agents + Real Video Session -->
+<section id="ai-agents" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Built for AI Coding Agents</span>
+      <h2>From <code>soli new</code> to a live Stripe checkout.<br />In one agent session.</h2>
+      <p class="section-desc">
+        Coding agents burn tokens fighting boilerplate and five ways to wire a repo. Every <code>soli new</code> app ships with <code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>/soli-verify</code>, and a strict linter &mdash; so agents write idiomatic Soli and catch their own mistakes before you read the diff.
+      </p>
     </div>
+
+    <!-- Real recorded session video -->
+    <figure class="video-stage">
+      <div class="code-header">
+        <div class="code-header-left">
+          <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+          <span class="code-filename">claude -p &middot; Yoga studio booking site with Stripe Checkout &amp; live seats</span>
+        </div>
+        <span class="win-pill">3:48 replay &middot; no sound</span>
+      </div>
+
+      <video controls preload="none" playsinline poster="/videos/agent-builds-a-booking-site.jpg">
+        <source src="/videos/agent-builds-a-booking-site.mp4" type="video/mp4" />
+      </video>
+
+      <div class="video-meta-bar">
+        <div class="video-stat">
+          <strong>28 min</strong>
+          <span>4 prompts in one session</span>
+        </div>
+        <div class="video-stat">
+          <strong>151 specs</strong>
+          <span>Passing, including refusal cases</span>
+        </div>
+        <div class="video-stat">
+          <strong>Stripe webhook</strong>
+          <span>Raw-body HMAC verified, no SDK</span>
+        </div>
+        <div class="video-stat">
+          <strong>Live seats</strong>
+          <span>WebSocket broadcast on every booking</span>
+        </div>
+      </div>
+
+      <details class="prompt-drawer">
+        <summary>Read the 5 prompts, word for word</summary>
+        <ol class="prompt-list">
+          <li>
+            <span class="prompt-step-label">1 &middot; Schedule and back office</span>
+            <p class="prompt-quote">Build a booking site for a yoga studio. A class has a title, an instructor, a start time, a capacity and a price. The home page lists the classes with the seats left. Give the studio a back office at /lessons to manage the schedule, and seed three demo classes.</p>
+            <p class="prompt-quote">The dev server is already running on http://localhost:5011 (soli serve . --dev, hot reload): don&rsquo;t start another one, curl it to check your work. SoliDB is running.</p>
+          </li>
+          <li>
+            <span class="prompt-step-label">2 &middot; Stripe payments</span>
+            <p class="prompt-quote">Let visitors book a seat and pay with Stripe Checkout in test mode. No SDK. A booking is only &ldquo;paid&rdquo; once Stripe&rsquo;s signed webhook says so: verify the signature on the raw body and make retries harmless. Release the seat if the checkout is cancelled or expires. The Stripe test keys are already in .env (STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET) and `stripe listen` forwards webhooks to /webhooks/stripe.</p>
+          </li>
+          <li>
+            <span class="prompt-step-label">3 &middot; Live seats and email</span>
+            <p class="prompt-quote">When a seat is taken or released, update the seat count live on every open schedule page, without reloading. When a booking is paid, email the customer a confirmation.</p>
+          </li>
+          <li>
+            <span class="prompt-step-label">4 &middot; Specs</span>
+            <p class="prompt-quote">Write specs for the webhook and the booking form. Test the refusals, not just the happy path: forged signature, missing signature, retried delivery, expired checkout, full class, invalid email, unknown class. Then run them, and run soli lint.</p>
+          </li>
+          <li>
+            <span class="prompt-step-label">5 &middot; Copy fix, after the session</span>
+            <p class="prompt-quote">The home page still says &ldquo;you pay at the studio&rdquo;, but visitors pay online with Stripe Checkout now. Fix that copy, and any other text that still describes paying at the studio for a paid class. Keep the change small, then run soli test and soli lint. The dev server is not running; don&rsquo;t start one.</p>
+          </li>
+        </ol>
+        <p class="prompt-footnote">
+          Run with <code>claude -p</code> in a fresh <code>soli new studio</code>, prompts 1&ndash;4 as one continuing session. The fifth came afterwards because the first left one line of copy saying visitors pay at the studio.
+        </p>
+      </details>
+    </figure>
+
+    <!-- What the agent gets + live linter guardrails -->
+    <div class="ai-subgrid">
+      <div class="card">
+        <div>
+          <span class="card-badge hot">One Obvious Way</span>
+          <h3>Guardrails your agent finds on day one.</h3>
+          <p>
+            Less boilerplate means more context window for your actual product &mdash; and automated checks catch bad habits immediately.
+          </p>
+          <ul class="kit-list">
+            <li><strong><code>CLAUDE.md</code> &amp; <code>AGENTS.md</code></strong> &mdash; shipped in root and per folder (controllers, models, views, middleware, tests, migrations).</li>
+            <li><strong><code>/soli-verify</code></strong> &mdash; runs linter, parallel specs, and the coverage gate before an agent says it is done.</li>
+            <li><strong><code>soli graph query</code></strong> &mdash; instant codebase dependency graph so agents don&rsquo;t grep blindly.</li>
+            <li><strong>Native LLM &amp; RAG builtins</strong> &mdash; call models, compute embeddings, and run HNSW vector search out of the box.</li>
+          </ul>
+        </div>
+        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="/ai" class="btn btn-secondary">Explore AI &amp; Evals &rarr;</a>
+          <a href="/docs/development-tools/linting" class="btn btn-ghost">Every lint rule &rarr;</a>
+        </div>
+      </div>
+
+      <div class="lint-term">
+        <div class="code-header">
+          <div class="code-header-left">
+            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span class="code-filename">guardrails &middot; catches Rails habits automatically</span>
+          </div>
+          <span class="win-pill green">zero config</span>
+        </div>
+        <div class="lint-cmd">
+          <span class="ok">$</span>
+          <span>soli lint app/controllers/posts_controller.sl</span>
+        </div>
+        <ol class="lint-findings">
+          <li>
+            <span class="lint-loc">4:25</span> <span class="lint-rule">security/unfiltered-mass-assignment</span>
+            <span class="lint-msg">create(...) is given raw request params &mdash; whitelist with permit(params, { "field": true }) first</span>
+          </li>
+          <li>
+            <span class="lint-loc">11:5</span> <span class="lint-rule">idiom/manual-find-guard</span>
+            <span class="lint-msg">.find(...) raises on missing records &mdash; this nil-check never runs. Use find_by for nil</span>
+          </li>
+          <li>
+            <span class="lint-loc">11:38</span> <span class="lint-rule">idiom/nil-comparison</span>
+            <span class="lint-msg">prefer x.nil? over == nil &mdash; reads cleanly and handles nil directly</span>
+          </li>
+          <li>
+            <span class="lint-loc">13:14</span> <span class="lint-rule">smell/undefined-local</span>
+            <span class="lint-msg">variable &lsquo;titel&rsquo; is read but never assigned in this scope</span>
+          </li>
+          <li class="lint-summary">4 issue(s) found in 1 file(s) &mdash; caught before review</li>
+        </ol>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- In production: Bonfire, and what every commit has to pass before a release -->
-<section class="lp-section">
-    <div class="lp-wrap">
-        <div class="lp-split">
-            <div style="display: flex; flex-direction: column; gap: 20px;">
-                <div class="lp-eyebrow">In production</div>
-                <h2 class="lp-h2">Built with Soli, used every day.</h2>
-                <p class="lp-lead">
-                    <a href="https://bonfire-app.pro" target="_blank" rel="noopener" class="lp-link" style="display: inline;">Bonfire</a>
-                    is a full project-management SaaS: real-time chat over WebSockets, file uploads with inline previews,
-                    browser push, iCal feeds, public share links, and an interface translated into nine languages, running on
-                    Soli and SolidB in production. It is a product with users, not a demo.
-                </p>
-                <div class="lp-chips">
-                    <span>Real-time chat</span><span>9 languages</span><span>Push notifications</span><span>File uploads</span><span>iCal feeds</span><span>Public share links</span>
-                </div>
-                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-top: 8px;">
-                    <a href="https://bonfire-app.pro" target="_blank" rel="noopener" class="lp-btn lp-btn-solid">Visit bonfire-app.pro</a>
-                    <span style="font-size: 15px; color: var(--ink-faint);">Free forever for personal use.</span>
-                </div>
-            </div>
-
-            <div class="lp-code" aria-hidden="true">
-                <div class="lp-code-bar" style="justify-content: center;"><span>bonfire-app.pro</span></div>
-                <div style="display: flex; flex-direction: column; gap: 14px; padding: 22px;">
-                    <div style="padding: 16px; border-radius: 12px; background: rgba(0,0,0,.28); border: 1px solid var(--night-line);">
-                        <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #A69C8C;"><span>Message Board</span><span style="font-weight: 400;">pinned</span></div>
-                        <div style="margin-top: 8px; font-size: 15px; font-weight: 600;">Kickoff: what we are NOT building</div>
-                        <div style="margin-top: 4px; font-size: 13px; color: #A69C8C;">Mara &middot; 12 comments</div>
-                    </div>
-                    <div style="padding: 16px; border-radius: 12px; background: rgba(0,0,0,.28); border: 1px solid var(--night-line);">
-                        <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #A69C8C;"><span>To-dos</span><span style="font-weight: 400;">Launch list &middot; 4/6</span></div>
-                        <ul style="margin: 12px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px;">
-                            <li style="display: flex; align-items: center; gap: 10px; color: #A69C8C;"><span style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 4px; background: rgba(232,89,12,.25); color: #F2A365; font-size: 10px;">&#10003;</span><s>Migrate the importer</s></li>
-                            <li style="display: flex; align-items: center; gap: 10px;"><span style="width: 16px; height: 16px; border-radius: 4px; border: 1px solid #4A4238;"></span>Copy review with Mara</li>
-                            <li style="display: flex; align-items: center; gap: 10px;"><span style="width: 16px; height: 16px; border-radius: 4px; border: 1px solid #4A4238;"></span>Ship it<span style="margin-left: auto; font-size: 11px; font-weight: 600; color: #F2A365;">THU</span></li>
-                        </ul>
-                    </div>
-                    <div style="padding: 16px; border-radius: 12px; background: rgba(0,0,0,.28); border: 1px solid var(--night-line);">
-                        <div style="display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #A69C8C;"><span>Hill Chart</span><span style="font-weight: 400;">Week 4 of 6</span></div>
-                        <svg viewBox="0 0 280 80" style="width: 100%; margin-top: 12px;" fill="none" aria-hidden="true">
-                            <path d="M8 72 Q 140 -40 272 72" stroke="rgba(255,255,255,0.14)" stroke-width="2"/>
-                            <line x1="140" y1="16" x2="140" y2="72" stroke="rgba(255,255,255,0.1)" stroke-dasharray="3 3"/>
-                            <circle cx="176" cy="20" r="5" fill="#E8590C"/>
-                        </svg>
-                        <div style="display: flex; justify-content: space-between; margin-top: 4px; font-size: 11px; color: #A69C8C;"><span>Figuring it out</span><span>Making it happen</span></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-        <ul class="lp-proof" role="list">
-            <li><strong>10,000+ tests</strong><span>Rust and Soli specs on every commit, against real PostgreSQL, MySQL and SQLite servers.</span></li>
-            <li><strong>Real browsers</strong><span>End-to-end specs drive Chrome through live views, navigation, uploads and the dev bar on every commit.</span></li>
-            <li><strong>Nightly fuzzing</strong><span>The lexer, parser, templates and JSON reader take hostile input every night.</span></li>
-            <li><strong>Audited dependencies</strong><span>A build with a known security advisory in its dependency tree does not ship.</span></li>
-        </ul>
+<!-- Bento Grid: Enterprise Batteries Included -->
+<section id="features" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Real batteries included</span>
+      <h2>Everything a real SaaS needs.<br />Already inside the binary.</h2>
+      <p class="section-desc">
+        Most frameworks stop at CRUD and leave you gluing 30 gems together.
+        Soli ships the hard, boring, revenue-critical enterprise pieces out of the box.
+      </p>
     </div>
+
+    <div class="bento">
+      <div class="card span-7">
+        <div>
+          <span class="card-badge hot">Enterprise Identity &amp; Compliance</span>
+          <h3>SSO, SAML 2.0, OIDC, SCIM &amp; GDPR &mdash; native.</h3>
+          <p>
+            Close enterprise deals on week one. Authenticate with Passkeys, act as an OIDC Provider,
+            connect Okta or Entra ID via SAML 2.0, sync directories via SCIM 2.0, keep chained audit logs, and honor GDPR export/erasure requests without third-party auth taxes.
+          </p>
+        </div>
+        <div class="tag-list">
+          <span class="tag">OIDC Provider</span>
+          <span class="tag">SAML 2.0 SSO</span>
+          <span class="tag">SCIM 2.0</span>
+          <span class="tag">WebAuthn / Passkeys</span>
+          <span class="tag">GDPR Export &amp; Erasure</span>
+          <span class="tag">Chained Audit Log</span>
+          <span class="tag">Argon2 + Policies</span>
+        </div>
+      </div>
+
+      <div class="card span-5">
+        <div>
+          <span class="card-badge">Business Ready</span>
+          <h3>PDF, Factur-X, PAdES &amp; Money built in.</h3>
+          <p>
+            Generate veraPDF-clean (146/146) European e-invoices (Factur-X / EN 16931), sign PDFs with PAdES via <code>ring</code>, rasterize previews with <code>PDF.preview</code>, handle decimal-safe ISO-4217 <code>Money</code>, and translate models across locales &mdash; no Puppeteer container required.
+          </p>
+        </div>
+        <div class="tag-list">
+          <span class="tag">Factur-X / EN 16931</span>
+          <span class="tag">PAdES Signatures</span>
+          <span class="tag">Money Class</span>
+          <span class="tag">i18n &amp; Translated Fields</span>
+        </div>
+      </div>
+
+      <div class="card span-4">
+        <div>
+          <span class="card-badge">Zero JS Build Pipeline</span>
+          <h3>LiveView, Tailwind v4 &amp; Native Shells.</h3>
+          <p>
+            ERB-style <code>.html.slv</code> views, WebSockets, LiveView, vendored htmx + Alpine.js, auto-compiled Tailwind CSS, plus <code>soli generate client</code> for iOS, Android, Linux &amp; Windows shells. Zero <code>node_modules</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="card span-4">
+        <div>
+          <span class="card-badge">Async &amp; Multi-Tenant</span>
+          <h3>Jobs, Cron &amp; Per-Tenant DBs without Redis.</h3>
+          <p>
+            Run <code>perform_later</code>, <code>perform_in</code>, <code>perform_at</code>, cron tasks, database-per-tenant isolation (<code>with_tenant</code>), and Range-streaming encrypted S3/R2/disk uploads inside one process.
+          </p>
+        </div>
+      </div>
+
+      <div class="card span-4">
+        <div>
+          <span class="card-badge green">Complete Toolchain</span>
+          <h3>Test, Lint, Check, Dev Bar &amp; LSP.</h3>
+          <p>
+            Parallel test runner with per-worker DB isolation and coverage gates, headless Chrome browser specs, N+1 detection &amp; flame graphs in the dev bar, production error inbox at <code>/__soli/*</code>, <code>soli check</code>, and IDE LSP.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- Anatomy of a request -->
-<section class="lp-section">
-    <div class="lp-wrap">
-        <div style="display: flex; flex-direction: column; gap: 20px; max-width: 760px;">
-            <div style="align-self: flex-start; display: inline-flex; gap: 10px; min-height: 34px; align-items: center; padding: 0 14px; border-radius: 8px; background: var(--paper-sunk); font-family: 'JetBrains Mono', monospace; font-size: 14px;">
-                <strong style="color: var(--sun-text);">GET</strong><span>/posts</span>
-            </div>
-            <h2 class="lp-h2">Anatomy of a request</h2>
-            <p class="lp-lead">One route, one controller, one model, one view. The dev bar times every hop, and there is nothing else to wire up.</p>
-        </div>
-
-        <div class="lp-trace" style="margin-top: 56px;">
-            <span class="lp-pulse" aria-hidden="true"></span>
-
-            <div class="lp-hop">
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>config/routes.sl</span><span class="lp-tag">2 &micro;s</span></div>
-<pre><code><span class="n">get(</span><span class="s">"/posts"</span><span class="n">, </span><span class="s">"posts#index"</span><span class="n">)</span></code></pre>
-                </div>
-            </div>
-
-            <div class="lp-hop">
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>app/controllers/posts_controller.sl</span><span class="lp-tag">14 &micro;s</span></div>
-<pre><code><span class="k">class</span> <span class="n">PostsController &lt; Controller</span>
-  <span class="k">def</span> <span class="n">index</span>
-    <span class="v">@posts</span> <span class="n">= Post</span>
-      <span class="n">.where(</span><span class="s">"doc.status == @s"</span><span class="n">, { </span><span class="s">"s"</span><span class="n">: </span><span class="s">"published"</span><span class="n"> })</span>
-      <span class="n">.order(</span><span class="s">"created_at"</span><span class="n">, </span><span class="s">"desc"</span><span class="n">)</span>
-      <span class="n">.limit(10).all</span>
-  <span class="k">end</span>
-<span class="k">end</span></code></pre>
-                </div>
-            </div>
-
-            <div class="lp-hop">
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>app/models/post.sl</span><span class="lp-tag">190 &micro;s</span></div>
-<pre><code><span class="k">class</span> <span class="n">Post &lt; Model</span>
-  <span class="n">validates(</span><span class="s">"title"</span><span class="n">, { </span><span class="s">"presence"</span><span class="n">: true, </span><span class="s">"min_length"</span><span class="n">: 3 })</span>
-
-  <span class="k">def</span> <span class="n">author</span>
-    <span class="n">User.find(</span><span class="v">@author_id</span><span class="n">)</span>
-  <span class="k">end</span>
-<span class="k">end</span></code></pre>
-                    <div class="lp-query">
-                        dev_queries() &middot; 1 AQL query &middot; 0.19 ms
-                        <pre>FOR doc IN posts FILTER doc.status == @s SORT doc.created_at DESC LIMIT 10 RETURN doc</pre>
-                    </div>
-                </div>
-            </div>
-
-            <div class="lp-hop">
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>app/views/posts/index.html.slv</span><span class="lp-tag">34 &micro;s</span></div>
-<pre><code><span class="k">&lt;% for post in @posts %&gt;</span>
-  <span class="c">&lt;article&gt;</span>
-    <span class="c">&lt;h2&gt;</span><span class="n">&lt;%= post["title"] %&gt;</span><span class="c">&lt;/h2&gt;</span>
-    <span class="c">&lt;p&gt;</span><span class="n">&lt;%= post["excerpt"] %&gt;</span><span class="c">&lt;/p&gt;</span>
-  <span class="c">&lt;/article&gt;</span>
-<span class="k">&lt;% end %&gt;</span></code></pre>
-                </div>
-            </div>
-
-            <div class="lp-hop">
-                <div class="lp-code" style="border: 1px solid var(--sun);">
-<pre><code><span class="ok">HTTP/1.1 200 OK</span>
-<span class="c">X-Soli-Route:</span> <span class="n">posts#index</span>
-<span class="c">X-Soli-Render-Us:</span> <span class="k">240</span></code></pre>
-                    <div class="lp-query" style="font-family: 'Instrument Sans', sans-serif; font-size: 14px;">240 &micro;s of server time. The dev bar measures every request, every query, on every page you build.</div>
-                </div>
-            </div>
-        </div>
+<!-- Databases: SoliDB First, Zero Lock-in -->
+<section id="databases" class="lp-sec">
+  <div class="container">
+    <div class="section-head center">
+      <span class="eyebrow">SoliDB First &middot; Zero Lock-in</span>
+      <h2>Built for SoliDB first.<br />Also runs on your SQL database.</h2>
+      <p class="section-desc">
+        SoliDB is our distributed, ACID-compliant, multi-model database written in Rust &mdash; six engines behind one ORM over a native MessagePack driver. Already running Postgres, MySQL, SQLite, or Cloudflare D1? The same models run there too.
+      </p>
     </div>
+
+    <div class="solidb-engines">
+      <div class="engine-chip"><strong>Documents</strong><span>JSON store</span></div>
+      <div class="engine-chip"><strong>Graph</strong><span>Edges &amp; traversal</span></div>
+      <div class="engine-chip"><strong>Vector</strong><span>HNSW search</span></div>
+      <div class="engine-chip"><strong>Time-series</strong><span>Metrics &amp; logs</span></div>
+      <div class="engine-chip"><strong>Full-text</strong><span>Search engine</span></div>
+      <div class="engine-chip"><strong>Blobs</strong><span>Streamed storage</span></div>
+    </div>
+
+    <div class="db-grid">
+      <div class="card db-card featured">
+        <div>
+          <span class="card-badge hot">Primary Target &middot; Default</span>
+          <h3>SoliDB Native Mode</h3>
+          <p>
+            The full surface over our pooled TCP MessagePack driver: documents, graph traversals, HNSW vector search + RAG, time-series, columnar analytics, full-text search, Range-streamed encrypted blobs, and reactive live queries in one Rust engine.
+          </p>
+        </div>
+        <div class="tag-list">
+          <span class="tag">Native MessagePack</span>
+          <span class="tag">Vector + Graph + Live</span>
+        </div>
+      </div>
+
+      <div class="card db-card">
+        <div>
+          <span class="card-badge green">Drop-in SQL</span>
+          <h3>PostgreSQL, MySQL &amp; SQLite</h3>
+          <p>
+            SQLite needs zero server &mdash; just a file. On Postgres or MySQL, point a model at an existing schema with <code>table "orders"</code> (introspected at boot, zero DDL) and keep full CRUD, batched relations, transactions, jobs, and migrations.
+          </p>
+        </div>
+        <div class="tag-list">
+          <span class="tag">SOLI_DB_ADAPTER=postgres</span>
+          <span class="tag">sqlite://db/app.sqlite3</span>
+        </div>
+      </div>
+
+      <div class="card db-card">
+        <div>
+          <span class="card-badge">Edge Native</span>
+          <h3>Cloudflare Workers &amp; D1</h3>
+          <p>
+            Run <code>soli new --edge</code> and deploy your app as WebAssembly on Cloudflare Workers with D1, Durable Objects per-tenant SQLite, Hyperdrive, R2 attachments, Queues, and Cloudflare Email Sending.
+          </p>
+        </div>
+        <div class="tag-list">
+          <span class="tag">soli edge build</span>
+          <span class="tag">D1 / R2 / Hyperdrive</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="db-links">
+      <a href="https://solidb.solisoft.net/docs" target="_blank" rel="noopener" class="btn btn-secondary">SoliDB documentation &nearr;</a>
+      <a href="/docs/database/models" class="btn btn-ghost">Soli ORM docs &rarr;</a>
+      <a href="/docs/database/multi-database" class="btn btn-ghost">Postgres, MySQL, SQLite &amp; multi-DB &rarr;</a>
+    </div>
+  </div>
 </section>
 
-<!-- Batteries: Rails' omakase carried through — the Gemfile a Rails app still grows, struck through by what ships in the binary -->
-<section id="batteries" class="lp-section" style="background: var(--paper-sunk);">
-    <style>
-        #batteries .bt-layout { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 72px); align-items: start; margin-top: 56px; }
-        #batteries .bt-panel { position: sticky; top: 88px; display: flex; flex-direction: column; max-height: calc(100vh - 120px); }
-        #batteries .bt-scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
-        #batteries .bt-panel pre { font-size: 13.5px; line-height: 1.7; font-variant-ligatures: none; }
-        #batteries .ln { display: inline-block; position: relative; padding: 0 2px; border-radius: 4px; transition: opacity .25s ease, background-color .25s ease; }
-        #batteries .g::after { content: ""; position: absolute; left: -3px; right: -3px; top: calc(50% - 1px); height: 2px; border-radius: 2px; background: var(--sun); }
-        #batteries .bt-armed .g::after { transform: scaleX(0); transform-origin: left center; transition: transform .5s cubic-bezier(.2, .7, .2, 1); transition-delay: calc(var(--i) * 40ms + 200ms); }
-        #batteries .bt-armed.bt-struck .g::after { transform: scaleX(1); }
-        #batteries .bt-panel.has-active .bt-scroll pre { color: rgba(233, 226, 214, .3); }
-        #batteries .bt-panel.has-active .bt-scroll pre span { opacity: .45; }
-        #batteries .bt-panel.has-active .ln.is-on, #batteries .bt-panel.has-active .ln.is-on span { opacity: 1; }
-        #batteries .bt-panel.has-active .ln.is-on { background: rgba(232, 89, 12, .22); }
-        #batteries .bt-list { list-style: none; margin: 0; padding: 0; border-bottom: 1px solid var(--line); }
-        #batteries .bt-row { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 22px 0 22px 22px; border-top: 1px solid var(--line); outline: none; cursor: default; }
-        #batteries .bt-row::before { content: ""; position: absolute; left: 0; top: 22px; bottom: 22px; width: 3px; border-radius: 3px; background: var(--sun); transform: scaleY(0); transform-origin: top; transition: transform .25s ease; }
-        #batteries .bt-row.is-active::before { transform: scaleY(1); }
-        #batteries .bt-row:focus-visible { box-shadow: 0 0 0 2px var(--sun); border-radius: 10px; }
-        #batteries .bt-title { margin: 0; font-family: 'Fraunces', serif; font-weight: 600; font-size: 22px; letter-spacing: -0.015em; color: var(--ink); }
-        #batteries .bt-row p { margin: 0; max-width: 46ch; font-size: 16px; line-height: 1.55; color: var(--ink-soft); }
-        #batteries .bt-row p code { padding: 1px 6px; border-radius: 6px; background: var(--paper-raised); font-family: 'JetBrains Mono', monospace; font-size: 0.88em; color: var(--ink); }
-        #batteries .bt-snip { align-self: flex-start; max-width: 100%; overflow-wrap: anywhere; font-family: 'JetBrains Mono', monospace; font-size: 13.5px; color: var(--sun-text); }
-        #batteries .bt-rest .lp-chips { margin-top: 6px; }
-        #batteries .bt-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-        @media (max-width: 900px) {
-            #batteries .bt-layout { grid-template-columns: minmax(0, 1fr); }
-            #batteries .bt-panel { position: relative; top: 0; max-height: 440px; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            #batteries .ln, #batteries .bt-row::before { transition: none; }
-        }
-    </style>
-    <div class="lp-wrap">
-        <div style="display: flex; flex-direction: column; gap: 20px; max-width: 760px;">
-            <div class="lp-eyebrow">Omakase</div>
-            <h2 class="lp-h2">Omakase, all the way down</h2>
-            <p class="lp-lead">Rails taught us to let the framework choose the stack. A production Rails app still grows this Gemfile, with Redis and Elasticsearch running beside it. Soli carries the idea through: every line struck out ships in the binary. Point at a feature, or tap it, to see the gems it stands in for.</p>
-        </div>
-
-        <div class="bt-layout">
-            <div class="lp-code bt-panel">
-                <div class="lp-code-bar"><span>Gemfile</span><span class="lp-tag">35 gems you won&rsquo;t add</span></div>
-                <div class="bt-scroll">
-<pre><code><span class="k">source</span> <span class="s">"https://rubygems.org"</span>
-<span class="k">gem</span> <span class="s">"rails"</span>, <span class="s">"~&gt; 8.0"</span>
-<span class="ln bt-note" data-cap="mailer"><span class="c"># Mail: Action Mailer ships with Rails</span></span>
-
-<span class="c"># Sign-in and permissions</span>
-<span class="ln g" data-cap="auth" style="--i: 0"><span class="k">gem</span> <span class="s">"devise"</span></span>
-<span class="ln g" data-cap="auth" style="--i: 1"><span class="k">gem</span> <span class="s">"pundit"</span></span>
-<span class="ln g" data-cap="oauth" style="--i: 2"><span class="k">gem</span> <span class="s">"omniauth"</span></span>
-<span class="ln g" data-cap="oauth" style="--i: 3"><span class="k">gem</span> <span class="s">"omniauth-github"</span></span>
-<span class="ln g" data-cap="oauth" style="--i: 4"><span class="k">gem</span> <span class="s">"doorkeeper"</span></span>
-
-<span class="c"># Work off the request</span>
-<span class="ln g" data-cap="jobs" style="--i: 5"><span class="k">gem</span> <span class="s">"sidekiq"</span></span>
-<span class="ln g" data-cap="jobs" style="--i: 6"><span class="k">gem</span> <span class="s">"sidekiq-cron"</span></span>
-
-<span class="c"># Documents</span>
-<span class="ln g" data-cap="pdf" style="--i: 7"><span class="k">gem</span> <span class="s">"prawn"</span></span>
-<span class="ln g" data-cap="pdf" style="--i: 8"><span class="k">gem</span> <span class="s">"prawn-table"</span></span>
-<span class="ln g" data-cap="pdf" style="--i: 9"><span class="k">gem</span> <span class="s">"hexapdf"</span></span>
-
-<span class="c"># Search</span>
-<span class="ln g" data-cap="search" style="--i: 10"><span class="k">gem</span> <span class="s">"searchkick"</span></span>
-<span class="ln g" data-cap="search" style="--i: 11"><span class="k">gem</span> <span class="s">"neighbor"</span></span>
-<span class="ln g" data-cap="search" style="--i: 12"><span class="k">gem</span> <span class="s">"geocoder"</span></span>
-
-<span class="c"># Real time</span>
-<span class="ln g" data-cap="ws" style="--i: 13"><span class="k">gem</span> <span class="s">"redis"</span></span>
-<span class="ln g" data-cap="live" style="--i: 14"><span class="k">gem</span> <span class="s">"turbo-rails"</span></span>
-<span class="ln g" data-cap="live" style="--i: 15"><span class="k">gem</span> <span class="s">"stimulus-rails"</span></span>
-<span class="ln g" data-cap="push" style="--i: 16"><span class="k">gem</span> <span class="s">"web-push"</span></span>
-
-<span class="c"># API docs</span>
-<span class="ln g" data-cap="api" style="--i: 17"><span class="k">gem</span> <span class="s">"rswag-api"</span></span>
-<span class="ln g" data-cap="api" style="--i: 18"><span class="k">gem</span> <span class="s">"rswag-ui"</span></span>
-
-<span class="c"># Production signals</span>
-<span class="ln g" data-cap="obs" style="--i: 19"><span class="k">gem</span> <span class="s">"prometheus_exporter"</span></span>
-<span class="ln g" data-cap="obs" style="--i: 20"><span class="k">gem</span> <span class="s">"lograge"</span></span>
-<span class="ln g" data-cap="obs" style="--i: 21"><span class="k">gem</span> <span class="s">"opentelemetry-sdk"</span></span>
-<span class="ln g" data-cap="obs" style="--i: 22"><span class="k">gem</span> <span class="s">"opentelemetry-instrumentation-all"</span></span>
-<span class="ln g" data-cap="obs" style="--i: 23"><span class="k">gem</span> <span class="s">"sentry-rails"</span></span>
-
-<span class="c"># Everything else</span>
-<span class="ln g" data-cap="rest" style="--i: 24"><span class="k">gem</span> <span class="s">"rack-attack"</span></span>
-<span class="ln g" data-cap="rest" style="--i: 25"><span class="k">gem</span> <span class="s">"aasm"</span></span>
-<span class="ln g" data-cap="rest" style="--i: 26"><span class="k">gem</span> <span class="s">"flipper"</span></span>
-<span class="ln g" data-cap="rest" style="--i: 27"><span class="k">gem</span> <span class="s">"aws-sdk-s3"</span></span>
-<span class="ln g" data-cap="rest" style="--i: 28"><span class="k">gem</span> <span class="s">"caxlsx"</span></span>
-<span class="ln g" data-cap="rest" style="--i: 29"><span class="k">gem</span> <span class="s">"rails-i18n"</span></span>
-
-<span class="k">group :test do</span>
-  <span class="ln g" data-cap="tests" style="--i: 30"><span class="k">gem</span> <span class="s">"rspec-rails"</span></span>
-  <span class="ln g" data-cap="api" style="--i: 31"><span class="k">gem</span> <span class="s">"rswag-specs"</span></span>
-  <span class="ln g" data-cap="tests" style="--i: 32"><span class="k">gem</span> <span class="s">"capybara"</span></span>
-  <span class="ln g" data-cap="tests" style="--i: 33"><span class="k">gem</span> <span class="s">"selenium-webdriver"</span></span>
-  <span class="ln g" data-cap="tests" style="--i: 34"><span class="k">gem</span> <span class="s">"simplecov"</span></span>
-<span class="k">end</span>
-
-<span class="c"># ...plus Redis and Elasticsearch running beside it.</span>
-<span class="c"># Rails 8 folds some of this in (Solid Queue, Solid Cable).</span></code></pre>
-                </div>
-            </div>
-
-            <ul class="bt-list" role="list">
-                <li class="bt-row" data-cap="auth" tabindex="0">
-                    <h3 class="bt-title">Authentication &amp; policies</h3>
-                    <p><code>soli generate auth</code> writes sign-up, login, password reset and a policy layer.</p>
-                    <code class="bt-snip">authorize(post)</code>
-                    <span class="bt-sr">In a Rails app: devise and pundit.</span>
-                </li>
-                <li class="bt-row" data-cap="oauth" tabindex="0">
-                    <h3 class="bt-title">Sign in with GitHub, or be the provider</h3>
-                    <p>OAuth for six providers, and an OpenID Connect provider of your own.</p>
-                    <code class="bt-snip">soli generate oauth github</code>
-                    <span class="bt-sr">In a Rails app: omniauth, omniauth-github and doorkeeper.</span>
-                </li>
-                <li class="bt-row" data-cap="jobs" tabindex="0">
-                    <h3 class="bt-title">Background jobs</h3>
-                    <p>Scheduling, priorities, retries and cron, stored in your database. No Redis to run.</p>
-                    <code class="bt-snip">WelcomeEmailJob.perform_later(args)</code>
-                    <span class="bt-sr">In a Rails app: sidekiq and sidekiq-cron.</span>
-                </li>
-                <li class="bt-row" data-cap="mailer" tabindex="0">
-                    <h3 class="bt-title">Mailer</h3>
-                    <p>Templates, layouts and attachments, sent now or from the job queue. Rails ships this one too.</p>
-                    <code class="bt-snip">UserMailer.welcome(user).deliver_later</code>
-                    <span class="bt-sr">A Rails app gets this from Action Mailer.</span>
-                </li>
-                <li class="bt-row" data-cap="pdf" tabindex="0">
-                    <h3 class="bt-title">PDF &amp; e-invoices</h3>
-                    <p>Invoice-grade PDFs, Factur-X e-invoices and PAdES signatures, returned from an action.</p>
-                    <code class="bt-snip">pdf_response(template, data)</code>
-                    <span class="bt-sr">In a Rails app: prawn, prawn-table and hexapdf.</span>
-                </li>
-                <li class="bt-row" data-cap="search" tabindex="0">
-                    <h3 class="bt-title">Search</h3>
-                    <p>Vector, fulltext and geo indexes declared on the model.</p>
-                    <code class="bt-snip">Article.similar("query", "embedding", 5)</code>
-                    <span class="bt-sr">In a Rails app: searchkick, neighbor and geocoder.</span>
-                </li>
-                <li class="bt-row" data-cap="ws" tabindex="0">
-                    <h3 class="bt-title">WebSockets</h3>
-                    <p>Channels, rooms and broadcast. Hashes serialize themselves.</p>
-                    <code class="bt-snip">ws_broadcast_room(room, message)</code>
-                    <span class="bt-sr">In a Rails app: redis.</span>
-                </li>
-                <li class="bt-row" data-cap="live" tabindex="0">
-                    <h3 class="bt-title">Live views</h3>
-                    <p>Reactive, server-rendered components without writing JavaScript.</p>
-                    <code class="bt-snip">&lt;button soli-click="add"&gt;+&lt;/button&gt;</code>
-                    <span class="bt-sr">In a Rails app: turbo-rails and stimulus-rails.</span>
-                </li>
-                <li class="bt-row" data-cap="push" tabindex="0">
-                    <h3 class="bt-title">Streaming &amp; Web Push</h3>
-                    <p>Server-Sent Events, chunked exports, and Web Push with VAPID keys.</p>
-                    <code class="bt-snip">sse(req) do |out| … end</code>
-                    <span class="bt-sr">In a Rails app: web-push.</span>
-                </li>
-                <li class="bt-row" data-cap="api" tabindex="0">
-                    <h3 class="bt-title">API reference</h3>
-                    <p>An OpenAPI 3 spec built from your routes and the comments above each action.</p>
-                    <code class="bt-snip"># @response 200 {"ok": true}</code>
-                    <span class="bt-sr">In a Rails app: rswag-api, rswag-ui and rswag-specs.</span>
-                </li>
-                <li class="bt-row" data-cap="obs" tabindex="0">
-                    <h3 class="bt-title">Observability</h3>
-                    <p>Prometheus metrics, JSON logs and OpenTelemetry traces, one environment variable each, plus an error inbox.</p>
-                    <code class="bt-snip">SOLI_METRICS=1 SOLI_OTEL=1</code>
-                    <span class="bt-sr">In a Rails app: prometheus_exporter, lograge, opentelemetry-sdk, opentelemetry-instrumentation-all and sentry-rails.</span>
-                </li>
-                <li class="bt-row" data-cap="tests" tabindex="0">
-                    <h3 class="bt-title">Tests</h3>
-                    <p>Request specs, headless-browser specs and coverage, from the same binary.</p>
-                    <code class="bt-snip">soli test --coverage</code>
-                    <span class="bt-sr">In a Rails app: rspec-rails, capybara, selenium-webdriver and simplecov.</span>
-                </li>
-                <li class="bt-row bt-rest" data-cap="rest" tabindex="0">
-                    <h3 class="bt-title">And the rest, quietly</h3>
-                    <div class="lp-chips"><span>Validations</span><span>i18n</span><span>Sessions</span><span>Signed cookies</span><span>CSRF</span><span>Cache &amp; KV</span><span>Rate limiting</span><span>Uploads</span><span>S3</span><span>Spreadsheets</span><span>Migrations</span><span>State machines</span><span>Feature flags</span><span>Analytics</span><span>Linter</span><span>Formatter</span><span>Hot reload</span><span>Dev bar</span></div>
-                    <span class="bt-sr">In a Rails app: rack-attack, aasm, flipper, aws-sdk-s3, caxlsx and rails-i18n.</span>
-                </li>
-            </ul>
-        </div>
+<!-- Proof #2: Real Running LiveView Demo -->
+<section id="liveview" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">LiveView &middot; Zero JavaScript</span>
+      <h2>This counter is live, right now.</h2>
+      <p class="section-desc">
+        A reactive component rendered on the server and patched over a WebSocket. Click the buttons or type in the field: every event round-trips the server and morphs the DOM in place without moving your focus or caret.
+      </p>
     </div>
-    <script>
-        (function () {
-            var root = document.getElementById("batteries");
-            if (!root) return;
-            var panel = root.querySelector(".bt-panel");
-            var scroller = root.querySelector(".bt-scroll");
-            var list = root.querySelector(".bt-list");
-            var rows = root.querySelectorAll(".bt-row");
-            var lines = panel.querySelectorAll("[data-cap]");
-            var calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-            function show(cap) {
-                var first = null;
-                panel.classList.toggle("has-active", !!cap);
-                lines.forEach(function (line) {
-                    var on = !!cap && line.dataset.cap === cap;
-                    line.classList.toggle("is-on", on);
-                    if (on && !first) first = line;
-                });
-                rows.forEach(function (row) { row.classList.toggle("is-active", row.dataset.cap === cap); });
-                if (first) scroller.scrollTo({ top: Math.max(0, first.offsetTop - scroller.clientHeight / 3), behavior: calm ? "auto" : "smooth" });
-            }
+    <div class="live-grid">
+      <div>
+        <div class="code-window">
+          <div class="code-header">
+            <div class="code-header-left">
+              <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <span class="code-filename">Live WebSocket &middot; /live/socket/counter</span>
+            </div>
+            <span class="win-pill green">live</span>
+          </div>
+          <div class="live-stage" id="live-counter-container" data-live-root data-liveview-manual data-liveview-url="/live/socket/counter">
+            <div class="text-center">
+              <div class="lv-placeholder-val">&hellip;</div>
+              <p>Connecting to /live/socket/counter&hellip;</p>
+            </div>
+          </div>
+        </div>
+        <div class="live-metrics">
+          <div class="live-mini"><strong>0 JS</strong><span>Written by you</span></div>
+          <div class="live-mini"><strong>Server</strong><span>Source of truth</span></div>
+          <div class="live-mini"><strong>~7 KB</strong><span>Client (gzipped)</span></div>
+        </div>
+      </div>
 
-            rows.forEach(function (row) {
-                row.addEventListener("mouseenter", function () { show(row.dataset.cap); });
-                row.addEventListener("focus", function () { show(row.dataset.cap); });
-            });
-            list.addEventListener("mouseleave", function () { if (!list.contains(document.activeElement)) show(null); });
-            list.addEventListener("focusout", function (event) { if (!list.contains(event.relatedTarget)) show(null); });
+      <div class="card" style="gap: 20px;">
+        <div class="code-window" style="box-shadow: none;">
+          <div class="code-header">
+            <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <span class="code-filename">app/views/live/counter.html.slv</span>
+          </div>
+          <div class="code-body" style="padding: 20px;">
+<pre><span class="cmt">&lt;!-- That's the entire reactive view. --&gt;</span>
+<span class="kw">&lt;div</span> <span class="ivar">class</span>=<span class="str">"counter"</span><span class="kw">&gt;</span>
+  <span class="kw">&lt;h2&gt;</span><span class="cls">&lt;%= count %&gt;</span><span class="kw">&lt;/h2&gt;</span>
+  <span class="kw">&lt;button</span> <span class="ivar">soli-click</span>=<span class="str">"decrement"</span><span class="kw">&gt;</span>-<span class="kw">&lt;/button&gt;</span>
+  <span class="kw">&lt;button</span> <span class="ivar">soli-click</span>=<span class="str">"increment"</span><span class="kw">&gt;</span>+<span class="kw">&lt;/button&gt;</span>
+<span class="kw">&lt;/div&gt;</span></pre>
+          </div>
+        </div>
 
-            // The one moment: the strikes draw down the Gemfile the first time it scrolls into view.
-            if (calm || !("IntersectionObserver" in window)) return;
-            panel.classList.add("bt-armed");
-            var seen = new IntersectionObserver(function (entries) {
-                if (!entries[0].isIntersecting) return;
-                panel.classList.add("bt-struck");
-                seen.disconnect();
-            }, { threshold: 0.35 });
-            seen.observe(panel);
-        })();
-    </script>
+        <p>
+          The ~7&nbsp;KB client is served directly from the binary and loads only on pages that use LiveView. Subtrees marked <code>soli-ignore</code> stay client-owned so Alpine widgets or charts never lose state across server patches.
+        </p>
+
+        <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="/docs/core-concepts/liveview" class="btn btn-secondary">LiveView docs &rarr;</a>
+          <a href="/demos" class="btn btn-ghost">More interactive demos &rarr;</a>
+        </div>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- Performance -->
-<section style="padding: clamp(48px, 7vw, 80px) 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink);">
-    <div class="lp-wrap" style="display: flex; flex-wrap: wrap; align-items: center; gap: 40px 80px;">
-        <div style="max-width: 400px;">
-            <h2 class="lp-h2" style="font-size: clamp(28px, 3.4vw, 40px);">Fast enough to be your whole stack</h2>
-            <p style="margin: 14px 0 0; font-size: 16px; line-height: 1.55; color: var(--ink-soft);">
-                One server carries the load other stacks spread over a fleet of processes. Measured against Rails,
-                Laravel, Django, Express, Phoenix and others on one machine, with the
-                <a href="/docs/getting-started/benchmarks" class="lp-link" style="display: inline;">method and every row</a> published.
+<!-- Honest Benchmarks & Transparency -->
+<section id="benchmarks" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Radical Transparency</span>
+      <h2>Rust-class speed.<br />With zero cherry-picked benchmarks.</h2>
+      <p class="section-desc">
+        Powered by a Rust bytecode VM with an engine-per-worker architecture. Fast enough that a single small VPS handles workloads that usually require a cluster.
+      </p>
+    </div>
+
+    <div class="bench-wrap">
+      <div class="card">
+        <div>
+          <div class="stat-row">
+            <div class="stat-box">
+              <div class="stat-val">573k<span>/s</span></div>
+              <div class="stat-lbl">JSON responses (16 threads)</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val">241k<span>/s</span></div>
+              <div class="stat-lbl">50-row DB read (cache off)</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-val">0.87<span>ms</span></div>
+              <div class="stat-lbl">p99 server latency (JSON)</div>
+            </div>
+          </div>
+
+          <div id="load-ramp">
+            <div class="ramp-head">
+              <div class="ramp-title">
+                <span data-ramp-label>DB read + HTML render (50 rows, ~3 KB page)</span>
+                <strong><span data-ramp-load>278,887</span> req/s</strong>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="replay-ramp-btn">Replay load ramp</button>
+            </div>
+
+            <div class="bar-chart">
+              <div class="bar-item is-soli" data-max="278887">
+                <div class="bar-meta"><span class="stack-name">Soli</span><strong><span data-served>278,887</span> req/s<span class="p99">p99 1.18 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill soli" style="width: 100%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="192564">
+                <div class="bar-meta"><span class="stack-name">Kemal (Crystal)</span><strong><span data-served>192,564</span> req/s<span class="p99">p99 1.28 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 69.05%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="72263">
+                <div class="bar-meta"><span class="stack-name">Elixir / Phoenix</span><strong><span data-served>72,263</span> req/s<span class="p99">p99 4.40 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 25.91%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="70143">
+                <div class="bar-meta"><span class="stack-name">Express (Node 26)</span><strong><span data-served>70,143</span> req/s<span class="p99">p99 4.04 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 25.15%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="25024">
+                <div class="bar-meta"><span class="stack-name">Rails 8 + Puma</span><strong><span data-served>25,024</span> req/s<span class="p99">p99 15.92 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 8.97%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="11759">
+                <div class="bar-meta"><span class="stack-name">Laravel Octane</span><strong><span data-served>11,759</span> req/s<span class="p99">p99 19.04 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 4.22%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="10896">
+                <div class="bar-meta"><span class="stack-name">Django 6</span><strong><span data-served>10,896</span> req/s<span class="p99">p99 19.72 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 3.91%;"></div></div>
+              </div>
+            </div>
+
+            <p class="ramp-caption">
+              One 32-thread machine, 16 threads per stack, pinned cores, uncached Soli DB+HTML reads 228,622 req/s (9.1&times; Rails). DB Create throughput: Soli 265,965 req/s vs Phoenix 124,305 req/s.
             </p>
+          </div>
         </div>
-        <div style="display: flex; flex-wrap: wrap; gap: 40px 80px;">
-            <a href="/docs/getting-started/benchmarks">
-                <div class="lp-serif" style="font-weight: 600; font-size: clamp(36px, 4.4vw, 56px); letter-spacing: -0.02em;">573,411</div>
-                <div style="margin-top: 4px; font-size: 16px; color: var(--ink-soft);">JSON responses a second, one server</div>
-            </a>
-            <a href="/docs/getting-started/benchmarks">
-                <div class="lp-serif" style="font-weight: 600; font-size: clamp(36px, 4.4vw, 56px); letter-spacing: -0.02em;">265,965</div>
-                <div style="margin-top: 4px; font-size: 16px; color: var(--ink-soft);">Database writes a second, one server</div>
-            </a>
+
+        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="/docs/getting-started/benchmarks" class="btn btn-secondary">Inspect full benchmark protocol &rarr;</a>
         </div>
+      </div>
+
+      <div class="card honesty-card">
+        <div>
+          <span class="card-badge green">We&rsquo;d rather tell you upfront</span>
+          <h3>Where Soli does NOT win yet.</h3>
+          <p>
+            Senior engineers hate hype. Our docs publish every benchmark cell we tie or lose and every gap against Rails so you can evaluate Soli with eyes open:
+          </p>
+          <ul class="honesty-list">
+            <li><strong>Ecosystem size:</strong> Rails has 20 years of niche third-party gems; Soli covers the core 80% natively instead.</li>
+            <li><strong>SQL parity ceiling:</strong> Composite primary keys aren&rsquo;t modeled in the ORM &mdash; drop down to <code>find_by_sql</code> when needed.</li>
+            <li><strong>Full protocol transparency:</strong> Kemal ties Soli on bare JSON (within 1.2% noise) and beats every uncached template engine; Express edges WebSocket echo by 2%. Every caveat and fixed measurement bug is published.</li>
+          </ul>
+        </div>
+        <a href="/docs/getting-started/comparison" class="btn btn-secondary" style="width: fit-content;">Read &ldquo;How Soli Compares&rdquo; &rarr;</a>
+      </div>
     </div>
+  </div>
 </section>
 
-<!-- SoliDB -->
-<section class="lp-section">
-    <div class="lp-wrap">
-        <div style="display: flex; flex-direction: column; gap: 20px; max-width: 860px; margin-bottom: 48px;">
-            <h2 class="lp-h2">Runs on SoliDB, or on the database you already have</h2>
-            <p class="lp-lead">
-                SoliDB is our own distributed, ACID-compliant database, also written in Rust. Documents, graph, vector search,
-                time series, full-text and blobs all sit behind one ORM. The same models also run on
-                <strong>PostgreSQL</strong>, <strong>MySQL</strong>, and <strong>SQLite</strong>, including straight onto the
-                tables of a database you already have.
-            </p>
+<!-- Production Proof & Engineering Rigor -->
+<section id="production" class="lp-sec">
+  <div class="container">
+    <div class="split-2">
+      <div class="card">
+        <div>
+          <span class="card-badge green">Dogfooded in Production</span>
+          <h3>Not a toy language. It runs our business.</h3>
+          <p>
+            Soli powers real multi-tenant production products built by Solisoft &mdash; including <strong>Bonfire</strong> (real-time project management SaaS in 9 languages), <strong>SoliCRM</strong>, and Factur-X invoicing apps. Every feature in the framework exists because a real product needed it in production.
+          </p>
         </div>
-
-        <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px;" class="lp-six">
-            <div class="lp-mini"><strong>Documents</strong><span>JSON store</span></div>
-            <div class="lp-mini"><strong>Graph</strong><span>Edges &amp; traversal</span></div>
-            <div class="lp-mini"><strong>Vector</strong><span>HNSW search</span></div>
-            <div class="lp-mini"><strong>Time series</strong><span>Metrics &amp; logs</span></div>
-            <div class="lp-mini"><strong>Full-text</strong><span>Search engine</span></div>
-            <div class="lp-mini"><strong>Blobs</strong><span>File storage</span></div>
+        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="https://bonfire-app.pro" target="_blank" rel="noopener" class="btn btn-secondary">Visit bonfire-app.pro &nearr;</a>
+          <a href="/demos" class="btn btn-ghost">See live demos &rarr;</a>
         </div>
+      </div>
 
-        <div class="lp-grid-3" style="margin-bottom: 32px;">
-            <div class="lp-card">
-                <h3 class="lp-h3" style="font-size: 20px;">SoliDB</h3>
-                <p>The full surface: graph, vector, columnar, time series, raw SDBQL, live queries.</p>
-            </div>
-            <div class="lp-card">
-                <h3 class="lp-h3" style="font-size: 20px;">Postgres, MySQL &amp; SQLite</h3>
-                <p>Document tables with CRUD, filters, aggregates, eager loads, transactions, migrations, and background jobs. SQLite needs no server, just a file.</p>
-            </div>
-            <div class="lp-card">
-                <h3 class="lp-h3" style="font-size: 20px;">Your existing schema</h3>
-                <p>Declare <code>table "orders"</code> and models map to real columns, introspected at boot, no DDL ever issued.</p>
-            </div>
+      <div class="card">
+        <div>
+          <span class="card-badge hot">Hardened Every Day</span>
+          <h3>Tested, fuzzed, and audited before release.</h3>
+          <p>
+            Every lockfile (runtime, Edge Worker, PDF engine, fuzzer) runs <code>cargo audit --deny warnings</code> daily, RSA/PAdES signing runs constant-time via <code>ring</code>, and spreadsheets &amp; uploads stay confined inside the app&rsquo;s file jail.
+          </p>
         </div>
-
-        <div class="lp-code">
-            <div class="lp-code-bar"><span>app/models/user.sl</span></div>
-<pre><code><span class="k">class</span> <span class="n">User &lt; Model</span>
-  <span class="n">validates(</span><span class="s">"email"</span><span class="n">, { </span><span class="s">"presence"</span><span class="n">: true, </span><span class="s">"uniqueness"</span><span class="n">: true })</span>
-  <span class="n">before_save(</span><span class="s">"normalize_email"</span><span class="n">)</span>
-
-  <span class="k">def</span> <span class="n">normalize_email</span>
-    <span class="v">@email</span> <span class="n">= </span><span class="v">@email</span><span class="n">.trim.downcase</span> <span class="k">unless</span> <span class="v">@email</span><span class="n">.blank?</span>
-  <span class="k">end</span>
-<span class="k">end</span>
-
-<span class="c"># Chainable query builder: one query, same code on every adapter</span>
-<span class="n">admins = User</span>
-  <span class="n">.where({ </span><span class="s">"role"</span><span class="n">: </span><span class="s">"admin"</span><span class="n"> })</span>
-  <span class="n">.order(</span><span class="s">"created_at"</span><span class="n">, </span><span class="s">"desc"</span><span class="n">)</span>
-  <span class="n">.limit(20).all</span>
-
-<span class="c"># Point a model at a database you already have</span>
-<span class="k">class</span> <span class="n">Order &lt; Model</span>
-  <span class="n">connection </span><span class="s">"legacy"</span>
-  <span class="n">table </span><span class="s">"orders"</span>
-<span class="k">end</span></code></pre>
+        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="/docs/getting-started/changelog" class="btn btn-secondary">Read the changelog &rarr;</a>
+          <a href="/docs/security/defaults" class="btn btn-ghost">Security defaults &rarr;</a>
         </div>
-
-        <div style="display: flex; flex-wrap: wrap; gap: 28px; margin-top: 32px;">
-            <a href="/docs/database/models" class="lp-link">Soli ORM docs &rarr;</a>
-            <a href="/docs/database/multi-database" class="lp-link">Postgres, MySQL, SQLite &amp; multi-DB &rarr;</a>
-            <a href="https://solidb.solisoft.net/docs" target="_blank" rel="noopener" class="lp-link">SoliDB documentation &nearr;</a>
-        </div>
+      </div>
     </div>
+
+    <ul class="proof-strip" role="list">
+      <li>
+        <strong>10,000+ tests</strong>
+        <span>Rust and Soli specs on every commit against real PostgreSQL, MySQL, and SQLite servers.</span>
+      </li>
+      <li>
+        <strong>Real browsers</strong>
+        <span>End-to-end specs drive Chrome through LiveView, navigation, uploads, and the dev bar.</span>
+      </li>
+      <li>
+        <strong>Nightly fuzzing</strong>
+        <span>The lexer, parser, templates, and JSON reader take hostile input every night.</span>
+      </li>
+      <li>
+        <strong>Daily audits</strong>
+        <span><code>cargo audit --deny warnings</code> guards every Cargo.lock; known advisories never ship.</span>
+      </li>
+    </ul>
+  </div>
 </section>
 
-<!-- Live view -->
-<section id="live-view-demo" class="lp-section lp-night">
-    <div class="lp-wrap">
-        <div style="display: flex; flex-direction: column; gap: 20px; max-width: 800px; margin-bottom: 48px;">
-            <div class="lp-eyebrow">LiveView</div>
-            <h2 class="lp-h2">This counter is live, right now</h2>
-            <p class="lp-lead">
-                A reactive component rendered on the server and updated over a WebSocket. You write no JavaScript. The
-                ~7&nbsp;KB (gzipped) client is served by the binary and loads only on pages that use it. Type in the field:
-                every keystroke goes to the server, and the update lands without moving your focus or caret.
-            </p>
-        </div>
-
-        <div class="lp-split" style="align-items: start;">
-            <div>
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>Live demo &middot; /live/socket/counter</span></div>
-                    <div style="padding: 32px;" id="live-counter-container" data-live-root data-liveview-manual data-liveview-url="/live/socket/counter">
-                        <div style="text-align: center;">
-                            <div style="margin-bottom: 24px; font-family: 'Fraunces', serif; font-weight: 700; font-size: 64px; line-height: 1;">...</div>
-                            <p style="margin: 0; font-size: 14px; color: #A69C8C;">Connecting...</p>
-                        </div>
-                    </div>
-                </div>
-                <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 20px;">
-                    <div class="lp-mini"><strong>0 JS</strong><span>Written</span></div>
-                    <div class="lp-mini"><strong>Server</strong><span>State</span></div>
-                    <div class="lp-mini"><strong>~7KB</strong><span>Client (gzipped)</span></div>
-                </div>
-            </div>
-
-            <div>
-                <div class="lp-code">
-                    <div class="lp-code-bar"><span>app/views/live/counter.html.slv</span></div>
-<pre><code><span class="c">&lt;!-- That's the whole component. --&gt;</span>
-<span class="c">&lt;div</span> <span class="k">class=</span><span class="s">"counter"</span><span class="c">&gt;</span>
-  <span class="c">&lt;h2&gt;</span><span class="v">&lt;%= count %&gt;</span><span class="c">&lt;/h2&gt;</span>
-  <span class="c">&lt;button</span> <span class="k">soli-click=</span><span class="s">"decrement"</span><span class="c">&gt;</span>-<span class="c">&lt;/button&gt;</span>
-  <span class="c">&lt;button</span> <span class="k">soli-click=</span><span class="s">"increment"</span><span class="c">&gt;</span>+<span class="c">&lt;/button&gt;</span>
-<span class="c">&lt;/div&gt;</span></code></pre>
-                </div>
-                <p style="margin: 24px 0 0; font-size: 15px; line-height: 1.6; color: #C9BFAE;">
-                    The server holds the state; the client morphs the DOM in place, so focus and widget state inside the region
-                    survive every update. A second live demo, a server clock pushing 20 updates a second, runs in the
-                    <a href="/docs/core-concepts/liveview" class="lp-link" style="display: inline;">LiveView docs</a>.
-                </p>
-            </div>
-        </div>
+<!-- CTO / Team FAQ -->
+<section id="faq" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">For CTOs &amp; Tech Leads</span>
+      <h2>Answering the hard questions first.</h2>
     </div>
+
+    <div class="faq-grid">
+      <div class="card faq-item">
+        <h4>Isn&rsquo;t adopting a new language risky for hiring?</h4>
+        <p>
+          Soli is deliberately small and reads like Ruby with optional types. Any Rails, Python, or Laravel developer becomes productive on day one &mdash; and because everything is convention-driven, there&rsquo;s no custom architecture to reverse-engineer.
+        </p>
+      </div>
+      <div class="card faq-item">
+        <h4>What about the bus factor &amp; long-term support?</h4>
+        <p>
+          Soli is 100% MIT open source and written in clean, standard Rust. You can inspect, fork, or patch the runtime yourself at any time &mdash; and commercial support &amp; consulting are available directly from Solisoft.
+        </p>
+      </div>
+      <div class="card faq-item">
+        <h4>Why SoliDB by default &mdash; and can I still use PostgreSQL?</h4>
+        <p>
+          SoliDB is our first-class target: one Rust server gives you documents, graph, HNSW vector search, time-series, full-text, and blobs over our native MessagePack driver. Still, you&rsquo;re never locked in &mdash; switch to PostgreSQL, MySQL, SQLite, or Cloudflare D1 with one env var whenever you prefer.
+        </p>
+      </div>
+      <div class="card faq-item">
+        <h4>How do I deploy a Soli app?</h4>
+        <p>
+          Ship one static binary alongside your app directory (or build for Cloudflare Workers). No Ruby version manager, no container bloat, no separate worker/cache infrastructure to babysit.
+        </p>
+      </div>
+    </div>
+  </div>
 </section>
 
-<!-- CTA -->
-<section style="padding-bottom: clamp(64px, 9vw, 120px);">
-    <div class="lp-wrap">
-        <div class="lp-cta">
-            <h2 class="lp-h2">Build something this afternoon.</h2>
-            <p style="margin: 0; font-size: 18px;">One binary to install, one line to a new app. The doctrine comes with it.</p>
-            <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 14px;">
-                <a href="/docs/getting-started/installation" class="lp-btn lp-btn-solid">Install Soli</a>
-                <a href="/docs" class="lp-btn lp-btn-line">Read the docs</a>
-            </div>
-        </div>
+<!-- Final CTA -->
+<section class="lp-sec" style="padding-top: 24px;">
+  <div class="container">
+    <div class="final-cta">
+      <h2>Ship your next app with one binary and zero glue code.</h2>
+      <p>
+        Install Soli in 10 seconds, scaffold a full app with Tailwind and tests, and judge the developer experience for yourself.
+      </p>
+      <div class="hero-ctas" style="margin-bottom: 0;">
+        <a href="/docs/getting-started/installation" class="btn btn-primary">Read the Quick Start &rarr;</a>
+        <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener" class="btn btn-secondary">Star on GitHub</a>
+      </div>
     </div>
+  </div>
 </section>
 
 <script>
-    // Copy the "soli new" command from the hero chip.
-    // Hero load ramp: the load climbs exponentially and every bar follows it up
-    // to the throughput its stack was measured at. The markup is the finished
-    // state; the ramp plays once, when the panel comes into view.
-    (function () {
-        var ramp = document.getElementById("load-ramp");
-        if (!ramp) return;
-        var lanes = Array.prototype.map.call(ramp.querySelectorAll(".lp-lane"), function (lane) {
-            return { el: lane, max: Number(lane.dataset.max), bar: lane.querySelector(".lp-lane-bar"), served: lane.querySelector("[data-served]") };
+  (function () {
+    // 1. Interactive code tabs
+    var tabs = document.querySelectorAll('.tab-btn');
+    var panels = document.querySelectorAll('.code-panel');
+    var filenameEl = document.getElementById('code-filename');
+
+    tabs.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        tabs.forEach(function (t) {
+          t.classList.remove('active');
+          t.setAttribute('aria-selected', 'false');
         });
-        var loadText = ramp.querySelector("[data-ramp-load]");
-        var label = ramp.querySelector("[data-ramp-label]");
-        var doneLabel = label.textContent;
-        var top = lanes[0].max; // Soli's lane comes first and sets the scale
-        var frame = 0;
+        panels.forEach(function (p) {
+          p.classList.remove('active');
+        });
+        btn.classList.add('active');
+        btn.setAttribute('aria-selected', 'true');
+        var panel = document.getElementById('tab-' + btn.dataset.tab);
+        if (panel) panel.classList.add('active');
+        if (filenameEl) filenameEl.textContent = btn.dataset.file;
+      });
+    });
 
-        function fmt(n) { return Math.round(n).toLocaleString("en-US"); }
-        function loadAt(p) { return top * (Math.exp(5 * p) - 1) / (Math.exp(5) - 1); }
+    // 2. Copy CLI command
+    window.copyInstall = function (btn) {
+      var cmdEl = document.getElementById('install-cmd');
+      if (!cmdEl || !navigator.clipboard) return;
+      navigator.clipboard.writeText(cmdEl.textContent).then(function () {
+        var old = btn.textContent;
+        btn.textContent = 'Copied!';
+        btn.style.color = '#34d399';
+        setTimeout(function () {
+          btn.textContent = old;
+          btn.style.color = '';
+        }, 1800);
+      });
+    };
 
-        function paint(p) {
-            var load = loadAt(p);
-            loadText.textContent = fmt(load);
-            lanes.forEach(function (lane) {
-                var served = Math.min(load, lane.max);
-                lane.bar.style.width = (served / top * 100) + "%";
-                lane.served.textContent = fmt(served);
-                lane.el.classList.toggle("is-capped", load >= lane.max);
-            });
-        }
+    // 3. Benchmark load ramp replay
+    var ramp = document.getElementById('load-ramp');
+    if (ramp) {
+      var lanes = Array.prototype.map.call(ramp.querySelectorAll('.bar-item'), function (item) {
+        return {
+          max: Number(item.dataset.max),
+          bar: item.querySelector('.bar-fill'),
+          served: item.querySelector('[data-served]')
+        };
+      });
+      var loadText = ramp.querySelector('[data-ramp-load]');
+      var label = ramp.querySelector('[data-ramp-label]');
+      var replayBtn = document.getElementById('replay-ramp-btn');
+      var doneLabel = label ? label.textContent : '';
+      var top = lanes.length ? lanes[0].max : 278887;
+      var frame = 0;
 
-        function play() {
-            cancelAnimationFrame(frame);
-            ramp.classList.add("is-running");
-            label.textContent = "Load, ramping up";
-            var start = performance.now();
-            (function tick(now) {
-                var p = Math.min(1, Math.max(0, (now - start) / 7000));
-                paint(p);
-                if (p < 1) { frame = requestAnimationFrame(tick); return; }
-                ramp.classList.remove("is-running");
-                label.textContent = doneLabel;
-            })(start);
-        }
+      function fmt(n) { return Math.round(n).toLocaleString('en-US'); }
+      function loadAt(p) { return top * (Math.exp(5 * p) - 1) / (Math.exp(5) - 1); }
 
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) return;
-        new IntersectionObserver(function (entries, observer) {
-            if (!entries[0].isIntersecting) return;
-            observer.disconnect();
-            play();
+      function paint(p) {
+        var load = loadAt(p);
+        if (loadText) loadText.textContent = fmt(load);
+        lanes.forEach(function (lane) {
+          var served = Math.min(load, lane.max);
+          lane.bar.style.width = (served / top * 100) + '%';
+          lane.served.textContent = fmt(served);
+        });
+      }
+
+      function playRamp() {
+        cancelAnimationFrame(frame);
+        if (label) label.textContent = 'Ramping load — each stack stops at its measured ceiling';
+        var start = performance.now();
+        (function tick(now) {
+          var p = Math.min(1, Math.max(0, (now - start) / 4500));
+          paint(p);
+          if (p < 1) {
+            frame = requestAnimationFrame(tick);
+            return;
+          }
+          if (label) label.textContent = doneLabel;
+        })(start);
+      }
+
+      if (replayBtn) replayBtn.addEventListener('click', playRamp);
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+        new IntersectionObserver(function (entries, obs) {
+          if (!entries[0].isIntersecting) return;
+          obs.disconnect();
+          playRamp();
         }, { threshold: 0.35 }).observe(ramp);
-    })();
-
-    function copyNewAppCmd(btn) {
-        const cmd = 'soli new blog && soli serve blog';
-        navigator.clipboard.writeText(cmd).then(() => {
-            const label = btn.querySelector('[data-copy-label]');
-            if (!label) return;
-            label.textContent = 'Copied';
-            setTimeout(() => { label.textContent = 'Copy'; }, 1400);
-        });
+      }
     }
 
-    // The agents section shows its lint findings once `soli lint` has been typed.
-    (function () {
-        const src = document.querySelector('#agents .ag-src');
-        if (!src) return;
-        src.classList.add('ag-armed');
-        src.addEventListener('typed', () => src.classList.add('ag-done'));
-    })();
-
-    // Typing animation for the terminal demo.
-    (function () {
-        const typeElements = document.querySelectorAll('.type-animation');
-
-        const observer = new IntersectionObserver((entries) => {
-            entries.forEach(entry => {
-                if (entry.isIntersecting) {
-                    const el = entry.target;
-                    if (!el.dataset.typed) {
-                        el.dataset.typed = "true";
-                        typeText(el);
-                    }
-                }
-            });
-        }, { threshold: 0.5 });
-
-        typeElements.forEach(el => observer.observe(el));
-
-        function typed(element) {
-            element.dispatchEvent(new CustomEvent('typed', { bubbles: true }));
+    // 4. Connect live LiveView demo (/live/socket/counter)
+    function connectLiveRoots() {
+      document.querySelectorAll('[data-liveview-url][data-liveview-manual]').forEach(function (el) {
+        if (el.dataset.lvConnected) return;
+        el.dataset.lvConnected = '1';
+        var url = el.getAttribute('data-liveview-url');
+        if (url.startsWith('/')) {
+          var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+          url = protocol + '//' + location.host + url;
         }
+        window.live(url, { rootElement: el });
+      });
+    }
 
-        function typeText(element) {
-            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                element.classList.remove('invisible');
-                typed(element);
-                return;
-            }
-            const text = element.textContent;
-            element.textContent = '';
-            element.classList.remove('invisible');
-
-            let i = 0;
-            function type() {
-                if (i < text.length) {
-                    element.textContent += text.charAt(i);
-                    i++;
-                    setTimeout(type, Math.random() * 20 + 10);
-                } else {
-                    typed(element);
-                }
-            }
-            type();
-        }
-    })();
-
-    // Connect LiveView roots. The LiveView client only auto-connects on
-    // DOMContentLoaded, which never re-fires after an instant-nav <body>
-    // swap — so roots are marked data-liveview-manual and connected by hand
-    // here. No layout ships the client; this loader fetches the binary's
-    // built-in /live/client.js on demand for the pages that need it.
-    (function () {
-        function connectLiveRoots() {
-            document.querySelectorAll('[data-liveview-url][data-liveview-manual]').forEach(function (el) {
-                if (el.dataset.lvConnected) return;
-                el.dataset.lvConnected = '1';
-                let url = el.getAttribute('data-liveview-url');
-                if (url.startsWith('/')) {
-                    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-                    url = protocol + '//' + location.host + url;
-                }
-                window.live(url, { rootElement: el });
-            });
-        }
-
-        if (window.live) {
-            connectLiveRoots();
-            return;
-        }
-        let loader = document.getElementById('__livejs-loader');
-        if (!loader) {
-            loader = document.createElement('script');
-            loader.id = '__livejs-loader';
-            loader.src = '/live/client.js';
-            document.head.appendChild(loader);
-        }
-        loader.addEventListener('load', connectLiveRoots, { once: true });
-    })();
+    if (window.live) {
+      connectLiveRoots();
+    } else {
+      var loader = document.getElementById('__livejs-loader');
+      if (!loader) {
+        loader = document.createElement('script');
+        loader.id = '__livejs-loader';
+        loader.src = '/live/client.js';
+        document.head.appendChild(loader);
+      }
+      loader.addEventListener('load', connectLiveRoots, { once: true });
+    }
+  })();
 </script>
