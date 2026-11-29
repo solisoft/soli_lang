@@ -118,6 +118,38 @@ FOR x IN 1..10 COLLECT AGGREGATE p = PERCENTILE(x, 90), a = APPROX_COUNT_DISTINC
   `MEDIAN` of the same expression in one COLLECT keep (and count) its
   numbers once.
 
+**After 3.1.2** (observed on a build of `main`, 2026-11-29) AGGREGATE also
+takes what used to need `INTO g`: `ARG_MAX(v, by)` / `MAX_BY`, `ARG_MIN(v,
+by)` / `MIN_BY` (v of the row with the extreme `by`; null `by` skipped; a tie
+keeps the earliest row's), `COUNT_IF(cond)`, `SUM_IF` / `AVG_IF` / `MIN_IF` /
+`MAX_IF` / `COUNT_DISTINCT_IF(x, cond)` (truthy `cond` only), `ANY_VALUE(x)`
+(first non-null), `FIRST(x)` / `LAST(x)` (first / last row, null included),
+`BOOL_AND(x)` / `EVERY`, `BOOL_OR(x)` (null for a group of nulls) and
+`STRING_AGG(x[, sep[, distinct]])` / `GROUP_CONCAT` (non-null values as text,
+`","` by default; null for none):
+
+```sdbql
+FOR o IN (FOR x IN orders SORT x.at RETURN x)      -- row order for FIRST / STRING_AGG
+  COLLECT c = o.c AGGREGATE latest = ARG_MAX(o.s, o.at), paid = COUNT_IF(o.s == "paid"),
+    paid_total = SUM_IF(o.t, o.s == "paid"), first = FIRST(o.tag),
+    some_tag = ANY_VALUE(o.tag), all_ok = BOOL_AND(o.ok), tags = STRING_AGG(o.tag, ", ")
+  RETURN {c, latest, paid, paid_total, first, some_tag, all_ok, tags}
+-- [{"c":"a","latest":"paid","paid":2,"paid_total":17,"first":"y","some_tag":"y","all_ok":false,"tags":"y, x, x"},
+--  {"c":"b","latest":"paid","paid":1,"paid_total":20,"first":"z","some_tag":"z","all_ok":true,"tags":"z"}]
+```
+
+- FIRST, LAST and STRING_AGG follow the order rows reach the COLLECT; over a
+  collection that is key order, and generated UUIDv7 keys of one millisecond
+  are not in insertion order. `SORT` before `COLLECT` is a parse error
+  (`Unexpected token: Collect`): sort in a subquery, as above.
+- `COUNT_DISTINCT_IF(x, c)` ≠ `COUNT_DISTINCT(c ? x : null)`: the ternary
+  counts the skipped rows as one `null` value.
+- `ARG_MAX(o.s)` → `400 "The aggregate ARG_MAX takes two arguments"`;
+  `STRING_AGG(o.s, o.c)` → `400 "… takes a constant or a bind variable after
+  its first argument"`.
+- The two-argument ones decode their fields (no typed read, one thread); the
+  others merge exactly in parallel scans, ROLLUP / CUBE and sharded COLLECT.
+
 **A full-scan COLLECT streams** (after 2.7.2): `FOR x IN c [FILTER …|LET …]*
 COLLECT …` folds each document into its group as it is read and decodes only
 the fields the clauses use. Memory is the groups (plus what `INTO` and list
