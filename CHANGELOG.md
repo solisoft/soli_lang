@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.43.5] - 2026-11-29
+
+### Performance
+- **`delete_blob` goes over the native driver.** `Solidb#delete_blob` (and the attachment helpers of `uploads_prelude`, which call it when a file is replaced or removed) sent `DELETE /_api/database/{db}/document/{coll}/{key}` over HTTP even with the driver on. SoliDB up to 3.1.1 compacted the collection before answering that request, about 800 ms per deleted file in an app. When the instance is the ORM's own endpoint (`targets_orm_endpoint`: same host and database) and the driver is on, `delete_blob_over_driver` sends the driver's document delete, which removes the blob's chunks the same way and never compacted. Another host or database, or the driver off or unreachable, stays on HTTP. `tests/builtins/solidb_client_spec.sl`: the other blobs of the collection stay whole, a missing blob raises `Delete blob failed`.
+
 ## [2.43.4] - 2026-11-28
 
 ### Fixed

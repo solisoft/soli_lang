@@ -236,6 +236,38 @@ fn targets_orm_endpoint(host: &str, database: &str) -> bool {
     client.base_url().trim_end_matches('/') == orm.trim_end_matches('/')
 }
 
+/// Delete a file over the native driver when this Solidb instance is the
+/// ORM's own endpoint. A file is a document of a blob collection, and the
+/// driver's document delete takes its chunks with it, as HTTP's does. HTTP's
+/// also compacted the collection before answering (SoliDB up to 3.1.1),
+/// which cost ~800 ms per deleted file in an app. `None`: use HTTP — another
+/// host or database, the driver off or unreachable.
+fn delete_blob_over_driver(
+    host: &str,
+    database: &str,
+    collection: &str,
+    blob_id: &str,
+) -> Option<Result<(), String>> {
+    #[cfg(feature = "solidb-driver")]
+    {
+        if !targets_orm_endpoint(host, database) {
+            return None;
+        }
+        crate::interpreter::builtins::model::crud::mark_durable_write();
+        let url = format!(
+            "/_api/database/{}/document/{}/{}",
+            database, collection, blob_id
+        );
+        crate::solidb_driver::try_delete(collection, blob_id)
+            .map(|r| r.map(|_| ()).map_err(|e| e.document_error(&url)))
+    }
+    #[cfg(not(feature = "solidb-driver"))]
+    {
+        let _ = (host, database, collection, blob_id);
+        None
+    }
+}
+
 fn should_coalesce_raw_query(host: &str, database: &str, sdbql: &str) -> bool {
     crate::interpreter::builtins::model::batch::is_active()
         && !sdbql_is_data_modification(sdbql)
@@ -1713,6 +1745,13 @@ fn register_solidb_class(env: &mut Environment) {
                                 ))
                             }
                         };
+                        if let Some(result) =
+                            delete_blob_over_driver(&host, &database, &collection, &blob_id)
+                        {
+                            return result
+                                .map(|()| Value::String("OK".into()))
+                                .map_err(|e| format!("Delete blob failed: {}", e));
+                        }
                         let auth_username = auth_username.clone();
                         let auth_password = auth_password.clone();
                         exec_db_sync(move || {

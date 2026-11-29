@@ -528,6 +528,23 @@ describe("Solidb client against a server") do
       end
     end
 
+    test("delete_blob leaves the other blobs of the collection whole") do
+      name = collection("client_spec_blob_delete_one", "blob")
+      client = raw_db()
+      kept = Base64.encode("still here")
+      gone_id = client.store_blob(name, Base64.encode("to be deleted"), "gone.bin", "application/octet-stream")
+      kept_id = client.store_blob(name, kept, "kept.bin", "application/octet-stream")
+      assert_eq(client.delete_blob(name, gone_id), "OK")
+      assert_eq(client.get_blob(name, kept_id), kept)
+    end
+
+    test("delete_blob of a blob that does not exist raises") do
+      name = collection("client_spec_blob_delete_missing", "blob")
+      assert_raises("Delete blob failed") do
+        raw_db().delete_blob(name, "00000000-0000-0000-0000-000000000000")
+      end
+    end
+
     test("store_blob refuses a collection that is not a blob collection") do
       name = collection("client_spec_not_blobs")
       assert_raises("is not a blob collection") do
