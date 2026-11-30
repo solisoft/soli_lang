@@ -86,7 +86,7 @@ jobs:
       # so PR branches each pushing an entry is how caches start evicting each
       # other.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -223,7 +223,7 @@ jobs:
       # every other job finishes inside it, so its cold rebuild set the length
       # of the whole run.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: windows-check
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -266,7 +266,7 @@ jobs:
 
       # rust-cache, for the reasons spelled out on the `test` job above.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: clippy
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -328,7 +328,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: edge
           workspaces: edge -> ../target
@@ -413,7 +413,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: engine-parity
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -464,7 +464,7 @@ jobs:
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       # rust-cache, for the reasons spelled out on the `test` job above.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: browser
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -519,7 +519,7 @@ jobs:
 
       # rust-cache, for the reasons spelled out on the `test` job above.
       - name: Cargo cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: ./.github/actions/cargo-cache
         with:
           key: verapdf
           save-if: ${{ github.ref == 'refs/heads/main' }}
