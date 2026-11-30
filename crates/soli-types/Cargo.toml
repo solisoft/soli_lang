@@ -1,0 +1,18 @@
+[package]
+name = "soli-types"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Static type checker, generics, type environment, and XML class typing for Solilang"
+
+[features]
+default = []
+eui = []
+paseto = []
+es = []
+
+[dependencies]
+soli-core = { path = "../soli-core" }
+soli-syntax = { path = "../soli-syntax" }
+soli-xml = { path = "../soli-xml" }

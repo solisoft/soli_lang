@@ -8161,6 +8161,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-lint"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-fmt",
+ "soli-syntax",
+ "soli-types",
+ "tempfile",
+]
+
+[[package]]
 name = "soli-metrics"
 version = "0.1.0"
 dependencies = [
@@ -8229,6 +8242,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-solidb"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-platform",
+ "solidb-client",
+ "urlencoding",
+ "web-time",
+]
+
+[[package]]
 name = "soli-syntax"
 version = "0.1.0"
 dependencies = [
@@ -8244,6 +8273,15 @@ version = "0.1.0"
 dependencies = [
  "soli-ctx",
  "soli-syntax",
+]
+
+[[package]]
+name = "soli-types"
+version = "0.1.0"
+dependencies = [
+ "soli-core",
+ "soli-syntax",
+ "soli-xml",
 ]
 
 [[package]]
@@ -8376,15 +8414,17 @@ dependencies = [
  "soli-ctx",
  "soli-db",
  "soli-fmt",
+ "soli-lint",
  "soli-metrics",
  "soli-native",
  "soli-pdf",
  "soli-platform",
+ "soli-solidb",
  "soli-syntax",
  "soli-template-parser",
+ "soli-types",
  "soli-xml",
  "soli-yaml",
- "solidb-client",
  "tar",
  "tempfile",
  "thiserror 1.0.69",

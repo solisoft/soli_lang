@@ -24,7 +24,7 @@ src/serve/usage.rs LOCAL
 src/serve/usage.rs ROUTE_CACHE
 src/serve/slow_queries.rs SUPPRESSED
 crates/soli-ctx/src/tenant.rs CURRENT
-src/solidb_driver.rs CLIENT
+crates/soli-solidb/src/solidb_driver.rs CLIENT
 
 # Recursion guards of formatting, equality and serialization: back to 0
 # after every synchronous call; the scheduler does not yield while one is

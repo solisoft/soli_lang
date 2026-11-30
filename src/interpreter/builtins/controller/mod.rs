@@ -51,10 +51,20 @@
 //! }
 //! ```
 
-pub mod api_docs;
+pub use soli_lint::api_docs;
 #[allow(clippy::module_inception)]
 pub mod controller;
 pub mod registry;
 
 pub use controller::register_controller_builtins;
 pub use registry::CONTROLLER_REGISTRY;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn old_controller_info_without_docs_still_deserializes() {
+        let json = r#"{"name":"PostsController","class_name":"posts","actions":[],"before_actions":[],"after_actions":[],"layout":null,"action_layouts":[]}"#;
+        let info: super::controller::ControllerInfo = serde_json::from_str(json).unwrap();
+        assert!(info.docs.is_empty());
+    }
+}

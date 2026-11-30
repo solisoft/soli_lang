@@ -8,11 +8,14 @@ members = [
     "crates/soli-ctx",
     "crates/soli-db",
     "crates/soli-fmt",
+    "crates/soli-lint",
     "crates/soli-metrics",
     "crates/soli-native",
     "crates/soli-platform",
+    "crates/soli-solidb",
     "crates/soli-syntax",
     "crates/soli-template-parser",
+    "crates/soli-types",
     "crates/soli-xml",
     "yaml",
     "pdf",
@@ -113,9 +116,9 @@ codegraph = ["dep:soli-codegraph"]
 # be off because `solidb-client` was a path dependency on a sibling checkout,
 # but it is a git dependency now, so release binaries, the Docker image and
 # `cargo install` all carry it. Without it SOLI_DB_DRIVER=1 did nothing.
-solidb-driver = ["dep:solidb-client"]
+solidb-driver = ["soli-solidb/solidb-driver"]
 # PASETO v4 builtins (`Paseto` class). Omit to drop `pasetors` from the link.
-paseto = ["dep:pasetors"]
+paseto = ["dep:pasetors", "soli-types/paseto"]
 # SQL document adapters (Model when SOLI_DB_ADAPTER / database.toml selects them).
 # Pooled by src/db/pool.rs, not r2d2: r2d2 validated every checkout (and
 # r2d2_mysql every check-in), one or two extra round trips per query.
@@ -149,7 +152,7 @@ lsp = ["dep:tower-lsp-server"]
 # `Mailer`, `Imap` and `Pop3` — composing, sending and reading mail.
 # Without it the mailer prelude is empty and the three classes are absent.
 mail = ["dep:mail-builder", "dep:mail-parser"]
-eui = ["dep:eui-proto", "dep:eui-score", "dep:blake3"]
+eui = ["dep:eui-proto", "dep:eui-score", "dep:blake3", "soli-types/eui"]
 # Native typed kernels: a top-level function typed Int/Float/Bool end to end
 # that only does arithmetic, comparisons, branches and loops is compiled to
 # machine code with Cranelift when a script loads (src/native/). Off, every
@@ -157,7 +160,7 @@ eui = ["dep:eui-proto", "dep:eui-score", "dep:blake3"]
 native = ["soli-native/native"]
 # `ES`, the driver for es (github.com/solisoft/event_stream): produce and
 # consume over its binary protocol, topics and consumer groups over HTTP.
-es = ["dep:es-client"]
+es = ["dep:es-client", "soli-types/es"]
 # The EUI window inside the soli binary, for `soli desktop build --eui`:
 # winit, wgpu and the client crates. Servers do not need it.
 eui-desktop = ["eui", "dep:eui-client"]
@@ -257,12 +260,7 @@ pkcs8 = "0.10"
 base64 = "0.22"
 rmp-serde = "1"
 
-# Optional: native SoliDB driver transport (feature "solidb-driver").
-# Git dep so CI / `cargo install` work without a sibling SolidB checkout.
-# Local override when developing both repos side by side:
-#   [patch."https://github.com/solisoft/solidb"]
-#   solidb-client = { path = "../db/clients/rust-client" }
-solidb-client = { git = "https://github.com/solisoft/solidb", package = "solidb-client", optional = true }
+# SoliDB client lives in crates/soli-solidb (feature "solidb-driver").
 encoding_rs = "0.8"
 
 # Validation
@@ -340,10 +338,15 @@ soli-fmt = { path = "crates/soli-fmt" }
 soli-metrics = { path = "crates/soli-metrics" }
 # Cross-platform OS primitives and edge virtual env/fs.
 soli-platform = { path = "crates/soli-platform" }
+# SoliDB HTTP and native binary driver clients.
+soli-solidb = { path = "crates/soli-solidb" }
 # Syntax frontend (span, AST, lexer, parser, syntax errors).
 soli-syntax = { path = "crates/soli-syntax" }
 # SLV/ERB template parser, ivar analyzer, and declared-props metadata.
 soli-template-parser = { path = "crates/soli-template-parser" }
+# Static type checker, generics, type environment, and XML class typing.
+soli-types = { path = "crates/soli-types" }
+soli-lint = { path = "crates/soli-lint" }
 # XML core (parser, mutable tree, serializer, projections, XPath).
 soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP

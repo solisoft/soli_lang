@@ -14,7 +14,7 @@
     allow(dead_code, unused_imports, unused_variables, unused_mut)
 )]
 
-pub mod app_layout;
+pub use soli_lint::app_layout;
 pub use soli_syntax::ast;
 pub mod bundle;
 pub use soli_cdp as cdp;
@@ -41,7 +41,7 @@ pub use soli_core::inflect;
 pub mod interpreter;
 pub mod jobs;
 pub use soli_syntax::lexer;
-pub mod lint;
+pub use soli_lint as lint;
 pub mod live;
 #[cfg(feature = "lsp")]
 pub mod lsp;
@@ -61,8 +61,8 @@ pub use soli_ctx::request_local;
 pub mod scaffold;
 pub mod serve;
 #[cfg(feature = "solidb-driver")]
-pub mod solidb_driver;
-pub mod solidb_http;
+pub use soli_solidb::solidb_driver;
+pub use soli_solidb::solidb_http;
 pub use soli_syntax::span;
 pub mod template;
 pub mod types;
@@ -108,8 +108,50 @@ pub fn install_runtime_hooks() {
         },
     });
     crate::db::install_hooks();
+    soli_solidb::hooks::set(soli_solidb::hooks::SolidbHooks {
+        block_on_unit: |fut| crate::interpreter::builtins::http_class::block_on_db(fut),
+        db_http_client: crate::interpreter::builtins::http_class::db_http_client,
+        is_loopback_host: crate::interpreter::builtins::model::db_config::is_loopback_host,
+        current_db_timeout: crate::interpreter::builtins::model::crud::current_db_timeout,
+        mark_durable_write: crate::interpreter::builtins::model::crud::mark_durable_write,
+        mark_if_sdbql_writes: crate::interpreter::builtins::model::crud::mark_if_sdbql_writes,
+        db_scheme_and_host: crate::interpreter::builtins::model::db_config::db_scheme_and_host,
+        get_database_name: crate::interpreter::builtins::model::db_config::get_database_name,
+        normalize_key: |k| crate::interpreter::builtins::model::crud::normalize_key(k).to_string(),
+    });
     soli_metrics::span_log::set_flame_listener_hook(|on| {
         crate::debug::set_thread_listener(crate::debug::FLAME, on);
+    });
+    soli_types::hooks::set(soli_types::hooks::TypesHooks {
+        runtime_globals: crate::types::runtime_globals::runtime_globals,
+        is_builtin_name: crate::types::runtime_globals::is_builtin_name,
+        is_shadowable_builtin: crate::types::runtime_globals::is_shadowable_builtin,
+        is_runtime_class: crate::types::runtime_globals::is_runtime_class,
+        is_runtime_global: crate::types::runtime_globals::is_runtime_global,
+        runtime_calls_bare: crate::types::runtime_globals::runtime_calls_bare,
+        view_globals: crate::types::runtime_globals::view_globals,
+        test_dsl_globals: crate::types::runtime_globals::test_dsl_globals,
+        request_scope_globals: crate::types::runtime_globals::request_scope_globals,
+        migration_globals: crate::types::runtime_globals::migration_globals,
+        is_bare_call_builtin: crate::interpreter::builtins::is_bare_call_builtin,
+        eui_ambient_names: |program| {
+            #[cfg(feature = "eui")]
+            if crate::serve::eui::script::mentions_eui_window(program) {
+                return crate::scaffold::templates::eui::catalogue_def_names();
+            }
+            let _ = program;
+            &[]
+        },
+        es_methods: || {
+            #[cfg(feature = "es")]
+            {
+                &crate::interpreter::builtins::es::ES_METHODS
+            }
+            #[cfg(not(feature = "es"))]
+            {
+                &[]
+            }
+        },
     });
 }
 
@@ -350,6 +392,7 @@ fn check_first_error(program: &ast::Program, level: check::Level) -> Result<(), 
     if level == check::Level::Off {
         return Ok(());
     }
+    install_runtime_hooks();
     let mut checker = types::TypeChecker::new();
     if level == check::Level::Strict {
         checker.require_annotations();
@@ -1033,6 +1076,7 @@ fn type_check_program(
     scope: &CheckScope<'_>,
     level: check::Level,
 ) -> Result<(ast::Program, Vec<error::TypeError>, Vec<SolilangError>), SolilangError> {
+    install_runtime_hooks();
     let program = parse_and_resolve(source, source_path)?;
 
     let mut checker = types::TypeChecker::new();
@@ -1096,25 +1140,7 @@ fn is_migration_path(path: &std::path::Path) -> bool {
 }
 
 /// Whether a path is one `soli test` would run, and so may call the test DSL.
-///
-/// Deliberately a superset of the runner's own rule (every `.sl` under the
-/// tests directory) plus the two file-name conventions, because getting it
-/// wrong in the generous direction costs an unreported `describe` in an odd
-/// place, and in the strict direction costs an error on every spec in the
-/// project.
-pub(crate) fn is_test_path(path: &std::path::Path) -> bool {
-    let in_test_dir = path.components().any(|c| {
-        matches!(
-            c.as_os_str().to_str(),
-            Some("tests") | Some("test") | Some("tests-e2e") | Some("spec")
-        )
-    });
-    let named_like_a_spec = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .is_some_and(|stem| stem.ends_with("_spec") || stem.ends_with("_test"));
-    in_test_dir || named_like_a_spec
-}
+pub(crate) use soli_lint::app_layout::is_test_path;
 
 /// Run a Solilang program through the bytecode VM.
 pub fn run_vm(
@@ -2024,6 +2050,7 @@ pub fn lint_file_with_names(
 
 /// Type check a program without executing.
 pub fn type_check(source: &str) -> Result<(), Vec<error::TypeError>> {
+    install_runtime_hooks();
     let tokens = lexer::Scanner::new(source)
         .scan_tokens()
         .map_err(|_| Vec::new())?;

@@ -24,18 +24,7 @@
 
 use std::sync::OnceLock;
 
-/// One global the runtime installs.
-pub(crate) struct RuntimeGlobal {
-    /// The name the global is bound to.
-    pub name: String,
-    /// When the global is a class, the verbs reachable on it — native statics
-    /// and native instance methods. `None` for anything that is not a class.
-    pub class_verbs: Option<Vec<String>>,
-    /// When the global is a class, the native verbs the engines *run* when
-    /// they are read bare (`is_auto_invocable` or zero arity) — statics first,
-    /// then instance methods. Empty for anything that is not a class.
-    pub bare_verbs: (Vec<String>, Vec<String>),
-}
+pub use soli_types::RuntimeGlobal;
 
 /// The runtime's global namespace. Computed once per process.
 pub(crate) fn runtime_globals() -> &'static [RuntimeGlobal] {
