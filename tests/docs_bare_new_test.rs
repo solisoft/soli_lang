@@ -19,15 +19,15 @@ fn zero_argument_rule(text: &str) -> Option<String> {
     Some(rest[..end].split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// The root `CLAUDE.md`, the guide `soli new` ships and the language docs
-/// give one rule, and it says `Post.new` builds an instance: no `Klass.new()`
-/// exception left.
+/// The guide `soli new` ships and the language docs give one rule, and it
+/// says `Post.new` builds an instance: no `Klass.new()` exception left. (The
+/// repository's own `CLAUDE.md` is for contributors and points at the
+/// `soli-lang` skill instead of restating the language.)
 #[test]
 fn the_guides_and_the_docs_state_one_rule_for_zero_argument_calls() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
     let read = |path: &str| fs::read_to_string(repo.join(path)).unwrap_or_default();
     let rules: Vec<(&str, Option<String>)> = [
-        "CLAUDE.md",
         "src/scaffold/templates/CLAUDE.md",
         "www/docs/soli-language.md",
     ]
@@ -37,14 +37,14 @@ fn the_guides_and_the_docs_state_one_rule_for_zero_argument_calls() {
     let first = rules[0].1.clone().unwrap_or_default();
     assert!(
         first.contains("`Post.new` builds an instance like `Post.new()`"),
-        "CLAUDE.md says a bare `Post.new` builds an instance: {first}"
+        "the shipped CLAUDE.md says a bare `Post.new` builds an instance: {first}"
     );
     assert!(!first.contains("`Klass.new()`"), "{first}");
     for (path, rule) in &rules {
         assert_eq!(
             rule.as_deref(),
             Some(first.as_str()),
-            "{path} states the rule as CLAUDE.md does"
+            "{path} states the rule as the shipped CLAUDE.md does"
         );
     }
     let index = read("www/app/views/docs/language/index.html.slv");

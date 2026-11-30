@@ -5,6 +5,9 @@
 ### Observability
 - **`soli serve --dev` with metrics on (`SOLI_METRICS=1`, DogStatsD or OTLP) measures the lexing and parsing done at boot.** The lexer and parser report through hooks that were installed by the first metrics check, and `--dev` skipped that check until the first request: the whole app was lexed and parsed unmeasured. The hooks are now installed at startup.
 
+### Scaffold
+- **A new app's root `CLAUDE.md` is a fifth of its old size (190 lines, was 970).** It keeps what an agent cannot guess: the verification loop, the generators that exist, the built-in capability index, the Ruby/JS habits that break and the runtime traps. The language tutorial and the per-layer reference (routes, controllers, models, views, middleware, tests) are no longer repeated there: they live in the per-directory `CLAUDE.md` files and `docs/`, and the form builder section moved to `app/views/CLAUDE.md`. Two wrong claims are gone: `0` and `""` are falsy (the old table called them truthy), and `[]` after a valid `save` is falsy too. `soli update docs` refreshes an existing app.
+
 ## [2.43.6] - 2026-11-30
 
 ### Security

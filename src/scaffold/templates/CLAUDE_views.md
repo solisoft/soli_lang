@@ -400,6 +400,46 @@ a full page load (Turbo-Drive style). Write views knowing that:
 
 Full reference: `docs/views.md` → "Instant Navigation".
 
+## Forms
+
+Use the built-in form builder — it derives the URL and verb from the record
+(new → `POST /posts`, persisted → `PATCH /posts/<key>` via a hidden `_method`
+field the server honors) and embeds the CSRF token. Builder calls return
+HTML, so output them with `<%-` (raw), never `<%=`:
+
+```erb
+<%- form_with(post) do |f| -%>
+  <%- f.error_summary() %>
+  <%- f.label("title") %>
+  <%- f.text_field("title", {"placeholder": "Title"}) %>
+  <%- f.errors_for("title") %>
+  <%- f.submit("Save") %>
+<%- end -%>
+```
+
+The `do |f|` block binds the builder and wraps the body in `<form>` +
+`_method` + CSRF token (a bare `do` gives an implicit `f`); `-%>` swallows
+the newline after a tag.
+
+- Field helpers: `text_field`, `email_field`, `password_field`, `number_field`,
+  `date_field`, `datetime_field`, `hidden_field`, `file_field` (+
+  `"multipart": true` on the form), `text_area`, `check_box`, `radio_button`,
+  `select`, `label`, `submit`. Options become HTML attributes; values prefill
+  from the record and are escaped; errored fields get a `field-error` class.
+- Top-level names are flat (`name="title"` → `params["title"]`); bracket
+  names **nest** (`author[name]` → `params["author"]["name"]`, `tags[]` →
+  array). `f.fields_for("author") do |author| ... end` renders them and
+  prefills from the nested document. An unchecked `check_box` submits
+  nothing; read it as `params["published"] == "true"`.
+- Always filter mass-assignment through `permit(params, {"title": true,
+  "author": {"name": true}, "tags": []})` — SoliDB is schemaless, so an
+  unfiltered `Model.create(params)` persists anything a client posts.
+- Delete/logout links: `button_to("Delete", "/posts/" + post["_key"].to_s,
+  {"method": "delete", "confirm": "Are you sure?"})` — never a bare `<a>`.
+- Hand-written `<form method="POST">`? Add `<%- csrf_field() %>` inside it.
+- Partials render in a fresh scope — pass the builder along:
+  `<%- partial("posts/form", { "post": post, "f": f }) %>`.
+
 ## Layouts
 
 Every render runs inside a layout unless explicitly opted out.
