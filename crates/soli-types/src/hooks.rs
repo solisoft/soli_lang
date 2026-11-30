@@ -47,10 +47,7 @@ pub fn set(hooks: TypesHooks) {
 
 #[inline]
 pub fn runtime_globals() -> &'static [RuntimeGlobal] {
-    HOOKS
-        .get()
-        .map(|h| (h.runtime_globals)())
-        .unwrap_or(&[])
+    HOOKS.get().map(|h| (h.runtime_globals)()).unwrap_or(&[])
 }
 
 #[inline]
@@ -100,10 +97,7 @@ pub fn request_scope_globals() -> &'static [&'static str] {
 
 #[inline]
 pub fn migration_globals() -> &'static [&'static str] {
-    HOOKS
-        .get()
-        .map(|h| (h.migration_globals)())
-        .unwrap_or(&[])
+    HOOKS.get().map(|h| (h.migration_globals)()).unwrap_or(&[])
 }
 
 #[inline]

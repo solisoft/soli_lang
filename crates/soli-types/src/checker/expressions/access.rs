@@ -154,11 +154,7 @@ impl TypeChecker {
                         // the String/Array/Hash methods (`builtin_member_type`).
                         if !called_with_args
                             && !method.params.is_empty()
-                            && crate::hooks::runtime_calls_bare(
-                                owner,
-                                name,
-                                method.is_static,
-                            )
+                            && crate::hooks::runtime_calls_bare(owner, name, method.is_static)
                         {
                             return Ok(method.return_type.clone());
                         }
@@ -245,9 +241,9 @@ impl TypeChecker {
                         params: signature.params.clone(),
                         return_type: Box::new(signature.return_type.clone()),
                     };
-                    return Ok(collapse_zero_arg_method(
-                        crate::generics::substitute(&ty, &bindings),
-                    ));
+                    return Ok(collapse_zero_arg_method(crate::generics::substitute(
+                        &ty, &bindings,
+                    )));
                 }
                 match name {
                     "class" | "inspect" | "to_s" | "to_string" => Ok(Type::String),

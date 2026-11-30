@@ -267,9 +267,7 @@ pub fn value_to_json(value: &Value) -> Result<serde_json::Value, String> {
                 // A value object is its fields, in declaration order — all of
                 // them: like a hash, it is data the app put there, and a
                 // `value_field` saved without one of them would not read back.
-                if crate::hooks::domain_value_objects_declared()
-                    && borrow.class.is_value_object()
-                {
+                if crate::hooks::domain_value_objects_declared() && borrow.class.is_value_object() {
                     let fields = crate::hooks::domain_value_fields(&borrow);
                     let mut map = serde_json::Map::with_capacity(fields.len());
                     for (k, v) in &fields {

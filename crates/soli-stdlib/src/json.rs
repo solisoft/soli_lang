@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use soli_core::interpreter::environment::Environment;
-use soli_core::interpreter::value::{parse_json, stringify_to_string, Class, NativeFunction, Value};
+use soli_core::interpreter::value::{
+    parse_json, stringify_to_string, Class, NativeFunction, Value,
+};
 
 /// Register the JSON class with static methods.
 /// Escape a JSON document so it can be embedded in an HTML `<script>` body.

@@ -28,8 +28,8 @@ use rust_decimal::Decimal;
 use serde::ser::{SerializeMap, SerializeSeq};
 
 use crate::ast::{Body, Expr, FunctionDecl, MethodDecl, Parameter, TypeAnnotation};
-use crate::opaque::{OpaqueCell, OpaqueRc};
 use crate::interpreter::environment::Environment;
+use crate::opaque::{OpaqueCell, OpaqueRc};
 use crate::span::Span;
 use crate::vm::upvalue::VmClosure;
 
@@ -1269,8 +1269,7 @@ impl Value {
                 }
                 // Two handles on the same XML node are equal (identity, not
                 // structure).
-                crate::hooks::xml_eq(&a.borrow(), &b.borrow())
-                    .unwrap_or(false)
+                crate::hooks::xml_eq(&a.borrow(), &b.borrow()).unwrap_or(false)
             }
             (Value::Method(a), Value::Method(b)) => {
                 *a.receiver == *b.receiver && a.method_name == b.method_name
@@ -1516,8 +1515,7 @@ impl Value {
                 if let Some(xml) = crate::hooks::xml_display(&inst_ref) {
                     return f.write_str(&xml);
                 }
-                if crate::hooks::domain_value_objects_declared()
-                    && inst_ref.class.is_value_object()
+                if crate::hooks::domain_value_objects_declared() && inst_ref.class.is_value_object()
                 {
                     // A value is its fields: `Amount(cents: 500, currency: "EUR")`.
                     write!(f, "{}(", inst_ref.class.name)?;
@@ -2450,10 +2448,7 @@ impl Class {
             }
         }
         let members: Rc<[String]> =
-            crate::hooks::model_members_needing_resolution(
-                &self.name,
-            )
-            .into();
+            crate::hooks::model_members_needing_resolution(&self.name).into();
         let needs = members.iter().any(|member| member == name);
         *self.model_resolved_members.borrow_mut() = Some((generation, members));
         needs
@@ -3655,9 +3650,7 @@ impl Value {
                 }
                 // A value object: its fields, in order, all of them (see
                 // `value_to_json`).
-                if crate::hooks::domain_value_objects_declared()
-                    && borrow.class.is_value_object()
-                {
+                if crate::hooks::domain_value_objects_declared() && borrow.class.is_value_object() {
                     use serde::ser::SerializeMap;
                     let fields = crate::hooks::domain_value_fields(&borrow);
                     let mut map = serializer.serialize_map(Some(fields.len()))?;
@@ -3682,8 +3675,8 @@ impl Value {
             // Resolve a `grouped {}` deferred before writing so JSON.stringify
             // of response assigns that still hold deferred reads does not fail.
             Value::Deferred(cell) => {
-                let resolved = crate::hooks::batch_force(cell)
-                    .map_err(serde::ser::Error::custom)?;
+                let resolved =
+                    crate::hooks::batch_force(cell).map_err(serde::ser::Error::custom)?;
                 serde::Serialize::serialize(&resolved, serializer)
             }
             _ => Err(serde::ser::Error::custom(format!(

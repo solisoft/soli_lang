@@ -54,9 +54,15 @@ fn stdin_cannot_feed_two_inputs() {
 
 const SVG: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>";
 
-/// A scratch directory. Inside `CARGO_TARGET_TMPDIR` it sits under the
-/// package root, the tests' working directory; under the system temp dir it
-/// is outside it.
+/// A base for scratch directories under the package root, the tests' working
+/// directory. Not `CARGO_TARGET_TMPDIR`: since pdf/ joined the workspace that
+/// is the root's target/, outside the package.
+fn under_cwd() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/tmp")
+}
+
+/// A scratch directory. Under [`under_cwd`] it sits inside the tests' working
+/// directory; under the system temp dir it is outside it.
 fn scratch(base: &std::path::Path, name: &str) -> std::path::PathBuf {
     let dir = base.join(format!("render_pdf_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch dir");
@@ -86,7 +92,7 @@ fn render_image(dir: &std::path::Path, src: &str, extra: &[&str]) -> (bool, Stri
 
 #[test]
 fn image_under_the_working_directory_is_drawn() {
-    let dir = scratch(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), "cwd");
+    let dir = scratch(&under_cwd(), "cwd");
     let logo = dir.join("logo.svg");
     std::fs::write(&logo, SVG).expect("svg");
     let (ok, stderr) = render_image(&dir, &format!("file://{}", logo.display()), &[]);
@@ -112,7 +118,7 @@ fn image_outside_the_allowed_directories_is_skipped() {
 
 #[test]
 fn image_on_a_private_address_is_refused() {
-    let dir = scratch(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), "ssrf");
+    let dir = scratch(&under_cwd(), "ssrf");
     for src in [
         "http://127.0.0.1:9/logo.png",
         "http://169.254.169.254/latest/meta-data",
@@ -125,7 +131,7 @@ fn image_on_a_private_address_is_refused() {
 
 #[test]
 fn a_missing_image_dir_is_an_error() {
-    let dir = scratch(std::path::Path::new(env!("CARGO_TARGET_TMPDIR")), "missing");
+    let dir = scratch(&under_cwd(), "missing");
     let (ok, stderr) = render_image(&dir, "data:,", &["--image-dir", "/no/such/dir"]);
     assert!(!ok);
     assert!(stderr.contains("--image-dir"), "{stderr}");

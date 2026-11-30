@@ -192,8 +192,7 @@ impl SoliDBClient {
         // ORM's thread-local `.timeout(secs)` / `db.timeout(secs)` override
         // applies so a Solidb query raised the same way as a Model query is
         // not stuck on the shared client's 10s default.
-        let timeout =
-            timeout.or_else(crate::hooks::current_db_timeout);
+        let timeout = timeout.or_else(crate::hooks::current_db_timeout);
         if let Some(t) = timeout {
             request = request.timeout(t);
         }

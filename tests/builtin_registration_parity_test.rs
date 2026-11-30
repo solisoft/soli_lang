@@ -80,6 +80,9 @@ fn registered_globals() -> BTreeSet<String> {
 
 /// What the two surfaces do not know about, right now.
 fn current_gaps() -> (BTreeSet<String>, BTreeSet<String>) {
+    // The type environment and the linter read the runtime globals through
+    // hooks the binary installs; without them both look empty.
+    solilang::install_runtime_hooks();
     let type_env = TypeEnvironment::new();
     let (mut types, mut lint) = (BTreeSet::new(), BTreeSet::new());
 

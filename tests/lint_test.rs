@@ -8,12 +8,16 @@ use solilang::parser::Parser;
 use std::path::Path;
 
 fn lint(source: &str) -> Vec<LintDiagnostic> {
+    // The linter learns the builtin names through hooks the binary installs.
+    solilang::install_runtime_hooks();
     let tokens = Scanner::new(source).scan_tokens().expect("lexer ok");
     let program = Parser::new(tokens).parse().expect("parser ok");
     Linter::new(source).lint(&program)
 }
 
 fn lint_with_path(source: &str, path: &Path) -> Vec<LintDiagnostic> {
+    // The linter learns the builtin names through hooks the binary installs.
+    solilang::install_runtime_hooks();
     let tokens = Scanner::new(source).scan_tokens().expect("lexer ok");
     let program = Parser::new(tokens).parse().expect("parser ok");
     Linter::new(source)
@@ -241,6 +245,7 @@ fn index(req: Any) -> Any {
 }
 "#;
     // Pretend the source is a controller file so the rule applies.
+    solilang::install_runtime_hooks();
     let tokens = Scanner::new(src).scan_tokens().unwrap();
     let program = Parser::new(tokens).parse().unwrap();
     let diags = Linter::new(src)

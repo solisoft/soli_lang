@@ -11,9 +11,9 @@
 
 use std::collections::HashSet;
 
+use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Argument, Expr, ExprKind, InterpolatedPart};
 use soli_syntax::ast::stmt::{ImportDecl, ImportSpecifier, Parameter, Stmt, StmtKind};
-use crate::{LintDiagnostic, Severity};
 
 fn insert_import_names(decl: &ImportDecl, out: &mut HashSet<String>) {
     match &decl.specifier {
@@ -1030,8 +1030,8 @@ fn collect_pattern_bindings(body: &Expr, out: &mut HashSet<String>) {
 
 #[cfg(test)]
 mod tests {
-    use soli_syntax::lexer::Scanner;
     use crate::Linter;
+    use soli_syntax::lexer::Scanner;
     use soli_syntax::parser::Parser;
 
     fn lint_rules(src: &str) -> Vec<String> {

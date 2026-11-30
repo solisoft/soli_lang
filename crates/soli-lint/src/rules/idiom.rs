@@ -12,9 +12,9 @@
 //! made equivalent at all — nil sits on the other side of the fence either
 //! way — so it states the change instead of hiding it.
 
+use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{BinaryOp, Expr, ExprKind};
 use soli_syntax::ast::stmt::{Stmt, StmtKind};
-use crate::{LintDiagnostic, Severity};
 use soli_syntax::span::Span;
 
 /// `x == null` / `x != null` → prefer `x.nil?` / `!x.nil?`.

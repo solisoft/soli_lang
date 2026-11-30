@@ -150,12 +150,9 @@ fn the_overview_sees_past_the_queue_history() {
         assert_eq!(window.len(), 500);
         assert!(window.iter().all(|r| r["state"] == "done"));
 
-        let seen = crate::jobs::store::attention(
-            &iso_from_unix(now),
-            &iso_from_unix(now - 86_400),
-            500,
-        )
-        .expect("attention");
+        let seen =
+            crate::jobs::store::attention(&iso_from_unix(now), &iso_from_unix(now - 86_400), 500)
+                .expect("attention");
         let keys = |rows: &[serde_json::Value]| -> Vec<String> {
             rows.iter()
                 .map(|r| r["_key"].as_str().unwrap_or("").to_string())
@@ -173,8 +170,7 @@ fn a_duplicate_reads_as_a_field_error_not_driver_text() {
     with_sqlite("constraint-model", || {
         let table = "accounts";
         ensure_table(table).expect("table");
-        ensure_doc_index(table, &["email".to_string()], "idx_accounts_email", true)
-            .expect("index");
+        ensure_doc_index(table, &["email".to_string()], "idx_accounts_email", true).expect("index");
         insert(table, Some("a"), serde_json::json!({ "email": "a@b.c" })).expect("insert");
 
         let err = insert(table, Some("b"), serde_json::json!({ "email": "a@b.c" }))
@@ -293,13 +289,47 @@ fn every_facade_write_arms_the_durable_write_tripwire() {
             crate::db::sql::delete(table, "d").expect("delete");
         });
         wrote("execute_raw", &|| {
-            crate::db::sql::execute_raw("DELETE FROM counters WHERE 1 = 0")
-                .expect("execute_raw");
+            crate::db::sql::execute_raw("DELETE FROM counters WHERE 1 = 0").expect("execute_raw");
         });
 
         clear_durable_commit();
         crate::db::sql::get(table, "c").expect("get");
         crate::db::sql::count(&list_query(table, &[])).expect("count");
         assert!(!had_durable_commit(), "a read must not arm the tripwire");
+    });
+}
+
+/// The model-level counter path stays atomic under concurrency: this is what
+/// `instance.increment`, `decrement` and counter caches call. The adapter's own
+/// test in soli-db (`concurrent_increments_do_not_lose_counts`) calls
+/// `increment_field` directly, so a `cas_field_delta` that went back to a
+/// read-modify-write would pass there and only fail here.
+#[test]
+fn model_counter_increments_survive_concurrency() {
+    use crate::interpreter::builtins::model::crud::cas_field_delta;
+    const THREADS: i64 = 8;
+    const PER_THREAD: i64 = 25;
+
+    with_sqlite("model-increment", || {
+        let table = "counters";
+        ensure_table(table).expect("table");
+        insert(table, Some("hits"), serde_json::json!({ "views": 0 })).expect("seed");
+
+        std::thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    for _ in 0..PER_THREAD {
+                        cas_field_delta(table, "hits", "views", 1).expect("increment");
+                    }
+                });
+            }
+        });
+
+        let doc = get(table, "hits").expect("get").expect("row");
+        assert_eq!(
+            doc["views"].as_i64(),
+            Some(THREADS * PER_THREAD),
+            "every increment must survive"
+        );
     });
 }

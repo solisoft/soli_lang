@@ -214,7 +214,7 @@ fn existing_embedded_names(catalog: &Dictionary) -> Vec<(String, lopdf::ObjectId
     let Some(arr) = ef.get(b"Names").ok().and_then(|o| o.as_array().ok()) else {
         return out;
     };
-    for pair in arr.chunks_exact(2) {
+    for pair in arr.as_chunks::<2>().0 {
         if let (Object::String(name, _), Object::Reference(id)) = (&pair[0], &pair[1]) {
             out.push((String::from_utf8_lossy(name).into_owned(), *id));
         }

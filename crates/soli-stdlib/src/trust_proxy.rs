@@ -27,11 +27,7 @@ use soli_ctx::tenant::TenantValue;
 pub static TRUST_PROXY_ENABLED: TenantValue<bool> = TenantValue::new(trust_proxy_from_env);
 
 fn trust_proxy_from_env() -> bool {
-    parse_trust_proxy_env(
-        soli_platform::env::var("SOLI_TRUST_PROXY")
-            .ok()
-            .as_deref(),
-    )
+    parse_trust_proxy_env(soli_platform::env::var("SOLI_TRUST_PROXY").ok().as_deref())
 }
 
 soli_ctx::request_local! {

@@ -6,14 +6,16 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use web_time::{Duration, Instant};
 
+/// Builds the bind variables of a traced query, only when a trace is kept.
+pub type BindsFn<'a> = &'a dyn Fn() -> Option<HashMap<String, serde_json::Value>>;
+
 /// Callbacks supplied by the host runtime (`solilang`).
 #[derive(Clone, Copy)]
 pub struct DbHooks {
     pub is_dev_mode: fn() -> bool,
     pub mark_durable_write: fn(),
     pub set_response_cookie_with_attrs: fn(&str, &str, &str),
-    pub on_query_trace:
-        fn(&str, Instant, Duration, &dyn Fn() -> Option<HashMap<String, serde_json::Value>>),
+    pub on_query_trace: fn(&str, Instant, Duration, BindsFn<'_>),
 }
 
 static HOOKS: OnceLock<DbHooks> = OnceLock::new();

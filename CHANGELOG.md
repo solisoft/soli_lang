@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Observability
+- **`soli serve --dev` with metrics on (`SOLI_METRICS=1`, DogStatsD or OTLP) measures the lexing and parsing done at boot.** The lexer and parser report through hooks that were installed by the first metrics check, and `--dev` skipped that check until the first request: the whole app was lexed and parsed unmeasured. The hooks are now installed at startup.
+
 ## [2.43.6] - 2026-11-30
 
 ### Security

@@ -305,7 +305,8 @@ fn walk_python(node: Node, bytes: &[u8], scope: &mut Vec<String>, out: &mut Extr
                 walk_python(child, bytes, scope, out);
             }
             "expression_statement" => {
-                if let Some(assignment) = child.named_child(0).filter(|n| n.kind() == "assignment") {
+                if let Some(assignment) = child.named_child(0).filter(|n| n.kind() == "assignment")
+                {
                     python_declaration(assignment, bytes, scope, out);
                 }
                 walk_python(child, bytes, scope, out);
@@ -394,11 +395,17 @@ fn python_routes(decorated: Node, bytes: &[u8], scope: &[String], out: &mut Extr
         let Some(call) = decorator.named_child(0).filter(|n| n.kind() == "call") else {
             continue;
         };
-        let Some(func) = call.child_by_field_name("function").filter(|f| f.kind() == "attribute")
+        let Some(func) = call
+            .child_by_field_name("function")
+            .filter(|f| f.kind() == "attribute")
         else {
             continue;
         };
-        if func.child_by_field_name("attribute").map(|a| text(a, bytes)) != Some("route") {
+        if func
+            .child_by_field_name("attribute")
+            .map(|a| text(a, bytes))
+            != Some("route")
+        {
             continue;
         }
         let blueprint = func
@@ -533,9 +540,15 @@ fn python_db_refs(
             .push(edge(kind, &format!("{}\t{}", model, op), from_qn, line));
     };
     if node.kind() == "attribute" {
-        if node.child_by_field_name("attribute").map(|a| text(a, bytes)) == Some("query") {
+        if node
+            .child_by_field_name("attribute")
+            .map(|a| text(a, bytes))
+            == Some("query")
+        {
             if let Some(object) = node.child_by_field_name("object") {
-                if let Some(model) = python_model_head(object, bytes).filter(|_| object.kind() == "identifier") {
+                if let Some(model) =
+                    python_model_head(object, bytes).filter(|_| object.kind() == "identifier")
+                {
                     push("db_read", &model, "query");
                 }
             }
@@ -580,7 +593,10 @@ fn python_db_refs(
             }
         }
         ("insert" | "update" | "delete", false) if func.kind() == "identifier" => {
-            if let Some(model) = positional.first().and_then(|a| python_model_head(*a, bytes)) {
+            if let Some(model) = positional
+                .first()
+                .and_then(|a| python_model_head(*a, bytes))
+            {
                 push("db_write", &model, name);
             }
         }

@@ -438,12 +438,12 @@ pub fn faded(img: &ImageData, opacity: f32) -> ImageData {
             }
         }
         PixelFormat::Rgb8 => {
-            for px in src.chunks_exact(3).take(n) {
+            for px in src.as_chunks::<3>().0.iter().take(n) {
                 pixels.extend_from_slice(&[px[0], px[1], px[2], scaled(255)]);
             }
         }
         PixelFormat::Rgba8 => {
-            for px in src.chunks_exact(4).take(n) {
+            for px in src.as_chunks::<4>().0.iter().take(n) {
                 pixels.extend_from_slice(&[px[0], px[1], px[2], scaled(px[3] as u16)]);
             }
         }

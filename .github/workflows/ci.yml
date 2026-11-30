@@ -165,7 +165,9 @@ jobs:
           exit 1
 
       - name: Run tests
-        run: cargo test --workspace --locked
+        # printpdf (pdf/vendor) is a member through its path, but its unit
+        # tests read upstream example fonts the vendored copy does not carry.
+        run: cargo test --workspace --exclude printpdf --locked
 
       # The specs run against the SoliDB started above (16745) and SoliKV. A
       # spec that needs one calls `requires_solidb()` / `requires_solikv()` in
@@ -227,11 +229,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check --locked --all-targets
+        run: cargo check --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --exclude soli-codegraph --all-targets
 
       # Runs the unit tests, which is where the Windows-specific code lives:
       # LockFileEx single-instance locking, job objects, and owner-only
-      # directory creation. Those were written and compile-verified from Linux
+      # directory creation (crates/soli-platform since the workspace split, so
+      # `--workspace`: a bare `--lib` tests the root package only). Those were written and compile-verified from Linux
       # and have never executed — this is the only place they can.
       #
       # Scoped to --lib deliberately. The integration suites shell out, assume
@@ -239,7 +242,7 @@ jobs:
       # of work, and a red job nobody can act on is worse than a narrow green
       # one that actually gates something.
       - name: Unit tests
-        run: cargo test --locked --lib
+        run: cargo test --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --exclude soli-codegraph --lib
 
   clippy:
     runs-on: ubuntu-latest
@@ -275,18 +278,16 @@ jobs:
         # because `llm`, `embedding` and `codegraph` are default-on, and a
         # `--no-default-features` build path exists for lean standalone runtimes
         # that should not be the only thing to discover a broken cfg.
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        # `--workspace`: from the root, clippy lints the root package only, and
+        # most of the code lives in crates/ since the workspace split.
+        run: cargo clippy --locked --workspace --exclude soli-pdf --exclude printpdf --all-targets --all-features -- -D warnings
 
-      # The `pdf/` workspace is invisible to the command above for the same
-      # reason its tests are: clippy does not lint dependencies. Warnings are
-      # not denied here yet — the crate has a backlog of pre-existing lints —
-      # so this reports without gating until that is cleared.
+      # Warnings are not denied for the PDF engine yet — the crate has a
+      # backlog of pre-existing lints — so this reports without gating until
+      # that is cleared.
       - name: Clippy (PDF engine)
-        run: cargo clippy --locked --manifest-path pdf/Cargo.toml --all-targets
+        run: cargo clippy --locked -p soli-pdf --all-targets
         continue-on-error: true
-
-      - name: Clippy (YAML parser)
-        run: cargo clippy --locked --manifest-path yaml/Cargo.toml --all-targets -- -D warnings
 
       - name: Unwrap-count ratchet (parser/template/JSON)
         # Freezes `.unwrap()`/`.expect()` counts in modules that process
@@ -305,13 +306,8 @@ jobs:
           components: rustfmt
 
       - name: Check formatting
-        run: cargo fmt --check
-
-      - name: Check formatting (PDF engine)
-        run: cargo fmt --check --manifest-path pdf/Cargo.toml
-
-      - name: Check formatting (YAML parser)
-        run: cargo fmt --check --manifest-path yaml/Cargo.toml
+        # `--all`: every workspace member (crates/*, pdf, yaml, codegraph).
+        run: cargo fmt --all --check
 
       - name: Check formatting (edge runtime)
         run: cargo fmt --check --manifest-path edge/Cargo.toml
@@ -693,7 +689,7 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then BIN=render_pdf.exe; fi
           PKG=render-pdf-stage
           mkdir -p $PKG
-          cp pdf/target/${{ matrix.platform.target }}/release/$BIN $PKG/
+          cp target/${{ matrix.platform.target }}/release/$BIN $PKG/
           cp -R pdf/fonts $PKG/fonts
           tar -czf $ARTIFACT.tar.gz -C $PKG .
 

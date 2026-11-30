@@ -450,7 +450,9 @@ fn balanced_braces(s: &str) -> Option<&str> {
 
 fn parse_expression(src: &str) -> Option<soli_syntax::ast::Expr> {
     let wrapped = format!("let __permit_shape = {}", src);
-    let tokens = soli_syntax::lexer::Scanner::new(&wrapped).scan_tokens().ok()?;
+    let tokens = soli_syntax::lexer::Scanner::new(&wrapped)
+        .scan_tokens()
+        .ok()?;
     let program = soli_syntax::parser::Parser::new(tokens).parse().ok()?;
     match program.statements.into_iter().next()?.kind {
         StmtKind::Let { initializer, .. } => initializer,

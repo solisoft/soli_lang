@@ -2459,3 +2459,19 @@ mod default_content_type_tests {
         assert!(headers.is_empty());
     }
 }
+
+#[cfg(test)]
+mod parse_json_body_tests {
+    use super::parse_json_body;
+
+    /// A hostile request body must not abort the worker: the parser rejects
+    /// it, and the request path turns that error into `None`. (Moved here
+    /// from value.rs when the parser went to soli-core, which cannot see
+    /// this module.)
+    #[test]
+    fn a_deeply_nested_body_is_none_not_an_abort() {
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(parse_json_body(&deep).is_none());
+        assert!(parse_json_body("{\"a\":[1,{\"b\":[2,3]}]}").is_some());
+    }
+}

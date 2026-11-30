@@ -51,6 +51,7 @@ pub fn html_to_document(input: HtmlToDocumentInput) -> Result<HtmlToDocumentOutp
 const ERR: &str = "Pdf_HtmlToDocument failed: feature --html not enabled for printpdf crate";
 
 #[cfg(not(feature = "html"))]
+#[allow(unused_variables)] // soli: see the header of ../../Cargo.toml
 pub fn html_to_document(input: HtmlToDocumentInput) -> Result<HtmlToDocumentOutput, String> {
     Err(ERR.to_string())
 }
@@ -71,6 +72,7 @@ pub async fn html_to_document_async(
 }
 
 #[cfg(not(feature = "html"))]
+#[allow(unused_variables)] // soli: see the header of ../../Cargo.toml
 pub async fn html_to_document_async(
     input: HtmlToDocumentInput,
 ) -> Result<HtmlToDocumentOutput, String> {

@@ -795,11 +795,7 @@ pub fn aes_encrypt_bytes_aad(
 }
 
 /// Decrypt `nonce[12] ‖ ciphertext+tag`, authenticating `aad` against the tag.
-pub fn aes_decrypt_bytes_aad(
-    data: &[u8],
-    key: &[u8; 32],
-    aad: &[u8],
-) -> Result<Vec<u8>, String> {
+pub fn aes_decrypt_bytes_aad(data: &[u8], key: &[u8; 32], aad: &[u8]) -> Result<Vec<u8>, String> {
     if data.len() < 12 {
         return Err("ciphertext too short".to_string());
     }

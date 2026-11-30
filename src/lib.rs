@@ -33,15 +33,15 @@ pub mod dev_agent;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edge_build;
 pub use soli_ai::embedding;
-pub use soli_core::error;
-pub use soli_fmt as fmt;
 pub use soli_ai::generation;
-pub use soli_graph as graph;
+pub use soli_core::error;
 pub use soli_core::inflect;
+pub use soli_fmt as fmt;
+pub use soli_graph as graph;
 pub mod interpreter;
 pub mod jobs;
-pub use soli_syntax::lexer;
 pub use soli_lint as lint;
+pub use soli_syntax::lexer;
 pub mod live;
 #[cfg(feature = "lsp")]
 pub mod lsp;
@@ -93,7 +93,8 @@ pub fn install_runtime_hooks() {
             crate::interpreter::builtins::model::registry::model_registry_generation,
         model_members_needing_resolution:
             crate::interpreter::builtins::model::registry::members_needing_model_resolution,
-        known_primitive_methods: crate::interpreter::executor::calls::method_registry::known_methods,
+        known_primitive_methods:
+            crate::interpreter::executor::calls::method_registry::known_methods,
         query_builder_display: |cell| {
             let qb = cell.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>();
             if qb.filter.is_some() {
@@ -122,6 +123,10 @@ pub fn install_runtime_hooks() {
     soli_metrics::span_log::set_flame_listener_hook(|on| {
         crate::debug::set_thread_listener(crate::debug::FLAME, on);
     });
+    // The lexer and parser report their timings through hooks that the first
+    // `metrics_enabled()` call installs. Make that call now: `serve --dev`
+    // skips it at boot, so the whole app was lexed and parsed unmeasured.
+    soli_metrics::metrics_enabled();
     soli_types::hooks::set(soli_types::hooks::TypesHooks {
         runtime_globals: crate::types::runtime_globals::runtime_globals,
         is_builtin_name: crate::types::runtime_globals::is_builtin_name,

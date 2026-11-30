@@ -215,9 +215,10 @@ impl Vm {
         crate::interpreter::symbol::symbol_string(
             qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
                 .class_name,
-        ).is_some_and(
-            |class_name| crate::interpreter::builtins::model::scopes::has_scope(class_name, name),
         )
+        .is_some_and(|class_name| {
+            crate::interpreter::builtins::model::scopes::has_scope(class_name, name)
+        })
     }
 
     /// Whether `name` is a scope declared on a model class (`Measure.t`,
@@ -308,9 +309,9 @@ impl Vm {
                 let rows = crate::interpreter::builtins::model::execute_query_builder(
                     &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
                 )
-                    .force_checked()
-                    .and_then(crate::interpreter::builtins::model::raise_if_error_value)
-                    .map_err(|e| RuntimeError::new(e, span))?;
+                .force_checked()
+                .and_then(crate::interpreter::builtins::model::raise_if_error_value)
+                .map_err(|e| RuntimeError::new(e, span))?;
                 if let Value::Array(arr) = &rows {
                     return self.vm_call_array_method(arr, name, &args, span);
                 }

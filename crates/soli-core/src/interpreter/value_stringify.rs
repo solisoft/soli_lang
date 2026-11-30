@@ -126,9 +126,7 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
             }
             // A value object: every field, in declaration order — the same
             // object `value_to_json` builds.
-            if crate::hooks::domain_value_objects_declared()
-                && instance.class.is_value_object()
-            {
+            if crate::hooks::domain_value_objects_declared() && instance.class.is_value_object() {
                 let open_at = out.len();
                 out.push(b'{');
                 for (key, item) in crate::hooks::domain_value_fields(&instance) {

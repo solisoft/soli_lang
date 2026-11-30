@@ -10,9 +10,9 @@
 
 use std::cell::RefCell;
 
-use soli_crypto::args::expect_string as extract_string;
 use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{empty_hash, HashKey, NativeFunction, Value};
+use soli_crypto::args::expect_string as extract_string;
 
 soli_ctx::request_local! {
     static LAST_ASSIGNS_JSON: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -79,7 +79,9 @@ fn was_rendered() -> bool {
 /// nothing was captured or the JSON is unparseable.
 fn parsed_assigns() -> Value {
     LAST_ASSIGNS_JSON.with(|cell| match &*cell.borrow() {
-        Some(json) => soli_core::interpreter::value::parse_json(json).unwrap_or_else(|_| empty_hash()),
+        Some(json) => {
+            soli_core::interpreter::value::parse_json(json).unwrap_or_else(|_| empty_hash())
+        }
         None => empty_hash(),
     })
 }

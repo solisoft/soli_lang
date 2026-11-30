@@ -18,12 +18,13 @@ BASELINE="scripts/unwrap_baseline.txt"
 # Format: path|why it matters
 WATCHED="
 src/template|template engine renders app-controlled data
-src/lexer|lexer sees raw source from users
-src/parser|parser sees raw source from users
-src/interpreter/value_json.rs|JSON parsing of network bodies
-src/interpreter/value_stringify.rs|serialization of runtime values
+crates/soli-template-parser/src|template parser sees every view's source
+crates/soli-syntax/src/lexer|lexer sees raw source from users
+crates/soli-syntax/src/parser|parser sees raw source from users
+crates/soli-core/src/interpreter/value_json.rs|JSON parsing of network bodies
+crates/soli-core/src/interpreter/value_stringify.rs|serialization of runtime values
 yaml/src|YAML parser behind Yaml.parse and locale files
-src/xml|XML core behind Xml.parse, SOAP.parse and the c14n trio (network bodies)
+crates/soli-xml/src|XML core behind Xml.parse, SOAP.parse and the c14n trio (network bodies)
 src/interpreter/builtins/xml/mod.rs|XML binding: registration of Xml, XmlNode, XmlDocument
 src/interpreter/builtins/xml/value.rs|XML binding: node handles and the engine hooks
 src/interpreter/builtins/xml/node.rs|XML binding: Xml.parse and the node methods (network bodies)
@@ -35,6 +36,20 @@ src/interpreter/builtins/xml/query.rs|XML binding: find / find_all / xpath / at_
 # `self.expect(&TokenKind::X)` is the parser's own token check: it returns a
 # `ParseResult`, never panics, and is not counted.
 NOT_A_PANIC='self\.expect\(&TokenKind'
+
+# A watched path that moved (the 2026-11 workspace split moved most of them
+# under crates/) would count 0 and pass forever: refuse to run instead.
+missing=0
+while IFS='|' read -r path _why; do
+    [ -n "$path" ] || continue
+    if [ ! -e "$path" ]; then
+        echo "lint_unwraps: watched path '$path' does not exist — update WATCHED" >&2
+        missing=1
+    fi
+done <<EOF
+$WATCHED
+EOF
+[ "$missing" -eq 0 ] || exit 2
 
 count() {
     local path="$1"

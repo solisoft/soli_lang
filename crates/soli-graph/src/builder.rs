@@ -23,12 +23,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::model::{sanitize_key, Edge, Node, ProjectGraph};
 use soli_syntax::ast::expr::{Argument, Expr, ExprKind};
 use soli_syntax::ast::stmt::{
     ClassDecl, EnumDecl, FunctionDecl, InterfaceDecl, MethodDecl, Program, Stmt, StmtKind,
 };
 use soli_syntax::ast::types::TypeKind;
-use crate::model::{sanitize_key, Edge, Node, ProjectGraph};
 
 /// Model / class static methods whose return value is treated as an instance
 /// of the receiver class for local type tracking.

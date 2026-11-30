@@ -22,11 +22,7 @@ pub fn install_hooks() {
             crate::metrics::Metrics::global().record_db_queries(elapsed);
 
             let ms = elapsed.as_secs_f64() * 1000.0;
-            crate::serve::query_stats::record(
-                sql,
-                crate::serve::slow_queries::Dialect::Sql,
-                ms,
-            );
+            crate::serve::query_stats::record(sql, crate::serve::slow_queries::Dialect::Sql, ms);
             crate::serve::slow_queries::observe(
                 sql,
                 crate::serve::slow_queries::Dialect::Sql,

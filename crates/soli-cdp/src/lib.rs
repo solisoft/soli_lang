@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use web_time::{Duration, Instant};
 
-use soli_platform::process::arm_parent_death;
 use serde_json::{json, Value as Json};
+use soli_platform::process::arm_parent_death;
 use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 

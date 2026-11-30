@@ -51,7 +51,7 @@ pub fn embed(
             .and_then(|d| d.get(b"Names").ok())
             .and_then(|o| o.as_array().ok())
         {
-            for pair in arr.chunks_exact(2) {
+            for pair in arr.as_chunks::<2>().0 {
                 if let Object::String(name, _) = &pair[0] {
                     pairs.push((name.clone(), pair[1].clone()));
                 }

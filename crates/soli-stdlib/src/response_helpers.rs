@@ -3,9 +3,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use soli_crypto::args::expect_string as extract_string;
 use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
+use soli_crypto::args::expect_string as extract_string;
 
 pub fn register_response_helpers(env: &mut Environment) {
     env.define(
@@ -213,9 +213,8 @@ fn extract_body(response: &Value) -> Result<Value, String> {
 fn extract_json(response: &Value) -> Result<Value, String> {
     let body = extract_body(response)?;
     match body {
-        Value::String(s) => {
-            soli_core::interpreter::value::parse_json(&s).map_err(|e| format!("Invalid JSON: {}", e))
-        }
+        Value::String(s) => soli_core::interpreter::value::parse_json(&s)
+            .map_err(|e| format!("Invalid JSON: {}", e)),
         _ => Err("Body is not a string".to_string()),
     }
 }

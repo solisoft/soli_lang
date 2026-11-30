@@ -1440,10 +1440,7 @@ fn a_short_block_if_is_still_folded() {
 
 #[test]
 fn fmt_and_lint_share_the_line_limit() {
-    assert_eq!(
-        super::printer::MAX_LINE_LENGTH,
-        crate::MAX_LINE_LENGTH
-    );
+    assert_eq!(super::printer::MAX_LINE_LENGTH, crate::MAX_LINE_LENGTH);
 }
 
 // ---- `@x` inside `#{…}` keeps its sigil ----

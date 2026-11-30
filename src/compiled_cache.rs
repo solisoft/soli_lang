@@ -71,6 +71,9 @@ fn compile(
     source_path: Option<&std::path::Path>,
     type_check: bool,
 ) -> Result<CompiledModule, SolilangError> {
+    // `run_vm` can be the first entry point a library caller or a test hits:
+    // without the hooks the type checker sees an empty builtin table.
+    crate::install_runtime_hooks();
     let tokens = Scanner::new(source).scan_tokens()?;
 
     let mut program = Parser::new(tokens).parse()?;

@@ -2902,8 +2902,8 @@ mod column_integration_tests {
                  )"
             ))
             .expect("create composite table");
-            let err = crate::introspect::get_schema(composite)
-                .expect_err("composite PK must be refused");
+            let err =
+                crate::introspect::get_schema(composite).expect_err("composite PK must be refused");
             assert!(err.contains("composite primary key"), "{err}");
             assert!(err.contains("order_id, item_id"), "{err}");
 

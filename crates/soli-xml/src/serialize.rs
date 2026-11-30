@@ -51,8 +51,7 @@ impl SerializeOptions {
             indent: None,
             declaration: None,
             expand_empty: false,
-            max_bytes: usize::try_from(crate::limits::max_xml_bytes())
-                .unwrap_or(usize::MAX),
+            max_bytes: usize::try_from(crate::limits::max_xml_bytes()).unwrap_or(usize::MAX),
         }
     }
 }

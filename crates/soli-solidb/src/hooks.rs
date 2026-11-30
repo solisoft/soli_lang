@@ -61,7 +61,10 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
     } else {
         trimmed.split(':').next().unwrap_or("")
     };
-    matches!(h.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "::1")
+    matches!(
+        h.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    )
 }
 
 #[inline]

@@ -317,8 +317,7 @@ impl TypeChecker {
     /// reassignment is reported, never widened.
     fn rebinds_a_function(&self, name: &str, target_type: &Type) -> bool {
         matches!(target_type, Type::Function { .. })
-            && (crate::hooks::is_builtin_name(name)
-                || self.declared_functions.contains(name))
+            && (crate::hooks::is_builtin_name(name) || self.declared_functions.contains(name))
     }
 
     /// Check if expression.

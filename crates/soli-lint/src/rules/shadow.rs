@@ -22,10 +22,10 @@
 
 use std::collections::HashSet;
 
+use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Expr, ExprKind};
 use soli_syntax::ast::stmt::{Parameter, Stmt, StmtKind};
 use soli_syntax::ast::types::{TypeAnnotation, TypeKind};
-use crate::{LintDiagnostic, Severity};
 use soli_syntax::span::Span;
 
 const RULE: &str = "smell/shadowed-builtin";

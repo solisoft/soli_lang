@@ -25,14 +25,13 @@ pub fn register_hash_builtins(env: &mut Environment) {
             Some(2),
             |args| match &args[0] {
                 Value::Hash(hash) => {
-                    let key = soli_core::interpreter::value::HashKey::from_value(&args[1]).ok_or_else(
-                        || {
+                    let key = soli_core::interpreter::value::HashKey::from_value(&args[1])
+                        .ok_or_else(|| {
                             format!(
                                 "has_key() key must be string, int, or bool, got {}",
                                 args[1].type_name()
                             )
-                        },
-                    )?;
+                        })?;
                     Ok(Value::Bool(hash.borrow().contains_key(&key)))
                 }
                 _ => Err(format!(

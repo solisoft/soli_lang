@@ -167,18 +167,51 @@ class Team(Base):
         let out = defs_extract("py", src);
         assert!(has_edge(&out, "blueprint", "bp\t/actions"));
         assert!(has_edge_from(&out, "table", "todo_item", "Action"));
-        assert!(has_edge_from(&out, "route", "bp\tGET\t/<int:id>", "ActionResource.get"));
-        assert!(has_edge_from(&out, "route", "bp\tPOST\t/<int:id>", "ActionResource.post"));
-        assert!(!out.edges.iter().any(|e| e.kind == "route" && e.from_qualified.ends_with("helper")));
+        assert!(has_edge_from(
+            &out,
+            "route",
+            "bp\tGET\t/<int:id>",
+            "ActionResource.get"
+        ));
+        assert!(has_edge_from(
+            &out,
+            "route",
+            "bp\tPOST\t/<int:id>",
+            "ActionResource.post"
+        ));
+        assert!(!out
+            .edges
+            .iter()
+            .any(|e| e.kind == "route" && e.from_qualified.ends_with("helper")));
         assert!(has_edge_from(&out, "route", "bp\tPOST\t/search", "search"));
         assert!(has_edge_from(&out, "route", "bp\tPUT\t/search", "search"));
-        assert!(has_edge_from(&out, "db_read", "Action\tget", "ActionResource.get"));
-        assert!(has_edge_from(&out, "db_write", "Action\tadd", "ActionResource.post"));
-        assert!(has_edge_from(&out, "db_write", "Action\tupdate", "ActionResource.post"));
+        assert!(has_edge_from(
+            &out,
+            "db_read",
+            "Action\tget",
+            "ActionResource.get"
+        ));
+        assert!(has_edge_from(
+            &out,
+            "db_write",
+            "Action\tadd",
+            "ActionResource.post"
+        ));
+        assert!(has_edge_from(
+            &out,
+            "db_write",
+            "Action\tupdate",
+            "ActionResource.post"
+        ));
         assert!(has_edge_from(&out, "db_write", "Action\tdelete", "search"));
         assert!(has_edge_from(&out, "db_write", "Owner\tmerge", "search"));
         assert!(has_edge_from(&out, "db_write", "self\tadd", "Team.save"));
-        for target in ["Action\tselect", "Owner\tselect", "Team\tjoin", "Action\tquery"] {
+        for target in [
+            "Action\tselect",
+            "Owner\tselect",
+            "Team\tjoin",
+            "Action\tquery",
+        ] {
             assert!(has_edge_from(&out, "db_read", target, "search"), "{target}");
         }
     }

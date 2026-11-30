@@ -5,9 +5,9 @@
 //! *different* file), so they run at render time in `--dev`, not here. This rule
 //! only checks that the declaration itself is well-formed.
 
+use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Argument, ExprKind};
 use soli_syntax::ast::stmt::{Stmt, StmtKind};
-use crate::{LintDiagnostic, Severity};
 use std::collections::HashSet;
 
 const RULE: &str = "component/props";

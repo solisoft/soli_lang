@@ -401,7 +401,8 @@ mod tests {
     fn lint_rules_are_all_explained() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut sources = Vec::new();
-        let mut dirs = vec![root.join("src")];
+        // The linter lives in crates/soli-lint since the workspace split.
+        let mut dirs = vec![root.join("src"), root.join("crates")];
         while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();

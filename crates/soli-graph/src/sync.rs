@@ -10,10 +10,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::builder::RouteSnapshot;
-use crate::model::{
-    ProjectGraph, EDGE_COLLECTION, META_COLLECTION, NODE_COLLECTION, VECTOR_INDEX,
-};
 use crate::hooks as db_config;
+use crate::model::{ProjectGraph, EDGE_COLLECTION, META_COLLECTION, NODE_COLLECTION, VECTOR_INDEX};
 use soli_solidb::solidb_http::{SoliDBClient, SoliDBError};
 
 /// Embed at most this many node texts per embedding-API request, so a large
@@ -259,8 +257,7 @@ pub fn reindex(
     database: Option<&str>,
     routes: &RouteSnapshot,
 ) -> Result<ReindexReport, String> {
-    let mut graph =
-        crate::builder::build_graph_with_routes(app_path, routes, &mut |_, _| {})?;
+    let mut graph = crate::builder::build_graph_with_routes(app_path, routes, &mut |_, _| {})?;
 
     // Reuse cached embeddings for unchanged node text; embed only the deltas
     // (best-effort — a missing key keeps the baselines rather than erroring).
@@ -468,11 +465,8 @@ pub fn sync_graph(
         .iter()
         .map(ProjectGraph::edge_document)
         .collect();
-    let new_edge_keys: std::collections::HashSet<String> = graph
-        .edges
-        .iter()
-        .map(crate::model::edge_key)
-        .collect();
+    let new_edge_keys: std::collections::HashSet<String> =
+        graph.edges.iter().map(crate::model::edge_key).collect();
     let existing_edges: std::collections::HashSet<String> =
         fetch_keys(&client, EDGE_COLLECTION)?.into_iter().collect();
     upsert_docs(

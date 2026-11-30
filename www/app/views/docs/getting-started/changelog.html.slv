@@ -21,6 +21,10 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.6.</p>
+        <h3 id="unreleased-observability" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Observability</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">soli serve --dev</code> with metrics on measures the lexing and parsing done at boot.</strong> The lexer and parser report through hooks the first metrics check installed, and <code class="text-cyan-400">--dev</code> skipped that check until the first request, so the whole app was lexed and parsed unmeasured. The hooks are now installed at startup.</li>
+        </ul>
     </section>
 
     <section id="v2-43-6" class="mb-16 scroll-mt-24">

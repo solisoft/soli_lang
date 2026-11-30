@@ -5,8 +5,8 @@ mod expressions;
 mod statements;
 
 use crate::ast::*;
-use crate::error::TypeError;
 use crate::environment::TypeEnvironment;
+use crate::error::TypeError;
 use crate::type_repr::{ClassType, Type};
 
 pub(crate) type TypeResult<T> = Result<T, TypeError>;

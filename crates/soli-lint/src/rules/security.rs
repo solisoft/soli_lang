@@ -9,8 +9,8 @@
 //! migrations, tests, and helpers are out of scope: those layers
 //! legitimately use these APIs against operator-supplied data.
 
-use soli_syntax::ast::expr::{Argument, Expr, ExprKind};
 use crate::{LintDiagnostic, Severity};
+use soli_syntax::ast::expr::{Argument, Expr, ExprKind};
 use soli_syntax::span::Span;
 
 /// Returns true when `file_path` lives in a request-handling MVC dir.

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
+use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Expr, ExprKind};
 use soli_syntax::ast::stmt::{ClassDecl, Stmt, StmtKind};
-use crate::{LintDiagnostic, Severity};
 use soli_syntax::span::Span;
 
 pub fn check_unreachable_code(stmts: &[Stmt], diagnostics: &mut Vec<LintDiagnostic>) {
@@ -127,8 +127,8 @@ fn is_rooted_at_this(expr: &Expr) -> bool {
 
 #[cfg(test)]
 mod closure_cycle_tests {
-    use soli_syntax::lexer::Scanner;
     use crate::Linter;
+    use soli_syntax::lexer::Scanner;
     use soli_syntax::parser::Parser;
 
     fn count(src: &str) -> usize {
@@ -429,8 +429,8 @@ mod tests {
 
 #[cfg(test)]
 mod duplicate_methods_tests {
-    use soli_syntax::lexer::Scanner;
     use crate::Linter;
+    use soli_syntax::lexer::Scanner;
     use soli_syntax::parser::Parser;
 
     fn messages(src: &str) -> Vec<String> {

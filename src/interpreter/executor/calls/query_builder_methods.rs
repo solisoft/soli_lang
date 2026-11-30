@@ -34,7 +34,10 @@ impl Interpreter {
         // where/order/limit/offset/select/pluck and the terminals, but not
         // with eager-loading, relation joins, aggregation modes, or bulk
         // writes — reject those early with a clear message.
-        if qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().traversal.is_some()
+        if qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .traversal
+            .is_some()
             && matches!(
                 method_name,
                 "includes"
@@ -69,9 +72,12 @@ impl Interpreter {
             "create" => self.qb_create(qb, arguments, span),
             "where" => self.qb_where(qb, arguments, span),
             "where_translated" => {
-                let class_name = crate::interpreter::symbol::symbol_string(qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().class_name)
-                    .unwrap_or_default()
-                    .to_string();
+                let class_name = crate::interpreter::symbol::symbol_string(
+                    qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .class_name,
+                )
+                .unwrap_or_default()
+                .to_string();
                 let Some(Value::Hash(conditions)) = arguments.first() else {
                     return Err(RuntimeError::type_error(
                         "where_translated() expects a Hash of conditions",
@@ -79,7 +85,11 @@ impl Interpreter {
                     ));
                 };
                 // A namespace of its own for the binds, past the builder's.
-                let namespace = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().bind_vars.len() + 1;
+                let namespace = qb
+                    .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                    .bind_vars
+                    .len()
+                    + 1;
                 let (filter, binds) =
                     crate::interpreter::builtins::model::translated::translated_filter(
                         &class_name,
@@ -104,9 +114,12 @@ impl Interpreter {
                 )
             }
             "order_translated" => {
-                let class_name = crate::interpreter::symbol::symbol_string(qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().class_name)
-                    .unwrap_or_default()
-                    .to_string();
+                let class_name = crate::interpreter::symbol::symbol_string(
+                    qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .class_name,
+                )
+                .unwrap_or_default()
+                .to_string();
                 let (field, direction) =
                     crate::interpreter::builtins::model::translated::order_translated_args(
                         &arguments,
@@ -119,11 +132,15 @@ impl Interpreter {
                         &direction,
                     )
                     .map_err(|e| RuntimeError::type_error(e, span))?;
-                let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+                let mut new_qb = qb
+                    .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                    .clone();
                 for (criterion, direction) in criteria {
                     new_qb.set_order(criterion, direction);
                 }
-                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+                    new_qb,
+                )))
             }
             "order" => self.qb_order(qb, arguments, span, false),
             "reorder" => self.qb_order(qb, arguments, span, true),
@@ -176,11 +193,12 @@ impl Interpreter {
             | "to_array" => {
                 // A failed read raises here: its "Error: …" string would
                 // otherwise answer `length`, `each`… as if it were the rows.
-                let materialized =
-                    crate::interpreter::builtins::model::execute_query_builder(&qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>())
-                        .force_checked()
-                        .and_then(crate::interpreter::builtins::model::raise_if_error_value)
-                        .map_err(|message| RuntimeError::General { message, span })?;
+                let materialized = crate::interpreter::builtins::model::execute_query_builder(
+                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                )
+                .force_checked()
+                .and_then(crate::interpreter::builtins::model::raise_if_error_value)
+                .map_err(|message| RuntimeError::General { message, span })?;
                 let method = Rc::new(crate::interpreter::value::ValueMethod {
                     receiver: Box::new(materialized),
                     method_name: method_name.to_string(),
@@ -312,7 +330,8 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 // merging two `.where` hashes that touch the same field used to
                 // overwrite the first one's bound value with the second's.
                 let already_bound = {
-                    let existing = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>();
+                    let existing =
+                        qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>();
                     let names: std::collections::HashSet<String> =
                         existing.bind_vars.keys().cloned().collect();
                     names
@@ -378,7 +397,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             return Ok(Value::QueryBuilder(qb));
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         // A string `.where` is raw SDBQL, not the echo of a hash filter. Record
         // it so `list_query_from_parts` can tell the two apart — it drops the
         // echo when a hash filter is present, which silently discarded a
@@ -407,7 +428,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 None => pred,
             });
         }
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// `.order(field, direction?)` or `.order({field: direction, …})`: add
@@ -427,22 +450,29 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             let criteria =
                 crate::interpreter::builtins::model::order_criteria_from_args(&arguments, method)
                     .map_err(|e| RuntimeError::type_error(e, span))?;
-            let class_name = crate::interpreter::symbol::symbol_string(qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().class_name)
-                .unwrap_or_default()
-                .to_string();
+            let class_name = crate::interpreter::symbol::symbol_string(
+                qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                    .class_name,
+            )
+            .unwrap_or_default()
+            .to_string();
             crate::interpreter::builtins::model::translated::expand_translated_order(
                 &class_name,
                 criteria,
             )
         };
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         if replace {
             new_qb.clear_order();
         }
         for (field, direction) in criteria {
             new_qb.set_order(field, direction);
         }
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_limit(
@@ -464,9 +494,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_limit(limit);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// `.timeout(secs)` — raise (or lower) the request timeout for this one
@@ -508,9 +542,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             ));
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_timeout(secs);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_offset(
@@ -532,9 +570,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_offset(offset);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_includes(
@@ -550,7 +592,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             ));
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         let class_name = crate::interpreter::symbol_string(new_qb.class_name)
             .unwrap_or("unknown")
             .to_string();
@@ -704,7 +748,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         }
 
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_includes_count(
@@ -720,7 +766,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             ));
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         let class_name = crate::interpreter::symbol_string(new_qb.class_name)
             .unwrap_or("unknown")
             .to_string();
@@ -745,7 +793,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 .map_err(|e| RuntimeError::General { message: e, span })?;
         }
 
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_select(
@@ -778,9 +828,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_select(fields);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_join(
@@ -806,7 +860,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         let class_name = crate::interpreter::symbol_string(new_qb.class_name)
             .unwrap_or("unknown")
             .to_string();
@@ -835,7 +891,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 last.hash_filter = Some(pred);
             }
         }
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// `.find_each(fn(record) { ... })` / `.in_batches(fn(batch) { ... })` --
@@ -880,17 +938,26 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         }
         let batch_size = Self::batch_size_option(arguments.get(1), method_name, span)?;
 
-        Self::reject_unbatchable(&qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(), method_name, span)?;
+        Self::reject_unbatchable(
+            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+            method_name,
+            span,
+        )?;
 
         // A relation accessor on an unpersisted owner matches nothing by
         // construction; answer without a round-trip, like `count`/`exists?`.
-        if qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().never_matches {
+        if qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .never_matches
+        {
             return Ok(Value::Null);
         }
 
         let mut after: Option<serde_json::Value> = None;
         loop {
-            let mut batch_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+            let mut batch_qb = qb
+                .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .clone();
             batch_qb.set_order("_key".to_string(), "asc".to_string());
             batch_qb.set_limit(batch_size);
             batch_qb.offset_val = None;
@@ -1261,7 +1328,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         // the `.all` path wholesale, which already handles grouped, group_by
         // and time-bucket modes plus the multi-database connection routing.
         let limited = {
-            let mut cloned = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+            let mut cloned = qb
+                .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .clone();
             cloned.set_limit(n);
             Rc::new(RefCell::new(cloned))
         };
@@ -1315,10 +1384,11 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
 
         // Forced: inside `grouped` the count comes back deferred, and the
         // page arithmetic needs the number.
-        let total_val =
-            crate::interpreter::builtins::model::execute_query_builder_count(&qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>())
-                .force_checked()
-                .map_err(|message| RuntimeError::General { message, span })?;
+        let total_val = crate::interpreter::builtins::model::execute_query_builder_count(
+            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+        )
+        .force_checked()
+        .map_err(|message| RuntimeError::General { message, span })?;
         let total = match total_val {
             Value::Int(n) => n as usize,
             _ => 0,
@@ -1332,7 +1402,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         };
         let offset = (page - 1) * per;
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_offset(offset);
         new_qb.set_limit(per);
 
@@ -1367,9 +1439,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         if !arguments.is_empty() {
             return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
         }
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.exists_mode = true;
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_delete_all(
@@ -1381,7 +1457,11 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         if !arguments.is_empty() {
             return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
         }
-        if qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().through.is_some() {
+        if qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .through
+            .is_some()
+        {
             return Err(RuntimeError::General {
                 message: "delete_all on a through: relation is not supported — it would remove \
 target rows, not join rows; delete the through relation's records instead"
@@ -1389,7 +1469,12 @@ target rows, not join rows; delete the through relation's records instead"
                 span,
             });
         }
-        raise_refused_write(execute_query_builder_delete_all(&qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()), span)
+        raise_refused_write(
+            execute_query_builder_delete_all(
+                &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+            ),
+            span,
+        )
     }
 
     fn qb_update_all(
@@ -1401,7 +1486,11 @@ target rows, not join rows; delete the through relation's records instead"
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
-        if qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().through.is_some() {
+        if qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .through
+            .is_some()
+        {
             return Err(RuntimeError::General {
                 message: "update_all on a through: relation is not supported — update the \
 through relation's records instead"
@@ -1430,9 +1519,12 @@ through relation's records instead"
                     .map_err(|e| RuntimeError::type_error(e, span))?;
                 // A patch never rewrites a row's key, an edge's endpoints or
                 // an STI `type`, on any number of rows at once.
-                let class_name = crate::interpreter::symbol_string(qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().class_name)
-                    .unwrap_or_default()
-                    .to_string();
+                let class_name = crate::interpreter::symbol_string(
+                    qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .class_name,
+                )
+                .unwrap_or_default()
+                .to_string();
                 crate::interpreter::builtins::model::core::strip_reserved_document_keys(
                     &mut data,
                     &class_name,
@@ -1447,7 +1539,10 @@ through relation's records instead"
             }
         };
         raise_refused_write(
-            execute_query_builder_update_all(&qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(), update_data),
+            execute_query_builder_update_all(
+                &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                update_data,
+            ),
             span,
         )
     }
@@ -1481,9 +1576,13 @@ through relation's records instead"
                 }
             }
         }
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.set_pluck(fields);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_aggregate(
@@ -1509,9 +1608,13 @@ through relation's records instead"
         };
         crate::interpreter::builtins::model::validate_field_name(&field, "aggregate")
             .map_err(|e| RuntimeError::type_error(e, span))?;
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.aggregation = Some((func, field.to_string()));
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_group_by(
@@ -1565,7 +1668,9 @@ through relation's records instead"
                 crate::interpreter::builtins::model::validate_field_name(f, "group_by")
                     .map_err(|e| RuntimeError::type_error(e, span))?;
             }
-            let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+            let mut new_qb = qb
+                .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .clone();
             if new_qb.group_by_info.is_some() || new_qb.time_bucket_info.is_some() {
                 return Err(RuntimeError::new(
                     "group_by() cannot be combined with the legacy 3-arg group_by or \
@@ -1574,7 +1679,9 @@ through relation's records instead"
                 ));
             }
             new_qb.group_fields = fields;
-            return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)));
+            return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+                new_qb,
+            )));
         }
 
         // Legacy 3-arg form: group_by("field", "sum", "amount") — unchanged,
@@ -1629,9 +1736,13 @@ through relation's records instead"
                 ))
             }
         };
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.group_by_info = Some((group_field.to_string(), func, agg_field.to_string()));
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// aggregate({alias: [func, field], ...}) — multi-aggregate spec for the
@@ -1648,7 +1759,9 @@ through relation's records instead"
         }
         let specs = crate::interpreter::builtins::model::parse_aggregate_spec_hash(&arguments[0])
             .map_err(|e| RuntimeError::General { message: e, span })?;
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         if new_qb.group_by_info.is_some() || new_qb.time_bucket_info.is_some() {
             return Err(RuntimeError::new(
                 "aggregate() cannot be combined with the legacy 3-arg group_by or time_bucket",
@@ -1656,7 +1769,9 @@ through relation's records instead"
             ));
         }
         new_qb.aggregate_specs.extend(specs);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// having("total > @min", {min: ...}) — post-COLLECT filter over bare
@@ -1686,7 +1801,9 @@ through relation's records instead"
                 ))
             }
         };
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         if new_qb.group_fields.is_empty() && new_qb.aggregate_specs.is_empty() {
             return Err(RuntimeError::new(
                 "having() requires group_by()/aggregate() earlier in the chain",
@@ -1714,7 +1831,9 @@ through relation's records instead"
             ));
         }
         new_qb.having = Some(filter);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     /// time_bucket(interval, aggregates) — timeseries bucketed aggregation.
@@ -1763,9 +1882,13 @@ through relation's records instead"
         )
         .map_err(|e| RuntimeError::General { message: e, span })?;
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.time_bucket_info = Some(spec);
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 
     fn qb_to_query(
@@ -1894,7 +2017,9 @@ through relation's records instead"
             }
         }
 
-        let mut new_qb = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>().clone();
+        let mut new_qb = qb
+            .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+            .clone();
         new_qb.similar_query = Some(SimilarSpec {
             input,
             field: field.to_string(),
@@ -1906,7 +2031,9 @@ through relation's records instead"
         if new_qb.limit_val.is_none() || new_qb.limit_val.unwrap() > top_k {
             new_qb.limit_val = Some(top_k);
         }
-        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
+            new_qb,
+        )))
     }
 }
 

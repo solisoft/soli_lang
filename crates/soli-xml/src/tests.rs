@@ -2001,8 +2001,7 @@ fn to_h_keeps_a_child_named_text_beside_the_text() -> TestResult {
 
 #[test]
 fn built_elements_are_capped_and_duplicate_checked() -> TestResult {
-    let limit =
-        usize::try_from(crate::limits::max_xml_attrs()).map_err(|e| e.to_string())?;
+    let limit = usize::try_from(crate::limits::max_xml_attrs()).map_err(|e| e.to_string())?;
     let names: Vec<String> = (0..=limit).map(|i| format!("a{i}")).collect();
     let pairs: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "1")).collect();
     let mut tree = XmlTree::new(100);

@@ -3,8 +3,8 @@
 use crate::ast::expr::Argument;
 use crate::ast::*;
 use crate::error::TypeError;
-use crate::span::Span;
 use crate::generics;
+use crate::span::Span;
 use crate::type_repr::Type;
 
 use super::{TypeChecker, TypeResult};
@@ -278,9 +278,7 @@ impl TypeChecker {
             _ => match &callee.kind {
                 // `options = "…"` then `options("/x", …)`: a local named after
                 // a builtin, called as the builtin.
-                ExprKind::Variable(name)
-                    if crate::hooks::is_builtin_name(name) =>
-                {
+                ExprKind::Variable(name) if crate::hooks::is_builtin_name(name) => {
                     Err(TypeError::General {
                         message: format!(
                             "`{name}` is a local {callee_type} here, shadowing the builtin \
