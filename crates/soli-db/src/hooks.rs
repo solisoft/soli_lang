@@ -30,8 +30,14 @@ pub(crate) fn is_dev_mode() -> bool {
     HOOKS.get().is_some_and(|h| (h.is_dev_mode)())
 }
 
+/// Every write of the SQL facade comes through here. The rest of the request
+/// reads the primary (`roles` lives in this crate, so this does not wait for
+/// the host's hook: without it a write did not pin anything in a run that
+/// installs no hooks, such as this crate's own replica tests). The host's
+/// hook marks the write durable, and notes it again — `note_write` is a flag.
 #[inline]
 pub(crate) fn mark_durable_write() {
+    crate::roles::note_write();
     if let Some(h) = HOOKS.get() {
         (h.mark_durable_write)();
     }

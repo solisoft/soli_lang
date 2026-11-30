@@ -824,6 +824,9 @@ mod tests {
         );
     }
 
+    // Reads the types back through the SQLite adapter: `cargo test -p soli-db`
+    // alone builds without it.
+    #[cfg(feature = "sqlite")]
     #[test]
     fn sqlite_create_table_uses_names_introspection_reads_back() {
         let sql = create_table_sql(Dialect::Sqlite, &orders_spec()).unwrap();
