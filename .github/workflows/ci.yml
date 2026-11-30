@@ -18,6 +18,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # scripts/release.sh pushes the version bump to main, then its tag: both
+  # pushes ran the whole suite on the same commit. The checks skip the main
+  # push of `chore: bump version to v…`; the tag's run checks that commit
+  # and gates the release (`release` needs them).
+  #
   # The SQL adapters are only really tested when a server is there to answer.
   # Their test helpers skip when one is not, and a skipping test still reports
   # `ok` (cargo swallows the message for a passing test), so a run without these
@@ -26,6 +31,7 @@ jobs:
   # instead, so a broken or missing service breaks the build rather than quietly
   # halving the suite. SQLite needs nothing — its client is bundled.
   test:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
 
     services:
@@ -214,6 +220,7 @@ jobs:
   # more expensive to find later. Checks only — running the tests needs a
   # Windows runner, which the release matrix already provides.
   windows-check:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -245,6 +252,7 @@ jobs:
         run: cargo test --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --exclude soli-codegraph --lib
 
   clippy:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -297,6 +305,7 @@ jobs:
         run: scripts/lint_unwraps.sh
 
   fmt:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -319,6 +328,7 @@ jobs:
   # A check, not a build: the size-optimised release link takes minutes and
   # proves nothing more about the code. See www/docs/edge.md.
   edge:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -362,6 +372,7 @@ jobs:
   # specific advisory id here with a comment saying why and when to revisit —
   # never by dropping the flag.
   audit:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -400,6 +411,7 @@ jobs:
   #
   # Cheap enough to run on every push: three scripts over one release binary.
   engine-parity:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
 
     # Every script here defaults to ./target/release/soli and honours SOLI, so
@@ -445,6 +457,7 @@ jobs:
   # A standalone job rather than a step on `test`: it needs a browser nobody
   # else needs, and running in parallel keeps it off the critical path.
   browser:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -494,6 +507,7 @@ jobs:
   # sample must pass BOTH PDF/A-3b and PDF/UA-1 (veraPDF exits non-zero on a
   # non-compliant file, failing the job).
   verapdf:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
