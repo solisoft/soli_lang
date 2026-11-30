@@ -23,8 +23,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{Class, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{Class, NativeFunction, Value};
 
 /// Coerce a Soli value into raw bytes: a String contributes its UTF-8 bytes,
 /// a byte array (`Array<Int 0-255>`) contributes its elements.

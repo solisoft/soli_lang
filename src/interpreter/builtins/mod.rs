@@ -173,11 +173,11 @@ pub fn bare_read_differs_between_engines(
 // Re-export submodules
 pub mod apns;
 pub mod app_links;
-pub(crate) mod args;
+pub(crate) use soli_crypto::args;
 pub mod assertions;
 pub mod assigns_helpers;
 pub mod attachments;
-pub mod blob_crypto;
+pub use soli_crypto::blob_crypto;
 pub mod body_limit;
 #[cfg(feature = "mail")]
 /// Reading an IMAP `BODYSTRUCTURE`: which parts of a message are the
@@ -190,12 +190,12 @@ pub mod clock;
 pub mod collections;
 pub mod controller;
 pub mod cookie_jar;
-pub mod crypto;
+pub use soli_crypto::crypto;
 pub mod datetime;
 pub mod datetime_class;
-pub mod deflate;
+pub use soli_crypto::deflate;
 pub mod dotenv;
-pub mod encoding;
+pub use soli_crypto::encoding;
 pub mod env;
 #[cfg(feature = "es")]
 pub mod es;
@@ -205,8 +205,8 @@ pub mod file;
 pub mod flash;
 pub mod framework_classes;
 pub mod geo;
-pub mod hash;
-pub mod hex;
+pub use soli_crypto::hash;
+pub use soli_crypto::hex;
 pub mod html;
 pub mod http_class;
 pub mod http_log;
@@ -217,7 +217,7 @@ pub mod imap;
 pub mod job_log;
 pub mod jobs;
 pub mod json;
-pub mod jwt;
+pub use soli_crypto::jwt;
 pub mod kv;
 pub mod kv_log;
 pub mod logger;
@@ -273,7 +273,7 @@ pub mod pades;
 #[cfg(feature = "pdf")]
 pub mod pades_tsa;
 #[cfg(feature = "paseto")]
-pub mod paseto;
+pub use soli_crypto::paseto;
 pub mod path_class;
 #[cfg(feature = "pdf")]
 pub mod pdf;
@@ -294,7 +294,7 @@ pub mod respond_to;
 pub mod response_helpers;
 pub mod retry;
 pub mod router;
-pub mod rsa_key;
+pub use soli_crypto::rsa_key;
 #[cfg(feature = "cloud")]
 pub mod s3;
 #[cfg(feature = "cloud")]
@@ -338,7 +338,7 @@ pub mod url_class;
 pub mod uuid;
 pub mod validation;
 pub mod vapid;
-pub mod webauthn;
+pub use soli_crypto::webauthn;
 pub mod x509;
 #[cfg(feature = "pdf")]
 pub mod x509_issue;

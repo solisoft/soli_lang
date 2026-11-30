@@ -8121,6 +8121,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "base64",
+ "chrono",
+ "curve25519-dalek",
+ "der 0.7.10",
+ "encoding_rs",
+ "flate2",
+ "hmac 0.12.1",
+ "jsonwebtoken",
+ "md-5 0.10.6",
+ "num-bigint",
+ "p256",
+ "pasetors",
+ "pkcs1",
+ "pkcs8 0.10.2",
+ "rand 0.8.7",
+ "rand_core 0.6.4",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "soli-core",
+ "soli-platform",
+ "urlencoding",
+ "web-time",
+]
+
+[[package]]
 name = "soli-ctx"
 version = "0.1.0"
 dependencies = [
@@ -8423,7 +8456,6 @@ dependencies = [
  "notify 8.2.0",
  "num-bigint",
  "p256",
- "pasetors",
  "pkcs1",
  "pkcs8 0.10.2",
  "postgres",
@@ -8451,6 +8483,7 @@ dependencies = [
  "soli-cloud",
  "soli-core",
  "soli-coverage",
+ "soli-crypto",
  "soli-ctx",
  "soli-db",
  "soli-fmt",

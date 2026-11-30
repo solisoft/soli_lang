@@ -26,8 +26,8 @@ use flate2::write::DeflateEncoder;
 use flate2::Compression;
 
 use super::args::value_to_raw_bytes;
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{Class, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{Class, NativeFunction, Value};
 
 /// Bytes past which non-UTF-8 inflate output comes back base64-encoded instead
 /// of as a `Value::Int` per byte.
@@ -65,7 +65,7 @@ fn bytes_to_text_value(bytes: Vec<u8>) -> Value {
     }
 }
 
-pub(crate) fn do_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
+pub fn do_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
     encoder
         .write_all(data)
@@ -86,14 +86,14 @@ pub(crate) fn do_deflate(data: &[u8]) -> Result<Vec<u8>, String> {
 const DEFAULT_INFLATE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 fn inflate_max_bytes() -> u64 {
-    crate::platform::env::var("SOLI_DEFLATE_MAX_BYTES")
+    soli_platform::env::var("SOLI_DEFLATE_MAX_BYTES")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_INFLATE_MAX_BYTES)
 }
 
-pub(crate) fn do_inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+pub fn do_inflate(data: &[u8]) -> Result<Vec<u8>, String> {
     let max = inflate_max_bytes();
     // Read at most `max + 1` bytes so we can distinguish "exactly at the limit"
     // from "the stream wanted to keep going" and reject the latter.

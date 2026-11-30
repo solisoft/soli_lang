@@ -1,0 +1,42 @@
+[package]
+name = "soli-crypto"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Cryptographic, JWT, PASETO, WebAuthn, RSA, encoding, and compression builtins for SoliLang"
+
+[features]
+default = []
+paseto = ["dep:pasetors"]
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = { version = "0.5", features = ["std", "rand"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["std", "clock"] }
+curve25519-dalek = "5.1"
+der = "0.7"
+encoding_rs = "0.8"
+flate2 = "1.0"
+hmac = "0.12"
+jsonwebtoken = "9"
+md-5 = "0.10"
+num-bigint = "0.4"
+p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8"] }
+pasetors = { version = "0.8", default-features = false, features = ["std", "v4", "paserk"], optional = true }
+pkcs1 = "0.7"
+pkcs8 = "0.10"
+rand = "0.8"
+rand_core = "0.6"
+ring = "0.17"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha1 = "0.10"
+sha2 = "0.10"
+soli-core = { path = "../soli-core" }
+soli-platform = { path = "../soli-platform" }
+urlencoding = "2"
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", features = ["wasmbind"] }

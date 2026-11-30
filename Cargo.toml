@@ -5,6 +5,7 @@ members = [
     "crates/soli-cloud",
     "crates/soli-core",
     "crates/soli-coverage",
+    "crates/soli-crypto",
     "crates/soli-ctx",
     "crates/soli-db",
     "crates/soli-fmt",
@@ -120,7 +121,7 @@ codegraph = ["soli-graph/codegraph"]
 # `cargo install` all carry it. Without it SOLI_DB_DRIVER=1 did nothing.
 solidb-driver = ["soli-solidb/solidb-driver"]
 # PASETO v4 builtins (`Paseto` class). Omit to drop `pasetors` from the link.
-paseto = ["dep:pasetors", "soli-types/paseto"]
+paseto = ["soli-crypto/paseto", "soli-types/paseto"]
 # SQL document adapters (Model when SOLI_DB_ADAPTER / database.toml selects them).
 # Pooled by src/db/pool.rs, not r2d2: r2d2 validated every checkout (and
 # r2d2_mysql every check-in), one or two extra round trips per query.
@@ -236,7 +237,6 @@ sha1 = "0.10"
 # key serialization format, so keys are self-describing strings rather than
 # bare bytes a caller could feed to the wrong purpose.
 # Gated by feature `paseto` (on by default).
-pasetors = { version = "0.8", default-features = false, features = ["std", "v4", "paserk"], optional = true }
 
 # Arbitrary-precision integers for RSA-style modular exponentiation
 # (Crypto.modexp). Pairs with the PKCS#1 v1.5 padding helpers and
@@ -351,6 +351,7 @@ soli-types = { path = "crates/soli-types" }
 soli-lint = { path = "crates/soli-lint" }
 soli-graph = { path = "crates/soli-graph" }
 soli-module = { path = "crates/soli-module" }
+soli-crypto = { path = "crates/soli-crypto" }
 # XML core (parser, mutable tree, serializer, projections, XPath).
 soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP

@@ -81,12 +81,12 @@ impl BlobKey {
 /// The keys this process can use: the write key first, then the old keys,
 /// which only open.
 pub fn keyring() -> Result<Vec<BlobKey>, String> {
-    let current = crate::platform::env::var("SOLI_ENCRYPTION_KEY")
+    let current = soli_platform::env::var("SOLI_ENCRYPTION_KEY")
         .ok()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "encrypted attachments need SOLI_ENCRYPTION_KEY".to_string())?;
     let mut keys = vec![BlobKey::from_material(current.as_bytes())];
-    if let Ok(old) = crate::platform::env::var("SOLI_ENCRYPTION_OLD_KEYS") {
+    if let Ok(old) = soli_platform::env::var("SOLI_ENCRYPTION_OLD_KEYS") {
         for material in old.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             keys.push(BlobKey::from_material(material.as_bytes()));
         }
@@ -486,7 +486,7 @@ mod tests {
         let material = b"same material";
         assert_ne!(
             BlobKey::from_material(material).key,
-            crate::interpreter::builtins::crypto::derive_aes_key(material)
+            crate::crypto::derive_aes_key(material)
         );
     }
 }

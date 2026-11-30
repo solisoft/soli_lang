@@ -15,11 +15,11 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{Class, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{Class, NativeFunction, Value};
 
 /// Lowercase hex of `bytes`. Every hex encoder in the crate goes through here.
-pub(crate) fn encode(bytes: &[u8]) -> String {
+pub fn encode(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -31,7 +31,7 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
 
 /// Why a string is not hex. Callers word the message themselves.
 #[derive(Debug, PartialEq)]
-pub(crate) enum HexError {
+pub enum HexError {
     OddLength,
     /// The offending pair, lossily decoded.
     InvalidPair(String),
@@ -41,7 +41,7 @@ pub(crate) enum HexError {
 /// so a multi-byte character is an invalid pair rather than a slice through
 /// it (which panics), and `+` is not a digit (`u8::from_str_radix` takes it
 /// as a sign, so `"+f+f"` used to decode).
-pub(crate) fn decode(hex: &str) -> Result<Vec<u8>, HexError> {
+pub fn decode(hex: &str) -> Result<Vec<u8>, HexError> {
     let raw = hex.as_bytes();
     if !raw.len().is_multiple_of(2) {
         return Err(HexError::OddLength);

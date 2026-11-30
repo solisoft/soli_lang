@@ -48,8 +48,8 @@ use pasetors::version4::V4;
 use pasetors::{local, public, Local, Public};
 use serde_json::Value as JsonValue;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{
     json_to_value, value_to_json, Class, HashKey, HashPairs, NativeFunction, Value,
 };
 

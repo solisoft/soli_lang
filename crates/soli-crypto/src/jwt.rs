@@ -12,8 +12,8 @@ use jsonwebtoken::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
 
 /// JWT claims structure.
 #[derive(Debug, Serialize, Deserialize)]
@@ -33,8 +33,8 @@ struct Claims {
 }
 
 // Use centralized conversion functions from value module
-use crate::interpreter::value::{json_to_value, value_to_json};
-use crate::platform::unix_now_secs as current_timestamp;
+use soli_core::interpreter::value::{json_to_value, value_to_json};
+use soli_platform::unix_now_secs as current_timestamp;
 
 const MIN_SECRET_BYTES: usize = 32;
 
@@ -822,7 +822,7 @@ pub fn register_jwt_builtins(env: &mut Environment) {
 
     // `JWT.sign` / `JWT.verify` / `JWT.decode_unsafe`. `jwt_decode` stays the
     // removal stub above: it is not a method.
-    crate::interpreter::builtins::bind_deprecated_class(
+    crate::bind_deprecated_class(
         env,
         "JWT",
         &[

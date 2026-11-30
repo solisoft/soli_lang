@@ -19,8 +19,8 @@ use rand_core::RngCore;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{hash_from_pairs, Class, HashKey, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{hash_from_pairs, Class, HashKey, NativeFunction, Value};
 
 use super::args::value_to_raw_bytes;
 use super::hex::{encode as bytes_to_hex, HexError};
@@ -108,7 +108,7 @@ fn x25519_is_small_order_output(shared: &[u8; 32]) -> bool {
 // Hash Functions Implementation
 // ============================================================================
 
-pub(crate) fn do_sha256(data: &str) -> String {
+pub fn do_sha256(data: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(data.as_bytes());
     bytes_to_hex(&hasher.finalize())
@@ -143,7 +143,7 @@ fn hashkey_to_canonical_string(key: &HashKey) -> String {
 /// recursively — so the same logical content always yields the same bytes (and
 /// therefore the same hash). Only JSON-shaped values are supported; opaque
 /// runtime values (functions, instances, futures, …) are rejected.
-pub(crate) fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String> {
+pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String> {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -200,7 +200,7 @@ pub(crate) fn canonical_json_into(value: &Value, out: &mut String) -> Result<(),
 /// `sha256(left_hex ‖ right_hex)`; an odd node is paired with itself (Bitcoin
 /// convention). The empty set hashes the empty string; a single leaf is its own
 /// root. Deterministic and dependency-free (operates on the hex strings).
-pub(crate) fn merkle_root_hex(leaves: &[String]) -> String {
+pub fn merkle_root_hex(leaves: &[String]) -> String {
     if leaves.is_empty() {
         return do_sha256("");
     }
@@ -218,7 +218,7 @@ pub(crate) fn merkle_root_hex(leaves: &[String]) -> String {
 
 /// HMAC of `message` under `key` with `algorithm` (`sha1`, `sha256`,
 /// `sha512`), as lowercase hex.
-pub(crate) fn do_hmac(algorithm: &str, message: &[u8], key: &[u8]) -> Result<String, String> {
+pub fn do_hmac(algorithm: &str, message: &[u8], key: &[u8]) -> Result<String, String> {
     let bytes = match algorithm {
         "sha256" => {
             let mut mac =
@@ -258,7 +258,7 @@ fn do_hmac_sha256(message: &str, key: &str) -> Result<String, String> {
 
 /// Raw-bytes HMAC-SHA256 (the builtin above returns hex). Used by the signed
 /// cookie jar, whose wire format carries the MAC base64url-encoded.
-pub(crate) fn hmac_sha256_bytes(message: &[u8], key: &[u8]) -> Vec<u8> {
+pub fn hmac_sha256_bytes(message: &[u8], key: &[u8]) -> Vec<u8> {
     type HmacSha256 = Hmac<Sha256>;
     // HMAC accepts keys of any length, so new_from_slice cannot fail.
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
@@ -273,7 +273,7 @@ pub(crate) fn hmac_sha256_bytes(message: &[u8], key: &[u8]) -> Vec<u8> {
 /// byte of the longer input is walked (missing bytes of the shorter side
 /// compare as `0`). Loop count still depends on `max(len_a, len_b)`, which
 /// is acceptable for fixed-size tokens and preferable to a length oracle.
-pub(crate) fn do_secure_compare(a: &str, b: &str) -> bool {
+pub fn do_secure_compare(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
     // `!=` as 0/1 so the branch is not a short-circuit on secrets.
@@ -346,7 +346,7 @@ fn argon2_hasher() -> Argon2<'static> {
     // empty `SOLI_ARGON2_FAST=` — how a shell says "off" — as on.
     static FAST: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
         matches!(
-            crate::platform::env::var("SOLI_ARGON2_FAST").as_deref(),
+            soli_platform::env::var("SOLI_ARGON2_FAST").as_deref(),
             Ok("1") | Ok("true")
         )
     });
@@ -565,7 +565,7 @@ const MODEXP_MAX_BITS: u64 = 8192;
 /// cost of `modpow` grows with `bits(exp) · bits(modulus)²`, so an unbounded
 /// call with multi-megabit operands pins a worker for minutes. 8192 bits
 /// covers every RSA key size in use.
-pub(crate) fn do_modexp(base: &[u8], exp: &[u8], modulus: &[u8]) -> Result<Vec<u8>, String> {
+pub fn do_modexp(base: &[u8], exp: &[u8], modulus: &[u8]) -> Result<Vec<u8>, String> {
     let m = BigUint::from_bytes_be(modulus);
     if m == BigUint::from(0u32) {
         return Err("modulus must be non-zero".to_string());
@@ -603,7 +603,7 @@ pub(crate) fn do_modexp(base: &[u8], exp: &[u8], modulus: &[u8]) -> Result<Vec<u
 /// `block_type` 1 (signatures) fills `PS` with `0xFF`; block type 2
 /// (encryption) fills it with random non-zero octets. `PS` is always at least
 /// 8 octets, so `data` must be at most `k - 11` octets long.
-pub(crate) fn do_pkcs1_pad(data: &[u8], k: usize, block_type: u8) -> Result<Vec<u8>, String> {
+pub fn do_pkcs1_pad(data: &[u8], k: usize, block_type: u8) -> Result<Vec<u8>, String> {
     if k < 11 {
         return Err(format!(
             "key size {} too small for PKCS#1 v1.5 padding (need >= 11)",
@@ -714,7 +714,7 @@ fn do_pkcs1_unpad(em: &[u8]) -> Result<Vec<u8>, String> {
 /// start, against someone who pays it per guess. One SHA-256 of the material ([`derive_aes_key`]) is right
 /// for a random key and wrong for a passphrase — a bundle is a file someone
 /// may hold a copy of and try passphrases against at billions a second.
-pub(crate) fn derive_bundle_key(material: &[u8], salt: &[u8]) -> Result<[u8; 32], String> {
+pub fn derive_bundle_key(material: &[u8], salt: &[u8]) -> Result<[u8; 32], String> {
     let params = Params::new(64 * 1024, 3, 4, Some(32))
         .map_err(|e| format!("bundle key derivation: {e}"))?;
     let mut key = [0u8; 32];
@@ -725,13 +725,13 @@ pub(crate) fn derive_bundle_key(material: &[u8], salt: &[u8]) -> Result<[u8; 32]
 }
 
 /// A fresh random salt for [`derive_bundle_key`].
-pub(crate) fn bundle_salt() -> [u8; 16] {
+pub fn bundle_salt() -> [u8; 16] {
     let mut salt = [0u8; 16];
     OsRng.fill_bytes(&mut salt);
     salt
 }
 
-pub(crate) fn derive_aes_key(material: &[u8]) -> [u8; 32] {
+pub fn derive_aes_key(material: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(material);
     hasher.finalize().into()
@@ -741,7 +741,7 @@ pub(crate) fn derive_aes_key(material: &[u8]) -> [u8; 32] {
 fn resolve_aes_key(explicit: Option<&str>) -> Result<[u8; 32], String> {
     let material = match explicit {
         Some(s) if !s.is_empty() => s.to_string(),
-        _ => crate::platform::env::var("SOLI_ENCRYPTION_KEY")
+        _ => soli_platform::env::var("SOLI_ENCRYPTION_KEY")
             .ok()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "no encryption key: pass one or set SOLI_ENCRYPTION_KEY".to_string())?,
@@ -751,14 +751,14 @@ fn resolve_aes_key(explicit: Option<&str>) -> Result<[u8; 32], String> {
 
 /// Encrypt raw bytes: returns `nonce[12] ‖ ciphertext+tag`. Binary twin of
 /// `aes_encrypt`, shared with the encrypted-bundle container (`src/bundle.rs`).
-pub(crate) fn aes_encrypt_bytes(plaintext: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
+pub fn aes_encrypt_bytes(plaintext: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
     // Zero-length AAD is byte-identical to no AAD in GCM, so every existing
     // sealed value (sessions, bundles, model fields) stays decryptable.
     aes_encrypt_bytes_aad(plaintext, key, b"")
 }
 
 /// Decrypt `nonce[12] ‖ ciphertext+tag`. Binary twin of `aes_decrypt`.
-pub(crate) fn aes_decrypt_bytes(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
+pub fn aes_decrypt_bytes(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
     aes_decrypt_bytes_aad(data, key, b"")
 }
 
@@ -767,7 +767,7 @@ pub(crate) fn aes_decrypt_bytes(data: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, 
 /// bytes to decrypt, which is what makes it a purpose binding (see the cookie
 /// jar, which binds the cookie name so sealed values can't be swapped between
 /// cookies).
-pub(crate) fn aes_encrypt_bytes_aad(
+pub fn aes_encrypt_bytes_aad(
     plaintext: &[u8],
     key: &[u8; 32],
     aad: &[u8],
@@ -795,7 +795,7 @@ pub(crate) fn aes_encrypt_bytes_aad(
 }
 
 /// Decrypt `nonce[12] ‖ ciphertext+tag`, authenticating `aad` against the tag.
-pub(crate) fn aes_decrypt_bytes_aad(
+pub fn aes_decrypt_bytes_aad(
     data: &[u8],
     key: &[u8; 32],
     aad: &[u8],

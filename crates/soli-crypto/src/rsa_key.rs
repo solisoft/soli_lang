@@ -27,8 +27,8 @@ use pkcs1::{RsaPrivateKey as Pkcs1PrivateKey, RsaPublicKey as Pkcs1PublicKey};
 use pkcs8::spki::SubjectPublicKeyInfoRef;
 use pkcs8::PrivateKeyInfo;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{hash_from_pairs, Class, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{hash_from_pairs, Class, NativeFunction, Value};
 
 use super::hex::encode as bytes_to_hex;
 
@@ -59,7 +59,7 @@ type RsaComponents = (Vec<u8>, Vec<u8>, Vec<u8>);
 
 /// Parse a PEM RSA private key (PKCS#8 or PKCS#1) and return `(n, e, d)` as
 /// big-endian octets.
-pub(crate) fn parse_components(pem: &str) -> Result<RsaComponents, String> {
+pub fn parse_components(pem: &str) -> Result<RsaComponents, String> {
     let (label, der) = pem_to_der(pem)?;
 
     // PKCS#8 wraps the PKCS#1 RSAPrivateKey in a PrivateKeyInfo; unwrap it.
@@ -95,7 +95,7 @@ pub struct RsaSigningKey(ring::signature::RsaKeyPair);
 impl RsaSigningKey {
     /// A PEM private key: PKCS#8 (`BEGIN PRIVATE KEY`) or PKCS#1
     /// (`BEGIN RSA PRIVATE KEY`).
-    pub(crate) fn from_pem(pem: &str) -> Result<Self, String> {
+    pub fn from_pem(pem: &str) -> Result<Self, String> {
         let (label, der) = pem_to_der(pem)?;
         if label.contains("RSA PRIVATE KEY") {
             Self::from_pkcs1_der(&der)
@@ -107,7 +107,7 @@ impl RsaSigningKey {
     }
 
     /// A PKCS#1 `RSAPrivateKey` in DER.
-    pub(crate) fn from_pkcs1_der(der: &[u8]) -> Result<Self, String> {
+    pub fn from_pkcs1_der(der: &[u8]) -> Result<Self, String> {
         ring::signature::RsaKeyPair::from_der(der)
             .map(Self)
             .map_err(|e| format!("RSA private key rejected: {} (2048 to 8192 bits)", e))
@@ -115,7 +115,7 @@ impl RsaSigningKey {
 
     /// RSASSA-PKCS1-v1_5 over `message`, hashed with `algorithm` (`sha256` or
     /// `sha512`, the hashes `RsaKey.verify` checks).
-    pub(crate) fn sign(&self, message: &[u8], algorithm: &str) -> Result<Vec<u8>, String> {
+    pub fn sign(&self, message: &[u8], algorithm: &str) -> Result<Vec<u8>, String> {
         let padding: &'static dyn ring::signature::RsaEncoding = match algorithm {
             "sha256" => &ring::signature::RSA_PKCS1_SHA256,
             "sha512" => &ring::signature::RSA_PKCS1_SHA512,
@@ -139,7 +139,7 @@ impl RsaSigningKey {
     }
 
     /// RSASSA-PKCS1-v1_5 with SHA-256.
-    pub(crate) fn sign_sha256(&self, message: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn sign_sha256(&self, message: &[u8]) -> Result<Vec<u8>, String> {
         self.sign(message, "sha256")
     }
 }
@@ -176,7 +176,7 @@ fn parse_public_components(pem: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
 
 /// DER `DigestInfo` prefix for each digest accepted by `RsaKey.verify`
 /// (RFC 8017 section 9.2, note 1), and the digest of `message`.
-pub(crate) fn digest_info(algorithm: &str, message: &[u8]) -> Result<Vec<u8>, String> {
+pub fn digest_info(algorithm: &str, message: &[u8]) -> Result<Vec<u8>, String> {
     use sha1::Sha1;
     use sha2::{Digest, Sha256, Sha512};
     let (prefix, digest): (&[u8], Vec<u8>) = match algorithm {
@@ -230,7 +230,7 @@ fn verify_pkcs1_v15(
 /// exponent `e` — the form a COSE RSA key (WebAuthn RS256) or a JWK carries,
 /// so callers never round-trip through PEM. `algorithm` is `sha1`, `sha256`
 /// or `sha512`. Returns `Ok(false)` for any signature that does not verify.
-pub(crate) fn verify_pkcs1_v15_components(
+pub fn verify_pkcs1_v15_components(
     n: &[u8],
     e: &[u8],
     message: &[u8],
@@ -247,7 +247,7 @@ pub(crate) fn verify_pkcs1_v15_components(
     if num_bigint::BigUint::from_bytes_be(signature) >= num_bigint::BigUint::from_bytes_be(&n) {
         return Ok(false);
     }
-    let em = crate::interpreter::builtins::crypto::do_modexp(signature, e, &n)?;
+    let em = crate::crypto::do_modexp(signature, e, &n)?;
     let mut expected = vec![0x00u8, 0x01];
     expected.extend(std::iter::repeat_n(0xffu8, k - t.len() - 3));
     expected.push(0x00);
@@ -508,7 +508,7 @@ RhwGmTE/QZENd9lsuQIDAQAB
         em.extend(std::iter::repeat_n(0xffu8, n.len() - t.len() - 3));
         em.push(0x00);
         em.extend_from_slice(&t);
-        let schoolbook = crate::interpreter::builtins::crypto::do_modexp(&em, &d, &n).unwrap();
+        let schoolbook = crate::crypto::do_modexp(&em, &d, &n).unwrap();
         assert_eq!(key.sign_sha256(TEST_MESSAGE).unwrap(), schoolbook);
     }
 

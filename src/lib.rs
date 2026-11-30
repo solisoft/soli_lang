@@ -207,6 +207,7 @@ pub fn install_runtime_hooks() {
         deserialize_program: crate::bundle::deserialize_program,
         soli_version: || env!("CARGO_PKG_VERSION"),
     });
+    soli_crypto::set_deprecator(crate::interpreter::builtins::deprecate_builtin);
 }
 
 /// Run a Solilang program from source code.

@@ -54,8 +54,8 @@ use rand_core::{OsRng, RngCore};
 use serde_json::{json, Map as JsonMap, Value as Json};
 use sha2::{Digest, Sha256};
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{json_to_value, value_to_json, Class, NativeFunction, Value};
+use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::value::{json_to_value, value_to_json, Class, NativeFunction, Value};
 
 /// COSE algorithm identifiers this verifier accepts.
 pub const ALG_ES256: i64 = -7;
@@ -98,7 +98,7 @@ const MAX_CBOR_ARRAY_ITEMS: usize = 256;
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Cbor {
+pub enum Cbor {
     Uint(u64),
     /// A negative integer, stored as its value (`-1 - n`).
     Nint(i128),
@@ -146,13 +146,13 @@ impl Cbor {
 }
 
 /// Decode one CBOR item starting at `*pos`, advancing `*pos` past it.
-pub(crate) fn cbor_decode_at(input: &[u8], pos: &mut usize) -> Result<Cbor, String> {
+pub fn cbor_decode_at(input: &[u8], pos: &mut usize) -> Result<Cbor, String> {
     decode_item(input, pos, 0)
 }
 
 /// Decode exactly one CBOR item spanning all of `input`; trailing bytes are an
 /// error.
-pub(crate) fn cbor_decode_exact(input: &[u8]) -> Result<Cbor, String> {
+pub fn cbor_decode_exact(input: &[u8]) -> Result<Cbor, String> {
     let mut pos = 0;
     let item = decode_item(input, &mut pos, 0)?;
     if pos != input.len() {
@@ -312,7 +312,7 @@ fn half_to_f64(bits: u16) -> f64 {
 // ---------------------------------------------------------------------------
 
 #[derive(Debug)]
-pub(crate) struct AttestedCredential {
+pub struct AttestedCredential {
     pub aaguid: [u8; 16],
     pub credential_id: Vec<u8>,
     /// The COSE_Key exactly as encoded in authData — what gets stored.
@@ -320,7 +320,7 @@ pub(crate) struct AttestedCredential {
 }
 
 #[derive(Debug)]
-pub(crate) struct AuthData {
+pub struct AuthData {
     pub rp_id_hash: [u8; 32],
     pub flags: u8,
     pub sign_count: u32,
@@ -336,7 +336,7 @@ impl AuthData {
 /// Parse authenticatorData: rpIdHash, flags, signCount, then the attested
 /// credential data when AT is set and the extensions map when ED is set.
 /// Every byte must be accounted for.
-pub(crate) fn parse_auth_data(data: &[u8]) -> Result<AuthData, String> {
+pub fn parse_auth_data(data: &[u8]) -> Result<AuthData, String> {
     if data.len() < 37 {
         return Err("authenticator data is too short".to_string());
     }
@@ -392,7 +392,7 @@ pub(crate) fn parse_auth_data(data: &[u8]) -> Result<AuthData, String> {
 }
 
 /// A credential public key, parsed from its COSE_Key form.
-pub(crate) enum CredentialKey {
+pub enum CredentialKey {
     Es256(EcVerifyingKey),
     Rs256 {
         n: Vec<u8>,
@@ -478,7 +478,7 @@ fn cose_bytes<'a>(key: &'a Cbor, label: i128, what: &str) -> Result<&'a [u8], St
 /// Parse a COSE_Key (RFC 9052 §7, RFC 9053) into a verifying key. Only the
 /// two algorithms in `SUPPORTED_ALGORITHMS` are accepted, and `kty`/`crv`
 /// must agree with `alg`.
-pub(crate) fn parse_cose_key(bytes: &[u8]) -> Result<CredentialKey, String> {
+pub fn parse_cose_key(bytes: &[u8]) -> Result<CredentialKey, String> {
     let key = cbor_decode_exact(bytes).map_err(|e| format!("COSE key: {}", e))?;
     if !matches!(key, Cbor::Map(_)) {
         return Err("COSE key is not a CBOR map".to_string());
@@ -555,11 +555,11 @@ pub(crate) fn parse_cose_key(bytes: &[u8]) -> Result<CredentialKey, String> {
 
 /// Base64url, unpadded output; tolerant decoding (padding and the standard
 /// alphabet are both accepted, since some clients send either).
-pub(crate) fn b64url_encode(bytes: &[u8]) -> String {
+pub fn b64url_encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub(crate) fn b64url_decode(text: &str) -> Result<Vec<u8>, String> {
+pub fn b64url_decode(text: &str) -> Result<Vec<u8>, String> {
     let normalized: String = text
         .trim_end_matches('=')
         .chars()
@@ -600,7 +600,7 @@ fn bool_opt(obj: &Json, key: &str, what: &str) -> Result<bool, String> {
 }
 
 /// What the relying party expects of a ceremony response.
-pub(crate) struct Expected {
+pub struct Expected {
     pub challenge: String,
     pub origins: Vec<String>,
     pub rp_id: String,
@@ -772,7 +772,7 @@ fn format_aaguid(aaguid: &[u8; 16]) -> String {
 
 /// Verify a registration response (§7.1). Returns the credential record to
 /// store.
-pub(crate) fn verify_registration(credential: &Json, expected: &Expected) -> Result<Json, String> {
+pub fn verify_registration(credential: &Json, expected: &Expected) -> Result<Json, String> {
     let (id, id_text, response) = credential_envelope(credential)?;
     let client_data_json = required_b64(response, "clientDataJSON", "response.clientDataJSON")?;
     let client_hash = verify_client_data(&client_data_json, "webauthn.create", expected)?;
@@ -882,7 +882,7 @@ fn verify_attestation_statement(
 }
 
 /// Verify an authentication response (§7.2) against the stored credential.
-pub(crate) fn verify_authentication(
+pub fn verify_authentication(
     credential: &Json,
     expected: &Expected,
     expected_json: &Json,
@@ -1031,7 +1031,7 @@ fn credential_descriptors(obj: &Json, key: &str) -> Result<Vec<Json>, String> {
         .collect()
 }
 
-pub(crate) fn registration_options(opts: &Json) -> Result<Json, String> {
+pub fn registration_options(opts: &Json) -> Result<Json, String> {
     if !opts.is_object() {
         return Err("expects an options Hash".to_string());
     }
@@ -1106,7 +1106,7 @@ pub(crate) fn registration_options(opts: &Json) -> Result<Json, String> {
     Ok(json!({"options": options, "challenge": challenge}))
 }
 
-pub(crate) fn authentication_options(opts: &Json) -> Result<Json, String> {
+pub fn authentication_options(opts: &Json) -> Result<Json, String> {
     if !opts.is_object() {
         return Err("expects an options Hash".to_string());
     }
