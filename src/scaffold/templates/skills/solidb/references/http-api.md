@@ -784,7 +784,7 @@ or earlier: the routes answer 404.
 
 | Method & path | Body | Response |
 |---------------|------|----------|
-| `POST /_api/database/{db}/transaction/begin` | `{}` or `{"isolationLevel":"read_committed"}` | `{"id":"tx:1792749567411353000","isolationLevel":"ReadCommitted","status":"active"}`; on a cluster, after 3.1.2, also `"node":"n1"` |
+| `POST /_api/database/{db}/transaction/begin` | `{}` or `{"isolationLevel":"read_committed"}` | `{"id":"tx:1792749567411353000","isolationLevel":"ReadCommitted","status":"active"}`; on a cluster, after 3.1.2, also `"node":"n1"` (the writer) |
 | `POST …/transaction/{tx_id}/document/{coll}` | document | staged doc |
 | `GET` / `PUT` / `DELETE …/transaction/{tx_id}/document/{coll}/{key}` | | sees the transaction's own writes |
 | `POST …/transaction/{tx_id}/query` | `{"query", "bind_vars"}` (`bindVars` too after 2.9.0) | `{"message":"1 operation(s) staged in transaction. Commit to apply changes.","mutationCount":1,"result":[…]}`; a read-only query: `{"result":[…]}` |
@@ -829,15 +829,24 @@ or earlier: the routes answer 404.
   the read (checked by tests on a build of `main`, 2026-11-17).
 - **On a cluster** (observed on a 3-node build of `main` after 3.1.2,
   2026-11-30):
-  - A transaction lives on the node that began it: on another node its id
-    answers `404 TransactionNotFound`. Send all its requests to one node
-    (the begin response names it in `node`, after 3.1.2).
-  - Isolation holds between the transactions of one node only. Two
-    `serializable` transactions on two nodes that both do `balance - 100`
-    on one document (1000) both commit, and it ends at 900, not 800:
-    the write replicated last wins. A unique index is not checked across
-    nodes either: the same value inserted on two nodes ends up twice on
+  - Through 3.1.2 a transaction lives on the node that began it (another
+    node answers `404 TransactionNotFound` for its id), and isolation holds
+    between the transactions of one node only: two `serializable`
+    transactions on two nodes doing `balance - 100` on one document (1000)
+    both commit and it ends at 900, not 800. A unique index is not checked
+    across nodes: the same value inserted on two nodes ends up twice on
     every node.
+  - After 3.1.2 every transaction runs on the **writer node** (the live node
+    with the lowest id). Any node passes transaction requests on to it,
+    HTTP and native driver alike, so a tx id works on every node; the begin
+    response names the writer in `node`; the commit is answered once the
+    writes are back on the receiving node (~3.5 ms extra off the writer).
+    The second of two conflicting serializable transactions gets `409`. A
+    unique value is claimed on the writer, transaction or not: the same
+    value through another node → `400` "Unique constraint violated: … held
+    by document '…'". Writer unreachable → `503` for transactions, refusal
+    for writes setting a unique value. Plain writes (no transaction) are
+    still taken by any node, last write wins.
   - **Sharded collections: through 3.1.2 a transaction loses its writes to
     one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
     staged, the commit answers `committed`, and no node has the documents.
