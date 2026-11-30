@@ -17,6 +17,14 @@
 # Its unit tests read example fonts this copy does not carry: CI passes
 # `--exclude printpdf` to `cargo test` / `clippy --workspace`.
 #
+# Features: Cargo.lock is resolved with every feature of every workspace member
+# on, so upstream's default `html` and `svg` put kuchiki, selectors, fxhash,
+# phf 0.8 / rand 0.7, hyphenation / bincode and geo / rstar / heapless into the
+# root lockfile — RUSTSEC advisories cargo audit reads from it — though
+# soli-pdf only asks for `text_layout` and `images`. Those features are emptied
+# below and their optional dependencies (kuchiki, rust-fontconfig, svg2pdf,
+# xmlparser) removed.
+#
 # When upstream printpdf publishes a release using lopdf >= 0.42, delete this
 # vendored copy and restore the crates.io dependency in ../../Cargo.toml.
 
@@ -69,7 +77,8 @@ dds = [
     "images",
     "image/dds",
 ]
-default = ["html"]
+# soli: empty, see the header (upstream: ["html"]).
+default = []
 gif = [
     "images",
     "image/gif",
@@ -78,19 +87,11 @@ hdr = [
     "images",
     "image/hdr",
 ]
-html = [
-    "text_layout_hyphenation",
-    "dep:kuchiki",
-    "dep:rust-fontconfig",
-    "dep:xmlparser",
-    "azul-layout/xml",
-    "azul-layout/pdf",
-]
-html_multithreaded = [
-    "html",
-    "rust-fontconfig/multithreading",
-    "azul-layout/font_loading_multithreaded",
-]
+# soli: `html`, `html_multithreaded` and `svg` are kept, empty, so the
+# `cfg(feature = …)` in src/ stay known; their dependencies are gone (see the
+# header). Enabling one does not build.
+html = []
+html_multithreaded = []
 ico = [
     "images",
     "image/ico",
@@ -117,11 +118,7 @@ rayon = [
     "images",
     "image/rayon",
 ]
-svg = [
-    "html",
-    "dep:svg2pdf",
-    "azul-layout/svg",
-]
+svg = []
 text_layout = [
     "dep:azul-css",
     "dep:azul-core",
@@ -130,10 +127,9 @@ text_layout = [
     "azul-layout/text_layout",
     "azul-layout/font_loading",
 ]
-text_layout_hyphenation = [
-    "text_layout",
-    "azul-layout/text_layout_hyphenation",
-]
+# soli: upstream also enables azul-layout/text_layout_hyphenation (hyphenation
+# -> bincode); only `html` used it.
+text_layout_hyphenation = ["text_layout"]
 tga = [
     "images",
     "image/tga",
@@ -185,24 +181,11 @@ version = "0.25"
 optional = true
 default-features = false
 
-[dependencies.kuchiki]
-version = "0.8.1"
-optional = true
-
 # Bumped from upstream's "0.39.0" to fix RUSTSEC-2026-0187 (PDF-parse stack
 # overflow). lopdf 0.43 keeps the `time` feature, so this is a drop-in bump.
 [dependencies.lopdf]
 version = "0.43"
 features = ["time"]
-default-features = false
-
-[dependencies.rust-fontconfig]
-version = "2.0.0"
-features = [
-    "std",
-    "parsing",
-]
-optional = true
 default-features = false
 
 [dependencies.serde]
@@ -213,10 +196,6 @@ version = "1"
 
 [dependencies.serde_json]
 version = "1"
-
-[dependencies.svg2pdf]
-version = "0.13.0"
-optional = true
 
 [dependencies.time]
 version = "0.3.25"
@@ -251,11 +230,6 @@ default-features = false
 
 [dependencies.weezl]
 version = "0.1.8"
-
-[dependencies.xmlparser]
-version = "0.13.6"
-optional = true
-default-features = false
 
 [target.'cfg(all(target_arch="wasm32",target_os="unknown"))'.dependencies.getrandom]
 version = "0.3"
