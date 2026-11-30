@@ -784,7 +784,7 @@ or earlier: the routes answer 404.
 
 | Method & path | Body | Response |
 |---------------|------|----------|
-| `POST /_api/database/{db}/transaction/begin` | `{}` or `{"isolationLevel":"read_committed"}` | `{"id":"tx:1792749567411353000","isolationLevel":"ReadCommitted","status":"active"}` |
+| `POST /_api/database/{db}/transaction/begin` | `{}` or `{"isolationLevel":"read_committed"}` | `{"id":"tx:1792749567411353000","isolationLevel":"ReadCommitted","status":"active"}`; on a cluster, after 3.1.2, also `"node":"n1"` |
 | `POST …/transaction/{tx_id}/document/{coll}` | document | staged doc |
 | `GET` / `PUT` / `DELETE …/transaction/{tx_id}/document/{coll}/{key}` | | sees the transaction's own writes |
 | `POST …/transaction/{tx_id}/query` | `{"query", "bind_vars"}` (`bindVars` too after 2.9.0) | `{"message":"1 operation(s) staged in transaction. Commit to apply changes.","mutationCount":1,"result":[…]}`; a read-only query: `{"result":[…]}` |
@@ -822,10 +822,31 @@ or earlier: the routes answer 404.
   **On a cluster, through 2.13.0 the writes of a transaction are not
   replicated** (stored on the node that took the commit only; fixed in the
   build after, checked by tests 2026-11-17).
-  Sharded collections cannot be read at these levels. A columnar
+  Sharded collections cannot be read at these levels (see "On a cluster"
+  below). A columnar
   collection can from the build after 2.13.0 (refused on 2.13.0): the
   commit answers `409` when any row of it was inserted or deleted since
   the read (checked by tests on a build of `main`, 2026-11-17).
+- **On a cluster** (observed on a 3-node build of `main` after 3.1.2,
+  2026-11-30):
+  - A transaction lives on the node that began it: on another node its id
+    answers `404 TransactionNotFound`. Send all its requests to one node
+    (the begin response names it in `node`, after 3.1.2).
+  - Isolation holds between the transactions of one node only. Two
+    `serializable` transactions on two nodes that both do `balance - 100`
+    on one document (1000) both commit, and it ends at 900, not 800:
+    the write replicated last wins. A unique index is not checked across
+    nodes either: the same value inserted on two nodes ends up twice on
+    every node.
+  - **Sharded collections: through 3.1.2 a transaction loses its writes to
+    one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
+    staged, the commit answers `committed`, and no node has the documents.
+    A query in the transaction reads the collection as empty, at every
+    level. After 3.1.2: any write to a sharded collection in a transaction
+    → `501` "collection 'c' is sharded: …", and the transaction stays open;
+    `read_committed` reads the shards; `repeatable_read` / `serializable`
+    → `501` "reading a sharded collection is not supported …". Write
+    sharded collections outside the transaction.
 - **Locks.** Through 2.9.3 a document lock held by another transaction is
   refused at once with `409`. After 2.9.3 it is waited for, up to
   `SOLIDB_TX_LOCK_WAIT_MS` (500 ms; `0` = refuse at once); a deadlock is
