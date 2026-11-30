@@ -20,12 +20,20 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.6.</p>
-        <h3 id="unreleased-observability" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Observability</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.7.</p>
+    </section>
+
+    <section id="v2-43-7" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v2.43.7 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-11-30</span></h2>
+        <h3 id="v2-43-7-devtools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Dev tools</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">The component catalog leaves out the views of the app&rsquo;s <code class="text-cyan-400">ComponentsController</code>.</strong> In an app with such a controller, <code class="text-cyan-400">app/views/components/</code> holds its pages next to the components; the catalog previewed <code class="text-cyan-400">components/edit</code> as a component and showed a render error. A view named after one of the controller&rsquo;s actions is no longer listed, and the gallery says which ones it left out (<a href="/docs/core-concepts/views#component-catalog-dev" class="text-amber-400 hover:underline">Views</a>).</li>
+        </ul>
+        <h3 id="v2-43-7-observability" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Observability</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli serve --dev</code> with metrics on measures the lexing and parsing done at boot.</strong> The lexer and parser report through hooks the first metrics check installed, and <code class="text-cyan-400">--dev</code> skipped that check until the first request, so the whole app was lexed and parsed unmeasured. The hooks are now installed at startup.</li>
         </ul>
-        <h3 id="unreleased-scaffold" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Scaffold</h3>
+        <h3 id="v2-43-7-scaffold" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Scaffold</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">A new app's root <code class="text-cyan-400">CLAUDE.md</code> is a fifth of its old size.</strong> It keeps what an agent cannot guess: the verification loop, the generators that exist, the built-in capability index, the Ruby/JS habits that break and the runtime traps. The language tutorial and the per-layer reference now live only in the per-directory <code class="text-cyan-400">CLAUDE.md</code> files and <code class="text-cyan-400">docs/</code>; the form builder section moved to <code class="text-cyan-400">app/views/CLAUDE.md</code>. Two wrong claims are gone (<code class="text-cyan-400">0</code> and <code class="text-cyan-400">""</code> are falsy). <code class="text-cyan-400">soli update docs</code> refreshes an existing app.</li>
         </ul>

@@ -1277,6 +1277,7 @@ end</code></pre>
       <li><strong class="text-white">Usage</strong> &mdash; the <code>component(...)</code> call filled with the example values, and the block form when there are slots.</li>
       <li><strong class="text-white">Files</strong> &mdash; the template, the component class if there is one, and the template source.</li>
     </ul>
+    <p class="text-gray-400 mb-8">An app with its own <code>ComponentsController</code> keeps that controller's views in <code>app/views/components/</code> too: a view named after one of its actions (<code>edit</code>, <code>show</code>) is a page, not a component, and the catalog leaves it out, saying so.</p>
 
     <h3 class="text-xl font-semibold text-white mb-4">Components vs partials</h3>
     <table class="w-full text-sm mb-8">

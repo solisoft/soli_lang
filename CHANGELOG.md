@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [2.43.7] - 2026-11-30
+
+### Dev tools
+- **The component catalog leaves out the views of the app's `ComponentsController`.** `app/views/components/` holds both the components and, in an app with a `ComponentsController` (a status page's "components"), that controller's views. The catalog listed `components/edit` as a component, rendered it without the `@page` / `@component` its controller sets, and showed `'this' outside of class` in place of a preview. A view named after one of the controller's actions (`def edit`) is no longer listed; the gallery names the views it left out, and `/__soli/components/<name>` says which action it belongs to.
+
 ### Observability
 - **`soli serve --dev` with metrics on (`SOLI_METRICS=1`, DogStatsD or OTLP) measures the lexing and parsing done at boot.** The lexer and parser report through hooks that were installed by the first metrics check, and `--dev` skipped that check until the first request: the whole app was lexed and parsed unmeasured. The hooks are now installed at startup.
 

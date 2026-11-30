@@ -149,7 +149,7 @@ pub(crate) fn handle_component_catalog() -> Response<ResponseBody> {
     let comp_dir = views_dir.join("components");
     let dir_str = comp_dir.to_string_lossy().to_string();
     let prefix = format!("{}/", dir_str.trim_end_matches('/'));
-    let mut names: Vec<String> = vfs_walk_dir(&dir_str)
+    let names: Vec<String> = vfs_walk_dir(&dir_str)
         .unwrap_or_default()
         .into_iter()
         .filter(|f| f.ends_with(".html.slv"))
@@ -161,15 +161,37 @@ pub(crate) fn handle_component_catalog() -> Response<ResponseBody> {
         })
         .filter(|n| crate::template::is_safe_template_name(n))
         .collect();
+    let actions = components_controller_actions(&views_dir);
+    let (mut skipped, mut names): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|n| actions.contains(n));
     names.sort();
     names.dedup();
+    skipped.sort();
+    skipped.dedup();
+    // Say which views were left out, or an app whose only views/components/
+    // files belong to its ComponentsController sees an empty page and no reason.
+    let skipped_html = if skipped.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = skipped
+            .iter()
+            .map(|n| format!("<code>{}</code>", dev_bar::html_escape(n)))
+            .collect();
+        format!(
+            "<p class=\"muted\">Not listed: {}, the views of the app's <code>ComponentsController</code> \
+in <code>app/views/components/</code>, pages rather than components.</p>",
+            list.join(", ")
+        )
+    };
 
     if names.is_empty() {
         return html_ok(catalog_shell(
             Section::Components,
             "Components",
-            "<div class=\"empty\"><b>No components yet.</b><span>Add one under \
-<code>app/views/components/</code>, or run <code>soli generate component card</code>.</span></div>",
+            &format!(
+                "<div class=\"empty\"><b>No components yet.</b><span>Add one under \
+<code>app/views/components/</code>, or run <code>soli generate component card</code>.</span></div>{skipped_html}"
+            ),
         ));
     }
 
@@ -203,11 +225,35 @@ pub(crate) fn handle_component_catalog() -> Response<ResponseBody> {
         Section::Components,
         "Components",
         &format!(
-            "<p class=\"summary\">{} component(s)</p><div class=\"gallery\">{}</div>",
+            "<p class=\"summary\">{} component(s)</p><div class=\"gallery\">{}</div>{skipped_html}",
             names.len(),
             cards
         ),
     ))
+}
+
+/// The actions of the app's own `ComponentsController`: `app/views/components/`
+/// is also where its views live (a status page's "components"), and those are
+/// pages reading the controller's `@ivars`, not components a preview can render.
+fn components_controller_actions(views_dir: &std::path::Path) -> Vec<String> {
+    let Some(app_dir) = views_dir.parent() else {
+        return Vec::new();
+    };
+    let path = app_dir.join("controllers/components_controller.sl");
+    vfs_read_to_string(&path.to_string_lossy())
+        .map(|source| controller_actions(&source))
+        .unwrap_or_default()
+}
+
+/// The public method names a controller source defines (`def edit`).
+pub(crate) fn controller_actions(source: &str) -> Vec<String> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static DEF: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\s*def\s+([a-z][A-Za-z0-9_]*)").expect("regex"));
+    DEF.captures_iter(source)
+        .map(|caps| caps[1].to_string())
+        .collect()
 }
 
 /// Dev-only component page (`GET /__soli/components/<name>`).
@@ -699,6 +745,20 @@ fn component_sheet(name: &str) -> String {
             ),
         );
     };
+    if components_controller_actions(&views_dir)
+        .iter()
+        .any(|a| a == name)
+    {
+        return catalog_shell(
+            Section::Components,
+            &title,
+            &format!(
+                "<p class=\"notice\"><code>app/views/components/{esc_name}.html.slv</code> is the view of \
+<code>ComponentsController#{esc_name}</code>, a page of the app, not a component: it is not previewed here.</p>\
+<p><a href=\"/__soli/components\">&larr; all components</a></p>"
+            ),
+        );
+    }
     let class = component_class(&views_dir, name);
     let fields = class
         .as_ref()
@@ -1035,6 +1095,14 @@ class StatsCardComponent < Component\n  label: String\n  value: Int = 0\n  tags:
             ])
         );
         assert_eq!(class_fields(source, "MissingComponent"), None);
+    }
+
+    #[test]
+    fn controller_actions_are_its_public_defs() {
+        let source = "class ComponentsController < Controller\n  before_action(:auth)\n\n\
+  # GET /admin/composants/:id\n  def edit(req)\n    render(\"components/edit\")\n  end\n\n\
+  def update(req)\n  end\n\n  def _component(req)\n  end\nend\n";
+        assert_eq!(controller_actions(source), ["edit", "update"]);
     }
 
     #[test]

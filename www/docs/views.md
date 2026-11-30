@@ -1440,6 +1440,10 @@ Each component's page (`/__soli/components/<name>`) is its technical sheet:
 - **Files** — the template, the component class if there is one, and the
   template source.
 
+An app with its own `ComponentsController` keeps that controller's views in
+`app/views/components/` too: a view named after one of its actions (`edit`,
+`show`) is a page, not a component, and the catalog leaves it out, saying so.
+
 ### Components vs partials
 
 | Situation                              | Recommended helper                  |
