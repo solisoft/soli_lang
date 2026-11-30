@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.43.6] - 2026-11-30
+
 ### Security
 - **`curve25519-dalek` 5.1** (RUSTSEC-2026-0620, scalar multiplication bug in the AVX-512 backend), used by the WebAuthn Ed25519 checks and the X25519/Ed25519 crypto builtins. No source change; `edge/` and `fuzz/` lockfiles move with it.
 
