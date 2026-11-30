@@ -16,6 +16,7 @@ members = [
     "crates/soli-native",
     "crates/soli-platform",
     "crates/soli-solidb",
+    "crates/soli-stdlib",
     "crates/soli-syntax",
     "crates/soli-template-parser",
     "crates/soli-types",
@@ -352,6 +353,7 @@ soli-lint = { path = "crates/soli-lint" }
 soli-graph = { path = "crates/soli-graph" }
 soli-module = { path = "crates/soli-module" }
 soli-crypto = { path = "crates/soli-crypto" }
+soli-stdlib = { path = "crates/soli-stdlib" }
 # XML core (parser, mutable tree, serializer, projections, XPath).
 soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP

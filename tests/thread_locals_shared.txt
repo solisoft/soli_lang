@@ -109,9 +109,9 @@ src/template/vm_template.rs POOL_GENERATION
 src/template/vm_template.rs WORKER_GLOBALS
 
 # Caches and memos
-src/interpreter/builtins/env.rs GETENV_CACHE
+crates/soli-stdlib/src/env.rs GETENV_CACHE
 src/interpreter/builtins/i18n/mod.rs TABLE_CACHE
-src/interpreter/builtins/security_headers.rs CACHED_SECURITY_HEADERS
+crates/soli-stdlib/src/security_headers.rs CACHED_SECURITY_HEADERS
 src/interpreter/builtins/template.rs FILE_MTIME_CACHE
 src/interpreter/builtins/template.rs PUBLIC_URL_CACHE
 crates/soli-core/src/interpreter/value.rs METHOD_EPOCH
@@ -134,7 +134,7 @@ src/template/vm_template.rs COMPILED
 src/vm/vm_view_helpers.rs VIEW_HELPERS
 
 # Registries and interned classes
-src/interpreter/builtins/bytes.rs BYTES_CLASS
+crates/soli-stdlib/src/bytes.rs BYTES_CLASS
 src/interpreter/builtins/controller/registry.rs HOOK_FUNCTIONS
 src/interpreter/builtins/datetime_class.rs DATETIME_INSTANCE_CLASS
 src/interpreter/builtins/datetime_class.rs DATETIME_METHODS

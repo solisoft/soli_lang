@@ -8332,6 +8332,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-stdlib"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "base64",
+ "chrono",
+ "rand 0.8.7",
+ "regex",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-crypto",
+ "soli-ctx",
+ "soli-metrics",
+ "soli-platform",
+ "soli-syntax",
+ "soli-yaml",
+ "tempfile",
+ "toml",
+ "url",
+ "urlencoding",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
 name = "soli-syntax"
 version = "0.1.0"
 dependencies = [
@@ -8495,6 +8522,7 @@ dependencies = [
  "soli-pdf",
  "soli-platform",
  "soli-solidb",
+ "soli-stdlib",
  "soli-syntax",
  "soli-template-parser",
  "soli-types",
