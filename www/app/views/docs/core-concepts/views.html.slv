@@ -1254,17 +1254,29 @@ end</code></pre>
         </div>
     </div>
 
-    <h3 class="text-xl font-semibold text-white mb-4">Component catalog (dev)</h3>
+    <h3 id="component-catalog-dev" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Component catalog (dev)</h3>
     <p class="text-gray-400 mb-4">
-      With <code>soli serve --dev</code>, browse every component at <code>/__soli/components</code> &mdash; a Lookbook-style gallery listing each component, its declared props, and a live preview. Give a component example data with a leading <code>&lt;%# preview: {json} %&gt;</code> header. Previews render with built-in helpers plus the <code>preview</code> data; app-defined view helpers and request context aren't available there.
+      With <code>soli serve --dev</code>, browse every component at <code>/__soli/components</code> &mdash; a Lookbook-style gallery with a live preview of each component and the inputs it documents. Give a component example data with a leading <code>&lt;%# preview: {json} %&gt;</code> header, and describe it in the <code>&lt;%# &hellip; %&gt;</code> comments that follow:
     </p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
         <div class="p-4 overflow-x-auto">
 <pre><code class="language-erb text-sm">&lt;%# preview: { "label": "Active", "value": 1243 } %&gt;
+&lt;%# A figure with its caption, for dashboards. %&gt;
 &lt;% props("label", "value") %&gt;
-&lt;div&gt;&lt;%= label %&gt;: &lt;%= number_with_delimiter(value) %&gt;&lt;/div&gt;</code></pre>
+&lt;div class="stat"&gt;&lt;%= label %&gt;: &lt;%= number_with_delimiter(value) %&gt;&lt;/div&gt;</code></pre>
         </div>
     </div>
+    <p class="text-gray-400 mb-4">
+      Previews look like the app: they load what <code>layouts/application.html.slv</code> loads &mdash; its stylesheets (whatever they are called, Google Fonts included), its <code>&lt;style&gt;</code> blocks, its <code>&lt;script src&gt;</code> tags (Alpine, htmx) and the static <code>class</code> of <code>&lt;html&gt;</code> and <code>&lt;body&gt;</code>. A tag whose ERB is anything but <code>public_path("&hellip;")</code> / <code>asset_path("&hellip;")</code> depends on the request and is left out. They render with the built-in helpers, the app's view helpers (<code>app/helpers</code>) and the <code>preview</code> data; request context isn't available.
+    </p>
+    <p class="text-gray-400 mb-4">Each component's page (<code>/__soli/components/&lt;name&gt;</code>) is its technical sheet:</p>
+    <ul class="list-disc list-inside text-gray-400 mb-8 space-y-1">
+      <li><strong class="text-white">Inputs</strong> &mdash; the names from <code>props(...)</code> (marked, since <code>--dev</code> warns when a caller leaves one out), the fields of its class with their type, and the <code>preview</code> keys with their example value (the type is then inferred).</li>
+      <li><strong class="text-white">Controller variables</strong> &mdash; the <code>@ivars</code> the template reads. A preview cannot set them, so a component that needs them fails to render there.</li>
+      <li><strong class="text-white">Slots</strong> &mdash; the default slot (<code>yield</code> / <code>content</code>) and each named one (<code>yield "header"</code>).</li>
+      <li><strong class="text-white">Usage</strong> &mdash; the <code>component(...)</code> call filled with the example values, and the block form when there are slots.</li>
+      <li><strong class="text-white">Files</strong> &mdash; the template, the component class if there is one, and the template source.</li>
+    </ul>
 
     <h3 class="text-xl font-semibold text-white mb-4">Components vs partials</h3>
     <table class="w-full text-sm mb-8">

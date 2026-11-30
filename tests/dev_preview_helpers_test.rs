@@ -103,7 +103,13 @@ fn app_with_a_helper() -> tempfile::TempDir {
     write(
         root,
         "app/views/components/badge.html.slv",
-        "<%# preview: { \"label\": \"ada\" } %>\n<span><%= greeting_for(label) %></span>\n",
+        "<%# preview: { \"label\": \"ada\" } %>\n<% props(\"label\") %><span><%= greeting_for(label) %></span>\n",
+    );
+    write(
+        root,
+        "app/views/layouts/application.html.slv",
+        "<html><head><link rel=\"stylesheet\" href=\"<%= public_path(\"css/site.css\") %>\"></head>\
+<body class=\"theme\"><%= yield %></body></html>\n",
     );
     dir
 }
@@ -124,11 +130,41 @@ fn a_mailer_preview_calls_an_app_helper() {
 fn a_component_preview_calls_an_app_helper() {
     let app = app_with_a_helper();
     let server = start(app.path());
-    let page = get(server.port, "/__soli/components/badge");
+    let page = get(server.port, "/__soli/components/badge?framed=1");
     assert!(!page.contains("render error"), "preview failed:\n{page}");
     assert!(
         page.contains("Bonjour ADA"),
         "helper output missing:\n{page}"
+    );
+    // Dressed like the app: its layout's stylesheet and body class.
+    assert!(
+        page.contains("href=\"/css/site.css"),
+        "app stylesheet missing:\n{page}"
+    );
+    assert!(
+        page.contains("<body class=\"theme\">"),
+        "body class missing:\n{page}"
+    );
+}
+
+#[test]
+fn a_components_page_documents_its_inputs() {
+    let app = app_with_a_helper();
+    let server = start(app.path());
+    let page = get(server.port, "/__soli/components/badge");
+    assert!(page.contains("<h3>Inputs</h3>"), "no inputs table:\n{page}");
+    assert!(page.contains(">label</td>"), "label input missing:\n{page}");
+    assert!(
+        page.contains("props()"),
+        "declared prop not marked:\n{page}"
+    );
+    assert!(
+        page.contains("component(&quot;badge&quot;, {&quot;label&quot;: &quot;ada&quot;})"),
+        "usage missing:\n{page}"
+    );
+    assert!(
+        page.contains("/__soli/components/badge?framed=1"),
+        "no preview:\n{page}"
     );
 }
 

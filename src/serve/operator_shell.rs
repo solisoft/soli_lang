@@ -283,6 +283,10 @@ dd{margin:0;word-break:break-word}
 .qr-card svg{display:block;margin:14px auto 0;border-radius:6px}
 .qr-card figcaption{padding:10px 14px 14px;text-align:center;font-size:13px}
 iframe.mail{width:100%;height:60vh;border:1px solid var(--line);border-radius:10px;background:#fff}
+/* a component's page */
+.sheet h3{margin:26px 0 8px}
+.sheet h3:first-of-type{margin-top:8px}
+iframe.preview{display:block;width:100%;height:160px;border:1px solid var(--line);border-radius:10px;background:#fff}
 
 .pager{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:12px;margin-top:14px}
 

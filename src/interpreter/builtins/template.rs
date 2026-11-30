@@ -104,7 +104,7 @@ static PUBLIC_DIR_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// `public_path(path)`: `/path?v=<mtime>` (or `&v=` when `path` already has a
 /// query), or `/path` when the file cannot be stat'ed.
-fn public_path_url(path: &SoliStr) -> SoliStr {
+pub(crate) fn public_path_url(path: &SoliStr) -> SoliStr {
     if is_dev_mode() {
         return build_public_path_url(path).0;
     }

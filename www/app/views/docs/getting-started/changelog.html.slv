@@ -21,6 +21,10 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.5.</p>
+        <h3 id="unreleased-devtools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Dev tools</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">The component catalog looks like the app and documents each component.</strong> Previews at <code class="text-cyan-400">/__soli/components</code> loaded <code class="text-cyan-400">/css/application.css</code> whatever the app used, so a stylesheet named otherwise, Google Fonts or a class on <code class="text-cyan-400">&lt;body&gt;</code> never reached them. They now load what the application layout loads. A component's page is its technical sheet: inputs with their type and example, the controller <code class="text-cyan-400">@ivars</code> it reads, its slots, a ready-to-paste <code class="text-cyan-400">component(...)</code> call and its source (<a href="/docs/core-concepts/views#component-catalog-dev" class="text-amber-400 hover:underline">Views</a>).</li>
+        </ul>
     </section>
 
     <section id="v2-43-5" class="mb-16 scroll-mt-24">

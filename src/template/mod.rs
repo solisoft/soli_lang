@@ -1284,7 +1284,7 @@ fn body_hash_64(bytes: &[u8]) -> u64 {
 
 /// `components/stat_block` → `StatBlockComponent`: the class a component
 /// template may be paired with.
-fn component_class_name(resolved_name: &str) -> String {
+pub(crate) fn component_class_name(resolved_name: &str) -> String {
     let base = resolved_name.rsplit('/').next().unwrap_or(resolved_name);
     let base = base.split('.').next().unwrap_or(base);
     let mut class = String::new();

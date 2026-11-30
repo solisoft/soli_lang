@@ -1407,18 +1407,38 @@ is kept once per language.
 ### Component catalog (dev)
 
 With `soli serve --dev`, browse every component at **`/__soli/components`** — a
-Lookbook-style gallery listing each component, its declared props, and a live
-preview. Give a component example data with a leading `<%# preview: {json} %>`
-header:
+Lookbook-style gallery with a live preview of each component and the inputs it
+documents. Give a component example data with a leading `<%# preview: {json} %>`
+header, and describe it in the `<%# … %>` comments that follow:
 
 ```erb
 <%# preview: { "label": "Active", "value": 1243 } %>
+<%# A figure with its caption, for dashboards. %>
 <% props("label", "value") %>
 <div class="stat"><%= label %>: <%= number_with_delimiter(value) %></div>
 ```
 
-Previews render with built-in helpers plus the `preview` data; app-defined view
-helpers and request context aren't available in the catalog.
+Previews look like the app: they load what `layouts/application.html.slv`
+loads — its stylesheets (whatever they are called, Google Fonts included), its
+`<style>` blocks, its `<script src>` tags (Alpine, htmx) and the static
+`class` of `<html>` and `<body>`. A tag whose ERB is anything but
+`public_path("…")` / `asset_path("…")` depends on the request and is left out.
+They render with the built-in helpers, the app's view helpers (`app/helpers`)
+and the `preview` data; request context isn't available.
+
+Each component's page (`/__soli/components/<name>`) is its technical sheet:
+
+- **Inputs** — the names from `props(...)` (marked, since `--dev` warns when a
+  caller leaves one out), the fields of its class with their type, and the
+  `preview` keys with their example value (the type is then inferred).
+- **Controller variables** — the `@ivars` the template reads. A preview cannot
+  set them, so a component that needs them fails to render there.
+- **Slots** — the default slot (`yield` / `content`) and each named one
+  (`yield "header"`).
+- **Usage** — the `component(...)` call filled with the example values, and the
+  block form when there are slots.
+- **Files** — the template, the component class if there is one, and the
+  template source.
 
 ### Components vs partials
 
