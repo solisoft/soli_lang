@@ -173,6 +173,11 @@ impl Interpreter {
     /// of updating the global, and `Model.define_method(…)` mutated a
     /// `Rc<Class>` that outlived the interpreter and so survived a hot reload.
     pub fn new_for_serve() -> Self {
+        // `soli serve` installs them in main, but the edge runtime (and any
+        // embedder) boots through here: without them `grouped`'s batch loader
+        // and the other soli-core hooks are missing (/d1 answered 500 on
+        // workerd after the workspace split).
+        crate::install_runtime_hooks();
         let globals = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
         register_builtins(&mut globals.borrow_mut(), false);
         crate::interpreter::builtins::retry::register_retry_class(&globals)
