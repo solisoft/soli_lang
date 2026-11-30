@@ -25,7 +25,6 @@ pub fn set(hooks: ModuleHooks) {
     let _ = HOOKS.set(hooks);
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_blocked_ip(ip: IpAddr) -> bool {
     if let Some(h) = HOOKS.get() {
         return (h.is_blocked_ip)(ip);

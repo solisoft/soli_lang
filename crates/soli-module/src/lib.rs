@@ -23,6 +23,7 @@ mod package;
 pub mod preview;
 pub mod registry;
 mod resolver;
+#[cfg(not(target_arch = "wasm32"))]
 mod tar_extract;
 mod tree_hash;
 

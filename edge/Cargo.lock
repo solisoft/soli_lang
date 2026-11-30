@@ -4193,6 +4193,137 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-ai"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "soli-platform",
+ "ureq",
+]
+
+[[package]]
+name = "soli-cdp"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde_json",
+ "soli-platform",
+ "tungstenite",
+ "ureq",
+ "web-time",
+]
+
+[[package]]
+name = "soli-cloud"
+version = "0.1.0"
+dependencies = [
+ "soli-platform",
+ "ureq",
+ "web-time",
+]
+
+[[package]]
+name = "soli-core"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "base64",
+ "chrono",
+ "chrono-tz",
+ "ecow",
+ "iana-time-zone",
+ "indexmap",
+ "itoa",
+ "lru 0.18.2",
+ "memchr",
+ "regex",
+ "rust_decimal",
+ "ryu",
+ "serde",
+ "serde_json",
+ "soli-ctx",
+ "soli-metrics",
+ "soli-native",
+ "soli-platform",
+ "soli-syntax",
+ "soli-template-parser",
+ "soli-xml",
+ "thiserror 1.0.69",
+ "web-time",
+]
+
+[[package]]
+name = "soli-coverage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "soli-syntax",
+ "web-time",
+]
+
+[[package]]
+name = "soli-crypto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "base64",
+ "chrono",
+ "curve25519-dalek",
+ "der 0.7.10",
+ "encoding_rs",
+ "flate2",
+ "hmac 0.12.1",
+ "jsonwebtoken",
+ "md-5 0.10.6",
+ "num-bigint",
+ "p256",
+ "pkcs1",
+ "pkcs8 0.10.2",
+ "rand 0.8.7",
+ "rand_core 0.6.4",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.10.9",
+ "soli-core",
+ "soli-platform",
+ "urlencoding",
+ "web-time",
+]
+
+[[package]]
+name = "soli-ctx"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "tokio",
+]
+
+[[package]]
+name = "soli-db"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "chrono",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "soli-ctx",
+ "soli-platform",
+ "toml",
+ "url",
+ "urlencoding",
+ "uuid",
+ "web-time",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "soli-edge"
 version = "0.0.0"
 dependencies = [
@@ -4200,6 +4331,85 @@ dependencies = [
  "serde_json",
  "solilang",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "soli-fmt"
+version = "0.1.0"
+dependencies = [
+ "soli-syntax",
+]
+
+[[package]]
+name = "soli-graph"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "md-5 0.10.6",
+ "serde",
+ "serde_json",
+ "soli-ai",
+ "soli-core",
+ "soli-platform",
+ "soli-solidb",
+ "soli-syntax",
+ "soli-template-parser",
+ "toml",
+]
+
+[[package]]
+name = "soli-lint"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-fmt",
+ "soli-syntax",
+ "soli-types",
+]
+
+[[package]]
+name = "soli-metrics"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "soli-ctx",
+ "soli-platform",
+ "soli-syntax",
+ "ureq",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "soli-module"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "flate2",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "soli-platform",
+ "soli-syntax",
+ "tar",
+ "tokio",
+ "toml",
+ "ureq",
+ "url",
+ "urlencoding",
+ "web-time",
+]
+
+[[package]]
+name = "soli-native"
+version = "0.1.0"
+dependencies = [
+ "soli-platform",
+ "soli-syntax",
+ "web-time",
 ]
 
 [[package]]
@@ -4227,6 +4437,93 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "web-time",
+]
+
+[[package]]
+name = "soli-platform"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mimalloc",
+ "soli-xml",
+ "web-time",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
+name = "soli-solidb"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "reqwest",
+ "rmp-serde",
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-platform",
+ "urlencoding",
+ "web-time",
+]
+
+[[package]]
+name = "soli-stdlib"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "base64",
+ "chrono",
+ "rand 0.8.7",
+ "regex",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "soli-core",
+ "soli-crypto",
+ "soli-ctx",
+ "soli-metrics",
+ "soli-platform",
+ "soli-syntax",
+ "soli-yaml",
+ "toml",
+ "url",
+ "urlencoding",
+ "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "soli-syntax"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 1.0.69",
+ "web-time",
+]
+
+[[package]]
+name = "soli-template-parser"
+version = "0.1.0"
+dependencies = [
+ "soli-ctx",
+ "soli-syntax",
+]
+
+[[package]]
+name = "soli-types"
+version = "0.1.0"
+dependencies = [
+ "soli-core",
+ "soli-syntax",
+ "soli-xml",
+]
+
+[[package]]
+name = "soli-xml"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "quick-xml",
+ "serde_json",
 ]
 
 [[package]]
@@ -4310,7 +4607,28 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "soli-ai",
+ "soli-cdp",
+ "soli-cloud",
+ "soli-core",
+ "soli-coverage",
+ "soli-crypto",
+ "soli-ctx",
+ "soli-db",
+ "soli-fmt",
+ "soli-graph",
+ "soli-lint",
+ "soli-metrics",
+ "soli-module",
+ "soli-native",
  "soli-pdf",
+ "soli-platform",
+ "soli-solidb",
+ "soli-stdlib",
+ "soli-syntax",
+ "soli-template-parser",
+ "soli-types",
+ "soli-xml",
  "soli-yaml",
  "tar",
  "tempfile",
@@ -5961,3 +6279,15 @@ checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
 ]
+
+[[patch.unused]]
+name = "eui-client"
+version = "0.8.0"
+
+[[patch.unused]]
+name = "eui-proto"
+version = "0.8.0"
+
+[[patch.unused]]
+name = "eui-score"
+version = "0.8.0"

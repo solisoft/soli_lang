@@ -5,6 +5,10 @@ edition = "2021"
 publish = false
 description = "Standard library builtins (KV, validation, JSON/TOML/YAML, money, geo, resilience, rate limiting, security headers, strings, regex, UUID/ULID/NanoID) for SoliLang"
 
+[features]
+default = []
+test-utils = []
+
 [dependencies]
 ahash = "0.8"
 base64 = "0.22"

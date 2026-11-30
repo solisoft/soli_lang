@@ -526,6 +526,7 @@ nix = { version = "0.29", features = ["signal", "process"] }
 pretty_assertions = "1.4"
 criterion = { version = "0.5", features = ["html_reports"] }
 soli-core = { path = "crates/soli-core", features = ["test-utils"] }
+soli-stdlib = { path = "crates/soli-stdlib", features = ["test-utils"] }
 
 [[bench]]
 name = "interpreter"

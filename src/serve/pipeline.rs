@@ -883,7 +883,7 @@ pub(super) fn assemble(
 #[cfg(test)]
 mod read_body_tests {
     use super::*;
-    use crate::interpreter::builtins::body_limit::tests::BUDGET_LOCK;
+    use crate::interpreter::builtins::body_limit::BUDGET_LOCK;
     use crate::interpreter::builtins::body_limit::BodyReservation;
     use futures_util::stream;
     use hyper::body::Frame;

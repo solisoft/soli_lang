@@ -393,15 +393,16 @@ pub fn register_body_limit_builtins(env: &mut Environment) {
     );
 }
 
+/// `INFLIGHT_BYTES` is process-global and `cargo test` runs these in
+/// parallel, so a test that samples the counter has to hold this first or
+/// it observes another test's reservation. Shared with the serve layer's
+/// body-reading tests, which charge the same counter.
+#[cfg(any(test, feature = "test-utils"))]
+pub static BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
-
-    /// `INFLIGHT_BYTES` is process-global and `cargo test` runs these in
-    /// parallel, so a test that samples the counter has to hold this first or
-    /// it observes another test's reservation. Shared with the serve layer's
-    /// body-reading tests, which charge the same counter.
-    pub static BUDGET_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// The guard exists for its `Drop`; the counter must come back down on
     /// every path, or the server refuses uploads forever after a burst.

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::lockfile::{LockEntry, LockFile};
 use super::package::{Dependency, Package};
+#[cfg(not(target_arch = "wasm32"))]
 use super::tar_extract;
 use super::tree_hash;
 

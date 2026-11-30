@@ -66,7 +66,7 @@ fn driver_rows_decode_to_the_same_values_as_the_json_path() {
         .build()
         .expect("runtime");
     rt.block_on(async {
-        let mut client = solidb_client::SoliDBClient::connect(&host)
+        let mut client = soli_solidb::solidb_client::SoliDBClient::connect(&host)
             .await
             .expect("connect to SoliDB");
         client
@@ -115,7 +115,7 @@ fn driver_rows_decode_to_the_same_values_as_the_json_path() {
     }
 
     rt.block_on(async {
-        if let Ok(mut client) = solidb_client::SoliDBClient::connect(&host).await {
+        if let Ok(mut client) = soli_solidb::solidb_client::SoliDBClient::connect(&host).await {
             let _ = client.auth("_system", &user, &pass).await;
             let _ = client.delete_database(&database).await;
         }

@@ -23,6 +23,8 @@
 //! old slot keeps serving until the new one answers.
 
 pub mod plan;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod proxy;
 pub mod release;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod run;

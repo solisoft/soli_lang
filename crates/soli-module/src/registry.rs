@@ -7,6 +7,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::path::Path;
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::tar_extract;
 use crate::hooks::is_blocked_ip;
 
@@ -127,9 +128,9 @@ pub fn download_package(_registry_url: &str, _url: &str, _dest: &Path) -> Result
 ///   payload is an IP literal, and resolving DNS up-front would add a
 ///   TOCTOU window between this check and the fetch.
 fn validate_download_url(url: &str, registry_url: &str) -> Result<(), String> {
-    let parsed = reqwest::Url::parse(url)
+    let parsed = url::Url::parse(url)
         .map_err(|e| format!("registry returned an invalid download URL '{}': {}", url, e))?;
-    let registry = reqwest::Url::parse(registry_url)
+    let registry = url::Url::parse(registry_url)
         .map_err(|e| format!("invalid registry URL '{}': {}", registry_url, e))?;
 
     let scheme = parsed.scheme().to_ascii_lowercase();
