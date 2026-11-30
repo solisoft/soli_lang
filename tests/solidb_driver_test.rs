@@ -53,6 +53,8 @@ fn fixture(i: i64) -> serde_json::Value {
 #[test]
 fn driver_rows_decode_to_the_same_values_as_the_json_path() {
     let Some(host) = server() else { return };
+    // The driver blocks on its futures through a hook the binary installs.
+    solilang::install_runtime_hooks();
     let database = format!("soli_driver_test_{}", std::process::id());
     let (user, pass) = credentials();
 
