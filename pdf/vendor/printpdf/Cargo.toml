@@ -25,6 +25,9 @@
 # below and their optional dependencies (kuchiki, rust-fontconfig, svg2pdf,
 # xmlparser) removed.
 #
+# `homepage` is dropped: it equals `repository`, and cargo warns about that
+# (`redundant_homepage`) on every build of the workspace.
+#
 # When upstream printpdf publishes a release using lopdf >= 0.42, delete this
 # vendored copy and restore the crates.io dependency in ../../Cargo.toml.
 
@@ -43,7 +46,6 @@ autoexamples = false
 autotests = false
 autobenches = false
 description = "Rust library for reading and writing PDF files"
-homepage = "https://github.com/fschutt/printpdf"
 readme = "README.md"
 keywords = [
     "pdf",
