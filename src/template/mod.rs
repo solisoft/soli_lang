@@ -2363,6 +2363,35 @@ mod tests {
     }
 
     #[test]
+    fn a_layout_reads_the_names_its_view_assigned_on_either_engine(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let views = dir.path().join("views");
+        fs::create_dir_all(views.join("layouts"))?;
+        fs::write(
+            views.join("layouts").join("application.html.slv"),
+            "<title>[<%= title %>]</title><%= yield %>",
+        )?;
+        // Too small to compile: renders on the tree-walker.
+        fs::write(
+            views.join("small.html.slv"),
+            "<% title = \"Small\" %><p>hi</p>",
+        )?;
+        // Has a loop: renders on the VM.
+        fs::write(
+            views.join("looped.html.slv"),
+            "<% title = \"Looped\" %><% for i in [1, 2] %><i><%= i %></i><% end %>",
+        )?;
+
+        let cache = TemplateCache::new(&views);
+        let small = cache.render("small", &Value::Null, None)?;
+        assert_eq!(small, "<title>[Small]</title><p>hi</p>");
+        let looped = cache.render("looped", &Value::Null, None)?;
+        assert_eq!(looped, "<title>[Looped]</title><i>1</i><i>2</i>");
+        Ok(())
+    }
+
+    #[test]
     fn content_for_in_partial_registers_in_same_store() {
         let dir = tempfile::tempdir().unwrap();
         let views = dir.path().join("views");

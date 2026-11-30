@@ -171,6 +171,30 @@ describe("includes - runtime (DB)") do
 
       assert_eq(loaded.inc_rt_books.length, 1)
     end
+
+    test("a filter chained on the accessor applies, preload or not") do
+      author = IncRtAuthor.create({"name": "Filtered"})
+      IncRtBook.create({"title": "Kept", "approved": true, "inc_rt_author_id": author._key})
+      IncRtBook.create({"title": "Dropped", "approved": false, "inc_rt_author_id": author._key})
+
+      loaded = load_author(author._key, "inc_rt_books")
+      approved = loaded.inc_rt_books.where({"approved": true})
+
+      assert_eq(approved.count, 1)
+      assert_eq(approved.all.length, 1)
+      assert_eq(approved.first.title, "Kept")
+    end
+
+    test("a child created through the accessor is seen by the next read") do
+      author = IncRtAuthor.create({"name": "Growing"})
+      IncRtBook.create({"title": "First", "inc_rt_author_id": author._key})
+
+      loaded = load_author(author._key, "inc_rt_books")
+      loaded.inc_rt_books.create({"title": "Second"})
+
+      assert_eq(loaded.inc_rt_books.count, 2)
+      assert_eq(loaded.inc_rt_books.all.length, 2)
+    end
   end
 end
 

@@ -22,6 +22,7 @@
 #   SKIP_BUILD=1    don't rebuild soli
 #   KEEP_SERVER=1   leave soli running on exit
 #   OUT_DIR         where to write logs    (default: /tmp/soli_bench_logs)
+#   BENCH_PATH      request path to hit    (default: /)
 #
 # Requires: oha, cargo, curl, ss (iproute2). Run on the target machine.
 
@@ -37,6 +38,7 @@ LABEL="${LABEL:-$(date +%Y%m%d-%H%M%S)}"
 OUT_DIR="${OUT_DIR:-/tmp/soli_bench_logs}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 KEEP_SERVER="${KEEP_SERVER:-0}"
+BENCH_PATH="${BENCH_PATH:-/}"
 
 SOLI_BIN="${SOLI_BIN:-/home/olivier.bonnaure@delupay.com/.cargo/bin/soli}"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -78,6 +80,7 @@ log "App:               $APP"
 log "Port:              $PORT"
 log "Workers:           $WORKERS"
 log "Connections:       $CONNECTIONS"
+log "Path:              $BENCH_PATH"
 log "Warmup / Duration: $WARMUP / $DURATION"
 log "Output:            $RESULT_FILE + $SERVER_LOG"
 
@@ -121,14 +124,14 @@ ss -ltn "sport = :$PORT" 2>/dev/null | tail -n +2 | grep -q LISTEN \
 
 # Warmup (JIT, mimalloc, page cache).
 log "Warmup: oha -c $CONNECTIONS -z $WARMUP ..."
-oha -c "$CONNECTIONS" -z "$WARMUP" --no-tui "http://localhost:$PORT/" >/dev/null 2>&1 || true
+oha -c "$CONNECTIONS" -z "$WARMUP" --no-tui "http://localhost:$PORT$BENCH_PATH" >/dev/null 2>&1 || true
 
 # RSS sample before measurement.
 RSS_KB=$(ps -o rss= -p "$SERVER_PID" 2>/dev/null | tr -d ' ' || echo 0)
 
 # Measurement.
 log "Measuring: oha -c $CONNECTIONS -z $DURATION ..."
-oha -c "$CONNECTIONS" -z "$DURATION" --no-tui "http://localhost:$PORT/" \
+oha -c "$CONNECTIONS" -z "$DURATION" --no-tui "http://localhost:$PORT$BENCH_PATH" \
   | tee "$RESULT_FILE"
 
 # Spot-check the OOP bench endpoint vs a function-style one if present.
@@ -145,6 +148,7 @@ SUMMARY="$OUT_DIR/${LABEL}_summary.txt"
   echo "port:        $PORT"
   echo "workers:     $WORKERS"
   echo "connections: $CONNECTIONS"
+  echo "path:        $BENCH_PATH"
   echo "duration:    $DURATION"
   echo "rss_kb:      $RSS_KB"
   echo "soli_ver:    $($BIN_TO_USE --version 2>&1 | head -1)"

@@ -34,6 +34,14 @@ def seed_search_corpus
   GeoTestShop.create({"name": "berlin", "location": {"lat": 52.52, "lon": 13.405}})
 end
 
+# A raw client on the ORM's database, with the credentials the models use.
+def raw_db
+  db = Solidb(getenv("SOLIDB_HOST") || "http://localhost:6745", db_name())
+  username = getenv("SOLIDB_USERNAME")
+  db.auth(username, getenv("SOLIDB_PASSWORD")) if username.present?
+  db
+end
+
 def titles(docs)
   docs.map { |doc| doc.title }
 end
@@ -96,6 +104,9 @@ describe("Search queries (DB)") do
   # what makes them searchable.
   before_all() do
     requires_solidb()
+    # A kept test database (rbuild's, a workstation's) still holds the indexes
+    # an earlier run created, and the first sync would find nothing to do.
+    ["search_test_docs", "geo_test_shops"].each { |name| raw_db().drop_collection(name) rescue nil }
     seed_search_corpus()
     sync_reports = [__sync_model_indexes(), __sync_model_indexes()]
   end
