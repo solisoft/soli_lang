@@ -15,13 +15,13 @@
 )]
 
 pub mod app_layout;
-pub mod ast;
+pub use soli_syntax::ast;
 pub mod bundle;
-pub mod cdp;
+pub use soli_cdp as cdp;
 pub mod check;
 pub mod cleanup;
 pub mod compiled_cache;
-pub mod coverage;
+pub use soli_coverage as coverage;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dap;
 pub mod db;
@@ -32,44 +32,44 @@ pub mod desktop;
 pub mod dev_agent;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edge_build;
-pub mod embedding;
+pub use soli_ai::embedding;
 pub mod error;
-pub mod fmt;
-pub mod generation;
+pub use soli_fmt as fmt;
+pub use soli_ai::generation;
 pub mod graph;
 pub mod inflect;
 pub mod interpreter;
 pub mod jobs;
-pub mod lexer;
+pub use soli_syntax::lexer;
 pub mod lint;
 pub mod live;
 #[cfg(feature = "lsp")]
 pub mod lsp;
-pub mod metrics;
+pub use soli_metrics as metrics;
 pub mod migration;
 pub mod mobile;
 pub mod module;
 pub mod native;
-pub mod parser;
+pub use soli_syntax::parser;
 pub mod platform;
 pub(crate) mod redaction;
 pub mod regex_cache;
 pub mod repl_common;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod repl_tui;
-pub mod request_local;
+pub use soli_ctx::request_local;
 pub mod scaffold;
 pub mod serve;
 #[cfg(feature = "solidb-driver")]
 pub mod solidb_driver;
 pub mod solidb_http;
-pub mod span;
+pub use soli_syntax::span;
 pub mod template;
 pub mod types;
 pub mod update;
 pub mod virtual_fs;
 pub mod vm;
-pub mod xml;
+pub use soli_xml as xml;
 
 use ast::expr::Argument;
 use error::SolilangError;

@@ -1,7 +1,29 @@
+[workspace]
+members = [
+    "crates/soli-ai",
+    "crates/soli-cdp",
+    "crates/soli-cloud",
+    "crates/soli-coverage",
+    "crates/soli-ctx",
+    "crates/soli-db",
+    "crates/soli-fmt",
+    "crates/soli-metrics",
+    "crates/soli-native",
+    "crates/soli-platform",
+    "crates/soli-syntax",
+    "crates/soli-xml",
+    "yaml",
+    "pdf",
+    "codegraph",
+]
+exclude = ["edge", "fuzz"]
+
 [package]
 name = "solilang"
 version = "2.43.6"
 edition = "2021"
+publish = false
+default-run = "soli"
 description = "A dynamically-typed, class-based OOP language with optional type annotations and pipeline operators"
 authors = ["Solilang Team"]
 license = "MIT"
@@ -75,10 +97,10 @@ full = [
     "native",
     "es",
 ]
-embedding = []
+embedding = ["soli-ai/embedding"]
 # LLM text completion via an OpenAI-compatible chat/completions endpoint
-# (src/generation.rs, exposed to Soli as the `llm_generate` builtin).
-llm = []
+# (crates/soli-ai/src/generation.rs, exposed to Soli as the `llm_generate` builtin).
+llm = ["soli-ai/llm"]
 # Multi-language code-graph extraction (`soli graph build` on non-Soli repos).
 # Pulls tree-sitter + grammar crates (compiled C, ~+8-10MB). On by default so a
 # normal install works out of the box; drop it (`--no-default-features` set) for
@@ -95,11 +117,11 @@ paseto = ["dep:pasetors"]
 # SQL document adapters (Model when SOLI_DB_ADAPTER / database.toml selects them).
 # Pooled by src/db/pool.rs, not r2d2: r2d2 validated every checkout (and
 # r2d2_mysql every check-in), one or two extra round trips per query.
-postgres = ["dep:postgres", "dep:tokio-postgres-rustls"]
-mysql = ["dep:mysql"]
+postgres = ["soli-db/postgres", "dep:postgres"]
+mysql = ["soli-db/mysql"]
 # SQLite document adapter. Bundled: no system libsqlite3 needed, and it pins a
 # SQLite new enough for the `->>` JSON operator (3.38+) and RETURNING (3.35+).
-sqlite = ["dep:rusqlite"]
+sqlite = ["soli-db/sqlite", "dep:rusqlite"]
 # Every SQL backend.
 sql = ["postgres", "mysql", "sqlite"]
 # `soli deploy`: rsync and commands over the system `ssh` (src/module/
@@ -130,13 +152,7 @@ eui = ["dep:eui-proto", "dep:eui-score", "dep:blake3"]
 # that only does arithmetic, comparisons, branches and loops is compiled to
 # machine code with Cranelift when a script loads (src/native/). Off, every
 # function runs on the interpreter or the VM as before.
-native = [
-    "dep:cranelift-codegen",
-    "dep:cranelift-frontend",
-    "dep:cranelift-module",
-    "dep:cranelift-jit",
-    "dep:cranelift-native",
-]
+native = ["soli-native/native"]
 # `ES`, the driver for es (github.com/solisoft/event_stream): produce and
 # consume over its binary protocol, topics and consumer groups over HTTP.
 es = ["dep:es-client"]
@@ -297,16 +313,33 @@ walkdir = "2"
 # parser, unsafe-libyaml, unmaintained (RUSTSEC-2024-0449).
 soli-yaml = { path = "yaml" }
 rand = "0.8"
-# Pinned together: the five crates ship in lockstep and mix badly.
-cranelift-codegen = { version = "=0.136.1", optional = true }
-cranelift-frontend = { version = "=0.136.1", optional = true }
-cranelift-module = { version = "=0.136.1", optional = true }
-cranelift-jit = { version = "=0.136.1", optional = true }
-cranelift-native = { version = "=0.136.1", optional = true }
+soli-native = { path = "crates/soli-native" }
 glob = "0.3"
 urlencoding = "2"
 url = "2"
 
+# OpenAI-compatible embedding and LLM text completion clients.
+soli-ai = { path = "crates/soli-ai" }
+# Chrome DevTools Protocol headless-browser driver.
+soli-cdp = { path = "crates/soli-cdp" }
+# Blue/green release planning and proxy client for `soli deploy`.
+soli-cloud = { path = "crates/soli-cloud" }
+# Line coverage tracking and HTML/LCOV/JSON reporting.
+soli-coverage = { path = "crates/soli-coverage" }
+# Request-scoped thread-locals and per-application tenant isolation.
+soli-ctx = { path = "crates/soli-ctx" }
+# Database adapters, connection pool, SQL compiler, DDL and tenancy.
+soli-db = { path = "crates/soli-db" }
+# Canonical source formatter.
+soli-fmt = { path = "crates/soli-fmt" }
+# Prometheus, DogStatsD, OTLP metrics/traces, and request span logging.
+soli-metrics = { path = "crates/soli-metrics" }
+# Cross-platform OS primitives and edge virtual env/fs.
+soli-platform = { path = "crates/soli-platform" }
+# Syntax frontend (span, AST, lexer, parser, syntax errors).
+soli-syntax = { path = "crates/soli-syntax" }
+# XML core (parser, mutable tree, serializer, projections, XPath).
+soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP
 quick-xml = { version = "0.41", features = ["serialize"] }
 
@@ -407,19 +440,9 @@ blake3 = { version = "1", optional = true }
 toml = "0.8"
 cms = { version = "0.2", features = ["std"], optional = true }
 x509-cert = "0.2"
-# SQL document adapters — features `postgres` / `mysql` (on by default).
+# SQL document adapters — core lives in crates/soli-db; `postgres` and `rusqlite`
+# remain optional here for `serve::response_cache` and integration tests.
 postgres = { version = "0.19.14", features = ["with-serde_json-1"], optional = true }
-# TLS for the postgres client. rustls with the `ring` provider — the same
-# provider the POP3/SMTP clients use, so the binary links one crypto backend
-# and still cross-compiles without a system OpenSSL.
-tokio-postgres-rustls = { version = "0.14", default-features = false, features = [
-    "ring",
-], optional = true }
-mysql = { version = "28.0.0", features = [
-    "default",
-    "rustls-tls-ring",
-], optional = true }
-
 rusqlite = { version = "0.41", features = ["bundled", "hooks", "serde_json"], optional = true }
 
 # Cron expression parsing for the job scheduler (src/jobs/scheduler.rs). Six

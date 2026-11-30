@@ -1,0 +1,11 @@
+[package]
+name = "soli-ctx"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Request-scoped thread-locals (request_local!) and per-application tenant isolation for Solilang"
+
+[dependencies]
+ahash = "0.8"
+tokio = { version = "1", features = ["rt", "macros"] }

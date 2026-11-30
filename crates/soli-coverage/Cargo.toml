@@ -1,0 +1,19 @@
+[package]
+name = "soli-coverage"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Line coverage tracking and HTML/LCOV/JSON reporting for Solilang"
+
+[dependencies]
+chrono = { version = "0.4", features = ["std", "clock"] }
+serde_json = "1.0"
+soli-syntax = { path = "../soli-syntax" }
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", features = ["wasmbind"] }
+
+[dev-dependencies]
+tempfile = "3"

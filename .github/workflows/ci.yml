@@ -165,21 +165,7 @@ jobs:
           exit 1
 
       - name: Run tests
-        run: cargo test --locked
-
-      # `pdf/` is its own cargo workspace, not a member of the root manifest,
-      # so `cargo test` above compiles soli-pdf as a dependency and never runs
-      # a single one of its own tests. That left the whole PDF engine — the
-      # layout passes, Factur-X, signatures, the raster backend — covered only
-      # by the handful of `.sl` specs that call the builtins end to end.
-      - name: Run PDF engine tests
-        run: cargo test --locked --manifest-path pdf/Cargo.toml
-
-      # `yaml/` (soli-yaml, the parser behind `Yaml.parse` and the locale
-      # files) is its own workspace too; its tests hold what serde_yaml read
-      # and wrote, so a change that drifts from it fails here.
-      - name: Run YAML parser tests
-        run: cargo test --locked --manifest-path yaml/Cargo.toml
+        run: cargo test --workspace --locked
 
       # The specs run against the SoliDB started above (16745) and SoliKV. A
       # spec that needs one calls `requires_solidb()` / `requires_solikv()` in

@@ -1,0 +1,24 @@
+[package]
+name = "soli-metrics"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Prometheus, DogStatsD, OTLP metrics/traces, and request span logging for Solilang"
+
+[dependencies]
+serde_json = "1.0"
+soli-ctx = { path = "../soli-ctx" }
+soli-platform = { path = "../soli-platform" }
+soli-syntax = { path = "../soli-syntax" }
+uuid = { version = "1", features = ["v4"] }
+web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "2.9", features = ["json"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
+
+[dev-dependencies]
+tempfile = "3"

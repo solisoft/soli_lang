@@ -1,0 +1,14 @@
+[package]
+name = "soli-cloud"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Blue/green release planning and proxy client for soli deploy"
+
+[dependencies]
+soli-platform = { path = "../soli-platform" }
+web-time = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "2.9", features = ["json"] }

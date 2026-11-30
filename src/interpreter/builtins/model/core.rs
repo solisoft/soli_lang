@@ -1190,7 +1190,7 @@ pub fn ensure_string_form_bind_value(
 }
 
 /// Longest field name `validate_field_name` accepts.
-pub const MAX_FIELD_NAME_LEN: usize = 128;
+pub const MAX_FIELD_NAME_LEN: usize = crate::db::MAX_FIELD_NAME_LEN;
 
 /// Validate that a string is a safe AQL identifier before it's
 /// `format!`-interpolated into a query template such as

@@ -5,10 +5,10 @@
 # One line per static: <file> <NAME>.
 
 # Decided shared for the coroutine scheduler (see the plan): the worker's tenant binding, the DB reactor and client (replaced when SoliDB yields), declaration-time stacks, the view-helper env (rebound per request by the scheduler), stats slots
-src/db/hash_filter.rs BIND_GENERATION
-src/db/sqlite.rs WAITING_SINCE
-src/db/roles.rs RESOLVED
-src/db/tenancy.rs RESOLVED
+crates/soli-db/src/hash_filter.rs BIND_GENERATION
+crates/soli-db/src/sqlite.rs WAITING_SINCE
+crates/soli-db/src/roles.rs RESOLVED
+crates/soli-db/src/tenancy.rs RESOLVED
 src/interpreter/builtins/http_class.rs WORKER_DB_CLIENT
 src/interpreter/builtins/http_class.rs WORKER_DB_RT
 src/interpreter/builtins/http_class.rs DRIVING_LOCAL_DB_REACTOR
@@ -23,7 +23,7 @@ src/serve/query_stats.rs LOCAL
 src/serve/usage.rs LOCAL
 src/serve/usage.rs ROUTE_CACHE
 src/serve/slow_queries.rs SUPPRESSED
-src/serve/tenant.rs CURRENT
+crates/soli-ctx/src/tenant.rs CURRENT
 src/solidb_driver.rs CLIENT
 
 # Recursion guards of formatting, equality and serialization: back to 0
@@ -46,7 +46,7 @@ src/lib.rs TEST_SOURCES
 src/lib.rs TEST_FAILURE_FRAMES
 
 # Test harness and the test runner
-src/coverage/tracker.rs CURRENT_COVERAGE
+crates/soli-coverage/src/tracker.rs CURRENT_COVERAGE
 src/interpreter/builtins/assertions.rs ASSERTION_COUNT
 src/interpreter/builtins/assertions.rs ASSERTION_FAILED
 src/interpreter/builtins/browser.rs BROWSER
@@ -84,15 +84,15 @@ src/vm/vm_domain.rs NESTED_RUNS
 
 # Boot-time flags
 src/serve/app_loader.rs LOAD_STATS
-src/serve/span_log.rs ENABLED
+crates/soli-metrics/src/span_log.rs ENABLED
 src/serve/template_warnings.rs ENABLED
 src/serve/view_log.rs ENABLED
 src/template/parser.rs BLOCK_DEPTH
 
 # Pools, runtimes and scratch buffers
-src/db/mysql.rs LAST_POOL
-src/db/postgres.rs LAST_POOL
-src/db/sqlite.rs LAST_POOL
+crates/soli-db/src/mysql.rs LAST_POOL
+crates/soli-db/src/postgres.rs LAST_POOL
+crates/soli-db/src/sqlite.rs LAST_POOL
 src/interpreter/builtins/controller/registry.rs HANDLER_PROGRAM_CACHE
 src/interpreter/builtins/s3_client.rs FALLBACK
 src/interpreter/value_stringify.rs SCRATCH
@@ -126,7 +126,7 @@ src/serve/mod.rs PASCAL_CASE_CACHE
 src/serve/static_files.rs STATIC_MISSES
 src/serve/static_files.rs CANONICAL
 src/serve/static_files.rs MISSING
-src/serve/tenant.rs TENANT_VALUE_SLOTS
+crates/soli-ctx/src/tenant.rs TENANT_VALUE_SLOTS
 src/template/mod.rs INCLUDES
 src/template/response_cache.rs RESPONSE_CACHE
 src/template/response_cache.rs UNCACHEABLE
@@ -190,8 +190,8 @@ src/serve/coroutine.rs WOULD_WAIT
 
 # The request_local! machinery itself: its registry, and the key its macro
 # declares for each variable.
-src/request_local.rs REGISTRY
-src/request_local.rs KEY
+crates/soli-ctx/src/request_local.rs REGISTRY
+crates/soli-ctx/src/request_local.rs KEY
 
 # Engine-hook listeners (src/debug): the per-worker listener mask, set at boot
 # like span_log's ENABLED, and the sampling profiler's per-thread clock reading

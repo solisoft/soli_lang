@@ -1,0 +1,10 @@
+[package]
+name = "soli-fmt"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Canonical source code formatter for Solilang"
+
+[dependencies]
+soli-syntax = { path = "../soli-syntax" }

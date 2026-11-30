@@ -51,32 +51,32 @@ fn env_u64(name: &str, default: u64) -> u64 {
 /// subtree, and one `to_xml` output) may hold, in bytes.
 /// `SOLI_MAX_XML_BYTES` overrides it; a per-call option may only lower it.
 pub fn max_xml_bytes() -> u64 {
-    env_u64("SOLI_MAX_XML_BYTES", 64 * 1024 * 1024)
+    soli_xml::limits::max_xml_bytes()
 }
 
 /// Deepest element nesting an XML parse accepts. A deeply nested document is
 /// the classic XML denial of service. `SOLI_MAX_XML_DEPTH` overrides it (the
 /// parser still clamps it to a hard ceiling it can recurse within).
 pub fn max_xml_depth() -> u64 {
-    env_u64("SOLI_MAX_XML_DEPTH", 256)
+    soli_xml::limits::max_xml_depth()
 }
 
 /// Most nodes one XML tree may hold — parsed, built and removed (tombstoned)
 /// nodes alike. `SOLI_MAX_XML_NODES` overrides it.
 pub fn max_xml_nodes() -> u64 {
-    env_u64("SOLI_MAX_XML_NODES", 1_000_000)
+    soli_xml::limits::max_xml_nodes()
 }
 
 /// Most attributes one XML element may carry (namespace declarations are
 /// capped separately, by quick-xml, at 256). `SOLI_MAX_XML_ATTRS` overrides it.
 pub fn max_xml_attrs() -> u64 {
-    env_u64("SOLI_MAX_XML_ATTRS", 1024)
+    soli_xml::limits::max_xml_attrs()
 }
 
 /// Most node visits one XPath evaluation may make before it is abandoned.
 /// `SOLI_MAX_XPATH_VISITS` overrides it.
 pub fn max_xpath_visits() -> u64 {
-    env_u64("SOLI_MAX_XPATH_VISITS", 10_000_000)
+    soli_xml::limits::max_xpath_visits()
 }
 
 /// Largest page a `paginate({"per": n})` call may request.

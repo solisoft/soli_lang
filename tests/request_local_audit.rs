@@ -74,6 +74,10 @@ fn every_thread_local_is_request_state_or_known_to_be_shared() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = BTreeSet::new();
     thread_local_statics(&root.join("src"), &mut found);
+    let crates_dir = root.join("crates");
+    if crates_dir.is_dir() {
+        thread_local_statics(&crates_dir, &mut found);
+    }
     let prefix = format!("{}/", root.to_string_lossy().replace('\\', "/"));
     let found: BTreeSet<(String, String)> = found
         .into_iter()

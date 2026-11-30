@@ -1,0 +1,15 @@
+[package]
+name = "soli-syntax"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Source spans, AST, lexer, parser and syntax errors for Solilang"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "1.0"
+web-time = "1"
+
+[dev-dependencies]
+serde_json = "1.0"

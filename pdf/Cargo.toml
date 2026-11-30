@@ -2,6 +2,7 @@
 name = "soli-pdf"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "Render a PDF from a JSON layout template + data, and embed a Factur-X (EN 16931) CII XML to produce a PDF/A-3b electronic invoice."
 license = "MIT"
 # The Titillium Web faces are compiled into the wasm32 build (src/fonts/mod.rs).
@@ -62,10 +63,6 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 [[bin]]
 name = "render_pdf"
 path = "src/bin/render_pdf.rs"
-
-[profile.release]
-lto = "thin"
-opt-level = 3
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
