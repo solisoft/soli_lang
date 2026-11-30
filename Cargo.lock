@@ -8161,6 +8161,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-graph"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "md-5 0.10.6",
+ "serde",
+ "serde_json",
+ "soli-ai",
+ "soli-codegraph",
+ "soli-core",
+ "soli-platform",
+ "soli-solidb",
+ "soli-syntax",
+ "soli-template-parser",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "soli-lint"
 version = "0.1.0"
 dependencies = [
@@ -8184,6 +8203,28 @@ dependencies = [
  "tempfile",
  "ureq",
  "uuid",
+ "web-time",
+]
+
+[[package]]
+name = "soli-module"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "flate2",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "soli-platform",
+ "soli-syntax",
+ "tar",
+ "tempfile",
+ "tokio",
+ "toml",
+ "ureq",
+ "url",
+ "urlencoding",
  "web-time",
 ]
 
@@ -8408,14 +8449,15 @@ dependencies = [
  "soli-ai",
  "soli-cdp",
  "soli-cloud",
- "soli-codegraph",
  "soli-core",
  "soli-coverage",
  "soli-ctx",
  "soli-db",
  "soli-fmt",
+ "soli-graph",
  "soli-lint",
  "soli-metrics",
+ "soli-module",
  "soli-native",
  "soli-pdf",
  "soli-platform",

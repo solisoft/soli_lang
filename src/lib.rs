@@ -36,7 +36,7 @@ pub use soli_ai::embedding;
 pub use soli_core::error;
 pub use soli_fmt as fmt;
 pub use soli_ai::generation;
-pub mod graph;
+pub use soli_graph as graph;
 pub use soli_core::inflect;
 pub mod interpreter;
 pub mod jobs;
@@ -48,7 +48,7 @@ pub mod lsp;
 pub use soli_metrics as metrics;
 pub mod migration;
 pub mod mobile;
-pub mod module;
+pub use soli_module as module;
 pub mod native;
 pub use soli_syntax::parser;
 pub mod platform;
@@ -152,6 +152,60 @@ pub fn install_runtime_hooks() {
                 &[]
             }
         },
+    });
+    soli_graph::hooks::set(soli_graph::hooks::GraphHooks {
+        collect_routes: |app_path| {
+            let listing = {
+                let _capture = crate::interpreter::builtins::StdoutCaptureGuard::start();
+                crate::serve::route_listing::collect_routes(app_path)
+            };
+            listing.ok().map(|listing| soli_graph::RouteSnapshot {
+                routes: listing
+                    .routes
+                    .into_iter()
+                    .map(|r| soli_graph::RouteRef {
+                        method: r.method,
+                        path: r.path_pattern,
+                        handler: r.handler_name,
+                    })
+                    .collect(),
+                websockets: listing
+                    .websockets
+                    .into_iter()
+                    .map(|w| soli_graph::RouteRef {
+                        method: "WS".to_string(),
+                        path: w.path_pattern,
+                        handler: w.handler_name,
+                    })
+                    .collect(),
+            })
+        },
+        class_name_to_collection: |name| {
+            crate::interpreter::builtins::model::core::class_name_to_collection_with_engine(
+                name, None,
+            )
+        },
+        db_scheme_and_host: crate::interpreter::builtins::model::db_config::db_scheme_and_host,
+        get_database_name: crate::interpreter::builtins::model::db_config::get_database_name,
+        get_jwt_token: crate::interpreter::builtins::model::db_config::get_jwt_token,
+        get_api_key: crate::interpreter::builtins::model::db_config::get_api_key,
+    });
+    soli_module::hooks::set(soli_module::hooks::ModuleHooks {
+        is_blocked_ip: |ip| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                crate::interpreter::builtins::http_class::is_blocked_ip(ip)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                ip.is_loopback() || ip.is_unspecified()
+            }
+        },
+        vfs_read: crate::serve::vfs_read,
+        vfs_exists: crate::serve::vfs_exists,
+        is_ast_blob: crate::bundle::is_ast_blob,
+        deserialize_program: crate::bundle::deserialize_program,
+        soli_version: || env!("CARGO_PKG_VERSION"),
     });
 }
 

@@ -3,7 +3,7 @@
 //! A [`ProjectGraph`] is a set of [`Node`]s (files, classes, methods,
 //! functions, routes, views, …) and [`Edge`]s between them (defines, inherits,
 //! imports, calls, renders, routes_to, relates). It is produced by
-//! [`crate::graph::builder`] and written to SolidB by [`crate::graph::sync`].
+//! [`crate::builder`] and written to SolidB by [`crate::sync`].
 //!
 //! Both structs derive `Serialize` so the whole graph can be emitted as JSON
 //! (`soli graph build --dry-run`) and so individual node/edge documents can be
@@ -55,7 +55,7 @@ pub struct Node {
     /// The text embedded for semantic search (`kind`, name, signature, doc,
     /// source snippet).
     pub text: String,
-    /// Embedding vector; empty until [`crate::graph::sync`] fills it (or when
+    /// Embedding vector; empty until [`crate::sync`] fills it (or when
     /// building with `--no-embed`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub embedding: Vec<f64>,

@@ -8,7 +8,7 @@ use std::net::IpAddr;
 use std::path::Path;
 
 use super::tar_extract;
-use crate::interpreter::builtins::http_class::is_blocked_ip;
+use crate::hooks::is_blocked_ip;
 
 /// Default registry URL.
 pub const DEFAULT_REGISTRY: &str = "https://ilos.solisoft.net";
@@ -67,7 +67,7 @@ pub fn resolve_version(
     _name: &str,
     _version: &str,
 ) -> Result<VersionInfo, String> {
-    Err(crate::platform::unsupported_on_edge("resolve_version"))
+    Err(soli_platform::unsupported_on_edge("resolve_version"))
 }
 
 /// Download and extract a package tarball.
@@ -110,7 +110,7 @@ pub fn download_package(registry_url: &str, url: &str, dest: &Path) -> Result<()
 }
 #[cfg(target_arch = "wasm32")]
 pub fn download_package(_registry_url: &str, _url: &str, _dest: &Path) -> Result<(), String> {
-    Err(crate::platform::unsupported_on_edge("download_package"))
+    Err(soli_platform::unsupported_on_edge("download_package"))
 }
 
 /// Validate a registry-returned tarball URL before opening a connection.
@@ -225,7 +225,7 @@ pub fn publish_package(
     _description: &str,
     _tarball_path: &Path,
 ) -> Result<(), String> {
-    Err(crate::platform::unsupported_on_edge("publish_package"))
+    Err(soli_platform::unsupported_on_edge("publish_package"))
 }
 
 // Extraction tests live in `src/module/tar_extract.rs`; this module just

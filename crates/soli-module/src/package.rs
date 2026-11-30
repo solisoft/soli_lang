@@ -523,7 +523,7 @@ pub fn enforce_min_soli_version(start_dir: &Path) -> Result<(), String> {
     let Ok(pkg) = Package::load(&manifest) else {
         return Ok(());
     };
-    pkg.check_soli_version(env!("CARGO_PKG_VERSION"))
+    pkg.check_soli_version(crate::hooks::soli_version())
 }
 
 #[cfg(test)]

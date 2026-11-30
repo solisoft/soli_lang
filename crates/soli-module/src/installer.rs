@@ -119,7 +119,7 @@ fn resolve_ref(host: &GitHost, git_ref: &str) -> Result<String, String> {
 }
 #[cfg(target_arch = "wasm32")]
 fn resolve_ref(_host: &GitHost, _git_ref: &str) -> Result<String, String> {
-    Err(crate::platform::unsupported_on_edge("resolve_ref"))
+    Err(soli_platform::unsupported_on_edge("resolve_ref"))
 }
 
 /// Get the archive download URL for a given commit SHA.
@@ -170,7 +170,7 @@ fn download_and_extract(url: &str, dest: &Path) -> Result<(), String> {
 }
 #[cfg(target_arch = "wasm32")]
 fn download_and_extract(_url: &str, _dest: &Path) -> Result<(), String> {
-    Err(crate::platform::unsupported_on_edge("download_and_extract"))
+    Err(soli_platform::unsupported_on_edge("download_and_extract"))
 }
 
 /// Remove a partially or wrongly populated cache directory, best effort.

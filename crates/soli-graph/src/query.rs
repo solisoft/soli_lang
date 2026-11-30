@@ -15,9 +15,9 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::graph::insights::{self, InsightHit, PastQuery};
-use crate::graph::model::{NODE_COLLECTION, VECTOR_INDEX};
-use crate::solidb_http::SoliDBClient;
+use crate::insights::{self, InsightHit, PastQuery};
+use crate::model::{NODE_COLLECTION, VECTOR_INDEX};
+use soli_solidb::solidb_http::SoliDBClient;
 
 /// Cap on neighbours returned per seed, to keep output bounded.
 const MAX_NEIGHBORS: usize = 50;
@@ -136,7 +136,7 @@ impl QueryResult {
 
 /// Run a retrieval query against the code graph in SolidB.
 pub fn run_query(question: &str, opts: &QueryOptions) -> Result<QueryResult, String> {
-    let (client, _db) = crate::graph::sync::connect(opts.database.as_deref())?;
+    let (client, _db) = crate::sync::connect(opts.database.as_deref())?;
     let limit = opts.limit.max(1);
     let hops = opts.hops.clamp(1, 3);
     // Treat an empty `--path` as no filter so callers can pass through a blank
@@ -149,7 +149,7 @@ pub fn run_query(question: &str, opts: &QueryOptions) -> Result<QueryResult, Str
     };
 
     // Seeds: semantic first, keyword fallback.
-    let vector = crate::embedding::generate_embedding(question);
+    let vector = soli_ai::embedding::generate_embedding(question);
     let semantic = vector
         .as_deref()
         .and_then(|v| semantic_seeds(&client, v, limit, path, kinds));

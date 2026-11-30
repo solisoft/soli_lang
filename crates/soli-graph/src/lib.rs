@@ -14,6 +14,7 @@
 pub mod builder;
 pub mod config;
 pub mod generic;
+pub mod hooks;
 pub mod insights;
 pub mod model;
 pub mod query;

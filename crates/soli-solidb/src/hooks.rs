@@ -83,6 +83,7 @@ pub(crate) fn mark_if_sdbql_writes(sdbql: &str) {
     }
 }
 
+#[cfg(feature = "solidb-driver")]
 #[inline]
 pub(crate) fn db_scheme_and_host() -> (String, String) {
     HOOKS
@@ -91,6 +92,7 @@ pub(crate) fn db_scheme_and_host() -> (String, String) {
         .unwrap_or_else(|| ("http".to_string(), "localhost:6745".to_string()))
 }
 
+#[cfg(feature = "solidb-driver")]
 #[inline]
 pub(crate) fn get_database_name() -> String {
     HOOKS
@@ -99,6 +101,7 @@ pub(crate) fn get_database_name() -> String {
         .unwrap_or_else(|| "default".to_string())
 }
 
+#[cfg(feature = "solidb-driver")]
 #[inline]
 pub(crate) fn normalize_key(key: &str) -> String {
     if let Some(h) = HOOKS.get() {

@@ -2,7 +2,7 @@
 //!
 //! The build is a static analysis over the parsed AST (via [`solilang::parse`])
 //! plus the executed route table (via [`crate::serve::route_listing`]), with no
-//! database or embedding I/O — that happens later in [`crate::graph::sync`].
+//! database or embedding I/O — that happens later in [`crate::sync`].
 //!
 //! Passes:
 //! 1. **nodes** — one node per file / class / method / function / enum /
@@ -23,12 +23,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::ast::expr::{Argument, Expr, ExprKind};
-use crate::ast::stmt::{
+use soli_syntax::ast::expr::{Argument, Expr, ExprKind};
+use soli_syntax::ast::stmt::{
     ClassDecl, EnumDecl, FunctionDecl, InterfaceDecl, MethodDecl, Program, Stmt, StmtKind,
 };
-use crate::ast::types::TypeKind;
-use crate::graph::model::{sanitize_key, Edge, Node, ProjectGraph};
+use soli_syntax::ast::types::TypeKind;
+use crate::model::{sanitize_key, Edge, Node, ProjectGraph};
 
 /// Model / class static methods whose return value is treated as an instance
 /// of the receiver class for local type tracking.
@@ -118,32 +118,6 @@ pub struct RouteRef {
 pub struct RouteSnapshot {
     pub routes: Vec<RouteRef>,
     pub websockets: Vec<RouteRef>,
-}
-
-impl RouteSnapshot {
-    /// Build from the route lister's output (used by the standalone CLI path).
-    pub fn from_listing(listing: &crate::serve::route_listing::RouteListing) -> Self {
-        RouteSnapshot {
-            routes: listing
-                .routes
-                .iter()
-                .map(|r| RouteRef {
-                    method: r.method.clone(),
-                    path: r.path_pattern.clone(),
-                    handler: r.handler_name.clone(),
-                })
-                .collect(),
-            websockets: listing
-                .websockets
-                .iter()
-                .map(|w| RouteRef {
-                    method: "WS".to_string(),
-                    path: w.path_pattern.clone(),
-                    handler: w.handler_name.clone(),
-                })
-                .collect(),
-        }
-    }
 }
 
 /// A parsed `.sl` file kept around for the body-walk pass.
@@ -285,7 +259,15 @@ fn build_graph_inner(
             builder.add_view(&relpath, &source);
             continue;
         }
-        let program = match crate::parse(&source) {
+        let parsed_prog = soli_syntax::lexer::Scanner::new(&source)
+            .scan_tokens()
+            .map_err(|e| e.to_string())
+            .and_then(|tokens| {
+                soli_syntax::parser::Parser::new(tokens)
+                    .parse()
+                    .map_err(|e| e.to_string())
+            });
+        let program = match parsed_prog {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("Warning: skipping {} (parse error: {})", relpath, e);
@@ -330,17 +312,8 @@ fn build_graph_inner(
     match routes {
         Some(snapshot) => builder.extract_routes_from(snapshot),
         None => {
-            // Executing config/routes.sl runs app code that may print to stdout
-            // (the `soli new` scaffold ends routes.sl with `print("Routes
-            // loaded!")`). Capture and discard that output so the command's
-            // stdout stays clean — critical for `--dry-run` JSON and so it
-            // never collides with the progress bar.
-            let listing = {
-                let _capture = crate::interpreter::builtins::StdoutCaptureGuard::start();
-                crate::serve::route_listing::collect_routes(app_path)
-            };
-            if let Ok(listing) = listing {
-                builder.extract_routes_from(&RouteSnapshot::from_listing(&listing));
+            if let Some(snapshot) = crate::hooks::collect_routes(app_path) {
+                builder.extract_routes_from(&snapshot);
             }
         }
     }
@@ -502,7 +475,7 @@ impl GraphBuilder {
                 embedding: vec![],
             },
         );
-        let (reads, assigned) = crate::template::ivars::ivar_reads(source);
+        let (reads, assigned) = soli_template_parser::ivars::ivar_reads(source);
         let reads: BTreeSet<String> = reads
             .into_iter()
             .map(|read| read.name)
@@ -874,7 +847,7 @@ impl GraphBuilder {
                     return;
                 };
                 let target = named_string_arg(arguments, "class_name")
-                    .unwrap_or_else(|| pascalize(&crate::inflect::singularize(&assoc)));
+                    .unwrap_or_else(|| pascalize(&soli_core::inflect::singularize(&assoc)));
                 self.relations.push((
                     class_id.to_string(),
                     target,
@@ -886,7 +859,7 @@ impl GraphBuilder {
             "edge" => {
                 for key in ["from", "to"] {
                     if let Some(coll) = named_string_arg(arguments, key) {
-                        let target = pascalize(&crate::inflect::singularize(&coll));
+                        let target = pascalize(&soli_core::inflect::singularize(&coll));
                         self.relations.push((
                             class_id.to_string(),
                             target,
@@ -1049,7 +1022,7 @@ impl GraphBuilder {
             let action = render_prefix.is_some()
                 && !m.is_static
                 && !m.name.starts_with('_')
-                && matches!(m.visibility, crate::ast::stmt::Visibility::Public);
+                && matches!(m.visibility, soli_syntax::ast::stmt::Visibility::Public);
             self.walk_callable(&m.params, &m.body, &ctx, action);
         }
         for nested in &decl.nested_classes {
@@ -1062,7 +1035,7 @@ impl GraphBuilder {
     /// `implicit`), and an `assigns` edge per `@x` it sets that the view reads.
     fn walk_callable(
         &mut self,
-        params: &[crate::ast::stmt::Parameter],
+        params: &[soli_syntax::ast::stmt::Parameter],
         body: &[Stmt],
         ctx: &WalkCtx,
         action: bool,
@@ -1152,10 +1125,7 @@ impl GraphBuilder {
                 }
                 root = parent.clone();
             }
-            let collection =
-                crate::interpreter::builtins::model::core::class_name_to_collection_with_engine(
-                    &root, None,
-                );
+            let collection = crate::hooks::class_name_to_collection(&root);
             let coll_id = self.ensure_collection(&collection);
             if let Some(class_id) = self.class_by_name.get(&name).cloned() {
                 self.push_edge(&class_id, &coll_id, "stored_in", "", "", 0);
@@ -1934,7 +1904,7 @@ fn bind_local(locals: &mut HashMap<String, String>, name: &str, class: Option<St
 }
 
 /// Extract a Named class type from an annotation (`User`, `User?`).
-fn named_class_type(ann: &crate::ast::types::TypeAnnotation) -> Option<String> {
+fn named_class_type(ann: &soli_syntax::ast::types::TypeAnnotation) -> Option<String> {
     match &ann.kind {
         TypeKind::Named(name) => Some(name.clone()),
         TypeKind::Nullable(inner) => named_class_type(inner),
@@ -2018,8 +1988,8 @@ fn literal_text(expr: &Expr) -> Option<String> {
             parts
                 .iter()
                 .map(|part| match part {
-                    crate::ast::expr::InterpolatedPart::Literal(text) => text.as_str(),
-                    crate::ast::expr::InterpolatedPart::Expression(_) => " _ ",
+                    soli_syntax::ast::expr::InterpolatedPart::Literal(text) => text.as_str(),
+                    soli_syntax::ast::expr::InterpolatedPart::Expression(_) => " _ ",
                 })
                 .collect(),
         ),
@@ -2225,7 +2195,7 @@ fn function_signature(f: &FunctionDecl) -> String {
     format!("def {}({}){}", f.name, params_sig(&f.params), ret)
 }
 
-fn params_sig(params: &[crate::ast::stmt::Parameter]) -> String {
+fn params_sig(params: &[soli_syntax::ast::stmt::Parameter]) -> String {
     params
         .iter()
         .map(|p| format!("{}: {}", p.name, p.type_annotation))
@@ -2346,7 +2316,15 @@ mod tests {
             "config/routes.sl",
             "post(\"/login\", \"sessions#create\");\n",
         );
-        let graph = build_graph(dir.path()).unwrap();
+        let routes = RouteSnapshot {
+            routes: vec![RouteRef {
+                method: "POST".to_string(),
+                path: "/login".to_string(),
+                handler: "sessions#create".to_string(),
+            }],
+            websockets: Vec::new(),
+        };
+        let graph = build_graph_with_routes(dir.path(), &routes, &mut |_, _| {}).unwrap();
         (dir, graph)
     }
 
@@ -2586,7 +2564,15 @@ mod tests {
             "config/routes.sl",
             "post(\"/login\", \"sessions#create\");\n",
         );
-        let graph = build_graph(dir.path()).unwrap();
+        let routes = RouteSnapshot {
+            routes: vec![RouteRef {
+                method: "POST".to_string(),
+                path: "/login".to_string(),
+                handler: "sessions#create".to_string(),
+            }],
+            websockets: Vec::new(),
+        };
+        let graph = build_graph_with_routes(dir.path(), &routes, &mut |_, _| {}).unwrap();
         assert!(has_edge(
             &graph,
             "sessions#create",
@@ -2716,7 +2702,22 @@ mod tests {
             // POST is registered first, but the redirect must target GET /login.
             "post(\"/login\", \"sessions#create\");\nget(\"/login\", \"sessions#new\");\n",
         );
-        let graph = build_graph(dir.path()).unwrap();
+        let routes = RouteSnapshot {
+            routes: vec![
+                RouteRef {
+                    method: "POST".to_string(),
+                    path: "/login".to_string(),
+                    handler: "sessions#create".to_string(),
+                },
+                RouteRef {
+                    method: "GET".to_string(),
+                    path: "/login".to_string(),
+                    handler: "sessions#new".to_string(),
+                },
+            ],
+            websockets: Vec::new(),
+        };
+        let graph = build_graph_with_routes(dir.path(), &routes, &mut |_, _| {}).unwrap();
         let create_key = graph
             .nodes
             .iter()
@@ -2808,7 +2809,15 @@ mod tests {
             "app/views/posts/index.html.slv",
             "<% for post in @posts %><%= post.title %><% end %> <%= @count %> <% @local = 1 %><%= @local %>\n",
         );
-        let graph = build_graph(dir.path()).unwrap();
+        let routes = RouteSnapshot {
+            routes: vec![RouteRef {
+                method: "POST".to_string(),
+                path: "/login".to_string(),
+                handler: "sessions#create".to_string(),
+            }],
+            websockets: Vec::new(),
+        };
+        let graph = build_graph_with_routes(dir.path(), &routes, &mut |_, _| {}).unwrap();
         (dir, graph)
     }
 

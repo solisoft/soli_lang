@@ -357,7 +357,7 @@ pub fn build_env() -> Vec<(String, String)> {
     INHERITED_ENV
         .iter()
         .filter_map(|key| {
-            crate::platform::env::var(key)
+            soli_platform::env::var(key)
                 .ok()
                 .map(|value| (key.to_string(), value))
         })
@@ -400,7 +400,7 @@ fn package_has_build_script(dir: &Path) -> bool {
 pub fn cache_key(dir: &Path) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(env!("CARGO_PKG_VERSION").as_bytes());
+    hasher.update(crate::hooks::soli_version().as_bytes());
     for file in ["soli.toml", "package-lock.json", "soli.lock"] {
         hasher.update(file.as_bytes());
         if let Ok(bytes) = std::fs::read(dir.join(file)) {

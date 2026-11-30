@@ -8,8 +8,10 @@ members = [
     "crates/soli-ctx",
     "crates/soli-db",
     "crates/soli-fmt",
+    "crates/soli-graph",
     "crates/soli-lint",
     "crates/soli-metrics",
+    "crates/soli-module",
     "crates/soli-native",
     "crates/soli-platform",
     "crates/soli-solidb",
@@ -102,7 +104,7 @@ full = [
     "native",
     "es",
 ]
-embedding = ["soli-ai/embedding"]
+embedding = ["soli-ai/embedding", "soli-graph/embedding"]
 # LLM text completion via an OpenAI-compatible chat/completions endpoint
 # (crates/soli-ai/src/generation.rs, exposed to Soli as the `llm_generate` builtin).
 llm = ["soli-ai/llm"]
@@ -110,7 +112,7 @@ llm = ["soli-ai/llm"]
 # Pulls tree-sitter + grammar crates (compiled C, ~+8-10MB). On by default so a
 # normal install works out of the box; drop it (`--no-default-features` set) for
 # a lean standalone runtime that never indexes foreign codebases.
-codegraph = ["dep:soli-codegraph"]
+codegraph = ["soli-graph/codegraph"]
 # Native SoliDB driver transport for the model layer (src/solidb_driver.rs),
 # switched on at runtime with SOLI_DB_DRIVER=1. In the default set: it used to
 # be off because `solidb-client` was a path dependency on a sibling checkout,
@@ -133,7 +135,7 @@ sql = ["postgres", "mysql", "sqlite"]
 # deploy.rs). It needs no crate of its own any more — it used `ssh2`, which
 # compiled OpenSSL from source — and stays a feature so a build can still
 # leave the command out. Unix-only either way.
-ssh = []
+ssh = ["soli-module/ssh"]
 # `Spreadsheet` — reading and writing xlsx and csv: calamine reads, an
 # in-tree writer writes (it replaced `umya-spreadsheet`, a megabyte of code
 # and a dozen crates), `csv` does csv.
@@ -347,6 +349,8 @@ soli-template-parser = { path = "crates/soli-template-parser" }
 # Static type checker, generics, type environment, and XML class typing.
 soli-types = { path = "crates/soli-types" }
 soli-lint = { path = "crates/soli-lint" }
+soli-graph = { path = "crates/soli-graph" }
+soli-module = { path = "crates/soli-module" }
 # XML core (parser, mutable tree, serializer, projections, XPath).
 soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP
@@ -414,7 +418,6 @@ mail-builder = { version = "0.4", optional = true }
 
 # JSON-template + Factur-X PDF generation (vendored crate, lives in pdf/).
 soli-pdf = { path = "pdf", optional = true }
-soli-codegraph = { path = "codegraph", optional = true }
 # EUI: the binary UI protocol. **In the default set** — it adds the
 # `/_eui/session/<component>` socket, the one-shot render of 01 §2.4 and the
 # `router_eui` builtin, and changes nothing else. The wire crate has no

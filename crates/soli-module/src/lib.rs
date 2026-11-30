@@ -8,6 +8,7 @@
 
 pub mod builder;
 pub mod credentials;
+pub mod hooks;
 // `soli deploy` drives the system `ssh` and `rsync`, so it is Unix-only.
 // Deploying to a remote server is a server-ops feature a Windows desktop
 // build has no use for, and a build can drop it with the `ssh` feature.

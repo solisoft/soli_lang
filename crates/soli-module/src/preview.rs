@@ -148,7 +148,7 @@ impl PreviewConfig {
         if let Some(dir) = &self.sites_dir {
             return dir.clone();
         }
-        if let Ok(dir) = crate::platform::env::var("SOLI_SITES_DIR") {
+        if let Ok(dir) = soli_platform::env::var("SOLI_SITES_DIR") {
             if !dir.is_empty() {
                 return expand_tilde(&dir);
             }
@@ -158,7 +158,7 @@ impl PreviewConfig {
 }
 
 fn home_dir() -> PathBuf {
-    crate::platform::env::var("HOME")
+    soli_platform::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
 }
@@ -741,11 +741,11 @@ fn stop_app(proxy_url: &str, app: &str) -> Result<(), String> {
     // The admin API accepts unauthenticated requests on a loopback bind, which
     // is the usual local setup, so a missing key is not an error here — let the
     // proxy answer 401 if it does require one.
-    if let Some(key) = crate::platform::env::var("SOLI_DEPLOY_API_KEY")
+    if let Some(key) = soli_platform::env::var("SOLI_DEPLOY_API_KEY")
         .ok()
         .filter(|key| !key.is_empty())
     {
-        crate::platform::credential_may_travel_to(proxy_url, "soli preview")?;
+        soli_platform::credential_may_travel_to(proxy_url, "soli preview")?;
         request = request.header("X-Api-Key", key);
     }
 
@@ -770,7 +770,7 @@ fn stop_app(proxy_url: &str, app: &str) -> Result<(), String> {
 }
 #[cfg(target_arch = "wasm32")]
 fn stop_app(_proxy_url: &str, _app: &str) -> Result<(), String> {
-    Err(crate::platform::unsupported_on_edge("stop_app"))
+    Err(soli_platform::unsupported_on_edge("stop_app"))
 }
 
 /// Whether the proxy currently manages an app with this name/domain.
@@ -778,11 +778,11 @@ fn stop_app(_proxy_url: &str, _app: &str) -> Result<(), String> {
 fn app_is_known(proxy_url: &str, app: &str) -> Result<bool, String> {
     let url = format!("{}/api/v1/apps", proxy_url.trim_end_matches('/'));
     let mut request = http_client()?.get(&url);
-    if let Some(key) = crate::platform::env::var("SOLI_DEPLOY_API_KEY")
+    if let Some(key) = soli_platform::env::var("SOLI_DEPLOY_API_KEY")
         .ok()
         .filter(|key| !key.is_empty())
     {
-        crate::platform::credential_may_travel_to(proxy_url, "soli preview")?;
+        soli_platform::credential_may_travel_to(proxy_url, "soli preview")?;
         request = request.header("X-Api-Key", key);
     }
 
@@ -814,7 +814,7 @@ fn app_is_known(proxy_url: &str, app: &str) -> Result<bool, String> {
 }
 #[cfg(target_arch = "wasm32")]
 fn app_is_known(_proxy_url: &str, _app: &str) -> Result<bool, String> {
-    Err(crate::platform::unsupported_on_edge("app_is_known"))
+    Err(soli_platform::unsupported_on_edge("app_is_known"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -848,7 +848,7 @@ fn drop_database(
     _auth: Option<&(String, String)>,
     _database: &str,
 ) -> Result<(), String> {
-    Err(crate::platform::unsupported_on_edge("drop_database"))
+    Err(soli_platform::unsupported_on_edge("drop_database"))
 }
 
 /// Preview environments discovered on disk, with their live state if the proxy

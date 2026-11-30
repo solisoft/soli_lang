@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::ast::{ImportDecl, ImportSpecifier, Program, Stmt, StmtKind};
-use crate::lexer::Scanner;
-use crate::parser::Parser;
+use soli_syntax::ast::{ImportDecl, ImportSpecifier, Program, Stmt, StmtKind};
+use soli_syntax::lexer::Scanner;
+use soli_syntax::parser::Parser;
 
 use super::lockfile::LockFile;
 use super::package::Package;
@@ -60,21 +60,21 @@ pub enum ResolveError {
     ModuleSyntax {
         path: PathBuf,
         message: String,
-        span: crate::span::Span,
+        span: soli_syntax::span::Span,
     },
     /// `error`, raised by the `import` at `span` in `file`. Displays as
     /// `error` alone: the location is for code frames, the text is unchanged.
     At {
         error: Box<ResolveError>,
         file: PathBuf,
-        span: crate::span::Span,
+        span: soli_syntax::span::Span,
     },
 }
 
 impl ResolveError {
     /// Attach the location of the import that failed, unless the error
     /// already knows a more precise one (an inner import, a parse error).
-    fn at(self, file: &Path, span: crate::span::Span) -> Self {
+    fn at(self, file: &Path, span: soli_syntax::span::Span) -> Self {
         match self {
             ResolveError::At { .. } | ResolveError::ModuleSyntax { .. } => self,
             other => ResolveError::At {
@@ -86,7 +86,7 @@ impl ResolveError {
     }
 
     /// The file and span the error points at, when it has one.
-    pub fn location(&self) -> Option<(&Path, crate::span::Span)> {
+    pub fn location(&self) -> Option<(&Path, soli_syntax::span::Span)> {
         match self {
             ResolveError::At { file, span, .. } => Some((file, *span)),
             ResolveError::ModuleSyntax { path, span, .. } => Some((path, *span)),
@@ -257,9 +257,9 @@ impl ModuleResolver {
         // Read and parse the module through VFS (or disk fallback). In a
         // protected bundle the imported file is a serialized AST, not source.
         let path_str = module_path.to_string_lossy().to_string();
-        let bytes = crate::serve::vfs_read(&path_str).map_err(std::io::Error::other)?;
-        let program = if crate::bundle::is_ast_blob(&bytes) {
-            crate::bundle::deserialize_program(&bytes).map_err(|e| {
+        let bytes = crate::hooks::vfs_read(&path_str).map_err(std::io::Error::other)?;
+        let program = if crate::hooks::is_ast_blob(&bytes) {
+            crate::hooks::deserialize_program(&bytes).map_err(|e| {
                 ResolveError::ParseError(format!("in {}: {}", module_path.display(), e))
             })?
         } else {
@@ -509,28 +509,28 @@ impl ModuleResolver {
 
         // Try exact path
         let normalized_str = normalized.to_string_lossy().to_string();
-        if crate::serve::vfs_exists(&normalized_str) && normalized.is_file() {
+        if crate::hooks::vfs_exists(&normalized_str) && normalized.is_file() {
             return self.canonicalize(&normalized);
         }
 
         // Try with .sl extension
         let with_ext = normalized.with_extension("sl");
         let with_ext_str = with_ext.to_string_lossy().to_string();
-        if crate::serve::vfs_exists(&with_ext_str) && with_ext.is_file() {
+        if crate::hooks::vfs_exists(&with_ext_str) && with_ext.is_file() {
             return self.canonicalize(&with_ext);
         }
 
         // Try as directory with index.sl
         let index = normalized.join("index.sl");
         let index_str = index.to_string_lossy().to_string();
-        if crate::serve::vfs_exists(&index_str) && index.is_file() {
+        if crate::hooks::vfs_exists(&index_str) && index.is_file() {
             return self.canonicalize(&index);
         }
 
         // Try as directory with mod.sl
         let mod_file = normalized.join("mod.sl");
         let mod_file_str = mod_file.to_string_lossy().to_string();
-        if crate::serve::vfs_exists(&mod_file_str) && mod_file.is_file() {
+        if crate::hooks::vfs_exists(&mod_file_str) && mod_file.is_file() {
             return self.canonicalize(&mod_file);
         }
 
@@ -731,7 +731,7 @@ pub fn set_stmt_source_path(stmt: &Stmt, source_path: PathBuf) -> Stmt {
     let mut new_stmt = stmt.clone();
     new_stmt.source_path = Some(source_path.clone());
 
-    use crate::ast::StmtKind::*;
+    use soli_syntax::ast::StmtKind::*;
     match &mut new_stmt.kind {
         Function(decl) => {
             for s in decl.body.make_mut() {

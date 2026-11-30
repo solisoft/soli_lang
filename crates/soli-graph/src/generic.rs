@@ -7,9 +7,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::graph::builder::md5_hex;
-use crate::graph::config::GraphConfig;
-use crate::graph::model::{sanitize_key, Edge, Node, ProjectGraph};
+use crate::builder::md5_hex;
+use crate::config::GraphConfig;
+use crate::model::{sanitize_key, Edge, Node, ProjectGraph};
 
 const MAX_SNIPPET: usize = 1200;
 const MAX_TEXT: usize = 2000;

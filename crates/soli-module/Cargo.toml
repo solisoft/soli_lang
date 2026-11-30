@@ -1,0 +1,32 @@
+[package]
+name = "soli-module"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Module resolver, package manifest, lockfile, installer, registry, and deploy tooling for SoliLang"
+
+[features]
+default = []
+ssh = []
+
+[dependencies]
+dirs = "5.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+soli-platform = { path = "../soli-platform" }
+soli-syntax = { path = "../soli-syntax" }
+toml = "0.8"
+url = "2"
+urlencoding = "2.1"
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flate2 = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "multipart", "rustls-tls"] }
+tar = "0.4"
+tokio = { version = "1", features = ["rt", "process"] }
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3.27"

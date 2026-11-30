@@ -22,8 +22,8 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::graph::model::{text_fingerprint, NODE_COLLECTION};
-use crate::solidb_http::SoliDBClient;
+use crate::model::{text_fingerprint, NODE_COLLECTION};
+use soli_solidb::solidb_http::SoliDBClient;
 
 /// One document per note.
 pub const INSIGHT_COLLECTION: &str = "soli_graph_insights";
@@ -89,7 +89,7 @@ pub fn add_note(
                 .to_string(),
         );
     }
-    let (client, _db) = crate::graph::sync::connect(database)?;
+    let (client, _db) = crate::sync::connect(database)?;
     let resolved = resolve_anchors(&client, anchors)?;
     let question = question.map(str::trim).unwrap_or("");
 
@@ -110,7 +110,7 @@ pub fn add_note(
             .collect::<Vec<_>>(),
         "created_at": created_at,
     });
-    let embedding = crate::embedding::generate_embedding(&embed_text(question, text));
+    let embedding = soli_ai::embedding::generate_embedding(&embed_text(question, text));
     if let Some(vector) = &embedding {
         doc["embedding"] = serde_json::json!(vector);
     }
@@ -153,7 +153,7 @@ pub fn add_note(
 
 /// Every note, newest first, with its staleness.
 pub fn list_notes(database: Option<&str>) -> Result<Vec<InsightHit>, String> {
-    let (client, _db) = crate::graph::sync::connect(database)?;
+    let (client, _db) = crate::sync::connect(database)?;
     let rows = client
         .query(
             &format!(
@@ -170,7 +170,7 @@ pub fn list_notes(database: Option<&str>) -> Result<Vec<InsightHit>, String> {
 
 /// Delete a note by its key.
 pub fn forget_note(key: &str, database: Option<&str>) -> Result<(), String> {
-    let (client, _db) = crate::graph::sync::connect(database)?;
+    let (client, _db) = crate::sync::connect(database)?;
     let found = matches!(client.get(INSIGHT_COLLECTION, key), Ok(Some(_)));
     if !found {
         return Err(format!(

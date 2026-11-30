@@ -9,12 +9,12 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::graph::builder::RouteSnapshot;
-use crate::graph::model::{
+use crate::builder::RouteSnapshot;
+use crate::model::{
     ProjectGraph, EDGE_COLLECTION, META_COLLECTION, NODE_COLLECTION, VECTOR_INDEX,
 };
-use crate::interpreter::builtins::model::db_config;
-use crate::solidb_http::{SoliDBClient, SoliDBError};
+use crate::hooks as db_config;
+use soli_solidb::solidb_http::{SoliDBClient, SoliDBError};
 
 /// Embed at most this many node texts per embedding-API request, so a large
 /// project doesn't blow the provider's per-request input/token limits.
@@ -110,7 +110,7 @@ pub fn embed_graph(
     let total = texts.len();
     // Tailor the failure message: a missing key is a different fix from a key
     // that is set but whose endpoint errored or timed out.
-    let failure_hint = if crate::platform::env::var("SOLI_EMBEDDING_API_KEY").is_err() {
+    let failure_hint = if soli_platform::env::var("SOLI_EMBEDDING_API_KEY").is_err() {
         "Embedding failed. Set SOLI_EMBEDDING_API_KEY (and SOLI_EMBEDDING_URL / \
          SOLI_EMBEDDING_MODEL for non-OpenAI providers), or re-run with --no-embed."
     } else {
@@ -120,7 +120,7 @@ pub fn embed_graph(
     };
     let mut vectors: Vec<Vec<f64>> = Vec::with_capacity(total);
     for chunk in texts.chunks(EMBED_CHUNK) {
-        let part = crate::embedding::generate_embeddings_batch(chunk)
+        let part = soli_ai::embedding::generate_embeddings_batch(chunk)
             .ok_or_else(|| failure_hint.to_string())?;
         vectors.extend(part);
         on_progress(vectors.len(), total);
@@ -260,7 +260,7 @@ pub fn reindex(
     routes: &RouteSnapshot,
 ) -> Result<ReindexReport, String> {
     let mut graph =
-        crate::graph::builder::build_graph_with_routes(app_path, routes, &mut |_, _| {})?;
+        crate::builder::build_graph_with_routes(app_path, routes, &mut |_, _| {})?;
 
     // Reuse cached embeddings for unchanged node text; embed only the deltas
     // (best-effort — a missing key keeps the baselines rather than erroring).
@@ -350,7 +350,7 @@ fn attach_embeddings(
 
     let mut reembedded = 0usize;
     if embed_new && !miss_idx.is_empty() {
-        if crate::platform::env::var("SOLI_EMBEDDING_API_KEY").is_err() {
+        if soli_platform::env::var("SOLI_EMBEDDING_API_KEY").is_err() {
             if strict {
                 return Err(NO_KEY.to_string());
             }
@@ -363,7 +363,7 @@ fn attach_embeddings(
         let total = texts.len();
         let mut vectors: Vec<Vec<f64>> = Vec::with_capacity(total);
         for chunk in texts.chunks(EMBED_CHUNK) {
-            match crate::embedding::generate_embeddings_batch(chunk) {
+            match soli_ai::embedding::generate_embeddings_batch(chunk) {
                 Some(part) => vectors.extend(part),
                 None => {
                     if strict {
@@ -471,7 +471,7 @@ pub fn sync_graph(
     let new_edge_keys: std::collections::HashSet<String> = graph
         .edges
         .iter()
-        .map(crate::graph::model::edge_key)
+        .map(crate::model::edge_key)
         .collect();
     let existing_edges: std::collections::HashSet<String> =
         fetch_keys(&client, EDGE_COLLECTION)?.into_iter().collect();
@@ -829,8 +829,8 @@ pub(crate) fn connect(database: Option<&str>) -> Result<(SoliDBClient, String), 
     } else if let Some(key) = db_config::get_api_key() {
         client = client.with_api_key(&key);
     } else if let (Ok(user), Ok(pass)) = (
-        crate::platform::env::var("SOLIDB_USERNAME"),
-        crate::platform::env::var("SOLIDB_PASSWORD"),
+        soli_platform::env::var("SOLIDB_USERNAME"),
+        soli_platform::env::var("SOLIDB_PASSWORD"),
     ) {
         client = client.with_basic_auth(&user, &pass);
     }

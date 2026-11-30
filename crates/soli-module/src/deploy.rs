@@ -10,7 +10,7 @@
 //! which only need to read the file still compile on Windows.
 
 use super::deploy_config::{DeployConfig, DeployMode, ServerConfig};
-use crate::platform::process::shell_quote;
+use soli_platform::process::shell_quote;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -73,7 +73,7 @@ pub async fn deploy(config: DeployConfig) -> Result<Vec<DeployResult>, String> {
         return Ok(vec![]);
     }
 
-    let api_key = crate::platform::env::var("SOLI_DEPLOY_API_KEY").map_err(|_| {
+    let api_key = soli_platform::env::var("SOLI_DEPLOY_API_KEY").map_err(|_| {
         "SOLI_DEPLOY_API_KEY env var is required for the proxy deploy step. Set it before running `soli deploy`.".to_string()
     })?;
 
@@ -498,7 +498,7 @@ fn trigger_proxy_deploy(proxy_url: &str, api_key: &str, app_name: &str) -> Resul
         app_name
     );
 
-    crate::platform::credential_may_travel_to(proxy_url, "soli deploy")?;
+    soli_platform::credential_may_travel_to(proxy_url, "soli deploy")?;
 
     // SEC-042a: same TLS-1.2 floor as the shared runtime clients in
     // `http_class.rs`. `proxy_url` is operator-configured and reaches
