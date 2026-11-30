@@ -200,7 +200,7 @@ crossbeam-channel = "0.5"
 
 # Cryptography
 argon2 = { version = "0.5", features = ["std", "rand"] }
-curve25519-dalek = "4"
+curve25519-dalek = "5.1"
 rand_core = "0.6"
 sha2 = "0.10"
 md-5 = "0.10"

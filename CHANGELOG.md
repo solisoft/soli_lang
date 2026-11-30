@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Security
+- **`curve25519-dalek` 5.1** (RUSTSEC-2026-0620, scalar multiplication bug in the AVX-512 backend), used by the WebAuthn Ed25519 checks and the X25519/Ed25519 crypto builtins. No source change; `edge/` and `fuzz/` lockfiles move with it.
+
 ### Dev tools
 - **The component catalog looks like the app and documents each component.** A preview (`/__soli/components`, and each gallery card) loaded `/css/application.css` whatever the app used, then set its own `font-family` on `body` after it: an app whose stylesheet is named otherwise (`vigie.css`), or that relies on Google Fonts or a class on `<body>`, saw its components unstyled. Previews now load what `layouts/application.html.slv` loads — its stylesheets, `<style>` blocks, `<script src>` tags and the static `class` of `<html>`/`<body>`, with `public_path("…")`/`asset_path("…")` evaluated and any tag carrying other ERB left out — and the preview's own rule no longer overrides the app's. A component's page (`/__soli/components/<name>`) is now its technical sheet: inputs (`props(...)`, class fields with their type, `preview` keys with their example), the controller `@ivars` the template reads, its slots, a `component(...)` call filled with the examples, its files and its source. The bare render moved to `?framed=1`.
 
