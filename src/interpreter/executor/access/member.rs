@@ -1462,7 +1462,7 @@ impl Interpreter {
                         THROUGH_FK_BIND.to_string(),
                         serde_json::Value::String(owner_key),
                     );
-                    return Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))));
+                    return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)));
                 }
 
                 // Preload-cache fast path: when .includes(:rel) merged the
@@ -1622,7 +1622,7 @@ impl Interpreter {
                             qb.never_matches = true;
                         }
                     }
-                    return Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))));
+                    return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)));
                 }
 
                 let fk = match fk_value {
@@ -2000,7 +2000,7 @@ impl Interpreter {
                     collection,
                     Rc::new(class.clone()),
                 );
-                let qb_val = Value::QueryBuilder(Rc::new(RefCell::new(qb)));
+                let qb_val = Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb));
                 return Ok(bind_user_method_to_receiver(qb_val, scope_fn));
             }
         }
@@ -2611,7 +2611,9 @@ impl Interpreter {
         // filtered) QB so further refinements compose. Without this, scopes
         // can only be applied as the first step in a chain.
         if let Value::QueryBuilder(ref qb) = obj_val {
-            let class_name_id = qb.borrow().class_name;
+            let class_name_id = qb
+                .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .class_name;
             if let Some(class_name) = crate::interpreter::symbol::symbol_string(class_name_id) {
                 if let Some(scope_fn) =
                     crate::interpreter::builtins::model::scopes::lookup_scope(class_name, name)
@@ -2641,9 +2643,11 @@ impl Interpreter {
             // exists sets exists_mode on QB and returns new QB (chain with .first to execute)
             "exists" => {
                 if let Value::QueryBuilder(qb) = obj_val {
-                    let mut new_qb = qb.borrow().clone();
+                    let mut new_qb = qb
+                        .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .clone();
                     new_qb.exists_mode = true;
-                    Ok(Value::QueryBuilder(Rc::new(RefCell::new(new_qb))))
+                    Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(new_qb)))
                 } else {
                     unreachable!()
                 }

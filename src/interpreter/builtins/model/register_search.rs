@@ -16,7 +16,6 @@
 //! filled, in the same order — though the order does not matter, since every
 //! entry is an independent closure keyed by its own name.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -98,7 +97,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 ef_search,
             });
             qb.limit_val = Some(top_k);
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -552,7 +551,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
             qb.time_bucket_info = Some(spec);
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 

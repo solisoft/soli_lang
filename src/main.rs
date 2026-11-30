@@ -123,10 +123,7 @@ fn main() {
     }
 
     install_graceful_shutdown_handler();
-    solilang::db::install_hooks();
-    solilang::metrics::span_log::set_flame_listener_hook(|on| {
-        solilang::debug::set_thread_listener(solilang::debug::FLAME, on);
-    });
+    solilang::install_runtime_hooks();
 
     // SEC-017 / SEC-084: the test runner (`soli test`) signals child
     // processes (test-server `soli serve` instances) that they should

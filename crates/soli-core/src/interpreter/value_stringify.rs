@@ -102,7 +102,7 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
             let depth = enter(depth)?;
             let instance = instance.borrow();
             // An XML node serialises as its `to_xml` string.
-            if let Some(xml) = crate::interpreter::builtins::xml::value::display(&instance) {
+            if let Some(xml) = crate::hooks::xml_display(&instance) {
                 write_str(out, &xml);
                 return Ok(());
             }
@@ -126,12 +126,12 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
             }
             // A value object: every field, in declaration order — the same
             // object `value_to_json` builds.
-            if crate::interpreter::domain::value_objects_declared()
+            if crate::hooks::domain_value_objects_declared()
                 && instance.class.is_value_object()
             {
                 let open_at = out.len();
                 out.push(b'{');
-                for (key, item) in crate::interpreter::domain::value_fields(&instance) {
+                for (key, item) in crate::hooks::domain_value_fields(&instance) {
                     write_key(out, &key);
                     write_value(out, &item, depth)?;
                     out.push(b',');
@@ -153,7 +153,7 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
         // Resolve a `grouped {}` deferred read before writing it.
         Value::Deferred(cell) => {
             let depth = enter(depth)?;
-            let resolved = crate::interpreter::builtins::model::batch::force(cell)?;
+            let resolved = crate::hooks::batch_force(cell)?;
             write_value(out, &resolved, depth)?;
         }
         other => return Err(format!("Cannot convert {} to JSON", other.type_name())),

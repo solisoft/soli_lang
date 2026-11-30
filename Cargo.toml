@@ -3,6 +3,7 @@ members = [
     "crates/soli-ai",
     "crates/soli-cdp",
     "crates/soli-cloud",
+    "crates/soli-core",
     "crates/soli-coverage",
     "crates/soli-ctx",
     "crates/soli-db",
@@ -11,6 +12,7 @@ members = [
     "crates/soli-native",
     "crates/soli-platform",
     "crates/soli-syntax",
+    "crates/soli-template-parser",
     "crates/soli-xml",
     "yaml",
     "pdf",
@@ -324,6 +326,8 @@ soli-ai = { path = "crates/soli-ai" }
 soli-cdp = { path = "crates/soli-cdp" }
 # Blue/green release planning and proxy client for `soli deploy`.
 soli-cloud = { path = "crates/soli-cloud" }
+# Core runtime types (Value, Environment, RuntimeError, Bytecode IR, Debug/Profiler).
+soli-core = { path = "crates/soli-core" }
 # Line coverage tracking and HTML/LCOV/JSON reporting.
 soli-coverage = { path = "crates/soli-coverage" }
 # Request-scoped thread-locals and per-application tenant isolation.
@@ -338,6 +342,8 @@ soli-metrics = { path = "crates/soli-metrics" }
 soli-platform = { path = "crates/soli-platform" }
 # Syntax frontend (span, AST, lexer, parser, syntax errors).
 soli-syntax = { path = "crates/soli-syntax" }
+# SLV/ERB template parser, ivar analyzer, and declared-props metadata.
+soli-template-parser = { path = "crates/soli-template-parser" }
 # XML core (parser, mutable tree, serializer, projections, XPath).
 soli-xml = { path = "crates/soli-xml" }
 # XML support for SOAP
@@ -510,6 +516,7 @@ nix = { version = "0.29", features = ["signal", "process"] }
 [dev-dependencies]
 pretty_assertions = "1.4"
 criterion = { version = "0.5", features = ["html_reports"] }
+soli-core = { path = "crates/soli-core", features = ["test-utils"] }
 
 [[bench]]
 name = "interpreter"

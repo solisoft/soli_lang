@@ -15,112 +15,16 @@
 //! `==` (`Value`'s `PartialEq`), element on the left, as `Array#includes?` does
 //! on both engines.
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::value::{SoliStr, Value};
+use crate::interpreter::value::Value;
+
+pub use soli_core::vm::literal_list::{ListLiteral, LiteralList};
 
 use super::chunk::Constant;
 use super::opcode::NO_USER_METHOD;
 use super::vm::Vm;
-
-/// One element of a [`LiteralList`]: a literal, as the value it evaluates to.
-///
-/// Not a `Constant` (which cannot say "symbol") and not a `Value` (an `Rc` is
-/// not `Send`, and compiled modules are shared between workers through
-/// `compiled_cache`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum ListLiteral {
-    Int(i64),
-    Float(f64),
-    String(SoliStr),
-    Symbol(SoliStr),
-    Bool(bool),
-    Null,
-}
-
-impl ListLiteral {
-    /// The value the literal evaluates to, as `Op::Constant`, `Op::Symbol`,
-    /// `Op::True`/`Op::False` or `Op::Null` pushes it. A string shares the
-    /// constant's buffer, as a loaded string constant does.
-    pub fn to_value(&self) -> Value {
-        match self {
-            ListLiteral::Int(n) => Value::Int(*n),
-            ListLiteral::Float(f) => Value::Float(*f),
-            ListLiteral::String(s) => Value::String(s.clone()),
-            ListLiteral::Symbol(s) => Value::Symbol(s.clone()),
-            ListLiteral::Bool(b) => Value::Bool(*b),
-            ListLiteral::Null => Value::Null,
-        }
-    }
-}
-
-/// The elements of an all-literal array literal, in source order.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LiteralList {
-    pub items: Vec<ListLiteral>,
-}
-
-impl LiteralList {
-    /// The elements' values, in order: what the array literal holds.
-    pub fn values(&self) -> impl Iterator<Item = Value> + '_ {
-        self.items.iter().map(ListLiteral::to_value)
-    }
-
-    /// A new array of the elements.
-    pub fn to_array(&self) -> Value {
-        Value::Array(Rc::new(RefCell::new(self.values().collect())))
-    }
-
-    /// `[…].includes?(needle)` for a needle that `==` judges by type and
-    /// value alone — a string, a number, a symbol, a boolean or nil — without
-    /// building a value per element. `None` for any other needle: a class
-    /// equals the string of its name, a `grouped {}` placeholder compares as
-    /// what it resolves to, and [`Self::contains`] compares those the long way.
-    ///
-    /// Each arm is `Value::eq` (`interpreter/value.rs`) with the element on
-    /// the left, as `Array#includes?` has it: `Int` and `Float` compare by
-    /// value across the two, and any other pair of different types is
-    /// unequal. `literal_list_matches_value_equality` holds the two to it.
-    #[inline]
-    pub fn contains_scalar(&self, needle: &Value) -> Option<bool> {
-        let items = &self.items;
-        Some(match needle {
-            Value::String(n) => items
-                .iter()
-                .any(|item| matches!(item, ListLiteral::String(s) if s == n)),
-            Value::Int(n) => items.iter().any(|item| match item {
-                ListLiteral::Int(a) => a == n,
-                ListLiteral::Float(a) => *a == *n as f64,
-                _ => false,
-            }),
-            Value::Float(n) => items.iter().any(|item| match item {
-                ListLiteral::Float(a) => a == n,
-                ListLiteral::Int(a) => *a as f64 == *n,
-                _ => false,
-            }),
-            Value::Symbol(n) => items
-                .iter()
-                .any(|item| matches!(item, ListLiteral::Symbol(s) if s == n)),
-            Value::Bool(b) => items
-                .iter()
-                .any(|item| matches!(item, ListLiteral::Bool(a) if a == b)),
-            Value::Null => items.iter().any(|item| matches!(item, ListLiteral::Null)),
-            _ => return None,
-        })
-    }
-
-    /// `[…].includes?(needle)` for any needle: what `Array#includes?` answers
-    /// on the array the literal builds, `element == needle` for each element.
-    pub fn contains(&self, needle: &Value) -> bool {
-        match self.contains_scalar(needle) {
-            Some(found) => found,
-            None => self.items.iter().any(|item| item.to_value() == *needle),
-        }
-    }
-}
 
 impl Vm {
     /// `Op::LiteralArray`: a fresh array of the list's elements. Fills an
@@ -219,6 +123,9 @@ impl Vm {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
     use crate::interpreter::value::{Class, DecimalValue};
 

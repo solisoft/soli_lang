@@ -2017,7 +2017,7 @@ impl Interpreter {
         }
 
         self.call_query_builder_method(
-            std::rc::Rc::new(std::cell::RefCell::new(qb)),
+            soli_core::opaque::OpaqueCell::new(qb),
             method_name,
             args,
             span,

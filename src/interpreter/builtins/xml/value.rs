@@ -260,7 +260,10 @@ pub fn wrap(node: XmlRef) -> Value {
         node_class()
     };
     let mut inst = Instance::new(class);
-    inst.set(HANDLE_FIELD, Value::Xml(Rc::new(XmlPayload::Node(node))));
+    inst.set(
+        HANDLE_FIELD,
+        Value::Xml(soli_core::opaque::OpaqueRc::new(XmlPayload::Node(node))),
+    );
     Value::Instance(Rc::new(RefCell::new(inst)))
 }
 
@@ -270,9 +273,9 @@ pub fn as_xml(inst: &Instance) -> Option<XmlRef> {
         return None;
     }
     match inst.fields.get(HANDLE_FIELD) {
-        Some(Value::Xml(payload)) => match &**payload {
-            XmlPayload::Node(node) => Some(node.clone()),
-            XmlPayload::Reader(_) => None,
+        Some(Value::Xml(payload)) => match payload.downcast_ref::<XmlPayload>() {
+            Some(XmlPayload::Node(node)) => Some(node.clone()),
+            _ => None,
         },
         _ => None,
     }

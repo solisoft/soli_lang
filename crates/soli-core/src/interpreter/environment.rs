@@ -11,7 +11,7 @@ use crate::interpreter::value::{map_hasher, Function, HashPairs, Instance, StrKe
 /// The value a view include reads for a bare `name` (or `@name`) past its own
 /// data: the controller's field of that name. `req`, `params`, `session` and
 /// `headers` are not inherited; the view gets those another way.
-pub(crate) fn inherited_field(controller: &Instance, name: &str) -> Option<Value> {
+pub fn inherited_field(controller: &Instance, name: &str) -> Option<Value> {
     let value = controller.fields.get(name)?;
     if !is_inherited_field(name) {
         return None;
@@ -26,10 +26,10 @@ pub(crate) fn inherited_field(controller: &Instance, name: &str) -> Option<Value
 fn shadows_builtin_here(env: &Environment, name: &str) -> bool {
     env.enclosing.is_none()
         && env.values.contains_key(name)
-        && crate::types::runtime_globals::is_shadowable_builtin(name)
+        && crate::hooks::is_shadowable_builtin(name)
 }
 
-pub(crate) fn is_inherited_field(name: &str) -> bool {
+pub fn is_inherited_field(name: &str) -> bool {
     !matches!(name, "req" | "params" | "session" | "headers")
 }
 
@@ -172,7 +172,7 @@ impl Environment {
     /// stay; the map keeps its capacity. `locals` is bound to the new data.
     /// `inherited` is the controller an include reads `@ivars` from past its
     /// data; it is dropped when there is no data hash.
-    pub(crate) fn reuse_for_template(
+    pub fn reuse_for_template(
         &mut self,
         data_hash: Option<Rc<RefCell<HashPairs>>>,
         inherited: Option<Rc<RefCell<Instance>>>,
@@ -187,7 +187,7 @@ impl Environment {
 
     /// Let go of the controller a pooled template scope inherited from: a
     /// scope waiting in the pool must not keep a finished request alive.
-    pub(crate) fn release_inherited(&mut self) {
+    pub fn release_inherited(&mut self) {
         self.inherited = None;
     }
 

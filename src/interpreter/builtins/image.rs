@@ -207,7 +207,10 @@ fn get_image_class() -> Rc<Class> {
 fn image_data_to_value(data: ImageData) -> Value {
     let class = get_image_class();
     let mut inst = Instance::new(class);
-    inst.set("__image_data", Value::Image(Rc::new(RefCell::new(data))));
+    inst.set(
+        "__image_data",
+        Value::Image(soli_core::opaque::OpaqueCell::new(data)),
+    );
     Value::Instance(Rc::new(RefCell::new(inst)))
 }
 
@@ -224,7 +227,7 @@ where
         .get("__image_data")
         .ok_or("Missing image data")?;
     match field {
-        Value::Image(img) => f(&img.borrow()),
+        Value::Image(img) => f(&img.borrow_as::<ImageData>()),
         _ => Err("Invalid image data".to_string()),
     }
 }
@@ -397,7 +400,7 @@ fn plan_to_value(plan: ImagePlan) -> Value {
     let mut inst = Instance::new(class);
     inst.set(
         "__image_plan",
-        Value::ImagePlan(Rc::new(RefCell::new(plan))),
+        Value::ImagePlan(soli_core::opaque::OpaqueCell::new(plan)),
     );
     Value::Instance(Rc::new(RefCell::new(inst)))
 }
@@ -415,7 +418,7 @@ where
         .get("__image_plan")
         .ok_or("Missing image plan")?;
     match field {
-        Value::ImagePlan(p) => f(&p.borrow()),
+        Value::ImagePlan(p) => f(&p.borrow_as::<ImagePlan>()),
         _ => Err("Invalid plan data".to_string()),
     }
 }
@@ -453,7 +456,7 @@ fn extract_plan(value: &Value) -> Result<ImagePlan, String> {
         )
     })?;
     match field {
-        Value::ImagePlan(p) => Ok(p.borrow().clone()),
+        Value::ImagePlan(p) => Ok(p.borrow_as::<ImagePlan>().clone()),
         _ => Err("Invalid plan data".to_string()),
     }
 }

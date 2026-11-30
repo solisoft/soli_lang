@@ -258,8 +258,10 @@ fn reader_of(args: &[Value], method: &str) -> Result<Rc<XmlPayload>, String> {
         let inst = inst.borrow();
         if is_reader_class(&inst.class) {
             if let Some(Value::Xml(payload)) = inst.fields.get(HANDLE_FIELD) {
-                if matches!(&**payload, XmlPayload::Reader(_)) {
-                    return Ok(payload.clone());
+                if let Ok(typed) = Rc::clone(&payload.0).downcast::<XmlPayload>() {
+                    if matches!(&*typed, XmlPayload::Reader(_)) {
+                        return Ok(typed);
+                    }
                 }
             }
         }
@@ -371,7 +373,9 @@ fn wrap_reader(state: StreamState) -> Value {
     let mut inst = Instance::new(reader_class());
     inst.set(
         HANDLE_FIELD,
-        Value::Xml(Rc::new(XmlPayload::Reader(Box::new(RefCell::new(state))))),
+        Value::Xml(soli_core::opaque::OpaqueRc::new(XmlPayload::Reader(
+            Box::new(RefCell::new(state)),
+        ))),
     );
     Value::Instance(Rc::new(RefCell::new(inst)))
 }
@@ -382,12 +386,12 @@ pub fn display(inst: &Instance) -> Option<String> {
         return None;
     }
     let path = match inst.fields.get(HANDLE_FIELD) {
-        Some(Value::Xml(payload)) => match &**payload {
-            XmlPayload::Reader(state) => state
+        Some(Value::Xml(payload)) => match payload.downcast_ref::<XmlPayload>() {
+            Some(XmlPayload::Reader(state)) => state
                 .try_borrow()
                 .map(|s| s.path.clone())
                 .unwrap_or_default(),
-            XmlPayload::Node(_) => String::new(),
+            _ => String::new(),
         },
         _ => String::new(),
     };

@@ -799,7 +799,7 @@ mod tests {
 
         let shared = map_hasher().hash_one("probe");
         let class = Rc::new(Class::default());
-        let mut instance = Instance::with_capacity(class.clone(), 4);
+        let instance = Instance::with_capacity(class.clone(), 4);
         assert_eq!(
             instance.fields.hasher().hash_one("probe"),
             shared,
@@ -810,18 +810,6 @@ mod tests {
             shared,
             "Instance::new"
         );
-
-        instance.set("title", Value::Int(1));
-        instance.set("_key", Value::Int(2));
-        crate::interpreter::builtins::model::dirty::seed_snapshot(&mut instance);
-        let snapshot = instance.original_fields.as_deref().expect("snapshot");
-        assert_eq!(
-            snapshot.hasher().hash_one("probe"),
-            shared,
-            "dirty snapshot"
-        );
-        assert_eq!(snapshot.len(), 1, "the snapshot still skips `_` fields");
-        assert_eq!(snapshot.get("title"), Some(&Value::Int(1)));
     }
 
     /// Order, positions and removals behave the same on both sides of the

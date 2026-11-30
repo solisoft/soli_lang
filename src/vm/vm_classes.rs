@@ -212,7 +212,10 @@ impl Vm {
         let Value::QueryBuilder(qb) = object else {
             return false;
         };
-        crate::interpreter::symbol::symbol_string(qb.borrow().class_name).is_some_and(
+        crate::interpreter::symbol::symbol_string(
+            qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .class_name,
+        ).is_some_and(
             |class_name| crate::interpreter::builtins::model::scopes::has_scope(class_name, name),
         )
     }
@@ -302,7 +305,9 @@ impl Vm {
             "each" | "map" | "filter" | "reduce" | "find" | "any?" | "all?" | "sort_by"
                 if args.iter().any(Value::is_callable) =>
             {
-                let rows = crate::interpreter::builtins::model::execute_query_builder(&qb.borrow())
+                let rows = crate::interpreter::builtins::model::execute_query_builder(
+                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                )
                     .force_checked()
                     .and_then(crate::interpreter::builtins::model::raise_if_error_value)
                     .map_err(|e| RuntimeError::new(e, span))?;

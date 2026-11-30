@@ -22,7 +22,7 @@
 /// `secretary` contains `secret` — and that is the intended direction. A
 /// redacted local costs a debugging session some context; a logged credential
 /// costs a rotation, and logs get shipped, retained and shared.
-pub(crate) const SECRET_KEY_SUBSTRINGS: &[&str] = &[
+pub const SECRET_KEY_SUBSTRINGS: &[&str] = &[
     "password",
     "passwd",
     "secret",
@@ -46,7 +46,7 @@ pub(crate) const SECRET_KEY_SUBSTRINGS: &[&str] = &[
 
 /// The marker written in place of a redacted value. One spelling, so a log
 /// reader (or a grep for leaks) only has to know about one.
-pub(crate) const REDACTED: &str = "[REDACTED]";
+pub const REDACTED: &str = "[REDACTED]";
 
 /// Does this key look like it holds a secret?
 ///
@@ -55,7 +55,7 @@ pub(crate) const REDACTED: &str = "[REDACTED]";
 /// underscores, but header names and many query strings use hyphens, and a
 /// match that only knew one spelling let `X-Api-Key` into the error tracker's
 /// stored locals and `?api-key=` into its replay line.
-pub(crate) fn looks_sensitive(key: &str) -> bool {
+pub fn looks_sensitive(key: &str) -> bool {
     let folded = fold_separators(key);
     SECRET_KEY_SUBSTRINGS
         .iter()
@@ -74,7 +74,7 @@ fn fold_separators(key: &str) -> String {
 /// [`header_is_secret`] also applies [`looks_sensitive`], so a custom header
 /// such as `X-Stripe-Api-Key` is caught without being listed; this list keeps
 /// the well-known names explicit, whatever the substring rule becomes.
-pub(crate) const SECRET_HEADER_NAMES: &[&str] = &[
+pub const SECRET_HEADER_NAMES: &[&str] = &[
     "authorization",
     "proxy-authorization",
     "cookie",
@@ -89,7 +89,7 @@ pub(crate) const SECRET_HEADER_NAMES: &[&str] = &[
 ];
 
 /// Does this header name carry a secret?
-pub(crate) fn header_is_secret(name: &str) -> bool {
+pub fn header_is_secret(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     SECRET_HEADER_NAMES.iter().any(|n| *n == lower) || looks_sensitive(&lower)
 }
@@ -106,7 +106,7 @@ pub(crate) fn header_is_secret(name: &str) -> bool {
 /// Deliberately simple string surgery rather than a URL parse: this runs on a
 /// logging path, must not allocate a parser per call, and must never fail on a
 /// malformed URL — an unparseable URL is logged unchanged rather than dropped.
-pub(crate) fn redact_url_query(url: &str) -> String {
+pub fn redact_url_query(url: &str) -> String {
     let Some((base, query)) = url.split_once('?') else {
         return url.to_string();
     };
@@ -245,7 +245,7 @@ const MAX_REDACT_DEPTH: usize = 32;
 /// `req`, `params` and `cookies` are globals in scope for every handler, none
 /// of those three names looks sensitive, and their contents are exactly the
 /// session cookie, the `Authorization` header and the submitted password.
-pub(crate) fn redact_value_for_debug(
+pub fn redact_value_for_debug(
     value: &crate::interpreter::value::Value,
 ) -> crate::interpreter::value::Value {
     redact_value(value, 0)

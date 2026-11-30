@@ -517,8 +517,7 @@ impl Report {
 }
 
 /// Serializes the tests that start the process-wide profiler.
-#[cfg(test)]
-pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+pub static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {

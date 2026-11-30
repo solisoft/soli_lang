@@ -551,7 +551,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 let mut qb =
                     super::query::QueryBuilder::new_with_class(class_name, collection, class);
                 qb.soft_delete_mode = super::query::SoftDeleteMode::WithDeleted;
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             },
         )),
     );
@@ -569,7 +569,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 let mut qb =
                     super::query::QueryBuilder::new_with_class(class_name, collection, class);
                 qb.soft_delete_mode = super::query::SoftDeleteMode::OnlyDeleted;
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             },
         )),
     );
@@ -587,7 +587,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             };
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
             qb.set_offset(offset);
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 

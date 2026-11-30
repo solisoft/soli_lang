@@ -163,6 +163,7 @@ pub fn open() -> Result<(Sender<Command>, Receiver<Event>), String> {
         .set(session)
         .map_err(|_| "a debugging session is already open".to_string())?;
     ATTACHED.store(true, Ordering::Release);
+    crate::debug::set_session_attached(true);
     Ok((command_tx, event_rx))
 }
 

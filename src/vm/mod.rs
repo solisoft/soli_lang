@@ -3,7 +3,7 @@
 //! Used as the default execution engine in `soli serve` production mode.
 //! Tree-walking interpreter remains for `--dev` mode and REPL.
 
-pub mod chunk;
+pub use soli_core::vm::chunk;
 pub mod compiler;
 pub mod compiler_classes;
 pub mod compiler_exprs;
@@ -17,8 +17,8 @@ pub mod disassembler;
 pub mod literal_list;
 pub mod method_cache;
 pub mod method_table;
-pub mod opcode;
-pub mod upvalue;
+pub use soli_core::vm::opcode;
+pub use soli_core::vm::upvalue;
 #[allow(clippy::module_inception)]
 pub mod vm;
 pub mod vm_array_methods;

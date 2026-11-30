@@ -1,0 +1,11 @@
+[package]
+name = "soli-template-parser"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "ERB/SLV template parser, ivar analyzer, and declared-props metadata for Solilang"
+
+[dependencies]
+soli-ctx = { path = "../soli-ctx" }
+soli-syntax = { path = "../soli-syntax" }

@@ -4228,7 +4228,7 @@ mod tests {
             "Post".to_string(),
             "posts".to_string(),
         );
-        let query = Value::QueryBuilder(Rc::new(RefCell::new(query)));
+        let query = Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(query));
         assert_eq!(key(&data(query)), None);
 
         // An explicit key is taken as given; no option, no cache.

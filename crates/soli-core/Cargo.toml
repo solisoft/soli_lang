@@ -1,0 +1,40 @@
+[package]
+name = "soli-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Core runtime types for Solilang: Value, Environment, RuntimeError, Diagnostics, Bytecode IR, Debug/Profiler hooks, and utilities"
+
+[features]
+default = []
+test-utils = []
+
+[dependencies]
+ahash = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["std", "clock"] }
+chrono-tz = "0.10"
+ecow = { version = "0.2", features = ["serde"] }
+iana-time-zone = "0.1"
+indexmap = "2"
+itoa = "1"
+lru = "0.18"
+memchr = "2"
+regex = "1"
+rust_decimal = { version = "1.34", features = ["std", "serde"] }
+ryu = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+soli-ctx = { path = "../soli-ctx" }
+soli-metrics = { path = "../soli-metrics" }
+soli-native = { path = "../soli-native" }
+soli-platform = { path = "../soli-platform" }
+soli-syntax = { path = "../soli-syntax" }
+soli-template-parser = { path = "../soli-template-parser" }
+soli-xml = { path = "../soli-xml" }
+thiserror = "1.0"
+web-time = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+chrono = { version = "0.4", features = ["wasmbind"] }

@@ -33,11 +33,11 @@ pub mod dev_agent;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod edge_build;
 pub use soli_ai::embedding;
-pub mod error;
+pub use soli_core::error;
 pub use soli_fmt as fmt;
 pub use soli_ai::generation;
 pub mod graph;
-pub mod inflect;
+pub use soli_core::inflect;
 pub mod interpreter;
 pub mod jobs;
 pub use soli_syntax::lexer;
@@ -52,8 +52,8 @@ pub mod module;
 pub mod native;
 pub use soli_syntax::parser;
 pub mod platform;
-pub(crate) mod redaction;
-pub mod regex_cache;
+pub use soli_core::redaction;
+pub use soli_core::regex_cache;
 pub mod repl_common;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod repl_tui;
@@ -74,6 +74,44 @@ pub use soli_xml as xml;
 use ast::expr::Argument;
 use error::SolilangError;
 use interpreter::Value;
+
+/// Install all host runtime hooks (`soli-core`, `soli-db`, `soli-metrics`).
+/// Idempotent (first call wins).
+pub fn install_runtime_hooks() {
+    soli_core::hooks::set(soli_core::hooks::CoreHooks {
+        is_shadowable_builtin: crate::types::runtime_globals::is_shadowable_builtin,
+        xml_display: crate::interpreter::builtins::xml::value::display,
+        xml_eq: crate::interpreter::builtins::xml::value::eq,
+        xml_takes_block: crate::interpreter::builtins::xml::block::takes_block,
+        domain_value_objects_declared: crate::interpreter::domain::value_objects_declared,
+        domain_hydrate: crate::interpreter::domain::hydrate,
+        domain_value_objects_equal: crate::interpreter::domain::value_objects_equal,
+        domain_value_fields: crate::interpreter::domain::value_fields,
+        batch_force: crate::interpreter::builtins::model::batch::force,
+        batch_flush_current: crate::interpreter::builtins::model::batch::flush_current,
+        model_registry_generation:
+            crate::interpreter::builtins::model::registry::model_registry_generation,
+        model_members_needing_resolution:
+            crate::interpreter::builtins::model::registry::members_needing_model_resolution,
+        known_primitive_methods: crate::interpreter::executor::calls::method_registry::known_methods,
+        query_builder_display: |cell| {
+            let qb = cell.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>();
+            if qb.filter.is_some() {
+                format!("<QueryBuilder for {} with filter>", qb.class_name)
+            } else {
+                format!("<QueryBuilder for {}>", qb.class_name)
+            }
+        },
+        image_plan_display: |cell| {
+            let p = cell.borrow_as::<crate::interpreter::builtins::image::ImagePlan>();
+            format!("<ImagePlan src=\"{}\" ops={}>", p.src, p.ops.len())
+        },
+    });
+    crate::db::install_hooks();
+    soli_metrics::span_log::set_flame_listener_hook(|on| {
+        crate::debug::set_thread_listener(crate::debug::FLAME, on);
+    });
+}
 
 /// Run a Solilang program from source code.
 pub fn run(source: &str) -> Result<(), SolilangError> {

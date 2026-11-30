@@ -589,7 +589,9 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
                 Value::String(s) => Ok(Value::Int(s.chars().count() as i64)),
                 Value::Hash(hash) => Ok(Value::Int(hash.borrow().len() as i64)),
                 Value::QueryBuilder(qb) => Ok(
-                    crate::interpreter::builtins::model::execute_query_builder_count(&qb.borrow()),
+                    crate::interpreter::builtins::model::execute_query_builder_count(
+                        &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                    ),
                 ),
                 other => Err(format!(
                     "len() expects array, string, or hash, got {}",

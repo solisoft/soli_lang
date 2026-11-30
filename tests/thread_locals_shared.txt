@@ -29,15 +29,15 @@ src/solidb_driver.rs CLIENT
 # Recursion guards of formatting, equality and serialization: back to 0
 # after every synchronous call; the scheduler does not yield while one is
 # above 0. Read on every `#{}` and `==`, where a lazy request_local costs.
-src/interpreter/value.rs DISPLAY_DEPTH
-src/interpreter/value.rs EQ_DEPTH
-src/interpreter/value.rs SERIALIZE_DEPTH
+crates/soli-core/src/interpreter/value.rs DISPLAY_DEPTH
+crates/soli-core/src/interpreter/value.rs EQ_DEPTH
+crates/soli-core/src/interpreter/value.rs SERIALIZE_DEPTH
 src/types/runtime_globals.rs COMPUTING_SHADOWABLE
 
 # The file an uncaught error came from, for the CLI's code frame (`soli run`,
 # `soli check`). Read only by the run that clears it first; a server never
 # reads it, so a note left by one request is overwritten, never misreported.
-src/error/source_map.rs ORIGIN
+crates/soli-core/src/error/source_map.rs ORIGIN
 
 # A spec file's source and its failing tests' code frames, for `soli test`
 # (#694). Set and cleared by `run_with_path_and_coverage` on the runner thread
@@ -71,7 +71,7 @@ src/interpreter/executor/calls/cascade.rs TEST_CASCADE_CHILDREN
 src/interpreter/executor/calls/cascade.rs TEST_LOADED_INSTANCES
 src/interpreter/executor/calls/user_methods.rs TEST_FLAGS
 src/interpreter/executor/mod.rs VM_FRAGMENTS_BUILT
-src/interpreter/value.rs RESTRICTED_LOOKUPS
+crates/soli-core/src/interpreter/value.rs RESTRICTED_LOOKUPS
 src/serve/compression.rs TEST_SETTINGS
 src/serve/repl_session.rs REPL_STORE
 src/vm/vm.rs GENERAL_FIELD_OPS
@@ -87,7 +87,7 @@ src/serve/app_loader.rs LOAD_STATS
 crates/soli-metrics/src/span_log.rs ENABLED
 src/serve/template_warnings.rs ENABLED
 src/serve/view_log.rs ENABLED
-src/template/parser.rs BLOCK_DEPTH
+crates/soli-template-parser/src/parser.rs BLOCK_DEPTH
 
 # Pools, runtimes and scratch buffers
 crates/soli-db/src/mysql.rs LAST_POOL
@@ -95,7 +95,7 @@ crates/soli-db/src/postgres.rs LAST_POOL
 crates/soli-db/src/sqlite.rs LAST_POOL
 src/interpreter/builtins/controller/registry.rs HANDLER_PROGRAM_CACHE
 src/interpreter/builtins/s3_client.rs FALLBACK
-src/interpreter/value_stringify.rs SCRATCH
+crates/soli-core/src/interpreter/value_stringify.rs SCRATCH
 src/serve/edge.rs APP
 src/serve/eui/tree.rs SCRATCH
 src/serve/mod.rs TOKIO_HANDLE
@@ -114,8 +114,8 @@ src/interpreter/builtins/i18n/mod.rs TABLE_CACHE
 src/interpreter/builtins/security_headers.rs CACHED_SECURITY_HEADERS
 src/interpreter/builtins/template.rs FILE_MTIME_CACHE
 src/interpreter/builtins/template.rs PUBLIC_URL_CACHE
-src/interpreter/value.rs METHOD_EPOCH
-src/regex_cache.rs LOCAL_CACHE
+crates/soli-core/src/interpreter/value.rs METHOD_EPOCH
+crates/soli-core/src/regex_cache.rs LOCAL_CACHE
 src/serve/eui/tree.rs MEMOS
 src/serve/eui/tree.rs SWEEP
 src/serve/middleware.rs DEMOTED_MIDDLEWARE
@@ -196,10 +196,10 @@ crates/soli-ctx/src/request_local.rs KEY
 # Engine-hook listeners (src/debug): the per-worker listener mask, set at boot
 # like span_log's ENABLED, and the sampling profiler's per-thread clock reading
 # and current spec file (soli test workers), which belong to the thread.
-src/debug/mod.rs MASK
-src/debug/profiler.rs LAST
-src/debug/profiler.rs THREAD_ENTRY
-src/debug/profiler.rs ALLOCATED
+crates/soli-core/src/debug/mod.rs MASK
+crates/soli-core/src/debug/profiler.rs LAST
+crates/soli-core/src/debug/profiler.rs THREAD_ENTRY
+crates/soli-core/src/debug/profiler.rs ALLOCATED
 
 # The step debugger's per-program state (#697): where each frame is, the step
 # mode, the variable handles. Only the `soli dap` program thread writes it; no

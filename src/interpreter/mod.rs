@@ -1,22 +1,14 @@
 //! Interpreter module for Solilang.
 
 pub mod builtins;
-pub mod deadline;
 pub mod domain;
-pub mod environment;
 pub mod events;
 pub mod executor;
-pub mod hidden_class;
-pub mod inline_cache;
-pub mod jsonp;
-pub mod limits;
-pub mod mixin_registry;
-pub mod small_map;
-pub mod symbol;
-pub mod taint;
-pub mod value;
-pub mod value_json;
-pub mod value_stringify;
+
+pub use soli_core::interpreter::{
+    deadline, environment, hidden_class, inline_cache, jsonp, limits, mixin_registry, small_map,
+    symbol, taint, value, value_json, value_stringify,
+};
 
 pub use environment::Environment;
 pub use executor::Interpreter;

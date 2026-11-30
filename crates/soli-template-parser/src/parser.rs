@@ -1627,7 +1627,7 @@ fn parse_core_code(code: &str, line: usize) -> Result<Vec<crate::ast::stmt::Stmt
     let tokens = crate::lexer::Scanner::new(code)
         .scan_tokens()
         .map_err(|e| format!("Syntax error at line {}: {}", line, e))?;
-    let program = crate::parser::Parser::new(tokens)
+    let program = soli_syntax::parser::Parser::new(tokens)
         .parse()
         .map_err(|e| format!("Parse error at line {}: {}", line, e))?;
     Ok(program.statements)
@@ -2187,7 +2187,7 @@ mod tests {
         let tokens = crate::lexer::Scanner::new(&extracted)
             .scan_tokens()
             .unwrap();
-        crate::parser::Parser::new(tokens).parse().unwrap();
+        soli_syntax::parser::Parser::new(tokens).parse().unwrap();
     }
 
     #[test]
@@ -2201,7 +2201,7 @@ mod tests {
         let tokens = crate::lexer::Scanner::new(&extracted)
             .scan_tokens()
             .unwrap();
-        crate::parser::Parser::new(tokens).parse().unwrap();
+        soli_syntax::parser::Parser::new(tokens).parse().unwrap();
     }
 
     #[test]

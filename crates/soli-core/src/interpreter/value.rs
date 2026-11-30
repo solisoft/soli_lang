@@ -28,7 +28,7 @@ use rust_decimal::Decimal;
 use serde::ser::{SerializeMap, SerializeSeq};
 
 use crate::ast::{Body, Expr, FunctionDecl, MethodDecl, Parameter, TypeAnnotation};
-use crate::interpreter::builtins::model::QueryBuilder;
+use crate::opaque::{OpaqueCell, OpaqueRc};
 use crate::interpreter::environment::Environment;
 use crate::span::Span;
 use crate::vm::upvalue::VmClosure;
@@ -114,7 +114,7 @@ pub fn same_string(current: &str, before: &str) -> bool {
 /// Whether `inst` is a value object — one relaxed load while none is
 /// declared.
 fn is_value_object_instance(inst: &Rc<RefCell<Instance>>) -> bool {
-    crate::interpreter::domain::value_objects_declared() && inst.borrow().class.is_value_object()
+    crate::hooks::domain_value_objects_declared() && inst.borrow().class.is_value_object()
 }
 
 /// A hashable key type for use in IndexMap.
@@ -158,7 +158,7 @@ impl ValueObjectKey {
         let fields = serde_json::from_str::<serde_json::Value>(&self.fields)
             .map(crate::interpreter::value_json::json_to_value_or_null)
             .unwrap_or(Value::Null);
-        crate::interpreter::domain::hydrate(&self.class, &fields).unwrap_or(fields)
+        crate::hooks::domain_hydrate(&self.class, &fields).unwrap_or(fields)
     }
 }
 
@@ -492,15 +492,15 @@ pub enum Value {
     /// Continue marker - used by next() alias for continue in loops
     Continue,
     /// Query builder for chainable database queries
-    QueryBuilder(Rc<RefCell<QueryBuilder>>),
+    QueryBuilder(OpaqueCell),
     /// Super reference - used for super.method() calls, carries the superclass
     Super(Rc<Class>),
     /// VM bytecode closure (used by the bytecode VM)
     VmClosure(Rc<VmClosure>),
     /// Image value (holds DynamicImage and metadata)
-    Image(Rc<RefCell<crate::interpreter::builtins::image::ImageData>>),
+    Image(OpaqueCell),
     /// Image plan value (lazy, recorded ops to be executed in parallel)
-    ImagePlan(Rc<RefCell<crate::interpreter::builtins::image::ImagePlan>>),
+    ImagePlan(OpaqueCell),
     /// Deferred query result inside a `grouped(fn() { ... })` batch. The query
     /// has been registered but not yet fetched; the cell is filled when the
     /// batch flushes (block end, or the first time the result is read — see
@@ -510,7 +510,7 @@ pub enum Value {
     /// An XML node (or, later, reader) payload. It only ever sits in the
     /// hidden `__xml` field of an `XmlNode` / `XmlDocument` instance: user
     /// code holds the instance, never this value.
-    Xml(Rc<crate::interpreter::builtins::xml::value::XmlPayload>),
+    Xml(OpaqueRc),
 }
 
 impl Value {
@@ -519,6 +519,27 @@ impl Value {
     #[inline]
     pub fn method(vm: ValueMethod) -> Value {
         Value::Method(Rc::new(vm))
+    }
+}
+
+impl soli_native::NativeValue for Value {
+    #[inline]
+    fn to_native_bits(&self, ty: soli_native::ir::Ty) -> Option<u64> {
+        match (self, ty) {
+            (Value::Int(n), soli_native::ir::Ty::Int) => Some(*n as u64),
+            (Value::Float(f), soli_native::ir::Ty::Float) => Some(f.to_bits()),
+            (Value::Bool(b), soli_native::ir::Ty::Bool) => Some(*b as u64),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn from_native_bits(ty: soli_native::ir::Ty, bits: u64) -> Self {
+        match ty {
+            soli_native::ir::Ty::Int => Value::Int(bits as i64),
+            soli_native::ir::Ty::Float => Value::Float(f64::from_bits(bits)),
+            soli_native::ir::Ty::Bool => Value::Bool(bits & 0xff != 0),
+        }
     }
 }
 
@@ -586,7 +607,7 @@ pub fn enum_aware_equal(a: &Value, b: &Value) -> bool {
 
 /// If `inst` is an enum value, return its variant tag (the `__variant` field).
 /// Drives the DB/JSON serialization shape and `enum_field` reconstruction.
-pub(crate) fn enum_variant_tag(inst: &Instance) -> Option<&str> {
+pub fn enum_variant_tag(inst: &Instance) -> Option<&str> {
     match inst.fields.get("__variant") {
         Some(Value::String(v)) => Some(v.as_str()),
         _ => None,
@@ -942,7 +963,7 @@ impl Value {
     /// is an error here, never nil. Non-deferred values are a clone.
     pub fn force_checked(&self) -> Result<Value, String> {
         match self {
-            Value::Deferred(cell) => crate::interpreter::builtins::model::batch::force(cell),
+            Value::Deferred(cell) => crate::hooks::batch_force(cell),
             other => Ok(other.clone()),
         }
     }
@@ -957,7 +978,7 @@ impl Value {
         match self {
             Value::Deferred(cell) => {
                 if cell.borrow().resolved.is_none() && cell.borrow().failed.is_none() {
-                    crate::interpreter::builtins::model::batch::flush_current();
+                    crate::hooks::batch_flush_current();
                 }
                 // No error channel here: a failed cell reads as nil and is
                 // left undelivered, so the block's end raises it.
@@ -1149,7 +1170,7 @@ impl Value {
             }
             Value::Instance(inst) => {
                 let inst = inst.borrow();
-                if let Some(xml) = crate::interpreter::builtins::xml::value::display(&inst) {
+                if let Some(xml) = crate::hooks::xml_display(&inst) {
                     s.push_str(&xml);
                     return;
                 }
@@ -1234,10 +1255,10 @@ impl Value {
                     return true;
                 }
                 // Two value objects are equal when their fields are.
-                if crate::interpreter::domain::value_objects_declared() {
+                if crate::hooks::domain_value_objects_declared() {
                     let (a_ref, b_ref) = (a.borrow(), b.borrow());
                     if a_ref.class.is_value_object() {
-                        return crate::interpreter::domain::value_objects_equal(&a_ref, &b_ref);
+                        return crate::hooks::domain_value_objects_equal(&a_ref, &b_ref);
                     }
                 }
                 // Two DateTime instances are equal when they point at the
@@ -1248,7 +1269,7 @@ impl Value {
                 }
                 // Two handles on the same XML node are equal (identity, not
                 // structure).
-                crate::interpreter::builtins::xml::value::eq(&a.borrow(), &b.borrow())
+                crate::hooks::xml_eq(&a.borrow(), &b.borrow())
                     .unwrap_or(false)
             }
             (Value::Method(a), Value::Method(b)) => {
@@ -1299,7 +1320,7 @@ const MAX_EQ_DEPTH: usize = 256;
 /// depth raised for the next.
 /// Is a value being formatted, compared or serialized on this thread? A
 /// request does not suspend in the middle of one (`serve::coroutine`).
-pub(crate) fn formatting_in_progress() -> bool {
+pub fn formatting_in_progress() -> bool {
     DISPLAY_DEPTH.with(|d| d.get() > 0)
         || EQ_DEPTH.with(|d| d.get() > 0)
         || SERIALIZE_DEPTH.with(|d| d.get() > 0)
@@ -1413,7 +1434,7 @@ where
 /// interval is one ulp, at most 2.2e-16. So ryu's answer is only taken at 15
 /// digits or fewer, which covers the floats people actually print.
 #[inline]
-pub(crate) fn write_float<W: std::fmt::Write + ?Sized>(n: f64, out: &mut W) -> fmt::Result {
+pub fn write_float<W: std::fmt::Write + ?Sized>(n: f64, out: &mut W) -> fmt::Result {
     const UNIQUE_SHORTEST_DIGITS: usize = 15;
     if n.is_finite() {
         let mut buf = ryu::Buffer::new();
@@ -1492,15 +1513,15 @@ impl Value {
             Value::Class(class) => write!(f, "<class {}>", class.name),
             Value::Instance(inst) => {
                 let inst_ref = inst.borrow();
-                if let Some(xml) = crate::interpreter::builtins::xml::value::display(&inst_ref) {
+                if let Some(xml) = crate::hooks::xml_display(&inst_ref) {
                     return f.write_str(&xml);
                 }
-                if crate::interpreter::domain::value_objects_declared()
+                if crate::hooks::domain_value_objects_declared()
                     && inst_ref.class.is_value_object()
                 {
                     // A value is its fields: `Amount(cents: 500, currency: "EUR")`.
                     write!(f, "{}(", inst_ref.class.name)?;
-                    for (i, (k, v)) in crate::interpreter::domain::value_fields(&inst_ref)
+                    for (i, (k, v)) in crate::hooks::domain_value_fields(&inst_ref)
                         .iter()
                         .enumerate()
                     {
@@ -1568,21 +1589,11 @@ impl Value {
             ),
             Value::Breakpoint => write!(f, "<breakpoint>"),
             Value::Continue => write!(f, "<continue>"),
-            Value::QueryBuilder(qb) => {
-                let qb = qb.borrow();
-                if qb.filter.is_some() {
-                    write!(f, "<QueryBuilder for {} with filter>", qb.class_name)
-                } else {
-                    write!(f, "<QueryBuilder for {}>", qb.class_name)
-                }
-            }
+            Value::QueryBuilder(qb) => write!(f, "{}", crate::hooks::query_builder_display(qb)),
             Value::Super(class) => write!(f, "<super of {}>", class.name),
             Value::VmClosure(c) => write!(f, "<fn {}>", c.proto.name),
             Value::Image(_) => write!(f, "<Image>"),
-            Value::ImagePlan(p) => {
-                let p = p.borrow();
-                write!(f, "<ImagePlan src=\"{}\" ops={}>", p.src, p.ops.len())
-            }
+            Value::ImagePlan(p) => write!(f, "{}", crate::hooks::image_plan_display(p)),
             Value::Xml(_) => write!(f, "<Xml>"),
             // Auto-resolve a `grouped {}` deferred when displaying.
             Value::Deferred(_) => write!(f, "{}", self.force_deferred()),
@@ -1791,7 +1802,7 @@ impl NativeSpecial {
             "assert_raises" => Self::AssertRaises,
             "defined" => Self::Defined,
             "const_get" => Self::ConstGet,
-            _ if crate::interpreter::builtins::xml::block::takes_block(name) => Self::XmlBlock,
+            _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,
             _ => Self::None,
         }
     }
@@ -2395,14 +2406,14 @@ pub fn vm_methods_epoch() -> u64 {
     VM_METHODS_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 thread_local! {
     /// Test-only: the [`Class::restricted_method`] calls this thread made past
     /// the flag, and how many of them walked the chain.
     static RESTRICTED_LOOKUPS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-utils"))]
 fn tally_restricted_lookup(walked: bool) {
     RESTRICTED_LOOKUPS.with(|tally| {
         let (lookups, walks) = tally.get();
@@ -2416,8 +2427,8 @@ fn tally_restricted_lookup(walked: bool) {
 
 /// Test-only: `(lookups past the flag, chain walks)` made on this thread so
 /// far, for a test to tell a skipped privacy check from one that ran.
-#[cfg(test)]
-pub(crate) fn restricted_lookups() -> (usize, usize) {
+#[cfg(any(test, feature = "test-utils"))]
+pub fn restricted_lookups() -> (usize, usize) {
     RESTRICTED_LOOKUPS.with(Cell::get)
 }
 
@@ -2432,14 +2443,14 @@ impl Class {
         if !self.is_model_subclass() {
             return false;
         }
-        let generation = crate::interpreter::builtins::model::registry::model_registry_generation();
+        let generation = crate::hooks::model_registry_generation();
         if let Some((cached_at, members)) = &*self.model_resolved_members.borrow() {
             if *cached_at == generation {
                 return members.iter().any(|member| member == name);
             }
         }
         let members: Rc<[String]> =
-            crate::interpreter::builtins::model::registry::members_needing_model_resolution(
+            crate::hooks::model_members_needing_resolution(
                 &self.name,
             )
             .into();
@@ -2579,12 +2590,12 @@ impl Class {
         if !restricted_methods_declared() {
             return None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         tally_restricted_lookup(false);
         if !self.chain_restricts(name) {
             return None;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-utils"))]
         tally_restricted_lookup(true);
         let mut cursor: Option<&Class> = Some(self);
         while let Some(class) = cursor {
@@ -3644,11 +3655,11 @@ impl Value {
                 }
                 // A value object: its fields, in order, all of them (see
                 // `value_to_json`).
-                if crate::interpreter::domain::value_objects_declared()
+                if crate::hooks::domain_value_objects_declared()
                     && borrow.class.is_value_object()
                 {
                     use serde::ser::SerializeMap;
-                    let fields = crate::interpreter::domain::value_fields(&borrow);
+                    let fields = crate::hooks::domain_value_fields(&borrow);
                     let mut map = serializer.serialize_map(Some(fields.len()))?;
                     for (k, v) in &fields {
                         map.serialize_entry(k, v)?;
@@ -3671,7 +3682,7 @@ impl Value {
             // Resolve a `grouped {}` deferred before writing so JSON.stringify
             // of response assigns that still hold deferred reads does not fail.
             Value::Deferred(cell) => {
-                let resolved = crate::interpreter::builtins::model::batch::force(cell)
+                let resolved = crate::hooks::batch_force(cell)
                     .map_err(serde::ser::Error::custom)?;
                 serde::Serialize::serialize(&resolved, serializer)
             }
@@ -4323,7 +4334,7 @@ impl DtZone {
     #[inline]
     pub fn offset_secs(self, nanos: i64) -> i32 {
         if self.is_local() {
-            crate::interpreter::builtins::datetime::local_zone::local_offset_secs(nanos)
+            crate::local_zone::local_offset_secs(nanos)
         } else {
             self.0
         }
@@ -4343,7 +4354,7 @@ impl DtZone {
     pub fn resolve(self, naive: &chrono::NaiveDateTime) -> chrono::DateTime<chrono::FixedOffset> {
         use chrono::TimeZone;
         if self.is_local() {
-            return crate::interpreter::builtins::datetime::local_zone::resolve_local(naive);
+            return crate::local_zone::resolve_local(naive);
         }
         match chrono::FixedOffset::east_opt(self.0) {
             Some(offset) => match offset.from_local_datetime(naive) {
@@ -5158,9 +5169,6 @@ mod value_misc_tests {
             "expected a depth error, got: {err}"
         );
 
-        // The request path swallows the error into `None` rather than crashing.
-        assert!(crate::interpreter::builtins::server::parse_json_body(&deep).is_none());
-
         // Ordinary nesting still parses.
         assert!(parse_json("{\"a\":[1,{\"b\":[2,3]}]}").is_ok());
         // And so does a document just inside the cap.
@@ -5825,7 +5833,7 @@ mod construction_tests {
 #[cfg(test)]
 mod datetime_text_tests {
     use super::{DateTimeText, DtZone, Value};
-    use crate::interpreter::builtins::datetime::local_zone::{local_from_nanos, offset_secs_in};
+    use crate::local_zone::{local_from_nanos, offset_secs_in};
     use chrono::{DateTime, TimeZone, Utc};
     use chrono_tz::Tz;
 

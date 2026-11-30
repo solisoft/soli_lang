@@ -14,7 +14,6 @@
 //! filled, in the same order — though the order does not matter, since every
 //! entry is an independent closure keyed by its own name.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -44,7 +43,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             }
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
             qb.set_pluck(fields);
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -86,7 +85,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     let mut qb =
                         super::query::QueryBuilder::new_with_class(class_name, collection, class);
                     qb.aggregation = Some((func.clone(), field.to_string()));
-                    Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                    Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
                 },
             )),
         );
@@ -199,7 +198,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             let specs = super::query::parse_aggregate_spec_hash(spec_arg)?;
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
             qb.aggregate_specs = specs;
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -396,7 +395,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     let mut qb =
                         super::query::QueryBuilder::new_with_class(class_name, collection, class);
                     qb.group_fields = fields;
-                    return Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))));
+                    return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)));
                 }
 
                 let group_field = match args.get(1) {
@@ -427,7 +426,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 let mut qb =
                     super::query::QueryBuilder::new_with_class(class_name, collection, class);
                 qb.group_by_info = Some((group_field.to_string(), func, agg_field.to_string()));
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             })),
         );
 }

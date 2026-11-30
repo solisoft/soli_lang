@@ -8080,6 +8080,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-core"
+version = "0.1.0"
+dependencies = [
+ "ahash",
+ "base64",
+ "chrono",
+ "chrono-tz",
+ "ecow",
+ "iana-time-zone",
+ "indexmap",
+ "itoa 1.0.18",
+ "lru 0.18.2",
+ "memchr",
+ "regex",
+ "rust_decimal",
+ "ryu",
+ "serde",
+ "serde_json",
+ "soli-ctx",
+ "soli-metrics",
+ "soli-native",
+ "soli-platform",
+ "soli-syntax",
+ "soli-template-parser",
+ "soli-xml",
+ "thiserror 1.0.69",
+ "web-time",
+]
+
+[[package]]
 name = "soli-coverage"
 version = "0.1.0"
 dependencies = [
@@ -8209,6 +8239,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "soli-template-parser"
+version = "0.1.0"
+dependencies = [
+ "soli-ctx",
+ "soli-syntax",
+]
+
+[[package]]
 name = "soli-xml"
 version = "0.1.0"
 dependencies = [
@@ -8333,6 +8371,7 @@ dependencies = [
  "soli-cdp",
  "soli-cloud",
  "soli-codegraph",
+ "soli-core",
  "soli-coverage",
  "soli-ctx",
  "soli-db",
@@ -8342,6 +8381,7 @@ dependencies = [
  "soli-pdf",
  "soli-platform",
  "soli-syntax",
+ "soli-template-parser",
  "soli-xml",
  "soli-yaml",
  "solidb-client",

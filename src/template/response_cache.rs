@@ -916,7 +916,7 @@ mod tests {
         use crate::interpreter::builtins::model::QueryBuilder;
 
         let query = QueryBuilder::new("Post".to_string(), "posts".to_string());
-        let query = Value::QueryBuilder(Rc::new(RefCell::new(query)));
+        let query = Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(query));
         assert_eq!(data_signature(&hash(vec![("posts", query)])), None);
 
         let pending = Value::Deferred(Rc::new(RefCell::new(DeferredCell::default())));

@@ -1004,7 +1004,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                 min_depth: spec.min_depth,
                 max_depth: spec.max_depth,
             });
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 

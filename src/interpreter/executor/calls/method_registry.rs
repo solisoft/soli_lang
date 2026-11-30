@@ -5,12 +5,7 @@
 
 use crate::interpreter::value::Value;
 
-pub struct MethodDef {
-    pub name: &'static str,
-    pub zero_arg: bool,
-    /// Return type name. "" means same type as receiver.
-    pub ret: &'static str,
-}
+pub use soli_core::error::suggest::MethodDef;
 
 /// One table row: `md(name, zero_arg, ret)`.
 const fn md(name: &'static str, zero_arg: bool, ret: &'static str) -> MethodDef {

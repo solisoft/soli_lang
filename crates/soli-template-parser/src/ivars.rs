@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// One `@name` read in a view's code: the name and its byte range in the
 /// view's text (the `@` included).
-pub(crate) struct IvarRead {
+pub struct IvarRead {
     pub name: String,
     pub start: usize,
     pub end: usize,
@@ -15,7 +15,7 @@ pub(crate) struct IvarRead {
 /// The `@name` reads inside the `<% … %>` tags of `text` (not in `<%# %>`
 /// comments, not in string literals, not `email@host`), and the names the
 /// view assigns itself (`<% @title = "x" %>`), which it may then read.
-pub(crate) fn ivar_reads(text: &str) -> (Vec<IvarRead>, HashSet<String>) {
+pub fn ivar_reads(text: &str) -> (Vec<IvarRead>, HashSet<String>) {
     let bytes = text.as_bytes();
     let mut reads = Vec::new();
     let mut assigned = HashSet::new();

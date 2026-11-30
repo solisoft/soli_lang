@@ -1664,7 +1664,8 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
                 .then(|| solilang::error::source_map::SourceSet::new(&source, Some(file)));
             for d in &diagnostics {
                 if let Some(sources) = sources.as_ref().filter(|_| format == OutputFormat::Json) {
-                    let diagnostic = solilang::error::Diagnostic::from_lint(d, sources);
+                    let diagnostic =
+                        solilang::error::Diagnostic::from_lint_fields(d.rule, &d.message, d.span, sources);
                     json_findings.push(diagnostic_json(&diagnostic, sources, file));
                     continue;
                 }
@@ -1677,7 +1678,8 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
                     d.message
                 );
                 if let Some(sources) = &sources {
-                    let diagnostic = solilang::error::Diagnostic::from_lint(d, sources);
+                    let diagnostic =
+                        solilang::error::Diagnostic::from_lint_fields(d.rule, &d.message, d.span, sources);
                     print!(
                         "{}",
                         solilang::error::render::frame(&diagnostic, sources, render_options)

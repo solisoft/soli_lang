@@ -433,7 +433,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                         );
                         qb.hash_filter = if pred.is_empty() { None } else { Some(pred) };
                         qb.set_filter(filter, binds);
-                        return Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))));
+                        return Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)));
                     }
                     Some(Value::String(s)) => {
                         let filter = s.clone();
@@ -476,7 +476,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             qb.has_raw_where = true;
             qb.set_filter(filter, bind_vars);
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -503,7 +503,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 );
                 qb.has_raw_where = true;
                 qb.set_filter(filter, binds);
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             },
         )),
     );
@@ -528,7 +528,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 {
                     qb.set_order(criterion, direction);
                 }
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             },
         )),
     );
@@ -614,7 +614,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 );
                 qb.has_raw_where = true;
                 qb.set_filter(filter, binds);
-                Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
             },
         )),
     );
@@ -908,7 +908,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 qb.set_order(field, direction);
             }
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -941,7 +941,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
             let mut qb = QueryBuilder::new_with_class(class_name, collection, class);
             qb.set_timeout(secs);
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -981,7 +981,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             let mut qb = QueryBuilder::new_with_class(class_name, collection, class);
             qb.set_limit(limit);
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 }

@@ -10,11 +10,11 @@
 
 pub mod content_store;
 pub mod core_eval;
-pub mod declared_props;
+pub use soli_template_parser::declared_props;
 pub mod helpers;
-pub(crate) mod ivars;
+pub use soli_template_parser::ivars;
 pub mod layout;
-pub mod parser;
+pub use soli_template_parser::parser;
 pub mod renderer;
 pub mod response_cache;
 pub mod vm_template;

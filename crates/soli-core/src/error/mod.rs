@@ -181,7 +181,7 @@ impl CompileError {
 /// the only part anyone wants to read. The VM did this extraction inline
 /// before thrown values were preserved end-to-end; it lives here now so both
 /// engines get it from the one place that formats a `Thrown`.
-pub(crate) fn render_thrown(value: &crate::interpreter::value::Value) -> String {
+pub fn render_thrown(value: &crate::interpreter::value::Value) -> String {
     use crate::interpreter::value::Value;
     match value {
         Value::String(s) => s.to_string(),
@@ -794,7 +794,7 @@ impl SolilangError {
     /// message (see [`crate::template::parser::error_line`]).
     pub fn template_line(&self) -> Option<usize> {
         match self {
-            Self::Template(message) => crate::template::parser::error_line(message),
+            Self::Template(message) => soli_template_parser::parser::error_line(message),
             _ => None,
         }
     }

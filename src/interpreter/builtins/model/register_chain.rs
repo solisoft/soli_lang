@@ -15,7 +15,6 @@
 //! filled, in the same order — though the order does not matter, since every
 //! entry is an independent closure keyed by its own name.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -166,7 +165,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 }
             }
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -206,7 +205,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 qb.add_include_count(rel_name.to_string(), rel)?;
             }
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 
@@ -233,7 +232,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             }
         }
         qb.set_select(fields);
-        Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+        Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
     }));
     native_static_methods.insert("select".to_string(), select_fn.clone());
     native_static_methods.insert("fields".to_string(), select_fn);
@@ -274,7 +273,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 }
             }
 
-            Ok(Value::QueryBuilder(Rc::new(RefCell::new(qb))))
+            Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );
 

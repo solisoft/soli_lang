@@ -133,16 +133,21 @@ impl Diagnostic {
     }
 
     /// The diagnostic for a lint finding in the entry file of `sources`.
-    pub fn from_lint(finding: &crate::lint::LintDiagnostic, sources: &SourceSet) -> Self {
-        let (message, hint) = split_message(&finding.message);
-        let primary = sources.locate(finding.span).map(|(file, span)| Label {
+    pub fn from_lint_fields(
+        rule: &'static str,
+        message: &str,
+        span: crate::span::Span,
+        sources: &SourceSet,
+    ) -> Self {
+        let (message, hint) = split_message(message);
+        let primary = sources.locate(span).map(|(file, span)| Label {
             file,
             span,
             text: None,
         });
         Self {
             code: None,
-            rule: Some(finding.rule),
+            rule: Some(rule),
             severity: Severity::Warning,
             message,
             primary,

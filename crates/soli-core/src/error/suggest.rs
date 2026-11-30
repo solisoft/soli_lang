@@ -200,14 +200,19 @@ impl fmt::Debug for Hint {
     }
 }
 
+/// Metadata for a single built-in method on a primitive type.
+pub struct MethodDef {
+    pub name: &'static str,
+    pub zero_arg: bool,
+    /// Return type name. "" means same type as receiver.
+    pub ret: &'static str,
+}
+
 /// The built-in methods of a primitive value type, under the name a
 /// `Cannot access property` error gives that type (`String`, `int`, …).
-pub fn primitive_methods(
-    value_type: &str,
-) -> &'static [crate::interpreter::executor::calls::method_registry::MethodDef] {
-    use crate::interpreter::executor::calls::method_registry::known_methods;
+pub fn primitive_methods(value_type: &str) -> &'static [MethodDef] {
     match primitive_key(value_type) {
-        Some(key) => known_methods(key),
+        Some(key) => crate::hooks::known_primitive_methods(key),
         None => &[],
     }
 }
@@ -366,19 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn primitive_suggestions_use_the_method_registry() {
-        assert_eq!(
-            primitive_method_suggestion("String", "upcse"),
-            Some("upcase".into())
-        );
-        assert_eq!(
-            primitive_method_suggestion("Array", "lenght"),
-            Some("length".into())
-        );
-        assert_eq!(primitive_method_suggestion("Widget", "lenght"), None);
-    }
-
-    #[test]
     fn a_name_from_another_language_suggests_the_soli_one() {
         assert_eq!(
             primitive_method_suggestion("String", "pad_start"),
@@ -392,22 +384,5 @@ mod tests {
             primitive_method_suggestion("Int[]", "push_back"),
             Some("push".into())
         );
-    }
-
-    #[test]
-    fn every_foreign_name_points_at_a_real_method_and_is_not_one() {
-        for (key, pairs) in FOREIGN_NAMES {
-            let methods = primitive_methods(key);
-            for (foreign, soli) in *pairs {
-                assert!(
-                    methods.iter().any(|m| m.name == *soli),
-                    "{key}.{soli} (for {foreign}) is not a method"
-                );
-                assert!(
-                    !methods.iter().any(|m| m.name == *foreign),
-                    "{key}.{foreign} is a method itself"
-                );
-            }
-        }
     }
 }

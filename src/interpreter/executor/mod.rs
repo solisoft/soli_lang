@@ -131,6 +131,7 @@ impl Interpreter {
     }
 
     pub fn new() -> Self {
+        crate::install_runtime_hooks();
         let globals = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
         register_builtins(&mut globals.borrow_mut(), true);
         crate::interpreter::builtins::retry::register_retry_class(&globals)

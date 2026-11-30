@@ -378,7 +378,7 @@ mod tests {
     /// The documentation lists every code, on both surfaces.
     #[test]
     fn the_docs_list_every_code() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for doc in [
             "www/docs/error-codes.md",
             "www/app/views/docs/development-tools/error-codes.html.slv",
@@ -399,7 +399,7 @@ mod tests {
     /// lint sources, so a new rule without one fails here.
     #[test]
     fn lint_rules_are_all_explained() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut sources = Vec::new();
         let mut dirs = vec![root.join("src")];
         while let Some(dir) = dirs.pop() {
