@@ -726,6 +726,19 @@ jobs:
           cat $ARTIFACT.tar.gz.sha256
           gh release upload --clobber ${{ github.ref_name }} $ARTIFACT.tar.gz $ARTIFACT.tar.gz.sha256
 
+      # The crates the binary links, with their licence files and sources
+      # (MIT and Apache ask for their notices with a copy; the MPL-2.0 ones —
+      # azul-*, cssparser, dtoa-short, option-ext — for where their source
+      # is). Written once, from the Linux target, beside the tarballs.
+      - name: Third-party notices
+        if: matrix.kind == 'soli' && matrix.platform.name == 'linux-amd64'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/third-party-notices.py Cargo.toml x86_64-unknown-linux-gnu solilang > THIRD-PARTY-NOTICES.txt
+          gh release upload --clobber ${{ github.ref_name }} THIRD-PARTY-NOTICES.txt
+
   # The digest sits beside the tarball: whoever can replace one can replace
   # the other. The signature is made with a key that is not on the release —
   # `soli update`, the version pin and install.sh check it against the public
