@@ -20,7 +20,15 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.9.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.10.</p>
+    </section>
+
+    <section id="v2-43-10" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v2.43.10 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-01</span></h2>
+        <h3 id="v2-43-10-eui" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI &amp; scores</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">The score engraver, updated (eui <code class="text-cyan-400">36fd450</code>).</strong> Two voices&rsquo; slurs keep from crossing: a slur whose side no one set that crosses a longer slur of another voice goes to the other side of its notes, and the longer one keeps its own. A slur from one staff to the other, its side left to its notes, no longer arches high over the system to go round them. A side written in the source (<code class="text-cyan-400">^(</code>, <code class="text-cyan-400">_(</code>, <code class="text-cyan-400">\slurUp</code>) is kept.</li>
+        </ul>
     </section>
 
     <section id="v2-43-9" class="mb-16 scroll-mt-24">

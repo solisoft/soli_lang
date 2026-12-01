@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [2.43.10] - 2026-12-01
+
+### Changed
+- **eui: the score engraver pinned at eui `36fd450`** (was `9ecbe93`; also
+  `eui-proto` and `eui-client`). What `eui_score_layout` / `eui_score_bands`
+  / `eui_score_pdf` draw differently: two voices' slurs keep from crossing —
+  a slur whose side no one set (no `^(`, `_(` or `\slurUp`) that crosses a
+  longer slur of another voice takes the other side, and the longer one
+  keeps its own; and a slur from one staff to the other, its side left to
+  its notes, no longer arches high over the system to go round them. No
+  source change here (Score #1071).
+
 ## [2.43.9] - 2026-12-01
 
 ### Changed
