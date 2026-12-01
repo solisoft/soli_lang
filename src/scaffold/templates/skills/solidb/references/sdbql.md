@@ -146,6 +146,23 @@ a text that is not a decimal fails the query (`500 "DEC_SUM: 0.5 is a float
 …"`), unlike `SUM`, which skips what is not a number. Store money as text
 (`"19.90"`) to use it; the scalar `DEC_*` functions are in functions.md.
 
+`ARRAY_AGG(x ORDER BY k [DESC], … [LIMIT n])` (after 3.1.2, card #1136;
+observed 2026-12-01; `ARRAY_AGG` without ORDER BY = `COLLECT_LIST`, which
+takes the same clause, as does `STRING_AGG(x, sep ORDER BY k)`) keeps the
+first n in key order per group, equal keys in row order:
+
+```sdbql
+FOR p IN payments COLLECT customer = p.customer
+  AGGREGATE last3 = ARRAY_AGG(p.at ORDER BY p.at DESC LIMIT 3) RETURN {customer, last3}
+-- 200,000 rows, 4 customers: [{"customer":"c0","last3":[200000,199996,199992]}, …] in 93 ms;
+-- the same through INTO g + a sorted subquery: 756 ms (INTO keeps every row)
+```
+
+`STRING_AGG(p.ref, ", " ORDER BY p.at DESC)` → `"r5, r1"`. ORDER BY on
+another aggregate → `400 "The aggregate SUM takes no ORDER BY (ARRAY_AGG,
+COLLECT_LIST and STRING_AGG do)"`; `LIMIT` without ORDER BY → `400 "… needs
+an ORDER BY before it"`; `LIMIT` is a literal whole number (no bind var).
+
 - FIRST, LAST and STRING_AGG follow the order rows reach the COLLECT; over a
   collection that is key order, and generated UUIDv7 keys of one millisecond
   are not in insertion order. `SORT` before `COLLECT` is a parse error
