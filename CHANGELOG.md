@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Testing
+- **`soli test` frees the classes of `module`s and the hooks a class keeps on itself.** 2.43.11 emptied each finished spec file's global scope, which freed a class declared at the top level, but two cycles do not pass through it. A class nested in a `module` is declared in a scope that binds the module, which keeps its classes, whose methods close over that scope; and `static { this.before_action = fn(req) { … } }` stores on the class a lambda closing over the static block's scope, which binds the class. An app with bounded contexts or controller hooks still grew by the size of its code for every file. The runner now also empties the scopes its classes' methods close over (nested classes included) and the static fields of the classes that file declared (`environment::release_global_scope`). `soli test` peaks: grc 232 MB (3.1 GB under 2.43.11), crm 243 MB (1.7 GB under 2.43.8); results and coverage unchanged.
+
 ## [2.44.1] - 2026-12-01
 
 ### Security

@@ -1292,12 +1292,13 @@ pub fn run_with_path_and_coverage(
         preamble_files,
     );
     // The file's suites (their blocks close over these globals) go first,
-    // then the globals themselves. Without this every spec file leaked its
-    // interpreter: the app's classes and the stdlib's keep the global scope
-    // alive through their methods' closures, and a suite of a few hundred
-    // files grew the runner by gigabytes (11.7 GB in one app's CI).
+    // then the globals themselves and the scopes of the classes they bind.
+    // Without this every spec file leaked its interpreter: the app's classes
+    // and the stdlib's keep the global scope alive through their methods'
+    // closures, a `module`'s classes their own scope, and a suite of a few
+    // hundred files grew the runner by gigabytes (11.7 GB in one app's CI).
     interpreter::builtins::test_dsl::clear_test_suites();
-    interpreter::environment::release_bindings(interpreter.global_env());
+    interpreter::environment::release_global_scope(interpreter.global_env());
     drop(interpreter);
 
     let assertion_count = interpreter::builtins::assertions::get_and_reset_assertion_count();
@@ -2706,6 +2707,78 @@ mod spec_file_release_tests {
         ));
         drop(interp);
         assert!(globals.upgrade().is_none(), "the global scope leaked");
+        Ok(())
+    }
+
+    const BOUNDED_CONTEXT: &str =
+        "module Billing\n  class Invoice\n    def total(x)\n      x + 1\n    end\n  end\nend\n";
+
+    /// A weak handle on the class bound to `name` in `interp`'s globals.
+    fn class_named(
+        interp: &interpreter::Interpreter,
+        name: &str,
+    ) -> Option<std::rc::Weak<interpreter::value::Class>> {
+        match interp.global_env().borrow().get(name) {
+            Some(interpreter::value::Value::Class(class)) => Some(std::rc::Rc::downgrade(&class)),
+            _ => None,
+        }
+    }
+
+    /// The scope a class nested in a module is declared in binds the module,
+    /// whose nested classes close over that scope: a cycle that emptying the
+    /// global scope does not reach.
+    #[test]
+    fn a_module_outlives_its_emptied_global_scope() -> Result<(), SolilangError> {
+        let (interp, _) = ran(BOUNDED_CONTEXT)?;
+        let module = class_named(&interp, "Billing");
+        assert!(module.is_some(), "Billing is not a class");
+        interpreter::environment::release_bindings(interp.global_env());
+        drop(interp);
+        let leaked = module.and_then(|weak| weak.upgrade());
+        assert!(leaked.is_some(), "the module was freed on its own");
+        // Free it here, or this test leaks what it shows.
+        if let Some(module) = leaked {
+            for nested in module.nested_classes.borrow().values() {
+                for method in nested.methods.borrow().values() {
+                    interpreter::environment::release_bindings(&method.closure);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_released_global_scope_frees_its_modules() -> Result<(), SolilangError> {
+        let (interp, globals) = ran(BOUNDED_CONTEXT)?;
+        let module = class_named(&interp, "Billing");
+        assert!(interpreter::environment::release_global_scope(
+            interp.global_env()
+        ));
+        drop(interp);
+        assert!(globals.upgrade().is_none(), "the global scope leaked");
+        assert!(
+            module.and_then(|weak| weak.upgrade()).is_none(),
+            "the module leaked"
+        );
+        Ok(())
+    }
+
+    /// `static { this.hook = fn … }`: the lambda lives on the class and
+    /// closes over the static block's scope, which binds `this`, the class.
+    #[test]
+    fn a_released_global_scope_frees_a_class_holding_its_own_hook() -> Result<(), SolilangError> {
+        let (interp, globals) = ran("class Gate\n  static {\n    this.hook = fn(x) { x + 1 }\n  }\n\n  def pass(x)\n    x\n  end\nend\n")?;
+        let gate = class_named(&interp, "Gate");
+        assert!(gate.is_some(), "Gate is not a class");
+        assert!(interpreter::environment::release_global_scope(
+            interp.global_env()
+        ));
+        drop(interp);
+        assert!(globals.upgrade().is_none(), "the global scope leaked");
+        assert!(
+            gate.and_then(|weak| weak.upgrade()).is_none(),
+            "the class leaked"
+        );
         Ok(())
     }
 }
