@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.45.1] - 2026-12-01
+
 ### Fixed
 - **A top-level variable bound after a method no longer captures its locals (tree-walker).** On the interpreter (`soli test`, `--dev`), a bare assignment in a method or a block inside it rebound any top-level variable of the same name, whenever it had been bound. Once some code had left a top-level `current` (a spec file run earlier on the worker), two methods that each assigned `current` shared it: the callee's `map do … end` overwrote the caller's local, so a spec passed alone and failed in the full suite. A `def` now rebinds only the top-level variables bound before it was defined, the rule the VM already applied; a later one makes the assignment a local. A global bound before the `def` is still rebound, on both engines.
 
