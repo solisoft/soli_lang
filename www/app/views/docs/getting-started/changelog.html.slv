@@ -20,7 +20,16 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.43.11.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.44.0.</p>
+    </section>
+
+    <section id="v2-44-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v2.44.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-01</span></h2>
+        <h3 id="v2-44-0-eui" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI &amp; scores</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">The score engraver runs as WebAssembly, and an application can ship its own.</strong> <code class="text-cyan-400">eui_score_layout</code>, <code class="text-cyan-400">eui_score_bands</code>, <code class="text-cyan-400">eui_score_midi</code>, <code class="text-cyan-400">eui_score_pdf</code> and the picture an older EUI client is sent call eui&rsquo;s <code class="text-cyan-400">eui-score-server</code> module through wasmtime instead of an engraver compiled into Soli. An application names its module in <code class="text-cyan-400">soli.toml</code> (<code class="text-cyan-400">[eui] score_wasm = "&hellip;"</code>), built at its own eui pin, and takes a fix to the engraver by rebuilding and deploying it &mdash; no Soli release; a rebuilt module is picked up without a restart. Without one, the module this Soli ships is used, so <code class="text-cyan-400">score()</code> works as before. The answers match the native engraver&rsquo;s bit for bit (<a href="/docs/eui/widgets-data" class="text-amber-400 hover:underline">Data widgets</a>).</li>
+            <li><strong class="text-white"><code class="text-cyan-400">JSON.parse</code> reads a float back exactly.</strong> The last bit of a long fraction could differ from the number written.</li>
+        </ul>
     </section>
 
     <section id="v2-43-11" class="mb-16 scroll-mt-24">

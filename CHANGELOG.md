@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.44.0] - 2026-12-01
+
 ### Changed
 - **The score engraver runs as WebAssembly, and an application can ship its
   own.** `eui_score_layout`, `eui_score_bands`, `eui_score_midi`,
