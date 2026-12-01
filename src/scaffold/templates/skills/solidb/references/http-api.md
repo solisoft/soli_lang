@@ -858,7 +858,12 @@ or earlier: the routes answer 404.
     retrying). A node started on an empty data directory answers `503`
     "this node is joining the cluster …" to writes until its first full
     sync is done. Plain writes (no transaction) are still taken by any
-    node, last write wins.
+    node: two nodes writing the same document at once both answer 2xx,
+    and every node keeps the version with the later `_updated_at` (then
+    the higher `_rev`); the other write is lost. Through 3.1.2 each node
+    kept whichever reached it last and nodes could disagree for good
+    (card #1078; observed fixed after 3.1.2, `faults cluster`,
+    2026-12-01). To keep both changes, use a transaction.
   - **Sharded collections, replicas and placement** (observed after 3.1.2,
     `faults shards`, 3–4 nodes, 2026-12-01). Through 3.1.2 a
     single-document write reached the shard's primary only: replicas fell
