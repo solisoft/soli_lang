@@ -29,7 +29,7 @@ exclude = ["edge", "fuzz"]
 
 [package]
 name = "solilang"
-version = "2.45.0"
+version = "2.45.1"
 edition = "2021"
 publish = false
 default-run = "soli"
