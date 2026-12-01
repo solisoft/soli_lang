@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.43.11] - 2026-12-01
+
 ### Testing
 - **`soli test` no longer grows by the size of the app for each spec file.** Each file runs in a new interpreter that loads the app's models, services, helpers and controllers. Their methods close over that interpreter's global scope, which in turn binds them, so the scope was never freed and every finished file kept its whole interpreter: on one app's suite the runner reached 11.7 GB in CI and was killed (exit 137), with or without `--coverage`. Once a file has run, the runner now drops its suites and empties its global scope (`environment::release_bindings`). On a 208-file suite the runner peaks at 337 MB (was 3.2 GB); 1,500 trivial specs, 63 MB (was 3.3 GB). Coverage figures are unchanged.
 
