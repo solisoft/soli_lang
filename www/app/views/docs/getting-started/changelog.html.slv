@@ -20,8 +20,12 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.44.2.</p>
-        <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.45.0.</p>
+    </section>
+
+    <section id="v2-45-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v2.45.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-01</span></h2>
+        <h3 id="v2-45-0-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">Row-level multi-tenancy guard.</strong> When customers share collections and a <code class="text-cyan-400">customer_id</code> on each row tells them apart, declare the model <code class="text-cyan-400">tenant_owned("customer_id")</code> &mdash; or once in a concern &mdash; and Soli refuses, at runtime, any query on it that is not limited to one tenant: <code class="text-cyan-400">Action.find(key)</code>, <code class="text-cyan-400">Action.count</code>, a <code class="text-cyan-400">where</code> without <code class="text-cyan-400">customer_id == &hellip;</code>, an OR that lets other tenants through, an <code class="text-cyan-400">@sdbql</code> block with no tenant filter. A query that crosses tenants on purpose says why, <code class="text-cyan-400">Action.across_tenants("nightly export").all</code> or <code class="text-cyan-400">across_tenants("&hellip;") do &hellip; end</code>, and the reason shows on the dev bar. <code class="text-cyan-400">Action.find_in(customer_id, key)</code> reads a record by key within a tenant. <code class="text-cyan-400">SOLI_TENANT_GUARD=log</code> lets production report instead of refuse while an app is brought in line; <code class="text-cyan-400">soli lint</code>&rsquo;s <code class="text-cyan-400">security/tenant-scope</code> rule finds the queries before they run. Apps that declare no tenant-owned model see no change (<a href="/docs/database/multi-tenant" class="text-amber-400 hover:underline">Multi-tenant (row-level)</a>).</li>
             <li><strong class="text-white"><code class="text-cyan-400">len(query)</code> raises when the count fails.</strong> On a query chain it answered a failed count (a database error, or the tenant guard) with the error text as its value; it now raises, as <code class="text-cyan-400">.count</code> does.</li>
