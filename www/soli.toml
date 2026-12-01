@@ -5,3 +5,10 @@ description = "Soli web framework demo application"
 
 [dependencies]
 soli-state-machine = { git = "https://github.com/solisoft/soli-state-machine", branch = "main" }
+
+# The score engraver `score()` and the eui_score_* builtins run: eui's
+# eui-score-server built for wasm32 (`cargo build -p eui-score-server
+# --release --target wasm32-unknown-unknown` in eui, at the revision
+# engraver/REVISION names). Soli compiles no engraver in.
+[eui]
+score_wasm = "engraver/eui_score_server.wasm"

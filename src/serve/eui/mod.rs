@@ -11,6 +11,7 @@
 
 pub mod assets;
 pub mod diff;
+pub mod engraver;
 pub mod fonts;
 pub mod local;
 pub mod manifest;

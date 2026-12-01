@@ -597,8 +597,8 @@ File and `score_pdf(src)` as a vector PDF.
 score("\\relative c' { c4 d e f | g1 }", {"width": 640})
 ```
 
-When the server is built with EUI, four builtins do the work natively, through the `eui-score`
-crate: `eui_score_layout(src, width, layout)`, `eui_score_bands(laid, sp, opts, total)`,
+When the server is built with EUI, four builtins do the work through `eui-score`, run as a
+WebAssembly module: `eui_score_layout(src, width, layout)`, `eui_score_bands(laid, sp, opts, total)`,
 `eui_score_midi(src, opts)` and `eui_score_pdf(src, title)`. On what both read they draw path for
 path, and write byte for byte, what the Soli engraver does — its golden tests hold the two together,
 but where the native one follows LilyPond: a second voice under `\relative`, and a bar line written
@@ -607,6 +607,19 @@ second. `score()`, `score_midi()` and `score_pdf()` call them when `defined("eui
 fall back to Soli otherwise, so the catalogue runs unchanged on either. A source the engraver refuses
 throws the same `score: … (at character N)` message from both. The native engraver reads more:
 what protocol 11 adds (below) is refused by the Soli one, on a server built without EUI.
+
+The module is the application's when its `soli.toml` names one, built from eui's `eui-score-server`
+crate at the application's own pin:
+
+```toml
+[eui]
+score_wasm = "engraver/eui_score_server.wasm"
+```
+
+An application that names none engraves with the module this Soli was released with. One that
+names its own takes a fix to the engraver by rebuilding the module and deploying, without waiting
+for a Soli release; a rebuilt module is picked up without a restart. Each server thread runs its
+own instance; a fault inside the engraver answers an error and the next call starts afresh.
 
 A page is a column of bands, each two stacked canvases: the music in its plain ink, and over it
 what `opts["marks"]` lights. Moving the playhead or the selection changes only the second — a few

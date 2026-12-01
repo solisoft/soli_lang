@@ -156,7 +156,7 @@ lsp = ["dep:tower-lsp-server"]
 # `Mailer`, `Imap` and `Pop3` — composing, sending and reading mail.
 # Without it the mailer prelude is empty and the three classes are absent.
 mail = ["dep:mail-builder", "dep:mail-parser"]
-eui = ["dep:eui-proto", "dep:eui-score", "dep:blake3", "soli-types/eui"]
+eui = ["dep:eui-proto", "dep:wasmtime", "dep:blake3", "soli-types/eui"]
 # Native typed kernels: a top-level function typed Int/Float/Bool end to end
 # that only does arithmetic, comparisons, branches and loops is compiled to
 # machine code with Cranelift when a script loads (src/native/). Off, every
@@ -198,7 +198,10 @@ rust_decimal = { version = "1.34", features = ["std", "serde"] }
 # the protocol is negotiated per-connection over ALPN.
 reqwest = { version = "0.12", features = ["json", "multipart", "stream"], default-features = false }
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# float_roundtrip: a float read back is the float written, to the last bit —
+# the engraver's coordinates cross from its WebAssembly module as JSON
+# (serve::eui::engraver), and JSON.parse reads numbers exactly too.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 # `Instant`/`SystemTime` that work on wasm32 too (std's panic there); a plain
 # re-export of std everywhere else.
 web-time = "1"
@@ -438,9 +441,12 @@ soli-pdf = { path = "pdf", optional = true }
 #   eui-client = { path = "../eui/crates/eui-client" }
 eui-proto = { git = "https://github.com/solisoft/eui", rev = "36fd450", optional = true }
 eui-client = { git = "https://github.com/solisoft/eui", rev = "36fd450", optional = true }
-# The catalogue's score engraver, native (`serve::eui::score`), pinned with
-# the two above.
-eui-score = { git = "https://github.com/solisoft/eui", rev = "36fd450", optional = true }
+# The score engraver is not compiled in: the application ships it as a
+# WebAssembly module (`soli.toml`, `[eui] score_wasm`), built at its own
+# eui-score pin, and `serve::eui::engraver` runs it with wasmtime — a fix to
+# the engraver no longer waits for a Soli release (Score #1090). wasmtime 49
+# compiles with cranelift 0.136, the one `native` already brings.
+wasmtime = { version = "49", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"], optional = true }
 # The blocking binary-protocol client of es, pinned like eui. To work on it
 # locally, patch it in the untracked .cargo/config.toml rather than here:
 #   [patch."https://github.com/solisoft/event_stream"]

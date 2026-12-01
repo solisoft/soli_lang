@@ -1322,7 +1322,7 @@ impl Encoder {
     ///
     /// A source that uses what protocol 11 adds — variables, `\new Voice`,
     /// chord names, drums, a tablature… — goes the same way to a session of
-    /// 9 or 10, whose engraver would refuse it: `eui_score::protocol` says
+    /// 9 or 10, whose engraver would refuse it: the engraver's `protocol` says
     /// which client a source needs, and an older one is sent the picture.
     fn score_for_protocol(&mut self, node: TNode) -> Result<TNode, String> {
         if node.kind != NodeKind::Score || self.protocol() >= 11 {
@@ -1348,7 +1348,11 @@ impl Encoder {
         };
         // A source the engraver refuses goes as itself, for the client to
         // refuse and say why in `score_info`.
-        if self.protocol() >= 9 && self.protocol() >= eui_score::protocol(&src).unwrap_or(9) {
+        let needs = super::engraver::call(&serde_json::json!({"fn": "protocol", "src": src}))
+            .ok()
+            .and_then(|v| v.as_u64())
+            .unwrap_or(9);
+        if self.protocol() >= 9 && u64::from(self.protocol()) >= needs {
             return Ok(node);
         }
         let number = |v: Option<WireValue>| match v {
@@ -1362,38 +1366,22 @@ impl Encoder {
         let marks = prop(self, "marks");
         let lit = prop(self, "lit");
         let width = f64::from(self.style_width(node.style).unwrap_or(600));
-        let (eng, sp, height) = if a4 {
-            let paper = eui_score::Paper::a4();
-            let eng = eui_score::engrave_a4(&src).map_err(|e| e.message)?;
-            let sp = width / paper.w;
-            let h = (paper.h * sp).floor() as i64;
-            (eng, sp, h)
-        } else {
-            let sp = number(prop(self, "staff_space"))
-                .filter(|v| *v > 0.0)
-                .unwrap_or(8.0);
-            let page_h = number(prop(self, "page_height")).filter(|v| *v > 0.0);
-            let layout = eui_score::Layout {
-                page_h: page_h.map(|h| h / sp),
-                ..eui_score::Layout::default()
-            };
-            let eng = eui_score::engrave(&src, width / sp, &layout).map_err(|e| e.message)?;
-            let h = if page_h.is_some() {
-                let page = page_index.min(eng.pages.len().saturating_sub(1));
-                let bottom = eng
-                    .systems
-                    .iter()
-                    .filter(|s| s.page == page)
-                    .map(|s| s.bottom)
-                    .fold(0.0_f64, f64::max);
-                ((bottom + 3.0) * sp).floor() as i64
-            } else {
-                (eng.height * sp).ceil() as i64
-            };
-            (eng, sp, h)
-        };
-        let page = page_index.min(eng.pages.len().saturating_sub(1));
-        let bands = eui_score::bands(&eng, sp, page, height).map_err(|e| e.message)?;
+        // The engraver draws it (`picture`): on A4, or at the staff space
+        // and page height the node sets.
+        let picture = super::engraver::call(&serde_json::json!({
+            "fn": "picture",
+            "src": src,
+            "a4": a4,
+            "width": width,
+            "sp": number(prop(self, "staff_space")),
+            "page_h": number(prop(self, "page_height")),
+            "page_index": page_index,
+        }))?;
+        let bands: Vec<serde_json::Value> = picture
+            .get("bands")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let paths_atom = self.atom("paths");
         let mut column = node;
         column.kind = NodeKind::Box;
@@ -1404,10 +1392,12 @@ impl Encoder {
                 EventKind::ScorePick | EventKind::ScoreInfo | EventKind::ScoreEdit
             )
         });
-        for band in bands.iter().filter(|b| b.h > 0) {
+        let band_h =
+            |b: &serde_json::Value| b.get("h").and_then(serde_json::Value::as_i64).unwrap_or(0);
+        for band in bands.iter().filter(|b| band_h(b) > 0) {
             let style = self.style(StyleRecord {
                 width: eui_proto::Dim::Px(u16::try_from(width as i64).unwrap_or(u16::MAX)),
-                height: eui_proto::Dim::Px(u16::try_from(band.h).unwrap_or(u16::MAX)),
+                height: eui_proto::Dim::Px(u16::try_from(band_h(band)).unwrap_or(u16::MAX)),
                 ..StyleRecord::default()
             });
             let paths = score_band_paths(band, &ink, marks.as_ref(), lit.as_ref());
@@ -1992,9 +1982,11 @@ impl Encoder {
 
 /// A band's paths as canvas values (EUI 03 §1.1, kinds `1` and `5`), in the
 /// ink, an item's `marks` colour instead, and `accent.base` for one in
-/// `lit` — what a protocol-9 client paints from its own engraving.
+/// `lit` — what a protocol-9 client paints from its own engraving. `band` is
+/// the engraver's (`picture`): its `paths` (`[1, x, y, w, h]` or `[5, cmd,
+/// args…]`) and `ranges` (`[item, start, end]`).
 fn score_band_paths(
-    band: &eui_score::Band,
+    band: &serde_json::Value,
     ink: &WireValue,
     marks: Option<&WireValue>,
     lit: Option<&WireValue>,
@@ -2021,51 +2013,54 @@ fn score_band_paths(
             _ => None,
         }
     };
-    let mut colours: Vec<Option<WireValue>> = vec![None; band.paths.len()];
-    for (item, range) in &band.ranges {
-        if let Some(c) = colour_of(*item) {
-            for slot in colours.iter_mut().skip(range.start).take(range.len()) {
+    let paths = band
+        .get("paths")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut colours: Vec<Option<WireValue>> = vec![None; paths.len()];
+    for range in band
+        .get("ranges")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[][..], Vec::as_slice)
+    {
+        let r: Vec<usize> = range.as_array().map_or(Vec::new(), |r| {
+            r.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as usize))
+                .collect()
+        });
+        let [item, start, end] = r[..] else { continue };
+        if let Some(c) = colour_of(item) {
+            for slot in colours
+                .iter_mut()
+                .skip(start)
+                .take(end.saturating_sub(start))
+            {
                 *slot = Some(c.clone());
             }
         }
     }
-    band.paths
+    paths
         .iter()
         .zip(colours)
         .map(|(p, c)| {
             let ink = c.as_ref().unwrap_or(ink);
-            match p {
-                eui_score::Path::Rect([x, y, w, h]) => WireValue::List(vec![
-                    WireValue::Int(1),
-                    ink.clone(),
-                    WireValue::Float(*x),
-                    WireValue::Float(*y),
-                    WireValue::Float(*w),
-                    WireValue::Float(*h),
-                    WireValue::Int(0),
-                ]),
-                eui_score::Path::Fill(cmds) => {
-                    let mut out = vec![WireValue::Int(5), ink.clone()];
-                    let mut k = 0;
-                    while let Some(c) = cmds.get(k) {
-                        out.push(WireValue::Int(*c as i64));
-                        let args = match *c as i64 {
-                            0 | 1 => 2,
-                            2 => 4,
-                            3 => 6,
-                            _ => 0,
-                        };
-                        out.extend(
-                            cmds.iter()
-                                .skip(k + 1)
-                                .take(args)
-                                .map(|v| WireValue::Float(*v)),
-                        );
-                        k += 1 + args;
-                    }
-                    WireValue::List(out)
+            let parts = p.as_array().map_or(&[][..], Vec::as_slice);
+            let rect = parts.first().and_then(serde_json::Value::as_i64) == Some(1);
+            let mut out = Vec::with_capacity(parts.len() + 2);
+            for (k, v) in parts.iter().enumerate() {
+                out.push(match v.as_i64() {
+                    Some(n) if v.is_i64() || v.is_u64() => WireValue::Int(n),
+                    _ => WireValue::Float(v.as_f64().unwrap_or(0.0)),
+                });
+                if k == 0 {
+                    out.push(ink.clone());
                 }
             }
+            if rect {
+                out.push(WireValue::Int(0));
+            }
+            WireValue::List(out)
         })
         .collect()
 }
@@ -2659,6 +2654,14 @@ fn find(node: &TNode, id: u32) -> Option<&TNode> {
 
 #[cfg(test)]
 mod tests {
+    /// The engraver a score's picture is drawn with: www's module
+    /// (`www/soli.toml`, `[eui] score_wasm`), for this thread — the same as
+    /// the built-in one, named so a test does not hang on another thread's
+    /// application root.
+    fn with_engraver() {
+        crate::serve::tenant::set_app_root(concat!(env!("CARGO_MANIFEST_DIR"), "/www"));
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -3331,6 +3334,7 @@ mod tests {
 
     #[test]
     fn score_edit_is_protocol_10() {
+        with_engraver();
         // EUI 03 §1.4 and 09 §13: a score that edits its own pitches reports
         // them in `score_edit`, which a session below 10 cannot decode — so
         // it is never sent the handler, and its client reports the gestures
@@ -3370,6 +3374,7 @@ mod tests {
 
     #[test]
     fn a_score_using_protocol_11_is_sent_as_paths_before_11() {
+        with_engraver();
         // EUI 03 §1.4 and 09 §13: a source written as LilyPond's users write
         // it — a variable, chord names — needs a client of 11; a session of
         // 10 is sent the canvases its engraver could not have drawn, and a
@@ -3411,6 +3416,7 @@ mod tests {
 
     #[test]
     fn a_score_is_sent_as_source_from_protocol_9_and_as_paths_before() {
+        with_engraver();
         // EUI 03 §1.4 and 09 §13: the view writes one node; a session of 9
         // is sent the source and engraves it, an older one is sent the
         // catalogue's canvases and never hears of the kind or its events.

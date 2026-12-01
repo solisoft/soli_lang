@@ -2,6 +2,27 @@
 
 ## [Unreleased]
 
+### Changed
+- **The score engraver runs as WebAssembly, and an application can ship its
+  own.** `eui_score_layout`, `eui_score_bands`, `eui_score_midi`,
+  `eui_score_pdf` and the picture an EUI client older than protocol 11 is
+  sent no longer call eui-score compiled into Soli: they call eui's
+  `eui-score-server` module through wasmtime (`serve::eui::engraver`, ABI
+  1: one JSON door). An application names its module in `soli.toml`
+  (`[eui] score_wasm = "…"`), built at its own eui pin, and takes a fix to
+  the engraver by rebuilding and deploying it — no Soli release (Score
+  #1090); a rebuilt module is picked up without a restart. Without one,
+  the module this Soli was released with (`www/engraver`, eui `c254118`)
+  is used, so `score()` in an EUI app works as before. Answers are the
+  same as the native engraver's, bit for bit on Score's 96 gallery pieces
+  (SVG, MIDI, PDF, layout); the layout hashes' keys come in another order.
+  Each thread runs its own instance; a fault inside the engraver answers
+  an error and the next call starts a fresh one. wasmtime 49 shares
+  cranelift 0.136 with `native`.
+- **`JSON.parse` reads a float back exactly** (serde_json
+  `float_roundtrip`): the last bit of a long fraction could differ from
+  the number written.
+
 ## [2.43.11] - 2026-12-01
 
 ### Testing
