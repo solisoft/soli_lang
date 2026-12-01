@@ -588,6 +588,29 @@ pub fn break_self_cycle(env: &Rc<RefCell<Environment>>, held_by_caller: usize) -
     true
 }
 
+/// Drop every binding of a scope its owner is done with, whatever still
+/// points at it.
+///
+/// A global scope is never garbage to `Rc`: each class and function defined
+/// there keeps it alive through its methods' closures, so an interpreter
+/// dropped with its globals leaks all of them, builtins included. A caller
+/// that knows the scope is finished (a spec file the runner has run) empties
+/// it here, which breaks those cycles. Unlike [`break_self_cycle`] nothing is
+/// proved: a closure that escaped and runs later finds its names gone.
+/// Returns false when the scope is borrowed.
+pub fn release_bindings(env: &Rc<RefCell<Environment>>) -> bool {
+    let released = match env.try_borrow_mut() {
+        Ok(mut scope) => (
+            std::mem::take(&mut scope.values),
+            std::mem::take(&mut scope.consts),
+        ),
+        Err(_) => return false,
+    };
+    // Dropped after the borrow ends: a value's drop may reach this scope.
+    drop(released);
+    true
+}
+
 impl Default for Environment {
     fn default() -> Self {
         Self::new()

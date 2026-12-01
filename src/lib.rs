@@ -1281,7 +1281,9 @@ pub fn run_with_path_and_coverage(
     TEST_FAILURE_FRAMES.with(|frames| frames.borrow_mut().clear());
     TEST_SOURCES.with(|sources| *sources.borrow_mut() = None);
 
+    let mut interpreter = interpreter::Interpreter::new();
     let result = run_with_path_and_coverage_inner(
+        &mut interpreter,
         source,
         source_path,
         type_check,
@@ -1289,6 +1291,14 @@ pub fn run_with_path_and_coverage(
         source_file_path,
         preamble_files,
     );
+    // The file's suites (their blocks close over these globals) go first,
+    // then the globals themselves. Without this every spec file leaked its
+    // interpreter: the app's classes and the stdlib's keep the global scope
+    // alive through their methods' closures, and a suite of a few hundred
+    // files grew the runner by gigabytes (11.7 GB in one app's CI).
+    interpreter::builtins::test_dsl::clear_test_suites();
+    interpreter::environment::release_bindings(interpreter.global_env());
+    drop(interpreter);
 
     let assertion_count = interpreter::builtins::assertions::get_and_reset_assertion_count();
     TEST_SOURCES.with(|sources| *sources.borrow_mut() = None);
@@ -1296,6 +1306,7 @@ pub fn run_with_path_and_coverage(
 }
 
 fn run_with_path_and_coverage_inner(
+    interpreter: &mut interpreter::Interpreter,
     source: &str,
     source_path: Option<&std::path::Path>,
     type_check: bool,
@@ -1303,19 +1314,18 @@ fn run_with_path_and_coverage_inner(
     source_file_path: Option<&std::path::Path>,
     preamble_files: &[(std::path::PathBuf, String)],
 ) -> Result<(), SolilangError> {
-    let mut interpreter = interpreter::Interpreter::new();
     if let Some(tracker) = coverage_tracker {
         interpreter.set_coverage_tracker(tracker.clone());
     }
-    interpreter::builtins::mailer::ensure_prelude(&mut interpreter);
-    crate::interpreter::events::ensure_prelude(&mut interpreter);
-    interpreter::builtins::policy::ensure_prelude(&mut interpreter);
+    interpreter::builtins::mailer::ensure_prelude(interpreter);
+    crate::interpreter::events::ensure_prelude(interpreter);
+    interpreter::builtins::policy::ensure_prelude(interpreter);
     // `app/subscribers/` is part of the preamble, and the registry is per
     // thread: without this, every spec file a worker ran subscribed the
     // handlers again, holding closures of interpreters long gone.
     crate::interpreter::events::clear_subscribers();
 
-    run_preamble_files(&mut interpreter, preamble_files, type_check)?;
+    run_preamble_files(interpreter, preamble_files, type_check)?;
 
     let tokens = lexer::Scanner::new(source).scan_tokens()?;
     let mut program = parser::Parser::new(tokens).parse()?;
@@ -1351,7 +1361,7 @@ fn run_with_path_and_coverage_inner(
     });
     interpreter.interpret(&program)?;
 
-    let (failed_count, failed_tests) = execute_test_suites(&mut interpreter, &test_suites)?;
+    let (failed_count, failed_tests) = execute_test_suites(interpreter, &test_suites)?;
 
     if failed_count > 0 {
         let error_msg = if failed_tests.len() == 1 {
@@ -2646,5 +2656,56 @@ blank = VmFinderMiss.find_by_()
     fn find_by_sql_runs_on_the_vm() {
         let err = run_vm_err("class VmFinderSql < Model\nend\nVmFinderSql.find_by_sql(1)\n");
         assert!(!err.is_engine_fallback(), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod spec_file_release_tests {
+    use super::*;
+
+    /// An interpreter that ran `source`, and a weak handle on its globals.
+    fn ran(
+        source: &str,
+    ) -> Result<
+        (
+            interpreter::Interpreter,
+            std::rc::Weak<std::cell::RefCell<interpreter::Environment>>,
+        ),
+        SolilangError,
+    > {
+        let mut interp = interpreter::Interpreter::new();
+        let program = parser::Parser::new(lexer::Scanner::new(source).scan_tokens()?).parse()?;
+        interp.interpret(&program)?;
+        let globals = std::rc::Rc::downgrade(interp.global_env());
+        Ok((interp, globals))
+    }
+
+    const APP_CLASS: &str = "class Ledger\n  def total(x)\n    x + 1\n  end\nend\n";
+
+    /// Why the runner releases a spec file's globals: a class's methods close
+    /// over the global scope that binds the class, so dropping the
+    /// interpreter alone frees nothing.
+    #[test]
+    fn a_dropped_interpreter_keeps_its_globals_alive() -> Result<(), SolilangError> {
+        let (interp, globals) = ran(APP_CLASS)?;
+        drop(interp);
+        let leaked = globals.upgrade();
+        assert!(leaked.is_some(), "the global scope was freed on its own");
+        // Free it here, or this test leaks what it shows.
+        if let Some(env) = leaked {
+            interpreter::environment::release_bindings(&env);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn released_globals_are_freed_with_the_interpreter() -> Result<(), SolilangError> {
+        let (interp, globals) = ran(APP_CLASS)?;
+        assert!(interpreter::environment::release_bindings(
+            interp.global_env()
+        ));
+        drop(interp);
+        assert!(globals.upgrade().is_none(), "the global scope leaked");
+        Ok(())
     }
 }
