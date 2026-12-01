@@ -2654,14 +2654,6 @@ fn find(node: &TNode, id: u32) -> Option<&TNode> {
 
 #[cfg(test)]
 mod tests {
-    /// The engraver a score's picture is drawn with: www's module
-    /// (`www/soli.toml`, `[eui] score_wasm`), for this thread — the same as
-    /// the built-in one, named so a test does not hang on another thread's
-    /// application root.
-    fn with_engraver() {
-        crate::serve::tenant::set_app_root(concat!(env!("CARGO_MANIFEST_DIR"), "/www"));
-    }
-
     use super::*;
     use serde_json::json;
 
@@ -3334,7 +3326,6 @@ mod tests {
 
     #[test]
     fn score_edit_is_protocol_10() {
-        with_engraver();
         // EUI 03 §1.4 and 09 §13: a score that edits its own pitches reports
         // them in `score_edit`, which a session below 10 cannot decode — so
         // it is never sent the handler, and its client reports the gestures
@@ -3374,7 +3365,6 @@ mod tests {
 
     #[test]
     fn a_score_using_protocol_11_is_sent_as_paths_before_11() {
-        with_engraver();
         // EUI 03 §1.4 and 09 §13: a source written as LilyPond's users write
         // it — a variable, chord names — needs a client of 11; a session of
         // 10 is sent the canvases its engraver could not have drawn, and a
@@ -3416,7 +3406,6 @@ mod tests {
 
     #[test]
     fn a_score_is_sent_as_source_from_protocol_9_and_as_paths_before() {
-        with_engraver();
         // EUI 03 §1.4 and 09 §13: the view writes one node; a session of 9
         // is sent the source and engraves it, an older one is sent the
         // catalogue's canvases and never hears of the kind or its events.

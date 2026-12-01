@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2.44.1] - 2026-12-01
+
+### Security
+- **wasmtime 49.0.7** (was 49.0.1, brought by 2.44.0's WebAssembly score
+  engraver): the RUSTSEC-2026 advisories against 49.0.1 — GC heap
+  reservations, exception tags, component start functions and callbacks,
+  recursive types, builds without `threads` — are fixed upstream. Cranelift
+  moves with it to 0.136.7 (`native`'s pins). 2.44.0 was never published.
+
+### Tests
+- The engraver's tests no longer set the application root, which is the
+  process's when a thread serves none: two of them raced in parallel.
+
 ## [2.44.0] - 2026-12-01
 
 ### Changed

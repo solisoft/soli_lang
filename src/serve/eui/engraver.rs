@@ -102,7 +102,12 @@ const BUILT_IN_NAME: &str = "<soli's built-in eui-score-server>";
 /// The engraver module of the application on this thread: the one its
 /// `soli.toml` names, or the built-in one.
 pub fn module_path() -> PathBuf {
-    configured(&crate::serve::tenant::app_root()).unwrap_or_else(|| PathBuf::from(BUILT_IN_NAME))
+    module_for(&crate::serve::tenant::app_root())
+}
+
+/// The engraver module of the application at `root`.
+pub fn module_for(root: &Path) -> PathBuf {
+    configured(root).unwrap_or_else(|| PathBuf::from(BUILT_IN_NAME))
 }
 
 fn built_in(path: &Path) -> bool {
@@ -246,9 +251,13 @@ mod tests {
     #[test]
     fn an_app_that_names_no_engraver_engraves_with_the_built_in_one() {
         let dir = tempfile::tempdir().unwrap();
-        crate::serve::tenant::set_app_root(dir.path());
-        assert!(built_in(&module_path()));
-        let laid = call(&json!({"fn": "layout", "src": "{ c'4 d' }", "width": 40})).unwrap();
+        let module = module_for(dir.path());
+        assert!(built_in(&module));
+        let laid = call_module(
+            &module,
+            &json!({"fn": "layout", "src": "{ c'4 d' }", "width": 40}),
+        )
+        .unwrap();
         assert!(laid["height"].as_f64().unwrap() > 0.0);
     }
 
@@ -260,9 +269,9 @@ mod tests {
             "[eui]\nscore_wasm = \"engraver.wasm\"\n",
         )
         .unwrap();
-        crate::serve::tenant::set_app_root(dir.path());
-        assert_eq!(module_path(), dir.path().join("engraver.wasm"));
-        let err = call(&json!({"fn": "protocol", "src": "{ c'4 }"})).unwrap_err();
+        let module = module_for(dir.path());
+        assert_eq!(module, dir.path().join("engraver.wasm"));
+        let err = call_module(&module, &json!({"fn": "protocol", "src": "{ c'4 }"})).unwrap_err();
         assert!(
             err.contains("engraver.wasm") && err.contains("cannot be read"),
             "{err}"
