@@ -858,6 +858,19 @@ or earlier: the routes answer 404.
     "this node is joining the cluster …" to writes until its first full
     sync is done. Plain writes (no transaction) are still taken by any
     node, last write wins.
+  - **Sharded collections, replicas and placement** (observed after 3.1.2,
+    `faults shards`, 3–4 nodes, 2026-12-01). Through 3.1.2 a
+    single-document write reached the shard's primary only: replicas fell
+    behind and reads returned missing or older documents with no failure;
+    `rebalance` / `remove-node` moved no data and nodes disagreed on
+    placement; `PUT …/properties {"numShards": 8}` on 3 nodes set 3; a
+    query read only the first 1,000 rows of each shard held on another
+    node. After: a write is answered once every copy has it (`503 "… did
+    not reach nX …"` while a copy is unreachable, until the writer node
+    drops it, ~10 s); `rebalance` and `remove-node` work from any node
+    and move data first; `numShards` is applied as asked (writes to the
+    collection `503 "… is being resharded"` while documents move);
+    `replicationFactor` above the node count → `400`.
   - **Sharded collections: through 3.1.2 a transaction loses its writes to
     one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
     staged, the commit answers `committed`, and no node has the documents.
