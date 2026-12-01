@@ -851,8 +851,9 @@ or earlier: the routes answer 404.
     again in a few seconds" on `begin`, and `503` "unique values are
     checked by the writer node, and none is elected right now" on a write
     setting a unique value: retry. Observed on a 3-node cluster
-    (2026-12-01, `faults cluster`): writes resume 4–15 s after the writer
-    is killed or paused. A commit is answered once a majority of the
+    (2026-12-01, `faults cluster`, seed 5): writes resume ~4 s after
+    the writer is killed and ~9 s after it is paused (16 s and 40 s
+    before card #1088). A commit is answered once a majority of the
     cluster holds it; `504` past 5 s means its outcome is open (read before
     retrying). A node started on an empty data directory answers `503`
     "this node is joining the cluster …" to writes until its first full
