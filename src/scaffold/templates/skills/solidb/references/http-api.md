@@ -852,10 +852,12 @@ or earlier: the routes answer 404.
     checked by the writer node, and none is elected right now" on a write
     setting a unique value: retry. Observed on a 3-node cluster
     (2026-12-01, `faults cluster`): writes resume 4–15 s after the writer
-    is killed or paused. Replication is still asynchronous: a commit the
-    writer acknowledged just before it crashed can be missing until it
-    returns, then applied over newer writes. Plain writes (no transaction)
-    are still taken by any node, last write wins.
+    is killed or paused. A commit is answered once a majority of the
+    cluster holds it; `504` past 5 s means its outcome is open (read before
+    retrying). A node started on an empty data directory answers `503`
+    "this node is joining the cluster …" to writes until its first full
+    sync is done. Plain writes (no transaction) are still taken by any
+    node, last write wins.
   - **Sharded collections: through 3.1.2 a transaction loses its writes to
     one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
     staged, the commit answers `committed`, and no node has the documents.
