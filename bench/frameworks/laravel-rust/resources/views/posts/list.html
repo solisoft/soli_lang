@@ -1,0 +1,5 @@
+{% extends "layouts.app" %}
+{% block content %}<h1>Posts</h1>
+<table>
+{% for item in items %}<tr><td>{{ item.id }}</td><td>{{ item.title }}</td><td>{{ item.views }}</td></tr>
+{% endfor %}</table>{% endblock %}

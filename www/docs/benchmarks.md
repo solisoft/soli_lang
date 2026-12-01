@@ -1,11 +1,12 @@
 # Benchmarks
 
 Seven HTTP workloads — a JSON API response, a rendered HTML page, a database read, a
-database-backed HTML page, and one create, update and delete per request — through nine
+database-backed HTML page, and one create, update and delete per request — through ten
 full stacks and two reference configurations, on one machine, with one load generator and one
 protocol. Every server returns a **byte-identical payload** for the JSON and DB rows, and every
 stack gets the same **16-thread budget**: 16 workers for the six stacks that fork them, 16
-single-threaded processes for Kemal, 16 threads for Soli, 16 BEAM schedulers for Phoenix.
+single-threaded processes for Kemal, 16 threads for Soli, 16 Tokio worker threads for Laravel
+Rust, 16 BEAM schedulers for Phoenix.
 
 > **Read this first.** Every HTTP and memory figure on this page was measured on
 > 2026-09-28 — Kemal's on 2026-09-29 — on one quiet 32-thread machine where each stack, the
@@ -13,7 +14,9 @@ single-threaded processes for Kemal, 16 threads for Soli, 16 BEAM schedulers for
 > re-measured on 2026-11-10**, on Soli 2.34.0 and SoliDB 2.9.3, together with Rails on Puma
 > and Rails on Shuttlebay, on the same machine with the same pinning and protocol, inside
 > control runs that put the box within 2.3% of September (see *How these numbers were
-> produced*). Every sweep opens and closes with a control run that refuses to publish if the
+> produced*). **Laravel Rust's rows were measured on 2026-12-01**, the day of its public beta
+> (0.1.2), in a session of their own with the same pinning and protocol, between control runs
+> that put the box within 5.7% of September. Every sweep opens and closes with a control run that refuses to publish if the
 > box drifted by more than 8%, the HTTP status of every response was checked, and every write
 > cell counted its table before and after. Where a stack beats Soli or comes within the
 > margin, the number is printed exactly as measured — **Soli and Kemal are level on the JSON
@@ -117,6 +120,20 @@ different session, and the JSON row, where Soli and Kemal are 1.2% apart, is the
 enough for that to decide the order. The WebSocket rows were not re-measured and still describe
 the September build.
 
+**Laravel Rust's rows come from a session of their own on 2026-12-01**, on 0.1.2 built with
+Rust 1.100.0, on this machine and the same cores, PostgreSQL re-seeded as for every pass.
+Before anything was measured, its JSON and DB rows were checked byte-identical to Express's,
+and its two HTML pages carry the same 50 rows (they differ from Express's by EJS's blank lines
+only). Each figure is the mean of two runs, which agreed within 3% on every row except `/json`
+(6.5%) and delete (5.2%). The opening control read Express `/json` +1.0% and Soli `/template`
+−2.6% (Soli 2.34.0, the build of the November anchor). The session's own closing control found
+both control stacks stopped — the cold restart for the memory reading had stopped every stack
+on the box, not only Laravel Rust's — so they were started again at once and the controls
+re-run around one more Laravel Rust cell: +1.4% / −2.4%, then `/db-template` at 48,285 req/s
+(the two runs read 48,393 and 47,929), then a closing control at −5.7% / −2.3%. **The box was
+within 5.7% of the September sweep**, inside the protocol's tolerance; these rows are still from
+a different session than the others'.
+
 The two **uncached** reference rows come from a later pass, on 2026-11-11, and the reason is a
 finding of its own (see *Database read*). Measured in the session, after the write cells, they
 read 184,568 and 184,659 req/s: SoliDB was then holding the 20-million-document write table
@@ -154,6 +171,7 @@ and nothing more), and a rebased control cannot settle it now.
 | Rails + Shuttlebay | The same application served by **Shuttlebay 0.2.0** behind **Mothership** (guardship 0.3.3): a Rust process accepts and parses HTTP and hands each request to 16 forked Ruby workers × 5 threads over a Unix socket. A **labelled reference row**, measured on 2026-11-10 beside a re-measured Puma; its *vs Rails* figure is against that same-session Puma, not the September row (see *Rails on Shuttlebay*) |
 | Laravel | 13.33 on **PHP 8.5.11** (php-fpm, `pm = static`, 16 workers) + nginx (16 workers), in a container with host networking — Eloquent + Blade, OPcache, config/route/view cached, persistent PDO connections, `composer install --no-dev -o` |
 | Laravel + Octane | The same application on Octane 2.20 / FrankenPHP 1.12.7, 16 workers, app resident between requests. A **labelled reference row**, not "Laravel": it is a deployment choice that roughly doubles every result |
+| Laravel Rust | **0.1.2**, Laravel's own Rust framework (public beta since 2026-12-01: "releases before 1.0 may include breaking changes") on **Rust 1.100.0**, `cargo build --release` — **one process, 16 Tokio worker threads** (`TOKIO_WORKER_THREADS=16`; Axum 0.8.9, Tokio 1.54.1), one pool of 80 PostgreSQL connections (sqlx 0.9.1), MiniJinja 2.24 views, `APP_ENV=production`, request log off. A separate application serving the same seven workloads, not a server for the PHP one. The projected reads go through its query builder (a model query has no column projection; the model form returns the same bytes). Its stock web middleware stays in the request path minus CSRF, as in the PHP Laravel app: encrypted session cookie, security headers, trusted-hosts check |
 | Django | 6.1.1 on **Python 3.14.7**, gunicorn 26.2 with 16 workers — Django ORM + Django templates, `DEBUG=False`, persistent connections (`CONN_MAX_AGE`) |
 | FastAPI | 0.141.1 on Python 3.14.7 (Starlette 1.7), uvicorn 0.54 with 16 workers on uvloop + httptools — **SQLAlchemy 2.1.1 async + asyncpg 0.31 + Jinja2 3.1.6**: FastAPI ships no ORM and no view layer, so both were added, as for Express. The matched rows return a `Response` directly rather than paying for `jsonable_encoder`, which nothing else here pays for; the default path is a reference row |
 | Phoenix | 1.8.15 on **Elixir 1.20.4 / Erlang OTP 29**, Bandit 1.12.5 — **one OS process, 16 BEAM schedulers** (`+S 16:16`), Ecto SQL 3.14 + HEEx, `MIX_ENV=prod`, Phoenix's default `:browser` pipeline on the HTML rows, `force_ssl` removed (left in, every request is a 301 that a load generator counts as success) |
@@ -166,8 +184,8 @@ and nothing more), and a rebased control cannot settle it now.
 
 **CPU/req** is server CPU time per request, summed across every process of the stack (all 17
 for Rails, Express, AdonisJS and Django, and for Kemal's 16 processes and their launcher; 18 for FastAPI, whose uvicorn supervisor also spawns a
-`multiprocessing` resource tracker; php-fpm plus nginx for Laravel; a single process for Soli
-and for Phoenix, whose threads `/proc` already aggregates; every process in Mothership's
+`multiprocessing` resource tracker; php-fpm plus nginx for Laravel; a single process for Soli,
+Phoenix and Laravel Rust, whose threads `/proc` already aggregates; every process in Mothership's
 **session** for Shuttlebay — Mothership sits alone in its process group, its Ruby workers in
 another). For Soli the figure in parentheses
 adds SoliDB's own CPU for the same requests; PostgreSQL's CPU is **not** added to the other
@@ -189,6 +207,7 @@ column here — unlike req/s it barely moves with core count or client speed.
 | **Soli** | 573,411 | 0.87 ms | 22 µs | 13.2x |
 | Kemal + Jennifer + ECR | 566,686 | 1.20 ms | 24 µs | 13.1x |
 | Express + EJS + Sequelize | 306,503 | 1.25 ms | 47 µs | 7.1x |
+| Laravel Rust *(beta)* | 191,717 | 2.13 ms | 75 µs | 4.4x |
 | FastAPI + SQLAlchemy + Jinja2 | 176,502 | 2.16 ms | 85 µs | 4.1x |
 | Phoenix + Ecto + HEEx | 106,584 | 4.82 ms | 140 µs | 2.5x |
 | AdonisJS + Lucid + Edge | 67,484 | 5.87 ms | 228 µs | 1.6x |
@@ -219,6 +238,7 @@ response object, the header set, the write — and that is exactly what this row
 | Kemal + Jennifer + ECR | 513,106 | 1.33 ms | 27 µs | 15.6x |
 | Express + EJS + Sequelize | 149,354 | 1.76 ms | 101 µs | 4.5x |
 | Phoenix + Ecto + HEEx | 93,973 | 2.59 ms | 162 µs | 2.9x |
+| Laravel Rust *(beta)* | 75,297 | 5.46 ms | 203 µs | 2.3x |
 | FastAPI + SQLAlchemy + Jinja2 | 71,775 | 5.37 ms | 218 µs | 2.2x |
 | AdonisJS + Lucid + Edge | 65,695 | 5.42 ms | 234 µs | 2.0x |
 | Rails + Puma | 32,909 | 27.29 ms | 433 µs | 1.0x |
@@ -259,6 +279,7 @@ there, noted rather than normalised away.
 | Soli, SoliDB query cache off *(reference)* | 241,081 | 1.16 ms | 37 µs (64 incl. SoliDB) | 7.8x |
 | Kemal + Jennifer + ECR | 193,750 | 1.21 ms | 57 µs | 6.3x |
 | Express + EJS + Sequelize | 94,755 | 3.35 ms | 156 µs | 3.1x |
+| Laravel Rust *(beta)* | 85,156 | 3.55 ms | 167 µs | 2.8x |
 | Phoenix + Ecto + HEEx | 67,843 | 4.86 ms | 220 µs | 2.2x |
 | AdonisJS + Lucid + Edge | 44,781 | 7.91 ms | 341 µs | 1.5x |
 | Rails + Puma | 30,841 | 13.36 ms | 494 µs | 1.0x |
@@ -338,6 +359,7 @@ the only added variable.
 | Kemal + Jennifer + ECR | 192,564 | 1.28 ms | 59 µs | 7.7x |
 | Phoenix + Ecto + HEEx | 72,263 | 4.40 ms | 208 µs | 2.9x |
 | Express + EJS + Sequelize | 70,143 | 4.04 ms | 214 µs | 2.8x |
+| Laravel Rust *(beta)* | 48,161 | 6.28 ms | 305 µs | 1.9x |
 | AdonisJS + Lucid + Edge | 42,707 | 8.22 ms | 358 µs | 1.7x |
 | Rails + Puma | 25,024 | 15.92 ms | 616 µs | 1.0x |
 | Rails + Shuttlebay *(reference)* | 23,443 | 16.35 ms | 624 µs | 0.95x |
@@ -379,6 +401,7 @@ promises: survive a process crash, not a power cut. Neither column is "durable w
 |---|---:|---:|---:|---:|
 | **Soli** | 265,965 | 2.36 ms | 27 µs (41 incl. SoliDB) | 8.4x |
 | Phoenix + Ecto + HEEx | 124,305 | 3.65 ms | 114 µs | 3.9x |
+| Laravel Rust *(beta)* | 115,551 | 2.62 ms | 119 µs | 3.6x |
 | Kemal + Jennifer + ECR | 97,679 | 5.15 ms | 27 µs | 3.1x |
 | Express + EJS + Sequelize | 91,537 | 3.45 ms | 162 µs | 2.9x |
 | AdonisJS + Lucid + Edge | 53,772 | 6.83 ms | 282 µs | 1.7x |
@@ -401,6 +424,7 @@ rather than re-run until clean. The delete run on the same stack, later, returne
 | Phoenix + Ecto + HEEx | 123,792 | 3.57 ms | 114 µs | 3.3x |
 | Kemal + Jennifer + ECR | 107,399 | 11.19 ms | 15 µs | 2.9x |
 | Express + EJS + Sequelize | 85,882 | 3.83 ms | 173 µs | 2.3x |
+| Laravel Rust *(beta)* | 72,114 | 32.30 ms | 106 µs | 1.9x |
 | AdonisJS + Lucid + Edge | 58,444 | 6.36 ms | 259 µs | 1.6x |
 | Rails + Puma | 37,502 | 12.29 ms | 394 µs | 1.0x |
 | Rails + Shuttlebay *(reference)* | 30,633 | 25.01 ms | 429 µs | 0.99x |
@@ -414,6 +438,7 @@ rather than re-run until clean. The delete run on the same stack, later, returne
 | Stack | req/s | p99 | CPU/req | vs Rails | rows removed |
 |---|---:|---:|---:|---:|---:|
 | **Soli** | 187,715 | 3.02 ms | 30 µs (62 incl. SoliDB) | 4.9x | 87% of requests |
+| Laravel Rust *(beta)* | 86,485 | 26.59 ms | 103 µs | 2.2x | 94% of requests |
 | Phoenix + Ecto + HEEx | 82,431 | 28.99 ms | 117 µs | 2.1x | 94% of requests |
 | Express + EJS + Sequelize | 74,373 | 26.21 ms | 104 µs | 1.9x | 95% of requests |
 | Kemal + Jennifer + ECR | 67,995 | 10.23 ms | 14 µs | 1.8x | 95% of requests |
@@ -627,10 +652,11 @@ the first socket opens.
 
 | Stack | Processes | Idle | Under load |
 |---|---:|---:|---:|
-| Kemal + Jennifer + ECR | 17 (16 processes + launcher) | **44 MB** | 247 MB |
+| Laravel Rust *(beta)* | **1** (16 Tokio threads) | **24 MB** | **52 MB** |
+| Kemal + Jennifer + ECR | 17 (16 processes + launcher) | 44 MB | 247 MB |
 | Phoenix + Ecto + HEEx | **1** (16 BEAM schedulers) | 101 MB | 170 MB |
 | Laravel + php-fpm | 17 (fpm + nginx) | 104 MB | 146 MB |
-| **Soli** | 1 × 16 threads | 105 MB | **135 MB** |
+| **Soli** | 1 × 16 threads | 105 MB | 135 MB |
 | Rails + Shuttlebay *(reference)* | 18 (Mothership + fork + CoW) | 172 MB | 1,120 MB |
 | Rails + Puma | 17 (fork + CoW) | 221 MB | 1,157 MB |
 | Laravel + Octane *(reference)* | 16 resident workers | 331 MB | 335 MB |
@@ -639,6 +665,8 @@ the first socket opens.
 | AdonisJS + Lucid + Edge | 17 (fork + CoW) | 898 MB | 2,467 MB |
 | FastAPI + SQLAlchemy + Jinja2 | 18 (**spawn**, no CoW) | 1,013 MB | 1,044 MB |
 
+Laravel Rust's row comes from a cold restart in its 2026-12-01 session: a compiled binary with
+no runtime of its own to load, it holds the least memory on the page, idle and under load.
 Soli's row comes from a cold restart in the 2026-11-10 session, on 2.34.0 and SoliDB 2.9.3,
 and Shuttlebay's from the same restart, which put Puma at 197 MB idle and 1,335 MB under load;
 Kemal's from a cold restart right after the 2026-09-29 pass. Soli's idle figure was 112 MB on
@@ -648,10 +676,12 @@ measure for multi-process servers, because summing RSS counts every fork-shared 
 times. Every stack was **restarted immediately before this table**, and the restart was
 verified by process id; "under load" is read at the end of a 30 s run on the DB + HTML route.
 
-**Kemal is the smallest stack at rest** — 16 compiled Crystal processes and their shell
-launcher in 44 MB, no runtime or interpreter loaded — and grows the most in proportion under
-load, 5.6x to 247 MB. **Soli is the smallest under load**, 105 → 135 MB: its 16 workers are
-threads in one process, and it grows by 30 MB. Phoenix, one BEAM, grows by 69 MB; php-fpm
+**Laravel Rust is the smallest stack, at rest and under load** — one compiled Rust process,
+24 → 52 MB — the shape of Soli's row (16 threads in one process) without an interpreter or a
+VM to hold. Among the others, **Kemal is the smallest at rest** — 16 compiled Crystal processes
+and their shell launcher in 44 MB — and grows the most in proportion under load, 5.6x to
+247 MB. **Soli is the next smallest under load**, 105 → 135 MB: its 16 workers are threads in
+one process, and it grows by 30 MB. Phoenix, one BEAM, grows by 69 MB; php-fpm
 keeps almost nothing resident between requests because it rebuilds the framework for each
 one. Rails more than quintuples under load (221 → 1,157 MB), Express more than doubles, and
 AdonisJS reaches 2.5 GB. FastAPI is the row where the process model, not the libraries, is

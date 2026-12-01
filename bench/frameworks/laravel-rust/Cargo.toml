@@ -1,0 +1,22 @@
+[package]
+name = "laravel-rust-bench"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Its own workspace: this app is not a member of the Soli repository's root
+# Cargo workspace, and keeps its own Cargo.lock.
+[workspace]
+
+[[bin]]
+name = "laravel-rust-bench"
+path = "src/main.rs"
+
+[dependencies]
+# The crate is published as `laravel-rust`; its library is `laravel`. Default
+# features (minijinja views, inertia) stay on, as `laravel new` leaves them.
+laravel-rust = { version = "=0.1.2", features = ["database-postgres"] }
+serde = { version = "1", features = ["derive"] }
+# Already in laravel-rust's dependency tree; draws the write keys.
+fastrand = "2"

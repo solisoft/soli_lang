@@ -16,8 +16,15 @@ workloads over the same data, and every one runs **16 workers**.
 | [FastAPI](fastapi/) | 5103 | uvicorn, 16 workers (uvloop) | SQLAlchemy 2.0 async + asyncpg / Jinja2 |
 | [Phoenix](phoenix/) | 5104 | Bandit, **1 OS process / 16 BEAM schedulers** | Ecto / HEEx |
 | Rails + Shuttlebay *(reference)* | 5106 | Mothership + Shuttlebay, 16 workers × 5 threads | the [Rails](rails/) app, unchanged |
+| [Laravel Rust](laravel-rust/) | 5107 | one process, 16 Tokio worker threads (Axum) | Laravel Rust models / MiniJinja |
 
 **5101 is taken** — it is Octane's `--admin-port`, so a new stack starts at 5103.
+
+**Laravel Rust** (5107) is Laravel's own Rust framework (Axum + Tokio, public beta
+since 2026-12-01), not a server for the PHP app: [`laravel-rust/`](laravel-rust/) is a
+separate app serving the same seven workloads. Like Phoenix and Soli it is one OS
+process with 16 worker threads. It is built once (see its README) and, like Kemal,
+not started by default: `STACKS="lrust" ./start.sh`, then `STACKS="lrust" ./sweep.sh`.
 
 **Rails + Shuttlebay** is a reference row like Octane: the same Rails app served by
 [Shuttlebay](https://github.com/seuros/shuttlebay) 0.2.0 behind Mothership (guardship

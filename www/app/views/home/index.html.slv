@@ -532,6 +532,10 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
                 <div class="bar-meta"><span class="stack-name">Express (Node 26)</span><strong><span data-served>70,143</span> req/s<span class="p99">p99 4.04 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill" style="width: 25.15%;"></div></div>
               </div>
+              <div class="bar-item" data-max="48161">
+                <div class="bar-meta"><span class="stack-name">Laravel Rust (beta)</span><strong><span data-served>48,161</span> req/s<span class="p99">p99 6.28 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 17.27%;"></div></div>
+              </div>
               <div class="bar-item" data-max="25024">
                 <div class="bar-meta"><span class="stack-name">Rails 8 + Puma</span><strong><span data-served>25,024</span> req/s<span class="p99">p99 15.92 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill" style="width: 8.97%;"></div></div>

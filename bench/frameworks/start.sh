@@ -20,7 +20,7 @@ export PATH="$HOME/.local/share/gem/ruby/3.4.0/bin:$PATH"
 # as before (shuttlebay only where the bundle provides `mothership`).
 want() { [ -z "${STACKS:-}" ] || [[ " $STACKS " == *" $1 "* ]]; }
 declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [octane]=5100
-                 [django]=5099 [fastapi]=5103 [phoenix]=5104 [shuttlebay]=5106)
+                 [django]=5099 [fastapi]=5103 [phoenix]=5104 [shuttlebay]=5106 [lrust]=5107)
 
 # Only ever kill the benchmark stacks — never a dev fleet sharing this box.
 for p in $(pgrep -x soli 2>/dev/null); do
@@ -33,7 +33,7 @@ done
 # Soli is killed by port as well: the pgrep above matches a binary named exactly
 # `soli`, so a SOLI_BIN called anything else survived every restart, the new
 # server lost the bind, and "freshly restarted" readings came from the old one.
-for port in 5080 5081 5096 5097 5103 5104 5106; do
+for port in 5080 5081 5096 5097 5103 5104 5106 5107; do
   lp=$(ss -ltnp 2>/dev/null | grep ":$port " | grep -oP 'pid=\K[0-9]+' | head -1)
   [ -n "$lp" ] && kill -9 -- -"$(ps -o pgid= -p "$lp" | tr -d ' ')" 2>/dev/null
 done
@@ -80,6 +80,9 @@ want django && ( cd "$HERE/django"  && on_server_cpus setsid nohup python3 -m gu
 # The flags live in each stack's start-bench.sh so there is one copy of them.
 want fastapi && ( on_server_cpus setsid nohup "$HERE/fastapi/start-bench.sh" > /tmp/bench-fastapi.log 2>&1 </dev/null & )
 want phoenix && ( on_server_cpus setsid nohup "$HERE/phoenix/start-bench.sh" > /tmp/bench-phoenix.log 2>&1 </dev/null & )
+# Laravel Rust needs its binary built first (laravel-rust/README.md), so it starts
+# only when named: STACKS="lrust" (or "laravel octane lrust").
+[[ " ${STACKS:-} " == *" lrust "* ]] && ( on_server_cpus setsid nohup "$HERE/laravel-rust/start-bench.sh" > /tmp/bench-lrust.log 2>&1 </dev/null & )
 
 # Health: the seven matched stacks by default; with STACKS, exactly those named.
 if [ -n "${STACKS:-}" ]; then

@@ -88,7 +88,7 @@ printf '%-10s %10s %12s   %s\n' stack idle 'under load' method
 # supervisor's pgid.
 # STACKS narrows the table to some stacks, as it does for sweep.sh. Kemal is in
 # the list but, like its HTTP rows, needs kemal/start-bench.sh started by hand.
-for e in soli:5080 rails:5096 express:5097 laravel:5098 octane:5100 django:5099 adonis:5102 fastapi:5103 phoenix:5104 kemal:5105 shuttlebay:5106; do
+for e in soli:5080 rails:5096 express:5097 laravel:5098 octane:5100 django:5099 adonis:5102 fastapi:5103 phoenix:5104 kemal:5105 shuttlebay:5106 lrust:5107; do
   n=${e%%:*}; p=${e##*:}
   [ -n "${STACKS:-}" ] && [[ " $STACKS " != *" $n "* ]] && continue
   case "$n" in laravel | octane) method="cgroup" ;; *) method="PSS" ;; esac
