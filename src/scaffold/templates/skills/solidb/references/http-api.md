@@ -877,6 +877,29 @@ or earlier: the routes answer 404.
     and move data first; `numShards` is applied as asked (writes to the
     collection `503 "… is being resharded"` while documents move);
     `replicationFactor` above the node count → `400`.
+  - **Zones: documents kept on the nodes of their zone** (observed after
+    3.1.2 on a throwaway node started `--zone eu`, and with `faults zones`,
+    5 nodes, 2026-12-01, card #1130). Start each node with `--zone <name>`
+    (or `SOLIDB_ZONE`), then create the collection with
+    `{"name":"users","numShards":2,"zones":{"field":"country","map":{"FR":"eu","DE":"eu"}}}`
+    (optional `"default":"eu"` for unmapped values and documents without
+    the field). A zone no node announces → `400 "no node of zone 'us' is
+    known: start its nodes with --zone us"`; `numShards` must be a multiple
+    of the zone count. The key carries the zone value: `POST` of
+    `{"country":"FR"}` → `_key` `"FR:01a2…"`; `{"_key":"DE:7"}` → stored with
+    `country:"DE"` added; `{"_key":"FR:8","country":"DE"}` and
+    `{"_key":"9","country":"FR"}` → `400 "the key … must start with
+    'DE:'/'FR:' …"`; `{"country":"JP"}` → `400 "'country' value 'JP' has no
+    zone"`; no field and no default → `400 "… needs 'country' …"`. An update
+    to a value of the same zone is accepted; to another zone → `400
+    "'country' cannot move the document 'DE:7' to another zone …: insert it
+    again under a key starting with 'US:', then remove this one"`. SDBQL
+    `INSERT {country:"DE"} INTO users` makes `DE:…` keys too. Not done: a
+    request through a node of another zone passes through it in memory;
+    queries read every zone; transactions and unique values go through the
+    one cluster writer. From the code, unverified: a driver (MessagePack)
+    document command on a sharded collection is refused ("use a query"),
+    and driver queries go through the shards.
   - **Sharded collections: through 3.1.2 a transaction loses its writes to
     one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
     staged, the commit answers `committed`, and no node has the documents.
