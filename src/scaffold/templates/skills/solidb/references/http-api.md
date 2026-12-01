@@ -836,17 +836,26 @@ or earlier: the routes answer 404.
     both commit and it ends at 900, not 800. A unique index is not checked
     across nodes: the same value inserted on two nodes ends up twice on
     every node.
-  - After 3.1.2 every transaction runs on the **writer node** (the live node
-    with the lowest id). Any node passes transaction requests on to it,
+  - After 3.1.2 every transaction runs on the **writer node**, elected by a
+    majority of the cluster (it holds a lease the others renew; a live
+    writer keeps its place). Any node passes transaction requests on to it,
     HTTP and native driver alike, so a tx id works on every node; the begin
     response names the writer in `node`; the commit is answered once the
     writes are back on the receiving node (~3.5 ms extra off the writer).
     The second of two conflicting serializable transactions gets `409`. A
     unique value is claimed on the writer, transaction or not: the same
     value through another node → `400` "Unique constraint violated: … held
-    by document '…'". Writer unreachable → `503` for transactions, refusal
-    for writes setting a unique value. Plain writes (no transaction) are
-    still taken by any node, last write wins.
+    by document '…'". No writer elected (the first ~5 s of a new
+    cluster, a node that has just started, a few seconds after the writer
+    is lost or paused) → `503` "no writer node is elected right now …; try
+    again in a few seconds" on `begin`, and `503` "unique values are
+    checked by the writer node, and none is elected right now" on a write
+    setting a unique value: retry. Observed on a 3-node cluster
+    (2026-12-01, `faults cluster`): writes resume 4–15 s after the writer
+    is killed or paused. Replication is still asynchronous: a commit the
+    writer acknowledged just before it crashed can be missing until it
+    returns, then applied over newer writes. Plain writes (no transaction)
+    are still taken by any node, last write wins.
   - **Sharded collections: through 3.1.2 a transaction loses its writes to
     one.** `INSERT` (SDBQL or `…/transaction/{id}/document/{coll}`) is
     staged, the commit answers `committed`, and no node has the documents.
