@@ -439,8 +439,8 @@ soli-pdf = { path = "pdf", optional = true }
 #   [patch."https://github.com/solisoft/eui"]
 #   eui-proto  = { path = "../eui/crates/eui-proto" }
 #   eui-client = { path = "../eui/crates/eui-client" }
-eui-proto = { git = "https://github.com/solisoft/eui", rev = "36fd450", optional = true }
-eui-client = { git = "https://github.com/solisoft/eui", rev = "36fd450", optional = true }
+eui-proto = { git = "https://github.com/solisoft/eui", rev = "a6222fd", optional = true }
+eui-client = { git = "https://github.com/solisoft/eui", rev = "a6222fd", optional = true }
 # The score engraver is not compiled in: the application ships it as a
 # WebAssembly module (`soli.toml`, `[eui] score_wasm`), built at its own
 # eui-score pin, and `serve::eui::engraver` runs it with wasmtime — a fix to

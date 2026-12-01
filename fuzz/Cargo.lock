@@ -1724,12 +1724,12 @@ dependencies = [
 [[package]]
 name = "eui-proto"
 version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=36fd450#36fd4506e83ec91cd3ad09e0997a6f0b12899fa3"
+source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
 
 [[package]]
 name = "eui-score"
 version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=36fd450#36fd4506e83ec91cd3ad09e0997a6f0b12899fa3"
+source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
 dependencies = [
  "serde_json",
 ]
