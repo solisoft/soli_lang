@@ -311,6 +311,20 @@ Post.create(this._permit_params(params))</code></pre>
             </div>
 
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <code class="text-amber-400 font-mono text-sm">security/tenant-scope</code>
+                <p class="text-gray-400 mt-2">Two checks for <a href="/docs/database/multi-tenant" class="text-amber-400 hover:underline">row-level multi-tenancy</a>. An <code>across_tenants(&hellip;)</code> with no reason, or a blank one, is flagged. On a model declared <code>tenant_owned("customer_id")</code> (in its class body, or a concern&rsquo;s <code>included do &hellip; end</code>), a chain starting with <code>Model.find(&hellip;)</code>, <code>Model.all</code>, <code>Model.count</code>, <code>Model.find_by("other", &hellip;)</code> or a <code>Model.where</code> whose literal never names the tenant field is flagged: it raises at run time. A chain is fine once anything in it scopes it (a <code>where</code> / <code>find_by</code> on the tenant field, a scope, <code>find_in</code>, <code>across_tenants("reason")</code>); a condition the linter cannot read is left alone. <code>soli lint</code> reads <code>app/models</code> to know the tenant-owned models; the editor knows only the open file&rsquo;s. Specs and code inside <code>across_tenants("&hellip;") do &hellip; end</code> are not checked for queries.</p>
+                <pre class="mt-3"><code class="language-soli text-sm"># Bad
+Action.find(key)
+Action.where({"status": "open"}).all
+Action.across_tenants("").count
+
+# Good
+Action.find_in(customer_id, key)
+Action.for_customer(customer_id).where({"status": "open"})
+Action.across_tenants("nightly billing export").count</code></pre>
+            </div>
+
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-amber-400 font-mono text-sm">idiom/manual-find-guard</code>
                 <p class="text-gray-400 mt-2"><code>Model.find</code> raises <code>RecordNotFound</code> on a miss (which the request handler turns into a 404), so a nil-check on its result never runs. Drop it, or use <code class="text-amber-400">find_by</code> / <code class="text-amber-400">first_by</code> when you want a nil result. Only <code>.find</code> on a class name (<code>Post.find</code>, <code>Admin::User.find</code>) is checked: <code>Array#find</code>, <code>Hash#find</code>, <code>XmlNode#find</code> and a query chain's <code>.find { … }</code> return nil on a miss, so a guard after <code>doc.find("item")</code> or <code>@doc.find(…)</code> is left alone.</p>
                 <pre class="mt-3"><code class="language-soli text-sm"># Bad - dead code: .find already raised

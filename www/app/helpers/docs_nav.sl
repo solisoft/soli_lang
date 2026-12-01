@@ -67,6 +67,7 @@ def docs_nav_sections()
       "items": [
         { "path": "/docs/database/configuration", "label": "Configuration" },
         { "path": "/docs/database/multi-database", "label": "Multiple Databases" },
+        { "path": "/docs/database/multi-tenant", "label": "Multi-tenant (row-level)" },
         { "path": "/docs/database/postgres", "label": "PostgreSQL" },
         { "path": "/docs/database/mysql", "label": "MySQL" },
         { "path": "/docs/database/sqlite", "label": "SQLite" },

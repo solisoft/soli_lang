@@ -23,6 +23,9 @@ pub struct LoggedQuery {
     /// Whether this query ran on a read replica (`db::roles`). Always
     /// `false` for an app without replicas.
     pub replica: bool,
+    /// The `across_tenants("…")` reason this query ran under, when it read a
+    /// `tenant_owned` model across tenants (`tenant_guard`).
+    pub tenant_bypass: Option<String>,
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -71,6 +74,7 @@ pub fn record(
 
     let grouped = super::batch::in_block();
     let replica = crate::db::roles::on_replica();
+    let tenant_bypass = super::tenant_guard::active_reason();
     LOG.with(|l| {
         let mut log = l.borrow_mut();
         if log.len() >= MAX_LOGGED_PER_REQUEST {
@@ -83,6 +87,7 @@ pub fn record(
             duration_ms,
             grouped,
             replica,
+            tenant_bypass,
         })
     });
 }

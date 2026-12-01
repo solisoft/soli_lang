@@ -235,6 +235,7 @@ pub static LINT_RULES: &[LintRule] = &[
     LintRule { id: "idiom/redundant-template-escape", summary: "In a view, `<%= h(x) %>` (or another escape helper) escapes twice: `<%= %>` already HTML-escapes. Write `<%= x %>`, or `<%- %>` for HTML you built yourself." },
     LintRule { id: "idiom/manual-find-guard", summary: "A nil-check after `Model.find` is dead code: `find` raises RecordNotFound (E0601). Use `find_by` / `first_by` for \"or nil\"." },
     LintRule { id: "security/unfiltered-mass-assignment", summary: "`Model.create(params)`, `update` or `create_many` with raw request params in a controller or service persists every key an attacker sends. Whitelist with `permit` first." },
+    LintRule { id: "security/tenant-scope", summary: "`across_tenants` needs a non-blank reason. On a `tenant_owned` model (its class body, or a concern's `included do … end`), `Model.find`, `.all`, `.count`, and `.where` / `.find_by` on literals that never name the tenant field raise at run time: use `find_in(tenant, key)`, a `where` on the tenant field or a scope, or `across_tenants(\"reason\")`." },
     LintRule { id: "component/props", summary: "A component's `props(...)` uses string-literal names, with no duplicates." },
     LintRule { id: "docs/openapi", summary: "A mistake in an action's OpenAPI doc comments: an unknown tag, a `@response` with no status, a `@param` with no name, or JSON that does not parse." },
 ];

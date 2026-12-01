@@ -13,7 +13,7 @@ impl Interpreter {
         &mut self,
         query: &str,
         interpolations: &Vec<crate::ast::expr::SdqlInterpolation>,
-        _span: Span,
+        span: Span,
     ) -> RuntimeResult<Value> {
         // Resolve each `#{var}` interpolation to its current value. Only
         // variables that actually exist in scope are bound (matching the
@@ -27,7 +27,7 @@ impl Interpreter {
                 binds.push((var_name.to_string(), value));
             }
         }
-        Ok(run_sdql_block(query, &binds))
+        run_sdql_block(query, &binds).map_err(|message| RuntimeError::General { message, span })
     }
 
     /// Evaluate an interpolated string expression.
@@ -96,7 +96,10 @@ impl Interpreter {
 /// its runtime value; every `#{name}` placeholder in `query` is rewritten to a
 /// `@name` AQL bind param. Empty binds → no-bind execution. On a query error
 /// the result is a `"Error: ..."` string (callers guard with `type(rows)`).
-pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Value {
+///
+/// A `tenant_owned` model's collection scanned without a FILTER on its tenant
+/// field is refused before the query runs (`tenant_guard::check_raw_sdbql`).
+pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Result<Value, String> {
     use crate::interpreter::builtins::model::crud::{
         exec_async_query, exec_async_query_with_binds, json_to_value,
     };
@@ -112,7 +115,14 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Value {
         processed_query = processed_query.replace(&placeholder, &sdbql_var);
     }
 
-    if bind_vars.is_empty() {
+    if crate::interpreter::builtins::model::tenant_guard::any_declared() {
+        crate::interpreter::builtins::model::tenant_guard::check_raw_sdbql(
+            &processed_query,
+            &|name: &str| bind_vars.get(name).cloned(),
+        )?;
+    }
+
+    Ok(if bind_vars.is_empty() {
         exec_async_query(processed_query)
     } else {
         match exec_async_query_with_binds(processed_query, Some(bind_vars)) {
@@ -122,7 +132,7 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Value {
             }
             Err(e) => Value::String(format!("Error: {}", e).into()),
         }
-    }
+    })
 }
 
 /// Convert a Value to serde_json::Value for bind vars.

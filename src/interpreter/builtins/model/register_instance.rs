@@ -1004,6 +1004,8 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                 min_depth: spec.min_depth,
                 max_depth: spec.max_depth,
             });
+            // Starts at a loaded record: the tenant anchor (`tenant_guard`).
+            qb.tenant_anchored = true;
             Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
         })),
     );

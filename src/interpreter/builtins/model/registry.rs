@@ -778,6 +778,8 @@ pub fn sti_type_names(class_name: &str) -> Vec<String> {
 /// Register a model class for lazy relation conversion.
 /// Called when model classes are set up.
 pub fn register_model_class(class_name: &str, class: Rc<Class>) {
+    // The class body about to run makes the declaration anew.
+    super::tenant_guard::forget_class(class_name);
     // STI: a model inheriting from another user model. Record the parent
     // link and copy the parent's metadata down — the child's own class-body
     // DSL runs *after* this registration and appends on top, so declaration
@@ -828,6 +830,7 @@ pub fn clear_model_classes() {
     ENUM_FIELDS.with(|fields| fields.borrow_mut().clear());
     VALUE_FIELDS.with(|fields| fields.borrow_mut().clear());
     PART_OF.with(|m| m.borrow_mut().clear());
+    super::tenant_guard::clear();
     super::state_machine::clear();
 }
 
@@ -845,6 +848,7 @@ pub fn clear_all_model_registries() {
     MODEL_CLASSES.with(|classes: &RefCell<HashMap<String, Rc<Class>>>| {
         classes.borrow_mut().clear();
     });
+    super::tenant_guard::clear();
     super::state_machine::clear();
 }
 

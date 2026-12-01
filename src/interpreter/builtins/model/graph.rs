@@ -487,6 +487,8 @@ pub fn build_traverse_qb_from_seed(
         min_depth,
         max_depth,
     });
+    // Starts at a loaded record: the tenant anchor (`tenant_guard`).
+    qb.tenant_anchored = true;
     Ok(qb)
 }
 

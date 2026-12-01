@@ -299,6 +299,7 @@ pub mod rerank;
 pub mod scopes;
 pub mod search;
 pub mod state_machine;
+pub mod tenant_guard;
 pub mod translated;
 pub mod uploaders;
 pub mod validation;

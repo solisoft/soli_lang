@@ -68,7 +68,31 @@ impl Interpreter {
             })
             .collect();
 
+        // `tenant_owned`: a method that runs the query checks it names one
+        // tenant first, so the error points at the call. The guard tags the
+        // queries it issues with an `across_tenants` reason, if any.
+        let _tenant = if crate::interpreter::builtins::model::tenant_guard::any_declared()
+            && runs_query(method_name)
+        {
+            crate::interpreter::builtins::model::tenant_guard::check_builder(
+                &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                method_name,
+            )
+            .map_err(|message| RuntimeError::General { message, span })?
+        } else {
+            None
+        };
+
         match method_name {
+            // `.find(key)`: the record with that key among the chain's rows.
+            // With a block, `find` is the array method below.
+            "find"
+                if arguments.len() == 1
+                    && matches!(arguments[0], Value::String(_) | Value::Int(_)) =>
+            {
+                self.qb_find_key(qb, arguments, span)
+            }
+            "find_by" => self.qb_find_by(qb, arguments, span),
             "create" => self.qb_create(qb, arguments, span),
             "where" => self.qb_where(qb, arguments, span),
             "where_translated" => {
@@ -211,6 +235,88 @@ impl Interpreter {
                 span,
             )),
         }
+    }
+
+    /// `.find(key)` on a chain: the record with that key among its rows, or
+    /// RecordNotFound (a 404) like `Model.find`.
+    fn qb_find_key(
+        &mut self,
+        qb: soli_core::opaque::OpaqueCell,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        let key = match &arguments[0] {
+            Value::Int(n) => n.to_string(),
+            Value::String(s) => s.to_string(),
+            other => other.to_string(),
+        };
+        let class_name = crate::interpreter::symbol::symbol_string(
+            qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                .class_name,
+        )
+        .unwrap_or("record")
+        .to_string();
+        let mut pairs = crate::interpreter::value::HashPairs::default();
+        pairs.insert(
+            crate::interpreter::value::HashKey::String("_key".into()),
+            Value::String(key.as_str().into()),
+        );
+        let filtered = self.qb_where(qb, vec![Value::Hash(Rc::new(RefCell::new(pairs)))], span)?;
+        let Value::QueryBuilder(filtered) = filtered else {
+            return Err(RuntimeError::type_error("find(key): not a query", span));
+        };
+        let found = execute_query_builder_first(
+            &filtered.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+        )
+        .force_checked()
+        .and_then(|v| crate::interpreter::builtins::model::raise_query_failure(v, false))
+        .map_err(|message| RuntimeError::General { message, span })?;
+        match found {
+            Value::Null => Err(RuntimeError::General {
+                message: format!(
+                    "{}{} with id '{}' not found",
+                    RuntimeError::RECORD_NOT_FOUND_MARKER,
+                    class_name,
+                    key
+                ),
+                span,
+            }),
+            record => Ok(record),
+        }
+    }
+
+    /// `.find_by(field, value)` on a chain: its first row with that value,
+    /// or nil.
+    fn qb_find_by(
+        &mut self,
+        qb: soli_core::opaque::OpaqueCell,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        let (Some(Value::String(field)), Some(value), 2) =
+            (arguments.first(), arguments.get(1), arguments.len())
+        else {
+            return Err(RuntimeError::type_error(
+                "find_by(field, value) expects a field name and a value",
+                span,
+            ));
+        };
+        let mut pairs = crate::interpreter::value::HashPairs::default();
+        pairs.insert(
+            crate::interpreter::value::HashKey::String(field.clone()),
+            value.clone(),
+        );
+        let filtered = self.qb_where(qb, vec![Value::Hash(Rc::new(RefCell::new(pairs)))], span)?;
+        let Value::QueryBuilder(filtered) = filtered else {
+            return Err(RuntimeError::type_error("find_by: not a query", span));
+        };
+        let found = execute_query_builder_first(
+            &filtered.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+        );
+        found
+            .force_checked()
+            .and_then(|v| crate::interpreter::builtins::model::raise_query_failure(v, false))
+            .map_err(|message| RuntimeError::General { message, span })
     }
 
     /// `owner.comments.create({...})` — create a child through the relation
@@ -407,6 +513,8 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         if new_pred.is_none() {
             new_qb.has_raw_where = true;
         }
+        // A new condition, perhaps new binds: the tenant check runs again.
+        new_qb.tenant_verified.set(false);
         if let Some(existing_filter) = &new_qb.filter {
             new_qb.filter = Some(format!("({}) AND ({})", existing_filter, filter));
         } else {
@@ -2050,4 +2158,52 @@ fn raise_refused_write(result: Value, span: Span) -> RuntimeResult<Value> {
         }),
         done => Ok(done),
     }
+}
+
+/// The builder methods that run the query (rather than refine it): what the
+/// `tenant_owned` guard checks before they run.
+fn runs_query(method_name: &str) -> bool {
+    matches!(
+        method_name,
+        "all"
+            | "first"
+            | "count"
+            | "paginate"
+            | "delete_all"
+            | "update_all"
+            | "find_each"
+            | "in_batches"
+            | "find_in_batches"
+            | "length"
+            | "len"
+            | "size"
+            | "each"
+            | "map"
+            | "filter"
+            | "reduce"
+            | "find"
+            | "any?"
+            | "all?"
+            | "sort"
+            | "sort_by"
+            | "reverse"
+            | "uniq"
+            | "compact"
+            | "compact_blank"
+            | "flatten"
+            | "last"
+            | "empty?"
+            | "includes?"
+            | "contains"
+            | "contains?"
+            | "sample"
+            | "shuffle"
+            | "take"
+            | "drop"
+            | "zip"
+            | "to_string"
+            | "to_json"
+            | "to_a"
+            | "to_array"
+    )
 }

@@ -317,6 +317,7 @@ starts_with
 state_machine
 store_attachment
 table
+tenant_owned
 test_server_running
 test_server_start
 test_server_stop

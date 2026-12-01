@@ -91,6 +91,30 @@
       ]
     },
     {
+      "title": "Multi-tenant (row-level)",
+      "type": "page",
+      "category": "Database",
+      "path": "/docs/database/multi-tenant",
+      "signature": "tenant_owned(\"customer_id\") \u00b7 across_tenants(reason)",
+      "description": "Row-level multi-tenancy guard: a query on a tenant_owned model that is not limited to one tenant is refused at runtime; across_tenants(reason) crosses tenants on purpose, traced; SOLI_TENANT_GUARD raise/log/off.",
+      "keywords": [
+        "tenant",
+        "multi-tenant",
+        "multitenancy",
+        "row-level",
+        "tenant_owned",
+        "across_tenants",
+        "find_in",
+        "customer_id",
+        "SOLI_TENANT_GUARD",
+        "tenant-guard",
+        "tenant-scope",
+        "security/tenant-scope",
+        "isolation",
+        "saas"
+      ]
+    },
+    {
       "title": "PostgreSQL",
       "type": "page",
       "category": "Database",

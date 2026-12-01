@@ -1364,6 +1364,7 @@ impl Vm {
             NativeSpecial::AfterCommit => return self.call_after_commit_block(args, span),
             NativeSpecial::WithTenant => return self.call_with_tenant_block(args, span),
             NativeSpecial::WithRole => return self.call_with_role_block(args, span),
+            NativeSpecial::AcrossTenants => return self.call_across_tenants_block(args, span),
             _ => {}
         }
         // `Xml.build(…) do |root| … end`, `node.add(…) do |child| … end`.
@@ -1540,6 +1541,31 @@ impl Vm {
             || self.invoke_callable(block.clone(), &[], span),
             general,
         )?;
+        self.push(result);
+        Ok(())
+    }
+
+    /// `across_tenants("why") do … end` — see the tree-walker's
+    /// `try_evaluate_across_tenants`.
+    fn call_across_tenants_block(
+        &mut self,
+        mut args: Vec<Value>,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let block = match args.pop() {
+            Some(block) if Self::is_callable_block(&block) && args.len() == 1 => block,
+            _ => {
+                return Err(RuntimeError::new(
+                    "across_tenants(\"why\") takes a block: across_tenants(\"why\") do … end, \
+                     or Model.across_tenants(\"why\") for one query",
+                    span,
+                ))
+            }
+        };
+        let reason = crate::interpreter::builtins::model::tenant_guard::reason_from(args.first())
+            .map_err(|message| RuntimeError::General { message, span })?;
+        let _bypass = crate::interpreter::builtins::model::tenant_guard::BlockBypass::enter(reason);
+        let result = self.invoke_callable(block, &[], span)?;
         self.push(result);
         Ok(())
     }
@@ -5224,6 +5250,7 @@ result = [a, out, b, len("xyz")]
             ("after_commit", NativeSpecial::AfterCommit),
             ("with_tenant", NativeSpecial::WithTenant),
             ("with_role", NativeSpecial::WithRole),
+            ("across_tenants", NativeSpecial::AcrossTenants),
             ("render_json", NativeSpecial::RenderJson),
             ("assert_raises", NativeSpecial::AssertRaises),
             ("defined", NativeSpecial::Defined),

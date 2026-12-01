@@ -440,6 +440,13 @@ impl Interpreter {
                     return Ok(result);
                 }
             }
+            // `across_tenants("why") do … end`: the block's queries may cross
+            // the tenants of `tenant_owned` models.
+            if name == "across_tenants" {
+                if let Some(result) = self.try_evaluate_across_tenants(arguments, span)? {
+                    return Ok(result);
+                }
+            }
             // `with_role("reading") do … end`: the block's reads may use a replica.
             if name == "with_role" {
                 if let Some(result) = self.try_evaluate_with_role(arguments, span)? {
@@ -2126,6 +2133,33 @@ impl Interpreter {
             general,
         )
         .map(Some)
+    }
+
+    /// `across_tenants("why") do … end`: the block's queries on `tenant_owned`
+    /// models may read every tenant, for that reason. `Ok(None)` without a
+    /// block, so the call reaches the native and its usage error.
+    fn try_evaluate_across_tenants(
+        &mut self,
+        arguments: &[Argument],
+        span: Span,
+    ) -> RuntimeResult<Option<Value>> {
+        let [Argument::Positional(reason), Argument::Block(block_expr) | Argument::Positional(block_expr)] =
+            arguments
+        else {
+            return Ok(None);
+        };
+        let reason = self.evaluate(reason)?;
+        let block = self.evaluate(block_expr)?;
+        if !matches!(
+            block,
+            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
+        ) {
+            return Ok(None);
+        }
+        let reason = crate::interpreter::builtins::model::tenant_guard::reason_from(Some(&reason))
+            .map_err(|message| RuntimeError::General { message, span })?;
+        let _bypass = crate::interpreter::builtins::model::tenant_guard::BlockBypass::enter(reason);
+        self.call_value(block, Vec::new(), span).map(Some)
     }
 
     /// `with_role(role) do … end`: the block under that database role, then the

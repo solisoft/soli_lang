@@ -2933,6 +2933,17 @@ let top_ten     = User.recent.where("verified = @v", { "v": true }).all
 
 Scopes compose: `User.active.recent` chains both closures' refinements. See [Metaprogramming](metaprogramming.md#named-scopes) for the underlying mechanism.
 
+## Tenant-owned models (row-level multi-tenancy)
+
+When customers share collections and a field on each row (`customer_id`) tells
+them apart, declare the model `tenant_owned("customer_id")` — in its class body,
+or once in a concern's `included do … end`. Soli then refuses, at runtime, any
+query on it that is not limited to one tenant (`Action.find(key)`,
+`Action.count`, a `where` without `customer_id == …`), and
+`Model.across_tenants("reason")` marks the queries that cross tenants on purpose.
+`Model.find_in(tenant, key)` reads a record by key within a tenant. See
+[Multi-tenant (row-level)](multi-tenant.md).
+
 ## Soft Delete
 
 Mark records as deleted without removing them:
@@ -3933,6 +3944,7 @@ Returns an `Array<Hash>` of queries executed during the **current request**. The
 | `bind_vars` | `Hash` or `null` | The bind variables, or `null` if the query had none |
 | `duration_ms` | `Float` | Wall-clock time the query took, in milliseconds |
 | `replica` | `Bool` | Whether it ran on a read replica — only present when a connection has [read replicas](multi-database.md#read-replicas) |
+| `tenant_bypass` | `String` | The reason given to `across_tenants` when the query ran under it — only present then. See [Multi-tenant](multi-tenant.md#crossing-tenants-on-purpose) |
 
 In production (without `--dev`), `dev_queries()` always returns an empty array — the executor skips logging entirely, so there's no overhead.
 

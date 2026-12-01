@@ -2631,6 +2631,8 @@ impl Interpreter {
             | "aggregate" | "having" | "median" | "stddev" | "variance" | "count_distinct"
             // Batch iteration — streams the result set instead of materializing it.
             | "find_each" | "in_batches" | "find_in_batches"
+            // Key and field lookups within the chain.
+            | "find_by"
             // Enumerable-style array passthrough — materializes on call.
             | "length" | "len" | "size" | "each" | "map" | "filter" | "reduce" | "find"
             | "any?" | "all?" | "sort" | "sort_by" | "reverse" | "uniq" | "compact"

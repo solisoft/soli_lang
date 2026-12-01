@@ -56,6 +56,7 @@ get("/docs/core-concepts/feature-flags", "docs#core_concepts_feature_flags")
 # Database
 get("/docs/database/configuration", "docs#database_configuration")
 get("/docs/database/multi-database", "docs#database_multi_database")
+get("/docs/database/multi-tenant", "docs#database_multi_tenant")
 get("/docs/database/postgres", "docs#database_postgres")
 get("/docs/database/mysql", "docs#database_mysql")
 get("/docs/database/sqlite", "docs#database_sqlite")

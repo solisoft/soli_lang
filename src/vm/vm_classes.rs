@@ -306,6 +306,13 @@ impl Vm {
             "each" | "map" | "filter" | "reduce" | "find" | "any?" | "all?" | "sort_by"
                 if args.iter().any(Value::is_callable) =>
             {
+                // `tenant_owned`: checked here so the error names `each`,
+                // not the `all` it runs on.
+                let _tenant = crate::interpreter::builtins::model::tenant_guard::check_builder(
+                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                    name,
+                )
+                .map_err(|e| RuntimeError::new(e, span))?;
                 let rows = crate::interpreter::builtins::model::execute_query_builder(
                     &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
                 )

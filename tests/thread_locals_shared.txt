@@ -153,6 +153,10 @@ src/interpreter/builtins/model/registry.rs VALUE_FIELDS
 src/interpreter/builtins/model/registry.rs PART_OF
 src/interpreter/builtins/model/registry.rs TRANSACTION_ROOTS
 src/interpreter/builtins/model/registry.rs STI_PARENTS
+src/interpreter/builtins/model/tenant_guard.rs OWNED
+src/interpreter/builtins/model/tenant_guard.rs OWNED_COLLECTIONS
+src/interpreter/builtins/model/tenant_guard.rs MODE_OVERRIDE
+crates/soli-lint/src/rules/tenant.rs FILE_FACTS
 src/interpreter/builtins/model/scopes.rs SCOPES
 src/interpreter/builtins/model/state_machine.rs SM_GUARDS
 src/interpreter/builtins/model/state_machine.rs SM_BEFORE

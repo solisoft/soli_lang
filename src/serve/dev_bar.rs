@@ -434,11 +434,12 @@ fn render_bar(ctx: &DevBarContext) -> String {
             rows.push_str(&format!(
                 "<li style=\"display:flex;align-items:flex-start;gap:0.75rem;\">\
 <span class=\"__solidev_q_dur\" style=\"flex:0 0 auto;color:#b8e986;width:5rem;text-align:right;font-variant-numeric:tabular-nums;\">{}</span>\
-{}<pre style=\"flex:1;white-space:pre-wrap;word-break:break-all;margin:0;color:#e6e6e6;font-family:inherit;cursor:text;user-select:all;\">{}</pre>\
+{}<div style=\"flex:1;\"><pre style=\"white-space:pre-wrap;word-break:break-all;margin:0;color:#e6e6e6;font-family:inherit;cursor:text;user-select:all;\">{}</pre>{}</div>\
 </li>",
                 html_escape(&dur),
                 target_badge(ctx.db_role.is_some(), q.replica),
                 html_escape(&text),
+                tenant_bypass_note(q.tenant_bypass.as_deref()),
             ));
         }
 
@@ -1453,6 +1454,18 @@ pub(crate) fn detect_n_plus_one(
 /// Where a query went, for an app with read replicas: a `replica` or
 /// `primary` tag before its text. Nothing for an app without replicas, whose
 /// queries all go to the one database anyway.
+/// Under a query that crossed the tenants of a `tenant_owned` model: the
+/// `across_tenants` reason it gave.
+fn tenant_bypass_note(reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => format!(
+            "<span style=\"font-size:10px;color:#f0c674;\" title=\"this query read a tenant_owned model across tenants\">across_tenants: {}</span>",
+            html_escape(reason)
+        ),
+        None => String::new(),
+    }
+}
+
 fn target_badge(has_replicas: bool, replica: bool) -> &'static str {
     match (has_replicas, replica) {
         (false, _) => "",
@@ -1671,6 +1684,7 @@ mod tests {
             duration_ms: dur_ms,
             grouped: false,
             replica: false,
+            tenant_bypass: None,
         }
     }
 

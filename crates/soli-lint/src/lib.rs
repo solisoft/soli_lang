@@ -93,7 +93,23 @@ impl Linter {
         );
         rules::props::check_component_props(&program.statements, &mut self.diagnostics);
         rules::scope::collect_program_names(&program.statements, &mut self.program_names);
+        // The language server hands the neighbours' names in and must not walk
+        // the disk on each keystroke: then only the file's own models count
+        // for `security/tenant-scope`.
+        let walk_app = self.known_names.is_none();
         self.collect_sibling_definitions();
+        let app_root = self.app_root().filter(|_| walk_app);
+        let tenant_models = rules::tenant::tenant_models(
+            program,
+            app_root.as_deref(),
+            self.file_path.as_deref().map(std::path::Path::new),
+        );
+        rules::tenant::check_tenant_scope(
+            program,
+            &tenant_models,
+            self.test_file,
+            &mut self.diagnostics,
+        );
         rules::shadow::check_top_level(
             &program.statements,
             &self.program_names,
@@ -130,30 +146,30 @@ impl Linter {
             self.program_names.extend(known);
             return;
         }
-        let Some(file_path) = &self.file_path else {
+        let Some(root) = self.app_root() else {
             return;
         };
-        let path = std::path::Path::new(file_path);
-
-        // Walk up the directory tree to find the nearest ancestor named "app/".
-        // If the file is not inside any "app/" tree it's a standalone script —
-        // return early so we don't silently pull names from random neighbours.
-        let Some(root) = path
-            .ancestors()
-            .skip(1)
-            .find(|d| d.file_name().and_then(|n| n.to_str()) == Some("app"))
-            .and_then(|app| app.parent())
-        else {
-            return;
-        };
+        let path = self.file_path.as_deref().map(std::path::Path::new);
 
         let dirs: Vec<&str> = crate::app_layout::APP_GLOBAL_DIRS
             .iter()
             .chain(crate::app_layout::HELPER_DIRS)
             .copied()
             .collect();
-        let names = crate::app_layout::top_level_names(root, &dirs, Some(path));
+        let names = crate::app_layout::top_level_names(&root, &dirs, path);
         self.program_names.extend(names);
+    }
+
+    /// The parent of the nearest ancestor of the file named `app/`. `None`
+    /// for a file outside any `app/` tree (a standalone script), so its
+    /// neighbours' names are not pulled in.
+    fn app_root(&self) -> Option<std::path::PathBuf> {
+        let path = std::path::Path::new(self.file_path.as_deref()?);
+        path.ancestors()
+            .skip(1)
+            .find(|d| d.file_name().and_then(|n| n.to_str()) == Some("app"))
+            .and_then(|app| app.parent())
+            .map(std::path::Path::to_path_buf)
     }
 
     /// Whether the file is one `soli test` runs, where the test DSL

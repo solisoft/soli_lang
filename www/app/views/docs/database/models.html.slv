@@ -1491,6 +1491,18 @@ end</code></pre>
         </ul>
     </div>
 
+    <h2 id="tenant-owned" class="text-2xl font-bold text-white mb-6">Tenant-owned models (row-level multi-tenancy)</h2>
+    <p class="text-gray-400 mb-4">When customers share collections and a field on each row tells them apart, declare the model <code class="text-amber-300">tenant_owned("customer_id")</code> &mdash; in its class body, or once in a concern&rsquo;s <code>included do &hellip; end</code>. Soli then refuses, at runtime, any query on it that is not limited to one tenant:</p>
+    <pre data-filename="app/models/action.sl"><code class="language-soli text-sm">class Action &lt; Model
+  tenant_owned("customer_id")
+end
+
+Action.find(key)                                      # refused: no tenant
+Action.find_in(customer_id, key)                      # accepted
+Action.where({"customer_id": customer_id}).count      # accepted
+Action.across_tenants("nightly export of every customer").count</code></pre>
+    <p class="text-gray-400 my-4 mb-12">The accepted forms, the <code>across_tenants</code> escape, <code>@sdbql</code> blocks and the <code>SOLI_TENANT_GUARD</code> modes: <a href="/docs/database/multi-tenant" class="text-amber-400 hover:underline">Multi-tenant (row-level)</a>.</p>
+
     <h2 id="graph-models" class="text-2xl font-bold text-white mb-6">Graph Models (Edges &amp; Traversal)</h2>
     <p class="text-gray-400 mb-4">
         SoliDB is multi-model: alongside document collections it supports native <strong class="text-white">edge collections</strong>. Declare an edge model with the <code>edge</code> DSL and the Model API gains graph creation, traversal, and shortest-path queries:
@@ -1770,7 +1782,7 @@ end</code></pre>
   @queries = dev_queries()
 end
 
-# dev_queries() returns Array&lt;Hash&gt; with keys: query, bind_vars, duration_ms
+# dev_queries() returns Array&lt;Hash&gt; with keys: query, bind_vars, duration_ms (and tenant_bypass under across_tenants)
 # (and replica: true/false when a connection has read replicas).
 # In production it always returns [] with zero overhead.</code></pre>
         </div>

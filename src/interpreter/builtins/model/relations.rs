@@ -562,6 +562,9 @@ pub fn seed_relation_filter(
     let (sdbql, binds) = pred.to_sdbql();
     qb.hash_filter = Some(pred);
     qb.set_filter(sdbql, binds);
+    // The owner is a loaded record: its key is the tenant anchor
+    // (`tenant_guard`).
+    qb.tenant_anchored = true;
     Ok(())
 }
 

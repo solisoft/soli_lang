@@ -483,9 +483,7 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
                     }
                 }
             }
-            Ok(crate::interpreter::executor::literals::run_sdql_block(
-                &query, &binds,
-            ))
+            crate::interpreter::executor::literals::run_sdql_block(&query, &binds)
         })),
     );
 
@@ -588,11 +586,15 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
                 Value::Array(arr) => Ok(Value::Int(arr.borrow().len() as i64)),
                 Value::String(s) => Ok(Value::Int(s.chars().count() as i64)),
                 Value::Hash(hash) => Ok(Value::Int(hash.borrow().len() as i64)),
-                Value::QueryBuilder(qb) => Ok(
-                    crate::interpreter::builtins::model::execute_query_builder_count(
-                        &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                    ),
-                ),
+                // A count the database (or the tenant guard) refused is raised,
+                // not answered as its error text.
+                Value::QueryBuilder(qb) => {
+                    crate::interpreter::builtins::model::raise_if_error_value(
+                        crate::interpreter::builtins::model::execute_query_builder_count(
+                            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                        ),
+                    )
+                }
                 other => Err(format!(
                     "len() expects array, string, or hash, got {}",
                     other.type_name()

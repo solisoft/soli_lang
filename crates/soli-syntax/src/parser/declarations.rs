@@ -752,6 +752,8 @@ impl Parser {
                 "enum_field",
                 "value_field",
                 "part_of",
+                // Row-level multi-tenancy: queries must name one tenant.
+                "tenant_owned",
                 "state_machine",
                 "edge",
                 "timeseries",

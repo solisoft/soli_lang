@@ -1,0 +1,307 @@
+<div>
+    <div class="mb-16">
+        <h1 class="text-4xl font-bold tracking-tight text-white sm:text-5xl mb-6">
+            <span class="bg-gradient-to-r from-emerald-400 via-cyan-400 to-amber-400 bg-clip-text text-transparent">Multi-tenant (row-level)</span>
+        </h1>
+        <p class="text-xl text-gray-300 leading-8">
+            Customers share the collections and a field on each row tells them apart. Declare a model
+            <code class="text-cyan-400">tenant_owned("customer_id")</code> and Soli refuses, at runtime, any query on it
+            that is not limited to one tenant.
+        </p>
+    </div>
+
+    <h2 id="why" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Why</h2>
+    <p class="text-gray-400 mb-4">
+        When every customer lives in the same collections, isolation rests on every query remembering
+        <code>customer_id</code>. One forgotten <code>where</code> and a page, a job or an API endpoint reads or writes
+        another customer&rsquo;s data: nothing fails, no test notices, and the leak is found by a customer.
+    </p>
+    <p class="text-gray-400 mb-4">
+        A tenant-owned model makes the omission an error. A query that has to cross tenants says so, with a reason,
+        and the reason is traced.
+    </p>
+    <div class="my-6 p-4 rounded-lg bg-cyan-500/10 border border-cyan-500/20 mb-12">
+        <p class="text-cyan-200 text-sm leading-relaxed">
+            <strong class="text-white">Not the same as one database per tenant.</strong>
+            <a href="/docs/database/multi-database#tenants" class="text-amber-400 hover:underline">One database per tenant</a>
+            (<code>switch_tenant</code> / <code>with_tenant</code>) gives each tenant a database of its own and lets the
+            connection isolate them. The row-level guard isolates tenants inside one database. The two are independent
+            and combine: a site&rsquo;s own database can still hold several customers isolated by row.
+        </p>
+    </div>
+
+    <h2 id="declaring" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Declaring a tenant-owned model</h2>
+    <p class="text-gray-400 mb-4">
+        <code class="text-cyan-400">tenant_owned("customer_id")</code> (or <code>tenant_owned(:customer_id)</code>) in the
+        class body names the field that holds the tenant:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">app/models/action.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">class Action &lt; Model
+  tenant_owned("customer_id")
+  belongs_to("plan")
+end</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-4">
+        Most apps have many such models. Declare it once in a concern, with the validation and the scope that go with it:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">app/models/concerns/tenant_owned.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">module TenantOwned
+  included do
+    tenant_owned("customer_id")
+    validates("customer_id", {"presence": true})
+    scope("for_customer", fn(customer_id) { this.where({"customer_id": customer_id}) })
+  end
+end
+
+# app/models/plan.sl
+class Plan &lt; Model
+  include TenantOwned
+  has_many("actions")
+end</code></pre>
+        </div>
+    </div>
+    <ul class="list-disc list-inside space-y-2 text-gray-400 mb-12">
+        <li>STI subclasses inherit the declaration from their parent.</li>
+        <li>A model that does not declare it is untouched: global models such as <code>User</code>, <code>Customer</code> or a settings table work as before.</li>
+        <li>An app that declares no tenant-owned model sees no change at all.</li>
+    </ul>
+
+    <h2 id="checked" class="text-2xl font-bold text-white mb-6 scroll-mt-24">What is checked</h2>
+    <p class="text-gray-400 mb-4">On a tenant-owned model, every operation that runs a query on the collection:</p>
+    <ul class="list-disc list-inside space-y-2 text-gray-400 mb-4">
+        <li><strong class="text-white">Class methods:</strong> <code>find</code>, <code>find_by</code>, <code>first_by</code>, <code>find_or_create_by</code>, <code>all</code>, <code>all_json</code>, <code>count</code>, <code>paginate</code>, <code>delete_all</code>, <code>update(key, &hellip;)</code>, <code>delete(key)</code>, <code>search</code>, <code>hybrid</code>, <code>near</code>, <code>within</code>, <code>rag</code>, <code>graph_rag</code>, <code>prune</code>, <code>query</code>, <code>find_by_sql</code>. For a write by key, load the record in its tenant first (<code>Action.find_in(customer_id, key).update({&hellip;})</code>), or use <code>where({"customer_id": &hellip;, "_key": key}).update_all({&hellip;})</code>.</li>
+        <li><strong class="text-white">Every terminal of a query chain:</strong> <code>.all</code>, <code>.first</code>, <code>.count</code>, <code>.exists</code>, <code>.pluck</code>, <code>.paginate</code>, <code>.update_all</code>, <code>.delete_all</code>, <code>.sum</code> / <code>.avg</code> / <code>.min</code> / <code>.max</code> and the other aggregates, <code>.aggregate</code>, <code>.group_by</code>, <code>.find_each</code> / <code>.in_batches</code>, <code>.find(key)</code>, <code>.find_by(field, value)</code>, and the array-style methods that run the query (<code>.each</code>, <code>.map</code>, <code>.length</code>, &hellip;).</li>
+        <li><strong class="text-white">Reads coalesced in <code>grouped</code>:</strong> each one is checked like the same query outside the block.</li>
+        <li><strong class="text-white"><code>@sdbql{ &hellip; }</code> blocks</strong> &mdash; see <a href="#sdbql" class="text-amber-400 hover:underline">below</a>.</li>
+    </ul>
+    <p class="text-gray-400 mb-12">
+        The check reads the query Soli has already built; it makes no database round-trip. An app that declares no tenant-owned model pays one atomic load per query.
+    </p>
+
+    <h2 id="scoped" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Scoped and refused queries</h2>
+    <p class="text-gray-400 mb-4">
+        A query is <strong class="text-white">scoped</strong> when its filter requires the tenant field to
+        <strong class="text-white">equal</strong> one value, as a condition joined by AND anywhere in the
+        <code>.where</code> chain. Accepted:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm"># a tenant key in a hash filter, with a single non-nil value
+Action.where({"customer_id": customer_id, "perimeter_id": perimeter_key}).first
+Action.where({"customer_id": customer_id, "_key": keys}).delete_all
+Action.where({"customer_id": customer_id}).update_all({"archived": true})
+Action.where({"customer_id": customer_id}).pluck("identifier").all
+
+# an equality in a string filter, joined by AND, bound to a non-nil value
+Action.where("doc.customer_id == @customer AND doc.plan_id IN @ids", {"customer": customer_id, "ids": plan_keys}).all
+
+# the concern's scope, then anything
+Action.for_customer(customer_id).where({"status": "open"}).all
+Action.for_customer(customer_id).where("doc.action_ids ANY IN @keys", {"keys": keys}).all
+
+# a finder on the tenant field
+Action.find_by("customer_id", customer_id)</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-4">Refused:</p>
+    <div class="overflow-x-auto mb-6">
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b border-white/10">
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Query</th>
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Why</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5 text-gray-400">
+                <tr><td class="py-3 px-4"><code>Action.find(key)</code>, <code>Action.find_by("_key", key)</code></td><td class="py-3 px-4">A key alone does not name the tenant</td></tr>
+                <tr><td class="py-3 px-4"><code>Action.where({"perimeter_id": perimeter_key}).all</code></td><td class="py-3 px-4">No tenant condition</td></tr>
+                <tr><td class="py-3 px-4"><code>Action.where({}).all</code>, <code>Action.all</code>, <code>Action.count</code></td><td class="py-3 px-4">Every tenant&rsquo;s rows</td></tr>
+                <tr><td class="py-3 px-4"><code>Action.where({"customer_id": nil}).all</code></td><td class="py-3 px-4">A nil tenant is no tenant</td></tr>
+                <tr><td class="py-3 px-4"><code>Action.where({"customer_id": [first_id, second_id]}).all</code></td><td class="py-3 px-4">Several tenants</td></tr>
+                <tr><td class="py-3 px-4"><code>Action.where("doc.customer_id == @c OR doc.public == true", {"c": customer_id}).all</code></td><td class="py-3 px-4">The OR lets other tenants&rsquo; rows through</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="text-gray-400 mb-8">
+        A query that really means several tenants (the OR above, an admin report) is not rewritten to slip past the
+        check: it is marked with <a href="#across-tenants" class="text-amber-400 hover:underline"><code>across_tenants</code></a>.
+    </p>
+
+    <h3 id="error" class="text-xl font-bold text-white mb-4 scroll-mt-24">The error</h3>
+    <p class="text-gray-400 mb-4">
+        In the default mode a refused query raises before it runs. The message names the model, the operation and the
+        query, and says how to fix it:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-text text-sm">Action.find is not scoped to a tenant: Action is tenant_owned("customer_id") and this query has no customer_id == … condition (one under an OR does not count). Query: FOR doc IN actions FILTER doc._key == @key LIMIT 1 RETURN doc. Scope it (Action.where({"customer_id": …}), Action.find_in(customer_id, key)) or say why it crosses tenants: Action.across_tenants("why").find(…)</code></pre>
+        </div>
+    </div>
+
+    <h2 id="by-key" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Reading a record by its key</h2>
+    <p class="text-gray-400 mb-4">
+        The most common query on a tenant-owned model is a lookup by key from a URL. Name the tenant along with the key:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">app/controllers/actions_controller.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">class ActionsController &lt; Controller
+  # GET /actions/:id
+  def show
+    @action = Action.find_in(current_user().customer_id, params["id"])
+  end
+end</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-4">
+        <code class="text-cyan-400">Model.find_in(tenant, key)</code> is <code>Model.where({"customer_id": tenant}).find(key)</code>:
+        it raises not-found (a 404 in a request) like <code>find</code>, also when the key exists under another tenant.
+        Query chains take two finders for this:
+    </p>
+    <div class="overflow-x-auto mb-6">
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b border-white/10">
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Call</th>
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Returns</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5 text-gray-400">
+                <tr><td class="py-3 px-4"><code>.find(key)</code></td><td class="py-3 px-4">The record with that key among the chain&rsquo;s matches; raises not-found otherwise</td></tr>
+                <tr><td class="py-3 px-4"><code>.find_by(field, value)</code></td><td class="py-3 px-4">The first match with <code>field == value</code>, or <code>nil</code></td></tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">plan = Plan.for_customer(customer_id).find(params["plan_id"])
+action = Action.for_customer(customer_id).find_by("identifier", params["identifier"])</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-12">
+        To read again a record you already loaded &mdash; and so already checked &mdash; use <code>record.reload</code>,
+        or <code>Model.find_in(record.customer_id, key)</code>.
+    </p>
+
+    <h2 id="across-tenants" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Crossing tenants on purpose</h2>
+    <p class="text-gray-400 mb-4">
+        Some code legitimately reads several tenants: a job handed the key of a campaign, a nightly sync over every
+        customer, an admin screen. It says so with <code class="text-cyan-400">across_tenants</code>, and gives the reason.
+    </p>
+    <p class="text-gray-400 mb-4">
+        On one query, <code>Model.across_tenants(reason)</code> returns a query chain that skips the check; anything chains
+        after it (<code>.where</code>, <code>.all</code>, <code>.count</code>, <code>.find</code>, <code>.find_by</code>,
+        <code>.update_all</code>, &hellip;):
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">app/jobs/campaign_send_job.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">class CampaignSendJob
+  static def perform(args: Hash)
+    campaign = Campaign.across_tenants("the job gets the key of a campaign its customer scheduled").find(args["campaign_key"])
+    campaign.send_now
+  end
+end</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-4">
+        On a block, <code>across_tenants(reason) do &hellip; end</code> lets every query inside skip the check,
+        <code>@sdbql</code> blocks included:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">across_tenants("hourly connector sync for every customer") do
+  Connector.where({"enabled": true}).each do |connector|
+    connector.sync
+  end
+end</code></pre>
+        </div>
+    </div>
+    <ul class="list-disc list-inside space-y-2 text-gray-400 mb-12">
+        <li><strong class="text-white">The reason is mandatory.</strong> A missing or blank reason is an error.</li>
+        <li><strong class="text-white">The reason is traced.</strong> Under <code>--dev</code> the server prints <code>[tenant-guard] across_tenants: &lt;reason&gt; — Action.find</code> on stderr (once per reason and operation), and the dev bar&rsquo;s queries panel tags those queries with the reason; in <code>dev_queries()</code> they carry it under the <code>"tenant_bypass"</code> key.</li>
+        <li>It replaces the <code># tenant:</code> comments some apps used to mark such queries: the reason now sits in the code that runs, and shows wherever the query does.</li>
+    </ul>
+
+    <h2 id="sdbql" class="text-2xl font-bold text-white mb-6 scroll-mt-24"><code>@sdbql</code> blocks</h2>
+    <p class="text-gray-400 mb-4">
+        An <code>@sdbql{ &hellip; }</code> block is checked too. Each <code>FOR v IN &lt;collection&gt;</code> over a
+        tenant-owned model&rsquo;s collection needs a <code>FILTER</code> with <code>v.customer_id == &hellip;</code> as an
+        AND condition:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm"># accepted
+actions = @sdbql{
+  FOR a IN actions
+    FILTER a.customer_id == #{customer_id} AND a.status == "open"
+    RETURN a
+}
+
+# refused: no customer_id condition on `a`
+actions = @sdbql{ FOR a IN actions FILTER a.status == "open" RETURN a }</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-12">
+        The value may be a bind (<code>#{customer_id}</code>), a literal, or a field of an outer loop that is itself
+        scoped (<code>FILTER a.customer_id == p.customer_id</code>).
+        A block that has to cross tenants goes inside <code>across_tenants(reason) do &hellip; end</code>. Calls made
+        directly on the <code>Solidb</code> client are not checked.
+    </p>
+
+    <h2 id="not-checked" class="text-2xl font-bold text-white mb-6 scroll-mt-24">What is not checked</h2>
+    <p class="text-gray-400 mb-4">The guard covers the queries that select rows. These carry their tenant already:</p>
+    <ul class="list-disc list-inside space-y-2 text-gray-400 mb-12">
+        <li><strong class="text-white">Instance writes and reads</strong> &mdash; <code>record.save</code>, <code>record.update</code>, <code>record.delete</code>, <code>record.reload</code>: the record was loaded or built with its tenant.</li>
+        <li><strong class="text-white"><code>Model.create</code></strong> &mdash; the tenant is in the attributes; the concern&rsquo;s <code>validates("customer_id", {"presence": true})</code> makes sure it is there.</li>
+        <li><strong class="text-white">Relations of a loaded record</strong> &mdash; <code>plan.actions</code>, <code>includes</code>, <code>dependent:</code> cascades: the loaded owner is the anchor.</li>
+    </ul>
+
+    <h2 id="modes" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Modes</h2>
+    <p class="text-gray-400 mb-4"><code class="text-amber-300">SOLI_TENANT_GUARD</code> chooses what a refused query does:</p>
+    <div class="overflow-x-auto mb-8">
+        <table class="w-full text-sm">
+            <thead>
+                <tr class="border-b border-white/10">
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Value</th>
+                    <th class="text-left py-3 px-4 text-gray-400 font-semibold">Behaviour</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5 text-gray-400">
+                <tr><td class="py-3 px-4"><code class="text-green-300">raise</code> (default)</td><td class="py-3 px-4">The query raises. Dev, test, and production unless set otherwise.</td></tr>
+                <tr><td class="py-3 px-4"><code class="text-green-300">log</code></td><td class="py-3 px-4">The query runs; a <code>[tenant-guard]</code> line with the model, the operation, the query and the current <code>controller#action</code> goes to stderr.</td></tr>
+                <tr><td class="py-3 px-4"><code class="text-green-300">off</code></td><td class="py-3 px-4">No check.</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <h3 id="migration" class="text-xl font-bold text-white mb-4 scroll-mt-24">Turning it on in an existing app</h3>
+    <ol class="list-decimal list-inside space-y-2 text-gray-400 mb-12">
+        <li>Declare <code>tenant_owned</code> (or include the concern) on the tenant-owned models.</li>
+        <li>Run the specs and click through the app under <code>soli serve . --dev</code>: both raise on every unscoped query. Scope each one, or mark it with <code>across_tenants(reason)</code>. <code>soli lint</code> helps here: its <code>security/tenant-scope</code> rule flags <code>find</code> / <code>find_by</code> / <code>where</code> without the tenant field on a model the app declares tenant-owned, and <code>across_tenants</code> without a reason.</li>
+        <li>Deploy with <code>SOLI_TENANT_GUARD=log</code>. Paths no spec reaches keep working; each unscoped query they run leaves a <code>[tenant-guard]</code> line naming the action.</li>
+        <li>Fix what the log reports, until it stays quiet.</li>
+        <li>Remove <code>SOLI_TENANT_GUARD</code> (or set it to <code>raise</code>).</li>
+    </ol>
+
+    <h2 id="next" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Next steps</h2>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <a href="/docs/database/multi-database#tenants" class="group block p-6 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-emerald-500/50 transition-all">
+            <h3 class="text-lg font-semibold text-white mb-2 group-hover:text-emerald-400 transition-colors">One database per tenant &rarr;</h3>
+            <p class="text-sm text-gray-400">A database per tenant, chosen per request with <code>switch_tenant</code>.</p>
+        </a>
+        <a href="/docs/database/models" class="group block p-6 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-emerald-500/50 transition-all">
+            <h3 class="text-lg font-semibold text-white mb-2 group-hover:text-emerald-400 transition-colors">Models &rarr;</h3>
+            <p class="text-sm text-gray-400">Scopes, concerns, query chains.</p>
+        </a>
+        <a href="/docs/development-tools/linting" class="group block p-6 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-emerald-500/50 transition-all">
+            <h3 class="text-lg font-semibold text-white mb-2 group-hover:text-emerald-400 transition-colors">Linting &rarr;</h3>
+            <p class="text-sm text-gray-400"><code>soli lint</code> and its rules.</p>
+        </a>
+    </div>
+</div>

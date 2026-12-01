@@ -108,6 +108,90 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
         })),
     );
 
+    // Model.across_tenants("why") - a query chain on a `tenant_owned` model
+    // that may read every tenant, for the reason given (`tenant_guard`).
+    native_static_methods.insert(
+        "across_tenants".to_string(),
+        Rc::new(NativeFunction::new(
+            "Model.across_tenants",
+            Some(2),
+            |args| {
+                let class = get_class_rc_from_args(args)?;
+                let reason = super::tenant_guard::reason_from(args.get(1))?;
+                let collection = class_name_to_collection(&class.name);
+                let mut qb = super::query::QueryBuilder::new_with_class(
+                    class.name.clone(),
+                    collection,
+                    class.clone(),
+                );
+                qb.tenant_bypass = Some(reason);
+                Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb)))
+            },
+        )),
+    );
+
+    // Model.find_in(tenant, key) - `find(key)` limited to one tenant of a
+    // `tenant_owned` model: the record, or RecordNotFound (a 404).
+    native_static_methods.insert(
+        "find_in".to_string(),
+        Rc::new(NativeFunction::new("Model.find_in", Some(3), |args| {
+            let class = get_class_rc_from_args(args)?;
+            let Some(field) = super::tenant_guard::tenant_field(&class.name) else {
+                return Err(format!(
+                    "{}.find_in(tenant, key) needs a tenant_owned model: declare \
+                     tenant_owned(\"customer_id\") on {}",
+                    class.name, class.name
+                ));
+            };
+            let tenant = match args.get(1) {
+                Some(Value::String(s)) if !s.is_empty() => serde_json::Value::String(s.to_string()),
+                Some(Value::Int(n)) => serde_json::Value::from(*n),
+                _ => {
+                    return Err(format!(
+                        "{}.find_in(tenant, key): the tenant is nil or empty",
+                        class.name
+                    ))
+                }
+            };
+            let key = match args.get(2) {
+                Some(Value::String(s)) => s.to_string(),
+                Some(Value::Int(n)) => n.to_string(),
+                _ => {
+                    return Err(format!(
+                        "{}.find_in(tenant, key) expects a string or integer key",
+                        class.name
+                    ))
+                }
+            };
+            let collection = class_name_to_collection(&class.name);
+            let mut qb = super::query::QueryBuilder::new_with_class(
+                class.name.clone(),
+                collection,
+                class.clone(),
+            );
+            let mut map = serde_json::Map::new();
+            map.insert(field.to_string(), tenant);
+            map.insert("_key".to_string(), serde_json::Value::String(key.clone()));
+            let pred = crate::db::hash_filter::HashFilter::from_json_map(&map, "find_in")?;
+            let (sdbql, binds) = pred.to_sdbql();
+            qb.hash_filter = Some(pred);
+            qb.set_filter(sdbql, binds);
+            let found = super::query::raise_query_failure(
+                super::query::execute_query_builder_first(&qb).force_checked()?,
+                false,
+            )?;
+            match found {
+                Value::Null => Err(format!(
+                    "{}{} with id '{}' not found",
+                    crate::error::RuntimeError::RECORD_NOT_FOUND_MARKER,
+                    class.name,
+                    key
+                )),
+                record => Ok(record),
+            }
+        })),
+    );
+
     // Model.first_by(field, value) - Find first record with ordering
     native_static_methods.insert(
         "first_by".to_string(),

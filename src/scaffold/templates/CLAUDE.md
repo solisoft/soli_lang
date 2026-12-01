@@ -73,6 +73,7 @@ matches); `docs/builtins.md` is indexed by its headings (`grep -n "^##"`).
 | i18n, money, dates, durations | `I18n.*`, `Money`, `DateTime`, `Duration` | `docs/i18n.md` |
 | State machines; vector / fulltext / geo search | `state_machine`; model search indexes | `docs/state-machines.md`, `docs/search.md` |
 | Postgres / MySQL / SQLite, several databases | adapters, named connections | `docs/database.md`, `docs/multi-database.md` |
+| Multi-tenant SaaS: customers isolated by row; a database per tenant | `tenant_owned("customer_id")` + `across_tenants(reason)`; `switch_tenant` | `docs/multi-tenant.md`, `docs/multi-database.md` |
 | Embeddings, LLM calls | `embed`, `llm_generate` | `docs/builtins.md` → AI Functions |
 | HTTP, JSON, XML, YAML, TOML, Markdown, zip, encodings | `HTTP.*`, `Xml.*`, `Zip.*`, … | `docs/builtins.md`, `docs/xml.md`, `docs/bytes.md` |
 | Error tracking, slow queries, metrics, alerts | on by default: `/__soli/errors`, `/__soli/slow_queries` | `docs/observability.md` |
@@ -134,6 +135,7 @@ None of these shows in the code you write.
 | Instant navigation (on by default) swaps `<body>`; a `<script src>` runs once per tab | Setup in an idempotent `init()`, also on `soli:load`; test by clicking a link (`public/js/CLAUDE.md`) |
 | A `.md` view goes through the template engine: a tag quoted in prose runs | Describe tags, don't quote them |
 | `setenv` doesn't exist: a spec can't flip an env-driven mode | Keep the env read a one-liner; put the work in a method the spec calls |
+| A query on a `tenant_owned` model that does not pin one tenant raises (`find(key)`, `count`, a `where` without `customer_id`, an OR) | Scope every query (`where({"customer_id": …})`, `Model.find_in(tenant, key)`), or `across_tenants("why")` when it really crosses tenants |
 
 ## Where code goes
 

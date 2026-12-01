@@ -163,6 +163,8 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "switch_tenant",
     "with_tenant",
     "current_tenant",
+    // Row-level multi-tenancy: across_tenants("why") do … end
+    "across_tenants",
     // Read replicas
     "with_role",
     "current_role",

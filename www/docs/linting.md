@@ -243,6 +243,31 @@ Post.create(permit(params, {"title": true, "body": true}))
 Post.create(this._permit_params(params))
 ```
 
+`security/tenant-scope` — two checks for [row-level multi-tenancy](multi-tenant.md).
+An `across_tenants(…)` with no reason, or a blank one, is flagged. And on a model
+declared `tenant_owned("customer_id")` (in its class body, or in a concern's
+`included do … end`), a chain that starts with `Model.find(…)`, `Model.all`,
+`Model.count`, `Model.find_by("other", …)` or a `Model.where` whose literal never
+names the tenant field is flagged: it raises at run time. A chain is fine once
+anything in it scopes it: `where` / `find_by` on the tenant field, a scope,
+`find_in`, or `across_tenants("reason")`; a condition the linter cannot read
+(`where(conditions)`) is left alone. `soli lint` reads `app/models` (concerns
+included) to know which models are tenant-owned; the editor knows only the open
+file's. Specs are not checked for queries, and neither is code inside
+`across_tenants("…") do … end`.
+
+```soli
+# Bad
+Action.find(key)
+Action.where({"status": "open"}).all
+Action.across_tenants("").count
+
+# Good
+Action.find_in(customer_id, key)
+Action.for_customer(customer_id).where({"status": "open"})
+Action.across_tenants("nightly billing export").count
+```
+
 ### Components
 
 `component/props` — a `props(...)` declaration must use string literals, with no

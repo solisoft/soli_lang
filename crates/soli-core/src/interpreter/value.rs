@@ -1779,6 +1779,8 @@ pub enum NativeSpecial {
     AfterCommit,
     WithTenant,
     WithRole,
+    /// `across_tenants("why") do … end` (`tenant_owned` models).
+    AcrossTenants,
     RenderJson,
     AssertRaises,
     Defined,
@@ -1796,6 +1798,7 @@ impl NativeSpecial {
             "after_commit" => Self::AfterCommit,
             "with_tenant" => Self::WithTenant,
             "with_role" => Self::WithRole,
+            "across_tenants" => Self::AcrossTenants,
             "render_json" => Self::RenderJson,
             "assert_raises" => Self::AssertRaises,
             "defined" => Self::Defined,

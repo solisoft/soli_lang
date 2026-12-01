@@ -2270,10 +2270,10 @@ impl Model {
         let mut native_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
         super::register_instance::register(&mut native_methods);
 
-        let native_static_methods = guard_aggregate_writes(
+        let native_static_methods = guard_tenant_statics(guard_aggregate_writes(
             on_model_connection(native_static_methods),
             &["create", "create_many", "update", "delete", "upsert"],
-        );
+        ));
         let native_methods = guard_aggregate_writes(
             on_model_connection(native_methods),
             &["save", "update", "delete"],
@@ -2329,6 +2329,108 @@ fn on_model_connection(
             (name, Rc::new(wrapped))
         })
         .collect()
+}
+
+/// The class-level methods that run a query of their own rather than hand
+/// back a builder. On a `tenant_owned` model they read or write every tenant
+/// (`find(key)`, `count`…), unless their arguments name one
+/// (`find_by("customer_id", id)`); see `tenant_guard`.
+const TENANT_CHECKED_STATICS: &[&str] = &[
+    "find",
+    "find_by",
+    "first_by",
+    "find_or_create_by",
+    "all",
+    "all_json",
+    "count",
+    "delete_all",
+    "update",
+    "delete",
+    "paginate",
+    "missing_translations",
+    "search",
+    "hybrid",
+    "near",
+    "within",
+    "rag",
+    "graph_rag",
+    "prune",
+    "query",
+    "find_by_sql",
+];
+
+/// `tenant_owned`: refuse the class-level methods that would cross tenants.
+/// One relaxed load while no model declares it.
+fn guard_tenant_statics(
+    methods: HashMap<String, Rc<NativeFunction>>,
+) -> HashMap<String, Rc<NativeFunction>> {
+    methods
+        .into_iter()
+        .map(|(name, native)| {
+            if !TENANT_CHECKED_STATICS.contains(&name.as_str()) {
+                return (name, native);
+            }
+            let inner = native.func.clone();
+            let op = name.clone();
+            let wrapped = NativeFunction::new_with_auto(
+                native.name.clone(),
+                native.arity,
+                native.is_auto_invocable,
+                move |args| {
+                    if !super::tenant_guard::any_declared() {
+                        return inner(args);
+                    }
+                    if let Some(Value::Class(class)) = args.first() {
+                        check_tenant_static(&class.name, &op, args)?;
+                    }
+                    inner(args)
+                },
+            );
+            (name, Rc::new(wrapped))
+        })
+        .collect()
+}
+
+fn check_tenant_static(class_name: &str, op: &str, args: &[Value]) -> Result<(), String> {
+    let Some(field) = super::tenant_guard::tenant_field(class_name) else {
+        return Ok(());
+    };
+    let collection = class_name_to_collection(class_name);
+    let (scoped, query) = match op {
+        "find" => (
+            false,
+            format!("FOR doc IN {collection} FILTER doc._key == @key LIMIT 1 RETURN doc"),
+        ),
+        "find_by" | "first_by" | "find_or_create_by" => {
+            let by = match args.get(1) {
+                Some(Value::String(s) | Value::Symbol(s)) => s.to_string(),
+                _ => String::new(),
+            };
+            let one_value = match args.get(2) {
+                Some(Value::String(s)) => !s.is_empty(),
+                Some(Value::Int(_)) => true,
+                _ => false,
+            };
+            (
+                by == *field && one_value,
+                format!("FOR doc IN {collection} FILTER doc.{by} == @val LIMIT 1 RETURN doc"),
+            )
+        }
+        "count" => (
+            false,
+            format!("RETURN LENGTH(FOR doc IN {collection} RETURN 1)"),
+        ),
+        "delete_all" => (
+            false,
+            format!("FOR doc IN {collection} REMOVE doc IN {collection}"),
+        ),
+        "update" | "delete" => (
+            false,
+            format!("{} the document @key of {collection}", op.to_uppercase()),
+        ),
+        _ => (false, format!("FOR doc IN {collection} … RETURN doc")),
+    };
+    super::tenant_guard::check_static(class_name, op, scoped, &query)
 }
 
 /// `part_of`: the writes named here refuse to touch an aggregate's child
@@ -2480,6 +2582,13 @@ pub fn register_model_builtins(env: &mut Environment) {
                         Value::Bool(entry.replica),
                     );
                 }
+                // The reason it crossed tenants (`across_tenants`), if it did.
+                if let Some(reason) = entry.tenant_bypass {
+                    hash.insert(
+                        HashKey::String("tenant_bypass".into()),
+                        Value::String(reason.into()),
+                    );
+                }
                 arr.push(Value::Hash(Rc::new(RefCell::new(hash))));
             }
             Ok(Value::Array(Rc::new(RefCell::new(arr))))
@@ -2611,6 +2720,39 @@ pub fn register_model_builtins(env: &mut Environment) {
             };
             super::registry::register_part_of(&class_name, &root);
             Ok(Value::Null)
+        })),
+    );
+
+    // tenant_owned("customer_id") - row-level multi-tenancy: every query on
+    // this model must name one tenant (`tenant_guard`).
+    env.define(
+        "tenant_owned".to_string(),
+        Value::NativeFunction(NativeFunction::new("tenant_owned", Some(2), |args| {
+            let class_name = get_class_name_from_class(args)?;
+            let field = match args.get(1) {
+                Some(Value::String(s) | Value::Symbol(s)) => s.to_string(),
+                _ => {
+                    return Err("tenant_owned(field) names the tenant field, e.g. \
+                                tenant_owned(\"customer_id\")"
+                        .to_string())
+                }
+            };
+            super::tenant_guard::declare(&class_name, &field)?;
+            Ok(Value::Null)
+        })),
+    );
+
+    // across_tenants("why") do … end - the engines run the block themselves;
+    // reaching this means there was none.
+    env.define(
+        "across_tenants".to_string(),
+        Value::NativeFunction(NativeFunction::new("across_tenants", None, |args| {
+            super::tenant_guard::reason_from(args.first())?;
+            Err(
+                "across_tenants(\"why\") takes a block: across_tenants(\"why\") do … end, \
+                 or Model.across_tenants(\"why\") for one query"
+                    .to_string(),
+            )
         })),
     );
 

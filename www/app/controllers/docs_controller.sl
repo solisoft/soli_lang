@@ -209,6 +209,10 @@ def database_multi_database
   render_docs("docs/database/multi-database", "Multiple Databases", "database", "multi_database")
 end
 
+def database_multi_tenant
+  render_docs("docs/database/multi-tenant", "Multi-tenant (row-level)", "database", "multi_tenant")
+end
+
 def database_postgres
   render_docs("docs/database/postgres", "PostgreSQL", "database", "postgres")
 end

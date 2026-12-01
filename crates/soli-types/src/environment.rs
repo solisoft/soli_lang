@@ -167,6 +167,9 @@ impl TypeEnvironment {
         for name in ["switch_tenant", "with_tenant", "current_tenant"] {
             self.functions.insert(name.to_string(), Type::Any);
         }
+        // across_tenants("why") { … }: row-level multi-tenancy.
+        self.functions
+            .insert("across_tenants".to_string(), Type::Any);
         // with_role(role) { … } and current_role(): read replicas.
         for name in ["with_role", "current_role"] {
             self.functions.insert(name.to_string(), Type::Any);

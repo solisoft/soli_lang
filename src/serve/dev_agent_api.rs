@@ -51,6 +51,7 @@ pub(crate) fn request_detail(ctx: &DevBarContext) -> Value {
                 "duration_ms": q.duration_ms,
                 "grouped": q.grouped,
                 "replica": q.replica,
+                "tenant_bypass": q.tenant_bypass,
             })
         })
         .collect();
@@ -219,6 +220,7 @@ mod tests {
             duration_ms: 1.5,
             grouped: false,
             replica: false,
+            tenant_bypass: None,
         }
     }
 

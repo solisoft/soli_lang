@@ -188,6 +188,16 @@ pub struct QueryBuilder {
     /// filter `1 == 0` they carry would produce, minus the request that a
     /// missing database turned into an error.
     pub never_matches: bool,
+    /// `Model.across_tenants("why")`: the reason this query may cross tenants
+    /// of a `tenant_owned` model (see `tenant_guard`).
+    pub tenant_bypass: Option<Rc<str>>,
+    /// Built by a loaded record (a relation accessor, a cascade, a
+    /// traversal): the owner is the tenant anchor, so the guard lets it run.
+    pub tenant_anchored: bool,
+    /// This builder passed the `tenant_guard` check: the terminal that runs
+    /// it checked it at the call, and the execution need not again. Cleared
+    /// whenever the filter changes (`set_filter`, `.where`).
+    pub tenant_verified: std::cell::Cell<bool>,
 }
 
 /// The join-subquery filter a `through:` accessor seeds:
@@ -250,6 +260,9 @@ impl QueryBuilder {
             timeout_secs: None,
             keyset_after: None,
             never_matches: false,
+            tenant_bypass: None,
+            tenant_anchored: false,
+            tenant_verified: std::cell::Cell::new(false),
         }
     }
 
@@ -298,6 +311,9 @@ impl QueryBuilder {
             timeout_secs: None,
             keyset_after: None,
             never_matches: false,
+            tenant_bypass: None,
+            tenant_anchored: false,
+            tenant_verified: std::cell::Cell::new(false),
         }
     }
 
@@ -372,6 +388,7 @@ impl QueryBuilder {
             return;
         }
         self.filter = Some(filter);
+        self.tenant_verified.set(false);
         // Internal machinery binds (`__soli_`-prefixed, e.g. the traversal
         // start vertex) must survive a later .where(); user binds keep the
         // historical replace semantics.
@@ -1062,6 +1079,10 @@ impl QueryBuilder {
 
 /// Execute a QueryBuilder and return results (as instances if class is available).
 pub fn execute_query_builder(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "all") {
+        Ok(guard) => guard,
+        Err(e) => return Value::String(format!("Error: {e}").into()),
+    };
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -2484,6 +2505,10 @@ fn execute_similar_pushdown(
 
 /// Execute a QueryBuilder for first result only (as instance if class is available).
 pub fn execute_query_builder_first(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "first") {
+        Ok(guard) => guard,
+        Err(e) => return query_failed(&e),
+    };
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -2593,6 +2618,10 @@ pub fn raise_query_failure(value: Value, any_string: bool) -> Result<Value, Stri
 
 /// Execute a QueryBuilder for count.
 pub fn execute_query_builder_count(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "count") {
+        Ok(guard) => guard,
+        Err(e) => return Value::String(format!("Error: {e}").into()),
+    };
     if qb.never_matches {
         return Value::Int(0);
     }
@@ -2709,6 +2738,10 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Value {
 /// ignored — they don't compose with REMOVE. Soft-deleted models still get
 /// a real REMOVE here (this is a hard delete, not a soft-delete shortcut).
 pub fn execute_query_builder_delete_all(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "delete_all") {
+        Ok(guard) => guard,
+        Err(e) => return Value::String(format!("Error: {e}").into()),
+    };
     if qb.never_matches {
         return Value::Null;
     }
@@ -2817,6 +2850,10 @@ pub fn execute_query_builder_update_all(
     qb: &QueryBuilder,
     update_data: serde_json::Value,
 ) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "update_all") {
+        Ok(guard) => guard,
+        Err(e) => return Value::String(format!("Error: {e}").into()),
+    };
     if qb.never_matches {
         return Value::Null;
     }
@@ -2893,6 +2930,10 @@ fn execute_query_builder_update_all_inner(
 
 /// Execute a QueryBuilder for exists check - returns boolean.
 pub fn execute_query_builder_exists(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "exists") {
+        Ok(guard) => guard,
+        Err(e) => return query_failed(&e),
+    };
     if qb.never_matches {
         return Value::Bool(false);
     }
@@ -3123,6 +3164,10 @@ pub fn execute_query_builder_aggregate(
     func: AggregationFunc,
     field: &str,
 ) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "aggregate") {
+        Ok(guard) => guard,
+        Err(e) => return query_failed(&e),
+    };
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -3189,6 +3234,10 @@ pub fn execute_query_builder_group_by(
     func: AggregationFunc,
     agg_field: &str,
 ) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "group_by") {
+        Ok(guard) => guard,
+        Err(e) => return Value::String(format!("Error: {e}").into()),
+    };
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -3647,6 +3696,7 @@ impl QueryBuilder {
 /// Execute a grouped (group_fields/aggregate_specs) QueryBuilder. Returns
 /// raw hash rows — one per group, keyed by group fields + aliases.
 pub fn execute_query_builder_grouped(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "aggregate")?;
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -3706,6 +3756,10 @@ pub fn execute_query_builder_grouped(qb: &QueryBuilder) -> Result<Value, String>
 /// Execute a time_bucket QueryBuilder. Returns raw hash rows
 /// ({bucket, <alias>...}) like group_by — buckets aren't documents.
 pub fn execute_query_builder_time_bucket(qb: &QueryBuilder) -> Value {
+    let _tenant = match super::tenant_guard::check_builder(qb, "time_bucket") {
+        Ok(guard) => guard,
+        Err(e) => return query_failed(&e),
+    };
     // Raise/lower the DB request timeout for this query only when
     // `.timeout(secs)` asked for it; reverted when the guard drops.
     let _db_timeout = super::crud::scoped_db_timeout(qb.timeout_secs);

@@ -7,3 +7,4 @@ pub mod security;
 pub mod shadow;
 pub mod smell;
 pub mod style;
+pub mod tenant;
