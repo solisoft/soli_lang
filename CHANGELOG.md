@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [2.43.9] - 2026-12-01
+
+### Changed
+- **eui: the score engraver pinned at eui `9ecbe93`** (was `c4da311`; also
+  `eui-proto` and `eui-client`). What `eui_score_layout` / `eui_score_bands`
+  / `eui_score_pdf` draw differently: a slur from one staff to the other
+  takes the other side when the side left to its notes, or set by a switch
+  still in force (`\slurUp` bars before), would run it through other
+  voices' notes and the other would not — an inner voice going down to the
+  bass (Träumerei, bars 11–12) rose through the melody and fell across the
+  upper staff; it now goes under, between the staves. A side written on the
+  slur's note (`^(`, `_(`) is kept. No source change here (Score #1071).
+
 ## [2.43.8] - 2026-12-01
 
 ### Changed
