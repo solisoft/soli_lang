@@ -138,6 +138,14 @@ FOR o IN (FOR x IN orders SORT x.at RETURN x)      -- row order for FIRST / STRI
 --  {"c":"b","latest":"paid","paid":1,"paid_total":20,"first":"z","some_tag":"z","all_ok":true,"tags":"z"}]
 ```
 
+`DEC_SUM(x)` (after 3.1.2, card #1139; observed 2026-12-01) is the exact sum
+of decimals written as text, as text: `COLLECT inv = l.inv AGGREGATE total =
+DEC_SUM(l.amount)` over "0.10"/"0.20"/"19.90" rows → `"3373.30"` where `SUM`
+of the same as numbers → `3373.2999999999997`. Nulls are skipped; a float or
+a text that is not a decimal fails the query (`500 "DEC_SUM: 0.5 is a float
+…"`), unlike `SUM`, which skips what is not a number. Store money as text
+(`"19.90"`) to use it; the scalar `DEC_*` functions are in functions.md.
+
 - FIRST, LAST and STRING_AGG follow the order rows reach the COLLECT; over a
   collection that is key order, and generated UUIDv7 keys of one millisecond
   are not in insertion order. `SORT` before `COLLECT` is a parse error

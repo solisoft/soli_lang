@@ -64,6 +64,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `SUM([1,2,3])`, `AVG([1,2,3])` | `6.0`, `2.0` (floats) through 2.9.4; after it `SUM` of integers is an integer: `6`, and `SUM([1, 2.5])` → `3.5`, `SUM([1.0, 2.0])` → `3.0` |
 | `MIN([3,1,2])`, `MAX([3,1,2])`, `MEDIAN([1,5,10])` | `1.0`, `3.0`, `5.0` |
 | `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3.0` |
+| `DEC_ADD("0.1", "0.2")` vs `0.1 + 0.2`; `DEC_ADD("19.90", "0.10")`, `DEC_MUL("19.90", 3)`, `DEC_MUL("19.90", "0.2")`, `DEC_DIV("10", "3", 2)`, `DEC_ROUND("0.125", 2)`, `DEC_ROUND("0.125", 2, "half_up")`, `DEC_ROUND("20", 2)`, `DEC_CMP("2.50", "2.5")`, `DEC_SUM(["0.10", null, "0.20"])`, `DEC_ADD("1", null)` | `"0.3"` vs `0.30000000000000004`; `"20.00"`, `"59.70"`, `"3.980"`, `"3.33"`, `"0.12"` (default **half_even**, unlike ROUND), `"0.13"`, `"20.00"`, `0`, `"0.30"`, `null` (after 3.1.2, card #1139: decimals as text or integers, results as text, 28 digits). `DEC_ADD(0.1, "1")` → `500 "DEC_ADD: 0.1 is a float, which holds no exact decimal; pass decimals as text …"`; `DEC_DIV("1", "0", 2)` → `500 "… division by zero"`; `DEC_DIV` without a scale → `500`. `COLLECT … AGGREGATE total = DEC_SUM(l.amount)` over 1,000 rows of "0.10"/"0.20"/"19.90" → `"3373.30"` where `SUM(TO_NUMBER(…))` → `3373.2999999999997`; a float among the values fails the query (`500 "DEC_SUM: 0.5 is a float …"`) |
 | `SUM([])`, `AVG([])`, `MAX([])` | `-0.0`, `null`, `null` (since 2.9.5 `SUM([])` → `0`) |
 | `SUM` of ten `0.1`, `AVG([0.1,0.2,0.3])` | `1.0`, `0.19999999999999998` after 2.7.3 (exact sum, rounded once; through 2.7.3 a running f64 sum: `0.9999999999999999`, `0.20000000000000004`). Also in `COLLECT … AGGREGATE`. `+` still rounds each step: `0.1 + 0.2` → `0.30000000000000004` |
 | `SUM(FOR … RETURN …)` over zero rows | `-0.0` (since 2.9.5: `0`) |
@@ -201,7 +202,7 @@ is confirmed.
   LEVENSHTEIN_MATCH SIMILARITY FUZZY_MATCH NGRAM_MATCH JACCARD SEMANTIC
 - **Math / aggregate:** ABS ACOS ASIN ATAN ATAN2 AVERAGE AVG CBRT CEIL CEILING
   CLAMP COS COUNT_DISTINCT COUNT_UNIQUE UNIQUE_COUNT DEG DEGREES EXP EXP2 FLOOR
-  GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
+  DEC_ADD DEC_CMP DEC_DIV DEC_MUL DEC_ROUND DEC_SUB DEC_SUM GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
   QUANTILE PI POW POWER PRODUCT RAD RADIANS RAND RAND_INT RANDOM RANDOM_INT
   ROUND SIGN SIN SQRT STDDEV STDDEV_POP STDDEV_POPULATION STDDEV_SAMP
   STDDEV_SAMPLE SUM TAN TRUNC TRUNCATE VARIANCE VAR_POP VARIANCE_POPULATION
