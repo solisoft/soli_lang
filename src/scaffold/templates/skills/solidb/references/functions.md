@@ -43,6 +43,7 @@ error.
 | `REPEAT("a", 3)`, `CAPITALIZE("hi")`, `TITLE_CASE("hello world")` | `"aaa"`, `"Hi"`, `"Hello World"` |
 | `REGEX_TEST("abc", "^a")`, `REGEX_REPLACE("abc", "b", "d")` | `true`, `"adc"` |
 | `REGEX_MATCHES("a1b2", "\\d")` | `["1","2"]` |
+| `REGEX_EXTRACT("INV-2024-0042", "INV-(\\d+)-(\\d+)", 2)`, `REGEX_EXTRACT("ana@example.org", "@(?P<domain>.+)$", "domain")`, `REGEX_EXTRACT("abc", "\\d+")` | `"0042"`, `"example.org"`, `null` (after 3.1.2, card #1134: group 0 by default = whole match; a group the pattern lacks → `500 "REGEX_EXTRACT: the pattern has no group 2 (it has 1)"`) |
 | `SLUGIFY("Hello World!")`, `UNACCENT("Hélène")` | `"hello-world"`, `"Helene"` |
 | `LEVENSHTEIN("kitten", "sitting")` | `3` |
 | `JSON_PARSE("{\"a\":1}")`, `JSON_STRINGIFY({a:1})` | `{a:1}`, `"{\"a\":1}"` |
@@ -62,6 +63,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `SQRT(16)`, `POW(2, 3)`, `MOD(7, 3)`, `CLAMP(10, 0, 5)` | `4.0`, `8.0`, `1.0`, `5.0` |
 | `SUM([1,2,3])`, `AVG([1,2,3])` | `6.0`, `2.0` (floats) through 2.9.4; after it `SUM` of integers is an integer: `6`, and `SUM([1, 2.5])` → `3.5`, `SUM([1.0, 2.0])` → `3.0` |
 | `MIN([3,1,2])`, `MAX([3,1,2])`, `MEDIAN([1,5,10])` | `1.0`, `3.0`, `5.0` |
+| `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3.0` |
 | `SUM([])`, `AVG([])`, `MAX([])` | `-0.0`, `null`, `null` (since 2.9.5 `SUM([])` → `0`) |
 | `SUM` of ten `0.1`, `AVG([0.1,0.2,0.3])` | `1.0`, `0.19999999999999998` after 2.7.3 (exact sum, rounded once; through 2.7.3 a running f64 sum: `0.9999999999999999`, `0.20000000000000004`). Also in `COLLECT … AGGREGATE`. `+` still rounds each step: `0.1 + 0.2` → `0.30000000000000004` |
 | `SUM(FOR … RETURN …)` over zero rows | `-0.0` (since 2.9.5: `0`) |
@@ -80,6 +82,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `UNION([1,2], [2,3])` | `[1,2,3]` — **deduplicates** (AQL's UNION keeps duplicates) |
 | `UNION_DISTINCT([1,2], [2,3])`, `INTERSECTION(…)`, `MINUS([1,2], [2])` | `[1,2,3]`, `[2]`, `[1]` |
 | `UNIQUE([1,1,2])`, `SORTED([2,1])`, `REVERSE([1,2])` | `[1,2]`, `[1,2]`, `[2,1]` |
+| `LET e = [{user:"a",n:1},{user:"b",n:2},{user:"a",n:3},{n:4}]` then `DISTINCT_BY(e, "user")[*].n`, `DISTINCT_BY(e, x -> x.user)[*].n` | `[1,2,4]`, `[1,2,4]` (after 3.1.2, card #1137: first item per key, in order; a missing/null key is one more key; `UNIQUE` compares whole values, `KEY_BY` keeps the last) |
 | `FLATTEN([[1],[2,[3]]])`, `FLATTEN(…, 2)` | `[1,2,[3]]`, `[1,2,3]` |
 | `RANGE(1, 3)` | `[1,2,3]` |
 | `POSITION([1,2], 2)`, `INDEX_OF([5,6], 6)`, `CONTAINS_ARRAY([1], 1)` | `true`, `1`, `true` |
@@ -116,6 +119,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `ATTRIBUTES({a:1,b:2})`, `VALUES({a:1})`, `ENTRIES({a:1})` | `["a","b"]`, `[1]`, `[["a",1]]` |
 | `FROM_ENTRIES([["a",1]])` | `{a:1}` |
 | `HAS({a:1}, "a")`, `GET({a:{b:5}}, "a.b", 0)` | `true`, `5` |
+| `LET d = {address: {city: null}, "a.b": 1, tags: ["x"]}` then `HAS(d, "address.city")`, `HAS(d, "address.zip")`, `HAS(d, "a.b")`, `HAS(d, ["address","city"])`, `HAS(d, "tags.0")`, `HAS({address: "Paris"}, "address.city")` | `true`, `false`, `true`, `true`, `true`, `false` (after 3.1.2, card #1135: a dotted path or segments as GET; null counts as present; a literal dotted top-level key first; through 3.1.2 `HAS` read the top level only) |
 | `DOCUMENT("emp/ann")`, `DOCUMENT("emp", "ann")`, `DOCUMENT("emp", ["ann","bob"])` | doc / doc / array; missing → `null` |
 | `PARSE_KEY("users/ada")`, `PARSE_COLLECTION("users/ada")` | `"ada"`, `"users"` |
 | `COLLECTION_COUNT("emp")` | `4` |
@@ -144,6 +148,7 @@ string results are ISO 8601 with milliseconds and `Z`.
 | `DATE_ADD("2025-01-31", 1, "month")` | `"2025-02-28T00:00:00.000Z"` (clamped) |
 | `DATE_SUBTRACT("2025-03-01", 1, "day")` | `"2025-02-28T00:00:00.000Z"` |
 | `DATE_DIFF("2025-01-01", "2025-03-01", "days")` | `59` |
+| `DURATION("1h30m")`, `DURATION("P1DT2H")`, `DURATION("-5m")`, `DATE_ADD("2026-12-01T10:00:00Z", DURATION("1h30m"), "ms")` | `5400000`, `93600000`, `-300000`, `"2026-12-01T11:30:00.000Z"` (after 3.1.2, card #1138: ms of an ISO or compact duration, units w d h m s ms largest first; `DURATION("P1M")` → `500 "… counts months or years, which have no fixed length; add them to a date with DATE_ADD(date, 'P1M')"`; `"30m1h"` → `500 "… is not a duration …"`) |
 | `DATE_FORMAT("2025-03-04T05:06:07Z", "%Y-%m-%d")` | `"2025-03-04"` (strftime) |
 | `DATE_TRUNC("2025-03-04T05:06:07Z", "month")` | `"2025-03-01T00:00:00.000Z"` |
 | `TIME_BUCKET("2025-01-01T10:07:00Z", "5m")` | `"2025-01-01T10:05:00.000Z"` |
@@ -185,7 +190,7 @@ is confirmed.
   ENCODE_URI ENCODE_URI_COMPONENT ENDS_WITH FIND FIND_FIRST FIND_LAST
   HUMAN_BYTES INITCAP JOIN LEFT LIKE LOWER LPAD LTRIM MASK NGRAM_SIMILARITY
   NGRAM_POSITIONAL_SIMILARITY NUMBER_FORMAT PAD_LEFT PAD_RIGHT PHRASE
-  RANDOM_TOKEN REGEX_MATCH REGEX_MATCHES REGEX_REPLACE REGEX_SPLIT REGEX_TEST
+  RANDOM_TOKEN REGEX_EXTRACT REGEX_MATCH REGEX_MATCHES REGEX_REPLACE REGEX_SPLIT REGEX_TEST
   REPEAT REPLACE REPLACE_NTH REVERSE RFIND RIGHT RPAD RTRIM SPLIT SPLIT_PART
   STARTS_WITH SUBSTITUTE SUBSTR SUBSTRING SUBSTRING_BYTES TITLE_CASE TO_LOWER
   TO_UPPER TOKENS TOLOWER TOUPPER TRANSLATE TRIM TRUNCATE_TEXT UNACCENT UPPER
@@ -196,19 +201,19 @@ is confirmed.
   LEVENSHTEIN_MATCH SIMILARITY FUZZY_MATCH NGRAM_MATCH JACCARD SEMANTIC
 - **Math / aggregate:** ABS ACOS ASIN ATAN ATAN2 AVERAGE AVG CBRT CEIL CEILING
   CLAMP COS COUNT_DISTINCT COUNT_UNIQUE UNIQUE_COUNT DEG DEGREES EXP EXP2 FLOOR
-  GCD HYPOT LCM LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
+  GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
   QUANTILE PI POW POWER PRODUCT RAD RADIANS RAND RAND_INT RANDOM RANDOM_INT
   ROUND SIGN SIN SQRT STDDEV STDDEV_POP STDDEV_POPULATION STDDEV_SAMP
   STDDEV_SAMPLE SUM TAN TRUNC TRUNCATE VARIANCE VAR_POP VARIANCE_POPULATION
   VAR_SAMP VARIANCE_SAMPLE BIT_AND BIT_OR BIT_XOR BIT_NOT BIT_NEGATE
   BIT_SHIFT_LEFT BIT_SHIFT_RIGHT DECAY_EXP DECAY_GAUSS DECAY_LINEAR
 - **Array:** APPEND CHUNK CONTAINS_ARRAY COUNT COUNT_BY DIFFERENCE DROP FIRST
-  FLATTEN INDEX_OF INTERLEAVE INTERSECTION KEY_BY LAST LENGTH MAX_BY MIN_BY
+  DISTINCT_BY FLATTEN INDEX_OF INTERLEAVE INTERSECTION KEY_BY LAST LENGTH MAX_BY MIN_BY
   MINUS MODE NTH OUTERSECTION PAIRWISE POP POSITION PUSH RANGE REMOVE_NTH
   REMOVE_VALUE REMOVE_VALUES SHIFT SHUFFLE SKIP SLICE SORTED SORTED_DESC
   SORTED_UNIQUE SYMDIFF TAKE TRANSPOSE UNION UNION_DISTINCT UNIQUE UNSHIFT ZIP
   ZIP_OBJECT
-- **Lambda:** MAP FILTER FLAT_MAP REDUCE FIND GROUP_BY SORT_BY KEY_BY COUNT_BY
+- **Lambda:** MAP FILTER FLAT_MAP REDUCE FIND GROUP_BY SORT_BY KEY_BY DISTINCT_BY COUNT_BY
   MIN_BY MAX_BY WINDOW_BY EVERY ALL SOME NONE MAP_KEYS MAP_VALUES FILTER_KEYS
 - **Object / misc:** ATTRIBUTES KEYS VALUES ENTRIES FROM_ENTRIES MERGE
   MERGE_RECURSIVE DEEP_MERGE DIFF GET HAS KEEP KEEP_RECURSIVE UNSET
@@ -227,7 +232,7 @@ is confirmed.
   SHA512 HMAC_SHA256 ARGON2_HASH ARGON2_VERIFY
 - **IDs:** UUID UUID_V4 UUIDV4 UUID_V7 UUIDV7 ULID NANOID
 - **Date / time series:** NOW NOW_ISO DATE_NOW DATE_NOW_ISO DATE_ADD DATE_SUB
-  DATE_SUBTRACT DATE_COMPARE DATE_DIFF DATE_DAY DATE_DAYOFWEEK DATE_DAYOFYEAR
+  DATE_SUBTRACT DATE_COMPARE DATE_DIFF DURATION DATE_DAY DATE_DAYOFWEEK DATE_DAYOFYEAR
   DATE_DAYS_IN_MONTH DATE_END_OF DATE_FORMAT DATE_HOUR DATE_ISO8601
   DATE_ISOWEEK DATE_ISOWEEKYEAR DATE_LEAPYEAR DATE_MILLISECOND DATE_MINUTE
   DATE_MONTH DATE_PARSE DATE_QUARTER DATE_ROUND DATE_SECOND DATE_SERIES
