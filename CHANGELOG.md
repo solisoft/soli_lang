@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [2.43.8] - 2026-12-01
+
+### Changed
+- **eui: the score engraver pinned at eui `c4da311`** (was `1d46731`; also
+  `eui-proto` and `eui-client`). What `eui_score_layout` / `eui_score_bands`
+  / `eui_score_pdf` draw differently, on a piano piece in several voices
+  (Schumann's Träumerei): a rest in a pickup bar keeps its value, where it
+  was drawn as a whole-bar rest; a hairpin, a dynamic or words over the
+  staff clear a slur and another voice's rest; two voices on the same note
+  share one head; a grace note stands clear of another voice's rest; a
+  voice shifted aside keeps its accidentals left of the whole column, and
+  keeps its room in a piano staff, so a flag no longer touches what
+  follows; a slur from one staff to the other takes the side the source
+  writes (`\slurDown`) and bends between its notes, where it rose over the
+  staff and crossed it. No source change here (Score #1071).
+
 ## [2.43.7] - 2026-11-30
 
 ### Dev tools
