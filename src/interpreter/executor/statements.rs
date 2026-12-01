@@ -797,6 +797,7 @@ impl Interpreter {
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: crate::interpreter::environment::next_generation(),
             })
         });
 

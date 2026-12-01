@@ -40,6 +40,7 @@ impl Interpreter {
             jit_closure: std::cell::RefCell::new(None),
             binds_this: false,
             kernel: None,
+            defined_at: crate::interpreter::environment::next_generation(),
         };
         Ok(Value::Function(Rc::new(func)))
     }

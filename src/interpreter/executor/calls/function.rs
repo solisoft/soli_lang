@@ -1588,6 +1588,7 @@ impl Interpreter {
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: method.defined_at,
             };
             let result =
                 self.call_value(Value::Function(Rc::new(bound_method)), Vec::new(), span)?;
@@ -1876,6 +1877,7 @@ impl Interpreter {
             jit_closure: RefCell::new(None),
             binds_this: false,
             kernel: None,
+            defined_at: closure.defined_at,
         };
         self.call_value(Value::Function(Rc::new(bound)), Vec::new(), span)
     }
@@ -2506,6 +2508,7 @@ impl Interpreter {
                 closure: Rc::new(RefCell::new(bound_env)),
                 is_method: true,
                 span: as_json_method.span,
+                defined_at: as_json_method.defined_at,
                 ..Default::default()
             };
             args[0] = self.call_value(Value::Function(Rc::new(bound)), Vec::new(), span)?;

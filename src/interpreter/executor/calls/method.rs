@@ -783,7 +783,7 @@ impl Interpreter {
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
 
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -841,7 +841,7 @@ impl Interpreter {
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
 
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -899,7 +899,7 @@ impl Interpreter {
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
 
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -952,7 +952,7 @@ impl Interpreter {
             }
         };
 
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         let param0_name = func.params.first().map(|p| p.name.clone());
         let param1_name = func.params.get(1).map(|p| p.name.clone());
@@ -1027,7 +1027,7 @@ impl Interpreter {
 
         let start_idx = if arguments.len() == 2 { 0 } else { 1 };
 
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         let param0_name = func.params.first().map(|p| p.name.clone());
         let param1_name = func.params.get(1).map(|p| p.name.clone());
@@ -1094,7 +1094,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call(func.closure.clone())));
+        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         call_env_rc
             .borrow_mut()
             .define(param_name.clone(), Value::Null);
@@ -1149,7 +1149,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call(func.closure.clone())));
+        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         call_env_rc
             .borrow_mut()
             .define(param_name.clone(), Value::Null);
@@ -1204,7 +1204,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call(func.closure.clone())));
+        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         call_env_rc
             .borrow_mut()
             .define(param_name.clone(), Value::Null);
@@ -1266,7 +1266,7 @@ impl Interpreter {
                 if failure.is_some() {
                     return std::cmp::Ordering::Equal;
                 }
-                let mut call_env = Environment::for_call(func.closure.clone());
+                let mut call_env = Environment::for_call_of(&func);
 
                 if func.params.len() >= 2 {
                     call_env.define(func.params[0].name.clone(), a.clone());
@@ -1348,8 +1348,7 @@ impl Interpreter {
                 // Extract key values for each item using the function.
                 // Reuse a single lambda env across iterations to avoid re-allocating
                 // HashMaps and the parameter's String per item.
-                let call_env_rc =
-                    Rc::new(RefCell::new(Environment::for_call(func.closure.clone())));
+                let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
                 call_env_rc
                     .borrow_mut()
                     .define(param_name.clone(), Value::Null);
@@ -2183,7 +2182,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -2227,7 +2226,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -2270,7 +2269,7 @@ impl Interpreter {
             .first()
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let call_env_rc = Rc::new(RefCell::new(call_env));
         call_env_rc
             .borrow_mut()
@@ -2356,7 +2355,7 @@ impl Interpreter {
                     .first()
                     .map(|p| p.name.clone())
                     .unwrap_or_else(|| "it".to_string());
-                let call_env = Environment::for_call(func.closure.clone());
+                let call_env = Environment::for_call_of(&func);
                 let call_env_rc = Rc::new(RefCell::new(call_env));
                 call_env_rc
                     .borrow_mut()
@@ -2425,7 +2424,7 @@ impl Interpreter {
         };
 
         // Execute block
-        let call_env = Environment::for_call(func.closure.clone());
+        let call_env = Environment::for_call_of(&func);
         let result = match self.execute_block(&func.body, call_env)? {
             ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
             ControlFlow::Continue => Value::Null,

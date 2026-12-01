@@ -1139,6 +1139,8 @@ fn build_hook_function(handler_source: &str, source_line: usize) -> Option<Funct
         is_method: true,
         span: Some(lambda.span),
         return_type: return_type.as_deref().cloned(),
+        // Written as a lambda: it assigns globals as a lambda does.
+        defined_at: Function::ANY_GLOBAL,
         ..Function::default()
     })
 }

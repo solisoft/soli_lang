@@ -97,7 +97,7 @@ pub(crate) fn bind_user_method_to_receiver(receiver: Value, func: Rc<Function>) 
         name,
         arity,
         move |args: &[Value]| -> Result<Value, String> {
-            let call_env = Environment::for_call(func.closure.clone());
+            let call_env = Environment::for_call_of(&func);
             let mut env_inner = call_env;
             env_inner.define("this".to_string(), receiver.clone());
             env_inner.define("self".to_string(), receiver.clone());
@@ -293,7 +293,7 @@ pub(crate) fn bind_class_method_missing(
                 Value::String(method_name.clone().into()),
                 Value::Array(Rc::new(RefCell::new(args.to_vec()))),
             ];
-            let mut env_inner = Environment::for_call(mm_method.closure.clone());
+            let mut env_inner = Environment::for_call_of(&mm_method);
             env_inner.define("this".to_string(), class_val.clone());
             env_inner.define("self".to_string(), class_val.clone());
             for (i, param) in mm_method.params.iter().enumerate() {
@@ -1093,7 +1093,7 @@ impl Interpreter {
                             let mut mm_args = vec![Value::String(method_name.clone())];
                             mm_args.extend(call_args);
 
-                            let mut bound_env = Environment::for_call(mm_method.closure.clone());
+                            let mut bound_env = Environment::for_call_of(&mm_method);
                             bound_env
                                 .define("this".to_string(), Value::Instance(inst_clone.clone()));
 
@@ -1907,6 +1907,7 @@ impl Interpreter {
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: method.defined_at,
             };
             return Ok(Value::Function(Rc::new(bound_method)));
         }
@@ -1928,7 +1929,7 @@ impl Interpreter {
                     mm_args.extend_from_slice(args);
 
                     // Build environment for method_missing execution
-                    let call_env = Environment::for_call(mm_method.closure.clone());
+                    let call_env = Environment::for_call_of(&mm_method);
                     let mut env_inner = call_env;
                     env_inner.define("this".to_string(), Value::Instance(inst_clone.clone()));
 
@@ -2029,6 +2030,7 @@ impl Interpreter {
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: method.defined_at,
             })));
         }
         if let Some(native_method) = class.find_native_static_method(name) {
@@ -2422,6 +2424,7 @@ impl Interpreter {
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: method.defined_at,
             };
             return Ok(Value::Function(Rc::new(bound_method)));
         }

@@ -5,6 +5,24 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use ahash::AHashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// A clock that ticks each time a global is first bound and that a function
+/// reads when it is defined ([`next_generation`]). A `def` may rebind a global
+/// that was already bound when the `def` was defined; a global bound later is
+/// none of its business, and a bare assignment to that name defines a local.
+/// That is the rule the VM's compiler applies (it rebinds the globals it knows
+/// when it compiles the function). Without it, a top-level `current` left by
+/// a spec file that ran earlier on the worker made every method that assigned
+/// `current` write that one global — two methods shared what each thought was
+/// its own local.
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+/// Tick the clock and return the new reading: what a global's birth and a
+/// function's definition are stamped with.
+pub fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+}
 
 use crate::interpreter::value::{map_hasher, Class, Function, HashPairs, Instance, StrKey, Value};
 
@@ -84,6 +102,12 @@ pub struct Environment {
     /// does not reach a builtin at the root: it defines a local instead
     /// ([`Environment::assign`]).
     function_scope: bool,
+    /// Root scope only: when each global was first bound ([`GENERATION`]).
+    births: AHashMap<String, u64>,
+    /// The scope of a call of a `def` (not a lambda or a block): when that
+    /// `def` was defined. A bare assignment below it rebinds a global only if
+    /// the global is older ([`Environment::assign`]).
+    def_generation: Option<u64>,
 }
 
 impl Environment {
@@ -96,6 +120,8 @@ impl Environment {
             inherited: None,
             frozen: false,
             function_scope: false,
+            births: AHashMap::with_hasher(map_hasher()),
+            def_generation: None,
         }
     }
 
@@ -110,6 +136,8 @@ impl Environment {
             inherited: None,
             frozen: false,
             function_scope: false,
+            births: AHashMap::with_hasher(map_hasher()),
+            def_generation: None,
         }
     }
 
@@ -120,6 +148,30 @@ impl Environment {
         let mut env = Self::with_enclosing(enclosing);
         env.function_scope = true;
         env
+    }
+
+    /// The scope of a call of `func`: [`Environment::for_call`], carrying when
+    /// `func` was defined unless it is a lambda or a block.
+    pub fn for_call_of(func: &Function) -> Self {
+        let mut env = Self::for_call(func.closure.clone());
+        env.def_generation = (func.name != "<lambda>").then_some(func.defined_at);
+        env
+    }
+
+    /// Bind `name` at the root, stamping its birth the first time.
+    fn note_birth(&mut self, name: &str) {
+        if self.enclosing.is_none() && !self.births.contains_key(name) {
+            self.births.insert(name.to_string(), next_generation());
+        }
+    }
+
+    /// Whether a `def` defined at `def_generation` may rebind the global
+    /// `name` of this root scope: it was bound before the `def` was.
+    fn older_than(&self, name: &str, def_generation: Option<u64>) -> bool {
+        match def_generation {
+            None => true,
+            Some(defined) => self.births.get(name).is_none_or(|born| *born < defined),
+        }
     }
 
     /// Whether this is the root scope (the globals): a function closed over
@@ -137,6 +189,8 @@ impl Environment {
             inherited: None,
             frozen: false,
             function_scope: false,
+            births: AHashMap::with_hasher(map_hasher()),
+            def_generation: None,
         }
     }
 
@@ -155,6 +209,8 @@ impl Environment {
             inherited: None,
             frozen: false,
             function_scope: false,
+            births: AHashMap::with_hasher(map_hasher()),
+            def_generation: None,
         }
     }
 
@@ -209,6 +265,9 @@ impl Environment {
 
     /// Define a new variable in the current scope.
     pub fn define(&mut self, name: String, value: Value) {
+        if self.enclosing.is_none() {
+            self.note_birth(&name);
+        }
         self.values.insert(name, value);
     }
 
@@ -220,6 +279,7 @@ impl Environment {
         if let Some(existing) = self.values.get_mut(name) {
             *existing = value;
         } else {
+            self.note_birth(name);
             self.values.insert(name.to_string(), value);
         }
     }
@@ -293,10 +353,16 @@ impl Environment {
     /// `buf = buf + "x"` stays linear for the unique case and still leaves a
     /// second variable that aliased `buf` unchanged.
     pub fn append_string(&mut self, name: &str, extra: &str) -> AppendString {
-        self.append_string_from(name, extra, false)
+        self.append_string_from(name, extra, false, None)
     }
 
-    fn append_string_from(&mut self, name: &str, extra: &str, in_function: bool) -> AppendString {
+    fn append_string_from(
+        &mut self,
+        name: &str,
+        extra: &str,
+        in_function: bool,
+        def_generation: Option<u64>,
+    ) -> AppendString {
         if in_function && shadows_builtin_here(self, name) {
             return AppendString::NotFound;
         }
@@ -304,6 +370,9 @@ impl Environment {
             return AppendString::IsConst;
         }
         if self.frozen {
+            return AppendString::NotFound;
+        }
+        if self.enclosing.is_none() && !self.older_than(name, def_generation) {
             return AppendString::NotFound;
         }
         if let Some(slot) = self.values.get_mut(name) {
@@ -332,6 +401,7 @@ impl Environment {
                 name,
                 extra,
                 in_function || self.function_scope,
+                def_generation.or(self.def_generation),
             );
         }
         AppendString::NotFound
@@ -345,10 +415,16 @@ impl Environment {
     /// rather than replacing the worker's `h()` for every later request. The
     /// VM's compiler makes the same choice (`Compiler::hoist_locals`).
     pub fn assign(&mut self, name: &str, value: Value) -> AssignResult {
-        self.assign_from(name, value, false)
+        self.assign_from(name, value, false, None)
     }
 
-    fn assign_from(&mut self, name: &str, value: Value, in_function: bool) -> AssignResult {
+    fn assign_from(
+        &mut self,
+        name: &str,
+        value: Value,
+        in_function: bool,
+        def_generation: Option<u64>,
+    ) -> AssignResult {
         if in_function && shadows_builtin_here(self, name) {
             return AssignResult::NotFound;
         }
@@ -356,6 +432,9 @@ impl Environment {
             return AssignResult::IsConst;
         }
         if self.frozen {
+            return AssignResult::NotFound;
+        }
+        if self.enclosing.is_none() && !self.older_than(name, def_generation) {
             return AssignResult::NotFound;
         }
         if let Some(slot) = self.values.get_mut(name) {
@@ -367,6 +446,7 @@ impl Environment {
                 name,
                 value,
                 in_function || self.function_scope,
+                def_generation.or(self.def_generation),
             );
         }
         AssignResult::NotFound

@@ -5992,6 +5992,7 @@ fn call_class_method(
                 jit_closure: RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: method.defined_at,
             })
         };
 

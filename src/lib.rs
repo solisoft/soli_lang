@@ -1768,7 +1768,11 @@ fn create_function_value(
         span,
     };
     let closure = Rc::new(RefCell::new(env));
-    Value::Function(Rc::new(Function::from_decl(&decl, closure, None)))
+    let mut func = Function::from_decl(&decl, closure, None);
+    // Written as a block (`test(…) do … end`): it assigns the spec file's
+    // top-level variables as a block does, whenever they were bound.
+    func.defined_at = Function::ANY_GLOBAL;
+    Value::Function(Rc::new(func))
 }
 
 fn ast_expr_to_value(expr: &ast::Expr) -> Value {
@@ -2006,6 +2010,7 @@ fn rebind_closure(
                 jit_closure: std::cell::RefCell::new(None),
                 binds_this: false,
                 kernel: None,
+                defined_at: func.defined_at,
             };
             new_func.closure = env.clone();
             Value::Function(std::rc::Rc::new(new_func))

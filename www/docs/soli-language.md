@@ -394,6 +394,38 @@ print(len("abc"))            # 3 — the builtin
 At the file's top level the same assignment is the program's own binding and
 rebinds the builtin for the rest of the program; `soli check` reports it.
 
+### A global bound after a function
+
+Inside a `def` — a function, a method, a constructor — or a block inside it, a
+bare assignment rebinds a top-level variable only if that variable was bound
+before the `def` was defined. A top-level variable bound later (further down
+the file, in another file, by a spec that ran earlier on the worker) does not
+capture the `def`'s locals: the assignment defines a local, on both engines.
+
+```soli
+count = 0
+def bump
+  count = count + 1      # rebinds the top-level count: it was there first
+end
+
+class Outer
+  static def entry
+    current = "Outer's own"
+    ["a"].map do |x|
+      current = "the block"   # Outer's local
+    end
+    current
+  end
+end
+
+current = "a later global"
+Outer.entry              # "the block" — the global is untouched
+```
+
+Until 2.45.0 the tree-walker (`soli test`, `--dev`) let any top-level binding of
+the same name win, so once some code had left a top-level `current`, two methods
+that each assigned `current` shared it. The VM already behaved as above.
+
 ---
 
 ## Operators

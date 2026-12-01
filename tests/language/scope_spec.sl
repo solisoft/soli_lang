@@ -23,7 +23,41 @@ def make_counter
   }
 end
 
+# A global bound after a `def` is not that `def`'s to rebind: the methods
+# below keep their own `late_current`, though one is bound at the top level
+# after them (as a spec file run earlier on the worker used to leave one).
+class LateInner
+  static def page
+    ["a"].map do |x|
+      late_current = "set by LateInner's block"
+      x
+    end
+  end
+end
+
+class LateOuter
+  static def entry
+    late_current = "LateOuter's own"
+    LateInner.page
+    late_current
+  end
+end
+
+late_current = "a global bound after the classes"
+
 describe("Scope") do
+  context("a global bound after a def") do
+    test("does not capture the def's locals") do
+      assert_eq(LateOuter.entry, "LateOuter's own")
+    end
+
+    test("is left as it was") do
+      LateOuter.entry
+
+      assert_eq(late_current, "a global bound after the classes")
+    end
+  end
+
   context("nested blocks") do
     test("a let inside shadows the outer variable only inside") do
       value = 1

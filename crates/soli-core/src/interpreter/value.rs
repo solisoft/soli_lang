@@ -1647,6 +1647,11 @@ pub struct Function {
     /// `this` to that class. The others skip the binding, which costs an
     /// environment and a function per access.
     pub binds_this: bool,
+    /// When this function was defined, on the clock global bindings are born
+    /// on (`environment::next_generation`): a bare assignment in its body
+    /// rebinds only the globals bound before it. A function rebuilt around an
+    /// existing one (a method bound to a receiver) keeps the original's.
+    pub defined_at: u64,
 }
 
 impl Default for Function {
@@ -1666,11 +1671,17 @@ impl Default for Function {
             jit_closure: RefCell::new(None),
             binds_this: false,
             kernel: None,
+            defined_at: crate::interpreter::environment::next_generation(),
         }
     }
 }
 
 impl Function {
+    /// The `defined_at` of a block made into a function (a spec's `test` or
+    /// `before_each` body, a controller hook): it rebinds any global, as the
+    /// lambda it was written as does.
+    pub const ANY_GLOBAL: u64 = u64::MAX;
+
     pub fn from_decl(
         decl: &FunctionDecl,
         closure: Rc<RefCell<Environment>>,
@@ -1691,6 +1702,7 @@ impl Function {
             jit_closure: RefCell::new(None),
             binds_this: false,
             kernel: None,
+            defined_at: crate::interpreter::environment::next_generation(),
         }
     }
 
@@ -1714,6 +1726,7 @@ impl Function {
             jit_closure: RefCell::new(None),
             binds_this: false,
             kernel: None,
+            defined_at: crate::interpreter::environment::next_generation(),
         }
     }
 

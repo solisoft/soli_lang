@@ -891,7 +891,7 @@ impl Interpreter {
                 cached.borrow_mut().reset_for_call();
                 cached
             }
-            None => Rc::new(RefCell::new(Environment::for_call(func.closure.clone()))),
+            None => Rc::new(RefCell::new(Environment::for_call_of(func))),
         };
 
         {

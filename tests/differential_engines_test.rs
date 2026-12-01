@@ -17,6 +17,18 @@ use std::process::Command;
 /// (name, source). Each source must run cleanly on the tree-walker and print
 /// deterministic output.
 const CASES: &[(&str, &str)] = &[
+    // --- a global bound after a `def` is not that `def`'s to rebind ---
+    // A top-level `current` that appeared later (a spec file run earlier on
+    // the worker) made two methods share it on the tree-walker: the callee's
+    // block overwrote the caller's local. The VM decides at compile time.
+    (
+        "a_global_bound_after_a_def_does_not_capture_its_locals",
+        "class Inner\n  static def page\n    [\"a\"].map do |x|\n      current = \"set by Inner's block\"\n      x\n    end\n  end\nend\nclass Outer\n  static def entry\n    current = \"Outer's own\"\n    Inner.page\n    current\n  end\nend\nprint(Outer.entry)\ncurrent = \"a global named current\"\nprint(Outer.entry)\nprint(current)",
+    ),
+    (
+        "a_global_bound_before_a_def_is_rebound_by_it",
+        "count = 0\ndef bump\n  count = count + 1\nend\nbump()\nbump()\nprint(count)",
+    ),
     // --- #627: NaN sorts last, the same way on both engines ---
     (
         "sort_with_nan",
