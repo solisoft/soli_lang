@@ -5,9 +5,10 @@ description: Use when working with SoliDB (the Soli framework's document databas
 
 # SoliDB and SDBQL
 
-SoliDB is a document database (Rust; a new data directory is stored on
-solistore since 2.15.0, on RocksDB through 2.14.0, and an existing
-one keeps its engine) that speaks HTTP/JSON
+SoliDB is a document database (Rust; stored on solistore. A new data
+directory was RocksDB's through 2.14.0; after 3.3.0 a RocksDB directory is
+refused and must first be converted with `solidb-migrate-engine` from 3.3 or
+earlier) that speaks HTTP/JSON
 (plus a binary MessagePack driver protocol on the same port). Queries are
 written in **SDBQL**, an ArangoDB-AQL-style language: `FOR … FILTER … SORT …
 LIMIT … RETURN`. The Soli framework's `Model` ORM compiles to SDBQL.
