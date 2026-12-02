@@ -180,6 +180,23 @@ fn only_a_store_over_the_network_is_kept_warm() {
 }
 
 #[test]
+fn the_ping_runs_for_a_store_over_the_network_only() -> Outcome {
+    let _restored = restored();
+    let runtime = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    use_store(Stub {
+        driver: "disk",
+        ..Stub::default()
+    });
+    assert!(!spawn_session_keep_warm(runtime.handle().clone()));
+    use_store(Stub {
+        driver: "solidb",
+        ..Stub::default()
+    });
+    assert!(spawn_session_keep_warm(runtime.handle().clone()));
+    Ok(())
+}
+
+#[test]
 fn a_change_is_logged_once() {
     let down = Err("refused".to_string());
     assert_eq!(keep_warm_change(true, &Ok(())), None);
@@ -444,6 +461,16 @@ fn sessions_spread_over_the_shards() {
         .filter(|shard| shard.read().is_ok_and(|shard| !shard.is_empty()));
     assert_eq!(used.count(), IN_MEMORY_SESSION_SHARDS);
     assert_eq!(store.session_count(), 400, "no cap: none evicted");
+}
+
+#[test]
+fn nothing_is_evicted_below_the_cap() {
+    let store = InMemorySessionStore::new().with_max_sessions(10);
+    let ids: Vec<String> = (0..10).map(|_| store.create_session()).collect();
+    assert_eq!(store.session_count(), 10);
+    assert!(ids.iter().all(|id| store.exists(id)));
+    store.create_session();
+    assert_eq!(store.session_count(), 10);
 }
 
 #[test]

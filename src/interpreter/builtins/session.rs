@@ -158,11 +158,12 @@ pub trait SessionStore: Send + Sync {
 /// network-backed drivers; the in-memory/disk stores have nothing to warm.
 /// Disable with `SOLI_SESSION_KEEP_WARM=0`. Logs only on state transitions
 /// (ok→fail, fail→ok) so an unreachable store doesn't spam one line per tick.
-pub fn spawn_session_keep_warm(runtime: tokio::runtime::Handle) {
+/// Says whether the ping runs.
+pub fn spawn_session_keep_warm(runtime: tokio::runtime::Handle) -> bool {
     let setting = crate::platform::env::var("SOLI_SESSION_KEEP_WARM").ok();
     let store = get_current_store();
     if !keeps_warm(store.driver_name(), setting.as_deref()) {
-        return;
+        return false;
     }
     // The SoliDB session store reuses the shared HTTP client, so the same
     // pool-idle window governs it; ping well before that, and never slower
@@ -196,7 +197,7 @@ pub fn spawn_session_keep_warm(runtime: tokio::runtime::Handle) {
                 was_ok = outcome.is_ok();
             }
         })
-        .ok();
+        .is_ok()
 }
 
 /// Only network-backed stores hold a connection that can go cold.

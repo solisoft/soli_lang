@@ -19,7 +19,7 @@ src/dap 8
 src/debug 2
 src/desktop 8
 src/dev_agent 8
-src/interpreter 75
+src/interpreter 74
 src/interpreter/builtins/collections 3
 src/interpreter/builtins/datetime 1
 src/interpreter/builtins/http_class 2
