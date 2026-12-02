@@ -690,6 +690,13 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
   "failed":0,"orphans":[{"foreign_key":"fk_customer","field":"customer",
   "references":"customers","count":2,"sample":[…]}]}`; nothing is taken
   back. Combines with `mode=upsert`.
+- Triggers (`POST …/triggers`): through 3.3.0 only the HTTP document
+  endpoints fired them — an `INSERT` in SDBQL, a driver or Lua write, an
+  import or a transaction's commit created no `_jobs` row (observed on a
+  build of `main`, 2026-12-02). After 3.3.0 (card #1215, from the test
+  suite) every committed write fires once whatever its path; a rollback and
+  a replicated write fire nothing; a trigger script's own writes fire one
+  level deeper (`params.depth`), stopping after 8.
 - Import timestamps: an import stamps `_created_at` / `_updated_at` with
   the time of the import, whatever the documents carry — so through 3.3.0
   a `solidb-restore` gave every document the restore's time. After 3.3.0
