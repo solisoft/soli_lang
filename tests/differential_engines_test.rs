@@ -25,6 +25,22 @@ const CASES: &[(&str, &str)] = &[
         "a_global_bound_after_a_def_does_not_capture_its_locals",
         "class Inner\n  static def page\n    [\"a\"].map do |x|\n      current = \"set by Inner's block\"\n      x\n    end\n  end\nend\nclass Outer\n  static def entry\n    current = \"Outer's own\"\n    Inner.page\n    current\n  end\nend\nprint(Outer.entry)\ncurrent = \"a global named current\"\nprint(Outer.entry)\nprint(current)",
     ),
+    // The same of a block: an app's subscribers assigned `customer`, which was
+    // also a top-level variable of the spec running them.
+    (
+        "a_global_bound_after_a_block_does_not_capture_its_locals",
+        "handlers = []\nhandlers.push(fn(value) {\n  customer = value\n  customer\n})\ncustomer = \"the global\"\nprint(handlers[0](\"local\"))\nprint(customer)\nhandlers.push(fn(value) {\n  text = \"a\"\n  text += value\n  [1].each { |x| text += value; late = x }\n  text\n})\ntext = \"global text\"\nlate = \"untouched\"\nprint(handlers[1](\"b\"))\nprint(text, late)",
+    ),
+    (
+        "a_global_bound_before_a_block_is_rebound_by_it",
+        "total = 0\n[1, 2].each { |x| total += x }\n[[1], [2]].each { |xs| xs.each { |x| total = total + x } }\nprint(total)\nadd = fn(x) { total = total + x }\nadd(10)\nprint(total)",
+    ),
+    // A block is created at each call, but written with its function: a
+    // global bound in between is not its to rebind either.
+    (
+        "a_global_bound_between_a_def_and_its_call",
+        "def outer\n  inner = fn() { found = \"inner\" }\n  inner()\n  def nested\n    found = \"nested\"\n  end\n  nested()\nend\nfound = \"global\"\nouter()\nprint(found)",
+    ),
     (
         "a_global_bound_before_a_def_is_rebound_by_it",
         "count = 0\ndef bump\n  count = count + 1\nend\nbump()\nbump()\nprint(count)",

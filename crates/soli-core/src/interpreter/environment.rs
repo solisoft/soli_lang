@@ -104,9 +104,9 @@ pub struct Environment {
     function_scope: bool,
     /// Root scope only: when each global was first bound ([`GENERATION`]).
     births: AHashMap<String, u64>,
-    /// The scope of a call of a `def` (not a lambda or a block): when that
-    /// `def` was defined. A bare assignment below it rebinds a global only if
-    /// the global is older ([`Environment::assign`]).
+    /// The scope of a call of a function, a lambda or a block: when it was
+    /// created. A bare assignment below the outermost of them rebinds a global
+    /// only if the global is older ([`Environment::assign`]).
     def_generation: Option<u64>,
 }
 
@@ -151,10 +151,10 @@ impl Environment {
     }
 
     /// The scope of a call of `func`: [`Environment::for_call`], carrying when
-    /// `func` was defined unless it is a lambda or a block.
+    /// `func` was defined.
     pub fn for_call_of(func: &Function) -> Self {
         let mut env = Self::for_call(func.closure.clone());
-        env.def_generation = (func.name != "<lambda>").then_some(func.defined_at);
+        env.def_generation = Some(func.defined_at);
         env
     }
 
@@ -165,8 +165,8 @@ impl Environment {
         }
     }
 
-    /// Whether a `def` defined at `def_generation` may rebind the global
-    /// `name` of this root scope: it was bound before the `def` was.
+    /// Whether a function defined at `def_generation` may rebind the global
+    /// `name` of this root scope: it was bound before the function was.
     fn older_than(&self, name: &str, def_generation: Option<u64>) -> bool {
         match def_generation {
             None => true,
@@ -184,12 +184,15 @@ impl Environment {
         }
     }
 
-    /// When the `def` whose call this scope is in was defined, if any.
+    /// When the outermost function whose call this scope is in was defined, if
+    /// any: what it holds (a block, a nested `def`) is created at each of its
+    /// calls, but written with it.
     pub fn enclosing_def_generation(&self) -> Option<u64> {
-        self.def_generation.or_else(|| {
-            let enclosing = self.enclosing.as_ref()?;
-            enclosing.borrow().enclosing_def_generation()
-        })
+        let outer = self
+            .enclosing
+            .as_ref()
+            .and_then(|enclosing| enclosing.borrow().enclosing_def_generation());
+        outer.or(self.def_generation)
     }
 
     /// Whether this is the root scope (the globals): a function closed over
@@ -419,7 +422,7 @@ impl Environment {
                 name,
                 extra,
                 in_function || self.function_scope,
-                def_generation.or(self.def_generation),
+                self.def_generation.or(def_generation),
             );
         }
         AppendString::NotFound
@@ -464,7 +467,7 @@ impl Environment {
                 name,
                 value,
                 in_function || self.function_scope,
-                def_generation.or(self.def_generation),
+                self.def_generation.or(def_generation),
             );
         }
         AssignResult::NotFound

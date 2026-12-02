@@ -1800,7 +1800,7 @@ fn create_function_value(
     let closure = Rc::new(RefCell::new(env));
     let mut func = Function::from_decl(&decl, closure, None);
     // Written as a block (`test(…) do … end`): it assigns the spec file's
-    // top-level variables as a block does, whenever they were bound.
+    // top-level variables, whenever they were bound.
     func.defined_at = Function::ANY_GLOBAL;
     Value::Function(Rc::new(func))
 }

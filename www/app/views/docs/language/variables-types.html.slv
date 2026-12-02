@@ -279,7 +279,7 @@ print(len("abc"))            # 3 — the builtin</code></pre>
         </div>
         <p class="text-gray-400 mb-4">At the file&rsquo;s top level the same assignment is the program&rsquo;s own binding and rebinds the builtin for the rest of the program; <code>soli check</code> reports it.</p>
         <h3 class="text-xl font-semibold text-white mt-8 mb-3">A global bound after a function</h3>
-        <p class="text-gray-400 mb-4">Inside a <code>def</code> &mdash; a function, a method, a constructor &mdash; or a block inside it, a bare assignment rebinds a top-level variable only if that variable was bound before the <code>def</code> was defined. A top-level variable bound later (further down the file, in another file, by a spec that ran earlier on the worker) does not capture the <code>def</code>&rsquo;s locals: the assignment defines a local, on both engines.</p>
+        <p class="text-gray-400 mb-4">Inside a function &mdash; a <code>def</code>, a method, a constructor, a lambda, a block &mdash; a bare assignment rebinds a top-level variable only if that variable was bound before the function was defined (the outermost one, when they are nested). A top-level variable bound later (further down the file, in another file, by a spec) does not capture the function&rsquo;s locals: the assignment defines a local, on both engines.</p>
         <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
             <div class="p-4 overflow-x-auto">
 <pre><code class="language-soli text-sm">count = 0
@@ -298,10 +298,17 @@ class Outer
 end
 
 current = "a later global"
-Outer.entry              # "the block" — the global is untouched</code></pre>
+Outer.entry              # "the block" — the global is untouched
+
+handlers = []
+handlers.push(fn(value) { customer = value })   # its own customer
+customer = "bound after the block"
+handlers[0]("Globex")
+customer                 # "bound after the block"</code></pre>
             </div>
         </div>
-        <p class="text-gray-400 mb-4">Until 2.45.0 the tree-walker (<code>soli test</code>, <code>--dev</code>) let any top-level binding of the same name win, so once some code had left a top-level <code>current</code>, two methods that each assigned <code>current</code> shared it. The VM already behaved as above.</p>
+        <p class="text-gray-400 mb-4">A <code>before_action</code> / <code>after_action</code> block is read at the request, after every file is loaded: it rebinds any top-level variable. Declare its locals with <code>let</code>.</p>
+        <p class="text-gray-400 mb-4">Until 2.45.0 the tree-walker (<code>soli test</code>, <code>--dev</code>) let any top-level binding of the same name win, so once some code had left a top-level <code>current</code>, two methods that each assigned <code>current</code> shared it. Until 2.46.0 included the rule covered <code>def</code>s only: on the tree-walker, which also runs an app&rsquo;s event subscribers in production, a lambda or a block rebound any top-level variable.</p>
     </section>
 
 </div>

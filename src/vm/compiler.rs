@@ -59,17 +59,14 @@ pub struct Local {
 #[derive(Clone)]
 pub struct DefScope {
     closure: Rc<RefCell<crate::interpreter::environment::Environment>>,
-    /// When its `def` was defined; `None` for a lambda outside any.
+    /// When it was defined, or the outermost function it is written in.
     generation: Option<u64>,
 }
 
 impl DefScope {
     pub fn of(func: &crate::interpreter::value::Function) -> Self {
-        let generation = if func.name == "<lambda>" {
-            func.closure.borrow().enclosing_def_generation()
-        } else {
-            Some(func.defined_at)
-        };
+        let outer = func.closure.borrow().enclosing_def_generation();
+        let generation = Some(outer.unwrap_or(func.defined_at));
         Self {
             closure: func.closure.clone(),
             generation,

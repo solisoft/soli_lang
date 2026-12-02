@@ -396,11 +396,11 @@ rebinds the builtin for the rest of the program; `soli check` reports it.
 
 ### A global bound after a function
 
-Inside a `def` — a function, a method, a constructor — or a block inside it, a
-bare assignment rebinds a top-level variable only if that variable was bound
-before the `def` was defined. A top-level variable bound later (further down
-the file, in another file, by a spec that ran earlier on the worker) does not
-capture the `def`'s locals: the assignment defines a local, on both engines.
+Inside a function — a `def`, a method, a constructor, a lambda, a block — a bare
+assignment rebinds a top-level variable only if that variable was bound before
+the function was defined (the outermost one, when they are nested). A top-level
+variable bound later (further down the file, in another file, by a spec) does not
+capture the function's locals: the assignment defines a local, on both engines.
 
 ```soli
 count = 0
@@ -420,13 +420,24 @@ end
 
 current = "a later global"
 Outer.entry              # "the block" — the global is untouched
+
+handlers = []
+handlers.push(fn(value) { customer = value })   # its own customer
+customer = "bound after the block"
+handlers[0]("Globex")
+customer                 # "bound after the block"
 ```
+
+A `before_action` / `after_action` block is read at the request, after every file
+is loaded: it rebinds any top-level variable. Declare its locals with `let`.
 
 Until 2.45.0 the tree-walker (`soli test`, `--dev`) let any top-level binding of
 the same name win, so once some code had left a top-level `current`, two methods
 that each assigned `current` shared it. The VM already behaved as above in a
 script, but until 2.46.0 included not in a served application, where it compiles
-a method once every global is known.
+a method once every global is known. Until 2.46.0 included the rule covered `def`s
+only: on the tree-walker, which also runs an app's event subscribers in production,
+a lambda or a block rebound any top-level variable.
 
 ---
 

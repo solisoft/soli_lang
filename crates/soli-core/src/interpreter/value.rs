@@ -1686,8 +1686,8 @@ impl Default for Function {
 
 impl Function {
     /// The `defined_at` of a block made into a function (a spec's `test` or
-    /// `before_each` body, a controller hook): it rebinds any global, as the
-    /// lambda it was written as does.
+    /// `before_each` body, a controller hook) from its source, after the
+    /// globals were bound: when it was written is lost, so it rebinds any.
     pub const ANY_GLOBAL: u64 = u64::MAX;
 
     pub fn from_decl(
