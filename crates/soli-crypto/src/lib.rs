@@ -21,6 +21,9 @@ pub mod paseto;
 pub mod rsa_key;
 pub mod webauthn;
 
+#[cfg(test)]
+mod small_vectors;
+
 type DeprecateFn = fn(&str, &str);
 
 static DEPRECATOR: OnceLock<DeprecateFn> = OnceLock::new();

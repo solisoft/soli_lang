@@ -354,6 +354,65 @@ mod tests {
     }
 
     #[test]
+    fn a_header_names_a_segment_within_its_bounds() {
+        let k = key("k1");
+        let named = |segment: u32| {
+            let mut header = MAGIC.to_vec();
+            header.push(VERSION);
+            header.extend(k.id);
+            header.extend(segment.to_be_bytes());
+            header.extend([0u8; 7]);
+            Opener::new(
+                &header,
+                HEADER_LEN as u64 + 16,
+                b"p",
+                std::slice::from_ref(&k),
+            )
+            .map(|opener| opener.segment_size())
+        };
+        for segment in [1024, 64 * 1024, 16 * 1024 * 1024] {
+            assert_eq!(named(segment), Ok(u64::from(segment)));
+        }
+        for segment in [0, 1023, 16 * 1024 * 1024 + 1, u32::MAX] {
+            assert!(named(segment).is_err(), "{segment}");
+        }
+        assert_eq!(DEFAULT_SEGMENT, 65536);
+    }
+
+    #[test]
+    fn a_segment_opens_at_its_own_index_and_length_only() {
+        let k = key("k1");
+        let sealed = seal_with(&sample(2500), b"p", &k, SEG).unwrap();
+        let opener = Opener::new(
+            &sealed[..HEADER_LEN],
+            sealed.len() as u64,
+            b"p",
+            std::slice::from_ref(&k),
+        )
+        .unwrap();
+        let part = |index: u64| {
+            let (first, last) = opener.sealed_span(index, index);
+            sealed[first as usize..=last as usize].to_vec()
+        };
+        assert_eq!(opener.last_segment(), 2);
+        assert_eq!(opener.open_segment(0, &part(0)).unwrap(), sample(1024));
+        let truncated = "encrypted blob is truncated";
+        let refusal = |index: u64, bytes: &[u8]| opener.open_segment(index, bytes).unwrap_err();
+        // Past the end, at the length it would have; short; long.
+        assert_eq!(refusal(3, &part(0)), truncated);
+        assert_eq!(refusal(0, &part(0)[1..]), truncated);
+        assert_eq!(refusal(2, &part(0)), truncated);
+        assert_eq!(refusal(0, &part(2)), truncated);
+        assert!(refusal(0, &part(1)).contains("does not open"));
+    }
+
+    #[test]
+    fn a_key_prints_its_id_and_not_itself() {
+        let k = key("k1");
+        assert_eq!(format!("{k:?}"), format!("BlobKey({:02x?})", k.id));
+    }
+
+    #[test]
     fn two_seals_of_the_same_bytes_differ() {
         let k = key("k1");
         let a = seal_with(b"same", b"p", &k, SEG).unwrap();

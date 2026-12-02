@@ -17,7 +17,6 @@
 //! instead of the `rsa` crate, whose Marvin-attack advisory
 //! (RUSTSEC-2023-0071) has no fixed release.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -448,15 +447,7 @@ pub fn register_rsa_key_builtins(env: &mut Environment) {
 
     let class = Class {
         name: "RsaKey".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: methods,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("RsaKey".to_string(), Value::Class(Rc::new(class)));

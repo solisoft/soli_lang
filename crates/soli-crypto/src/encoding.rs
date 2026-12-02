@@ -126,15 +126,7 @@ pub fn register_encoding_class(env: &mut Environment) {
 
     let class = Class {
         name: "Encoding".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: methods,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("Encoding".to_string(), Value::Class(Rc::new(class)));

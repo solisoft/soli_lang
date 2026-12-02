@@ -8064,7 +8064,7 @@ end
 
     // SEC-014 — `check_csrf_origin` regression coverage.
 
-    fn make_headers(pairs: &[(&str, &str)]) -> hyper::HeaderMap {
+    pub(super) fn make_headers(pairs: &[(&str, &str)]) -> hyper::HeaderMap {
         let mut h = hyper::HeaderMap::new();
         for (k, v) in pairs {
             h.insert(
@@ -8287,7 +8287,7 @@ end
 
     // --- form method override + CSRF token verification -------------------
 
-    fn make_request_data(
+    pub(super) fn make_request_data(
         headers: &[(&str, &str)],
         body: &str,
         multipart_form: Option<Vec<(String, String)>>,

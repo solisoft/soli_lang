@@ -76,6 +76,12 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh`.
   `SOLI_SKIP_REPORT=<file>` lists what was skipped.
 - **The runner itself** is checked by `tests/test_runner_canaries_test.rs` (specs that must
   fail). A new way for a spec to fail gets its canary there.
+- **A test that passes may see nothing.** `scripts/mutants.py GROUP` (cargo-mutants) and
+  `scripts/mutate_sl.py` change the code one place at a time; what no test notices is in
+  `tests/mutants/*.txt` and `tests/mutants_sl.txt`, a ratchet run weekly
+  (`.github/workflows/mutants.yml`). The encryption, CSRF and session groups list no
+  survivor without a reason. `scripts/mutants.py diff` runs what a change touched, on a
+  build machine only: each mutant is a build.
 - **Served-app tests**: a port from binding `:0` can be handed to the next test before
   the first server binds it; use a helper that never returns a port twice.
 - **Two engines.** A change in the tree-walker, the VM, or a builtin must behave the same

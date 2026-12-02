@@ -51,7 +51,7 @@ pub fn decode(hex: &str) -> Result<Vec<u8>, HexError> {
     pairs
         .iter()
         .map(|&[a, b]| match (nibble(a), nibble(b)) {
-            (Some(hi), Some(lo)) => Ok(hi << 4 | lo),
+            (Some(hi), Some(lo)) => Ok(hi * 16 + lo),
             _ => Err(HexError::InvalidPair(
                 String::from_utf8_lossy(&[a, b]).into_owned(),
             )),
@@ -123,15 +123,7 @@ pub fn register_hex_class(env: &mut Environment) {
 
     let class = Class {
         name: "Hex".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: methods,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("Hex".to_string(), Value::Class(Rc::new(class)));

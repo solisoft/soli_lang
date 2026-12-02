@@ -112,7 +112,7 @@ fn is_base64_der_key(text: &str) -> bool {
             if bytes[0] == 0 {
                 return None;
             }
-            let length = bytes.iter().fold(0usize, |acc, b| (acc << 8) | *b as usize);
+            let length = bytes.iter().fold(0usize, |acc, b| (acc << 8) + *b as usize);
             if length < 0x80 {
                 return None;
             }
@@ -502,9 +502,6 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                                 expected_authorized_party = Some(string_option(v)?)
                             }
                             "leeway" => match v {
-                                Value::Int(secs) if (0..=MAX_LEEWAY).contains(secs) => {
-                                    leeway = Some(*secs as u64)
-                                }
                                 Value::Int(secs) if *secs > MAX_LEEWAY => {
                                     return Err(format!(
                                         "jwt_verify() option `leeway` is at most {} seconds \
@@ -512,6 +509,7 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                                         MAX_LEEWAY, secs
                                     ))
                                 }
+                                Value::Int(secs) if *secs >= 0 => leeway = Some(*secs as u64),
                                 other => {
                                     return Err(format!(
                                         "jwt_verify() option `leeway` must be a non-negative \
@@ -916,6 +914,10 @@ fn extract_string_claim(payload: &Value, key: &str) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+#[path = "jwt_vectors.rs"]
+mod vectors;
 
 #[cfg(test)]
 mod tests {

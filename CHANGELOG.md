@@ -30,6 +30,8 @@
 - **`create` on an `edge`, `timeseries` or `columnar` model over SQL warns** once per class: its rows are ordinary ones there.
 
 ### Fixed
+- **`Crypto.ed25519_keypair` answers the public key of its private key.** The seed was used as the scalar without being hashed (RFC 8032): no other implementation accepted the pair. A pair made before this version is not an Ed25519 one; make it again.
+- **`Crypto.totp_uri` refuses a period that is not positive,** and `totp_generate` / `totp_verify` a negative time, which wrapped. A Base32 secret refuses a character outside its alphabet: `Ł` was read as `A`.
 - **`f.fields_for("items", 0)` prefills from the element of a list;** the index named the fields only, so a record that held a list raised.
 - **`Model.transaction()` opens a transaction and answers its handle;** it answered a class, whose `create`, `get`, `update`, `delete`, `commit` and `rollback` were out of reach. One left open by a request or a job is rolled back with a warning, and fails the test that leaves it.
 - **`shortest_path` answers every vertex of the path,** start first; it answered the last one only.

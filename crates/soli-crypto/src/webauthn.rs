@@ -42,7 +42,6 @@
 //! report where an item ends inside `authData` — which a general-purpose
 //! deserializer hides.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -1249,19 +1248,15 @@ pub fn register_webauthn_builtins(env: &mut Environment) {
 
     let class = Class {
         name: "WebAuthn".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: statics,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("WebAuthn".to_string(), Value::Class(Rc::new(class)));
 }
+
+#[cfg(test)]
+#[path = "webauthn_vectors.rs"]
+mod vectors;
 
 #[cfg(test)]
 mod tests {
@@ -1467,6 +1462,65 @@ mod tests {
             "sign_count": stored_count,
         });
         verify_authentication(&credential, &expected(CHALLENGE), &expected_json)
+    }
+
+    /// What a signed-in user handle of `handle` (base64url) reads as.
+    fn user_handle(handle: Json) -> Result<Json, String> {
+        let a = authenticator();
+        let auth = a.auth_data(RP_ID, UP_UV, 1, false);
+        let client = client_data("webauthn.get", CHALLENGE, ORIGIN);
+        let mut signed = auth.clone();
+        signed.extend_from_slice(&Sha256::digest(&client));
+        let credential = json!({
+            "id": b64url_encode(&a.credential_id),
+            "rawId": b64url_encode(&a.credential_id),
+            "type": "public-key",
+            "response": {
+                "clientDataJSON": b64url_encode(&client),
+                "authenticatorData": b64url_encode(&auth),
+                "signature": b64url_encode(&a.sign(&signed)),
+                "userHandle": handle,
+            },
+        });
+        let stored = json!({"public_key": b64url_encode(&a.cose_key()), "sign_count": 0});
+        verify_authentication(&credential, &expected(CHALLENGE), &stored)
+            .map(|verified| verified["user_handle"].clone())
+    }
+
+    #[test]
+    fn a_user_handle_is_read_to_its_limit() -> Result<(), String> {
+        let longest = "u".repeat(MAX_USER_HANDLE);
+        assert_eq!(
+            user_handle(json!(b64url_encode(longest.as_bytes())))?,
+            json!(longest)
+        );
+        assert_err(
+            user_handle(json!(b64url_encode(format!("{longest}u").as_bytes()))),
+            "longer than 64",
+        );
+        for none in [json!(""), Json::Null] {
+            assert_eq!(user_handle(none)?, Json::Null);
+        }
+        assert_err(user_handle(json!(1)), "must be a string");
+        assert_err(user_handle(json!("****")), "not valid base64url");
+        Ok(())
+    }
+
+    #[test]
+    fn an_attestation_names_its_format() {
+        let a = authenticator();
+        let auth = a.auth_data(RP_ID, UP_UV | FLAG_AT, 0, true);
+        let client = client_data("webauthn.create", CHALLENGE, ORIGIN);
+        let attestation = map(&[
+            (text("fmt"), text("")),
+            (text("attStmt"), map(&[])),
+            (text("authData"), bytes(&auth)),
+        ]);
+        let credential = registration_credential(&a.credential_id, &client, &attestation);
+        assert_err(
+            verify_registration(&credential, &expected(CHALLENGE)),
+            "fmt is missing",
+        );
     }
 
     fn authenticate(flags: u8, count: u32, stored: u64) -> Result<Json, String> {

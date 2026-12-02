@@ -2522,7 +2522,8 @@ bob_secret = Crypto.x25519_shared_secret(bob["private"], alice["public"])
 
 #### Crypto.ed25519_keypair() / ed25519_keypair()
 
-Generates a new Ed25519 signing key pair.
+Generates a new Ed25519 signing key pair (RFC 8032): the private key is the 32-byte
+seed, the public key the one every other implementation derives from it.
 
 **Returns:** Hash - `{ "public": String, "private": String }` (hex-encoded, 64 chars each)
 

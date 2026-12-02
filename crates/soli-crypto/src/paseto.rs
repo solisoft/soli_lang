@@ -981,15 +981,7 @@ pub fn register_paseto_builtins(env: &mut Environment) {
 
     let paseto_class = Class {
         name: "Paseto".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: statics,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("Paseto".to_string(), Value::Class(Rc::new(paseto_class)));
@@ -1517,5 +1509,110 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("not a PASETO v4 token"), "{err}");
+    }
+
+    fn refusal(name: &str, args: &[Value]) -> String {
+        call(name, args).err().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_key_of_another_length_is_told_what_a_key_is() {
+        let payload = hash(&[]);
+        for (name, what) in [("encrypt", "64 hex"), ("sign", "128 hex")] {
+            for len in [0, 31, 33, 48, 63, 65] {
+                let key = Value::String("ab".repeat(len).into());
+                let said = refusal(name, &[payload.clone(), key]);
+                assert!(said.contains(what), "{name} {len}: {said}");
+            }
+        }
+        for len in [0, 31, 33, 64] {
+            let key = Value::String("ab".repeat(len).into());
+            let said = refusal("verify", &[Value::String("v4.public.x".into()), key]);
+            assert!(said.contains("64 hex"), "{len}: {said}");
+        }
+    }
+
+    #[test]
+    fn each_operation_counts_its_arguments() {
+        for name in ["encrypt", "decrypt", "sign", "verify"] {
+            for count in [0, 1, 4, 5] {
+                let said = refusal(name, &vec![Value::Null; count]);
+                assert!(said.contains("expects 2 or 3"), "{name} {count}: {said}");
+            }
+        }
+        let env = fresh_env();
+        assert!(matches!(env.get("Paseto"), Some(Value::Class(class)) if class.name == "Paseto"));
+    }
+
+    #[test]
+    fn an_expiry_is_one_thing_and_in_the_future() {
+        let mint =
+            |options: &[(&str, Value)]| call("encrypt", &[hash(&[]), local_key(), hash(options)]);
+        let (yes, no) = (Value::Bool(true), Value::Bool(false));
+        for other in ["exp", "expires_in"] {
+            let both = [("non_expiring", yes.clone()), (other, Value::Int(60))];
+            let said = mint(&both).err().unwrap_or_default();
+            assert!(said.contains("cannot be combined"), "{other}: {said}");
+            let neither = [("non_expiring", no.clone()), ("expires_in", Value::Int(60))];
+            assert!(mint(&neither).is_ok());
+        }
+        for secs in [0, -1] {
+            let said = mint(&[("expires_in", Value::Int(secs))])
+                .err()
+                .unwrap_or_default();
+            assert!(said.contains("positive number"), "{secs}: {said}");
+        }
+        assert!(mint(&[("expires_in", Value::Int(1))]).is_ok());
+        assert!(mint(&[("non_expiring", Value::Int(1))]).is_err());
+    }
+
+    /// What each reading option asks for is asked for.
+    #[test]
+    fn a_reader_checks_what_it_is_told_to() -> Result<(), String> {
+        let key = local_key();
+        let text = |s: &str| Value::String(s.into());
+        let future = chrono::Utc::now().timestamp() + 3600;
+        let token =
+            |options: &[(&str, Value)]| call("encrypt", &[hash(&[]), key.clone(), hash(options)]);
+        let read = |token: &Value, options: &[(&str, Value)]| {
+            call("decrypt", &[token.clone(), key.clone(), hash(options)]).is_ok()
+        };
+        for (claim, name) in [
+            ("aud", "audience"),
+            ("iss", "issuer"),
+            ("sub", "subject"),
+            ("jti", "jti"),
+        ] {
+            let minted = token(&[(claim, text("a"))])?;
+            assert!(
+                read(&minted, &[]) && read(&minted, &[(name, text("a"))]),
+                "{name}"
+            );
+            assert!(!read(&minted, &[(name, text("b"))]), "{name}");
+            assert!(!read(&minted, &[(name, Value::Int(1))]), "{name}");
+        }
+        for (name, good, bad) in [
+            ("implicit", text("a"), text("b")),
+            (
+                "footer",
+                hash(&[("k", text("a"))]),
+                hash(&[("k", text("b"))]),
+            ),
+        ] {
+            let minted = token(&[(name, good.clone())])?;
+            assert!(read(&minted, &[(name, good)]), "{name}");
+            assert!(!read(&minted, &[(name, bad)]), "{name}");
+        }
+        let (yes, no) = (Value::Bool(true), Value::Bool(false));
+        let later = token(&[
+            ("nbf", Value::Int(future)),
+            ("exp", Value::Int(future + 60)),
+        ])?;
+        assert!(!read(&later, &[]) && !read(&later, &[("skip_valid_at", no.clone())]));
+        assert!(read(&later, &[("skip_valid_at", yes.clone())]));
+        let never = token(&[("non_expiring", yes.clone())])?;
+        assert!(!read(&never, &[]) && !read(&never, &[("allow_non_expiring", no)]));
+        assert!(read(&never, &[("allow_non_expiring", yes)]));
+        Ok(())
     }
 }

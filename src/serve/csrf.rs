@@ -176,22 +176,15 @@ static APP_HOSTS_ENV: OnceLock<Option<String>> = OnceLock::new();
 static DISABLE_CSRF_ENV: OnceLock<Option<String>> = OnceLock::new();
 static CSRF_TOKENS_ENV: OnceLock<Option<String>> = OnceLock::new();
 
-#[cfg(not(test))]
 fn cached_env_var(
     slot: &'static OnceLock<Option<String>>,
     name: &str,
 ) -> Option<Cow<'static, str>> {
-    slot.get_or_init(|| crate::platform::env::var(name).ok())
-        .as_deref()
-        .map(Cow::Borrowed)
-}
-
-#[cfg(test)]
-fn cached_env_var(
-    _slot: &'static OnceLock<Option<String>>,
-    name: &str,
-) -> Option<Cow<'static, str>> {
-    crate::platform::env::var(name).ok().map(Cow::Owned)
+    let read = || crate::platform::env::var(name).ok();
+    if cfg!(test) {
+        return read().map(Cow::Owned);
+    }
+    slot.get_or_init(read).as_deref().map(Cow::Borrowed)
 }
 
 fn app_hosts_env() -> Option<Cow<'static, str>> {
@@ -415,6 +408,16 @@ pub(crate) fn verify_csrf_token(
     }
 }
 
+/// Did a trusted proxy say this request arrived over https?
+fn forwarded_as_https(headers: &hyper::HeaderMap) -> bool {
+    crate::interpreter::builtins::trust_proxy::is_trust_proxy_enabled()
+        && headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
+}
+
 /// SEC-014: reject state-changing browser requests that can't prove they
 /// originate from the same site. Returns `Ok(())` to continue, `Err(reason)`
 /// to reject with 403.
@@ -450,16 +453,6 @@ pub(crate) fn verify_csrf_token(
 ///
 /// The intent matches `websocket_origin_allowed`'s authority semantics so
 /// the two surfaces (HTTP + WebSocket) reject under the same rules.
-/// Did a trusted proxy say this request arrived over https?
-fn forwarded_as_https(headers: &hyper::HeaderMap) -> bool {
-    crate::interpreter::builtins::trust_proxy::is_trust_proxy_enabled()
-        && headers
-            .get("x-forwarded-proto")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next())
-            .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"))
-}
-
 pub(crate) fn check_csrf_origin(
     headers: &hyper::HeaderMap,
     method: &str,
@@ -505,10 +498,7 @@ pub(crate) fn check_csrf_origin(
         // site: whoever sits on the network can serve `http://app.example`
         // and post from it. Known only behind a trusted proxy that says the
         // request came in over https.
-        if origin.len() >= 7
-            && origin.as_bytes()[..7].eq_ignore_ascii_case(b"http://")
-            && forwarded_as_https(headers)
-        {
+        if origin.starts_with("http://") && forwarded_as_https(headers) {
             return Err(format!(
                 "Origin {origin} is plain http, but this request arrived over https"
             ));
@@ -551,6 +541,10 @@ pub(crate) fn check_csrf_origin(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "csrf_tests.rs"]
+mod barrier_tests;
 
 #[cfg(test)]
 mod framework_path_tests {

@@ -21,7 +21,6 @@ pub struct ControllerRoute {
     pub method: String,
     pub path: String,
     pub function_name: String,
-    pub has_id_param: bool,
 }
 
 /// Derive routes from a controller file.
@@ -43,17 +42,11 @@ pub fn derive_routes_from_program(
     controller_name: &str,
     program: &crate::ast::Program,
 ) -> Result<Vec<ControllerRoute>, RuntimeError> {
-    let functions: Vec<(String, bool)> = program
+    let functions = program
         .statements
         .iter()
         .filter_map(|stmt| match &stmt.kind {
-            crate::ast::StmtKind::Function(decl) => {
-                // Mirror the text scraper: the conventional `req` parameter
-                // alone does not count as an id param.
-                let has_id_param = !(decl.params.is_empty()
-                    || (decl.params.len() == 1 && decl.params[0].name == "req"));
-                Some((decl.name.clone(), has_id_param))
-            }
+            crate::ast::StmtKind::Function(decl) => Some(decl.name.clone()),
             _ => None,
         })
         .collect();
@@ -62,19 +55,14 @@ pub fn derive_routes_from_program(
 
 fn derive_routes_from_functions(
     controller_name: &str,
-    functions: Vec<(String, bool)>,
+    functions: Vec<String>,
 ) -> Result<Vec<ControllerRoute>, RuntimeError> {
     let base_path = controller_base_path(controller_name);
 
-    let mut routes = Vec::new();
-
-    for (func_name, has_params) in functions {
-        if let Some(route) = derive_route(&base_path, &func_name, has_params) {
-            routes.push(route);
-        }
-    }
-
-    Ok(routes)
+    Ok(functions
+        .iter()
+        .filter_map(|name| derive_route(&base_path, name))
+        .collect())
 }
 
 /// Get the base path for a controller.
@@ -96,58 +84,30 @@ pub fn controller_base_path(controller_name: &str) -> String {
     }
 }
 
-/// Extract function names and whether they have parameters from source code.
+/// The names of the functions a controller's source declares.
 ///
-/// Returns a vector of (function_name, has_params) tuples.
-fn extract_function_names(source: &str) -> Vec<(String, bool)> {
-    let mut functions = Vec::new();
-
-    // Simple regex-like parsing to find function declarations.
-    // Accept both `fn name(...)` and `def name(...)` — the lexer treats them
-    // as the same keyword, so route derivation must too. Without this, a
-    // function-style controller written with `def` silently has no routes.
-    for line in source.lines() {
-        let trimmed = line.trim();
-
-        let rest = trimmed
-            .strip_prefix("fn ")
-            .or_else(|| trimmed.strip_prefix("def "));
-
-        if let Some(rest) = rest {
-            // Find the function name (until '(')
-            if let Some(paren_pos) = rest.find('(') {
-                let func_name = rest[..paren_pos].trim().to_string();
-
-                // Check if there are parameters between ( and )
-                if let Some(close_paren) = rest.find(')') {
-                    let params_str = &rest[paren_pos + 1..close_paren].trim();
-                    // Has params if the params string is not empty
-                    // Ignore the 'req' parameter as it's always present for handlers
-                    let has_id_param =
-                        !params_str.is_empty() && *params_str != "req" && *params_str != "req: Any";
-
-                    functions.push((func_name, has_id_param));
-                }
-            } else {
-                // Soli allows omitting `()` for no-arg functions: `fn index`.
-                // Stop at the first whitespace / `{` / `->` so we don't pull
-                // in a return-type annotation or a brace from a one-liner.
-                let func_name: String = rest
-                    .chars()
-                    .take_while(|c| !c.is_whitespace() && *c != '{')
-                    .collect();
-                if !func_name.is_empty() {
-                    functions.push((func_name, false));
-                }
-            }
-        }
-    }
-
-    functions
+/// `fn name(...)` and `def name(...)` are the same keyword to the lexer, and a
+/// function without parameters may leave out its `()`.
+fn extract_function_names(source: &str) -> Vec<String> {
+    source
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            line.strip_prefix("fn ")
+                .or_else(|| line.strip_prefix("def "))
+        })
+        .map(|rest| {
+            rest.trim_start()
+                .chars()
+                .take_while(|c| !c.is_whitespace() && !matches!(c, '(' | '{'))
+                .collect::<String>()
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
 }
 
 /// Derive a route from a function name using conventions.
-fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<ControllerRoute> {
+fn derive_route(base_path: &str, func_name: &str) -> Option<ControllerRoute> {
     let is_home = base_path == "/";
 
     match func_name {
@@ -156,7 +116,6 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
             method: "GET".to_string(),
             path: base_path.to_string(),
             function_name: func_name.to_string(),
-            has_id_param: false,
         }),
 
         "show" => Some(ControllerRoute {
@@ -167,14 +126,12 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                 format!("{}/:id", base_path)
             },
             function_name: func_name.to_string(),
-            has_id_param: true,
         }),
 
         "create" => Some(ControllerRoute {
             method: "POST".to_string(),
             path: base_path.to_string(),
             function_name: func_name.to_string(),
-            has_id_param: false,
         }),
 
         "update" => Some(ControllerRoute {
@@ -185,7 +142,6 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                 format!("{}/:id", base_path)
             },
             function_name: func_name.to_string(),
-            has_id_param: true,
         }),
 
         "destroy" => Some(ControllerRoute {
@@ -196,7 +152,6 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                 format!("{}/:id", base_path)
             },
             function_name: func_name.to_string(),
-            has_id_param: true,
         }),
 
         "new" => Some(ControllerRoute {
@@ -207,7 +162,6 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                 format!("{}/new", base_path)
             },
             function_name: func_name.to_string(),
-            has_id_param: false,
         }),
 
         "edit" => Some(ControllerRoute {
@@ -218,7 +172,6 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                 format!("{}/:id/edit", base_path)
             },
             function_name: func_name.to_string(),
-            has_id_param: true,
         }),
 
         // Custom actions - map to GET /{base}/{action}
@@ -236,15 +189,11 @@ fn derive_route(base_path: &str, func_name: &str, _has_params: bool) -> Option<C
                     format!("{}/{}", base_path, func_name)
                 },
                 function_name: func_name.to_string(),
-                has_id_param: false,
             })
         }
     }
 }
 
-/// Convert a controller key (e.g., "posts", "user_profiles", "admin/merchants")
-/// to PascalCase class name (e.g., "PostsController", "UserProfilesController",
-/// "AdminMerchantsController"). Both `_` and `/` act as word separators.
 /// The class a controller key names, `get` looking up a global: for
 /// `billing/invoices`, `BillingInvoicesController`, then
 /// `Billing::InvoicesController` (a controller in its bounded context's
@@ -273,6 +222,9 @@ pub fn lookup_controller_class(
         .or_else(|| get(&simple_class).filter(is_class))
 }
 
+/// Convert a controller key (e.g., "posts", "user_profiles", "admin/merchants")
+/// to PascalCase class name (e.g., "PostsController", "UserProfilesController",
+/// "AdminMerchantsController"). Both `_` and `/` act as word separators.
 pub fn to_pascal_case_controller(controller_key: &str) -> String {
     let mut result = String::new();
     let mut capitalize_next = true;
@@ -340,11 +292,7 @@ fn _helper() {
 }
 "#;
 
-        let functions = extract_function_names(source);
-        assert_eq!(functions.len(), 3);
-        assert_eq!(functions[0].0, "index");
-        assert_eq!(functions[1].0, "show");
-        assert_eq!(functions[2].0, "_helper");
+        assert_eq!(extract_function_names(source), ["index", "show", "_helper"]);
     }
 
     #[test]
@@ -368,16 +316,7 @@ fn create(req)
 end
 "#;
 
-        let functions = extract_function_names(source);
-        assert_eq!(functions.len(), 3);
-        assert_eq!(functions[0].0, "index");
-        assert!(
-            !functions[0].1,
-            "no-paren form must report has_id_param=false"
-        );
-        assert_eq!(functions[1].0, "show");
-        assert!(!functions[1].1);
-        assert_eq!(functions[2].0, "create");
+        assert_eq!(extract_function_names(source), ["index", "show", "create"]);
     }
 
     #[test]
@@ -433,5 +372,116 @@ fn _private() { }
         let create = routes.iter().find(|r| r.function_name == "create").unwrap();
         assert_eq!(create.method, "POST");
         assert_eq!(create.path, "/users");
+    }
+
+    /// Every convention: the verb and the path, at a name and at the root.
+    const CONVENTIONS: [(&str, &str, &str, &str); 8] = [
+        ("index", "GET", "/users", "/"),
+        ("show", "GET", "/users/:id", "/:id"),
+        ("create", "POST", "/users", "/"),
+        ("update", "PUT", "/users/:id", "/:id"),
+        ("destroy", "DELETE", "/users/:id", "/:id"),
+        ("new", "GET", "/users/new", "/new"),
+        ("edit", "GET", "/users/:id/edit", "/:id/edit"),
+        ("report", "GET", "/users/report", "/report"),
+    ];
+
+    /// The same functions read from the source and from its AST: the routes of
+    /// a protected bundle are those of the app it was made from.
+    fn both_ways(controller: &str, source: &str) -> Result<Vec<(String, String, String)>, String> {
+        let tuple = |r: ControllerRoute| (r.function_name, r.method, r.path);
+        let read = derive_routes_from_controller(controller, source).map_err(|e| e.to_string())?;
+        let program = crate::parse(source).map_err(|e| e.to_string())?;
+        let parsed = derive_routes_from_program(controller, &program).map_err(|e| e.to_string())?;
+        let read: Vec<_> = read.into_iter().map(tuple).collect();
+        assert_eq!(read, parsed.into_iter().map(tuple).collect::<Vec<_>>());
+        Ok(read)
+    }
+
+    #[test]
+    fn each_convention_has_its_verb_and_its_path() -> Result<(), String> {
+        let source: String = CONVENTIONS
+            .iter()
+            .map(|(name, ..)| format!("def {name}(req) {{ return 1; }}\n"))
+            .chain(["def _helper { return 1; }\n".to_string()])
+            .collect();
+        for (controller, at) in [("users_controller", 0), ("home_controller", 1)] {
+            let expected: Vec<_> = CONVENTIONS
+                .iter()
+                .map(|(name, verb, named, root)| {
+                    let path = [named, root][at];
+                    (name.to_string(), verb.to_string(), path.to_string())
+                })
+                .collect();
+            assert_eq!(both_ways(controller, &source)?, expected);
+        }
+        Ok(())
+    }
+
+    /// However a declaration is written, it is a route: parameters over
+    /// several lines had none, and a parenthesis in the body was in the name.
+    #[test]
+    fn a_declaration_is_read_however_it_is_written() -> Result<(), String> {
+        let source = "def one{ 1 }\nfn  two ( req ) { 2 }\ndef three(\n  req\n)\n  3\nend\n\
+                      def four { print(\"x\") }\nfn five() -> Int { 5 }\nlet six = 6\n";
+        let names: Vec<_> = both_ways("users_controller", source)?
+            .into_iter()
+            .map(|(name, ..)| name)
+            .collect();
+        assert_eq!(names, ["one", "two", "three", "four", "five"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_controller_class_is_found_where_it_may_be() {
+        use crate::interpreter::value::{Class, Value};
+        let class = |name: &str| {
+            Value::Class(std::rc::Rc::new(Class {
+                name: name.to_string(),
+                ..Default::default()
+            }))
+        };
+        // What is defined, and the class the key names.
+        let found = |key: &str, defined: &[&str]| {
+            let found =
+                lookup_controller_class(key, |name| defined.contains(&name).then(|| class(name)));
+            match found {
+                Some(Value::Class(class)) => class.name.clone(),
+                _ => String::new(),
+            }
+        };
+        let (whole, simple) = ("BillingInvoicesController", "InvoicesController");
+        assert_eq!(found("billing/invoices", &[whole, simple]), whole);
+        assert_eq!(found("billing/invoices", &[simple]), simple);
+        assert_eq!(found("billing/invoices", &[]), "");
+        assert_eq!(found("invoices", &[simple]), simple);
+        assert_eq!(found("invoices", &[whole]), "");
+        // In its context's module, and in a module of that module.
+        let module = |name: &str, inner: Value| {
+            let module = Class {
+                name: name.to_string(),
+                ..Default::default()
+            };
+            if let Value::Class(inner) = inner {
+                let mut nested = module.nested_classes.borrow_mut();
+                nested.insert(inner.name.clone(), inner);
+            }
+            Value::Class(std::rc::Rc::new(module))
+        };
+        let within = |key: &str, outer: Value| {
+            let found = lookup_controller_class(key, |name| match &outer {
+                Value::Class(class) if class.name == name => Some(outer.clone()),
+                _ => None,
+            });
+            matches!(found, Some(Value::Class(class)) if class.name == simple)
+        };
+        assert!(within("billing/invoices", module("Billing", class(simple))));
+        let nested = module("Billing", module("Europe", class(simple)));
+        assert!(within("billing/europe/invoices", nested));
+        assert!(!within("sales/invoices", module("Billing", class(simple))));
+        // What is not a class is no controller.
+        let other = |_: &str| Some(Value::Int(1));
+        assert!(lookup_controller_class("billing/invoices", other).is_none());
+        assert!(lookup_controller_class("invoices", other).is_none());
     }
 }

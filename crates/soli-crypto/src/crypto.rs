@@ -12,7 +12,6 @@ use argon2::{
 };
 use base64::Engine as _;
 use curve25519_dalek::edwards::EdwardsPoint;
-use curve25519_dalek::scalar::Scalar;
 use hmac::{Hmac, Mac};
 use md5::Md5;
 use num_bigint::BigUint;
@@ -27,7 +26,6 @@ use super::args::value_to_raw_bytes;
 use super::hex::{encode as bytes_to_hex, HexError};
 
 const X25519_PRIVATE_KEY_LENGTH: usize = 32;
-const X25519_PUBLIC_KEY_LENGTH: usize = 32;
 
 /// The X25519 basepoint (9 in Montgomery form)
 const X25519_BASEPOINT_BYTES: [u8; 32] = [
@@ -105,6 +103,39 @@ fn x25519_scalar_mult(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
 /// can't produce an all-zero result for any clamped scalar).
 fn x25519_is_small_order_output(shared: &[u8; 32]) -> bool {
     shared.iter().all(|&b| b == 0)
+}
+
+/// A 32-byte X25519 key or point, in hex or as bytes.
+fn x25519_bytes(value: &Value, call: &str, what: &str) -> Result<[u8; 32], String> {
+    let bytes = value_to_bytes(value).map_err(|e| format!("{call}(): {e}"))?;
+    // ignored: it only says the length differs, which the message gives
+    bytes.as_slice().try_into().map_err(|_| {
+        format!(
+            "{call}(): {what} must be {X25519_PRIVATE_KEY_LENGTH} bytes, got {}",
+            bytes.len()
+        )
+    })
+}
+
+fn x25519_shared_secret(args: &[Value], call: &str) -> Result<Value, String> {
+    let private_key = x25519_bytes(&args[0], call, "private key")?;
+    let public_key = x25519_bytes(&args[1], call, "public key")?;
+    let shared = x25519_scalar_mult(&private_key, &public_key);
+    if x25519_is_small_order_output(&shared) {
+        return Err(format!(
+            "{call}(): invalid X25519 public key \
+             (small-order point produced an all-zero shared secret)"
+        ));
+    }
+    Ok(bytes_to_value(&shared))
+}
+
+fn x25519_public_key(args: &[Value], call: &str) -> Result<Value, String> {
+    let private_key = x25519_bytes(&args[0], call, "private key")?;
+    Ok(bytes_to_value(&x25519_scalar_mult(
+        &private_key,
+        &X25519_BASEPOINT_BYTES,
+    )))
 }
 
 // ============================================================================
@@ -282,12 +313,10 @@ pub fn do_secure_compare(a: &str, b: &str) -> bool {
     // `!=` as 0/1 so the branch is not a short-circuit on secrets.
     let mut diff: u8 = u8::from(ab.len() != bb.len());
     let max = ab.len().max(bb.len());
-    let mut i = 0;
-    while i < max {
+    for i in 0..max {
         let x = ab.get(i).copied().unwrap_or(0);
         let y = bb.get(i).copied().unwrap_or(0);
         diff |= x ^ y;
-        i += 1;
     }
     diff == 0
 }
@@ -390,11 +419,20 @@ fn do_x25519_keypair() -> (String, String) {
     (bytes_to_hex(&private_key), bytes_to_hex(&public_key))
 }
 
+/// RFC 8032 §5.1.5: the private key is hashed, and the first half of the hash
+/// is the (clamped) scalar. The seed itself was the scalar, so the public key
+/// was not the one of this private key anywhere else.
+fn ed25519_public_key(seed: &[u8; 32]) -> [u8; 32] {
+    let hash = Sha512::digest(seed);
+    let mut scalar = [0u8; 32];
+    scalar.copy_from_slice(&hash[..32]);
+    EdwardsPoint::mul_base_clamped(scalar).compress().to_bytes()
+}
+
 fn do_ed25519_keypair() -> (String, String) {
     let mut seed = [0u8; 32];
     OsRng.fill_bytes(&mut seed);
-    let scalar = Scalar::from_bytes_mod_order(seed);
-    let public_key = EdwardsPoint::mul_base(&scalar).compress().to_bytes();
+    let public_key = ed25519_public_key(&seed);
     (bytes_to_hex(&seed), bytes_to_hex(&public_key))
 }
 
@@ -412,9 +450,9 @@ fn base32_decode(input: &str) -> Result<Vec<u8>, String> {
     for c in input.chars() {
         let value = BASE32_ALPHABET
             .iter()
-            .position(|&x| x == c as u8)
+            .position(|&x| char::from(x) == c)
             .ok_or_else(|| format!("Invalid Base32 character: {}", c))?;
-        buffer = (buffer << 5) | (value as u64);
+        buffer = (buffer << 5) + value as u64;
         bits_in_buffer += 5;
         if bits_in_buffer >= 8 {
             bits_in_buffer -= 8;
@@ -430,7 +468,7 @@ fn base32_encode(bytes: &[u8]) -> String {
     let mut buffer: u64 = 0;
     let mut bits_in_buffer = 0;
     for byte in bytes {
-        buffer = (buffer << 8) | u64::from(*byte);
+        buffer = (buffer << 8) + u64::from(*byte);
         bits_in_buffer += 8;
         while bits_in_buffer >= 5 {
             bits_in_buffer -= 5;
@@ -452,6 +490,52 @@ fn do_totp_secret() -> String {
     base32_encode(&bytes)
 }
 
+/// `args[idx]`, seconds since the epoch, or now.
+fn totp_time(args: &[Value], idx: usize, call: &str) -> Result<u64, String> {
+    match args.get(idx) {
+        Some(Value::Int(t)) => {
+            // ignored: it only says out of range, and the message says which way
+            u64::try_from(*t).map_err(|_| format!("{call}() time must not be negative, got {t}"))
+        }
+        Some(other) => Err(format!(
+            "{call}() expects optional Int time, got {}",
+            other.type_name()
+        )),
+        None => web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map(|now| now.as_secs())
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// `args[idx]`, the seconds a code lasts, or 30. Zero would divide by zero, and
+/// a negative one would wrap (SEC-089).
+fn totp_period(args: &[Value], idx: usize, call: &str) -> Result<u32, String> {
+    match args.get(idx) {
+        Some(Value::Int(p)) => match u32::try_from(*p) {
+            Ok(period) if period != 0 => Ok(period),
+            _ => Err(format!("{call}() period must be positive, got {p}")),
+        },
+        Some(other) => Err(format!(
+            "{call}() expects optional Int period, got {}",
+            other.type_name()
+        )),
+        None => Ok(30),
+    }
+}
+
+/// `args[idx]`, a string, or none when it is missing or nil.
+fn totp_label(args: &[Value], idx: usize, what: &str) -> Result<Option<String>, String> {
+    match args.get(idx) {
+        Some(Value::String(s)) => Ok(Some(s.to_string())),
+        None | Some(Value::Null) => Ok(None),
+        Some(other) => Err(format!(
+            "Crypto.totp_uri() expects optional string {what}, got {}",
+            other.type_name()
+        )),
+    }
+}
+
 /// The time step `code` is valid for, among the current one and its two
 /// neighbours, or `None`. A caller that stores the step it last accepted and
 /// refuses one at or before it has replay protection.
@@ -462,7 +546,11 @@ fn do_totp_step(secret: &str, code: &str, time: u64, period: u64) -> Result<Opti
     }
     let mut found = None;
     // No early exit: every window costs the same whichever one matches.
-    for window_time in [time.saturating_sub(period), time, time + period] {
+    for window_time in [
+        time.saturating_sub(period),
+        time,
+        time.saturating_add(period),
+    ] {
         let expected = do_totp_generate(secret, window_time, period)?;
         if do_secure_compare(&expected, code_str) && found.is_none() {
             found = Some(window_time / period);
@@ -486,11 +574,10 @@ fn do_totp_generate(secret: &str, time: u64, period: u64) -> Result<String, Stri
     let result = mac.finalize().into_bytes();
 
     let offset = (result[19] & 0x0f) as usize;
-    let code = ((result[offset] & 0x7f) as u32) << 24
-        | (result[offset + 1] as u32) << 16
-        | (result[offset + 2] as u32) << 8
-        | (result[offset + 3] as u32);
-    let code = code % 1_000_000;
+    let mut code = [0u8; 4];
+    code.copy_from_slice(&result[offset..offset + 4]);
+    // RFC 4226: 31 bits, so that no reader takes the code for a negative one.
+    let code = (u32::from_be_bytes(code) & 0x7fff_ffff) % 1_000_000;
     Ok(format!("{:06}", code))
 }
 
@@ -499,14 +586,7 @@ fn do_totp_verify(secret: &str, code: &str, time: u64, period: u64) -> Result<bo
     if code_str.len() != 6 || !code_str.chars().all(|c| c.is_ascii_digit()) {
         return Err("Code must be 6 digits".to_string());
     }
-    let windows = [time.saturating_sub(period), time, time + period];
-    for window_time in windows {
-        let expected = do_totp_generate(secret, window_time, period)?;
-        if do_secure_compare(&expected, code_str) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(do_totp_step(secret, code, time, period)?.is_some())
 }
 
 // ============================================================================
@@ -591,14 +671,10 @@ pub fn do_modexp(base: &[u8], exp: &[u8], modulus: &[u8]) -> Result<Vec<u8>, Str
 
     let k = (m.bits().div_ceil(8) as usize).max(1);
     let raw = result.to_bytes_be();
-    if raw.len() < k {
-        let mut padded = vec![0u8; k - raw.len()];
-        padded.extend_from_slice(&raw);
-        Ok(padded)
-    } else {
-        // `result < modulus`, so `raw` can never be wider than `k`.
-        Ok(raw)
-    }
+    // `result < modulus`, so `raw` is never wider than `k`.
+    let mut padded = vec![0u8; k.saturating_sub(raw.len())];
+    padded.extend_from_slice(&raw);
+    Ok(padded)
 }
 
 /// PKCS#1 v1.5 padding (RFC 8017 §7.2.1 / §9.2): `EM = 0x00 || BT || PS || 0x00 || data`.
@@ -1304,40 +1380,7 @@ pub fn register_crypto_builtins(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Crypto.x25519_shared_secret",
             Some(2),
-            |args| {
-                let private_bytes = value_to_bytes(&args[0])
-                    .map_err(|e| format!("Crypto.x25519_shared_secret(): {}", e))?;
-                if private_bytes.len() != X25519_PRIVATE_KEY_LENGTH {
-                    return Err(format!(
-                        "Crypto.x25519_shared_secret(): private key must be {} bytes, got {}",
-                        X25519_PRIVATE_KEY_LENGTH,
-                        private_bytes.len()
-                    ));
-                }
-                let public_bytes = value_to_bytes(&args[1])
-                    .map_err(|e| format!("Crypto.x25519_shared_secret(): {}", e))?;
-                if public_bytes.len() != X25519_PUBLIC_KEY_LENGTH {
-                    return Err(format!(
-                        "Crypto.x25519_shared_secret(): public key must be {} bytes, got {}",
-                        X25519_PUBLIC_KEY_LENGTH,
-                        public_bytes.len()
-                    ));
-                }
-                let mut private_key = [0u8; X25519_PRIVATE_KEY_LENGTH];
-                private_key.copy_from_slice(&private_bytes[..X25519_PRIVATE_KEY_LENGTH]);
-                private_key[0] &= 248;
-                private_key[31] &= 127;
-                private_key[31] |= 64;
-                let mut public_array = [0u8; 32];
-                public_array.copy_from_slice(&public_bytes[..32]);
-                let shared = x25519_scalar_mult(&private_key, &public_array);
-                if x25519_is_small_order_output(&shared) {
-                    return Err("Crypto.x25519_shared_secret(): invalid X25519 public key \
-                         (small-order point produced an all-zero shared secret)"
-                        .to_string());
-                }
-                Ok(bytes_to_value(&shared))
-            },
+            |args| x25519_shared_secret(args, "Crypto.x25519_shared_secret"),
         )),
     );
 
@@ -1347,24 +1390,7 @@ pub fn register_crypto_builtins(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Crypto.x25519_public_key",
             Some(1),
-            |args| {
-                let private_bytes = value_to_bytes(&args[0])
-                    .map_err(|e| format!("Crypto.x25519_public_key(): {}", e))?;
-                if private_bytes.len() != X25519_PRIVATE_KEY_LENGTH {
-                    return Err(format!(
-                        "Crypto.x25519_public_key(): private key must be {} bytes, got {}",
-                        X25519_PRIVATE_KEY_LENGTH,
-                        private_bytes.len()
-                    ));
-                }
-                let mut private_key = [0u8; X25519_PRIVATE_KEY_LENGTH];
-                private_key.copy_from_slice(&private_bytes[..X25519_PRIVATE_KEY_LENGTH]);
-                private_key[0] &= 248;
-                private_key[31] &= 127;
-                private_key[31] |= 64;
-                let public_key = x25519_scalar_mult(&private_key, &X25519_BASEPOINT_BYTES);
-                Ok(bytes_to_value(&public_key))
-            },
+            |args| x25519_public_key(args, "Crypto.x25519_public_key"),
         )),
     );
 
@@ -1403,48 +1429,9 @@ pub fn register_crypto_builtins(env: &mut Environment) {
                     ))
                 }
             };
-            let time = if args.len() > 1 {
-                match &args[1] {
-                    Value::Int(t) => *t as u64,
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_generate() expects optional Int time, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                web_time::SystemTime::now()
-                    .duration_since(web_time::UNIX_EPOCH)
-                    .map_err(|e| e.to_string())?
-                    .as_secs()
-            };
-            let period = if args.len() > 2 {
-                match &args[2] {
-                    Value::Int(p) => {
-                        // SEC-089: reject zero / negative periods. The previous
-                        // `*p as u64` cast turned 0 into a divide-by-zero panic
-                        // in `do_totp_generate`, and any negative value into a
-                        // huge positive `u64` via wrap-around.
-                        if *p <= 0 {
-                            return Err(format!(
-                                "Crypto.totp_generate() period must be positive, got {}",
-                                p
-                            ));
-                        }
-                        *p as u64
-                    }
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_generate() expects optional Int period, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                30
-            };
-            let code = do_totp_generate(&secret, time, period)?;
+            let time = totp_time(args, 1, "Crypto.totp_generate")?;
+            let period = totp_period(args, 2, "Crypto.totp_generate")?;
+            let code = do_totp_generate(&secret, time, u64::from(period))?;
             Ok(Value::String(code.into()))
         })),
     );
@@ -1477,46 +1464,9 @@ pub fn register_crypto_builtins(env: &mut Environment) {
                     ))
                 }
             };
-            let time = if args.len() > 2 {
-                match &args[2] {
-                    Value::Int(t) => *t as u64,
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_verify() expects optional Int time, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                web_time::SystemTime::now()
-                    .duration_since(web_time::UNIX_EPOCH)
-                    .map_err(|e| e.to_string())?
-                    .as_secs()
-            };
-            let period = if args.len() > 3 {
-                match &args[3] {
-                    Value::Int(p) => {
-                        // SEC-089: reject zero / negative periods (see the
-                        // matching guard in Crypto.totp_generate above).
-                        if *p <= 0 {
-                            return Err(format!(
-                                "Crypto.totp_verify() period must be positive, got {}",
-                                p
-                            ));
-                        }
-                        *p as u64
-                    }
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_verify() expects optional Int period, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                30
-            };
-            let valid = do_totp_verify(&secret, &code, time, period)?;
+            let time = totp_time(args, 2, "Crypto.totp_verify")?;
+            let period = totp_period(args, 3, "Crypto.totp_verify")?;
+            let valid = do_totp_verify(&secret, &code, time, u64::from(period))?;
             Ok(Value::Bool(valid))
         })),
     );
@@ -1553,27 +1503,9 @@ pub fn register_crypto_builtins(env: &mut Environment) {
                 Value::String(s) => s.clone(),
                 _ => return Ok(Value::Null),
             };
-            let time = match args.get(2) {
-                Some(Value::Int(t)) if *t >= 0 => *t as u64,
-                Some(other) => {
-                    return Err(format!(
-                        "Crypto.totp_step() expects optional non-negative Int time, got {}",
-                        other.type_name()
-                    ))
-                }
-                None => web_time::SystemTime::now()
-                    .duration_since(web_time::UNIX_EPOCH)
-                    .map_err(|e| e.to_string())?
-                    .as_secs(),
-            };
-            let period = match args.get(3) {
-                Some(Value::Int(p)) if *p > 0 => *p as u64,
-                Some(_) => {
-                    return Err("Crypto.totp_step() period must be a positive Int".to_string())
-                }
-                None => 30,
-            };
-            Ok(match do_totp_step(&secret, &code, time, period)? {
+            let time = totp_time(args, 2, "Crypto.totp_step")?;
+            let period = totp_period(args, 3, "Crypto.totp_step")?;
+            Ok(match do_totp_step(&secret, &code, time, u64::from(period))? {
                 Some(step) => Value::Int(step as i64),
                 None => Value::Null,
             })
@@ -1599,47 +1531,9 @@ pub fn register_crypto_builtins(env: &mut Environment) {
                     ))
                 }
             };
-            let account_name = if args.len() > 1 {
-                match &args[1] {
-                    Value::String(s) => Some(s.clone()),
-                    other if other.type_name() == "Null" => None,
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_uri() expects optional string account_name, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                None
-            };
-            let issuer = if args.len() > 2 {
-                match &args[2] {
-                    Value::String(s) => Some(s.clone()),
-                    other if other.type_name() == "Null" => None,
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_uri() expects optional string issuer, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                None
-            };
-            let period = if args.len() > 3 {
-                match &args[3] {
-                    Value::Int(p) => *p as u32,
-                    other => {
-                        return Err(format!(
-                            "Crypto.totp_uri() expects optional Int period, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                30
-            };
+            let account_name = totp_label(args, 1, "account_name")?;
+            let issuer = totp_label(args, 2, "issuer")?;
+            let period = totp_period(args, 3, "Crypto.totp_uri")?;
 
             // Build otpauth:// URI
             // Format: otpauth://totp/ISSUER:ACCOUNT?secret=SECRET&issuer=ISSUER&algorithm=SHA1&digits=6&period=30
@@ -1746,15 +1640,7 @@ pub fn register_crypto_builtins(env: &mut Environment) {
     // Create and register the Crypto class
     let crypto_class = Class {
         name: "Crypto".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: crypto_static_methods,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("Crypto".to_string(), Value::Class(Rc::new(crypto_class)));
@@ -1970,40 +1856,7 @@ pub fn register_crypto_builtins(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new(
             "x25519_shared_secret",
             Some(2),
-            |args| {
-                let private_bytes = value_to_bytes(&args[0])
-                    .map_err(|e| format!("x25519_shared_secret(): {}", e))?;
-                if private_bytes.len() != X25519_PRIVATE_KEY_LENGTH {
-                    return Err(format!(
-                        "x25519_shared_secret(): private key must be {} bytes, got {}",
-                        X25519_PRIVATE_KEY_LENGTH,
-                        private_bytes.len()
-                    ));
-                }
-                let public_bytes = value_to_bytes(&args[1])
-                    .map_err(|e| format!("x25519_shared_secret(): {}", e))?;
-                if public_bytes.len() != X25519_PUBLIC_KEY_LENGTH {
-                    return Err(format!(
-                        "x25519_shared_secret(): public key must be {} bytes, got {}",
-                        X25519_PUBLIC_KEY_LENGTH,
-                        public_bytes.len()
-                    ));
-                }
-                let mut private_key = [0u8; X25519_PRIVATE_KEY_LENGTH];
-                private_key.copy_from_slice(&private_bytes[..X25519_PRIVATE_KEY_LENGTH]);
-                private_key[0] &= 248;
-                private_key[31] &= 127;
-                private_key[31] |= 64;
-                let mut public_array = [0u8; 32];
-                public_array.copy_from_slice(&public_bytes[..32]);
-                let shared = x25519_scalar_mult(&private_key, &public_array);
-                if x25519_is_small_order_output(&shared) {
-                    return Err("x25519_shared_secret(): invalid X25519 public key \
-                         (small-order point produced an all-zero shared secret)"
-                        .to_string());
-                }
-                Ok(bytes_to_value(&shared))
-            },
+            |args| x25519_shared_secret(args, "x25519_shared_secret"),
         )),
     );
 
@@ -2011,22 +1864,7 @@ pub fn register_crypto_builtins(env: &mut Environment) {
     env.define(
         "x25519_public_key".to_string(),
         Value::NativeFunction(NativeFunction::new("x25519_public_key", Some(1), |args| {
-            let private_bytes =
-                value_to_bytes(&args[0]).map_err(|e| format!("x25519_public_key(): {}", e))?;
-            if private_bytes.len() != X25519_PRIVATE_KEY_LENGTH {
-                return Err(format!(
-                    "x25519_public_key(): private key must be {} bytes, got {}",
-                    X25519_PRIVATE_KEY_LENGTH,
-                    private_bytes.len()
-                ));
-            }
-            let mut private_key = [0u8; X25519_PRIVATE_KEY_LENGTH];
-            private_key.copy_from_slice(&private_bytes[..X25519_PRIVATE_KEY_LENGTH]);
-            private_key[0] &= 248;
-            private_key[31] &= 127;
-            private_key[31] |= 64;
-            let public_key = x25519_scalar_mult(&private_key, &X25519_BASEPOINT_BYTES);
-            Ok(bytes_to_value(&public_key))
+            x25519_public_key(args, "x25519_public_key")
         })),
     );
 
@@ -2034,28 +1872,9 @@ pub fn register_crypto_builtins(env: &mut Environment) {
     env.define(
         "x25519".to_string(),
         Value::NativeFunction(NativeFunction::new("x25519", Some(2), |args| {
-            let basepoint_bytes =
-                value_to_bytes(&args[0]).map_err(|e| format!("x25519(): {}", e))?;
-            if basepoint_bytes.len() != X25519_PUBLIC_KEY_LENGTH {
-                return Err(format!(
-                    "x25519(): basepoint must be {} bytes, got {}",
-                    X25519_PUBLIC_KEY_LENGTH,
-                    basepoint_bytes.len()
-                ));
-            }
-            let scalar_bytes = value_to_bytes(&args[1]).map_err(|e| format!("x25519(): {}", e))?;
-            if scalar_bytes.len() != X25519_PRIVATE_KEY_LENGTH {
-                return Err(format!(
-                    "x25519(): scalar must be {} bytes, got {}",
-                    X25519_PRIVATE_KEY_LENGTH,
-                    scalar_bytes.len()
-                ));
-            }
-            let mut basepoint_array = [0u8; 32];
-            basepoint_array.copy_from_slice(&basepoint_bytes[..32]);
-            let mut scalar_array = [0u8; 32];
-            scalar_array.copy_from_slice(&scalar_bytes[..32]);
-            let result = x25519_scalar_mult(&scalar_array, &basepoint_array);
+            let basepoint = x25519_bytes(&args[0], "x25519", "basepoint")?;
+            let scalar = x25519_bytes(&args[1], "x25519", "scalar")?;
+            let result = x25519_scalar_mult(&scalar, &basepoint);
             // SEC-088: same all-zero rejection as the shared-secret
             // helpers — a caller passing a small-order basepoint would
             // otherwise get a known-constant result they could confuse
@@ -2082,6 +1901,10 @@ pub fn register_crypto_builtins(env: &mut Environment) {
         })),
     );
 }
+
+#[cfg(test)]
+#[path = "crypto_vectors.rs"]
+mod vectors;
 
 #[cfg(test)]
 mod tests {

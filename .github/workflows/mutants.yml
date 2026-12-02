@@ -1,0 +1,85 @@
+name: Mutants
+
+# Would the tests see a bug? Once a week, each group of scripts/mutants.py has
+# its code changed one place at a time; a change no test notices, and that
+# tests/mutants/<group>.txt does not list, fails. The Soli side of it runs here
+# too: the form builder's mutants, and the calls that drop an argument in silence.
+
+on:
+  schedule:
+    - cron: "41 1 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: soli-crypto, shard: 0/1 }
+          - { group: soli-lint, shard: 0/1 }
+          - { group: soli-types, shard: 0/1 }
+          - { group: soli-db, shard: 0/2 }
+          - { group: soli-db, shard: 1/2 }
+          - { group: csrf, shard: 0/1 }
+          - { group: router, shard: 0/1 }
+          - { group: sessions, shard: 0/3 }
+          - { group: sessions, shard: 1/3 }
+          - { group: sessions, shard: 2/3 }
+          - { group: model, shard: "" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Restore cargo cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-mutants-
+      - name: Install cargo-mutants
+        run: cargo mutants --version || cargo install cargo-mutants --version 27.1.0 --locked
+      - name: Mutate
+        run: scripts/mutants.py "${{ matrix.group }}" --jobs 3 ${{ matrix.shard && format('--shard {0}', matrix.shard) }}
+
+  soli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Start SoliDB
+        run: |
+          curl -fsSL -o /tmp/solidb.tgz https://github.com/solisoft/solidb/releases/download/v2.14.0/solidb-linux-amd64.tar.gz
+          mkdir -p /tmp/solidb && tar -xzf /tmp/solidb.tgz -C /tmp/solidb
+          SOLIDB_ADMIN_PASSWORD=admin JWT_SECRET=ci-only-jwt-secret-for-the-test-server \
+            nohup /tmp/solidb/solidb --host 127.0.0.1 --port 16745 --data-dir /tmp/solidb/data > /tmp/solidb/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://127.0.0.1:16745/_api/health && exit 0
+            sleep 1
+          done
+          cat /tmp/solidb/server.log
+          exit 1
+      - name: Build
+        run: cargo build --release
+      - name: The form builder's mutants
+        run: scripts/mutate_sl.py target/release/soli
+      - name: The calls that say nothing
+        if: ${{ !cancelled() }}
+        env:
+          SOLI_TEST_SOLIDB_HOST: http://127.0.0.1:16745
+          SOLIDB_USERNAME: admin
+          SOLIDB_PASSWORD: admin
+        run: scripts/silent_calls.py target/release/soli

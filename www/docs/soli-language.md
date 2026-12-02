@@ -5119,18 +5119,10 @@ print(alice_shared == bob_shared);  # true - same shared secret!
 # Derive public key from private
 let derived_public = x25519_public_key(alice_private);
 
-# Ed25519 digital signatures
-let ed_keys = ed25519_keypair();
-let private_key = ed_keys["private"];
-let public_key = ed_keys["public"];
-
-# Sign a message
-let message = "Hello, this message is signed";
-let signature = ed25519_sign(message, private_key);
-
-# Verify signature
-let is_valid = ed25519_verify(message, signature, public_key);
-print(is_valid);  # true
+# An Ed25519 key pair (RFC 8032): the 32-byte seed and its public key, in hex
+ed_keys = Crypto.ed25519_keypair
+ed_keys["private"]
+ed_keys["public"]
 ```
 
 ### HTML Functions

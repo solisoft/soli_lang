@@ -1,0 +1,7 @@
+# scripts/mutants.py runs cargo-mutants; this is what it never mutates: what is
+# vendored, or has a suite or a lockfile of its own. A mutant that changes
+# nothing is not excluded here: it is listed, with its reason, in tests/mutants/.
+exclude_globs = [
+  "pdf/**", "yaml/**", "codegraph/**", "vendor/**", "edge/**", "fuzz/**",
+  "build.rs", "benches/**",
+]

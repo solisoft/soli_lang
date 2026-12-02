@@ -982,6 +982,9 @@ mod tests {
 
     #[test]
     fn a_panicking_write_is_counted_and_the_writer_carries_on() {
+        // A new group may notify, which reads the app's settings: alone, this
+        // test ran before any other had installed the hooks.
+        crate::install_runtime_hooks();
         let store = MemStore {
             panic_on: Some("bad".into()),
             ..Default::default()
