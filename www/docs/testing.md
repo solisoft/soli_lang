@@ -325,6 +325,15 @@ with the collection count. Databases left behind by a run with a wider `--jobs` 
 at the start of the next run either way. `SOLI_TEST_FRESH_DB=1` drops and recreates them at
 the start of a run.
 
+Within a run, a worker's database keeps the rows of every spec file the worker ran before:
+it is emptied at the start and at the end of the suite, not between files. A page that lists
+"everything" therefore grows as the suite goes on, and a spec that passes alone can render a
+page a hundred times its size in the full suite. `SOLI_TEST_TRUNCATE_EACH_FILE=1` empties the
+worker's database after each spec file (the collections that hold rows, `_migrations`
+excepted), so every file starts from the same empty schema. It costs a truncation per file
+(one app's 447-file suite: 117 s → 147 s) and fails the specs that relied on another file's
+rows, which is what it is for: a spec that needs a record creates it.
+
 The base test database has the app's schema: before the first spec, `soli test` applies
 the **pending** migrations of `db/migrations` to it and truncates any rows they seed, so
 every collection exists before the first spec runs. The first run (or the first after a drop)
@@ -963,6 +972,33 @@ suite is done (printed live, it would tear through the workers' rows):
 ```
 
 Each file's output stays with its file even under `--jobs`.
+
+### Memory
+
+The summary ends with the runner's peak memory and, when a spec file held 256 MB or more
+while it ran, the heaviest of them:
+
+```
+  Time: 116.9s
+  Memory: 1.0 GB peak (runner)
+  Heaviest spec files (memory held at most while each ran):
+    owners_controller_listing_spec.sl  800.1 MB
+```
+
+A file's figure is what its worker held above where it stood when the file started: the
+app code loaded for it, its records, the response bodies it read. A request whose response
+reaches 10 MB is listed under its file's row:
+
+```
+  owners_controller_listing_spec.sl            1.2s     14 ✓
+  │ ⚠ GET /owners?council=no answered 388.2 MB
+```
+
+Such a response is usually a page that renders every row the suite left in the test
+database, once per row of another list (a selector of every building in each owner's row).
+The page is the bug, and it is one production would hit with enough data; the rows that
+inflate it come from earlier files (see `SOLI_TEST_TRUNCATE_EACH_FILE` under Database
+Testing).
 
 A file that panics outright (rather than failing an assertion) loses its own
 assertion count, so the summary reports what the per-file tally saw. The test

@@ -27,6 +27,7 @@
 //! without its own exit hook is closed by the next exit below it, rather than
 //! staying on the stack forever.
 
+pub mod heap;
 pub mod profiler;
 
 use std::cell::{Cell, RefCell};

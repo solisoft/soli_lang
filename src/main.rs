@@ -7,8 +7,9 @@ use soli_cloud as cloud;
 use mimalloc::MiMalloc;
 
 /// mimalloc, telling the allocation profiler (`--profile=alloc`) how many
-/// bytes each allocation asks for. Without a running allocation profile the
-/// report is one relaxed atomic load per allocation.
+/// bytes each allocation asks for, and `soli test`'s heap meter how many each
+/// allocation takes and each free gives back. Without an allocation profile
+/// or `soli test`, each report is one relaxed atomic load.
 #[cfg(not(target_arch = "wasm32"))]
 struct CountingAlloc;
 
@@ -17,17 +18,20 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     #[inline]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         solilang::debug::profiler::note_alloc(layout.size());
+        solilang::debug::heap::note_alloc(layout.size());
         MiMalloc.alloc(layout)
     }
 
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
         solilang::debug::profiler::note_alloc(layout.size());
+        solilang::debug::heap::note_alloc(layout.size());
         MiMalloc.alloc_zeroed(layout)
     }
 
     #[inline]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        solilang::debug::heap::note_free(layout.size());
         MiMalloc.dealloc(ptr, layout)
     }
 
@@ -35,6 +39,9 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
         if new_size > layout.size() {
             solilang::debug::profiler::note_alloc(new_size - layout.size());
+            solilang::debug::heap::note_alloc(new_size - layout.size());
+        } else {
+            solilang::debug::heap::note_free(layout.size() - new_size);
         }
         MiMalloc.realloc(ptr, layout, new_size)
     }

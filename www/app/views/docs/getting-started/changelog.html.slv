@@ -21,6 +21,12 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.45.1.</p>
+        <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">soli test</code> reports memory.</strong> The summary gives the runner&rsquo;s peak memory and, when a spec file held 256&nbsp;MB or more while it ran, the heaviest files; a test-client response of 10&nbsp;MB or more is listed under its file. One app&rsquo;s suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner&rsquo;s row, and the rows came from the spec files run before it: 1.2&nbsp;GB of HTML halfway through the suite, 47&nbsp;KB alone.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">SOLI_TEST_TRUNCATE_EACH_FILE=1</code></strong> empties a worker&rsquo;s test database after each spec file (the collections holding rows, <code class="text-cyan-400">_migrations</code> excepted), so every file starts from an empty schema. On that suite: runner peak 1.0&nbsp;GB &rarr; 376&nbsp;MB, test servers 1.7&nbsp;GB &rarr; 428&nbsp;MB, time 117&nbsp;s &rarr; 147&nbsp;s.</li>
+            <li><strong class="text-white">The spec client copies a response body once.</strong> A 1.2&nbsp;GB page held 3.7&nbsp;GB in the runner; it now holds about twice the body while reading it.</li>
+        </ul>
     </section>
 
     <section id="v2-45-1" class="mb-16 scroll-mt-24">

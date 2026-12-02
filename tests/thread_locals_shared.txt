@@ -204,6 +204,9 @@ crates/soli-core/src/debug/mod.rs MASK
 crates/soli-core/src/debug/profiler.rs LAST
 crates/soli-core/src/debug/profiler.rs THREAD_ENTRY
 crates/soli-core/src/debug/profiler.rs ALLOCATED
+crates/soli-core/src/debug/heap.rs LIVE
+crates/soli-core/src/debug/heap.rs PEAK
+crates/soli-core/src/debug/heap.rs BASE
 
 # The step debugger's per-program state (#697): where each frame is, the step
 # mode, the variable handles. Only the `soli dap` program thread writes it; no

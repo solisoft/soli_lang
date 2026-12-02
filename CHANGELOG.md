@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+- **`soli test` reports memory.** The summary gives the runner's peak memory and, when a spec file held 256 MB or more while it ran, the heaviest files; a test-client response of 10 MB or more is listed under its file (`⚠ GET /owners?council=no answered 388.2 MB`). One app's suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner's row, and the rows came from the spec files run before it: 1.2 GB of HTML halfway through the suite, 47 KB alone.
+- **`SOLI_TEST_TRUNCATE_EACH_FILE=1`** empties a worker's test database after each spec file (the collections holding rows, `_migrations` excepted), so every file starts from an empty schema instead of the rows of the files its worker ran before. On that suite: runner peak 1.0 GB → 376 MB, test servers 1.7 GB → 428 MB, time 117 s → 147 s.
+
+### Fixed
+- **The spec client copies a response body once.** It read the body into a doubling buffer, then copied it three times on its way to `res_body`: a 1.2 GB page held 3.7 GB in the runner. It now holds about twice the body while reading it.
+
 ## [2.45.1] - 2026-12-01
 
 ### Fixed

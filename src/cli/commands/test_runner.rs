@@ -843,6 +843,13 @@ pub fn run_test(
     );
     println!();
 
+    // Each worker's heap meter: how much a spec file held at most while it
+    // ran, reported under the suite's summary.
+    solilang::debug::heap::enable();
+    // `SOLI_TEST_TRUNCATE_EACH_FILE=1`: every spec file starts on an empty
+    // database, instead of the rows every earlier file of its worker left.
+    let truncate_each_file = std::env::var("SOLI_TEST_TRUNCATE_EACH_FILE").as_deref() == Ok("1");
+
     let worker_databases = worker_database_names(num_workers, &base_test_database());
     // Collect this app's stranded worker databases before setting up: a run
     // that was interrupted, or one made with more workers than this one,
@@ -1122,6 +1129,7 @@ pub fn run_test(
         i64,
         Vec<(String, String)>,
         String,
+        FileMemory,
     );
     let all_results_shared: Arc<Mutex<Vec<TestResult>>> = Arc::new(Mutex::new(Vec::new()));
 
@@ -1265,6 +1273,8 @@ pub fn run_test(
                         slot.current_file = Some(display_name);
                         slot.started_at = Some(web_time::Instant::now());
                     }
+                    solilang::debug::heap::start_window();
+                    solilang::interpreter::builtins::request_helpers::take_large_responses();
                     let start = web_time::Instant::now();
                     let result = fs::read_to_string(&file).map_err(|e| e.to_string());
 
@@ -1356,12 +1366,20 @@ pub fn run_test(
                         slot.last_status = if passed { '✓' } else { '✗' };
                     }
 
+                    let memory = FileMemory {
+                        peak: solilang::debug::heap::window_peak(),
+                        large_responses:
+                            solilang::interpreter::builtins::request_helpers::take_large_responses(),
+                    };
+                    if truncate_each_file {
+                        empty_worker_database(&env.database);
+                    }
+
                     // Drawn on this thread while the file ran (#694).
                     let frames = solilang::take_test_failure_frames();
-                    all_results_shared
-                        .lock()
-                        .unwrap()
-                        .push((file, passed, error, duration, assertions, frames, printed));
+                    all_results_shared.lock().unwrap().push((
+                        file, passed, error, duration, assertions, frames, printed, memory,
+                    ));
                 }
 
                 // This worker is done: shut its browser down here rather than
@@ -1439,7 +1457,7 @@ pub fn run_test(
     // some filenames are longer than the default 40-char padding.
     let display_rows: Vec<String> = all_results
         .iter()
-        .map(|(path, _, _, _, _, _, _)| {
+        .map(|(path, _, _, _, _, _, _, _)| {
             let file_name = path.file_name().unwrap_or_default().to_string_lossy();
             match relative_parent(path, &test_dir) {
                 Some(parent) => format!("{}/{}", parent, file_name),
@@ -1455,7 +1473,7 @@ pub fn run_test(
         .max(40);
 
     let mut current_dir: Option<PathBuf> = None;
-    for ((path, passed_test, error, duration, assertions, frames, printed), display_path) in
+    for ((path, passed_test, error, duration, assertions, frames, printed, memory), display_path) in
         all_results.iter().zip(display_rows.iter())
     {
         let parent = path.parent().unwrap_or(path).to_path_buf();
@@ -1481,6 +1499,7 @@ pub fn run_test(
                 assertions
             );
             print_captured_output(printed);
+            print_large_responses(&memory.large_responses);
         } else {
             println!(
                 "  {}{} {:>8} {:>6} ✗",
@@ -1490,6 +1509,7 @@ pub fn run_test(
                 assertions
             );
             print_captured_output(printed);
+            print_large_responses(&memory.large_responses);
 
             let error_msg = error.trim();
             if error_msg.starts_with("Runtime error:") {
@@ -1586,6 +1606,15 @@ pub fn run_test(
         );
     }
     println!("  Time: {}", format_duration(suite_duration));
+    let memories: Vec<&FileMemory> = all_results.iter().map(|result| &result.7).collect();
+    print_memory_summary(&memories, &display_rows);
+    if let Some(err) = EMPTYING_FAILED.get() {
+        println!(
+            "  ⚠ SOLI_TEST_TRUNCATE_EACH_FILE: emptying a worker database failed, \
+             later files may have seen earlier rows — {}",
+            err
+        );
+    }
 
     if enable_coverage {
         // Fetch coverage from the subprocess test server (controllers,
@@ -3008,6 +3037,171 @@ fn collect_and_register_sources(tracker: &mut CoverageTracker, dir: &Path) {
     }
 }
 
+/// What memory a spec file cost the runner.
+#[derive(Clone, Default)]
+struct FileMemory {
+    /// The most its worker held above where it stood when the file started:
+    /// the app code loaded for it, its records, the response bodies it read.
+    peak: u64,
+    /// The test-client responses above `LARGE_RESPONSE_BYTES` it received.
+    large_responses: Vec<String>,
+}
+
+/// A spec file whose peak reaches this is listed under the suite's summary.
+/// A file of an app of 100k lines peaks near 100 MB (the app is loaded anew
+/// for every file), so this flags the outliers only.
+const HEAVY_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The large responses a spec file received, under its row.
+fn print_large_responses(notes: &[String]) {
+    for note in notes {
+        println!("  │ ⚠ {}", note);
+    }
+}
+
+/// The runner's peak memory, and the spec files that cost it the most when
+/// any reached [`HEAVY_FILE_BYTES`].
+fn print_memory_summary(memories: &[&FileMemory], display_rows: &[String]) {
+    let peak = peak_rss_bytes();
+    if let Some(peak) = peak {
+        println!(
+            "  Memory: {} peak (runner)",
+            solilang::debug::heap::format_bytes(peak)
+        );
+    }
+    let mut heavy: Vec<(u64, &String)> = memories
+        .iter()
+        .zip(display_rows)
+        .map(|(memory, name)| (memory.peak, name))
+        .filter(|(peak, _)| *peak >= HEAVY_FILE_BYTES)
+        .collect();
+    if heavy.is_empty() {
+        return;
+    }
+    heavy.sort_by_key(|(peak, _)| std::cmp::Reverse(*peak));
+    let width = heavy
+        .iter()
+        .take(5)
+        .map(|(_, name)| name.chars().count())
+        .max()
+        .unwrap_or(0);
+    println!("  Heaviest spec files (memory held at most while each ran):");
+    for (peak, name) in heavy.iter().take(5) {
+        println!(
+            "    {}{}  {:>8}",
+            name,
+            " ".repeat(width.saturating_sub(name.chars().count())),
+            solilang::debug::heap::format_bytes(*peak)
+        );
+    }
+    if heavy.len() > 5 {
+        println!(
+            "    … and {} more above {}",
+            heavy.len() - 5,
+            solilang::debug::heap::format_bytes(HEAVY_FILE_BYTES)
+        );
+    }
+}
+
+/// The most memory this process has held at once, from the kernel.
+#[cfg(unix)]
+fn peak_rss_bytes() -> Option<u64> {
+    // SAFETY: `getrusage` fills the struct it is handed and keeps no pointer.
+    let usage = unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
+            return None;
+        }
+        usage
+    };
+    let max_rss = u64::try_from(usage.ru_maxrss).ok()?;
+    // Kilobytes on Linux, bytes on macOS.
+    if cfg!(target_os = "macos") {
+        Some(max_rss)
+    } else {
+        Some(max_rss * 1024)
+    }
+}
+
+#[cfg(not(unix))]
+fn peak_rss_bytes() -> Option<u64> {
+    None
+}
+
+/// The first failure to empty a worker database between files, reported once
+/// under the summary rather than in the middle of the live display.
+static EMPTYING_FAILED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Empty the collections of `database` that hold rows
+/// (`SOLI_TEST_TRUNCATE_EACH_FILE=1`), keeping `_migrations`. Only the
+/// collections with rows are truncated: a file touches a few of an app's
+/// dozens, and the listing already counts each one's rows.
+fn empty_worker_database(database: &str) {
+    if database == "default" {
+        return;
+    }
+    let host = test_db_host();
+    let auth_header = test_db_auth_header();
+    let collections = match list_collections_with_rows(&host, &auth_header, database) {
+        Ok(collections) => collections,
+        Err(err) => {
+            let _ = EMPTYING_FAILED.set(err);
+            return;
+        }
+    };
+    if collections.is_empty() {
+        return;
+    }
+    let errors = truncate_collections(&host, &auth_header, database, &collections);
+    if let Some(first) = errors.into_iter().next() {
+        let _ = EMPTYING_FAILED.set(first);
+    }
+}
+
+/// The collections of `database` that hold at least one row, `_migrations`
+/// excepted, as `truncate_collections` takes them.
+fn list_collections_with_rows(
+    host: &str,
+    auth_header: &Option<String>,
+    database: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let agent = solilang::interpreter::builtins::http_class::ureq_agent();
+    let mut req = agent.get(&format!("{}/_api/database/{}/collection", host, database));
+    if let Some(auth) = auth_header {
+        req = req.set("Authorization", auth);
+    }
+    let body = req
+        .call()
+        .map_err(|err| format!("{}: list collections failed: {}", database, err))?
+        .into_string()
+        .map_err(|err| format!("{}: list collections failed: {}", database, err))?;
+    let json: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|err| format!("{}: list collections failed: {}", database, err))?;
+    Ok(collections_with_rows(&json))
+}
+
+/// The non-empty collections of a collection listing, `_migrations` excepted.
+/// A collection whose listing carries no count is kept: emptying it costs
+/// little, leaving rows behind is what this mode exists to prevent.
+fn collections_with_rows(listing: &serde_json::Value) -> Vec<(String, String)> {
+    listing["collections"]
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| entry["count"].as_u64().is_none_or(|count| count > 0))
+                .filter_map(|entry| {
+                    let name = entry["name"].as_str()?;
+                    (name != MIGRATIONS_COLLECTION).then(|| {
+                        let kind = entry["type"].as_str().unwrap_or("document");
+                        (name.to_string(), kind.to_string())
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// What a spec file printed, under its row in the report, one `│ ` per line
 /// so it reads as belonging to that file.
 fn print_captured_output(printed: &str) {
@@ -3042,6 +3236,26 @@ fn print_failure_frame(frames: &[(String, String)], failure: &str, indent: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emptying_between_files_truncates_only_the_collections_with_rows() {
+        let listing = serde_json::json!({ "collections": [
+            { "name": "users", "count": 3, "type": "document" },
+            { "name": "posts", "count": 0, "type": "document" },
+            { "name": "files", "count": 1, "type": "blob" },
+            { "name": "_migrations", "count": 12, "type": "document" },
+            { "name": "uncounted", "type": "edge" },
+        ]});
+        assert_eq!(
+            collections_with_rows(&listing),
+            vec![
+                ("users".to_string(), "document".to_string()),
+                ("files".to_string(), "blob".to_string()),
+                ("uncounted".to_string(), "edge".to_string()),
+            ]
+        );
+        assert!(collections_with_rows(&serde_json::json!({})).is_empty());
+    }
 
     #[test]
     fn a_controller_that_shadows_the_spec_dsl_is_not_preloaded() {

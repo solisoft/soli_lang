@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
+use crate::interpreter::value::{HashKey, HashPairs, NativeFunction, SoliStr, Value};
 
 use super::test_server::get_test_server_port;
 
@@ -31,6 +31,21 @@ crate::request_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static AUTH_HEADERS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     static COOKIES: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The responses above [`LARGE_RESPONSE_BYTES`] the running spec file
+    /// received, as `GET /path answered 12.0 MB`, for `soli test` to print
+    /// under the file's row.
+    static LARGE_RESPONSES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A test-client response at least this large is reported under its spec
+/// file. Such a body is a page that renders data the whole suite left in the
+/// test database, often once per row: one app's directory page reached
+/// 1.2 GB halfway through its suite, and held the runner at gigabytes.
+pub const LARGE_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+
+/// The large responses the calling thread received since the last call.
+pub fn take_large_responses() -> Vec<String> {
+    LARGE_RESPONSES.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
 }
 
 pub fn register_request_helpers(env: &mut Environment) {
@@ -314,6 +329,15 @@ fn http_request(
         &cookies,
         body_str.as_deref(),
     )?;
+    if body_text.len() >= LARGE_RESPONSE_BYTES {
+        let note = format!(
+            "{} {} answered {}",
+            method,
+            path,
+            crate::debug::heap::format_bytes(body_text.len() as u64)
+        );
+        LARGE_RESPONSES.with(|cell| cell.borrow_mut().push(note));
+    }
 
     // Update the thread-local cookie jar with any Set-Cookie values so the
     // next request carries them (session continuity across get/post calls).
@@ -427,10 +451,7 @@ fn http_request(
         HashKey::String("headers".into()),
         Value::Hash(Rc::new(RefCell::new(header_pairs))),
     );
-    response_hash.insert(
-        HashKey::String("body".into()),
-        Value::String(body_text.clone().into()),
-    );
+    response_hash.insert(HashKey::String("body".into()), Value::String(body_text));
     response_hash.insert(
         HashKey::String("url".into()),
         Value::String(full_url.into()),
@@ -643,7 +664,7 @@ fn raw_http_request(
     all_headers: &HashMap<String, String>,
     cookies: &str,
     body: Option<&str>,
-) -> Result<(u16, HashMap<String, String>, Vec<String>, String), String> {
+) -> Result<(u16, HashMap<String, String>, Vec<String>, SoliStr), String> {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
@@ -709,10 +730,22 @@ fn raw_http_request(
     let deadline = web_time::Instant::now() + RESPONSE_DEADLINE;
     let mut raw = Vec::with_capacity(4096);
     let mut buf = [0u8; 8192];
+    // Once the headers are in, the buffer is sized to the announced body, so a
+    // large one is read into a single allocation instead of doubling its way
+    // up (a doubling holds the old and the new buffer at once).
+    let mut sized = false;
     loop {
         match stream.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                raw.extend_from_slice(&buf[..n]);
+                if !sized {
+                    if let Some(total) = announced_response_size(&raw) {
+                        raw.reserve_exact(total.saturating_sub(raw.len()));
+                        sized = true;
+                    }
+                }
+            }
             // Un signal interrompt la lecture sans rien dire du serveur.
             Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(ref e)
@@ -743,7 +776,12 @@ fn raw_http_request(
     let (head_bytes, rest) = raw.split_at(header_end + 4);
     let head =
         std::str::from_utf8(head_bytes).map_err(|e| format!("invalid response headers: {}", e))?;
-    let body_text = String::from_utf8_lossy(rest).to_string();
+    // One copy, straight into the string the spec reads: the body used to be
+    // copied three times on its way there, so a 1.2 GB page cost 3.7 GB.
+    let body_text = match std::str::from_utf8(rest) {
+        Ok(text) => SoliStr::from(text),
+        Err(_) => SoliStr::from(String::from_utf8_lossy(rest).as_ref()),
+    };
 
     let mut lines = head.split("\r\n");
     let status_line = lines.next().ok_or("missing status line")?;
@@ -791,6 +829,24 @@ fn raw_http_request(
     Ok((status_code, response_headers, set_cookies, body_text))
 }
 
+/// The whole response's size, headers included, once `raw` holds the headers
+/// and they announce a `Content-Length`; `None` before that, or for a body of
+/// unknown length (read to the end of the stream).
+fn announced_response_size(raw: &[u8]) -> Option<usize> {
+    let header_end = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&raw[..header_end]).ok()?;
+    let length = head.split("\r\n").find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    })?;
+    // A Content-Length is the server's claim, not a promise: never reserve
+    // more than a gigabyte past what has arrived on its word alone.
+    Some(header_end + 4 + length.min(1 << 30))
+}
+
 /// Record one header line: a header sent twice reads as both values joined
 /// with `", "`, as `HTTP.get` and friends answer it.
 fn append_header(headers: &mut HashMap<String, String>, name: &str, value: &str) {
@@ -836,6 +892,26 @@ fn uppercase_prefix_alias(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_response_is_sized_once_its_headers_announce_a_length() {
+        let head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\ncontent-length: 1000\r\n\r\n";
+        let mut partial = head.to_vec();
+        partial.extend_from_slice(b"<html>");
+        assert_eq!(announced_response_size(&partial), Some(head.len() + 1000));
+        assert_eq!(
+            announced_response_size(b"HTTP/1.1 200 OK\r\nContent-Ty"),
+            None,
+            "headers not all in yet"
+        );
+        assert_eq!(
+            announced_response_size(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nbody"),
+            None,
+            "a body read to the end of the stream"
+        );
+        let huge = b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n";
+        assert_eq!(announced_response_size(huge), Some(huge.len() + (1 << 30)));
+    }
 
     fn headers(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs
