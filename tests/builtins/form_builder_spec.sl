@@ -466,10 +466,26 @@ describe("fields_for nesting") do
   end
 
   test("an index produces indexed names and ids") do
-    # The index only affects naming — prefill still reads record[field] as a
-    # whole, so use an empty nested document here
     item = form_with({"items": {}}, {"url": "/orders"}).fields_for("items", 0)
     assert_eq(item.text_field("sku"), "<input type=\"text\" id=\"items_0_sku\" name=\"items[0][sku]\">")
+  end
+
+  test("an index prefills from its element of a list") do
+    form = form_for({"items": [{"sku": "a"}, {"sku": "b"}]})
+    expected = "<input type=\"text\" id=\"items_1_sku\" name=\"items[1][sku]\" value=\"b\">"
+    assert_eq(form.fields_for("items", 1).text_field("sku"), expected)
+    assert_eq(form.fields_for("items", "1").text_field("sku"), expected)
+    # A row the list does not have yet is a blank one
+    assert_eq(form.fields_for("items", 2).text_field("sku"), "<input type=\"text\" id=\"items_2_sku\" name=\"items[2][sku]\">")
+  end
+
+  test("a list without an index is not read as its first element") do
+    assert_raises("index") { form_for({"items": [{"sku": "a"}]}).fields_for("items").text_field("sku") }
+  end
+
+  test("an index prefills from the hash with numeric keys a form posts") do
+    item = form_for({"items": {"0": {"sku": "a"}}}).fields_for("items", 0)
+    assert_contains(item.text_field("sku"), "value=\"a\"")
   end
 
   test("deep nesting accumulates the prefix") do
@@ -668,5 +684,217 @@ describe("the _method override is escaped") do
     html = button_to("Go", "/posts/1", {"method": "x\"><script>alert(1)</script>"})
     assert(!html.includes?("<script>"))
     assert(!html.includes?("value=\"X\">"))
+  end
+end
+
+hostile = "a\"><b>"
+escaped_text = h(hostile)
+escaped_attr = attr(hostile)
+
+# A builder nested under `items[0]`, on a record whose fields are hostile
+def nested_form(record)
+  form_with({"items": [record]}, {"url": "/x"}).fields_for("items", 0)
+end
+
+# The html without what changes at each render: the fields spam_check reads
+def steady(html)
+  parts = html.split(csrf_input())
+  return html if parts.length == 1
+
+  button = parts[1].index_of("<button")
+  parts[0] + "[csrf]" + (button == -1 ? "" : parts[1].substring(button, parts[1].length))
+end
+
+# A record that has a key, without a database
+class Stored
+  _key: String
+
+  new(key)
+    @_key = key
+  end
+end
+
+def one(name, value)
+  attributes = {}
+  attributes[name] = value
+  attributes
+end
+
+def csrf_input()
+  "<input type=\"hidden\" name=\"_csrf_token\" value=\"#{csrf_token()}\">"
+end
+
+# What scripts/mutate_sl.py found nobody checking: the whole text of each helper,
+# so that an escape, an option or a closing bracket lost on the way is seen.
+describe("the exact html of the helpers") do
+  test("a form closes its tag, and its action is escaped") do
+    html = form_with({"t": 1}, {"url": "/x?q=\"><b>", "method": "get"}).open()
+    assert_eq(html, "<form action=\"#{attr("/x?q=\"><b>")}\" method=\"GET\">")
+  end
+
+  test("a get form has no token, no override, no proof of work") do
+    html = form_with({"t": 1}, {"url": "/x", "method": "GET", "pow": true}).open()
+    assert_eq(html, "<form action=\"/x\" method=\"GET\">")
+  end
+
+  test("a post form has its token and no override") do
+    html = steady(form_with({"t": 1}, {"url": "/x", "method": "post"}).open())
+    assert_eq(html, "<form action=\"/x\" method=\"POST\">" + "[csrf]")
+  end
+
+  test("another method is posted with its override") do
+    html = steady(form_with({"t": 1}, {"url": "/x", "method": "put"}).open())
+    override = "<input type=\"hidden\" name=\"_method\" value=\"PUT\">"
+    assert_eq(html, "<form action=\"/x\" method=\"POST\">" + override + "[csrf]")
+  end
+
+  test("a hostile method is escaped") do
+    html = form_with({"t": 1}, {"url": "/x", "method": hostile}).open()
+    assert_not(html.contains(hostile.upcase()))
+    assert_contains(html, "value=\"#{attr(hostile.upcase())}\"")
+  end
+
+  test("options that are not the form's become attributes, the others do not") do
+    html = form_with({"t": 1}, {"url": "/x", "method": "get", "multipart": true, "pow": true, "id": "f"}).open()
+    assert_eq(html, "<form action=\"/x\" method=\"GET\" enctype=\"multipart/form-data\" id=\"f\">")
+  end
+
+  test("pow adds its field to a form that posts") do
+    html = form_with({"t": 1}, {"url": "/x", "pow": true}).open()
+    assert(html.starts_with("<form action=\"/x\" method=\"POST\"><input"))
+    assert_gt(html.length, form_with({"t": 1}, {"url": "/x"}).open().length)
+  end
+
+  test("a persisted record patches its own url") do
+    post = Stored.new("7")
+    html = form_with(post).open()
+    assert_contains(html, "<form action=\"/storeds/7\" method=\"POST\">")
+    assert_contains(html, "name=\"_method\" value=\"PATCH\">")
+    html = form_with(post, {"method": "delete"}).open()
+    assert_contains(html, "name=\"_method\" value=\"DELETE\">")
+  end
+
+  test("a new record posts to its collection, without an override") do
+    html = steady(form_with(Post.new).open())
+    assert_eq(html, "<form action=\"/posts\" method=\"POST\">" + "[csrf]")
+  end
+
+  test("a bare form posts by default") do
+    assert_eq(steady(form_with({"url": "/x"}).open()), "<form action=\"/x\" method=\"POST\">" + "[csrf]")
+  end
+
+  test("csrf_field and csrf_meta_tag are whole tags holding the token") do
+    token = csrf_token()
+    assert(csrf_field().starts_with("<input type=\"hidden\" name=\"_csrf_token\" value=\"#{token}\"><"))
+    assert_eq(csrf_meta_tag(), "<meta name=\"csrf-token\" content=\"#{token}\">")
+  end
+
+  test("a label escapes its text and its attributes") do
+    html = form_for({}).label("title", hostile, {"class": hostile})
+    assert_eq(html, "<label for=\"title\" class=\"#{escaped_attr}\">#{escaped_text}</label>")
+  end
+
+  test("a text field escapes its value, its class, its name and its attributes") do
+    html = form_for({"title": hostile}).text_field("title", {"class": hostile, "name": hostile, "placeholder": hostile})
+    expected = "<input type=\"text\" id=\"title\" name=\"#{escaped_attr}\" value=\"#{escaped_attr}\" class=\"#{escaped_attr}\" placeholder=\"#{escaped_attr}\">"
+    assert_eq(html, expected)
+  end
+
+  test("a field name is escaped, in the id and in the name") do
+    html = form_for({}).text_field(hostile)
+    assert_eq(html, "<input type=\"text\" id=\"#{escaped_attr}\" name=\"#{escaped_attr}\">")
+  end
+
+  test("a nested field name is escaped, in the id and in the name") do
+    html = nested_form({}).text_field(hostile)
+    assert_eq(html, "<input type=\"text\" id=\"items_0_#{escaped_attr}\" name=\"items[0][#{escaped_attr}]\">")
+  end
+
+  test("a deeper prefix is flattened bracket by bracket") do
+    html = nested_form({"a": {"b": "c"}}).fields_for("a").text_field("b")
+    assert_eq(html, "<input type=\"text\" id=\"items_0_a_b\" name=\"items[0][a][b]\" value=\"c\">")
+  end
+
+  test("a prefix that opens two brackets at once keeps its separators") do
+    html = nested_form({}).fields_for("a][b").text_field("c")
+    assert_contains(html, "id=\"items_0_a_b_c\"")
+  end
+
+  test("a per-locale field, flat and nested, is escaped") do
+    html = form_for({}).text_field(hostile, {"locale": "fr"})
+    assert_contains(html, " name=\"translated_fields[#{escaped_attr}][fr]\"")
+    html = nested_form({}).text_field(hostile, {"locale": "fr"})
+    assert_contains(html, " name=\"items[0][translated_fields][#{escaped_attr}][fr]\"")
+    assert_contains(html, " id=\"items_0_#{escaped_attr}_fr\"")
+  end
+
+  test("the options of each helper are not attributes too") do
+    form = form_for({"t": "v"})
+    options = {"class": "c", "value": "w", "name": "n", "locale": "fr"}
+    assert_eq(form.text_field("t", options), "<input type=\"text\" id=\"t_fr\" name=\"n\" value=\"w\" class=\"c\">")
+    assert_eq(form.text_area("t", options), "<textarea id=\"t_fr\" name=\"n\" class=\"c\">w</textarea>")
+    html = form.check_box("t", {"class": "c", "name": "n", "value": "w", "include_hidden": false})
+    assert_eq(html, "<input type=\"checkbox\" id=\"t\" name=\"n\" value=\"true\" class=\"c\">")
+    html = form.radio_button("t", "v", {"class": "c", "name": "n"})
+    assert_eq(html, "<input type=\"radio\" id=\"t_v\" name=\"n\" value=\"v\" checked class=\"c\">")
+    html = form.select("t", ["v"], {"class": "c", "name": "n", "multiple": true})
+    assert_eq(html, "<select id=\"t\" name=\"n[]\" multiple class=\"c\"><option value=\"v\" selected>v</option></select>")
+  end
+
+  test("a radio button escapes its value") do
+    html = form_for({}).radio_button("t", hostile)
+    assert_eq(html, "<input type=\"radio\" id=\"t_#{escaped_attr}\" name=\"t\" value=\"#{escaped_attr}\">")
+  end
+
+  test("an error message is escaped") do
+    html = form_for(record_with_title_error(hostile)).errors_for("title")
+    assert_eq(html, "<span class=\"field-error-message\">#{escaped_text}</span>")
+  end
+
+  test("the class of the error summary is escaped") do
+    html = form_for(record_with_title_error(hostile)).error_summary({"class": hostile})
+    assert_eq(html, "<div class=\"#{escaped_attr}\"><ul><li>#{h("Title " + hostile)}</li></ul></div>")
+  end
+
+  test("button_to, the whole button") do
+    html = button_to(hostile, "/x?q=\"><b>", {"form_class": hostile, "method": "get", "title": hostile, "disabled": true, "a": false, "b": nil})
+    expected = "<form action=\"#{attr("/x?q=\"><b>")}\" method=\"GET\" class=\"#{escaped_attr}\"><button type=\"submit\" title=\"#{escaped_attr}\" disabled>#{escaped_text}</button></form>"
+    assert_eq(html, expected)
+  end
+
+  test("button_to, posts with its token, and no override") do
+    expected = "<form action=\"/x\" method=\"POST\">" + "[csrf]" + "<button type=\"submit\">Go</button></form>"
+    assert_eq(steady(button_to("Go", "/x")), expected)
+    assert_eq(steady(button_to("Go", "/x", {"method": "POST"})), expected)
+  end
+
+  test("button_to, another method is overridden, the confirmation is an attribute") do
+    html = steady(button_to("Go", "/x", {"method": "delete", "confirm": hostile}))
+    override = "<input type=\"hidden\" name=\"_method\" value=\"DELETE\">"
+    button = "<button type=\"submit\" data-confirm=\"#{escaped_attr}\">Go</button>"
+    assert_eq(html, "<form action=\"/x\" method=\"POST\">" + override + "[csrf]" + button + "</form>")
+  end
+
+  test("attribute names, every letter, digit and separator, and nothing else") do
+    ["a", "z", "A", "Z", "0", "9", "m", "M", "5", "data-a", "aria_b", "xlink:href", "v.on"].each do |name|
+      assert_eq(form_for({}).submit("S", one(name, "v")), "<button type=\"submit\" #{name}=\"v\">S</button>")
+    end
+    ["", " ", "a b", "a=b", "a/b", "`", "{", "@", "[", "/", "^", "é", "a\"", "'", ">"].each do |name|
+      assert_raises("form builder: invalid HTML attribute name") { form_for({}).submit("S", one(name, "v")) }
+    end
+  end
+
+  test("an attribute, true is bare, false and nil are left out") do
+    html = form_for({}).submit("S", {"disabled": true, "a": false, "b": nil, "c": "v"})
+    assert_eq(html, "<button type=\"submit\" disabled c=\"v\">S</button>")
+  end
+
+  test("a url, each scheme kept, each other refused") do
+    ["http://a/", "https://a/", "/a:b", "#a:b", "?a:b", "a/b:c", "a?b:c", "a#b:c", "a"].each do |url|
+      assert_eq(form_with({"t": 1}, {"url": url, "method": "get"}).open(), "<form action=\"#{url}\" method=\"GET\">")
+    end
+    ["a:b", "data:x", "JavaScript:x", ":/a", "a:/b", "a:?b", "a:#b"].each do |url|
+      assert_eq(form_with({"t": 1}, {"url": url, "method": "get"}).open(), "<form action=\"#\" method=\"GET\">")
+    end
   end
 end

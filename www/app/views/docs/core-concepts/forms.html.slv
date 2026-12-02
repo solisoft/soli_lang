@@ -133,7 +133,7 @@
             </div>
         </div>
         <p class="text-gray-400 mt-6 mb-4">
-            <strong class="text-white">Nested forms:</strong> SoliDB documents nest, and so do forms. <code class="text-amber-300">f.fields_for("author")</code> yields a sub-builder whose fields render as <code class="text-amber-300">author[name]</code> and prefill from <code class="text-amber-300">record["author"]["name"]</code> — the form mirrors the document shape 1:1. Collections take an index: <code class="text-amber-300">f.fields_for("items", 0)</code> renders <code class="text-amber-300">items[0][sku]</code>.
+            <strong class="text-white">Nested forms:</strong> SoliDB documents nest, and so do forms. <code class="text-amber-300">f.fields_for("author")</code> yields a sub-builder whose fields render as <code class="text-amber-300">author[name]</code> and prefill from <code class="text-amber-300">record["author"]["name"]</code> — the form mirrors the document shape 1:1. Collections take an index: <code class="text-amber-300">f.fields_for("items", 0)</code> renders <code class="text-amber-300">items[0][sku]</code>, prefilled from the first element of <code class="text-amber-300">record["items"]</code> (empty past its end).
         </p>
         <div class="rounded-xl overflow-hidden bg-[#1e1e1e] border border-white/10 shadow-2xl mb-4">
             <div class="p-6 overflow-x-auto">

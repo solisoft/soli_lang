@@ -84,7 +84,21 @@ class FormBuilder
         prefix = field
         prefix = this.name_prefix + "[" + field + "]" unless this.name_prefix.blank?
         prefix = prefix + "[" + index.to_s + "]" unless index.nil?
-        new FormBuilder(this.value_for(field), "", "post", {}, prefix)
+        new FormBuilder(this.nested_value(field, index), "", "post", {}, prefix)
+    end
+
+    # What the nested fields prefill from: with an index, the element of a list,
+    # or of the hash with numeric keys a form posts.
+    def nested_value(field, index)
+        value = this.value_for(field)
+        return value if index.nil?
+        if value.class == "array"
+            at = index.to_i
+            return at < value.length ? value[at] : null
+        end
+        return value[index.to_s] if value.class == "hash" && value.has_key(index.to_s)
+
+        value
     end
 
     def open()

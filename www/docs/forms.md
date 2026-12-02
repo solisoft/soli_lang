@@ -155,7 +155,8 @@ Submitting posts `title=...&author[name]=...`, which the server nests back
 into `params` — `Post.create(permit(params, {"title": true, "author":
 {"name": true}}))` stores the same nested document the form displayed.
 Collections take an index: `f.fields_for("items", 0)` renders
-`items[0][sku]` (numeric segments parse as hash keys `"0"`, `"1"`, …;
+`items[0][sku]`, prefilled from the first element of `record["items"]` (empty
+past its end) (numeric segments parse as hash keys `"0"`, `"1"`, …;
 `permit` converts a numeric-keyed hash back to an array).
 
 ## permit() — strong parameters

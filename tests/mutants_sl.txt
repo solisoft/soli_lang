@@ -1,0 +1,11 @@
+# The mutants of form_builder.sl that no spec can see, each with the reason it
+# changes nothing (scripts/mutate_sl.py): `line | change<tab>reason`.
+cut = hash_at if hash_at != -1 && hash_at < cut | < -> <= (column 44)	the two sides are equal only where both give the same cut
+cut = question if question != -1 && question < cut | < -> <= (column 47)	the two sides are equal only where both give the same cut
+cut = slash if slash != -1 && slash < cut | < -> <= (column 38)	the two sides are equal only where both give the same cut
+http_method = "post" | "post" -> "" (column 31)	an empty method becomes "post" below
+return "" if messages.empty? | line taken out	the loop over no message answers "" too
+return raw if lower.starts_with("/") || lower.starts_with("#") || lower.starts_with("?") | line taken out	such a url has nothing before its first / # ?, so the rule below keeps it
+return raw if lower.starts_with("/") || lower.starts_with("#") || lower.starts_with("?") | || -> && (column 39)	such a url has nothing before its first / # ?, so the rule below keeps it
+return raw if lower.starts_with("/") || lower.starts_with("#") || lower.starts_with("?") | || -> && (column 65)	such a url has nothing before its first / # ?, so the rule below keeps it
+token = attr(csrf_token()) | attr( -> str( (column 13)	a token is hexadecimal: nothing to escape

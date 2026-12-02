@@ -30,6 +30,7 @@
 - **`create` on an `edge`, `timeseries` or `columnar` model over SQL warns** once per class: its rows are ordinary ones there.
 
 ### Fixed
+- **`f.fields_for("items", 0)` prefills from the element of a list;** the index named the fields only, so a record that held a list raised.
 - **`Model.transaction()` opens a transaction and answers its handle;** it answered a class, whose `create`, `get`, `update`, `delete`, `commit` and `rollback` were out of reach. One left open by a request or a job is rolled back with a warning, and fails the test that leaves it.
 - **`shortest_path` answers every vertex of the path,** start first; it answered the last one only.
 - **A state machine's `initial` is written to the field** of a new record; it read `nil`, and the row was stored without it.

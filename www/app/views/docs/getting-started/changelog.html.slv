@@ -74,6 +74,7 @@
         </ul>
         <h3 id="unreleased-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Builtins</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">f.fields_for("items", 0)</code> prefills from the element of a list;</strong> the index named the fields only, so a record that held a list raised.</li>
             <li><strong class="text-white"><code class="text-cyan-400">["a", "b"].join</code>, <code class="text-cyan-400">[1, 2].avg</code>, <code class="text-cyan-400">[1, 1].tally</code>, <code class="text-cyan-400">Duration#humanize</code>, <code class="text-cyan-400">NanoID.generate</code>, <code class="text-cyan-400">Crypto.random_token</code>, <code class="text-cyan-400">Job.list</code> and <code class="text-cyan-400">Webhook.list</code> run without parentheses;</strong> they answered the function. <code class="text-cyan-400">join</code> takes no separator.</li>
             <li><strong class="text-white">Two <code class="text-cyan-400">Duration</code>s of the same length are equal,</strong> and <code class="text-cyan-400">:name.is_a?("symbol")</code> answers; it raised.</li>
             <li><strong class="text-white"><code class="text-cyan-400">S3.list_objects</code> and <code class="text-cyan-400">S3.list_buckets</code> raise for an answer that is not a listing;</strong> a proxy's page or half a listing answered <code class="text-cyan-400">[]</code>.</li>
