@@ -247,6 +247,17 @@ builds of the tree released as 3.1.0.
     e.salary DESC) <= 3 RETURN e._key` → `[]`, status 200 (2.15.0 and after
     3.0.0): the error is one a `FILTER` swallows, so every row is dropped.
     Put the window in a `LET` and filter on the variable.
+49. **Through 3.3.0, an index disagrees with `==` and `SORT` on a few
+    values.** A unique index accepts both `0` and `-0.0`, and refuses a second
+    integer beyond 2^53 (`9007199254740993` after `9007199254740992`: two
+    snowflake ids, one key); `FILTER d.x >= [9]` through an index misses
+    `[10]`; a string holding `\u0000` sorts before its prefix. After 3.3.0
+    (key codec version 2) each answers as a scan does, and an index holding
+    such values is rebuilt when the server starts. On an older server, keep
+    ids beyond 2^53 as strings.
+50. **`FILTER d.x == v` through a `bloom` or `cuckoo` index answers `[]`
+    through 3.3.0** for any value written after the index was created. After
+    3.3.0 these indexes answer like `hash`.
 
 ## HTTP / server
 
