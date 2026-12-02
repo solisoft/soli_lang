@@ -39,12 +39,18 @@ const CALLS: &[&str] = &[
     "Item.where({ \"name\": \"a\" }).update_all({ \"n\": 1 })",
     "Item.where({ \"name\": \"a\" }).delete_all",
     "Item.where({ \"name\": \"a\" }).map { |i| i.name }",
+    "Item.where({ \"name\": \"a\" })[0]",
+    "Item.where({ \"name\": \"a\" })[i]",
+    "loop_over(Item.where({ \"name\": \"a\" }))",
     "len(Item.where({ \"name\": \"a\" }))",
 ];
 
 /// A program that prints one `RAISED` or `ANSWERED` line per call.
 fn program() -> String {
-    let mut source = String::from("class Item < Model\nend\n");
+    let mut source = String::from(
+        "class Item < Model\nend\ni = 0\n\
+         def loop_over(items)\n  for item in items\n    print(item)\n  end\nend\n",
+    );
     for (index, call) in CALLS.iter().enumerate() {
         source.push_str(&format!(
             "try {{\n  got = {call}\n  print(\"ANSWERED {index} \" + type(got))\n}} \
@@ -108,4 +114,44 @@ fn an_outage_raises_on_the_tree_walker() -> TestResult {
 #[test]
 fn an_outage_raises_on_the_vm() -> TestResult {
     every_call_raises(&["--vm"])
+}
+
+/// Indexing and iterating a query run it, on both engines: rows are canned,
+/// so no database is needed.
+const ROWS: &str = r#"
+class Item < Model
+end
+Item.mock_query_result(Item.order("n").to_query, [{ "n": 1 }, { "n": 2 }])
+def total(items)
+  sum = 0
+  for item in items
+    sum = sum + item.n
+  end
+  sum
+end
+items = Item.order("n")
+print("ROWS #{items[0].n} #{items[-1].n} #{total(items)} #{items.length}")
+"#;
+
+#[test]
+fn a_query_is_indexed_and_iterated_on_both_engines() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let script = dir.path().join("rows.sl");
+    std::fs::write(&script, ROWS)?;
+    for engine in ["--tree", "--vm"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+            .arg(engine)
+            .arg(&script)
+            .current_dir(dir.path())
+            .env("SOLIDB_HOST", "http://127.0.0.1:1")
+            .env_remove("SOLI_DB_ADAPTER")
+            .output()?;
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(
+            text.contains("ROWS 1 2 3 2"),
+            "{engine}: {text}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
 }

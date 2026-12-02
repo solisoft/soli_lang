@@ -23,13 +23,8 @@ impl Interpreter {
         // QueryBuilder indexing materializes the rows once, then indexes
         // into the resulting array. Lets users write user.posts[0].
         let obj_val = match obj_val {
-            Value::QueryBuilder(qb) => {
-                crate::interpreter::builtins::model::execute_query_builder(
-                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                )
-                .and_then(|rows| rows.force_checked())
-            }
-            .map_err(|e| RuntimeError::new(e, span))?,
+            Value::QueryBuilder(qb) => { crate::interpreter::builtins::model::query_rows(&qb) }
+                .map_err(|e| RuntimeError::new(e, span))?,
             other => other,
         };
 

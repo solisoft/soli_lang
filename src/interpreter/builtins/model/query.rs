@@ -1103,6 +1103,12 @@ pub fn execute_query_builder(qb: &QueryBuilder) -> Result<Value, String> {
     }
 }
 
+/// The rows of a query value: what indexing or iterating it runs, on both
+/// engines and in templates.
+pub fn query_rows(qb: &soli_core::opaque::OpaqueCell) -> Result<Value, String> {
+    execute_query_builder(&qb.borrow_as::<QueryBuilder>())?.force_checked()
+}
+
 fn execute_query_builder_inner(qb: &QueryBuilder) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")

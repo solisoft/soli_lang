@@ -265,10 +265,16 @@ pub(crate) fn render_walker(
                     // forces the deferred and reports the resolved type — the
                     // contradictory "Cannot iterate over array".
                     // Guarded so the common (non-deferred) case does no extra work.
-                    let iterable_value = if matches!(iterable_value, Value::Deferred(_)) {
-                        iterable_value.force_deferred()
-                    } else {
-                        iterable_value
+                    // A query (`<% for post in user.posts %>`) runs here.
+                    let iterable_value = match iterable_value {
+                        Value::Deferred(_) => iterable_value
+                            .force_checked()
+                            .map_err(|e| format!("Evaluation error: {}", e))?,
+                        Value::QueryBuilder(ref qb) => {
+                            crate::interpreter::builtins::model::query_rows(qb)
+                                .map_err(|e| format!("Evaluation error: {}", e))?
+                        }
+                        other => other,
                     };
                     match &iterable_value {
                         Value::Array(arr) => {
@@ -839,6 +845,27 @@ mod tests {
         };
         let data = make_hash(vec![("name", Value::String("ada".into()))]);
         assert_eq!(render_nodes(&nodes, &data, None), Ok("ADA".to_string()));
+    }
+
+    /// `<% for post in user.posts %>` in a view the tree-walker renders.
+    #[test]
+    fn a_loop_over_a_query_runs_it() -> Result<(), String> {
+        use crate::interpreter::builtins::model::{crud, QueryBuilder};
+        let nodes = parse_template("<% for p in posts %>[<%= p[\"title\"] %>]<% end %>")?;
+        let query = QueryBuilder::new("LoopPost".to_string(), "loop_posts".to_string());
+        let (sdbql, _) = query.build_query();
+        let posts = Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(query));
+        let data = make_hash(vec![("posts", posts)]);
+
+        let rows = vec![
+            serde_json::json!({"title": "a"}),
+            serde_json::json!({"title": "b"}),
+        ];
+        crud::register_query_mock(sdbql, rows);
+        let html = render_nodes(&nodes, &data, None);
+        crud::clear_query_mocks();
+        assert_eq!(html?, "[a][b]");
+        Ok(())
     }
 
     #[test]

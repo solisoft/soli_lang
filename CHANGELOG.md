@@ -5,6 +5,9 @@
 ### Changed
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
 
+### Fixed
+- **A query is indexed and iterated on the VM and in every template.** `user.posts[0]` and `for post in user.posts`, as documented, raised `Cannot index QueryBuilder` / `Cannot iterate over QueryBuilder` on the VM, the production engine; `<% for post in user.posts %>` raised in a view the tree-walker renders.
+
 ## [2.46.0] - 2026-12-02
 
 ### Added

@@ -313,11 +313,8 @@ impl Vm {
                     name,
                 )
                 .map_err(|e| RuntimeError::new(e, span))?;
-                let rows = crate::interpreter::builtins::model::execute_query_builder(
-                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                )
-                .and_then(|rows| rows.force_checked())
-                .map_err(|e| RuntimeError::new(e, span))?;
+                let rows = crate::interpreter::builtins::model::query_rows(qb)
+                    .map_err(|e| RuntimeError::new(e, span))?;
                 if let Value::Array(arr) = &rows {
                     return self.vm_call_array_method(arr, name, &args, span);
                 }

@@ -5962,6 +5962,12 @@ impl Vm {
                     .map_err(|e| RuntimeError::General { message: e, span })?;
                 self.create_iterator(resolved, span)
             }
+            // `for post in user.posts`: run the query, iterate its rows.
+            Value::QueryBuilder(ref qb) => {
+                let rows = crate::interpreter::builtins::model::query_rows(qb)
+                    .map_err(|message| RuntimeError::General { message, span })?;
+                self.create_iterator(rows, span)
+            }
             _ => Err(RuntimeError::type_error(
                 format!("Cannot iterate over {}", iterable.type_name()),
                 span,
@@ -6285,6 +6291,13 @@ impl Vm {
                     self.check_private_value(object, key)?;
                 }
                 Ok(inst.borrow().get(key).unwrap_or(Value::Null))
+            }
+            // `user.posts[0]`: run the query once, index its rows, as the
+            // tree-walker does.
+            (Value::QueryBuilder(qb), _) => {
+                let rows = crate::interpreter::builtins::model::query_rows(qb)
+                    .map_err(|message| RuntimeError::General { message, span })?;
+                self.op_get_index(&rows, index, span)
             }
             _ => Err(RuntimeError::type_error(
                 format!(

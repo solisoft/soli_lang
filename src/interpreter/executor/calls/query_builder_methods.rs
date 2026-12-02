@@ -215,11 +215,8 @@ impl Interpreter {
             | "flatten" | "last" | "empty?" | "includes?" | "contains" | "contains?" | "sample"
             | "shuffle" | "take" | "drop" | "zip" | "to_string" | "to_json" | "is_a?" | "to_a"
             | "to_array" => {
-                let materialized = crate::interpreter::builtins::model::execute_query_builder(
-                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                )
-                .and_then(|rows| rows.force_checked())
-                .map_err(|message| RuntimeError::General { message, span })?;
+                let materialized = crate::interpreter::builtins::model::query_rows(&qb)
+                    .map_err(|message| RuntimeError::General { message, span })?;
                 let method = Rc::new(crate::interpreter::value::ValueMethod {
                     receiver: Box::new(materialized),
                     method_name: method_name.to_string(),

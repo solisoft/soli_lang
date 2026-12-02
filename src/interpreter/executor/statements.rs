@@ -484,16 +484,11 @@ impl Interpreter {
         let iter_value = self.evaluate(iterable)?;
         // QueryBuilder is iterable: materialize it into an Array up front.
         let iter_value = match iter_value {
-            Value::QueryBuilder(qb) => {
-                crate::interpreter::builtins::model::execute_query_builder(
-                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                )
-                .and_then(|rows| rows.force_checked())
-            }
-            .map_err(|message| RuntimeError::General {
-                message,
-                span: iterable.span,
-            })?,
+            Value::QueryBuilder(qb) => { crate::interpreter::builtins::model::query_rows(&qb) }
+                .map_err(|message| RuntimeError::General {
+                    message,
+                    span: iterable.span,
+                })?,
             // A read inside `grouped(fn() { ... })` hands back a Deferred
             // placeholder. Resolve it here (flushing the batch if it is still
             // pending) so `for x in @posts` iterates the rows. Without this the
