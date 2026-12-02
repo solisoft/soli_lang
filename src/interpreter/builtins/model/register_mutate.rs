@@ -156,6 +156,27 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     return Ok(Value::Hash(Rc::new(RefCell::new(out))));
                 }
             }
+            // Without another rule to check, a typed field needs no read: the
+            // patch alone says whether its values are of their types.
+            if !has_validations {
+                let mut errors =
+                    super::attributes::type_errors(&class_name, &json_to_value(&data_value));
+                if !errors.is_empty() {
+                    let mut out = crate::interpreter::value::HashPairs::default();
+                    let error_values: Vec<Value> = errors
+                        .iter_mut()
+                        .map(|e| {
+                            e.localize(&class_name);
+                            e.to_value()
+                        })
+                        .collect();
+                    out.insert(
+                        HashKey::String("_errors".into()),
+                        Value::Array(Rc::new(RefCell::new(error_values))),
+                    );
+                    return Ok(Value::Hash(Rc::new(RefCell::new(out))));
+                }
+            }
             if super::registry::is_sti_subclass(&class_name)
                 && !old_doc
                     .as_ref()

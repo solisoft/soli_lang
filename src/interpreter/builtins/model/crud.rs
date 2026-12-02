@@ -674,17 +674,24 @@ fn column_count(json: &serde_json::Value) -> usize {
     }
 }
 
-fn apply_instance_post_load(target_class: &Rc<Class>, instance: &mut Instance) {
+pub(super) fn apply_instance_post_load(target_class: &Rc<Class>, instance: &mut Instance) {
+    let (encrypted_fields, attribute_types) =
+        super::attributes::load_transforms(&target_class.name);
     // Decrypt declared `encrypts` fields. Best-effort: a value that isn't valid
     // ciphertext (e.g. legacy plaintext written before `encrypts` was added) is
     // left untouched rather than erroring the whole read.
-    for field in super::registry::get_encrypted_fields(&target_class.name) {
+    for field in encrypted_fields {
         if let Some(Value::String(ciphertext)) = instance.get(&field) {
             if let Ok(plaintext) = crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
             {
                 instance.set(field, Value::String(plaintext.into()));
             }
         }
+    }
+    // Typed fields: JSON has no Decimal or DateTime, and a row written before
+    // the field was typed holds what the form sent.
+    if let Some(types) = &attribute_types {
+        super::attributes::cast_instance(types, instance);
     }
     // Reconstruct declared `enum_field` columns: turn the stored tag string /
     // tagged object back into the enum value (e.g. "Active" → Status.Active).

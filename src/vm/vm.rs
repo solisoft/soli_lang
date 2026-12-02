@@ -4347,6 +4347,11 @@ impl Vm {
                     let value = self.stack.pop().unwrap();
                     let class = self.stack.last().unwrap().clone();
                     if let Value::Class(ref cls) = class {
+                        use crate::interpreter::builtins::model::attributes;
+                        if name == attributes::ATTRIBUTE_TYPES_FIELD {
+                            attributes::register_declared(cls, &value);
+                            continue;
+                        }
                         cls.static_fields.borrow_mut().insert(name, value);
                     }
                 }

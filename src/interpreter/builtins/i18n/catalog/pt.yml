@@ -27,5 +27,6 @@ pt:
       number: "número"
       bool: "booleano"
       boolean: "booleano"
+      datetime: "data e hora"
       array: "lista"
       hash: "dicionário"

@@ -35,8 +35,16 @@ use crate::vm::upvalue::VmClosure;
 
 /// A Decimal value wrapper for financial calculations.
 /// Uses rust_decimal for exact decimal arithmetic.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 pub struct DecimalValue(pub Decimal, pub u32); // (value, precision)
+
+/// By value, as `Hash` and the ordering are: 19.90 is 19.9, whatever the
+/// number of digits each was written with.
+impl PartialEq for DecimalValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
 
 impl DecimalValue {
     /// Create a new DecimalValue from a string representation

@@ -166,6 +166,8 @@ impl Compiler {
             ));
         }
 
+        self.compile_attribute_types(decl, line)?;
+
         // Compile nested classes: each is stored on its parent
         // (`[parent, parent, nested]` → SetProperty → `[parent, nested]`),
         // then the copy is dropped.
@@ -200,6 +202,36 @@ impl Compiler {
             }
         }
 
+        Ok(())
+    }
+
+    /// The typed fields a model casts (`views: Int`), as `{name: type}` in an
+    /// entry `Op::StaticField` gives the model registry instead of storing.
+    /// Emitted last, so no rebuild of the class registers it anew afterwards.
+    fn compile_attribute_types(&mut self, decl: &ClassDecl, line: usize) -> CompileResult<()> {
+        use crate::ast::{Expr, ExprKind};
+        use crate::interpreter::builtins::model::attributes::{
+            AttributeType, ATTRIBUTE_TYPES_FIELD,
+        };
+        if decl.superclass.is_none() {
+            return Ok(());
+        }
+        let text = |s: &str| Expr::new(ExprKind::StringLiteral(s.to_string()), decl.span);
+        let pairs: Vec<(Expr, Expr)> = decl
+            .fields
+            .iter()
+            .filter(|f| !f.is_static)
+            .filter_map(|f| {
+                let ty = AttributeType::of_annotation(f.type_annotation.as_ref()?)?;
+                Some((text(&f.name), text(ty.name())))
+            })
+            .collect();
+        if pairs.is_empty() {
+            return Ok(());
+        }
+        self.compile_expr(&Expr::new(ExprKind::Hash(pairs), decl.span))?;
+        let name_idx = self.add_string_constant(ATTRIBUTE_TYPES_FIELD);
+        self.emit(Op::StaticField(name_idx), line);
         Ok(())
     }
 

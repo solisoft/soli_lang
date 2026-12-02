@@ -3405,10 +3405,22 @@ pub fn assign_attributes(
     args: &[Value],
 ) {
     use crate::interpreter::value::HashKey;
-    let Some(Value::Hash(pairs)) = args.first() else {
+    let Some(given @ Value::Hash(_)) = args.first() else {
         return;
     };
     let mut inst_mut = instance.borrow_mut();
+    // A model's typed fields are cast, as `create` casts them.
+    let attributes = if inst_mut.class.is_model_subclass() {
+        crate::interpreter::builtins::model::attributes::cast_attributes(
+            &inst_mut.class.name,
+            given.clone(),
+        )
+    } else {
+        given.clone()
+    };
+    let Value::Hash(pairs) = &attributes else {
+        return;
+    };
     for (k, v) in pairs.borrow().iter() {
         if let HashKey::String(field) = k {
             if field.starts_with('_') {

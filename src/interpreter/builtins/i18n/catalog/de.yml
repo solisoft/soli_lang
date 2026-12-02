@@ -27,5 +27,6 @@ de:
       number: "Zahl"
       bool: "Boolean"
       boolean: "Boolean"
+      datetime: "Datum mit Uhrzeit"
       array: "Liste"
       hash: "Hash"

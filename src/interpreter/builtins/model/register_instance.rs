@@ -824,7 +824,11 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                         for (k, v) in map {
                             inst_mut.set(k.clone(), json_to_value(v));
                         }
-                        super::dirty::seed_snapshot(&mut inst_mut);
+                        // As a row read by a query is: decrypted, its typed,
+                        // enum and value fields rebuilt, its dirty-tracking
+                        // baseline taken.
+                        let class = inst_mut.class.clone();
+                        super::crud::apply_instance_post_load(&class, &mut inst_mut);
                         inst_mut.previous_changes = None;
                     }
                     Ok(Value::Instance(instance))

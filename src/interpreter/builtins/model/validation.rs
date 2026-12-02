@@ -1146,6 +1146,14 @@ pub fn run_validations(
         }
     }
 
+    // A typed field holds a value of its type. A rule that already refused
+    // the value (`numericality`, `type`) has said so.
+    for error in super::attributes::type_errors(class_name, data) {
+        if !errors.iter().any(|e| e.field == error.field) {
+            errors.push(error);
+        }
+    }
+
     // `value_field`s hold their value object — or a hash of its fields, which
     // is what a stored document or a merged update carries.
     for (field, spec) in super::registry::get_value_fields(class_name) {

@@ -268,6 +268,7 @@
 //! string form `Model.transaction("AQL")` and the manual handle form
 //! `Model.transaction()` remain native calls.
 
+pub mod attributes;
 pub mod batch;
 pub mod callbacks;
 pub mod column_mode;

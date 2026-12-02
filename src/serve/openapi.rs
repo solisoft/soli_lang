@@ -309,7 +309,7 @@ fn build_operation(
     }
 
     if matches!(method, "post" | "put" | "patch") {
-        if let Some(body) = doc.and_then(request_body) {
+        if let Some(body) = doc.and_then(|doc| request_body(handler, doc)) {
             op.insert("requestBody".into(), body);
         }
     }
@@ -325,8 +325,39 @@ fn build_operation(
     op
 }
 
+/// The `permit(...)` shape with the types its model declares: `permit` says
+/// which fields an action takes (`true`, any scalar), the model's typed fields
+/// say what they hold. The model is the controller's, by name
+/// (`admin/categories#create` → `Category`).
+fn with_model_types(handler: &str, mut schema: serde_json::Value) -> serde_json::Value {
+    let Some(resource) = handler
+        .split('#')
+        .next()
+        .and_then(|controller| controller.rsplit('/').next())
+    else {
+        return schema;
+    };
+    let model = crate::scaffold::utils::to_pascal_case(
+        &crate::interpreter::builtins::model::singularize(resource),
+    );
+    let Some(types) = crate::interpreter::builtins::model::attributes::types_of(&model) else {
+        return schema;
+    };
+    if let Some(properties) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
+        for (field, ty) in types.iter() {
+            // `{}`: a scalar. A nested or list shape says more than the type.
+            if let Some(slot) = properties.get_mut(field) {
+                if slot.as_object().is_some_and(|shape| shape.is_empty()) {
+                    *slot = ty.json_schema();
+                }
+            }
+        }
+    }
+    schema
+}
+
 /// `@body`, else the `permit(...)` shape.
-fn request_body(doc: &ActionDoc) -> Option<serde_json::Value> {
+fn request_body(handler: &str, doc: &ActionDoc) -> Option<serde_json::Value> {
     use serde_json::json;
     if let Some(body) = &doc.body {
         let mut out = json!({ "required": true, "content": { "application/json": {} } });
@@ -339,7 +370,7 @@ fn request_body(doc: &ActionDoc) -> Option<serde_json::Value> {
         }
         return Some(out);
     }
-    let schema = parse_json(doc.permit_schema.as_deref())?;
+    let schema = with_model_types(handler, parse_json(doc.permit_schema.as_deref())?);
     Some(json!({
         "description": "Fields accepted by the action's permit() whitelist",
         "content": { "application/json": { "schema": schema } }

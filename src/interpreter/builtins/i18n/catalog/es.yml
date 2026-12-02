@@ -27,5 +27,6 @@ es:
       number: "número"
       bool: "booleano"
       boolean: "booleano"
+      datetime: "fecha y hora"
       array: "lista"
       hash: "diccionario"

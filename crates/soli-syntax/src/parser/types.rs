@@ -46,6 +46,10 @@ impl Parser {
                 self.advance();
                 TypeAnnotation::new(TypeKind::Named("Int".to_string()), start_span)
             }
+            TokenKind::Decimal => {
+                self.advance();
+                TypeAnnotation::new(TypeKind::Named("Decimal".to_string()), start_span)
+            }
             TokenKind::Float => {
                 self.advance();
                 TypeAnnotation::new(TypeKind::Named("Float".to_string()), start_span)
@@ -326,6 +330,7 @@ fn starts_a_type(kind: &TokenKind) -> bool {
         kind,
         TokenKind::Int
             | TokenKind::Float
+            | TokenKind::Decimal
             | TokenKind::Bool
             | TokenKind::String
             | TokenKind::Void

@@ -938,6 +938,23 @@ impl Interpreter {
         if extends_model {
             use crate::interpreter::builtins::model::register_model_class;
             register_model_class(&class_rc.name, class_rc.clone());
+            use crate::interpreter::builtins::model::attributes;
+            attributes::register(
+                &class_rc.name,
+                class_rc
+                    .superclass
+                    .as_ref()
+                    .is_some_and(|sc| sc.name != "Model"),
+                decl.fields
+                    .iter()
+                    .filter(|f| !f.is_static)
+                    .filter_map(|f| {
+                        let annotation = f.type_annotation.as_ref()?;
+                        let ty = attributes::AttributeType::of_annotation(annotation)?;
+                        Some((f.name.clone(), ty))
+                    })
+                    .collect(),
+            );
         }
         // The callbacks the body declares — mixins' `included` hooks, the
         // static block, the class-level calls — replace the class's when it

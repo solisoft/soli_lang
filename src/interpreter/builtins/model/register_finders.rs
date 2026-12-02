@@ -225,22 +225,20 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 let value = args
                     .get(2)
                     .ok_or_else(|| "find_or_create_by() requires a value".to_string())?;
-                let json_val = super::value_to_json(value).map_err(|e| e.to_string())?;
+                // Looked up and written as the field holds it.
+                let value = super::attributes::cast_field(&class_name, &field, value.clone());
+                let json_val = super::value_to_json(&value).map_err(|e| e.to_string())?;
 
-                // Try to find existing
-                let sdbql = format!(
-                    "FOR doc IN {} FILTER doc.{} == @val{} LIMIT 1 RETURN doc",
-                    collection,
-                    field,
-                    sti_scope_clause(&class_name)
-                );
-                let mut binds = std::collections::HashMap::new();
-                binds.insert("val".to_string(), json_val.clone());
-                match super::crud::exec_with_auto_collection(sdbql, Some(binds), &collection) {
-                    Ok(results) if !results.is_empty() => {
-                        return Ok(super::crud::json_doc_to_instance(&class, &results[0]));
-                    }
-                    _ => {}
+                // The lookup of `find_by`, which every adapter answers. A read
+                // that fails raises: taken for "no such record", it inserted
+                // a second one (on SQL, at every call).
+                let lookup = || {
+                    find_first_by_fields(&class, &[(field.to_string(), json_val.clone())], false)?
+                        .force_checked()
+                };
+                let found = lookup()?;
+                if !matches!(found, Value::Null) {
+                    return Ok(found);
                 }
 
                 // Not found — create with defaults. Run the same
@@ -294,25 +292,8 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                         // record exists by the time we return) instead
                         // of bubbling a 409 back to the caller.
                         if super::validation::is_unique_violation(&e) {
-                            let retry_sdbql = format!(
-                                "FOR doc IN {} FILTER doc.{} == @val{} LIMIT 1 RETURN doc",
-                                collection,
-                                field,
-                                sti_scope_clause(&class_name)
-                            );
-                            let mut retry_binds = std::collections::HashMap::new();
-                            retry_binds.insert("val".to_string(), json_val);
-                            if let Ok(results) = super::crud::exec_with_auto_collection(
-                                retry_sdbql,
-                                Some(retry_binds),
-                                &collection,
-                            ) {
-                                if !results.is_empty() {
-                                    return Ok(super::crud::json_doc_to_instance(
-                                        &class,
-                                        &results[0],
-                                    ));
-                                }
+                            if let Ok(found @ Value::Instance(_)) = lookup() {
+                                return Ok(found);
                             }
                         }
                         Err(format!("find_or_create_by create failed: {}", e))

@@ -1623,16 +1623,20 @@ through relation's records instead"
         }
         let update_data = match &arguments[0] {
             hash @ Value::Hash(_) => {
-                let mut data = crate::interpreter::value::value_to_json(hash)
-                    .map_err(|e| RuntimeError::type_error(e, span))?;
-                // A patch never rewrites a row's key, an edge's endpoints or
-                // an STI `type`, on any number of rows at once.
                 let class_name = crate::interpreter::symbol_string(
                     qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
                         .class_name,
                 )
                 .unwrap_or_default()
                 .to_string();
+                let hash = crate::interpreter::builtins::model::attributes::cast_attributes(
+                    &class_name,
+                    hash.clone(),
+                );
+                let mut data = crate::interpreter::value::value_to_json(&hash)
+                    .map_err(|e| RuntimeError::type_error(e, span))?;
+                // A patch never rewrites a row's key, an edge's endpoints or
+                // an STI `type`, on any number of rows at once.
                 crate::interpreter::builtins::model::core::strip_reserved_document_keys(
                     &mut data,
                     &class_name,

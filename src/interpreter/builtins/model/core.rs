@@ -1916,7 +1916,14 @@ pub(crate) fn strip_reserved_document_keys(data: &mut serde_json::Value, class_n
     }
 }
 
+/// The attributes a mass assignment may set, as the model holds them: what
+/// `attr_accessible` lets through, each typed field cast to its type. Every
+/// path that takes an attributes hash goes through here.
 pub(super) fn filter_mass_assign(class_name: &str, data: &Value) -> Value {
+    super::attributes::cast_attributes(class_name, permitted_attributes(class_name, data))
+}
+
+fn permitted_attributes(class_name: &str, data: &Value) -> Value {
     use crate::interpreter::value::{HashKey, HashPairs};
     let pairs = match data {
         Value::Hash(p) => p,

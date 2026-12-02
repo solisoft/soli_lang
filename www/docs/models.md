@@ -107,6 +107,56 @@ end
 
 That's it! No need to manually specify collection names or field definitions.
 
+### Typed fields
+
+A field may declare a type. Whatever assigns it — `create`, `new`, `update`,
+`save(hash)`, `record.views = …`, `create_many`, `find_or_create_by`,
+`update_all` — the value is cast, so a record holds an `Int` and not the text
+a form sent:
+
+```soli
+class Post < Model
+  title: String
+  published: Bool = false
+  views: Int = 0
+  price: Decimal
+  starts_at: DateTime
+end
+
+post = Post.create({"published": "true", "views": "12", "price": "19.90"})
+post.published   # true
+post.views + 1   # 13
+post.price       # 19.90, a Decimal
+
+post = Post.create({"views": "abc"})
+post.errors      # [{field => views, message => must be an int}] — not saved
+```
+
+| Type | Accepts |
+|---|---|
+| `String` | any scalar, as text |
+| `Int` | whole numbers: `12`, `"12"`, `12.0`; not `"1.5"` |
+| `Float` | numbers: `1.5`, `"1.5"`; not NaN or infinity |
+| `Bool` | `true`, `"true"`, `"1"`, `"on"`, `"yes"`, `1`, and their opposites |
+| `Decimal` | a number or its text, without passing by a float |
+| `DateTime` | an ISO 8601 text, or the text of a `datetime-local` input (read as UTC) |
+
+- `nil` stays `nil`, and blank text is `nil` for every type but `String` (an
+  empty number input). `Int?` is accepted and means the same.
+- A value that does not cast is kept as it is, so the form shows what was
+  typed, and validation refuses it with the code `wrong_type`.
+- A record read from the database is cast too: `Decimal` and `DateTime` come
+  back as such, and a row written as text before its field had a type reads
+  with the type it has now.
+- Any other annotation (`Array`, `Hash`, a class) is not cast.
+- A field that is also `encrypts` stays a string: only text is encrypted.
+- A value given to a **query** is not cast: `where({"views": params["views"]})`
+  compares with text. Convert it (`params["views"].to_i`).
+- An STI subclass has its parent's typed fields and its own.
+
+The types also reach the `check_box` helper (an unchecked box is sent), the
+OpenAPI document and `soli check`.
+
 ## Auto-Loading
 
 Every `.sl` file under `app/models/` is loaded automatically at startup — by `soli serve` (in each worker), the REPL, `soli db:migrate`, and `soli db:seed`. Model classes are therefore available everywhere (controllers, views, other models, migrations, seeds, the REPL) without an `import` statement.

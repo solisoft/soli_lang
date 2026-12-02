@@ -241,8 +241,10 @@ def create
 end
 ```
 
-gives a JSON body with `title` (any value), `tags` (an array) and `author` (an object
-with `name`). This applies to `POST`, `PUT` and `PATCH` routes, with or without a doc
+gives a JSON body with `title`, `tags` (an array) and `author` (an object
+with `name`). A value gets the type the controller's model declares for the field
+([typed fields](models.md#typed-fields): `published: Bool` gives `boolean`), and is any
+value otherwise. This applies to `POST`, `PUT` and `PATCH` routes, with or without a doc
 block — so a scaffolded resource documents its create and update bodies with no
 comment at all. A `@body` line wins over the whitelist.
 

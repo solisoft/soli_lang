@@ -3,10 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **Typed model fields cast what they are assigned.** A field declared `published: Bool = false`, `views: Int`, `price: Decimal`, `starts_at: DateTime` (also `String`, `Float`, and `T?`) holds that type whatever assigned it: `create`, `new`, `update`, `save(hash)`, `record.field = …`, `create_many`, `find_or_create_by`, `update_all`, and a row read back. `"true"` is `true`, blank text is `nil` (except for `String`), and a value that does not cast is kept and refused by validation (`wrong_type`). A form's values were stored as the text they came as, so `where({"published": true})` found nothing. A field that is also `encrypts` stays a string; values given to a query are not cast.
+- **`Decimal` is accepted as a type annotation** (`price: Decimal`, `-> Decimal`); it was a syntax error.
 - **`soli test` reports memory.** The summary gives the runner's peak memory and, when a spec file held 256 MB or more while it ran, the heaviest files; a test-client response of 10 MB or more is listed under its file (`⚠ GET /owners?council=no answered 388.2 MB`). One app's suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner's row, and the rows came from the spec files run before it: 1.2 GB of HTML halfway through the suite, 47 KB alone.
 - **`SOLI_TEST_TRUNCATE_EACH_FILE=1`** empties a worker's test database after each spec file (the collections holding rows, `_migrations` excepted), so every file starts from an empty schema instead of the rows of the files its worker ran before. On that suite: runner peak 1.0 GB → 376 MB, test servers 1.7 GB → 428 MB, time 117 s → 147 s.
 
+### Changed
+- **A `permit()` body documents the types of the model's fields.**
+
 ### Fixed
+- **`find_or_create_by` finds on the SQL adapters.** Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.
+- **`reload` reads a record as `find` does.** It left `encrypts` fields as ciphertext, and did not rebuild enums and value fields.
+- **Two decimals of one value are equal whatever their digits:** `19.90` read from a row and `19.9D` compared different, and as hash keys too.
 - **The spec client copies a response body once.** It read the body into a doubling buffer, then copied it three times on its way to `res_body`: a 1.2 GB page held 3.7 GB in the runner. It now holds about twice the body while reading it.
 
 ## [2.45.1] - 2026-12-01

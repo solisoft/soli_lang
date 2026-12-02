@@ -1072,6 +1072,8 @@ pub(crate) fn set_instance_field(
         );
         return Ok(());
     }
+    let value =
+        crate::interpreter::builtins::model::attributes::cast_field(&class_name, name, value);
     inst.borrow_mut().set(name.to_string(), value);
     Ok(())
 }

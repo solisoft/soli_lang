@@ -94,6 +94,9 @@ pub struct ModelMetadata {
     /// `optimistic_lock`: updates carry and check `lock_version`.
     pub optimistic_lock: bool,
     pub translated_fields: Vec<String>,
+    /// The typed fields of the class body (`views: Int = 0`), cast on
+    /// assignment and on read.
+    pub attribute_types: super::attributes::AttributeTypes,
     /// Fields encrypted at rest via the `encrypts` DSL (AES-256-GCM).
     pub encrypted_fields: Vec<String>,
     pub uploaders: Vec<UploaderConfig>,

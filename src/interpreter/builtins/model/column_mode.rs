@@ -355,13 +355,17 @@ pub fn adopt_row_fields(
     }
     // The stored row holds ciphertext; the in-memory instance must match a
     // subsequent find() so save/create do not leak the ciphertext to callers.
-    for field in super::registry::get_encrypted_fields(&inst.class.name) {
+    let (encrypted_fields, attribute_types) = super::attributes::load_transforms(&inst.class.name);
+    for field in encrypted_fields {
         if let Some(Value::String(ciphertext)) = inst.get(&field) {
             if let Ok(plaintext) = crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
             {
                 inst.set(field, Value::String(plaintext.into()));
             }
         }
+    }
+    if let Some(types) = &attribute_types {
+        super::attributes::cast_instance(types, inst);
     }
     true
 }

@@ -21,6 +21,21 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.45.1.</p>
+        <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">Typed model fields cast what they are assigned.</strong> A field declared <code class="text-cyan-400">published: Bool = false</code>, <code class="text-cyan-400">views: Int</code>, <code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">starts_at: DateTime</code> (also <code class="text-cyan-400">String</code>, <code class="text-cyan-400">Float</code>, and <code class="text-cyan-400">T?</code>) holds that type whatever assigned it: <code class="text-cyan-400">create</code>, <code class="text-cyan-400">new</code>, <code class="text-cyan-400">update</code>, <code class="text-cyan-400">save(hash)</code>, <code class="text-cyan-400">record.field = &hellip;</code>, <code class="text-cyan-400">create_many</code>, <code class="text-cyan-400">find_or_create_by</code>, <code class="text-cyan-400">update_all</code>, and a row read back. <code class="text-cyan-400">"true"</code> is <code class="text-cyan-400">true</code>, blank text is <code class="text-cyan-400">nil</code> (except for <code class="text-cyan-400">String</code>), and a value that does not cast is kept and refused by validation (<code class="text-cyan-400">wrong_type</code>). A form&rsquo;s values were stored as the text they came as, so <code class="text-cyan-400">where(&lbrace;"published": true&rbrace;)</code> found nothing. A field that is also <code class="text-cyan-400">encrypts</code> stays a string; values given to a query are not cast.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">find_or_create_by</code> finds on the SQL adapters.</strong> Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">reload</code> reads a record as <code class="text-cyan-400">find</code> does.</strong> It left <code class="text-cyan-400">encrypts</code> fields as ciphertext, and did not rebuild enums and value fields.</li>
+        </ul>
+        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">Decimal</code> is accepted as a type annotation</strong> (<code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">-&gt; Decimal</code>); it was a syntax error.</li>
+            <li><strong class="text-white">Two decimals of one value are equal whatever their digits:</strong> <code class="text-cyan-400">19.90</code> read from a row and <code class="text-cyan-400">19.9D</code> compared different, and as hash keys too.</li>
+        </ul>
+        <h3 id="unreleased-openapi" class="text-xl font-semibold text-white mb-4 scroll-mt-24">OpenAPI</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">A <code class="text-cyan-400">permit()</code> body documents the types of the model&rsquo;s fields.</strong></li>
+        </ul>
         <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli test</code> reports memory.</strong> The summary gives the runner&rsquo;s peak memory and, when a spec file held 256&nbsp;MB or more while it ran, the heaviest files; a test-client response of 10&nbsp;MB or more is listed under its file. One app&rsquo;s suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner&rsquo;s row, and the rows came from the spec files run before it: 1.2&nbsp;GB of HTML halfway through the suite, 47&nbsp;KB alone.</li>

@@ -27,5 +27,6 @@ fr:
       number: "nombre"
       bool: "booléen"
       boolean: "booléen"
+      datetime: "date et heure"
       array: "liste"
       hash: "dictionnaire"
