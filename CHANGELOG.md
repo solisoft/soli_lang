@@ -4,13 +4,16 @@
 
 ### Added
 - **Typed model fields cast what they are assigned.** A field declared `published: Bool = false`, `views: Int`, `price: Decimal`, `starts_at: DateTime` (also `String`, `Float`, and `T?`) holds that type whatever assigned it: `create`, `new`, `update`, `save(hash)`, `record.field = …`, `create_many`, `find_or_create_by`, `update_all`, and a row read back. `"true"` is `true`, blank text is `nil` (except for `String`), and a value that does not cast is kept and refused by validation (`wrong_type`). A form's values were stored as the text they came as, so `where({"published": true})` found nothing. A field that is also `encrypts` stays a string; values given to a query are not cast.
+- **`record.valid?` and `record.invalid?`** run the validations without saving and fill `errors`.
 - **`Decimal` is accepted as a type annotation** (`price: Decimal`, `-> Decimal`); it was a syntax error.
+- **Three `soli lint` rules for habits from other languages:** `smell/zero-is-falsy` (`limit || 10` replaces 0), `smell/range-end` (`0..xs.length - 1`, `1..pages`), `smell/create-is-truthy` (`if post` after `post = Post.create(…)`).
 - **`soli test` reports memory.** The summary gives the runner's peak memory and, when a spec file held 256 MB or more while it ran, the heaviest files; a test-client response of 10 MB or more is listed under its file (`⚠ GET /owners?council=no answered 388.2 MB`). One app's suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner's row, and the rows came from the spec files run before it: 1.2 GB of HTML halfway through the suite, 47 KB alone.
 - **`SOLI_TEST_TRUNCATE_EACH_FILE=1`** empties a worker's test database after each spec file (the collections holding rows, `_migrations` excepted), so every file starts from an empty schema instead of the rows of the files its worker ran before. On that suite: runner peak 1.0 GB → 376 MB, test servers 1.7 GB → 428 MB, time 117 s → 147 s.
 
 ### Changed
 - **`soli generate scaffold`** declares typed fields on the model, gives `text` a textarea, paginates the index (25 a page), and writes a spec that submits the form as a browser does.
 - **`f.check_box` of a field the model types `Bool`** writes a hidden `false` input first, so unchecking a box is saved. `{"include_hidden": false}` leaves it out; untyped fields are unchanged.
+- **A name ending in `?` or `!` that a model does not define raises.** `post.save!` saved nothing and answered `nil`; `post.persisted?` and `user.admin?` were always false. An attribute the row does not have still reads as `nil`.
 - **A `permit()` body documents the types of the model's fields.**
 
 ### Fixed

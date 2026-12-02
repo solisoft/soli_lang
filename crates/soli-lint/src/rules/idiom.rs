@@ -247,7 +247,7 @@ fn is_find_call(expr: &Expr) -> bool {
 }
 
 /// `User`, `Admin::User` — a PascalCase name, not a `SCREAMING_CASE` constant.
-fn is_class_name(expr: &Expr) -> bool {
+pub(super) fn is_class_name(expr: &Expr) -> bool {
     let name = match &expr.kind {
         ExprKind::Variable(name) => name,
         ExprKind::QualifiedName { name, .. } => name,

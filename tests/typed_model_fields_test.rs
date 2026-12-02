@@ -244,3 +244,50 @@ end
         &["2 1", "2 1", "1 2", "1 2", "1 2", "2 1"],
     )
 }
+
+/// `post.save!` saved nothing and answered nil, and `post.persisted?` was
+/// always false: a name ending in `?` or `!` is a method, so a missing one
+/// raises. An attribute the row does not have stays nil.
+#[test]
+fn an_unknown_predicate_or_bang_method_raises() -> Outcome {
+    on_both_engines(
+        r#"
+class Post < Model
+  title: String
+  validates("title", {"presence": true})
+  def shout?
+    "yes"
+  end
+end
+p = Post.new({"title": ""})
+print(p.valid?, p.invalid?, p.errors.length, p.save)
+p.title = "a"
+print(p.valid?, p.invalid?, p.errors.length, p._key.nil?)
+print(p.save, p.valid?, p.shout?, p.subtitle.nil?, p.changed?)
+for name in ["save!", "update!", "destroy!", "persisted?", "new_record?", "admin?"]
+  begin
+    p.save! if name == "save!"
+    p.update!({"title": "b"}) if name == "update!"
+    p.destroy! if name == "destroy!"
+    p.persisted? if name == "persisted?"
+    p.new_record? if name == "new_record?"
+    p.admin? if name == "admin?"
+    print(name, "answered")
+  rescue e
+    print(name, e.to_s.includes?(name))
+  end
+end
+"#,
+        &[
+            "false true 1 false",
+            "true false 0 true",
+            "true true yes true false",
+            "save! true",
+            "update! true",
+            "destroy! true",
+            "persisted? true",
+            "new_record? true",
+            "admin? true",
+        ],
+    )
+}

@@ -1059,6 +1059,13 @@ adds a language — see [Validation messages](i18n.md#validation-messages).
 (`["Email can't be blank"]`, with the field's translated name when the locale
 file has one).
 
+`create` returns the record in both cases, so `if user` after it is always
+true (`soli lint` reports it as `smell/create-is-truthy`). `user.valid?` and
+`user.invalid?` run the validations without saving and fill `errors` the same
+way. There is no `save!`, `create!`, `persisted?` or `new_record?`: a name
+ending in `?` or `!` that a model does not define raises, where a missing
+attribute reads as `nil`.
+
 ### Atomic uniqueness
 
 `uniqueness: true` issues a `SELECT … LIMIT 1` before the write, but that

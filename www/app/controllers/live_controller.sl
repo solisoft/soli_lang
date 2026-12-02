@@ -250,7 +250,7 @@ def desk_pack(state)
         "draft_body": state["draft_body"] || "",
         "composer_open": state["composer_open"] == true,
         "menu_id": state["menu_id"],
-        "focus": state["focus"] || 3,
+        "focus": state["focus"] ?? 3,
         "flash": state["flash"] || "",
         "pending": pending
     }
@@ -332,7 +332,7 @@ def desk(event_data)
             "title": title,
             "body": body,
             "status": "open",
-            "priority": packed["focus"] || 2,
+            "priority": packed["focus"] ?? 2,
             "pinned": false,
             "file": null
         }

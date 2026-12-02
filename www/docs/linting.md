@@ -86,6 +86,9 @@ class MyClass end
 | `smell/context-boundary` | code in a bounded context (a top-level `module`) uses another context that `[contexts]` in `soli.toml` does not let it use — a qualified name or a string naming its class; `"Billing:events"` allows only Billing's domain events. Without the table nothing is checked |
 | `smell/unimplemented-interface` | a class of an app `implements` an interface but lacks one of its methods, or has it with a parameter count the interface's calls cannot use; or it extends an `abstract class` without defining one of its `abstract def`s. Methods count from superclasses and included modules; a chain that leaves the app (`< Model`) is not judged. `soli serve` refuses to boot on it too |
 | `smell/duplicate-global` | two files of an app declaring the same top-level class, module, `def` or `const`: the one loaded last would replace the other, so `soli serve` refuses to boot on it too. Controllers' top-level `def`s (function-style actions) are exempt |
+| `smell/zero-is-falsy` | `x \|\| 10` (not after `params[…]`), or a condition on a parameter typed `Int`: `0` is falsy too — use `??`, `.nil?` or `== 0` |
+| `smell/range-end` | `0..xs.length - 1` or `1..pages`: a range stops before its end. Literal ends (`1..51`) and `1..xs.length` (every index after the first) pass |
+| `smell/create-is-truthy` | `if Post.create(…)`, or `if post` right after `post = Post.create(…)`: `create` returns the record even when validation refused it |
 | `smell/deep-nesting` | more than four levels |
 | `smell/undefined-local` | a bare name never assigned in this scope |
 | `smell/dangerous-server-builtin` | an injection sink reached from a request layer |

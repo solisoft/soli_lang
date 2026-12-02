@@ -259,6 +259,14 @@ end</code></pre>
         The messages read in the request&rsquo;s locale: Soli ships them for <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>it</code> and <code>pt</code>, and <code>config/locales/*.yml</code> overrides any of them or adds a language &mdash; see <a href="/docs/core-concepts/i18n#validation-messages" class="text-amber-400 hover:underline">Validation messages</a>. <code>user.full_messages</code> gives each error as a sentence naming its field (<code>["Email can't be blank"]</code>, with the field&rsquo;s translated name when the locale file has one).
     </p>
 
+    <p class="text-gray-400 mb-6">
+        <code>create</code> returns the record in both cases, so <code>if user</code> after it is always true (<code>soli lint</code>
+        reports it as <code>smell/create-is-truthy</code>). <code>user.valid?</code> and <code>user.invalid?</code> run the validations
+        without saving and fill <code>errors</code> the same way. There is no <code>save!</code>, <code>create!</code>,
+        <code>persisted?</code> or <code>new_record?</code>: a name ending in <code>?</code> or <code>!</code> that a model does not
+        define raises, where a missing attribute reads as <code>nil</code>.
+    </p>
+
     <div class="my-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-12">
         <p class="text-amber-300 text-sm">
             <strong>Tip:</strong> Always check <code>user._errors</code> before treating the record as persisted. When validations fail, the record is <strong class="text-white">not</strong> persisted to the database.

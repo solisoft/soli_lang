@@ -35,6 +35,7 @@ impl Linter {
                     rules::style::check_empty_block(stmt.span, &mut self.diagnostics);
                 } else {
                     rules::smell::check_unreachable_code(stmts, &mut self.diagnostics);
+                    rules::reflex::check_create_guard(stmts, &mut self.diagnostics);
                     for s in stmts {
                         self.lint_stmt(s);
                     }
@@ -53,6 +54,7 @@ impl Linter {
             } => {
                 self.depth += 1;
                 rules::smell::check_deep_nesting(self.depth, stmt.span, &mut self.diagnostics);
+                rules::reflex::check_create_condition(condition, &mut self.diagnostics);
                 self.lint_expr(condition);
                 self.lint_stmt(then_branch);
                 if let Some(else_b) = else_branch {

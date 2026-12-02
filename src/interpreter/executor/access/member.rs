@@ -1961,8 +1961,17 @@ impl Interpreter {
         // than erroring — DB rows often lack optional columns, and views
         // written defensively ("<% if !org.industry.nil? %>") expect null
         // for unset attributes instead of a hard error.
-        if inst_ref.class.is_model_subclass() {
+        // A name ending in `?` or `!` is never an attribute: it is a method,
+        // and a missing one answered nil — `post.save!` saved nothing and
+        // `post.persisted?` was always false, without a word.
+        if inst_ref.class.is_model_subclass() && !name.ends_with(['?', '!']) {
             return Ok(Value::Null);
+        }
+        if inst_ref.class.is_model_subclass() {
+            if let Some(instead) = model_reflex_hint(name) {
+                let message = format!("a model has no `{name}`: {instead}");
+                return Err(RuntimeError::General { message, span });
+            }
         }
 
         Err(
@@ -3296,6 +3305,19 @@ pub(crate) fn is_universal_instance_member(name: &str) -> bool {
             | "instance_eval"
             | "methods"
     )
+}
+
+/// What to write instead of an ActiveRecord method a model does not have.
+fn model_reflex_hint(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "save!" | "update!" => {
+            "`save` and `update` return false when validation refuses the record; `errors` says why"
+        }
+        "destroy!" | "delete!" => "use `delete`, which raises when the database refuses it",
+        "persisted?" => "a saved record has a key: `!record._key.nil?`",
+        "new_record?" => "a record not yet saved has no key: `record._key.nil?`",
+        _ => return None,
+    })
 }
 
 pub(crate) fn class_universal_member(

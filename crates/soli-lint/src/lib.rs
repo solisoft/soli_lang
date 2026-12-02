@@ -192,12 +192,14 @@ pub(crate) fn check_scope(
 ) {
     rules::scope::check_undefined_locals(params, body, visible_names, diagnostics);
     rules::shadow::check_shadowed_builtins(params, body, visible_names, test_file, diagnostics);
+    rules::reflex::check_number_conditions(params, body, diagnostics);
 }
 
 impl Linter {
     fn lint_body(&mut self, stmts: &[soli_syntax::ast::Stmt]) {
         rules::smell::check_unreachable_code(stmts, &mut self.diagnostics);
         rules::idiom::check_manual_find_guard(stmts, &mut self.diagnostics);
+        rules::reflex::check_create_guard(stmts, &mut self.diagnostics);
         for stmt in stmts {
             self.lint_stmt(stmt);
         }

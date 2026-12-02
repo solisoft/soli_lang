@@ -669,6 +669,27 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
         })),
     );
 
+    // instance.valid? / invalid? - Run the validations without saving; the
+    // messages are in `errors`, as after a refused save.
+    for (name, label, when_valid) in [
+        ("valid?", "Model#valid?", true),
+        ("invalid?", "Model#invalid?", false),
+    ] {
+        native_methods.insert(
+            name.to_string(),
+            Rc::new(NativeFunction::new_auto_invocable(
+                label,
+                Some(0),
+                move |args| {
+                    let Some(Value::Instance(instance)) = args.first() else {
+                        return Err("Expected instance".to_string());
+                    };
+                    Ok(Value::Bool(validate_instance(instance)? == when_valid))
+                },
+            )),
+        );
+    }
+
     // instance.translation("title", "fr") — that locale's value of a
     // translated field, staged or stored (the column for the default
     // locale); nil when it has none (no chain).
@@ -1347,4 +1368,24 @@ pub(super) fn stale_errors(class_name: &str) -> Value {
     let mut error = super::validation::ValidationError::coded("lock_version", "stale", Vec::new());
     error.localize(class_name);
     Value::Array(Rc::new(RefCell::new(vec![error.to_value()])))
+}
+
+/// Run a record's validations and leave their messages in `_errors`.
+fn validate_instance(instance: &Rc<RefCell<Instance>>) -> Result<bool, String> {
+    let (class, data, key) = {
+        let inst = instance.borrow();
+        let key = match inst.get("_key") {
+            Some(Value::String(key)) => Some(key.to_string()),
+            _ => None,
+        };
+        (inst.class.clone(), instance_fields_to_hash(&inst), key)
+    };
+    let errors =
+        super::validation::run_validations(&class.name, Some(&class), &data, key.as_deref())?;
+    let valid = errors.is_empty();
+    let values = errors.iter().map(|e| e.to_value()).collect();
+    instance
+        .borrow_mut()
+        .set("_errors", Value::Array(Rc::new(RefCell::new(values))));
+    Ok(valid)
 }
