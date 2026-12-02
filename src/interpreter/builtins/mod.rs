@@ -589,10 +589,8 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
                 // A count the database (or the tenant guard) refused is raised,
                 // not answered as its error text.
                 Value::QueryBuilder(qb) => {
-                    crate::interpreter::builtins::model::raise_if_error_value(
-                        crate::interpreter::builtins::model::execute_query_builder_count(
-                            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                        ),
+                    crate::interpreter::builtins::model::execute_query_builder_count(
+                        &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
                     )
                 }
                 other => Err(format!(

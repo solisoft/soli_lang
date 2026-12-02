@@ -150,6 +150,11 @@ fn lite_error(context: &str, e: &rusqlite::Error) -> String {
         _ => None,
     };
     let Some(kind) = kind else {
+        // A constraint with no kind of its own — a trigger's `RAISE(ABORT)`,
+        // whose text is the schema's own: say it is one.
+        if code.code == rusqlite::ErrorCode::ConstraintViolation {
+            return format!("{text} [SQLSTATE 23000]");
+        }
         return text;
     };
     // Two shapes, depending on what was violated:

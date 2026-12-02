@@ -133,7 +133,7 @@ pub fn exec_graph_rag(
             opts.min_depth,
             opts.max_depth,
         )?;
-        let expanded = execute_query_builder(&qb);
+        let expanded = execute_query_builder(&qb)?;
         if let Value::Array(arr) = expanded {
             for item in arr.borrow().iter() {
                 if let Some(key) = instance_key(item) {

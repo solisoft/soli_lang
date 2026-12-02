@@ -236,10 +236,15 @@ end</code></pre>
 
     <h2 class="text-2xl font-bold text-white mb-6">Validation Results</h2>
     <p class="text-gray-400 mb-4">
-        <code>Model.create()</code> always returns an instance of the class. On validation or database
-        failure, the returned instance is <strong class="text-white">not</strong> persisted and its
+        <code>Model.create()</code> returns an instance of the class. When a validation or the database
+        refuses the data, the instance is <strong class="text-white">not persisted</strong> and its
         <code>_errors</code> field holds an array of <code>{ "field", "message" }</code> entries.
         On success, <code>_errors</code> is <code>nil</code>.
+    </p>
+    <p class="text-gray-400 mb-4">
+        A database that <strong class="text-white">fails</strong> &mdash; unreachable, refused credentials, a 5xx, a
+        deadlock, a transaction&rsquo;s own conflict &mdash; is not an error of the record:
+        <code>create</code>, <code>save</code>, <code>update</code> and <code>create_many</code> raise, as reads do.
     </p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
@@ -484,7 +489,7 @@ end</code></pre>
 
     <h3 class="text-lg font-semibold text-white mb-4">Firing order per persistence method</h3>
     <p class="text-gray-400 mb-4">
-        Both class-level methods (<code>Model.create</code>, <code>Model.update</code>) and instance-level mutators run the matching callbacks. Rails-style: <code>_save</code> callbacks fire on every persistence path, plus the more specific event for the operation. After-callbacks only fire when the persist call succeeds &mdash; if the native method returns <code>false</code> (validation or DB error) the after-callbacks are skipped and the instance carries <code>_errors</code>. Every callback in the table fires on both engines: a callback declared as a <em>method name</em> runs on the bytecode VM in production, while a <em>closure-form</em> callback (<code class="text-cyan-400">before_save do &hellip; end</code>) runs on the tree-walking interpreter because it needs the scope it was declared in. The handler falls back automatically, and before any write happens &mdash; so the only difference is speed.
+        Both class-level methods (<code>Model.create</code>, <code>Model.update</code>) and instance-level mutators run the matching callbacks. Rails-style: <code>_save</code> callbacks fire on every persistence path, plus the more specific event for the operation. After-callbacks only fire when the persist call succeeds &mdash; if the native method returns <code>false</code> (a validation or the database refused the data) the after-callbacks are skipped and the instance carries <code>_errors</code>. Every callback in the table fires on both engines: a callback declared as a <em>method name</em> runs on the bytecode VM in production, while a <em>closure-form</em> callback (<code class="text-cyan-400">before_save do &hellip; end</code>) runs on the tree-walking interpreter because it needs the scope it was declared in. The handler falls back automatically, and before any write happens &mdash; so the only difference is speed.
     </p>
     <div class="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-4">
         <p class="text-amber-300 text-sm mb-2"><code>record.save</code>, <code>record.update</code> and <code>record.delete</code> run every callback in this table with or without parentheses. So do the static calls <code>Model.delete_all</code>, <code>Model.with_deleted</code> and <code>Model.only_deleted</code> (written bare, they used to evaluate to the function and do nothing).</p>

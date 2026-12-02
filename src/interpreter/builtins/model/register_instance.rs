@@ -219,7 +219,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                         Ok(Value::Bool(true))
                     }
                     Err(e) => {
-                        let error_values = build_persistence_errors(&class_name, e);
+                        let error_values = build_update_errors(&class_name, e)?;
                         instance
                             .borrow_mut()
                             .set("_errors", Value::Array(Rc::new(RefCell::new(error_values))));
@@ -396,7 +396,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                             Ok(Value::Bool(true))
                         }
                         Err(e) => {
-                            let error_values = build_persistence_errors(&class_name, e);
+                            let error_values = build_update_errors(&class_name, e)?;
                             instance
                                 .borrow_mut()
                                 .set("_errors", Value::Array(Rc::new(RefCell::new(error_values))));
@@ -444,7 +444,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                             Ok(Value::Bool(true))
                         }
                         Err(e) => {
-                            let error_values = build_persistence_errors(&class_name, e);
+                            let error_values = build_persistence_errors(&class_name, e)?;
                             instance
                                 .borrow_mut()
                                 .set("_errors", Value::Array(Rc::new(RefCell::new(error_values))));
@@ -1144,12 +1144,12 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
 
             let (query, binds) =
                 super::graph::shortest_path_query(&edge_collection, direction, &start_id, &end_id);
-            Ok(super::crud::exec_auto_collection_as_instances_with_binds(
+            super::crud::exec_auto_collection_as_instances_with_binds(
                 query,
                 binds,
                 &edge_collection,
                 &own_class,
-            ))
+            )
         })),
     );
 }

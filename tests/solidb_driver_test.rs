@@ -106,7 +106,7 @@ fn driver_rows_decode_to_the_same_values_as_the_json_path() {
         "items",
     );
     match orm {
-        Value::Array(rows) => assert_eq!(*rows.borrow(), value_rows),
+        Ok(Value::Array(rows)) => assert_eq!(*rows.borrow(), value_rows),
         other => panic!("exec_auto_collection returned {other:?}"),
     }
 

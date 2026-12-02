@@ -472,7 +472,7 @@ count = User.where("doc.role == @role", { "role": "admin" }).count;
 | Method | Description |
 |--------|-------------|
 | `Model.create(data, opts?)` | Insert a new document. `{ "key": "k" }` in `opts` chooses its `_key` (an `_key` inside `data` is dropped) — see [Choosing the key](#choosing-the-key) |
-| `Model.create_many([data, ...])` | Batch insert multiple documents in one round trip (one SQL statement per chunk, or one SoliDB `BulkInsert` / one `INSERT` query), returns `{ created, errors }`. An open transaction inserts one row at a time so each row joins the transaction. On SoliDB the batch succeeds or reports one error in `errors`; rows before the failing one may already be stored, so wrap it in `transaction` when you need all-or-nothing. |
+| `Model.create_many([data, ...])` | Batch insert multiple documents in one round trip (one SQL statement per chunk, or one SoliDB `BulkInsert` / one `INSERT` query), returns `{ created, errors }`. An open transaction inserts one row at a time so each row joins the transaction. A database that fails raises. On SoliDB a refused batch reports one error in `errors`; rows before the failing one may already be stored, so wrap it in `transaction` when you need all-or-nothing. |
 | `Model.find(id)` | Get document by ID. **Raises** `RecordNotFound` if missing (auto-mapped to a 404 HTTP response). Use `find_by` for optional lookups. A key that is empty, `.` or `..` is refused (`invalid document key`) here and in `update`/`delete` — as are such collection names in the raw SoliDB client (`invalid path segment`) — so a request-supplied id can never address a different path. |
 | `Model.find_by(field, value)` | Find first record by field value. Returns `null` when missing. |
 | `Model.first_by(field, value)` | Find first record by field with ordering |
@@ -724,7 +724,7 @@ Every read reaches SoliDB over HTTP, and that client gives a request **10 second
 The limit is deliberately tight — it is the backstop that keeps a stalled
 connection from pinning a worker — but a genuine long-running query outgrows it:
 a report over a large collection, a multi-aggregate `group_by`, a `db:import`-sized
-scan. Such a query fails with `Error: HTTP error: error sending request for url …`
+scan. Such a query raises `HTTP error: error sending request for url …`
 after ten seconds, no matter how healthy the database is.
 
 `.timeout(secs)` raises the limit for one query:
@@ -1036,9 +1036,15 @@ rather than silently running the rule unconditionally.
 
 ### Validation Results
 
-`Model.create()` always returns an instance of the class. On validation or
-database failure, the instance is **not persisted** and its `_errors` field
-holds an array of error entries. On success, `_errors` is `nil`.
+`Model.create()` returns an instance of the class. When a validation or the
+database refuses the data, the instance is **not persisted** and its `_errors`
+field holds an array of error entries. On success, `_errors` is `nil`.
+
+A database that **fails** — unreachable, refused credentials, a 5xx, a
+deadlock, a transaction's own conflict — is not an error of the record:
+`create`, `save`, `update` and `create_many` raise, as reads do. A controller
+that lets it go answers a 500; rescue it where the application has something
+better to do.
 
 ```soli
 user = User.create({ "email": "" });
@@ -1102,8 +1108,9 @@ becomes a field error even for a constraint the model never declared:
 The field comes from whatever the database names — Postgres reports the column in
 `DETAIL`, SQLite names `table.column` (or the index, for an expression index),
 MySQL names the index — and falls back to `_base` when there is nothing to go on.
-Anything that is *not* a constraint violation is still reported as-is, so a
-connection failure never masquerades as a validation error.
+A value the column cannot hold (too long, wrong type), or an exception a trigger
+raises, is reported with the database's own message; anything else raises, so a connection failure never
+masquerades as a validation error.
 
 A `uniqueness` rule on a SQL adapter also runs the rest of its `validates` call:
 `validates("email", { "uniqueness": true, "format": "email" })` checks the format
@@ -1583,7 +1590,7 @@ Both class-level methods (`Model.create`, `Model.update`) and instance-level mut
 | `instance.touch()` | `before_save` → `before_update` | UPDATE | `after_update` → `after_save` |
 | `instance.delete()` (soft + hard) | `before_delete` | UPDATE / DELETE | `after_delete` |
 
-After-callbacks only fire when the persist call succeeds. If the native method returns `false` (validation or DB error) the after-callbacks are skipped and the instance carries `_errors`.
+After-callbacks only fire when the persist call succeeds. If the native method returns `false` (a validation or the database refused the data) the after-callbacks are skipped and the instance carries `_errors`.
 
 > `record.save`, `record.update` and `record.delete` run every callback in
 > this table with or without parentheses, and so do the static calls:
@@ -2881,7 +2888,7 @@ Semantics worth knowing:
   has `changes == { "name": [null, "A"] }`, and after `create` the record's
   `previous_changes` covers all inserted attributes (including `id`), matching
   Rails.
-- **Failed persists keep the record dirty.** A validation or DB error on
+- **Failed persists keep the record dirty.** A refused or failed
   `save`/`update` leaves `changed?` true and `previous_changes` untouched.
 - `reload()` resets the baseline and clears `previous_changes`; atomic
   `increment`/`decrement`, soft `delete()`, and `restore()` keep their written
@@ -3426,7 +3433,8 @@ result = User.create_many([
   { "name": "Bob", "email": "bob@example.com" },
   { "name": "Charlie", "email": "charlie@example.com" }
 ]);
-# Returns: { "created": 3, "errors": [] }
+# Returns: { "created": 3 }, plus "errors" when the database refused rows.
+# A database that fails raises.
 
 # Upsert (insert or update by ID)
 User.upsert("user123", { "name": "Updated Name" });

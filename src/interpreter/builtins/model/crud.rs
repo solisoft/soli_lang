@@ -572,18 +572,6 @@ fn rollback_transaction_inner() -> Result<(), String> {
     })
 }
 
-/// Execute DB operation that returns serde_json::Value directly.
-/// This skips the double JSON conversion (Value -> String -> Value).
-pub fn exec_db_json<F>(f: F) -> Value
-where
-    F: FnOnce() -> Result<serde_json::Value, String>,
-{
-    match f() {
-        Ok(json) => crate::interpreter::value::json_to_value(json).unwrap_or(Value::Null),
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
-}
-
 /// Normalize a document key: "default:users/UUID" → "UUID" (strip everything up to last '/').
 pub fn normalize_key(key: &str) -> &str {
     key.rsplit('/').next().unwrap_or(key)
@@ -753,17 +741,12 @@ pub fn exec_auto_collection_as_instances(
     sdbql: String,
     collection_name: &str,
     class: &Rc<Class>,
-) -> Value {
-    match exec_with_auto_collection(sdbql, None, collection_name) {
-        Ok(results) => {
-            let values: Vec<Value> = results
-                .into_iter()
-                .map(|json| json_doc_to_instance_owned(class, json))
-                .collect();
-            Value::Array(Rc::new(RefCell::new(values)))
-        }
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+) -> Result<Value, String> {
+    let values: Vec<Value> = exec_with_auto_collection(sdbql, None, collection_name)?
+        .into_iter()
+        .map(|json| json_doc_to_instance_owned(class, json))
+        .collect();
+    Ok(Value::Array(Rc::new(RefCell::new(values))))
 }
 
 /// Execute query with binds returning class instances with automatic collection creation.
@@ -772,17 +755,12 @@ pub fn exec_auto_collection_as_instances_with_binds(
     bind_vars: HashMap<String, serde_json::Value>,
     collection_name: &str,
     class: &Rc<Class>,
-) -> Value {
-    match exec_with_auto_collection(sdbql, Some(bind_vars), collection_name) {
-        Ok(results) => {
-            let values: Vec<Value> = results
-                .into_iter()
-                .map(|json| json_doc_to_instance_owned(class, json))
-                .collect();
-            Value::Array(Rc::new(RefCell::new(values)))
-        }
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+) -> Result<Value, String> {
+    let values: Vec<Value> = exec_with_auto_collection(sdbql, Some(bind_vars), collection_name)?
+        .into_iter()
+        .map(|json| json_doc_to_instance_owned(class, json))
+        .collect();
+    Ok(Value::Array(Rc::new(RefCell::new(values))))
 }
 
 /// Split one cursor response into `(rows, has_more, cursor_id)`.
@@ -1088,15 +1066,13 @@ fn record_sdbql_observations(
 }
 
 /// Simple async query without bind variables - convenience wrapper.
-pub fn exec_async_query(sdbql: String) -> Value {
-    match exec_async_query_with_binds(sdbql, None) {
-        Ok(results) => {
-            // Consuming conversion: moves string bytes into Soli Values.
-            let values: Vec<Value> = results.into_iter().map(json_to_value_owned).collect();
-            Value::Array(Rc::new(RefCell::new(values)))
-        }
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+pub fn exec_async_query(sdbql: String) -> Result<Value, String> {
+    // Consuming conversion: moves string bytes into Soli Values.
+    let values: Vec<Value> = exec_async_query_with_binds(sdbql, None)?
+        .into_iter()
+        .map(json_to_value_owned)
+        .collect();
+    Ok(Value::Array(Rc::new(RefCell::new(values))))
 }
 
 /// The query text of a cursor request body that was sent.
@@ -1127,15 +1103,15 @@ fn observe_sent_query(body: &[u8], ms: f64) {
 
 /// Async query returning raw JSON string (no Value conversion - fastest).
 /// Uses same HTTP client as HTTP.request for consistency.
-pub fn exec_async_query_raw(sdbql: String) -> Value {
+pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
     mark_if_sdbql_writes(&sdbql);
     // In a transaction, through it (see `exec_query_in_transaction`), answered
     // in the cursor's shape.
     if let Some(tx_id) = get_current_tx_id() {
-        return match exec_query_in_transaction(&tx_id, &sdbql, None) {
-            Ok(rows) => Value::String(serde_json::json!({ "result": rows }).to_string().into()),
-            Err(e) => Value::String(format!("Error: {}", e).into()),
-        };
+        let rows = exec_query_in_transaction(&tx_id, &sdbql, None)?;
+        return Ok(Value::String(
+            serde_json::json!({ "result": rows }).to_string().into(),
+        ));
     }
     // Get cached values (initialized on first use after .env is loaded)
     let url = get_cursor_url();
@@ -1144,10 +1120,8 @@ pub fn exec_async_query_raw(sdbql: String) -> Value {
     // (a single backslash), which produced malformed JSON for any quoted
     // SDBQL and let a `"` in the input inject sibling fields into the body.
     let stats_key = crate::serve::query_stats::key(&sdbql);
-    let body = match serde_json::to_string(&serde_json::json!({ "query": sdbql })) {
-        Ok(b) => b,
-        Err(e) => return Value::String(format!("Error: {}", e).into()),
-    };
+    let body =
+        serde_json::to_string(&serde_json::json!({ "query": sdbql })).map_err(|e| e.to_string())?;
 
     let log_enabled = super::query_log::is_enabled();
     let log_query = if log_enabled {
@@ -1161,7 +1135,7 @@ pub fn exec_async_query_raw(sdbql: String) -> Value {
     let sent_body = body.clone();
 
     let client = crate::interpreter::builtins::http_class::db_http_client();
-    let result = match run_db_future(async move {
+    let result = run_db_future(async move {
         let resp = send_with_db_auth_retry(|| {
             client
                 .post(&url)
@@ -1182,10 +1156,8 @@ pub fn exec_async_query_raw(sdbql: String) -> Value {
         crate::interpreter::builtins::http_class::read_capped_text_async(resp)
             .await
             .map_err(|e| format!("Read error: {}", e))
-    }) {
-        Ok(text) => Value::String(text.into()),
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    };
+    })
+    .map(|text| Value::String(text.into()));
 
     record_sdbql_observations(stats_key, started, &sent_body, log_query, None);
 
@@ -1193,7 +1165,7 @@ pub fn exec_async_query_raw(sdbql: String) -> Value {
 }
 
 /// Hardcoded query - exact same pattern as HTTP.request for comparison.
-pub fn exec_query_hardcoded(sdbql: String) -> Value {
+pub fn exec_query_hardcoded(sdbql: String) -> Result<Value, String> {
     mark_if_sdbql_writes(&sdbql);
     // Use environment variables for credentials
     let host = crate::platform::env::var("SOLIDB_HOST")
@@ -1205,10 +1177,8 @@ pub fn exec_query_hardcoded(sdbql: String) -> Value {
     // SEC-036: same hand-rolled-JSON anti-pattern as exec_async_query_raw —
     // build the body with serde_json so backslashes, control chars, and
     // unicode in the SDBQL are escaped correctly.
-    let body = match serde_json::to_string(&serde_json::json!({ "query": sdbql })) {
-        Ok(b) => b,
-        Err(e) => return Value::String(format!("Error: {}", e).into()),
-    };
+    let body =
+        serde_json::to_string(&serde_json::json!({ "query": sdbql })).map_err(|e| e.to_string())?;
 
     let client = crate::interpreter::builtins::http_class::db_http_client();
     let db_name =
@@ -1218,7 +1188,7 @@ pub fn exec_query_hardcoded(sdbql: String) -> Value {
         host.trim_end_matches('/'),
         db_name
     );
-    match run_db_future(async move {
+    run_db_future(async move {
         let request = client
             .post(url)
             .header("Content-Type", "application/json")
@@ -1242,10 +1212,8 @@ pub fn exec_query_hardcoded(sdbql: String) -> Value {
         crate::interpreter::builtins::http_class::read_capped_text_async(resp)
             .await
             .map_err(|e| e.to_string())
-    }) {
-        Ok(text) => Value::String(text.into()),
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+    })
+    .map(|text| Value::String(text.into()))
 }
 
 fn is_collection_not_found_error(error: &str) -> bool {
@@ -1645,11 +1613,9 @@ pub fn exec_with_auto_collection(
 }
 
 /// Execute query returning Value with automatic collection creation.
-pub fn exec_auto_collection(sdbql: String, collection_name: &str) -> Value {
-    match exec_values_with_auto_collection(sdbql, None, collection_name) {
-        Ok(values) => Value::Array(Rc::new(RefCell::new(values))),
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+pub fn exec_auto_collection(sdbql: String, collection_name: &str) -> Result<Value, String> {
+    exec_values_with_auto_collection(sdbql, None, collection_name)
+        .map(|values| Value::Array(Rc::new(RefCell::new(values))))
 }
 
 /// [`exec_with_auto_collection`] for a caller that wants Soli values.
@@ -1707,11 +1673,9 @@ pub fn exec_auto_collection_with_binds(
     sdbql: String,
     bind_vars: HashMap<String, serde_json::Value>,
     collection_name: &str,
-) -> Value {
-    match exec_values_with_auto_collection(sdbql, Some(bind_vars), collection_name) {
-        Ok(values) => Value::Array(Rc::new(RefCell::new(values))),
-        Err(e) => Value::String(format!("Error: {}", e).into()),
-    }
+) -> Result<Value, String> {
+    exec_values_with_auto_collection(sdbql, Some(bind_vars), collection_name)
+        .map(|values| Value::Array(Rc::new(RefCell::new(values))))
 }
 
 /// Native-driver dispatch.

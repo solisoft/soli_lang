@@ -27,8 +27,7 @@ impl Interpreter {
                 crate::interpreter::builtins::model::execute_query_builder(
                     &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
                 )
-                .force_checked()
-                .and_then(crate::interpreter::builtins::model::raise_if_error_value)
+                .and_then(|rows| rows.force_checked())
             }
             .map_err(|e| RuntimeError::new(e, span))?,
             other => other,

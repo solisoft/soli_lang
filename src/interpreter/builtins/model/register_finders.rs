@@ -42,6 +42,19 @@ fn eq_finder_arg(args: &[Value], method: &str) -> Result<(String, serde_json::Va
     Ok((field, value))
 }
 
+/// What `create_many` answers for rows the database refused: an entry of its
+/// `errors`. A database that failed raises.
+fn create_many_refusal(error: String) -> Result<Value, String> {
+    let message = format!("create_many failed: {error}");
+    let refused = !super::validation::refused_by_the_transaction(&error)
+        && super::validation::refuses_the_data(&error);
+    if refused {
+        Ok(Value::String(message.into()))
+    } else {
+        Err(message)
+    }
+}
+
 pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunction>>) {
     // Model.find_by_sql(sql, binds?) — the escape hatch for a query the
     // portable surface cannot express.
@@ -176,10 +189,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             let (sdbql, binds) = pred.to_sdbql();
             qb.hash_filter = Some(pred);
             qb.set_filter(sdbql, binds);
-            let found = super::query::raise_query_failure(
-                super::query::execute_query_builder_first(&qb).force_checked()?,
-                false,
-            )?;
+            let found = super::query::execute_query_builder_first(&qb)?.force_checked()?;
             match found {
                 Value::Null => Err(format!(
                     "{}{} with id '{}' not found",
@@ -416,6 +426,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             };
 
             let mut created = 0;
+            let mut refusals: Vec<Value> = Vec::new();
             // On a SQL document connection the whole batch goes in one
             // statement per chunk instead of one round trip per row. The
             // per-item strong-params filter still runs — bulk insert is
@@ -493,28 +504,16 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     solidb_docs.push(doc);
                     continue;
                 }
-                if super::crud::exec_insert(&collection, None, doc).is_ok() {
-                    created += 1;
+                match super::crud::exec_insert(&collection, None, doc) {
+                    Ok(_) => created += 1,
+                    Err(e) => refusals.push(create_many_refusal(e)?),
                 }
             }
 
             if !solidb_docs.is_empty() {
                 match super::crud::exec_insert_many(&collection, solidb_docs) {
                     Ok(n) => created += n as i64,
-                    Err(e) => {
-                        let mut result = crate::interpreter::value::HashPairs::default();
-                        result.insert(
-                            crate::interpreter::value::HashKey::String("created".into()),
-                            Value::Int(created),
-                        );
-                        result.insert(
-                            crate::interpreter::value::HashKey::String("errors".into()),
-                            Value::Array(Rc::new(RefCell::new(vec![Value::String(
-                                format!("create_many failed: {e}").into(),
-                            )]))),
-                        );
-                        return Ok(Value::Hash(Rc::new(RefCell::new(result))));
-                    }
+                    Err(e) => refusals.push(create_many_refusal(e)?),
                 }
             }
 
@@ -523,22 +522,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     crate::db::sql::insert_many(&collection, &bulk_rows)
                 }) {
                     Ok(_) => created += bulk_rows.len() as i64,
-                    // A batch failure is reported rather than silently
-                    // counted as zero: the caller reads `created`.
-                    Err(e) => {
-                        let mut result = crate::interpreter::value::HashPairs::default();
-                        result.insert(
-                            crate::interpreter::value::HashKey::String("created".into()),
-                            Value::Int(0),
-                        );
-                        result.insert(
-                            crate::interpreter::value::HashKey::String("errors".into()),
-                            Value::Array(Rc::new(RefCell::new(vec![Value::String(
-                                format!("create_many failed: {e}").into(),
-                            )]))),
-                        );
-                        return Ok(Value::Hash(Rc::new(RefCell::new(result))));
-                    }
+                    Err(e) => refusals.push(create_many_refusal(e)?),
                 }
             }
 
@@ -547,6 +531,12 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 crate::interpreter::value::HashKey::String("created".into()),
                 Value::Int(created),
             );
+            if !refusals.is_empty() {
+                result.insert(
+                    crate::interpreter::value::HashKey::String("errors".into()),
+                    Value::Array(Rc::new(RefCell::new(refusals))),
+                );
+            }
             Ok(Value::Hash(Rc::new(RefCell::new(result))))
         })),
     );

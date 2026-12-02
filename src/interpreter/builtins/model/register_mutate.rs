@@ -237,13 +237,13 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 // (Not a transaction's own conflict: SoliDB answers that
                 // with a 409 too, and it is no validation — it raises.)
                 Err(e)
-                    if !refused_by_the_transaction(&e.to_string())
+                    if !super::validation::refused_by_the_transaction(&e.to_string())
                         && (super::validation::is_unique_violation(&e.to_string())
                             || super::validation::solidb_foreign_key_error(&e.to_string())
                                 .is_some()
                             || crate::db::error::Constraint::parse(&e.to_string()).is_some()) =>
                 {
-                    let errors = build_persistence_errors(&class_name, e.to_string());
+                    let errors = build_persistence_errors(&class_name, e.to_string())?;
                     let mut answer = crate::interpreter::value::HashPairs::default();
                     answer.insert(
                         HashKey::String("_errors".into()),
@@ -375,9 +375,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 if super::crud::collection_is_sql(&collection) {
                     let qb =
                         QueryBuilder::new_with_class(class.name.clone(), collection, class.clone());
-                    return raise_if_error_value(super::query::execute_query_builder_delete_all(
-                        &qb,
-                    ));
+                    return super::query::execute_query_builder_delete_all(&qb);
                 }
                 let sdbql = format!(
                     "FOR doc IN {}{} RETURN doc._key",
@@ -513,13 +511,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     let class = get_class_rc_from_args(args)?;
                     let qb =
                         QueryBuilder::new_with_class(class.name.clone(), collection.clone(), class);
-                    // `count` must yield a number. The query layer reports
-                    // failures by RETURNING `Value::String("Error: …")`, so a
-                    // missing column-mode table came back as a string that
-                    // `try`/`catch` never saw — every guard of the shape
-                    // `try { Model.count() } catch { … }` silently believed
-                    // the table was there. Raise instead.
-                    return raise_if_error_value(super::query::execute_query_builder_count(&qb));
+                    return super::query::execute_query_builder_count(&qb);
                 }
 
                 let sti_clause = get_class_name_from_class(args)
@@ -633,16 +625,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 .map_or(25, crate::interpreter::limits::clamp_page_size);
 
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
-            // Same in-band error convention as `Model.count()`: the query
-            // layer RETURNs `Value::String("Error: …")` on failure. Treating
-            // that as `0` reported `total: 0, total_pages: 1` plus an
-            // error-string `records` payload — a silent success for a
-            // missing table. Raise so `try`/`catch` can see it.
             // Forced: inside `grouped` the count comes back deferred, and the
             // page arithmetic needs the number.
-            let total = match raise_if_error_value(
-                super::query::execute_query_builder_count(&qb).force_checked()?,
-            )? {
+            let total = match super::query::execute_query_builder_count(&qb)?.force_checked()? {
                 Value::Int(n) => n as usize,
                 _ => 0,
             };
@@ -657,7 +642,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
             qb.set_offset(offset);
             qb.set_limit(per);
-            let records = raise_if_error_value(super::query::execute_query_builder(&qb))?;
+            let records = super::query::execute_query_builder(&qb)?;
 
             let mut pagination = crate::interpreter::value::HashPairs::default();
             pagination.insert(
@@ -690,14 +675,4 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             Ok(Value::Hash(Rc::new(RefCell::new(result))))
         })),
     );
-}
-
-/// A 409 that is the transaction's, not the row's: a write-write conflict,
-/// a transaction that is no longer active.
-fn refused_by_the_transaction(error: &str) -> bool {
-    let said = error.to_lowercase();
-    said.contains("write conflict")
-        || said.contains("modified after the transaction")
-        || said.contains("is not active")
-        || said.contains("transactionconflict")
 }

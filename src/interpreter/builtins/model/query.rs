@@ -1078,21 +1078,18 @@ impl QueryBuilder {
 }
 
 /// Execute a QueryBuilder and return results (as instances if class is available).
-pub fn execute_query_builder(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "all") {
-        Ok(guard) => guard,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+pub fn execute_query_builder(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "all")?;
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
         let q = qb.clone();
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder(&q), true)
+                execute_query_builder(&q)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -1106,7 +1103,7 @@ pub fn execute_query_builder(qb: &QueryBuilder) -> Value {
     }
 }
 
-fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
+fn execute_query_builder_inner(qb: &QueryBuilder) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
@@ -1114,11 +1111,9 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
     // Handle similarity search
     if let Some(ref spec) = qb.similar_query {
         if crate::db::is_sql() {
-            return Value::String(
-                "Vector `.similar()` is SoliDB-only on this adapter. \
+            return Err("Vector `.similar()` is SoliDB-only on this adapter. \
                  See docs/sql-adapter-design.md."
-                    .into(),
-            );
+                .to_string());
         }
         return execute_similar_query(qb, &collection, spec);
     }
@@ -1127,11 +1122,9 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
     // works on time_bucket chains).
     if qb.time_bucket_info.is_some() {
         if crate::db::is_sql() {
-            return Value::String(
-                "`.time_bucket()` is SoliDB-only on this adapter. \
+            return Err("`.time_bucket()` is SoliDB-only on this adapter. \
                  See docs/sql-adapter-design.md."
-                    .into(),
-            );
+                .to_string());
         }
         return execute_query_builder_time_bucket(qb);
     }
@@ -1146,7 +1139,7 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
     // firing it now; the rows→instances transform mirrors the paths below.
     if super::batch::is_active() {
         let class = qb.hydration_class().cloned();
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars,
             Box::new(move |rows| {
@@ -1164,7 +1157,7 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
                     values,
                 ))))
             }),
-        );
+        ));
     }
 
     if let Some(class) = qb.hydration_class() {
@@ -1181,25 +1174,20 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Value {
 }
 
 /// SQL document path: compile hash filters + order/limit, fetch JSON docs.
-fn execute_query_builder_postgres(qb: &QueryBuilder, collection: &str) -> Value {
+fn execute_query_builder_postgres(qb: &QueryBuilder, collection: &str) -> Result<Value, String> {
     // Column-aware models read real columns; nothing below applies to them.
     // An aggregate builder must still reach the scalar path — `.all` on
     // `Model.sum("x")` means "the sum", not "every row".
     if super::column_mode::is_column_mode(collection) {
         if let Some((func, field)) = &qb.aggregation {
-            return execute_sql_aggregate(qb, collection, func, field);
+            return sql_aggregate(qb, collection, func, field);
         }
-        return match execute_column_select(qb, collection) {
-            Ok(value) => value,
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        return execute_column_select(qb, collection);
     }
     if qb.traversal.is_some() || qb.through.is_some() {
-        return Value::String(
-            "Graph / through queries are SoliDB-only. \
+        return Err("Graph / through queries are SoliDB-only. \
              See docs/sql-adapter-design.md."
-                .into(),
-        );
+            .to_string());
     }
     // `.join` compiles to an EXISTS subquery (see `exists_filters_from_qb`).
     // `.having` compiles to a HAVING clause in the portable
@@ -1209,23 +1197,14 @@ fn execute_query_builder_postgres(qb: &QueryBuilder, collection: &str) -> Value 
         return execute_sql_group_by(qb, collection);
     }
     if let Some((func, field)) = &qb.aggregation {
-        return execute_sql_aggregate(qb, collection, func, field);
+        return sql_aggregate(qb, collection, func, field);
     }
 
-    match list_query_from_qb(qb, collection) {
-        Ok(lq) => match crate::db::sql::select(&lq) {
-            Ok(mut rows) => {
-                if !qb.includes.is_empty() || !qb.includes_counts.is_empty() {
-                    if let Err(e) = sql_attach_includes(qb, &mut rows) {
-                        return Value::String(format!("Error: {e}").into());
-                    }
-                }
-                hydrate_or_project_rows(qb, rows)
-            }
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        },
-        Err(e) => Value::String(format!("Error: {e}").into()),
+    let mut rows = crate::db::sql::select(&list_query_from_qb(qb, collection)?)?;
+    if !qb.includes.is_empty() || !qb.includes_counts.is_empty() {
+        sql_attach_includes(qb, &mut rows)?;
     }
+    Ok(hydrate_or_project_rows(qb, rows))
 }
 
 /// Column-aware `.all()` / `.first()`: compile against the real columns, then
@@ -1795,7 +1774,7 @@ fn project_include_fields(
     serde_json::Value::Object(out)
 }
 
-fn execute_sql_group_by(qb: &QueryBuilder, collection: &str) -> Value {
+fn execute_sql_group_by(qb: &QueryBuilder, collection: &str) -> Result<Value, String> {
     // Map QB group_by shape onto SQL GroupAgg list.
     let (group_fields, aggs): (Vec<String>, Vec<crate::db::GroupAgg>) =
         if let Some((field, func, agg_field)) = &qb.group_by_info {
@@ -1806,14 +1785,11 @@ fn execute_sql_group_by(qb: &QueryBuilder, collection: &str) -> Value {
                 AggregationFunc::Max => crate::db::SqlAgg::Max,
                 AggregationFunc::Count => crate::db::SqlAgg::Count,
                 other => {
-                    return Value::String(
-                        format!(
-                            "group_by aggregate {:?} is SoliDB-only on SQL adapters. \
+                    return Err(format!(
+                        "group_by aggregate {:?} is SoliDB-only on SQL adapters. \
                              Supported: sum, avg, min, max, count. See docs/sql-adapter-design.md.",
-                            other
-                        )
-                        .into(),
-                    );
+                        other
+                    ));
                 }
             };
             (
@@ -1850,15 +1826,12 @@ fn execute_sql_group_by(qb: &QueryBuilder, collection: &str) -> Value {
                         AggregationFunc::Max => crate::db::SqlAgg::Max,
                         AggregationFunc::Count => crate::db::SqlAgg::Count,
                         other => {
-                            return Value::String(
-                                format!(
-                                    "aggregate {:?} is SoliDB-only on SQL adapters. \
+                            return Err(format!(
+                                "aggregate {:?} is SoliDB-only on SQL adapters. \
                                      Supported: sum, avg, min, max, count. \
                                      See docs/sql-adapter-design.md.",
-                                    other
-                                )
-                                .into(),
-                            );
+                                other
+                            ));
                         }
                     };
                     aggs.push(crate::db::GroupAgg {
@@ -1873,78 +1846,64 @@ fn execute_sql_group_by(qb: &QueryBuilder, collection: &str) -> Value {
 
     // Column-aware models group over real columns; the rest of this function's
     // row-shaping is identical, so only the query differs.
-    let grouped_rows = if super::column_mode::is_column_mode(collection) {
-        match super::column_mode::require_schema(collection).and_then(|schema| {
-            let schema =
-                schema.ok_or_else(|| super::column_mode::unsupported("group_by", collection))?;
-            let q = super::column_mode::column_query_from_qb(qb, schema, collection)?;
-            crate::db::columns::group_by(&q, &group_fields, &aggs)
-        }) {
-            Ok(rows) => Ok(rows),
-            Err(e) => return Value::String(format!("Error: {e}").into()),
-        }
+    let rows = if super::column_mode::is_column_mode(collection) {
+        let schema = super::column_mode::require_schema(collection)?
+            .ok_or_else(|| super::column_mode::unsupported("group_by", collection))?;
+        let q = super::column_mode::column_query_from_qb(qb, schema, collection)?;
+        crate::db::columns::group_by(&q, &group_fields, &aggs)?
     } else {
-        list_query_from_qb(qb, collection)
-            .and_then(|lq| crate::db::sql::group_by(&lq, &group_fields, &aggs))
+        let lq = list_query_from_qb(qb, collection)?;
+        crate::db::sql::group_by(&lq, &group_fields, &aggs)?
     };
 
-    match grouped_rows {
-        Ok(rows) => {
-            {
-                // Legacy group_by returns {group, result}; multi-key returns field keys.
-                let values: Vec<Value> = if qb.group_by_info.is_some() {
-                    rows.into_iter()
-                        .map(|row| {
-                            let group = row
-                                .get(&group_fields[0])
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null);
-                            let result = row
-                                .get("result")
-                                .cloned()
-                                .unwrap_or(serde_json::Value::Null);
-                            super::crud::json_to_value_owned(serde_json::json!({
-                                "group": group,
-                                "result": result,
-                            }))
-                        })
-                        .collect()
-                } else {
-                    rows.into_iter()
-                        .map(super::crud::json_to_value_owned)
-                        .collect()
-                };
-                Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values)))
-            }
-        }
-        Err(e) => Value::String(format!("Error: {e}").into()),
-    }
+    // Legacy group_by returns {group, result}; multi-key returns field keys.
+    let values: Vec<Value> = if qb.group_by_info.is_some() {
+        rows.into_iter()
+            .map(|row| {
+                let group = row
+                    .get(&group_fields[0])
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                let result = row
+                    .get("result")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                super::crud::json_to_value_owned(serde_json::json!({
+                    "group": group,
+                    "result": result,
+                }))
+            })
+            .collect()
+    } else {
+        rows.into_iter()
+            .map(super::crud::json_to_value_owned)
+            .collect()
+    };
+    Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+        values,
+    ))))
 }
 
 /// Ungrouped `.aggregate({ total: ["sum","amount"], n: ["count"] })` on SQL.
 ///
 /// A column-aware model aggregates its real columns, as `.sum(field)` does:
 /// the document SQL named a `doc` column such a table does not have.
-fn execute_sql_multi_aggregate_ungrouped(qb: &QueryBuilder, collection: &str) -> Value {
+fn execute_sql_multi_aggregate_ungrouped(
+    qb: &QueryBuilder,
+    collection: &str,
+) -> Result<Value, String> {
     enum Target {
         Documents(crate::db::ListQuery),
         Columns(crate::db::sql_columns_compile::ColumnQuery),
     }
     let target = if super::column_mode::is_column_mode(collection) {
-        let query = super::column_mode::require_schema(collection).and_then(|schema| {
-            let schema =
-                schema.ok_or_else(|| super::column_mode::unsupported("this query", collection))?;
-            super::column_mode::column_query_from_qb(qb, schema, collection)
-        });
-        match query {
-            Ok(q) => Target::Columns(q),
-            Err(e) => return Value::String(format!("Error: {e}").into()),
-        }
+        let schema = super::column_mode::require_schema(collection)?
+            .ok_or_else(|| super::column_mode::unsupported("this query", collection))?;
+        Target::Columns(super::column_mode::column_query_from_qb(
+            qb, schema, collection,
+        )?)
     } else {
-        match list_query_from_qb(qb, collection) {
-            Ok(lq) => Target::Documents(lq),
-            Err(e) => return Value::String(format!("Error: {e}").into()),
-        }
+        Target::Documents(list_query_from_qb(qb, collection)?)
     };
     let mut map = serde_json::Map::new();
     for spec in &qb.aggregate_specs {
@@ -1955,14 +1914,11 @@ fn execute_sql_multi_aggregate_ungrouped(qb: &QueryBuilder, collection: &str) ->
             AggregationFunc::Max => crate::db::SqlAgg::Max,
             AggregationFunc::Count => crate::db::SqlAgg::Count,
             other => {
-                return Value::String(
-                    format!(
-                        "aggregate {:?} is SoliDB-only on SQL adapters. \
+                return Err(format!(
+                    "aggregate {:?} is SoliDB-only on SQL adapters. \
                          See docs/sql-adapter-design.md.",
-                        other
-                    )
-                    .into(),
-                );
+                    other
+                ));
             }
         };
         let value = match &target {
@@ -1973,31 +1929,13 @@ fn execute_sql_multi_aggregate_ungrouped(qb: &QueryBuilder, collection: &str) ->
             }
             Target::Columns(q) => crate::db::columns::aggregate(q, sql_func, &spec.field),
         };
-        match value {
-            Ok(v) => {
-                map.insert(spec.alias.clone(), v);
-            }
-            Err(e) => return Value::String(format!("Error: {e}").into()),
-        }
+        map.insert(spec.alias.clone(), value?);
     }
-    super::crud::json_to_value_owned(serde_json::Value::Object(map))
+    Ok(super::crud::json_to_value_owned(serde_json::Value::Object(
+        map,
+    )))
 }
 
-fn execute_sql_aggregate(
-    qb: &QueryBuilder,
-    collection: &str,
-    func: &AggregationFunc,
-    field: &str,
-) -> Value {
-    // The in-band form its callers in the list paths test for.
-    match sql_aggregate(qb, collection, func, field) {
-        Ok(value) => value,
-        Err(message) => Value::String(message.into()),
-    }
-}
-
-/// The same, with a failure told apart from a value: `min` of a text column
-/// is a string too.
 fn sql_aggregate(
     qb: &QueryBuilder,
     collection: &str,
@@ -2019,22 +1957,15 @@ fn sql_aggregate(
         }
     };
     if super::column_mode::is_column_mode(collection) {
-        return match execute_column_scalar(
+        return execute_column_scalar(
             qb,
             collection,
             ColumnScalarOp::Aggregate(sql_func, field.to_string()),
-        ) {
-            Ok(value) => Ok(value),
-            Err(e) => Err(format!("Error: {e}")),
-        };
+        );
     }
-    match list_query_from_qb(qb, collection) {
-        Ok(lq) => match crate::db::sql::aggregate(&lq, sql_func, field) {
-            Ok(v) => Ok(super::crud::json_to_value(&v)),
-            Err(e) => Err(format!("Error: {e}")),
-        },
-        Err(e) => Err(format!("Error: {e}")),
-    }
+    let lq = list_query_from_qb(qb, collection)?;
+    let value = crate::db::sql::aggregate(&lq, sql_func, field)?;
+    Ok(super::crud::json_to_value(&value))
 }
 
 /// Marks a sort criterion that is a whole SDBQL expression rather than a
@@ -2285,7 +2216,11 @@ fn value_to_float_vec(val: &Value) -> Vec<f64> {
 /// (and no `exact: true` override), the search runs on the DB's HNSW index;
 /// otherwise: fetch docs, compute cosine similarity client-side, return
 /// top-k (the historical exact path, byte-for-byte).
-fn execute_similar_query(qb: &QueryBuilder, collection: &str, spec: &SimilarSpec) -> Value {
+fn execute_similar_query(
+    qb: &QueryBuilder,
+    collection: &str,
+    spec: &SimilarSpec,
+) -> Result<Value, String> {
     use crate::embedding::{cosine_similarity, generate_embedding};
 
     let field = spec.field.as_str();
@@ -2295,7 +2230,11 @@ fn execute_similar_query(qb: &QueryBuilder, collection: &str, spec: &SimilarSpec
     let query_vec: Vec<f64> = match &spec.input {
         SimilarInput::Text(text) => match generate_embedding(text) {
             Some(v) => v,
-            None => return Value::Array(std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))),
+            None => {
+                return Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+                    Vec::new(),
+                ))))
+            }
         },
         SimilarInput::Vector(v) => v.clone(),
     };
@@ -2327,9 +2266,9 @@ fn execute_similar_query(qb: &QueryBuilder, collection: &str, spec: &SimilarSpec
         exec_auto_collection(query, collection)
     } else {
         exec_auto_collection_with_binds(query, bind_vars, collection)
-    };
+    }?;
 
-    match results {
+    Ok(match results {
         Value::Array(arr) => {
             let mut scored: Vec<(f64, Value)> = Vec::new();
             for item in arr.borrow().iter() {
@@ -2391,7 +2330,7 @@ fn execute_similar_query(qb: &QueryBuilder, collection: &str, spec: &SimilarSpec
             Value::Array(std::rc::Rc::new(std::cell::RefCell::new(result)))
         }
         _ => Value::Array(std::rc::Rc::new(std::cell::RefCell::new(Vec::new()))),
-    }
+    })
 }
 
 /// ANN pushdown for `.similar()` on a model with a declared vector index.
@@ -2408,7 +2347,7 @@ fn execute_similar_pushdown(
     spec: &SimilarSpec,
     index_name: &str,
     query_vec: &[f64],
-) -> Value {
+) -> Result<Value, String> {
     let has_filters = qb.filter.is_some()
         || !qb.joins.is_empty()
         || qb.through.is_some()
@@ -2420,16 +2359,13 @@ fn execute_similar_pushdown(
         spec.top_k
     };
 
-    let hits = match super::search::exec_vector_search(
+    let hits = super::search::exec_vector_search(
         collection,
         index_name,
         query_vec,
         fetch_k,
         spec.ef_search,
-    ) {
-        Ok(hits) => hits,
-        Err(e) => return Value::String(format!("Error: {}", e).into()),
-    };
+    )?;
 
     if !has_filters {
         let values: Vec<Value> = hits
@@ -2443,7 +2379,9 @@ fn execute_similar_pushdown(
                 super::search::attach_score(value, hit.score)
             })
             .collect();
-        return Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values)));
+        return Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+            values,
+        ))));
     }
 
     // Filtered: candidate keys → standard query with the key-set conjunct.
@@ -2474,10 +2412,10 @@ fn execute_similar_pushdown(
         exec_auto_collection_as_instances_with_binds(query, bind_vars, collection, class)
     } else {
         exec_auto_collection_with_binds(query, bind_vars, collection)
-    };
+    }?;
 
     let Value::Array(arr) = results else {
-        return results;
+        return Ok(results);
     };
     let mut scored: Vec<(f64, Value)> = arr
         .borrow()
@@ -2500,25 +2438,24 @@ fn execute_similar_pushdown(
         .take(spec.top_k)
         .map(|(_, v)| v)
         .collect();
-    Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values)))
+    Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+        values,
+    ))))
 }
 
 /// Execute a QueryBuilder for first result only (as instance if class is available).
-pub fn execute_query_builder_first(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "first") {
-        Ok(guard) => guard,
-        Err(e) => return query_failed(&e),
-    };
+pub fn execute_query_builder_first(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "first")?;
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
         let q = qb.clone();
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder_first(&q), false)
+                execute_query_builder_first(&q)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -2535,7 +2472,7 @@ pub fn execute_query_builder_first(qb: &QueryBuilder) -> Value {
     }
 }
 
-fn execute_query_builder_first_inner(qb: &QueryBuilder) -> Value {
+fn execute_query_builder_first_inner(qb: &QueryBuilder) -> Result<Value, String> {
     // Inside grouped{} on SoliDB, register the limit-1 read with a
     // first-or-nil transform. Delegating to execute_query_builder_inner would
     // hand back a Deferred that resolves to the whole one-element ARRAY —
@@ -2547,7 +2484,7 @@ fn execute_query_builder_first_inner(qb: &QueryBuilder) -> Value {
     {
         let (query, bind_vars) = qb.build_query();
         let class = qb.hydration_class().cloned();
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars,
             Box::new(move |rows| {
@@ -2559,19 +2496,13 @@ fn execute_query_builder_first_inner(qb: &QueryBuilder) -> Value {
                     None => Value::Null,
                 })
             }),
-        );
+        ));
     }
 
-    match execute_query_builder_inner(qb) {
+    Ok(match execute_query_builder_inner(qb)? {
         Value::Array(arr) => arr.borrow().first().cloned().unwrap_or(Value::Null),
-        // Not an array: the read failed, and the string says why (prefixed
-        // "Error: " or not — "… is SoliDB-only" is not). Marked as a failure
-        // for `qb_first` to raise. It was answered with nil — "no such row"
-        // — which is the wrong way to fail for the reads that ask "is there
-        // a row that forbids this?": a database error read as permission.
-        Value::String(message) => query_failed(&message),
         other => other,
-    }
+    })
 }
 
 /// The soft-delete guard a SoliDB statement built outside `build_query`
@@ -2590,40 +2521,11 @@ fn soft_delete_clause(qb: &QueryBuilder) -> &'static str {
     }
 }
 
-/// How the terminals that hand back one value (`.first`, an aggregate) say
-/// "the database failed" in band, until they return a `Result`: a prefix no
-/// stored value carries. A plain "Error: …" could not tell a failure from a
-/// title that starts with those words.
-pub(crate) const QUERY_FAILED: &str = "\u{1}query failed\u{1}";
-
-pub(crate) fn query_failed(message: &str) -> Value {
-    let message = message.strip_prefix("Error: ").unwrap_or(message);
-    Value::String(format!("{QUERY_FAILED}{message}").into())
-}
-
-/// A terminal's value, or the failure it carries (see `QUERY_FAILED`).
-/// `any_string`: this terminal never answers a string (`exists`, a grouped
-/// result), so one is a failure whatever it says.
-pub fn raise_query_failure(value: Value, any_string: bool) -> Result<Value, String> {
-    if let Value::String(text) = &value {
-        if let Some(message) = text.strip_prefix(QUERY_FAILED) {
-            return Err(message.to_string());
-        }
-        if any_string {
-            return Err(text.strip_prefix("Error: ").unwrap_or(text).to_string());
-        }
-    }
-    Ok(value)
-}
-
 /// Execute a QueryBuilder for count.
-pub fn execute_query_builder_count(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "count") {
-        Ok(guard) => guard,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+pub fn execute_query_builder_count(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "count")?;
     if qb.never_matches {
-        return Value::Int(0);
+        return Ok(Value::Int(0));
     }
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
@@ -2631,10 +2533,10 @@ pub fn execute_query_builder_count(qb: &QueryBuilder) -> Value {
         let q = qb.clone();
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder_count(&q), true)
+                execute_query_builder_count(&q)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -2648,24 +2550,16 @@ pub fn execute_query_builder_count(qb: &QueryBuilder) -> Value {
     }
 }
 
-fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Value {
+fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
     if crate::db::is_sql() {
         if super::column_mode::is_column_mode(&collection) {
-            return match execute_column_scalar(qb, &collection, ColumnScalarOp::Count) {
-                Ok(value) => value,
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            };
+            return execute_column_scalar(qb, &collection, ColumnScalarOp::Count);
         }
-        return match list_query_from_qb(qb, &collection) {
-            Ok(lq) => match crate::db::sql::count(&lq) {
-                Ok(n) => Value::Int(n),
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            },
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        let lq = list_query_from_qb(qb, &collection)?;
+        return crate::db::sql::count(&lq).map(Value::Int);
     }
     let mut query = qb.for_head();
 
@@ -2701,7 +2595,7 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Value {
     };
 
     if super::batch::is_active() {
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars_str,
             // Subquery `(RETURN …)` yields a one-element array: [count].
@@ -2711,22 +2605,22 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Value {
                     .map(super::crud::json_to_value)
                     .unwrap_or(Value::Int(0)))
             }),
-        );
+        ));
     }
 
     let result = if bind_vars_str.is_empty() {
         exec_auto_collection(query, &collection)
     } else {
         exec_auto_collection_with_binds(query, bind_vars_str, &collection)
-    };
+    }?;
 
     // Unwrap the single-element array: [count] → count
     if let Value::Array(arr) = &result {
         if let Some(val) = arr.borrow().first() {
-            return val.clone();
+            return Ok(val.clone());
         }
     }
-    result
+    Ok(result)
 }
 
 /// Execute a QueryBuilder as a bulk REMOVE — every row matching the
@@ -2737,13 +2631,10 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Value {
 /// Limitations: order/limit/offset/select/pluck/group_by are intentionally
 /// ignored — they don't compose with REMOVE. Soft-deleted models still get
 /// a real REMOVE here (this is a hard delete, not a soft-delete shortcut).
-pub fn execute_query_builder_delete_all(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "delete_all") {
-        Ok(guard) => guard,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+pub fn execute_query_builder_delete_all(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "delete_all")?;
     if qb.never_matches {
-        return Value::Null;
+        return Ok(Value::Null);
     }
     // Raise/lower the DB request timeout for this query only when
     // `.timeout(secs)` asked for it; reverted when the guard drops.
@@ -2756,24 +2647,17 @@ pub fn execute_query_builder_delete_all(qb: &QueryBuilder) -> Value {
     }
 }
 
-fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Value {
+fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
     if super::column_mode::is_column_mode(&collection) {
-        return match execute_column_delete_all(qb, &collection) {
-            Ok(value) => value,
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        return execute_column_delete_all(qb, &collection);
     }
     if crate::db::is_sql() {
-        return match list_query_from_qb(qb, &collection) {
-            Ok(lq) => match crate::db::sql::delete_all(&lq) {
-                Ok(_) => Value::Null,
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            },
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        let lq = list_query_from_qb(qb, &collection)?;
+        crate::db::sql::delete_all(&lq)?;
+        return Ok(Value::Null);
     }
     // `for_head`, not a bare `FOR doc IN <collection>`: it carries the
     // builder's scope — a `through:` membership, the STI subclass, a graph
@@ -2815,10 +2699,7 @@ fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Value {
     // A failure is reported, not swallowed: a bulk delete that failed — a
     // dropped connection, an auth failure, a rejected query — must not look
     // like one that removed every matching row.
-    let keys = match super::crud::exec_with_auto_collection(query, bind_vars, &collection) {
-        Ok(rows) => rows,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+    let keys = super::crud::exec_with_auto_collection(query, bind_vars, &collection)?;
     let keys: Vec<serde_json::Value> = keys.into_iter().filter(|key| key.is_string()).collect();
     for chunk in keys.chunks(DELETE_ALL_CHUNK) {
         let mut binds = HashMap::new();
@@ -2827,11 +2708,9 @@ fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Value {
             serde_json::Value::Array(chunk.to_vec()),
         );
         let remove = format!("FOR key IN @__soli_keys REMOVE key IN {collection}");
-        if let Err(e) = super::crud::exec_with_auto_collection(remove, Some(binds), &collection) {
-            return Value::String(format!("Error: {e}").into());
-        }
+        super::crud::exec_with_auto_collection(remove, Some(binds), &collection)?;
     }
-    Value::Null
+    Ok(Value::Null)
 }
 
 /// Keys removed per statement by a SoliDB `delete_all`.
@@ -2849,13 +2728,10 @@ const DELETE_ALL_CHUNK: usize = 1_000;
 pub fn execute_query_builder_update_all(
     qb: &QueryBuilder,
     update_data: serde_json::Value,
-) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "update_all") {
-        Ok(guard) => guard,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "update_all")?;
     if qb.never_matches {
-        return Value::Null;
+        return Ok(Value::Null);
     }
     // Raise/lower the DB request timeout for this query only when
     // `.timeout(secs)` asked for it; reverted when the guard drops.
@@ -2871,24 +2747,17 @@ pub fn execute_query_builder_update_all(
 fn execute_query_builder_update_all_inner(
     qb: &QueryBuilder,
     update_data: serde_json::Value,
-) -> Value {
+) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
     if super::column_mode::is_column_mode(&collection) {
-        return match execute_column_update_all(qb, &collection, &update_data) {
-            Ok(value) => value,
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        return execute_column_update_all(qb, &collection, &update_data);
     }
     if crate::db::is_sql() {
-        return match list_query_from_qb(qb, &collection) {
-            Ok(lq) => match crate::db::sql::update_all(&lq, update_data) {
-                Ok(_) => Value::Null,
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            },
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        let lq = list_query_from_qb(qb, &collection)?;
+        crate::db::sql::update_all(&lq, update_data)?;
+        return Ok(Value::Null);
     }
     // `for_head`, not a bare `FOR doc IN <collection>`: it carries the
     // builder's scope — a `through:` membership, the STI subclass, a graph
@@ -2921,21 +2790,15 @@ fn execute_query_builder_update_all_inner(
 
     // Same as `delete_all`: a swallowed error made a failed bulk update look
     // like a successful one.
-    let result = exec_auto_collection_with_binds(query, bind_vars_str, &collection);
-    match result {
-        Value::String(ref message) if message.starts_with("Error: ") => result,
-        _ => Value::Null,
-    }
+    exec_auto_collection_with_binds(query, bind_vars_str, &collection)?;
+    Ok(Value::Null)
 }
 
 /// Execute a QueryBuilder for exists check - returns boolean.
-pub fn execute_query_builder_exists(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "exists") {
-        Ok(guard) => guard,
-        Err(e) => return query_failed(&e),
-    };
+pub fn execute_query_builder_exists(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "exists")?;
     if qb.never_matches {
-        return Value::Bool(false);
+        return Ok(Value::Bool(false));
     }
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
@@ -2943,10 +2806,10 @@ pub fn execute_query_builder_exists(qb: &QueryBuilder) -> Value {
         let q = qb.clone();
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder_exists(&q), true)
+                execute_query_builder_exists(&q)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -2960,24 +2823,16 @@ pub fn execute_query_builder_exists(qb: &QueryBuilder) -> Value {
     }
 }
 
-fn execute_query_builder_exists_inner(qb: &QueryBuilder) -> Value {
+fn execute_query_builder_exists_inner(qb: &QueryBuilder) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
     if crate::db::is_sql() {
         if super::column_mode::is_column_mode(&collection) {
-            return match execute_column_scalar(qb, &collection, ColumnScalarOp::Exists) {
-                Ok(value) => value,
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            };
+            return execute_column_scalar(qb, &collection, ColumnScalarOp::Exists);
         }
-        return match list_query_from_qb(qb, &collection) {
-            Ok(lq) => match crate::db::sql::exists(&lq) {
-                Ok(b) => Value::Bool(b),
-                Err(e) => Value::String(format!("Error: {e}").into()),
-            },
-            Err(e) => Value::String(format!("Error: {e}").into()),
-        };
+        let lq = list_query_from_qb(qb, &collection)?;
+        return crate::db::sql::exists(&lq).map(Value::Bool);
     }
     // `for_head`, not a bare `FOR doc IN <collection>`: it carries the
     // builder's scope — a `through:` membership, the STI subclass, a graph
@@ -3007,26 +2862,24 @@ fn execute_query_builder_exists_inner(qb: &QueryBuilder) -> Value {
     query.push_str(" LIMIT 1 RETURN true");
 
     if super::batch::is_active() {
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars_str,
             Box::new(move |rows| Ok(Value::Bool(!rows.is_empty()))),
-        );
+        ));
     }
 
     let result = if bind_vars_str.is_empty() {
         exec_auto_collection(query, &collection)
     } else {
         exec_auto_collection_with_binds(query, bind_vars_str, &collection)
-    };
+    }?;
 
-    // True if any row. Not an array: the read failed — it was answered
-    // with false, "no such row".
-    match &result {
+    // True if any row.
+    Ok(match &result {
         Value::Array(arr) => Value::Bool(!arr.borrow().is_empty()),
-        Value::String(message) => query_failed(message),
         _ => Value::Bool(false),
-    }
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -3163,21 +3016,18 @@ pub fn execute_query_builder_aggregate(
     qb: &QueryBuilder,
     func: AggregationFunc,
     field: &str,
-) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "aggregate") {
-        Ok(guard) => guard,
-        Err(e) => return query_failed(&e),
-    };
+) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "aggregate")?;
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
         let (q, f, fld) = (qb.clone(), func.clone(), field.to_string());
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder_aggregate(&q, f.clone(), &fld), false)
+                execute_query_builder_aggregate(&q, f.clone(), &fld)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -3187,16 +3037,13 @@ pub fn execute_query_builder_aggregate(
         .unwrap_or("unknown")
         .to_string();
     if crate::db::is_sql() {
-        return match sql_aggregate(qb, &collection, &func, field) {
-            Ok(value) => value,
-            Err(message) => query_failed(&message),
-        };
+        return sql_aggregate(qb, &collection, &func, field);
     }
 
     let (query, bind_vars_str) = build_aggregation_query(qb, func, field);
 
     if super::batch::is_active() {
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars_str,
             Box::new(move |rows| {
@@ -3205,26 +3052,21 @@ pub fn execute_query_builder_aggregate(
                     .map(super::crud::json_to_value)
                     .unwrap_or(Value::Null))
             }),
-        );
+        ));
     }
 
     let result = if bind_vars_str.is_empty() {
         exec_auto_collection(query, &collection)
     } else {
         exec_auto_collection_with_binds(query, bind_vars_str, &collection)
-    };
+    }?;
 
     if let Value::Array(arr) = &result {
         if let Some(val) = arr.borrow().first() {
-            return val.clone();
+            return Ok(val.clone());
         }
     }
-    // Not an array: the read failed. It was answered with nil, which a sum
-    // or a maximum over no rows also is.
-    if let Value::String(message) = &result {
-        return query_failed(message);
-    }
-    Value::Null
+    Ok(Value::Null)
 }
 
 /// Execute group by aggregation
@@ -3233,11 +3075,8 @@ pub fn execute_query_builder_group_by(
     group_field: &str,
     func: AggregationFunc,
     agg_field: &str,
-) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "group_by") {
-        Ok(guard) => guard,
-        Err(e) => return Value::String(format!("Error: {e}").into()),
-    };
+) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "group_by")?;
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {
@@ -3249,10 +3088,10 @@ pub fn execute_query_builder_group_by(
         );
         if let Some(deferred) =
             super::batch::defer_on_d1(qb.connection_name.as_deref(), move || {
-                raise_query_failure(execute_query_builder_group_by(&q, &g, f.clone(), &a), true)
+                execute_query_builder_group_by(&q, &g, f.clone(), &a)
             })
         {
-            return deferred;
+            return Ok(deferred);
         }
     }
     // Raise/lower the DB request timeout for this query only when
@@ -3718,12 +3557,7 @@ pub fn execute_query_builder_grouped(qb: &QueryBuilder) -> Result<Value, String>
         let collection = crate::interpreter::symbol_string(qb.collection)
             .unwrap_or("unknown")
             .to_string();
-        return match execute_sql_group_by(qb, &collection) {
-            Value::String(s) if s.starts_with("Error:") || s.contains("SoliDB-only") => {
-                Err(s.to_string())
-            }
-            other => Ok(other),
-        };
+        return execute_sql_group_by(qb, &collection);
     }
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
@@ -3746,20 +3580,17 @@ pub fn execute_query_builder_grouped(qb: &QueryBuilder) -> Result<Value, String>
         ));
     }
 
-    Ok(if bind_vars_str.is_empty() {
+    if bind_vars_str.is_empty() {
         exec_auto_collection(query, &collection)
     } else {
         exec_auto_collection_with_binds(query, bind_vars_str, &collection)
-    })
+    }
 }
 
 /// Execute a time_bucket QueryBuilder. Returns raw hash rows
 /// ({bucket, <alias>...}) like group_by — buckets aren't documents.
-pub fn execute_query_builder_time_bucket(qb: &QueryBuilder) -> Value {
-    let _tenant = match super::tenant_guard::check_builder(qb, "time_bucket") {
-        Ok(guard) => guard,
-        Err(e) => return query_failed(&e),
-    };
+pub fn execute_query_builder_time_bucket(qb: &QueryBuilder) -> Result<Value, String> {
+    let _tenant = super::tenant_guard::check_builder(qb, "time_bucket")?;
     // Raise/lower the DB request timeout for this query only when
     // `.timeout(secs)` asked for it; reverted when the guard drops.
     let _db_timeout = super::crud::scoped_db_timeout(qb.timeout_secs);
@@ -3769,7 +3600,7 @@ pub fn execute_query_builder_time_bucket(qb: &QueryBuilder) -> Value {
     let (query, bind_vars_str) = qb.build_time_bucket_query();
 
     if super::batch::is_active() {
-        return super::batch::register(
+        return Ok(super::batch::register(
             query,
             bind_vars_str,
             Box::new(move |rows| {
@@ -3781,7 +3612,7 @@ pub fn execute_query_builder_time_bucket(qb: &QueryBuilder) -> Value {
                     values,
                 ))))
             }),
-        );
+        ));
     }
 
     if bind_vars_str.is_empty() {

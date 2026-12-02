@@ -235,7 +235,8 @@ fn pg_error(context: &str, e: &postgres::Error) -> String {
         _ => None,
     };
     match kind {
-        None => text,
+        // The state tells a value the column refuses (22xxx) from a failure.
+        None => format!("{text} [SQLSTATE {}]", db.code().code()),
         Some(kind) => {
             // 23502 names the column directly; the key violations put it in
             // DETAIL as `Key (col)=(value)`.

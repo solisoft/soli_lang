@@ -122,17 +122,17 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Result<V
         )?;
     }
 
-    Ok(if bind_vars.is_empty() {
+    let rows = if bind_vars.is_empty() {
         exec_async_query(processed_query)
     } else {
-        match exec_async_query_with_binds(processed_query, Some(bind_vars)) {
-            Ok(results) => {
-                let values: Vec<Value> = results.iter().map(json_to_value).collect();
-                Value::Array(Rc::new(RefCell::new(values)))
-            }
-            Err(e) => Value::String(format!("Error: {}", e).into()),
-        }
-    })
+        exec_async_query_with_binds(processed_query, Some(bind_vars)).map(|results| {
+            let values: Vec<Value> = results.iter().map(json_to_value).collect();
+            Value::Array(Rc::new(RefCell::new(values)))
+        })
+    };
+    // The one read that still answers a failure in band: documented, and
+    // callers guard with `type(rows)`.
+    Ok(rows.unwrap_or_else(|e| Value::String(format!("Error: {}", e).into())))
 }
 
 /// Convert a Value to serde_json::Value for bind vars.

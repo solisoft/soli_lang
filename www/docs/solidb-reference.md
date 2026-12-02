@@ -58,8 +58,8 @@ Inherited from `Model` (don't override them). Full reference in
 
 | Method | Description |
 |--------|-------------|
-| `Model.create(data)` | Insert a document. **Always returns an instance** — check `instance._errors`. |
-| `Model.create_many([data, …])` | Batch insert. Returns `{ created, errors }`. |
+| `Model.create(data)` | Insert a document. Returns an instance — check `instance._errors`. Raises when the database fails. |
+| `Model.create_many([data, …])` | Batch insert. Returns `{ created }`, plus `errors` for refused rows. Raises when the database fails. |
 | `Model.find(id)` | Lookup by id. **Raises `RecordNotFound` on miss → auto-404 in controllers.** |
 | `Model.find_by(field, value)` | First match, or `nil`. |
 | `Model.first_by(field, value)` | First match with ordering, or `nil`. |

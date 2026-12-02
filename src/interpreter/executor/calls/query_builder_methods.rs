@@ -215,13 +215,10 @@ impl Interpreter {
             | "flatten" | "last" | "empty?" | "includes?" | "contains" | "contains?" | "sample"
             | "shuffle" | "take" | "drop" | "zip" | "to_string" | "to_json" | "is_a?" | "to_a"
             | "to_array" => {
-                // A failed read raises here: its "Error: …" string would
-                // otherwise answer `length`, `each`… as if it were the rows.
                 let materialized = crate::interpreter::builtins::model::execute_query_builder(
                     &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
                 )
-                .force_checked()
-                .and_then(crate::interpreter::builtins::model::raise_if_error_value)
+                .and_then(|rows| rows.force_checked())
                 .map_err(|message| RuntimeError::General { message, span })?;
                 let method = Rc::new(crate::interpreter::value::ValueMethod {
                     receiver: Box::new(materialized),
@@ -268,8 +265,7 @@ impl Interpreter {
         let found = execute_query_builder_first(
             &filtered.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
         )
-        .force_checked()
-        .and_then(|v| crate::interpreter::builtins::model::raise_query_failure(v, false))
+        .and_then(|found| found.force_checked())
         .map_err(|message| RuntimeError::General { message, span })?;
         match found {
             Value::Null => Err(RuntimeError::General {
@@ -314,8 +310,7 @@ impl Interpreter {
             &filtered.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
         );
         found
-            .force_checked()
-            .and_then(|v| crate::interpreter::builtins::model::raise_query_failure(v, false))
+            .and_then(|found| found.force_checked())
             .map_err(|message| RuntimeError::General { message, span })
     }
 
@@ -1073,15 +1068,10 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 batch_qb.set_keyset_after(cursor);
             }
 
-            let rows = match execute_query_builder(&batch_qb) {
+            let rows = match execute_query_builder(&batch_qb)
+                .map_err(|message| RuntimeError::General { message, span })?
+            {
                 Value::Array(rows) => rows,
-                Value::String(text) => {
-                    // The query layer signals failure in-band as
-                    // "Error: ...". Raise it rather than handing the string to
-                    // the callback as if it were a record.
-                    let message = text.strip_prefix("Error: ").unwrap_or(&text).to_string();
-                    return Err(RuntimeError::General { message, span });
-                }
                 other => {
                     return Err(RuntimeError::type_error(
                         format!(
@@ -1285,41 +1275,20 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
         }
         let qb_ref = qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>();
-        if qb_ref.exists_mode {
-            crate::interpreter::builtins::model::raise_query_failure(
-                execute_query_builder_exists(&qb_ref),
-                true,
-            )
-            .map_err(|message| RuntimeError::General { message, span })
+        let answer = if qb_ref.exists_mode {
+            execute_query_builder_exists(&qb_ref)
         } else if let Some((ref func, ref field)) = qb_ref.aggregation {
-            crate::interpreter::builtins::model::raise_query_failure(
-                execute_query_builder_aggregate(&qb_ref, func.clone(), field),
-                false,
-            )
-            .map_err(|message| RuntimeError::General { message, span })
+            execute_query_builder_aggregate(&qb_ref, func.clone(), field)
         } else if !qb_ref.group_fields.is_empty() || !qb_ref.aggregate_specs.is_empty() {
             crate::interpreter::builtins::model::execute_query_builder_grouped(&qb_ref)
-                .map_err(|e| RuntimeError::General { message: e, span })
         } else if let Some((ref gf, ref func, ref af)) = qb_ref.group_by_info {
-            // Rows, never a string: one is a failure, prefixed or not.
-            crate::interpreter::builtins::model::raise_query_failure(
-                execute_query_builder_group_by(&qb_ref, gf, func.clone(), af),
-                true,
-            )
-            .map_err(|message| RuntimeError::General { message, span })
+            execute_query_builder_group_by(&qb_ref, gf, func.clone(), af)
         } else if qb_ref.time_bucket_info.is_some() {
-            crate::interpreter::builtins::model::raise_query_failure(
-                crate::interpreter::builtins::model::execute_query_builder_time_bucket(&qb_ref),
-                true,
-            )
-            .map_err(|message| RuntimeError::General { message, span })
+            crate::interpreter::builtins::model::execute_query_builder_time_bucket(&qb_ref)
         } else {
-            crate::interpreter::builtins::model::raise_query_failure(
-                execute_query_builder(&qb_ref),
-                true,
-            )
-            .map_err(|message| RuntimeError::General { message, span })
-        }
+            execute_query_builder(&qb_ref)
+        };
+        answer.map_err(|message| RuntimeError::General { message, span })
     }
 
     fn qb_first(
@@ -1358,7 +1327,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 let first = arr.borrow().first().cloned();
                 return Ok(first.unwrap_or(Value::Null));
             }
-            rows
+            Ok(rows)
         } else if let Some((ref gf, ref func, ref af)) = qb_ref.group_by_info {
             execute_query_builder_group_by(&qb_ref, gf, func.clone(), af)
         } else if qb_ref.time_bucket_info.is_some() {
@@ -1366,21 +1335,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         } else {
             execute_query_builder_first(&qb_ref)
         };
-        // A read the database failed is raised, as `.all` and `.count` raise
-        // it. Handed on, it read as nil ("no such row") from a plain
-        // `.first` and as a truthy string from `.exists.first` — a database
-        // error taken for an answer, in whichever direction the caller's
-        // test happened to fail open. Only `.first` on rows and an aggregate
-        // can answer a string of their own (a plucked title, the `min` of a
-        // text column): those mark a failure (`QUERY_FAILED`); from the
-        // others any string is one.
-        let rows_or_aggregate = !qb_ref.exists_mode
-            && qb_ref.group_by_info.is_none()
-            && qb_ref.time_bucket_info.is_none()
-            && qb_ref.group_fields.is_empty()
-            && qb_ref.aggregate_specs.is_empty();
-        crate::interpreter::builtins::model::raise_query_failure(found, !rows_or_aggregate)
-            .map_err(|message| RuntimeError::General { message, span })
+        // A read the database failed raises, as `.all` and `.count` do: nil
+        // ("no such row") or a string would be a failure taken for an answer.
+        found.map_err(|message| RuntimeError::General { message, span })
     }
 
     /// `.first(n)` — the first `n` rows as an array, i.e. `.limit(n).all`.
@@ -1454,9 +1411,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         if !arguments.is_empty() {
             return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
         }
-        crate::interpreter::builtins::model::raise_if_error_value(execute_query_builder_count(
+        execute_query_builder_count(
             &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-        ))
+        )
         .map_err(|message| RuntimeError::General { message, span })
     }
 
@@ -1489,7 +1446,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         let total_val = crate::interpreter::builtins::model::execute_query_builder_count(
             &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
         )
-        .force_checked()
+        .and_then(|total| total.force_checked())
         .map_err(|message| RuntimeError::General { message, span })?;
         let total = match total_val {
             Value::Int(n) => n as usize,
@@ -1510,7 +1467,8 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         new_qb.set_offset(offset);
         new_qb.set_limit(per);
 
-        let records = crate::interpreter::builtins::model::execute_query_builder(&new_qb);
+        let records = crate::interpreter::builtins::model::execute_query_builder(&new_qb)
+            .map_err(|message| RuntimeError::General { message, span })?;
 
         let mut pagination = crate::interpreter::value::HashPairs::default();
         pagination.insert(HashKey::String("page".into()), Value::Int(page as i64));
@@ -1571,12 +1529,10 @@ target rows, not join rows; delete the through relation's records instead"
                 span,
             });
         }
-        raise_refused_write(
-            execute_query_builder_delete_all(
-                &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-            ),
-            span,
+        execute_query_builder_delete_all(
+            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
         )
+        .map_err(|message| RuntimeError::General { message, span })
     }
 
     fn qb_update_all(
@@ -1644,13 +1600,11 @@ through relation's records instead"
                 ))
             }
         };
-        raise_refused_write(
-            execute_query_builder_update_all(
-                &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
-                update_data,
-            ),
-            span,
+        execute_query_builder_update_all(
+            &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+            update_data,
         )
+        .map_err(|message| RuntimeError::General { message, span })
     }
 
     fn qb_pluck(
@@ -2140,21 +2094,6 @@ through relation's records instead"
         Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
             new_qb,
         )))
-    }
-}
-
-/// A bulk write the database refused comes back from the model layer as an
-/// "Error: …" string. Handed to the caller as a value, nothing told a
-/// `delete_all` that deleted nothing from one that worked — code that
-/// revokes tokens, clears a counter or ends sessions went on as if it had.
-/// It is raised, as a refused read is.
-fn raise_refused_write(result: Value, span: Span) -> RuntimeResult<Value> {
-    match result {
-        Value::String(message) if message.starts_with("Error: ") => Err(RuntimeError::General {
-            message: message["Error: ".len()..].to_string(),
-            span,
-        }),
-        done => Ok(done),
     }
 }
 

@@ -67,8 +67,14 @@ describe("SoliDB configuration builtins") do
     end
   end
 
-  test("db_query_hardcoded answers the server's JSON or a legible error, never nothing") do
-    assert_match(db_query_hardcoded("RETURN 1"), "^(\\{|Error: )")
+  test("db_query_hardcoded answers the server's JSON or raises a legible error, never nothing") do
+    answer = nil
+    try {
+      answer = db_query_hardcoded("RETURN 1")
+    } catch e {
+      answer = "raised: " + str(e)
+    }
+    assert_match(answer, "^(\\{|raised: .*(Query failed: |error))")
   end
 
   test("connection refuses a first argument that is not a class") do

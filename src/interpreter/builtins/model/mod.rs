@@ -311,15 +311,15 @@ pub use core::{
     duration_to_cutoff_rfc3339, ensure_scalar_bind_value, ensure_string_form_bind_value,
     get_model_engine_context, get_or_create_metadata, get_translated_fields, init_db_config,
     init_jwt_token, is_translated_field, order_criteria_from_args, parse_hash_filter,
-    parse_hash_filter_avoiding, parse_join_filter_args, raise_if_error_value,
-    register_model_builtins, register_translation, set_model_engine_context,
-    timeseries_insert_only_error, update_metadata, validate_field_name, validate_order_direction,
-    validate_retention_duration, EngineContextGuard, Model, ModelMetadata, MODEL_REGISTRY,
+    parse_hash_filter_avoiding, parse_join_filter_args, register_model_builtins,
+    register_translation, set_model_engine_context, timeseries_insert_only_error, update_metadata,
+    validate_field_name, validate_order_direction, validate_retention_duration, EngineContextGuard,
+    Model, ModelMetadata, MODEL_REGISTRY,
 };
 pub use core::{in_band_if_gone, in_band_if_no_row};
 pub use crud::{
     exec_async_query, exec_async_query_raw, exec_async_query_with_binds, exec_auto_collection,
-    exec_auto_collection_with_binds, exec_db_json, json_doc_to_instance_owned, json_to_value,
+    exec_auto_collection_with_binds, json_doc_to_instance_owned, json_to_value,
     json_to_value_owned,
 };
 pub use query::{
@@ -327,8 +327,8 @@ pub use query::{
     execute_query_builder_count, execute_query_builder_delete_all, execute_query_builder_exists,
     execute_query_builder_first, execute_query_builder_group_by, execute_query_builder_grouped,
     execute_query_builder_time_bucket, execute_query_builder_update_all, parse_aggregate_spec_hash,
-    raise_query_failure, AggregateSpec, AggregationFunc, IncludeClause, IncludeCountClause,
-    JoinClause, QueryBuilder, ThroughClause, TimeBucketSpec, THROUGH_FK_BIND,
+    AggregateSpec, AggregationFunc, IncludeClause, IncludeCountClause, JoinClause, QueryBuilder,
+    ThroughClause, TimeBucketSpec, THROUGH_FK_BIND,
 };
 pub(crate) use register_crud::hydrate_value_fields;
 pub use registry::{

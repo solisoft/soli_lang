@@ -78,9 +78,10 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
     // Model.create(data) - Insert document with validation. Always returns
     // an instance of the class. On success, `_errors` is unset (reads as
-    // null). On validation or DB failure, the instance is NOT persisted
-    // and `_errors` is populated as an Array — of {field, message} hashes
-    // for validation errors, or of String messages for DB errors.
+    // null). When a validation or the database refuses the data, the
+    // instance is NOT persisted and `_errors` is populated as an Array — of
+    // {field, message} hashes, or of the database's own message when it
+    // named no field. A database that failed raises.
     // `Model.create(data, {"key": "k"})` inserts under a chosen `_key`; a key
     // already taken comes back as `_errors`, like any failed insert.
     use super::crud::{exec_insert, json_to_value};
@@ -303,7 +304,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     Ok(Value::Instance(instance))
                 }
                 Err(e) => {
-                    let error_values = build_persistence_errors(&class_name, e);
+                    let error_values = build_persistence_errors(&class_name, e)?;
                     instance
                         .borrow_mut()
                         .set("_errors", Value::Array(Rc::new(RefCell::new(error_values))));
@@ -572,16 +573,12 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 for field in &fields {
                     let statement =
                         super::translated::sync_column_statement(field, &head, &collection)?;
-                    match super::crud::exec_auto_collection_with_binds(
+                    if let Value::Array(rows) = super::crud::exec_auto_collection_with_binds(
                         statement,
                         binds.clone(),
                         &collection,
-                    ) {
-                        Value::String(message) if message.starts_with("Error: ") => {
-                            return Err(message.to_string())
-                        }
-                        Value::Array(rows) => rewritten += rows.borrow().len() as i64,
-                        _ => {}
+                    )? {
+                        rewritten += rows.borrow().len() as i64;
                     }
                 }
                 Ok(Value::Int(rewritten))
@@ -694,7 +691,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 qb.set_filter(filter, bind_vars);
 
                 // One-shot: run the query and return the instances, like `.all()`.
-                Ok(super::query::execute_query_builder(&qb))
+                super::query::execute_query_builder(&qb)
             })),
         );
 
@@ -806,10 +803,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 {
                     let qb =
                         QueryBuilder::new_with_class(class.name.clone(), collection, class.clone());
-                    return super::query::raise_query_failure(
-                        super::query::execute_query_builder(&qb),
-                        true,
-                    );
+                    return super::query::execute_query_builder(&qb);
                 }
                 let sdbql = format!(
                     "FOR doc IN {}{} RETURN doc",
@@ -830,11 +824,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                         }),
                     ));
                 }
-                Ok(exec_auto_collection_as_instances(
-                    sdbql,
-                    &collection,
-                    &class,
-                ))
+                exec_auto_collection_as_instances(sdbql, &collection, &class)
             },
         )),
     );
@@ -860,7 +850,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     let qb =
                         QueryBuilder::new_with_class(class.name.clone(), collection, class.clone());
                     // Forced: inside `grouped` on D1 the read comes back deferred.
-                    let rows = super::query::execute_query_builder(&qb).force_checked()?;
+                    let rows = super::query::execute_query_builder(&qb)?.force_checked()?;
                     // Mirror SoliDB all_json: return a JSON array string.
                     return Ok(match rows {
                         Value::Array(arr) => {
@@ -886,7 +876,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     collection,
                     sti_scope_clause(&class.name)
                 );
-                Ok(exec_async_query_raw(sdbql))
+                exec_async_query_raw(sdbql)
             },
         )),
     );

@@ -179,8 +179,7 @@ fn load_cascade_children(
     // `force_checked`: a read that failed inside `grouped` is an error
     // here — read as "no children", the owner was deleted and they stayed.
     let rows = crate::interpreter::builtins::model::execute_query_builder(&qb)
-        .force_checked()
-        .and_then(crate::interpreter::builtins::model::raise_if_error_value)
+        .and_then(|rows| rows.force_checked())
         .map_err(|e| {
             RuntimeError::new(
                 format!("dependent: \"delete\" on \"{}\" failed: {}", rel.name, e),
@@ -244,13 +243,11 @@ pub(crate) fn run_dependent_cascades_with(
                 let qb = relation_query_builder(&rel, &owner_key, &fallback_class, span)?;
                 let result =
                     crate::interpreter::builtins::model::execute_query_builder_delete_all(&qb);
-                if let Value::String(s) = &result {
-                    if s.starts_with("Error:") {
-                        return Err(RuntimeError::new(
-                            format!("dependent: \"delete_all\" on {} failed: {}", rel.name, s),
-                            span,
-                        ));
-                    }
+                if let Err(e) = result {
+                    return Err(RuntimeError::new(
+                        format!("dependent: \"delete_all\" on {} failed: {}", rel.name, e),
+                        span,
+                    ));
                 }
             }
             DependentStrategy::Nullify => {
@@ -264,13 +261,11 @@ pub(crate) fn run_dependent_cascades_with(
                     &qb,
                     serde_json::Value::Object(patch),
                 );
-                if let Value::String(s) = &result {
-                    if s.starts_with("Error:") {
-                        return Err(RuntimeError::new(
-                            format!("dependent: \"nullify\" on {} failed: {}", rel.name, s),
-                            span,
-                        ));
-                    }
+                if let Err(e) = result {
+                    return Err(RuntimeError::new(
+                        format!("dependent: \"nullify\" on {} failed: {}", rel.name, e),
+                        span,
+                    ));
                 }
             }
             DependentStrategy::Delete => {

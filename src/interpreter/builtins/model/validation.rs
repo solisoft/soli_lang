@@ -646,6 +646,75 @@ pub fn is_unique_violation(err: &str) -> bool {
     !says_a_collection_exists(&said)
 }
 
+/// A 409 that is the transaction's, not the row's: a write-write conflict,
+/// a transaction that is no longer active.
+pub fn refused_by_the_transaction(error: &str) -> bool {
+    let said = error.to_lowercase();
+    said.contains("write conflict")
+        || said.contains("modified after the transaction")
+        || said.contains("is not active")
+        || said.contains("transactionconflict")
+}
+
+/// Did the database refuse what it was asked to store — as opposed to not
+/// answering, refusing the credentials or failing? Only such a refusal is
+/// the record's `_errors`; anything else raises. An error this does not
+/// recognise is a failure: raised, it is seen.
+pub fn refuses_the_data(err: &str) -> bool {
+    if crate::db::error::Constraint::parse(err).is_some() || super::crud::key_refused(err) {
+        return true;
+    }
+    if let Some(status) = http_status(err) {
+        return matches!(status, 400 | 409 | 413 | 422);
+    }
+    if let Some(state) = sql_state(err) {
+        // 22: a value that does not fit its column; 23: a constraint; P0001
+        // and 45000: what a trigger raised on purpose (Postgres, MySQL).
+        return state.starts_with("22")
+            || state.starts_with("23")
+            || matches!(state, "P0001" | "45000");
+    }
+    // Refused here, before the statement: a column table's types and names.
+    if (err.starts_with("column \"") && err.contains("cannot store"))
+        || err.starts_with("unknown field \"")
+    {
+        return true;
+    }
+    // MySQL reports a value it cannot convert (1366) under the catch-all
+    // state HY000; SQLite and D1 give no state at all.
+    err.contains("ERROR 1366")
+        || err.contains("constraint failed")
+        || err.contains("datatype mismatch")
+        || err.contains("string or blob too big")
+}
+
+/// The status of SoliDB's answer, from either of the two forms its errors
+/// take: `HTTP 400 Bad Request http://…` for a document, `Query failed: 400
+/// Bad Request - …` for a query. `HTTP error: …` is no answer at all.
+fn http_status(err: &str) -> Option<u16> {
+    let rest = err
+        .strip_prefix("HTTP ")
+        .or_else(|| err.strip_prefix("Query failed: "))?;
+    rest.get(..3)?.parse().ok()
+}
+
+/// The SQLSTATE an adapter wrote in its error: `[SQLSTATE 22001]` (Postgres),
+/// `ERROR 1406 (22001): …` (MySQL).
+fn sql_state(err: &str) -> Option<&str> {
+    const PG: &str = "[SQLSTATE ";
+    const MY: &str = "ERROR ";
+    let state = if let Some(at) = err.find(PG) {
+        &err[at + PG.len()..]
+    } else {
+        let rest = &err[err.find(MY)? + MY.len()..];
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        rest[digits..].strip_prefix(" (")?
+    };
+    let state = state.get(..5)?;
+    let closed = |c: char| c.is_ascii_digit() || c.is_ascii_uppercase();
+    (state.chars().all(closed) && state != "HY000").then_some(state)
+}
+
 /// Is `value` already used in `field` by a row other than `exclude_key`?
 ///
 /// The portable equivalent of the SDBQL pre-check: a hash filter plus a
@@ -1376,6 +1445,46 @@ mod tests {
     fn unique_violation_ignores_unrelated_errors() {
         assert!(!is_unique_violation("HTTP 500 Internal Server Error"));
         assert!(!is_unique_violation("connection refused"));
+    }
+
+    #[test]
+    fn a_refusal_of_the_data_is_told_from_a_database_that_failed() {
+        for refusal in [
+            "HTTP 400 Bad Request http://db:6745/_api/document/posts: {}",
+            "HTTP 422 Unprocessable Entity http://db/x: schema",
+            "Query failed: 400 Bad Request - bad document",
+            "soli:constraint=not_null;column=title; insert: null value",
+            "insert: value too long for type character varying(5) [SQLSTATE 22001]",
+            "mysql insert: MySqlError { ERROR 1406 (22001): Data too long for column 'x' }",
+            "mysql insert: MySqlError { ERROR 1366 (HY000): Incorrect integer value }",
+            "insert: the period is closed [SQLSTATE P0001]",
+            "mysql insert: MySqlError { ERROR 1644 (45000): the period is closed }",
+            "sqlite insert: the period is closed [SQLSTATE 23000]",
+            "d1 insert: UNIQUE constraint failed: orders.code",
+            "sqlite insert: datatype mismatch",
+            r#"column "total" is integer — cannot store a string"#,
+            r#"unknown field "nope" on table "orders". Columns: id"#,
+            r#"invalid document key "": empty"#,
+        ] {
+            assert!(refuses_the_data(refusal), "{refusal}");
+        }
+        for failure in [
+            "HTTP error: error sending request for url (http://db:6745/x)",
+            "HTTP 401 Unauthorized http://db/x: ",
+            "HTTP 404 Not Found http://db/x: database not found",
+            "HTTP 429 Too Many Requests http://db/x: ",
+            "HTTP 500 Internal Server Error http://db/x: constraint failed",
+            "HTTP 503 Service Unavailable http://db/x: ",
+            "Read error: connection reset",
+            "postgres pool (primary): timed out waiting for connection",
+            "insert: permission denied for table orders [SQLSTATE 42501]",
+            "insert: deadlock detected [SQLSTATE 40P01]",
+            "mysql insert: MySqlError { ERROR 1213 (40001): Deadlock found }",
+            "mysql checkout: timed out",
+            "sqlite insert: database is locked",
+        ] {
+            assert!(!refuses_the_data(failure), "{failure}");
+        }
     }
 
     #[test]

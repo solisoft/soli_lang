@@ -1540,26 +1540,6 @@ pub fn in_band_if_no_row(error: impl ToString) -> Result<Value, String> {
     }
 }
 
-/// Turn the query layer's in-band error value into a real error.
-///
-/// Several query entry points signal failure by returning
-/// `Value::String("Error: …")` rather than an `Err`. That is fine where the
-/// caller renders the value, but for a scalar result — a count, an aggregate —
-/// it hands back a String where a number belongs, and `try`/`catch` never fires.
-pub fn raise_if_error_value(value: Value) -> Result<Value, String> {
-    if let Value::String(text) = &value {
-        if let Some(message) = text.strip_prefix("Error: ") {
-            return Err(message.to_string());
-        }
-        // The refusals that carry no prefix ("Graph / through queries are
-        // SoliDB-only…"): a string where rows or a number belong.
-        if text.contains("SoliDB-only") {
-            return Err(text.to_string());
-        }
-    }
-    Ok(value)
-}
-
 /// The allowlist `has_one_attached` / `has_many_attached` use when the
 /// declaration names no `content_types`. Deliberately excludes every type a
 /// browser will execute script from — `text/html`, `application/xhtml+xml`,
@@ -2074,38 +2054,64 @@ fn assign_attributes(
     Ok(())
 }
 
-/// Build the `_errors` array contents for a failed insert/update. SEC-039:
-/// when the DB rejects the write with a unique-index conflict (e.g. two
-/// concurrent `User.create({...})` calls racing on `email`), translate the
-/// 409 into the same `[{field, message: "has already been taken"}]` shape
-/// `validates uniqueness:` already produces, so callers handle the race
-/// case identically to the SELECT-pre-flight case. Other errors are
-/// preserved verbatim as before.
-pub(super) fn build_persistence_errors(class_name: &str, err: String) -> Vec<Value> {
+/// What a failed insert/update answers: the `_errors` entries when the
+/// database refused the data, `Err` for anything else — a database that did
+/// not answer, refused credentials, a transaction that is gone. Those are no
+/// answer to the form: they used to sit in `_errors` next to a blank title,
+/// and an application showed "HTTP error: …" under a field or saved nothing
+/// without anyone knowing.
+///
+/// SEC-039: a unique-index conflict (two concurrent `User.create({...})`
+/// racing on `email`) becomes the same `[{field, message: "has already been
+/// taken"}]` that `validates uniqueness:` produces, so callers handle the
+/// race as they handle the SELECT pre-flight.
+pub(super) fn build_persistence_errors(
+    class_name: &str,
+    err: String,
+) -> Result<Vec<Value>, String> {
+    if super::validation::refused_by_the_transaction(&err) {
+        return Err(err);
+    }
     // SoliDB's foreign key violation is a 409 as a duplicate is: it used to
     // be reported as "has already been taken".
     if let Some(mut error) = super::validation::solidb_foreign_key_error(&err) {
         error.localize(class_name);
-        return vec![error.to_value()];
+        return Ok(vec![error.to_value()]);
     }
     if super::validation::is_unique_violation(&err) {
-        return super::validation::build_unique_violation_errors(class_name, &err)
-            .iter()
-            .map(|v| v.to_value())
-            .collect();
+        return Ok(
+            super::validation::build_unique_violation_errors(class_name, &err)
+                .iter()
+                .map(|v| v.to_value())
+                .collect(),
+        );
     }
     // A foreign-key or NOT NULL violation is just as much a validation failure
     // as a duplicate: the caller wants the field, not the driver's sentence.
     if let Some(mut errors) = super::validation::build_constraint_errors(&err) {
-        return errors
+        return Ok(errors
             .iter_mut()
             .map(|error| {
                 error.localize(class_name);
                 error.to_value()
             })
-            .collect();
+            .collect());
     }
-    vec![Value::String(err.into())]
+    if super::validation::refuses_the_data(&err) {
+        return Ok(vec![Value::String(err.into())]);
+    }
+    Err(err)
+}
+
+/// [`build_persistence_errors`] for a write to a row that was read before:
+/// deleted meanwhile, it writes nothing and answers false, as documented.
+pub(super) fn build_update_errors(class_name: &str, err: String) -> Result<Vec<Value>, String> {
+    if super::crud::document_already_gone(&err)
+        && !super::validation::refused_by_the_transaction(&err)
+    {
+        return Ok(vec![Value::String(err.into())]);
+    }
+    build_persistence_errors(class_name, err)
 }
 
 pub struct Model;
@@ -2123,7 +2129,7 @@ impl Model {
                     Some(Value::String(s)) => s.clone(),
                     _ => return Err("db_query_raw requires a query string".to_string()),
                 };
-                Ok(exec_async_query_raw(query.to_string()))
+                exec_async_query_raw(query.to_string())
             })),
         );
 
@@ -2155,7 +2161,7 @@ impl Model {
                     Some(Value::String(s)) => s.clone(),
                     _ => return Err("db_query_hardcoded requires a query string".to_string()),
                 };
-                Ok(exec_query_hardcoded(query.to_string()))
+                exec_query_hardcoded(query.to_string())
             })),
         );
 
