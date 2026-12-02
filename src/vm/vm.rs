@@ -463,6 +463,9 @@ impl Vm {
     /// skips the call, as in the general `GetLocalProperty` arm.
     #[inline]
     fn fast_field_read(&self, receiver: &Value, name: &str, slot_zero: bool) -> Option<Value> {
+        if crate::interpreter::builtins::mock::stubs_active() {
+            return None;
+        }
         let Value::Instance(inst) = receiver else {
             return None;
         };
@@ -497,6 +500,9 @@ impl Vm {
     /// it only ever refuses an instance receiver.
     #[inline]
     fn fast_static_read(class: &crate::interpreter::value::Class, name: &str) -> Option<Value> {
+        if crate::interpreter::builtins::mock::stubs_active() {
+            return None;
+        }
         let value = match class.static_fields.borrow().get(name)? {
             value @ (Value::Int(_)
             | Value::Float(_)
@@ -593,7 +599,8 @@ impl Vm {
         argc: usize,
         name: &str,
     ) -> Option<super::method_cache::FoundMethod> {
-        if self.frames.len() >= MAX_CALL_DEPTH {
+        if self.frames.len() >= MAX_CALL_DEPTH || crate::interpreter::builtins::mock::stubs_active()
+        {
             return None;
         }
         let receiver = &self.stack[self.stack.len() - 1 - argc];
@@ -731,7 +738,7 @@ impl Vm {
             tree_walk_env: None,
             failed_handlers: ahash::AHashSet::new(),
             return_depth: 0,
-            check_return_types: false,
+            check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
             time_runs: metrics_enabled(),
             timed_run_open: false,
             debug_open: Vec::new(),
@@ -1009,6 +1016,14 @@ impl Vm {
             )
         {
             return Ok(false);
+        }
+        if let Some(closure) =
+            crate::interpreter::executor::calls::user_methods::lookup_compiled_user_method(
+                receiver, name,
+            )
+        {
+            self.push_method_frame(closure, argc, None)?;
+            return Ok(true);
         }
         let Some(method) = lookup_user_method(prim, name) else {
             return Ok(false);
@@ -2816,6 +2831,16 @@ impl Vm {
                         self.push(Value::Null);
                     } else {
                         let found = match self.stack.last() {
+                            // A stubbed method, dispatched by name.
+                            Some(receiver @ Value::Instance(_))
+                                if crate::interpreter::builtins::mock::stubs_active()
+                                    && crate::interpreter::builtins::mock::stub_for(
+                                        receiver, name,
+                                    )
+                                    .is_some() =>
+                            {
+                                Some(Value::Bool(true))
+                            }
                             Some(Value::Instance(inst)) => {
                                 let class = inst.borrow().class.clone();
                                 // The nearest definition, level by level: a
@@ -3732,6 +3757,20 @@ impl Vm {
                     self.stack.push(result);
                 }
 
+                Op::ThisOutsideClass => {
+                    let frame = self.frames.last().unwrap();
+                    let receiver = self.stack[frame.stack_base].clone();
+                    if matches!(receiver, Value::VmClosure(_) | Value::Function(_))
+                        || (self.frames.len() == 1 && matches!(receiver, Value::Null))
+                    {
+                        return Err(RuntimeError::type_error(
+                            "'this' outside of class",
+                            self.current_span(),
+                        ));
+                    }
+                    self.stack.push(receiver);
+                }
+
                 Op::BlockBreak => {
                     let span = self.current_span();
                     // Leave the block, then every block that called it from
@@ -3961,7 +4000,9 @@ impl Vm {
                         let hit = {
                             let frame = self.frames.last().unwrap();
                             match &frame.closure.proto.chunk.constants[idx as usize] {
-                                Constant::String(name) => {
+                                Constant::String(name)
+                                    if !crate::interpreter::builtins::mock::stubs_active() =>
+                                {
                                     let inst_ref = inst.borrow();
                                     inst_ref
                                         .fields
@@ -4021,9 +4062,17 @@ impl Vm {
                     self.check_private_value(&object, &name)?;
                     let result = match Self::callee_native(&object, &name) {
                         Some(bound) => bound,
+                        None if crate::interpreter::builtins::mock::stubs_active()
+                            && crate::interpreter::builtins::mock::stub_for(&object, &name)
+                                .is_some() =>
+                        {
+                            let span = self.current_span();
+                            crate::interpreter::Interpreter::for_bound_body()
+                                .evaluate_member_on_value(object, &name, span)?
+                        }
                         None => {
                             let span = self.current_span();
-                            self.op_get_property_member(&object, &name, span)?
+                            self.callee_member(&object, &name, span)?
                         }
                     };
                     self.stack.push(result);
@@ -4041,7 +4090,8 @@ impl Vm {
                             let frame = self.frames.last().unwrap();
                             match &frame.closure.proto.chunk.constants[idx as usize] {
                                 Constant::String(name)
-                                    if !field_needs_model_resolution(inst, name) =>
+                                    if !field_needs_model_resolution(inst, name)
+                                        && !crate::interpreter::builtins::mock::stubs_active() =>
                                 {
                                     inst.borrow().fields.get(name.as_ref()).cloned()
                                 }
@@ -5475,7 +5525,9 @@ impl Vm {
                             &self.stack[base + slot as usize],
                             &frame.closure.proto.chunk.constants[idx as usize],
                         ) {
-                            (Value::Instance(inst), Constant::String(name)) => {
+                            (Value::Instance(inst), Constant::String(name))
+                                if !crate::interpreter::builtins::mock::stubs_active() =>
+                            {
                                 let inst_ref = inst.borrow();
                                 let hit = inst_ref
                                     .fields
@@ -5974,9 +6026,8 @@ impl Vm {
                     .map_err(|message| RuntimeError::General { message, span })?;
                 self.create_iterator(rows, span)
             }
-            _ => Err(RuntimeError::type_error(
-                format!("Cannot iterate over {}", iterable.type_name()),
-                span,
+            _ => Err(crate::interpreter::executor::statements::not_iterable(
+                &iterable, span,
             )),
         }
     }
@@ -6348,7 +6399,7 @@ impl Vm {
             }
             _ => Err(RuntimeError::type_error(
                 format!(
-                    "Cannot index {} with {}",
+                    "cannot index {} with {}",
                     object.type_name(),
                     index.type_name()
                 ),

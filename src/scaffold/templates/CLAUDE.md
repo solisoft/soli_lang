@@ -164,8 +164,7 @@ None of these shows in the code you write.
   `Post.new` builds an instance like `Post.new()`. One place keeps them: a
   **bare function** (`current_user()`, `csrf_token()`), so a call reads
   as one — both engines call a zero-argument def, helper or builtin read bare,
-  but a lambda kept in a variable needs them: production leaves a bare one
-  uncalled.
+  but a lambda kept in a variable needs them.
   `.any?`, `.all?` and `.none?` take a block
   (`xs.any? { |x| x.done }`); for emptiness write `xs.length > 0`.
 - Blocks `xs.map { |x| x * 2 }` / `do |x| … end`; `fn(x) { … }` only for a stored

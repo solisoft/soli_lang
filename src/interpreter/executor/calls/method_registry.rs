@@ -471,6 +471,11 @@ pub fn is_zero_arg_method(method_name: &str, receiver: &Value) -> bool {
             if let Some(f) = lookup_user_method(t, method_name) {
                 return f.params.is_empty();
             }
+            if let Some(closure) =
+                super::user_methods::lookup_compiled_user_method(receiver, method_name)
+            {
+                return closure.proto.arity == 0;
+            }
         }
     }
 

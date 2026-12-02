@@ -66,7 +66,7 @@ impl Vm {
         match name {
             "times" => {
                 let [cb] = require_args::<1>(args, span)?;
-                let cb = cb.clone();
+                let cb = callable_arg(cb, "times", span)?;
                 let batch = self.enter_callable_batch();
                 let outcome: Result<(), RuntimeError> = (|| {
                     for i in 0..n {
@@ -81,7 +81,7 @@ impl Vm {
             "upto" => {
                 let [limit, cb] = require_args::<2>(args, span)?;
                 let limit = int_arg(limit, "upto expects an integer limit", span)?;
-                let cb = cb.clone();
+                let cb = callable_arg(cb, "upto", span)?;
                 let batch = self.enter_callable_batch();
                 let outcome: Result<(), RuntimeError> = (|| {
                     for i in n..=limit {
@@ -96,7 +96,7 @@ impl Vm {
             "downto" => {
                 let [limit, cb] = require_args::<2>(args, span)?;
                 let limit = int_arg(limit, "downto expects an integer limit", span)?;
-                let cb = cb.clone();
+                let cb = callable_arg(cb, "downto", span)?;
                 let batch = self.enter_callable_batch();
                 let outcome: Result<(), RuntimeError> = (|| {
                     let mut i = n;
@@ -113,6 +113,18 @@ impl Vm {
             _ => call_int_method_impl(n, name, args, span),
         }
     }
+}
+
+/// The block of `name`, refused when it cannot be called — even by a loop
+/// that would not run, as on the tree-walker.
+fn callable_arg(block: &Value, name: &str, span: Span) -> Result<Value, RuntimeError> {
+    if block.is_callable() {
+        return Ok(block.clone());
+    }
+    Err(RuntimeError::type_error(
+        format!("{name} expects a function argument"),
+        span,
+    ))
 }
 
 /// Borrow exactly N arguments or fail with a wrong-arity error.

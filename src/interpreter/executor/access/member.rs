@@ -86,6 +86,27 @@ pub(crate) fn is_hash_method_name(name: &str) -> bool {
     )
 }
 
+/// Run a body bound to its receiver in `env`, for a native that stands for it:
+/// what it raises or throws reaches the native's caller as it was
+/// ([`RuntimeError::for_native`]).
+fn run_bound_body(
+    interpreter: &mut Interpreter,
+    body: &[crate::ast::Stmt],
+    env: Environment,
+) -> Result<Value, String> {
+    use crate::interpreter::executor::ControlFlow;
+    match interpreter.execute_block(body, env) {
+        Ok(ControlFlow::Return(v) | ControlFlow::Normal(v)) => Ok(v),
+        Ok(ControlFlow::Continue | ControlFlow::Break) => Ok(Value::Null),
+        Ok(ControlFlow::Throw(value)) => Err(RuntimeError::Thrown {
+            value,
+            span: Span::default(),
+        }
+        .for_native()),
+        Err(e) => Err(e.for_native()),
+    }
+}
+
 pub(crate) fn bind_user_method_to_receiver(receiver: Value, func: Rc<Function>) -> Value {
     let name = format!("primitive::{}", func.name);
     // Arity is set from the user function's param count so the auto-invoke
@@ -119,16 +140,7 @@ pub(crate) fn bind_user_method_to_receiver(receiver: Value, func: Rc<Function>) 
             if let Some(ref declaring_file) = func.source_path {
                 interp.current_source_path = Some(std::path::PathBuf::from(declaring_file));
             }
-            match interp.execute_block(&func.body, env_clone) {
-                Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                Ok(crate::interpreter::executor::ControlFlow::Continue)
-                | Ok(crate::interpreter::executor::ControlFlow::Break) => Ok(Value::Null),
-                Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                    Err(format!("Exception in user method: {}", e))
-                }
-                Err(e) => Err(format!("Error in user method: {}", e)),
-            }
+            run_bound_body(&mut interp, &func.body, env_clone)
         },
     ))
 }
@@ -213,6 +225,22 @@ pub(crate) fn call_native_instance_method(
 /// Call `method` for `send`, as a call by name does: its arity and the defaults
 /// of its parameters. An argument too many was dropped, one missing left its
 /// parameter unbound.
+/// `receiver.send(name, …)` where a test stubbed or spied `name`.
+fn send_to_stub(receiver: &Value, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    use crate::interpreter::builtins::mock;
+    if !mock::stubs_active() || mock::stub_for(receiver, name).is_none() {
+        return None;
+    }
+    let span = Span::default();
+    let mut interpreter = Interpreter::for_bound_body();
+    Some(
+        interpreter
+            .evaluate_member_on_value(receiver.clone(), name, span)
+            .and_then(|method| interpreter.call_value(method, args.to_vec(), span))
+            .map_err(RuntimeError::for_native),
+    )
+}
+
 fn send_to(method: &Rc<Function>, this: Option<Value>, args: Vec<Value>) -> Result<Value, String> {
     let callee = match this {
         None => method.clone(),
@@ -247,7 +275,7 @@ fn send_to(method: &Rc<Function>, this: Option<Value>, args: Vec<Value>) -> Resu
             args,
             method.span.unwrap_or_default(),
         )
-        .map_err(|e| e.to_string())
+        .map_err(RuntimeError::for_native)
 }
 
 /// Bind a Model subclass's native static method to the class value: model
@@ -336,7 +364,7 @@ pub(crate) fn bind_class_method_missing(
     let class_val = class_val.clone();
     let class_name = class.name.clone();
     let method_name = name.to_string();
-    Some(Value::NativeFunction(NativeFunction::new(
+    Some(Value::NativeFunction(NativeFunction::new_auto_invocable(
         format!("{}.method_missing", class_name),
         None,
         move |args: &[Value]| -> Result<Value, String> {
@@ -360,16 +388,7 @@ pub(crate) fn bind_class_method_missing(
             if let Some(ref declaring_file) = mm_method.source_path {
                 interpreter.current_source_path = Some(std::path::PathBuf::from(declaring_file));
             }
-            match interpreter.execute_block(&mm_method.body, env_clone) {
-                Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                Ok(crate::interpreter::executor::ControlFlow::Continue)
-                | Ok(crate::interpreter::executor::ControlFlow::Break) => Ok(Value::Null),
-                Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                    Err(format!("Exception in method_missing: {}", e))
-                }
-                Err(e) => Err(format!("Error in method_missing: {}", e)),
-            }
+            run_bound_body(&mut interpreter, &mm_method.body, env_clone)
         },
     )))
 }
@@ -666,7 +685,7 @@ impl Interpreter {
                 })?;
                 let mock_value = Value::Instance(mock);
                 let method_name = name.to_string();
-                return Ok(Value::NativeFunction(NativeFunction::new(
+                return Ok(Value::NativeFunction(NativeFunction::new_auto_invocable(
                     format!("spy.{}", name),
                     None,
                     move |args: &[Value]| -> Result<Value, String> {
@@ -682,7 +701,7 @@ impl Interpreter {
                         )));
                         interpreter
                             .call_value(original.clone(), args.to_vec(), Span::new(0, 0, 1, 1))
-                            .map_err(|e| e.to_string())
+                            .map_err(RuntimeError::for_native)
                     },
                 )));
             }
@@ -1087,6 +1106,10 @@ impl Interpreter {
                             }
                         };
                         let call_args: Vec<Value> = args[1..].to_vec();
+                        let receiver = Value::Instance(inst_clone.clone());
+                        if let Some(answer) = send_to_stub(&receiver, &method_name, &call_args) {
+                            return answer;
+                        }
 
                         let inst_ref = inst_clone.borrow();
 
@@ -1134,18 +1157,7 @@ impl Interpreter {
                                 interpreter.current_source_path =
                                     Some(std::path::PathBuf::from(declaring_file));
                             }
-                            match interpreter.execute_block(&mm_method.body, env_clone) {
-                                Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Continue)
-                                | Ok(crate::interpreter::executor::ControlFlow::Break) => {
-                                    Ok(Value::Null)
-                                }
-                                Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                                    Err(format!("Exception in method_missing: {}", e))
-                                }
-                                Err(e) => Err(format!("Error in method_missing: {}", e)),
-                            }
+                            run_bound_body(&mut interpreter, &mm_method.body, env_clone)
                         } else {
                             Err(format!("undefined method `{}`", method_name))
                         }
@@ -1246,31 +1258,8 @@ impl Interpreter {
                     "define_method",
                     Some(2),
                     move |args: &[Value]| -> Result<Value, String> {
-                        let method_name = match args.first() {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err("define_method expects method name as first argument"
-                                    .to_string())
-                            }
-                        };
-
-                        let func = match args.get(1) {
-                            Some(Value::Function(f)) => f.clone(),
-                            _ => {
-                                return Err("define_method expects a function as second argument"
-                                    .to_string())
-                            }
-                        };
-
                         let class = inst_clone.borrow().class.clone();
-                        class
-                            .methods
-                            .borrow_mut()
-                            .insert(method_name.to_string(), func);
-                        class.invalidate_method_cache();
-
-                        Ok(Value::Null)
+                        crate::vm::vm_classes::define_method(&class, args)
                     },
                 )));
             }
@@ -1282,41 +1271,8 @@ impl Interpreter {
                     "alias_method",
                     Some(2),
                     move |args: &[Value]| -> Result<Value, String> {
-                        let new_name = match args.first() {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err(
-                                    "alias_method expects new name as first argument".to_string()
-                                )
-                            }
-                        };
-
-                        let old_name = match args.get(1) {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err(
-                                    "alias_method expects old name as second argument".to_string()
-                                )
-                            }
-                        };
-
                         let class = inst_clone.borrow().class.clone();
-                        let old_method = class.methods.borrow().get(&*old_name).cloned();
-
-                        if let Some(method) = old_method {
-                            class
-                                .methods
-                                .borrow_mut()
-                                .insert(new_name.to_string(), method);
-                            class.invalidate_method_cache();
-                            Ok(Value::Null)
-                        } else {
-                            Ok(Value::String(
-                                format!("alias_method: method '{}' not found", old_name).into(),
-                            ))
-                        }
+                        crate::vm::vm_classes::alias_method(&class, args)
                     },
                 )));
             }
@@ -1356,18 +1312,7 @@ impl Interpreter {
                             interpreter.current_source_path =
                                 Some(std::path::PathBuf::from(declaring_file));
                         }
-                        match interpreter.execute_block(&block.body, env_clone) {
-                            Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                            Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                            Ok(crate::interpreter::executor::ControlFlow::Continue)
-                            | Ok(crate::interpreter::executor::ControlFlow::Break) => {
-                                Ok(Value::Null)
-                            }
-                            Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                                Err(format!("Exception in instance_eval: {}", e))
-                            }
-                            Err(e) => Err(format!("Error in instance_eval: {}", e)),
-                        }
+                        run_bound_body(&mut interpreter, &block.body, env_clone)
                     },
                 )));
             }
@@ -1939,7 +1884,7 @@ impl Interpreter {
             let method_name = name.to_string();
 
             // Return a function that will call method_missing when invoked
-            return Ok(Value::NativeFunction(NativeFunction::new(
+            return Ok(Value::NativeFunction(NativeFunction::new_auto_invocable(
                 format!("{}.method_missing", class_name),
                 None, // Variable arity
                 move |args: &[Value]| -> Result<Value, String> {
@@ -1961,17 +1906,7 @@ impl Interpreter {
                     let env_clone = call_env_rc.borrow().clone();
 
                     let mut interpreter = Interpreter::for_bound_body();
-                    let result = match interpreter.execute_block(&mm_method.body, env_clone) {
-                        Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                        Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                        Ok(crate::interpreter::executor::ControlFlow::Continue)
-                        | Ok(crate::interpreter::executor::ControlFlow::Break) => Ok(Value::Null),
-                        Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                            Err(format!("Exception in method_missing: {}", e))
-                        }
-                        Err(e) => Err(format!("Error in method_missing: {}", e)),
-                    };
-                    result
+                    run_bound_body(&mut interpreter, &mm_method.body, env_clone)
                 },
             )));
         }
@@ -2138,6 +2073,7 @@ impl Interpreter {
                             }
                         };
                         let has_method = class_clone.find_static_method(&method_name).is_some()
+                            || class_clone.find_vm_static_method(&method_name).is_some()
                             || class_clone
                                 .find_native_static_method(&method_name)
                                 .is_some();
@@ -2154,16 +2090,21 @@ impl Interpreter {
                     None,
                     move |args: &[Value]| -> Result<Value, String> {
                         if args.is_empty() {
-                            return Err("send expects at least a method name argument".to_string());
+                            return Err("send expects a method name as first argument".to_string());
                         }
                         let method_name = match &args[0] {
                             Value::String(s) => s.clone(),
                             Value::Symbol(s) => s.clone(),
                             _ => {
-                                return Err("send expects method name as first argument".to_string())
+                                return Err(
+                                    "send expects a method name as first argument".to_string()
+                                )
                             }
                         };
                         let call_args: Vec<Value> = args[1..].to_vec();
+                        if let Some(answer) = send_to_stub(&class_val, &method_name, &call_args) {
+                            return answer;
+                        }
 
                         if let Some(method) = class_clone.find_static_method(&method_name) {
                             let this = method.binds_this.then(|| class_val.clone());
@@ -2195,44 +2136,11 @@ impl Interpreter {
             // `Class.methods`. Regular classes write to `class.methods` and
             // invalidate the flattened cache.
             "define_method" => {
-                let class_clone = class.clone();
-                let class_name = class.name.clone();
-                let prim = class.primitive;
+                let class = Rc::new(class.clone());
                 return Ok(Value::NativeFunction(NativeFunction::new(
                     "define_method",
                     Some(2),
-                    move |args: &[Value]| -> Result<Value, String> {
-                        let method_name = match args.first() {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err("define_method expects method name as first argument"
-                                    .to_string())
-                            }
-                        };
-                        let func = match args.get(1) {
-                            Some(Value::Function(f)) => f.clone(),
-                            _ => {
-                                return Err("define_method expects a function as second argument"
-                                    .to_string())
-                            }
-                        };
-                        if let Some(prim_type) = prim {
-                            crate::interpreter::executor::calls::user_methods::register_user_method(
-                                prim_type,
-                                method_name.to_string(),
-                                func,
-                            );
-                        } else {
-                            class_clone
-                                .methods
-                                .borrow_mut()
-                                .insert(method_name.to_string(), func);
-                            class_clone.invalidate_method_cache();
-                        }
-                        let _ = class_name;
-                        Ok(Value::Null)
-                    },
+                    move |args: &[Value]| crate::vm::vm_classes::define_method(&class, args),
                 )));
             }
             "implements?" => {
@@ -2244,54 +2152,11 @@ impl Interpreter {
             // intra-type in USER_METHODS; regular-class aliases copy within
             // `class.methods`.
             "alias_method" => {
-                let class_clone = class.clone();
-                let prim = class.primitive;
+                let class = Rc::new(class.clone());
                 return Ok(Value::NativeFunction(NativeFunction::new(
                     "alias_method",
                     Some(2),
-                    move |args: &[Value]| -> Result<Value, String> {
-                        let new_name = match args.first() {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err(
-                                    "alias_method expects new name as first argument".to_string()
-                                )
-                            }
-                        };
-                        let old_name = match args.get(1) {
-                            Some(Value::String(s)) => s.clone(),
-                            Some(Value::Symbol(s)) => s.clone(),
-                            _ => {
-                                return Err(
-                                    "alias_method expects old name as second argument".to_string()
-                                )
-                            }
-                        };
-                        if let Some(prim_type) = prim {
-                            if crate::interpreter::executor::calls::user_methods::alias_user_method(
-                                prim_type,
-                                new_name.to_string(),
-                                &old_name,
-                            ) {
-                                Ok(Value::Null)
-                            } else {
-                                Err(format!("alias_method: method '{}' not found", old_name))
-                            }
-                        } else {
-                            let old_method = class_clone.methods.borrow().get(&*old_name).cloned();
-                            if let Some(method) = old_method {
-                                class_clone
-                                    .methods
-                                    .borrow_mut()
-                                    .insert(new_name.to_string(), method);
-                                class_clone.invalidate_method_cache();
-                                Ok(Value::Null)
-                            } else {
-                                Err(format!("alias_method: method '{}' not found", old_name))
-                            }
-                        }
-                    },
+                    move |args: &[Value]| crate::vm::vm_classes::alias_method(&class, args),
                 )));
             }
             // Metaprogramming: class_eval - execute block with self bound to class
@@ -2333,34 +2198,26 @@ impl Interpreter {
                             interpreter.current_source_path =
                                 Some(std::path::PathBuf::from(declaring_file));
                         }
-                        match interpreter.execute_block(&block.body, env_clone) {
-                            Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                            Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                            Ok(crate::interpreter::executor::ControlFlow::Continue)
-                            | Ok(crate::interpreter::executor::ControlFlow::Break) => {
-                                Ok(Value::Null)
-                            }
-                            Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                                Err(format!("Exception in class_eval: {}", e))
-                            }
-                            Err(e) => Err(format!("Error in class_eval: {}", e)),
-                        }
+                        run_bound_body(&mut interpreter, &block.body, env_clone)
                     },
                 )));
             }
             // Metaprogramming: methods (lists all static method names)
             "methods" => {
-                // Trigger cache building by calling find_method
-                let _ = class.find_static_method("__methods_dummy__");
-                let _ = class.find_native_static_method("__methods_dummy__");
-                let mut method_names: Vec<Value> = Vec::new();
-                if let Some(ref cache) = *class.all_methods_cache.borrow() {
-                    method_names = cache
-                        .keys()
-                        .map(|k| Value::String(k.clone().into()))
-                        .collect();
+                let mut names = std::collections::BTreeSet::new();
+                let mut level = Some(class);
+                while let Some(class) = level {
+                    names.extend(class.static_methods.keys().cloned());
+                    names.extend(class.mixin_static_methods.borrow().keys().cloned());
+                    names.extend(class.vm_static_methods.borrow().keys().cloned());
+                    names.extend(class.native_static_methods.keys().cloned());
+                    level = class.superclass.as_deref();
                 }
-                return Ok(Value::Array(Rc::new(RefCell::new(method_names))));
+                let names = names
+                    .into_iter()
+                    .map(|name| Value::String(name.into()))
+                    .collect();
+                return Ok(Value::Array(Rc::new(RefCell::new(names))));
             }
             _ => {}
         }

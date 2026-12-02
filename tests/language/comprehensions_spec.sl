@@ -75,7 +75,7 @@ describe("Array comprehensions") do
   end
 
   test("refuse a value that is not iterable") do
-    assert_raises("expected array") do
+    assert_raises("cannot iterate over int") do
       [n for n in 5]
     end
   end

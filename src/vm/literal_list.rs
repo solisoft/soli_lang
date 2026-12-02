@@ -91,6 +91,16 @@ impl Vm {
                 self.stack.insert(needle_idx, bound);
                 return self.call_value(1, span);
             }
+            let receiver = list.to_array();
+            if let Some(closure) =
+                crate::interpreter::executor::calls::user_methods::lookup_compiled_user_method(
+                    &receiver, &name,
+                )
+            {
+                let needle_idx = self.stack.len() - 1;
+                self.stack.insert(needle_idx, receiver);
+                return self.push_method_frame(closure, 1, None);
+            }
         }
         let found = list.contains(self.stack.last().expect("the needle"));
         *self.stack.last_mut().expect("the needle") = Value::Bool(found);

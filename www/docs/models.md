@@ -3522,13 +3522,6 @@ Both spellings work from the class and from a chain: `User.find_each(...)` and
 `User.where(...).find_each(...)` are the same code path. Both return `null`;
 they are traversals, not projections.
 
-An action or a script that calls `find_each`, `in_batches` or
-`find_in_batches` runs on the tree-walking interpreter. The cursor calls the
-block once per batch, and a block compiled for the VM cannot be called back
-from that walk. Class reflection (`send`, `class_eval`, `methods`, and
-`respond_to?` on the class) stays on the interpreter too: the VM does not
-implement it.
-
 ## Coalescing Reads (`grouped`)
 
 A controller action that reads several unrelated things pays one network

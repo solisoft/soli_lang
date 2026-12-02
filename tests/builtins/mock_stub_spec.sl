@@ -249,6 +249,66 @@ describe("instance method_missing arity") do
   end
 end
 
+class Register
+  x: Int = 1
+
+  static def count(a = 1, b = 2)
+    "real #{a} #{b}"
+  end
+
+  def inner
+    "inner"
+  end
+
+  def outer
+    [inner, inner(), @inner, self.inner()]
+  end
+end
+
+describe("every way to reach a stubbed method") do
+  test("a bare read calls it, as it calls the real one") do
+    Mock.stub_instance(Register, "inner", "stubbed")
+    assert_eq(new Register().inner, "stubbed")
+    assert_eq(new Register()&.inner, "stubbed")
+    assert_eq(new Register().outer, ["stubbed", "stubbed", "stubbed", "stubbed"])
+  end
+
+  test("a field can be stubbed") do
+    Mock.stub_instance(Register, "x", 99)
+    assert_eq(new Register().x, 99)
+    assert_eq(new Register().x(), 99)
+  end
+
+  test("send and the pipe reach the stub") do
+    Mock.stub_class(Register, "count", fn(a) { "stub #{a}" })
+    assert_eq(Register.send("count", 9), "stub 9")
+    assert_eq(5 |> Register.count(), "stub 5")
+  end
+
+  test("a spy records every call") do
+    spy = Mock.spy_instance(Register, "inner")
+    assert_eq(new Register().outer, ["inner", "inner", "inner", "inner"])
+    assert_eq(spy.call_count("inner"), 4)
+  end
+
+  test("a spied call keeps its named arguments") do
+    spy = Mock.spy_class(Register, "count")
+    assert_eq(Register.count(b: 5), "real 1 5")
+    spy.assert_received("count", [{"b": 5}])
+  end
+
+  test("what the stub throws reaches the caller as it is") do
+    Mock.stub_class(Register, "count", fn() { throw {"code": 4} })
+    code = nil
+    try
+      Register.count()
+    catch e
+      code = e["code"]
+    end
+    assert_eq(code, 4)
+  end
+end
+
 describe("Mock.unstub_all") do
   test("undoes the stubs before the test ends") do
     Mock.stub_class(Gateway, "charge", "fake")

@@ -49,37 +49,35 @@ fn vm_define_method(class: Rc<Class>) -> Value {
     Value::NativeFunction(NativeFunction::new(
         "define_method",
         Some(2),
-        move |args: &[Value]| -> Result<Value, String> {
-            let method_name = match args.first() {
-                Some(Value::String(s)) | Some(Value::Symbol(s)) => s.to_string(),
-                _ => return Err("define_method expects method name as first argument".to_string()),
-            };
-            match args.get(1) {
-                Some(Value::Function(f)) => {
-                    if let Some(prim) = class.primitive {
-                        crate::interpreter::executor::calls::user_methods::register_user_method(
-                            prim,
-                            method_name,
-                            f.clone(),
-                        );
-                    } else {
-                        class.methods.borrow_mut().insert(method_name, f.clone());
-                    }
-                }
-                Some(Value::VmClosure(c)) => {
-                    if class.primitive.is_some() {
-                        return Err("define_method on a primitive class needs an interpreted \
-                             function; run this file without --vm"
-                            .to_string());
-                    }
-                    class.insert_vm_method(method_name, c.clone());
-                }
-                _ => return Err("define_method expects a function as second argument".to_string()),
-            }
-            class.invalidate_method_cache();
-            Ok(Value::Null)
-        },
+        move |args: &[Value]| define_method(&class, args),
     ))
+}
+
+/// `Klass.define_method(name, body)` — and `obj.define_method`, on its class —
+/// with the body of either engine.
+pub(crate) fn define_method(class: &Rc<Class>, args: &[Value]) -> Result<Value, String> {
+    use crate::interpreter::executor::calls::user_methods::{
+        register_compiled_user_method, register_user_method,
+    };
+    let method_name = match args.first() {
+        Some(Value::String(s)) | Some(Value::Symbol(s)) => s.to_string(),
+        _ => return Err("define_method expects method name as first argument".to_string()),
+    };
+    match (args.get(1), class.primitive) {
+        (Some(Value::Function(f)), Some(prim)) => {
+            register_user_method(prim, method_name, f.clone())
+        }
+        (Some(Value::Function(f)), None) => {
+            class.methods.borrow_mut().insert(method_name, f.clone());
+        }
+        (Some(Value::VmClosure(c)), Some(prim)) => {
+            register_compiled_user_method(prim, method_name, c.clone())
+        }
+        (Some(Value::VmClosure(c)), None) => class.insert_vm_method(method_name, c.clone()),
+        _ => return Err("define_method expects a function as second argument".to_string()),
+    }
+    class.invalidate_method_cache();
+    Ok(Value::Null)
 }
 
 /// `Klass.implements?("Repository")` for both engines: the class or a
@@ -104,40 +102,44 @@ fn vm_alias_method(class: Rc<Class>) -> Value {
     Value::NativeFunction(NativeFunction::new(
         "alias_method",
         Some(2),
-        move |args: &[Value]| -> Result<Value, String> {
-            let name_of = |arg: Option<&Value>, which: &str| -> Result<String, String> {
-                match arg {
-                    Some(Value::String(s)) | Some(Value::Symbol(s)) => Ok(s.to_string()),
-                    _ => Err(format!(
-                        "alias_method expects {which} as a string or symbol"
-                    )),
-                }
-            };
-            let new_name = name_of(args.first(), "the new name")?;
-            let old_name = name_of(args.get(1), "the existing name")?;
-            // Resolve into owned values FIRST. A `borrow()` temporary inside an
-            // `if let` scrutinee lives to the end of the statement, so borrowing
-            // mutably in the body panics.
-            let interpreted = class.methods.borrow().get(&old_name).cloned();
-            let compiled = class.vm_methods.borrow().get(&old_name).cloned();
-            match (interpreted, compiled) {
-                (Some(f), _) => {
-                    class.methods.borrow_mut().insert(new_name, f);
-                }
-                (None, Some(c)) => {
-                    class.insert_vm_method(new_name, c);
-                }
-                (None, None) => {
-                    return Err(format!(
-                        "alias_method: {:?} has no method {old_name:?}",
-                        class.name
-                    ));
-                }
-            }
-            class.invalidate_method_cache();
-            Ok(Value::Null)
-        },
+        move |args: &[Value]| alias_method(&class, args),
     ))
+}
+
+/// `Klass.alias_method(new, existing)` — and `obj.alias_method`, on its class.
+pub(crate) fn alias_method(class: &Rc<Class>, args: &[Value]) -> Result<Value, String> {
+    let name_of = |arg: Option<&Value>, which: &str| -> Result<String, String> {
+        match arg {
+            Some(Value::String(s)) | Some(Value::Symbol(s)) => Ok(s.to_string()),
+            _ => Err(format!("alias_method expects {which} name as a string")),
+        }
+    };
+    let new_name = name_of(args.first(), "the new")?;
+    let old_name = name_of(args.get(1), "the existing")?;
+    let missing = || format!("alias_method: method '{old_name}' not found");
+    if let Some(prim) = class.primitive {
+        return if crate::interpreter::executor::calls::user_methods::alias_user_method(
+            prim, new_name, &old_name,
+        ) {
+            Ok(Value::Null)
+        } else {
+            Err(missing())
+        };
+    }
+    // Resolve into owned values FIRST. A `borrow()` temporary inside an
+    // `if let` scrutinee lives to the end of the statement, so borrowing
+    // mutably in the body panics.
+    let interpreted = class.methods.borrow().get(&old_name).cloned();
+    let compiled = class.vm_methods.borrow().get(&old_name).cloned();
+    match (interpreted, compiled) {
+        (Some(f), _) => {
+            class.methods.borrow_mut().insert(new_name, f);
+        }
+        (None, Some(c)) => class.insert_vm_method(new_name, c),
+        (None, None) => return Err(missing()),
+    }
+    class.invalidate_method_cache();
+    Ok(Value::Null)
 }
 
 #[cfg(test)]
@@ -265,13 +267,6 @@ impl Vm {
         name: &str,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        if matches!(name, "find_each" | "in_batches" | "find_in_batches") {
-            // These run a block per batch; see `call_query_builder_method`.
-            return Err(RuntimeError::EngineFallback(
-                format!("query builder batch iteration '{}'", name),
-                span,
-            ));
-        }
         let mut interp = self.query_builder_interpreter();
         let member = interp.query_builder_member_access(name, span, object.clone())?;
         interp.auto_invoke_member(member, span)
@@ -294,14 +289,19 @@ impl Vm {
             unreachable!("call_query_builder_method on a non-builder");
         };
         match name {
-            // Batch iteration walks a keyset cursor and calls the block per
-            // record or per batch from inside the tree-walker; a compiled block
-            // cannot be run from there. The handler demotes.
+            // Batch iteration walks a keyset cursor; the block runs here, once
+            // per record or per batch.
             "find_each" | "in_batches" | "find_in_batches" => {
-                return Err(RuntimeError::EngineFallback(
-                    format!("query builder batch iteration '{}'", name),
-                    span,
-                ))
+                let _tenant = crate::interpreter::builtins::model::tenant_guard::check_builder(
+                    &qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>(),
+                    name,
+                )
+                .map_err(|e| RuntimeError::new(e, span))?;
+                return crate::interpreter::executor::stop_on_block_break(
+                    Interpreter::batch_iterate(qb, args, span, name, &mut |block, rows| {
+                        self.invoke_callable(block.clone(), &[rows], span).map(drop)
+                    }),
+                );
             }
             "each" | "map" | "filter" | "reduce" | "find" | "any?" | "all?" | "sort_by"
                 if args.iter().any(Value::is_callable) =>
@@ -581,18 +581,8 @@ impl Vm {
                 {
                     return Ok(value);
                 }
-                // Class reflection (`define_method`, `class_eval`, `send`, …) is
-                // implemented only in the tree-walker's member access, which owns
-                // the primitive-overlay and method-cache bookkeeping. The VM used
-                // to report "Cannot access property 'define_method'", so a script
-                // that ran fine under `--dev` failed under `--vm`. Punt via the
-                // same `EngineFallback` route the `method_missing` and
-                // state-machine carve-outs above use.
-                // `define_method` / `alias_method` are implemented here rather
-                // than punted, because a bytecode body is a `VmClosure` and the
-                // tree-walker's version only accepts a `Function` — and because
-                // `EngineFallback` only re-runs in serve mode, so a `--vm` script
-                // would have no fallback at all.
+                // `define_method` / `alias_method` take a bytecode body, a
+                // `VmClosure`, as well as the tree-walker's `Function`.
                 if name == "define_method" {
                     return Ok(vm_define_method(class.clone()));
                 }
@@ -602,15 +592,17 @@ impl Vm {
                 if name == "implements?" {
                     return Ok(class_implements_fn(class.clone()));
                 }
-                // The rest of the reflection surface (`class_eval`, `send`,
-                // `methods`, …) lives only in the tree-walker's member access,
-                // which owns the primitive-overlay bookkeeping. Punt via the same
-                // route the `method_missing` and state-machine carve-outs use.
+                // The rest of the reflection surface (`methods`, `to_s`,
+                // `respond_to?`, …) reads the class alone: the tree-walker's
+                // definitions answer for both engines. A *call* to `send`,
+                // `class_eval`, `define_method` or `alias_method` never gets
+                // here (`Vm::call_reflection`).
                 if is_class_reflection_member(name) {
-                    return Err(RuntimeError::EngineFallback(
-                        format!("class reflection member '{}'", name),
+                    return Interpreter::for_bound_body().evaluate_member_on_value(
+                        object.clone(),
+                        name,
                         span,
-                    ));
+                    );
                 }
                 // Dynamic finders resolve BEFORE `method_missing`, matching
                 // `class_member_access`. Resolving `method_missing` first sent
@@ -935,6 +927,42 @@ impl Vm {
         )
     }
 
+    /// Does `object` answer the members it does not have (`method_missing`)?
+    #[cold]
+    fn answers_missing(&self, object: &Value) -> bool {
+        match object {
+            Value::Instance(inst) => {
+                let class = &inst.borrow().class;
+                class.find_vm_method("method_missing").is_some()
+                    || class.find_method("method_missing").is_some()
+            }
+            Value::Class(class) => {
+                class.find_vm_static_method("method_missing").is_some()
+                    || class.find_static_method("method_missing").is_some()
+            }
+            _ => false,
+        }
+    }
+
+    /// The member a call with named arguments calls: a static method is read,
+    /// not run — read bare, one that needs no argument is called.
+    pub(crate) fn callee_member(
+        &mut self,
+        object: &Value,
+        name: &str,
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        if let Value::Class(class) = object {
+            if !Self::is_model_class_scope(class, name)
+                && (class.find_static_method(name).is_some()
+                    || class.find_vm_static_method(name).is_some())
+            {
+                return self.op_get_property(object, name, span);
+            }
+        }
+        self.op_get_property_member(object, name, span)
+    }
+
     /// The model persist/delete native a bare `record.<name>` would
     /// auto-invoke, when `name` is one: a model instance with no field of that
     /// name, and a native that runs with no arguments.
@@ -968,6 +996,27 @@ impl Vm {
         if matches!(object, Value::Future(_) | Value::Deferred(_)) {
             let resolved = Self::force_lazy_receiver(object, span)?;
             return self.op_get_property_member(&resolved, name, span);
+        }
+        // Read bare, a stubbed method is called.
+        if crate::interpreter::builtins::mock::stubs_active() {
+            if let Some((mock, spy)) = crate::interpreter::builtins::mock::stub_for(object, name) {
+                if spy {
+                    crate::interpreter::builtins::mock::record_call(&mock, name, &[]);
+                } else {
+                    return self.call_stub(mock, name);
+                }
+            }
+        }
+        // A method a compiled function gave a primitive type.
+        if crate::interpreter::executor::calls::user_methods::user_method_flags() != 0 {
+            if let Some(closure) =
+                crate::interpreter::executor::calls::user_methods::lookup_compiled_user_method(
+                    object, name,
+                )
+            {
+                self.push(object.clone());
+                return self.run_to_completion(|vm| vm.push_method_frame(closure, 0, None));
+            }
         }
         // `title.upcase`, `items.first`: a built-in zero-arg method read bare
         // on a string or an array is called here. `op_get_property` would wrap
@@ -1050,7 +1099,17 @@ impl Vm {
                 return Ok(self.pop());
             }
         }
-        let val = self.op_get_property(object, name, span)?;
+        let val = match self.op_get_property(object, name, span) {
+            Err(RuntimeError::NoSuchProperty(missing))
+                if missing.property == name && self.answers_missing(object) =>
+            {
+                let receiver_idx = self.stack.len();
+                self.push(object.clone());
+                return self
+                    .run_to_completion(|vm| vm.call_method_past_stubs(receiver_idx, 0, name));
+            }
+            other => other?,
+        };
         // Native methods (DateTime/Duration/Model instance wrappers, static
         // class methods like `DateTime.now`): bare access auto-invokes
         // zero-arg / auto-invocable functions — mirroring the tree-walker's
@@ -1058,7 +1117,7 @@ impl Vm {
         // already carry their receiver in the closure.
         if let Value::NativeFunction(func) = &val {
             if func.is_auto_invocable || func.arity == Some(0) {
-                return (func.func)(&[]).map_err(|msg| RuntimeError::new(msg, span));
+                return (func.func)(&[]).map_err(|msg| RuntimeError::from_native(msg, span));
             }
             return Ok(val);
         }

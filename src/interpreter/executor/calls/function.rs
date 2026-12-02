@@ -350,6 +350,9 @@ pub(crate) fn builtin_outranks_user_method(receiver: &Value, name: &str) -> bool
     }
 }
 
+/// A call's positional, named and block arguments.
+type CallArguments = (Vec<Value>, HashMap<String, Value>, Option<Value>);
+
 impl Interpreter {
     /// Direct invocation of a user-defined instance method: same
     /// arity/default handling as `call_value`'s `Function` arm, then
@@ -605,6 +608,9 @@ impl Interpreter {
         // already-evaluated value, then the generic call path below.
         let mut missing_hash_member: Option<String> = None;
         let mut member_call_name: Option<String> = None;
+        // A spied method called with named arguments: the real method takes
+        // them by name, and the spy's record of the call is written below.
+        let mut spied: Option<(Value, String)> = None;
         let callee_val = match &callee.kind {
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
                 // Mirror `evaluate_member`'s template-lenient `@ivar`
@@ -629,6 +635,11 @@ impl Interpreter {
                             return self.class_new(&class, arguments, span);
                         }
                     }
+                }
+
+                // `obj.send("name", args…)` is `obj.name(args…)`.
+                if name == "send" && !arguments.is_empty() && has_universal_send(&obj_val) {
+                    return self.evaluate_send(obj_val, arguments, span);
                 }
 
                 // `amount.with(cents: 600)` on a value object with no `with`
@@ -768,10 +779,7 @@ impl Interpreter {
                                 let result = crate::interpreter::executor::access::member::call_native_instance_method(
                                     &inst, &native, &arg_values,
                                 )
-                                .map_err(|msg| RuntimeError::General {
-                                    message: msg,
-                                    span,
-                                })?;
+                                .map_err(|msg| RuntimeError::from_native(msg, span))?;
                                 drop(_native_span);
                                 return Ok(result);
                             }
@@ -831,7 +839,20 @@ impl Interpreter {
                     // `row.key` reads (`hash_member_value`). The VM's
                     // CallMethod resolves a builtin name the same way.
                     Value::Hash(ref hash) => Self::hash_callee_value(hash, name, obj_val.clone()),
-                    other => self.evaluate_member_on_value(other, name, callee.span)?,
+                    other => {
+                        if !all_positional && crate::interpreter::builtins::mock::stubs_active() {
+                            spied = crate::interpreter::builtins::mock::stub_for(&other, name)
+                                .filter(|(_, spy)| *spy)
+                                .map(|(mock, _)| (mock, name.to_string()));
+                        }
+                        if spied.is_some() {
+                            crate::interpreter::builtins::mock::with_stubs_bypassed(|| {
+                                self.evaluate_member_on_value(other, name, callee.span)
+                            })?
+                        } else {
+                            self.evaluate_member_on_value(other, name, callee.span)?
+                        }
+                    }
                 }
             }
             _ => self.evaluate_callee(callee)?,
@@ -909,7 +930,27 @@ impl Interpreter {
             return self.call_value(callee_val, arg_values, span);
         }
 
-        let mut arg_values = Vec::new();
+        let (arg_values, named_args, block_arg) = self.evaluate_arguments(Vec::new(), arguments)?;
+
+        if let Some((mock, name)) = spied {
+            crate::interpreter::builtins::mock::record_labelled_call(
+                &mock,
+                &name,
+                &arg_values,
+                named_args.iter().map(|(k, v)| (k.as_str(), v.clone())),
+                block_arg.as_ref(),
+            );
+        }
+        self.call_value_with_named(callee_val, arg_values, named_args, block_arg, span)
+    }
+
+    /// A call's positional, named and block arguments, after the `arg_values`
+    /// that are already there (the left side of a pipe).
+    pub(crate) fn evaluate_arguments(
+        &mut self,
+        mut arg_values: Vec<Value>,
+        arguments: &[Argument],
+    ) -> RuntimeResult<CallArguments> {
         let mut named_args = HashMap::new();
         let mut block_arg: Option<Value> = None;
 
@@ -933,7 +974,85 @@ impl Interpreter {
             }
         }
 
-        self.call_value_with_named(callee_val, arg_values, named_args, block_arg, span)
+        Ok((arg_values, named_args, block_arg))
+    }
+
+    /// `obj.send("name", args…)` / `Klass.send(…)`: the call `name` would be,
+    /// callbacks, stubs and `method_missing` included, private methods too.
+    fn evaluate_send(
+        &mut self,
+        receiver: Value,
+        arguments: &[Argument],
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        let target = match &arguments[0] {
+            Argument::Positional(expr) => self.evaluate(expr)?,
+            _ => Value::Null,
+        };
+        let (Value::String(target) | Value::Symbol(target)) = target else {
+            return Err(RuntimeError::new(
+                "send expects a method name as first argument",
+                span,
+            ));
+        };
+
+        // Evaluated once; the callback interceptors read the values back
+        // through variables bound in a scope of their own.
+        let mut scope = Environment::with_enclosing(self.environment.clone());
+        let mut bound = Vec::with_capacity(arguments.len() - 1);
+        for (i, argument) in arguments[1..].iter().enumerate() {
+            let variable = format!("__soli_send_arg_{i}");
+            let read = Expr::new(ExprKind::Variable(variable.clone()), span);
+            let (value, argument) = match argument {
+                Argument::Positional(expr) => (self.evaluate(expr)?, Argument::Positional(read)),
+                Argument::Block(expr) => (self.evaluate(expr)?, Argument::Block(read)),
+                Argument::Named(named) => {
+                    let mut argument = named.clone();
+                    argument.value = read;
+                    (self.evaluate(&named.value)?, Argument::Named(argument))
+                }
+            };
+            scope.define(variable, value);
+            bound.push(argument);
+        }
+        let outer = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(scope)));
+        let result = self.call_member(receiver, &target, &bound, span);
+        self.environment = outer;
+        result
+    }
+
+    /// `receiver.name(arguments)` with the arguments read from variables.
+    fn call_member(
+        &mut self,
+        receiver: Value,
+        name: &str,
+        arguments: &[Argument],
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        if let Some(result) = self.run_model_call_hooks(&receiver, name, arguments, span)? {
+            return Ok(result);
+        }
+        let member = self.evaluate_member_on_value(receiver, name, span)?;
+        // A field's value, or a method already called by the read.
+        if arguments.is_empty() && !member.is_callable() {
+            return Ok(member);
+        }
+        let mut positional = Vec::new();
+        let mut named = HashMap::new();
+        let mut block = None;
+        for argument in arguments {
+            match argument {
+                Argument::Positional(expr) => positional.push(self.evaluate_callee(expr)?),
+                Argument::Block(expr) => block = Some(self.evaluate_callee(expr)?),
+                Argument::Named(argument) => {
+                    named.insert(
+                        argument.name.clone(),
+                        self.evaluate_callee(&argument.value)?,
+                    );
+                }
+            }
+        }
+        self.call_value_with_named(member, positional, named, block, span)
     }
 
     /// Intercept `SomeModel.create(data)` / `SomeModel.update(id, data)` when
@@ -1850,9 +1969,8 @@ impl Interpreter {
         inst.borrow_mut().set(machine.field.clone(), new_value);
 
         if persist {
-            let callee =
-                self.evaluate_member_on_value(Value::Instance(inst.clone()), "save", span)?;
-            self.call_value(callee, Vec::new(), span)?;
+            // `record.save()`: its callbacks run.
+            self.call_member(Value::Instance(inst.clone()), "save", &[], span)?;
         }
 
         for hook in sm::lookup_after(&class_name, &to_tag) {
@@ -1864,7 +1982,7 @@ impl Interpreter {
 
     /// Invoke a guard/before/after closure with `this`/`self` bound to the
     /// instance (the same binding `run_model_callbacks` uses).
-    fn run_sm_closure(
+    pub(crate) fn run_sm_closure(
         &mut self,
         inst: &Rc<RefCell<Instance>>,
         closure: &Rc<crate::interpreter::value::Function>,
@@ -1995,29 +2113,7 @@ impl Interpreter {
         if !class.is_model_subclass() {
             return Ok(None);
         }
-        // This path bypasses `bind_native_static_to_model_class`, which is where
-        // the columnar document-API gate normally fires, so apply it here too.
-        // A columnar store has no `_key` to page on.
-        if crate::interpreter::builtins::model::is_columnar_model(&class.name) {
-            return Err(RuntimeError::General {
-                message:
-                    crate::interpreter::builtins::model::columnar::columnar_no_document_api_error(
-                        &class.name,
-                        method_name,
-                    ),
-                span,
-            });
-        }
-
-        // `new_with_class` (not `new`) so soft-delete mode, STI discriminators
-        // and the model's named connection are picked up, exactly as they are
-        // for `Model.all` / `Model.where`.
-        let collection = crate::interpreter::builtins::model::class_name_to_collection(&class.name);
-        let qb = crate::interpreter::builtins::model::query::QueryBuilder::new_with_class(
-            class.name.clone(),
-            collection,
-            std::rc::Rc::new((**class).clone()),
-        );
+        let qb = model_batch_builder(class, method_name, span)?;
 
         // Positional and trailing-block arguments only; `find_each(x: 1)` is a
         // usage error rather than something to forward.
@@ -2036,13 +2132,8 @@ impl Interpreter {
             }
         }
 
-        self.call_query_builder_method(
-            soli_core::opaque::OpaqueCell::new(qb),
-            method_name,
-            args,
-            span,
-        )
-        .map(Some)
+        self.call_query_builder_method(qb, method_name, args, span)
+            .map(Some)
     }
 
     /// Implement `grouped(fn() { ... })` — run the block with a request-
@@ -2598,8 +2689,8 @@ impl Interpreter {
                 // Otherwise no-op so cheap builtins (`len`, `str`, …) don't
                 // flood the chart from inside iteration loops.
                 let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
-                let result = (native.func)(&all_args)
-                    .map_err(|msg| RuntimeError::General { message: msg, span })?;
+                let result =
+                    (native.func)(&all_args).map_err(|msg| RuntimeError::from_native(msg, span))?;
                 drop(_native_span);
 
                 Ok(result)
@@ -2797,7 +2888,7 @@ impl Interpreter {
                 // See call_value_with_named above — same whitelist gating.
                 let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
                 let result = (native.func)(&arguments)
-                    .map_err(|msg| RuntimeError::General { message: msg, span })?;
+                    .map_err(|msg| RuntimeError::from_native(msg, span))?;
                 drop(_native_span);
 
                 Ok(result)
@@ -2852,6 +2943,58 @@ pub(crate) fn overrides_model_native(obj_val: &Value, name: &str) -> bool {
             inst.class.is_model_subclass()
                 && !inst.fields.contains_key(name)
                 && inst.class.user_method_overrides_native(name)
+        }
+        _ => false,
+    }
+}
+
+/// The query `Model.find_each` / `.in_batches` walks: the class's whole
+/// collection.
+pub(crate) fn model_batch_builder(
+    class: &Rc<crate::interpreter::value::Class>,
+    method_name: &str,
+    span: Span,
+) -> RuntimeResult<soli_core::opaque::OpaqueCell> {
+    // This path bypasses `bind_native_static_to_model_class`, which is where
+    // the columnar document-API gate normally fires, so apply it here too.
+    // A columnar store has no `_key` to page on.
+    if crate::interpreter::builtins::model::is_columnar_model(&class.name) {
+        return Err(RuntimeError::General {
+            message: crate::interpreter::builtins::model::columnar::columnar_no_document_api_error(
+                &class.name,
+                method_name,
+            ),
+            span,
+        });
+    }
+    // `new_with_class` (not `new`) so soft-delete mode, STI discriminators
+    // and the model's named connection are picked up, exactly as they are
+    // for `Model.all` / `Model.where`.
+    let collection = crate::interpreter::builtins::model::class_name_to_collection(&class.name);
+    let qb = crate::interpreter::builtins::model::query::QueryBuilder::new_with_class(
+        class.name.clone(),
+        collection,
+        Rc::new((**class).clone()),
+    );
+    Ok(soli_core::opaque::OpaqueCell::new(qb))
+}
+
+/// Does `receiver.send(…)` reach the universal `send`? A class may define its
+/// own.
+pub(crate) fn has_universal_send(receiver: &Value) -> bool {
+    match receiver {
+        Value::Instance(inst) => {
+            let inst = inst.borrow();
+            !inst.fields.contains_key("send")
+                && inst.class.find_method("send").is_none()
+                && inst.class.find_vm_method("send").is_none()
+                && inst.class.find_native_method("send").is_none()
+        }
+        Value::Class(class) => {
+            class.find_static_method("send").is_none()
+                && class.find_vm_static_method("send").is_none()
+                && class.find_native_static_method("send").is_none()
+                && !class.static_fields.borrow().contains_key("send")
         }
         _ => false,
     }

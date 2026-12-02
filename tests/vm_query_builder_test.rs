@@ -192,21 +192,16 @@ fn the_interpreter_dispatches_class_level_find_each() {
 }
 
 #[test]
-fn the_vm_hands_class_level_find_each_back_to_the_interpreter() {
+fn the_vm_dispatches_class_level_find_each() {
     let run = run_script(CLASS_FIND_EACH, true);
     let all = format!("{}{}", run.stdout, run.stderr);
 
-    assert!(
-        all.contains("requires the interpreter"),
-        "the VM should ask for the interpreter: {all}"
-    );
+    assert!(!all.contains("requires the interpreter"), "{all}");
     assert_dispatched(&all);
 }
 
-/// The chained form rides the ordinary query-builder fallback, so it must
-/// demote for the same reason and with the same marker.
 #[test]
-fn the_vm_hands_chained_find_each_back_to_the_interpreter() {
+fn the_vm_dispatches_chained_find_each() {
     let source = r#"
 class Thing < Model
   static def walk() -> Any
@@ -223,9 +218,6 @@ print("seen=" + str(Thing.walk()))
 
     let vm = run_script(source, true);
     let all = format!("{}{}", vm.stdout, vm.stderr);
-    assert!(
-        all.contains("requires the interpreter"),
-        "the VM should ask for the interpreter: {all}"
-    );
+    assert!(!all.contains("requires the interpreter"), "{all}");
     assert_dispatched(&all);
 }

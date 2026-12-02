@@ -231,7 +231,7 @@ jobs:
         # test_floor: the number of tests that ran only goes up (tests/floors.txt).
         run: |
           set -o pipefail
-          cargo run --locked -- test --strict --max-pending 65 2>&1 | tee /tmp/specs.log
+          cargo run --locked -- test --strict --max-pending 64 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
 
       # A `pending("bug…")` whose spec passes is a fix nobody recorded, and a

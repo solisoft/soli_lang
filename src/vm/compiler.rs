@@ -215,6 +215,9 @@ pub struct Compiler {
     /// hoisted to function entry (`hoist_locals`). Each is taken when its
     /// statement is compiled (`take_in_place_decl`).
     pub in_place_decls: Vec<super::compiler_hoist::InPlaceDecl>,
+    /// The next lambda runs with another receiver than the code around it:
+    /// see [`Compiler::compile_call_argument`].
+    pub receiver_lambda: bool,
     /// A lambda the compiler made up to run an expression at a clean frame
     /// (`wrap_in_lambda`), called once, right where it is created.
     pub expr_wrapper: bool,
@@ -279,7 +282,7 @@ pub struct LoopContext {
     pub continue_locals_base: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ClassContext {
     pub has_superclass: bool,
 }
@@ -314,6 +317,7 @@ impl Compiler {
             kernels: None,
             column: 0,
             in_place_decls: Vec::new(),
+            receiver_lambda: false,
             expr_wrapper: false,
             promotion_guard: None,
         };
@@ -702,6 +706,10 @@ impl Compiler {
         let mut proto = compiler.proto;
         proto.upvalue_descriptors = compiler.upvalues;
         proto.is_method = true;
+        if !constructor {
+            proto.set_return_type(func.return_type.clone());
+            proto.decl_span = func.span.unwrap_or_default();
+        }
         check_jump_offsets(&proto)?;
 
         peephole_optimize_proto(&mut proto);
@@ -1648,6 +1656,7 @@ fn stack_effect(op: Op) -> i32 {
         Return => 0,
         // In place of `Null; Return`.
         BlockBreak => 1,
+        ThisOutsideClass => 1,
         // Collections.
         Array(n) | BuildString(n) | HashWithKeys(_, n) => 1 - n as i32,
         Hash(n) => 1 - 2 * n as i32,

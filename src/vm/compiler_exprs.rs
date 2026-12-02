@@ -232,10 +232,10 @@ impl Compiler {
             }
             ExprKind::Lambda {
                 params,
-                return_type: _,
+                return_type,
                 body,
             } => {
-                self.compile_lambda(params, body, line)?;
+                self.compile_lambda(params, return_type.as_deref(), body, expr.span)?;
             }
             ExprKind::If {
                 condition,
@@ -889,7 +889,7 @@ impl Compiler {
                 let mut argc = 0u8;
                 for arg in arguments {
                     if let Argument::Positional(expr) | Argument::Block(expr) = arg {
-                        self.compile_expr(expr)?;
+                        self.compile_call_argument(name, expr)?;
                         argc += 1;
                     }
                 }
@@ -939,7 +939,7 @@ impl Compiler {
                 for arg in arguments {
                     match arg {
                         Argument::Positional(expr) | Argument::Block(expr) => {
-                            self.compile_expr(expr)?;
+                            self.compile_call_argument(name, expr)?;
                             argc += 1;
                         }
                         Argument::Named(_) => unreachable!(),
@@ -1074,8 +1074,8 @@ impl Compiler {
         arguments: &[Argument],
         line: usize,
         leading: u8,
-        positional: fn(u8) -> Op,
-        named: fn(u8, u16) -> Op,
+        positional: impl Fn(u8) -> Op,
+        named: impl Fn(u8, u16) -> Op,
     ) -> CompileResult<()> {
         if arguments.len() + leading as usize > u8::MAX as usize {
             return Err(CompileError::new(
@@ -1192,6 +1192,34 @@ impl Compiler {
     fn compile_pipeline(&mut self, left: &Expr, right: &Expr, line: usize) -> CompileResult<()> {
         // x |> f(a, b) compiles as f(x, a, b)
         match &right.kind {
+            // `x |> Money.parse("EUR")` is the method call `Money.parse(x, "EUR")`:
+            // read as a property, a method that needs no argument was called
+            // and its result called with `x`.
+            ExprKind::Call { callee, arguments }
+                if matches!(callee.kind, ExprKind::Member { .. }) && arguments.len() < 255 =>
+            {
+                let ExprKind::Member { object, name } = &callee.kind else {
+                    unreachable!("the guard matched a member");
+                };
+                self.compile_expr(object)?;
+                self.compile_pipeline_method(left, name, arguments, line)?;
+            }
+            ExprKind::Member { object, name } => {
+                self.compile_expr(object)?;
+                self.compile_pipeline_method(left, name, &[], line)?;
+            }
+            // `xs |> map(f)`: the array's own method.
+            ExprKind::Call { callee, arguments }
+                if matches!(&callee.kind, ExprKind::Variable(name)
+                    if matches!(name.as_str(), "map" | "filter" | "each"))
+                    && arguments.len() < 255 =>
+            {
+                let ExprKind::Variable(name) = &callee.kind else {
+                    unreachable!("the guard matched a variable");
+                };
+                self.compile_expr(left)?;
+                self.compile_method_arguments(name, arguments, 0, line)?;
+            }
             ExprKind::Call { callee, arguments } => {
                 // Compile callee first, then left as first arg, then rest of args
                 self.compile_expr(callee)?;
@@ -1204,6 +1232,54 @@ impl Compiler {
                 self.compile_expr(left)?;
                 self.emit(Op::Call(1), line);
             }
+        }
+        Ok(())
+    }
+
+    /// The receiver is on the stack: `left`, then `arguments`, then the call.
+    fn compile_pipeline_method(
+        &mut self,
+        left: &Expr,
+        name: &str,
+        arguments: &[Argument],
+        line: usize,
+    ) -> CompileResult<()> {
+        self.compile_expr(left)?;
+        self.compile_method_arguments(name, arguments, 1, line)
+    }
+
+    /// The arguments and the call of `name`, on the receiver under `leading`
+    /// values already pushed.
+    fn compile_method_arguments(
+        &mut self,
+        name: &str,
+        arguments: &[Argument],
+        leading: u8,
+        line: usize,
+    ) -> CompileResult<()> {
+        let name_idx = self.add_string_constant(name);
+        if arguments.iter().any(|a| matches!(a, Argument::Named(_))) {
+            return self.compile_call_arguments_after(
+                arguments,
+                line,
+                leading,
+                |argc| Op::CallMethod(name_idx, argc, false),
+                |argc, names| Op::CallMethodNamed(name_idx, argc, names),
+            );
+        }
+        let mut block = false;
+        for argument in arguments {
+            if let Argument::Positional(expr) | Argument::Block(expr) = argument {
+                self.compile_expr(expr)?;
+            }
+            block = matches!(argument, Argument::Block(_));
+        }
+        let argc = leading + arguments.len() as u8;
+        let method_id = super::method_table::resolve_method_id(name);
+        if method_id != super::method_table::METHOD_UNKNOWN {
+            self.emit(Op::CallMethodById(name_idx, argc, method_id, block), line);
+        } else {
+            self.emit(Op::CallMethod(name_idx, argc, block), line);
         }
         Ok(())
     }
@@ -1224,8 +1300,11 @@ impl Compiler {
                     self.emit(Op::GetUpvalue(idx), line);
                 }
                 VariableAccess::Global(_) => {
-                    // `this` used outside a class — emit GetLocal(0) and let runtime error
-                    self.emit(Op::GetLocal(0), line);
+                    if self.template_mode {
+                        self.emit(Op::GetLocal(0), line);
+                    } else {
+                        self.emit(Op::ThisOutsideClass, line);
+                    }
                 }
             }
         }
@@ -1519,21 +1598,46 @@ impl Compiler {
         Ok(())
     }
 
+    /// An argument of `receiver.method(…)`. A block given to `instance_eval`,
+    /// `class_eval` or `define_method` is a method body: its `this` is the
+    /// receiver it runs on, not that of the code around it.
+    fn compile_call_argument(&mut self, method: &str, argument: &Expr) -> CompileResult<()> {
+        self.receiver_lambda = matches!(argument.kind, ExprKind::Lambda { .. })
+            && matches!(method, "instance_eval" | "class_eval" | "define_method");
+        self.compile_expr(argument)
+    }
+
     fn compile_lambda(
         &mut self,
         params: &[crate::ast::stmt::Parameter],
+        return_type: Option<&crate::ast::TypeAnnotation>,
         body: &[Stmt],
-        line: usize,
+        span: crate::span::Span,
     ) -> CompileResult<()> {
+        let line = span.line as usize;
         // Compile lambda as a nested function
-        let _dummy = self.start_function(FunctionType::Lambda, "<lambda>".to_string(), params);
+        let on_receiver = std::mem::take(&mut self.receiver_lambda);
+        let function_type = if on_receiver {
+            FunctionType::Method
+        } else {
+            FunctionType::Lambda
+        };
+        let _dummy = self.start_function(function_type, "<lambda>".to_string(), params);
+        if on_receiver && self.class_context.is_none() {
+            // `this` is the receiver: a bare name may be a method of it.
+            self.class_context = Some(super::compiler::ClassContext::default());
+        }
 
         self.begin_scope();
         self.emit_param_defaults(params)?;
         self.compile_function_body(body)?;
         self.end_scope(line);
 
-        let proto = self.finish_function(line);
+        let mut proto = self.finish_function(line);
+        if return_type.is_some() {
+            proto.set_return_type(return_type.cloned());
+            proto.decl_span = span;
+        }
         let upvalue_count = proto.upvalue_descriptors.len();
         let idx = self.add_constant(Constant::Function(Arc::new(proto)));
         self.emit(Op::Closure(idx), line);

@@ -18,10 +18,21 @@
   - A model call refuses an argument too many. `Model.delete_all({"stale": true})` dropped the filter and deleted every row; `count`, `all`, `sum`, `find_by` and `paginate` dropped theirs too. Filter with `where`.
   - `render_json(data, "404")`, `render_text` and `render_jsonp` refuse a status that is not an integer: they answered 200. `set_hsts(age, "yes")` and `V.array("int")` raise.
   - `get(path, options)` in a spec reads its options as the second argument too; they were ignored there.
+- **A lambda kept in a variable is a value, on the tree-walker too.** `g = fn() { 42 }` then `x = g` called it under `soli test`, `--dev` and in the scripts that ran there; production handed over the function. Write `g()`. A `def` read bare is still called.
+- **`alias_method` of a method that does not exist raises** on an instance, as on a class; it answered the message.
+- **A bare `obj.name` calls `method_missing`,** and the stub of a double; it answered a bound method.
 - **`soli test` draws no coverage verdict without `--coverage-min`.** It printed `❌ … below threshold 80%` and exited 0.
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **Stubs and spies work on the VM,** and are reached by a bare read, `send` and the pipe; a spied call keeps its named arguments.
+- **Reflection, `method_missing`, batches and state-machine hooks run on the VM.** `send`, `define_method`, `alias_method`, `instance_eval`, `class_eval`, `methods`, `find_each` and the transition hooks made the VM hand the whole action, or the whole script, to the tree-walker.
+- **A value thrown under `method_missing`, `send`, `instance_eval` or `class_eval` reaches the `catch` as it was thrown;** the tree-walker turned it into text ("Exception in method_missing: …"), so a `DomainError` was a 500.
+- **`pay!` of a state machine runs the model's callbacks;** it wrote the row past them.
+- **Declared return types of methods, lambdas and app functions are checked on the VM in specs;** only those of a script's own functions were.
+- **The two engines raise the same errors** for an iteration over a value without elements, a bad index, a missing block (`3.times(5)`) and `this` outside a class. A comprehension runs a query, as `for` does.
+- **`x |> map(f)` on a hash** runs the hash's `map`, on both engines, and a value that is not callable after `|>` raises the same error.
+- **`Klass.methods` and `Klass.respond_to?`** see the inherited and compiled static methods.
 - **`S3.list_objects` and `S3.list_buckets` raise for an answer that is not a listing;** a proxy's page or half a listing answered `[]`.
 - **`Cache.fetch` takes a cached `nil` for a hit;** it ran the block again. A TTL that is not a positive Int raises: `"60"` was ignored, `-1` was a TTL without end.
 - **SoliKV.** An answer cut in the middle was read as a whole one (`:12` of `:1234`); a length out of a broken answer was allocated; after a restart of SoliKV, up to 32 calls failed on its closed connections; `localhost` was tried on its first address only.

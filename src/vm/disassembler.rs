@@ -126,6 +126,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         }
         Op::Return => out.push_str("RETURN"),
         Op::BlockBreak => out.push_str("BLOCK_BREAK"),
+        Op::ThisOutsideClass => out.push_str("THIS_OUTSIDE_CLASS"),
         Op::Array(n) => out.push_str(&format!("ARRAY        {:>5}", n)),
         Op::ArrayPush => out.push_str("ARRAY_PUSH"),
         Op::AssignConst(idx) => {

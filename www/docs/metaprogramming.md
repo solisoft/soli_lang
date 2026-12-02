@@ -35,11 +35,13 @@ Greeter.define_method("whisper", fn() { "psst" })
 loud.whisper                                # => "psst"
 ```
 
-`class_eval` runs a block with `self` and `this` bound to the class. Inside, `define_method` writes to that class:
+`alias_method` of a method the class does not have raises.
+
+`class_eval` runs a block with `self` and `this` bound to the class. `self.define_method` writes to that class:
 
 ```soli
 Greeter.class_eval do
-  define_method("wave", fn() { "👋" })
+  self.define_method("wave", fn() { "👋" })
 end
 ```
 
@@ -134,7 +136,9 @@ recorder = Recorder.new()
 recorder.anything(1, 2, 3)   # "anything called with 3 argument(s)"
 ```
 
-A bare `obj.name` (no parentheses) evaluates to the bound method, not its result; call with `()`.
+A bare `recorder.total` calls it too, with no argument. Named arguments reach it as one hash, and a
+value it throws reaches the caller as it was thrown. A `static def method_missing` does the same for
+the class.
 
 ## Fields by name
 

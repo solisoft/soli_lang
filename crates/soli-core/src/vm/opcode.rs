@@ -116,6 +116,11 @@ pub enum Op {
     /// run ends with `RuntimeError::BlockBreak`, which the iterator's
     /// dispatch turns into nil.
     BlockBreak,
+    /// `this` in a function outside any class: the receiver it was called on
+    /// (`instance_eval(f)`, a function given to `define_method`), in slot 0.
+    /// Called as a function it has none, and slot 0 holds the function itself:
+    /// raise.
+    ThisOutsideClass,
 
     // --- Collections ---
     /// Build an array from N elements on the stack.

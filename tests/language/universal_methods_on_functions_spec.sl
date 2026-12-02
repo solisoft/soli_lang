@@ -4,8 +4,8 @@
 # `type(x) != "function" && !x.nil?`) rely on the nil? check not crashing when
 # a name accidentally resolves to a function.
 #
-# Note: functions with zero parameters auto-invoke on bare access, so these
-# tests use functions with parameters, whose value survives to member access.
+# Note: a `def` with no parameter is called by its bare name; a lambda kept in a
+# variable never is.
 
 def sum_of(a, b)
   a + b
@@ -32,6 +32,18 @@ describe("universal methods on functions") do
     test("responds to .inspect with \"<function>\"") do
       identity = |x| { x }
       assert_eq(identity.inspect, "<function>")
+    end
+
+    test("without parameters is still a value, wherever it is kept") do
+      take = fn(g) { g }
+      answer = fn() { 42 }
+      copy = answer
+      assert_eq(answer.class, "Function")
+      assert_eq(copy.class, "Function")
+      assert_eq(take(answer).class, "Function")
+      assert_eq([answer][0].class, "Function")
+      assert_eq(copy(), 42)
+      assert_eq(take(answer)(), 42)
     end
 
     test("is still callable after the universal methods ran") do

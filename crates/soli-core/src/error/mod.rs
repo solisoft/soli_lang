@@ -382,6 +382,13 @@ pub struct DebugCapture {
 // variant past that should be a decision, not an accident.
 const _: () = assert!(std::mem::size_of::<RuntimeError>() <= 48);
 
+thread_local! {
+    /// The error under the message a native is returning, between
+    /// [`RuntimeError::for_native`] and [`RuntimeError::from_native`].
+    static NATIVE_CAUSE: std::cell::RefCell<Option<(String, RuntimeError)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 impl RuntimeError {
     /// Sentinel embedded in the error message when `Model.find` (or any
     /// future "record not found" path) fails to locate a record. The HTTP
@@ -550,6 +557,26 @@ impl RuntimeError {
             Self::Thrown { span, .. } => *span,
             Self::General { span, .. } => *span,
             Self::Breakpoint(capture) | Self::WithEnv(capture) => capture.span,
+        }
+    }
+
+    /// This error as the message a native returns. A native answers a
+    /// `String`, so a value the user's code threw under it reached the caller
+    /// as text; [`Self::from_native`], which every engine calls on a native's
+    /// error, gives the error itself back.
+    pub fn for_native(self) -> String {
+        let message = self.to_string();
+        NATIVE_CAUSE.with(|cause| *cause.borrow_mut() = Some((message.clone(), self)));
+        message
+    }
+
+    /// The error a native's message stands for: the one [`Self::for_native`]
+    /// turned into it, else the message itself.
+    pub fn from_native(message: String, span: Span) -> Self {
+        let cause = NATIVE_CAUSE.with(|cause| cause.borrow_mut().take());
+        match cause {
+            Some((of, error)) if of == message => error,
+            _ => Self::General { message, span },
         }
     }
 

@@ -820,10 +820,8 @@ mod tests {
         assert_eq!(on_both(&helpers["nav"], &[]), Value::str("guest"));
         assert_eq!(decided(&helpers["nav"]), Some(false));
 
-        // A lambda handed to a helper that reads its parameter bare: the
-        // tree-walker calls any zero-argument function read bare from a
-        // variable, so that call goes there and both engines answer the
-        // lambda's value; the helper itself stays compiled.
+        // A lambda handed to a helper that reads its parameter bare is a
+        // value, on both engines; the helper stays compiled.
         let mut interpreter = crate::interpreter::Interpreter::new();
         let tokens = Scanner::new("callback = fn() { \"called\" }\n")
             .scan_tokens()
@@ -835,10 +833,21 @@ mod tests {
             .borrow()
             .get("callback")
             .expect("the lambda");
-        assert_eq!(
-            on_both(&helpers["kept"], std::slice::from_ref(&callback)),
-            Value::str("called")
-        );
+        // Not `on_both`: a function is equal to nothing, itself included.
+        let on_vm = on_view_vm(
+            "let x = kept(a0)",
+            &[
+                ("kept", Value::Function(Rc::clone(&helpers["kept"]))),
+                ("a0", callback.clone()),
+            ],
+        )
+        .expect("runs");
+        let on_tree_walker = crate::interpreter::Interpreter::for_bound_body()
+            .call_function_with_this(&helpers["kept"], None, vec![callback.clone()])
+            .expect("runs");
+        for answer in [on_vm, on_tree_walker] {
+            assert!(matches!(answer, Value::Function(func) if func.name == "<lambda>"));
+        }
         assert_eq!(decided(&helpers["kept"]), Some(true));
 
         // A compiled view reading the helper bare calls it.
@@ -890,7 +899,7 @@ mod tests {
         assert_eq!(on_both(&outer, &[]), Value::str("Ada"));
         assert_eq!(decided(&outer), Some(false));
 
-        let kept = helper("def kept()\n  f = fn() { 7 }\n  f\nend\n", &env);
+        let kept = helper("def kept()\n  f = fn() { 7 }\n  f()\nend\n", &env);
         assert_eq!(on_both(&kept, &[]), Value::Int(7));
         assert_eq!(decided(&kept), Some(false));
 

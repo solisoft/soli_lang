@@ -34,6 +34,24 @@ def text_length(text)
   text.length
 end
 
+def pipe_scale(x, factor)
+  x * factor
+end
+
+def pipe_with(x, &block)
+  block(x)
+end
+
+class PipeTill
+  static def add(a, b = 1)
+    a + b
+  end
+
+  def times(a, b = 2)
+    a * b
+  end
+end
+
 describe("Pipeline operator") do
   context("into a function") do
     test("passes the left value as the only argument") do
@@ -94,11 +112,35 @@ describe("Pipeline operator") do
 
   context("errors") do
     test("piping into a value that is not callable raises") do
-      # The two engines word it differently.
-      message = assert_raises() do
+      assert_raises("Cannot call non-function value") do
         5 |> 3
       end
-      assert_match(message, "non-function value|must be a function")
+    end
+
+    test("a method that does not exist raises") do
+      assert_raises("Cannot access property 'nope' on PipeTill") do
+        5 |> PipeTill.nope()
+      end
+    end
+  end
+
+  context("into a method") do
+    test("the value is the first argument") do
+      assert_eq(5 |> PipeTill.add(2), 7)
+      assert_eq(5 |> PipeTill.add(), 6)
+      assert_eq(5 |> new PipeTill().times(3), 15)
+    end
+
+    test("named arguments and a block follow it") do
+      assert_eq(5 |> PipeTill.add(b: 4), 9)
+      assert_eq(5 |> new PipeTill().times(b: 3), 15)
+      assert_eq(5 |> pipe_scale(factor: 3), 15)
+      assert_eq(5 |> pipe_with() { |x| x + 1 }, 6)
+      assert_eq([1, 2] |> map() { |x| x * 2 }, [2, 4])
+    end
+
+    test("map on a hash is the hash's own") do
+      assert_eq({"a": 1} |> map(fn(k, v) { [k, v + 1] }), {"a": 2})
     end
   end
 end

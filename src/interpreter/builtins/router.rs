@@ -812,9 +812,7 @@ pub fn register_router_builtins(env: &mut Environment) {
     );
 
     // router_openapi_options(options): the open document's settings. `nil`
-    // leaves them alone: in `openapi(name, -> { … })` the second argument is
-    // the routes, which reading it has already run (see `openapi` in the
-    // routes DSL prelude).
+    // leaves them alone.
     env.define(
         "router_openapi_options".to_string(),
         Value::NativeFunction(NativeFunction::new(

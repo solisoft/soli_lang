@@ -45,6 +45,12 @@ class SmOrder < Model
       this.receipt_sent = true
     end
   end
+
+  before_save(:stamp_total)
+
+  def stamp_total
+    @stamped = @total
+  end
 end
 
 def new_order(state, total)
@@ -272,6 +278,15 @@ describe("state machine") do
 
       assert_eq(order.pay!, true)
       assert_eq(SmOrder.find(order._key).paid?, true)
+    end
+
+    test("pay! runs the model's callbacks") do
+      order = SmOrder.create({"status": OrderState.Pending, "total": 5})
+      order.total = 8
+      order.pay!
+
+      assert_eq(order.stamped, 8)
+      assert_eq(SmOrder.find(order._key).stamped, 8)
     end
 
     test("pay without the bang changes nothing in the database") do

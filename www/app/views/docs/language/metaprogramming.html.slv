@@ -132,6 +132,7 @@ person.find_by_name("Alice")   # => "Finding person by name"
 person.find_by_email("a@b.c")  # => "Finding person by email"
 person.any_undefined_method     # => "Method 'any_undefined_method' was called"</code></pre>
         </div>
+        <p class="text-gray-400 mb-6">A bare read calls it too, with no argument. Named arguments reach it as one hash, and a value it throws reaches the caller as it was thrown. A <code class="text-orange-400">static def method_missing</code> does the same for the class.</p>
 
         <div class="rounded-xl bg-white/5 border border-white/10 p-5">
             <h3 class="text-lg font-semibold text-white mb-3">Implementation Notes</h3>
@@ -357,7 +358,7 @@ let posts = Post.published.where("author_id = @id", { "id": 42 }).all</code></pr
         </h2>
 
         <p class="text-gray-400 mb-4">
-            Create an alias for an existing method. Useful for AOP-style wrapping and maintaining backward compatibility.
+            Create an alias for an existing method. Useful for AOP-style wrapping and maintaining backward compatibility. A method the class does not have raises.
         </p>
 
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-6">

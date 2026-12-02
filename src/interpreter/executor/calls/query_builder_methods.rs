@@ -205,10 +205,11 @@ impl Interpreter {
             // Batch iteration. Must sit *above* the array passthrough below:
             // `each` and friends materialize the whole result set first, which
             // is exactly what these exist to avoid.
-            "find_each" => self.qb_batch_iterate(qb, arguments, span, "find_each", false),
-            "in_batches" | "find_in_batches" => {
-                self.qb_batch_iterate(qb, arguments, span, method_name, true)
-            }
+            "find_each" | "in_batches" | "find_in_batches" => super::super::stop_on_block_break(
+                Self::batch_iterate(&qb, arguments, span, method_name, &mut |block, rows| {
+                    self.call_value(block.clone(), vec![rows], span).map(drop)
+                }),
+            ),
             // Array passthrough: materialize the QueryBuilder once, then
             // dispatch the method to the resulting array. Lets has_many
             // relations behave Enumerable-style — user.posts.each(...),
@@ -1013,16 +1014,16 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
     /// while the scan runs -- which is exactly what a long data-correction job
     /// does to the collection it is correcting.
     ///
-    /// `per_batch` picks which shape the callback receives: one record at a
-    /// time (`find_each`) or the whole batch array (`in_batches`).
-    fn qb_batch_iterate(
-        &mut self,
-        qb: soli_core::opaque::OpaqueCell,
+    /// `find_each` hands `call` one record at a time, the others the whole
+    /// batch array. `call` runs the block on the engine that asked.
+    pub(crate) fn batch_iterate(
+        qb: &soli_core::opaque::OpaqueCell,
         arguments: Vec<Value>,
         span: Span,
         method_name: &str,
-        per_batch: bool,
+        call: &mut dyn FnMut(&Value, Value) -> RuntimeResult<()>,
     ) -> RuntimeResult<Value> {
+        let per_batch = method_name != "find_each";
         if arguments.is_empty() || arguments.len() > 2 {
             return Err(RuntimeError::General {
                 message: format!(
@@ -1105,10 +1106,10 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
 
             if per_batch {
                 let batch = Value::Array(Rc::new(RefCell::new(records)));
-                self.call_value(block.clone(), vec![batch], span)?;
+                call(&block, batch)?;
             } else {
                 for record in records {
-                    self.call_value(block.clone(), vec![record], span)?;
+                    call(&block, record)?;
                 }
             }
 

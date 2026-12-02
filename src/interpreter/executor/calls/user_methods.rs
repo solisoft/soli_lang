@@ -25,21 +25,48 @@
 //! of every other test in the binary down the slow path — the tests that count
 //! the ops a fast tier hands back would see it.
 
-use crate::interpreter::value::Function;
+use crate::interpreter::value::{Function, Value};
 pub use crate::interpreter::value::{PrimType, PRIM_TYPE_COUNT};
 use ahash::AHashMap;
 #[cfg(test)]
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
+
+use crate::vm::VmClosure;
 use std::sync::atomic::{AtomicU16, Ordering};
+
+/// A method some code gave a primitive type: a function of the tree-walker,
+/// which both engines run, or one a compiled function defined, which only the
+/// VM can.
+#[derive(Clone)]
+enum UserMethod {
+    Source(Rc<Function>),
+    Compiled(Rc<VmClosure>),
+}
+
+/// The primitive type of a receiver.
+pub fn prim_type_of(receiver: &Value) -> Option<PrimType> {
+    Some(match receiver {
+        Value::Int(_) => PrimType::Int,
+        Value::Float(_) => PrimType::Float,
+        Value::Bool(_) => PrimType::Bool,
+        Value::Null => PrimType::Null,
+        Value::Decimal(_) => PrimType::Decimal,
+        Value::String(_) => PrimType::String,
+        Value::Array(_) => PrimType::Array,
+        Value::Hash(_) => PrimType::Hash,
+        Value::Symbol(_) => PrimType::Symbol,
+        _ => return None,
+    })
+}
 
 /// One bit per `PrimType`. Zero means no user methods anywhere; every
 /// dispatch hook short-circuits in a single Relaxed load.
 pub static USER_METHOD_FLAGS: AtomicU16 = AtomicU16::new(0);
 
 thread_local! {
-    static USER_METHOD_TABLES: [RefCell<AHashMap<String, Rc<Function>>>; PRIM_TYPE_COUNT] =
+    static USER_METHOD_TABLES: [RefCell<AHashMap<String, UserMethod>>; PRIM_TYPE_COUNT] =
         std::array::from_fn(|_| RefCell::new(AHashMap::new()));
 }
 
@@ -83,14 +110,39 @@ pub fn lookup_user_method(t: PrimType, name: &str) -> Option<Rc<Function>> {
     if !has_user_methods(t) {
         return None;
     }
-    USER_METHOD_TABLES.with(|tables| tables[t as usize].borrow().get(name).cloned())
+    USER_METHOD_TABLES.with(|tables| match tables[t as usize].borrow().get(name) {
+        Some(UserMethod::Source(function)) => Some(function.clone()),
+        _ => None,
+    })
+}
+
+/// The method a compiled function gave `receiver`'s type, for the VM.
+#[inline]
+pub fn lookup_compiled_user_method(receiver: &Value, name: &str) -> Option<Rc<VmClosure>> {
+    let t = prim_type_of(receiver)?;
+    if !has_user_methods(t) {
+        return None;
+    }
+    USER_METHOD_TABLES.with(|tables| match tables[t as usize].borrow().get(name) {
+        Some(UserMethod::Compiled(closure)) => Some(closure.clone()),
+        _ => None,
+    })
 }
 
 /// Register a user method. Sets the appropriate flag bit so future lookups
 /// take the slow path. Once set, the bit is never cleared (rare and avoids races).
 pub fn register_user_method(t: PrimType, name: String, f: Rc<Function>) {
+    register(t, name, UserMethod::Source(f));
+}
+
+/// [`register_user_method`] for a function the VM compiled.
+pub fn register_compiled_user_method(t: PrimType, name: String, closure: Rc<VmClosure>) {
+    register(t, name, UserMethod::Compiled(closure));
+}
+
+fn register(t: PrimType, name: String, method: UserMethod) {
     USER_METHOD_TABLES.with(|tables| {
-        tables[t as usize].borrow_mut().insert(name, f);
+        tables[t as usize].borrow_mut().insert(name, method);
     });
     set_user_method_flag(t);
 }

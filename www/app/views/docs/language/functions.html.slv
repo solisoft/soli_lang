@@ -621,7 +621,7 @@ f.inspect    # "&lt;function&gt;"</code></pre>
 
         <div class="mt-4 p-4 rounded-lg bg-amber-500/10 border border-amber-500/20">
             <p class="text-amber-200/80 text-sm">
-                <strong>Zero-arg caveat:</strong> a zero-parameter function auto-invokes on bare access. <code>let g = fn() { 42 }; g.class</code> evaluates <code>g()</code> first, so <code>.class</code> sees the return value, not the function itself. Use a multi-arg function or reference <code>g</code> through a wrapper if you need to inspect the function value itself.
+                <strong>A bare name:</strong> a <code>def</code> without parameters is called by its name alone (<code>x = helper</code>). A lambda kept in a variable is a value: <code>g = fn() &lbrace; 42 }</code> then <code>g</code> is the function, and <code>g()</code> calls it.
             </p>
         </div>
     </section>

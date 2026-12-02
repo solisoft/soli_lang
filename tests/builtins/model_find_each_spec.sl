@@ -118,6 +118,18 @@ describe("find_each walks every record") do
     assert_eq(seen.sort(), ["b1", "b2", "b3"])
   end
 
+  test("break stops the walk") do
+    seed(["b1", "b2", "b3"])
+
+    seen = []
+    BatchItem.find_each do |item|
+      seen.push(item.name)
+      break
+    end
+
+    assert_eq(seen.length, 1)
+  end
+
   test("yields model instances") do
     seed(["b1"])
 

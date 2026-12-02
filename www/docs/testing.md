@@ -547,7 +547,7 @@ soli test --strict --engine vm --known-failures tests/vm-known-failures.txt
 A server started by `soli test` uses the VM either way. When an action fails there and
 succeeds on the interpreter, production answers with the interpreter's result and nothing
 shows; under `--strict --engine vm` the request raises in the spec, with the VM's error.
-`Mock.stub_class`, `stub_instance` and `spy_on` only work on the tree-walker.
+Doubles, stubs and spies work on both.
 
 `--known-failures FILE` lists the tests allowed to fail, one `file :: describe names test name`
 a line, `#` for comments:
@@ -751,7 +751,7 @@ end
 - Every call is recorded: `calls`, `calls_to(name)`, `call_count(name)`, `received?(name)`, `reset_calls`.
 - `assert_received(name)` / `assert_received(name, args)` and `assert_not_received(name)` throw a readable message on failure.
 - A message with no stub throws (`gateway received unexpected message refund`), so a typo fails loudly.
-- Call a double's methods **with parentheses** (`gateway.currency()`): a bare `gateway.currency` yields the bound method, not its result.
+- A bare `gateway.currency` calls the stub, as `gateway.currency()` does.
 
 ### Stubbing a real class
 

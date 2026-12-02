@@ -215,7 +215,6 @@ describe("Auto-invoke on user-defined methods") do
   end
 
   test("a zero-parameter lambda field is read, not invoked") do
-    pending("bug #1196: `action = box.action` calls a zero-parameter lambda field; only type(box.action) sees the Function")
     box = new ActionBox(fn() { "called" })
     assert_eq(type(box.action), "Function")
     action = box.action

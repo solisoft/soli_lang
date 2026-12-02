@@ -48,46 +48,18 @@ fn a_script_runs_on_the_vm_by_default() {
 }
 
 #[test]
-fn reflection_sends_a_script_to_the_tree_walker() {
-    // `methods` is one of the members the VM hands back at run time; a
-    // script cannot be replayed halfway, so the choice is made before it
-    // starts.
+fn reflection_stays_on_the_vm() {
     let dir = script(
-        "class A\n  def hi\n    \"hi\"\n  end\nend\nnames = new A().methods rescue nil\nprint(new A().hi())\n",
+        "class A\n  def hi\n    \"hi\"\n  end\nend\nnames = new A().methods rescue nil\nprint(new A().send(\"hi\"))\n",
     );
     let run = soli(dir.path(), &["s.sl"], true);
     assert_eq!(run.stdout, "hi\n", "{}", run.stderr);
-    assert!(
-        run.stderr
-            .contains("engine: tree-walker — the script uses `methods`"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 }
 
-#[test]
-fn send_sends_a_script_to_the_tree_walker() {
-    // The VM's `send` is not the tree-walker's (extra arguments, fields,
-    // defaults, thrown values), and the VM refuses it on a class, so a script
-    // calling it runs on the tree-walker, as up to 2.29.3.
-    let dir = script("class A\n  def hi\n    \"hi\"\n  end\nend\nprint(new A().send(\"hi\"))\n");
-    let run = soli(dir.path(), &["s.sl"], true);
-    assert_eq!(run.stdout, "hi\n", "{}", run.stderr);
-    assert!(
-        run.stderr
-            .contains("engine: tree-walker — the script uses `send`"),
-        "{}",
-        run.stderr
-    );
-}
-
-/// A script that calls `send` gives what `--tree` gives: on the VM, `send`
-/// answered a field, applied a default, kept an extra argument from being
-/// dropped and let a thrown value through unwrapped, and `Klass.send` called
-/// the static with full method semantics. A name the script binds in one
-/// function (`def describe(subscribe)`, `def configure(send = false)`) no
-/// longer keeps the builtin used elsewhere on the VM, where `subscribe` with a
-/// block stopped the script halfway, after its side effects.
+/// A script that calls `send` or a reflection member gives what `--tree`
+/// gives. A name the script binds in one function (`def describe(subscribe)`,
+/// `def configure(send = false)`) does not change what it means in another.
 #[test]
 fn send_and_reflection_scripts_match_the_tree_walker() {
     for source in [
@@ -333,7 +305,7 @@ fn the_native_fixtures_agree_across_engines() {
 }
 
 #[test]
-fn a_function_read_without_parentheses_keeps_the_tree_walker() {
+fn a_function_read_without_parentheses_is_called_unless_it_is_a_lambda() {
     // A `def` read bare is called on both engines (#631): the VM runs it.
     let source = "def helper\n  \"called\"\nend\nx = helper\nprint(x)\n";
     assert_same(source);
@@ -342,14 +314,20 @@ fn a_function_read_without_parentheses_keeps_the_tree_walker() {
     assert_eq!(run.stdout, "called\n");
     assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 
-    // A lambda kept in a variable and read bare is called by the tree-walker
-    // only, so a script doing it keeps running there.
-    let source = "helper = fn() { \"called\" }\nx = helper\nprint(x)\n";
+    // A lambda kept in a variable is a value on both: nothing to hand back.
+    let source = "helper = fn() { \"called\" }\nx = helper\nprint(x())\nprint(x.class)\n";
+    assert_same(source);
     let dir = script(source);
+    let run = soli(dir.path(), &["s.sl"], true);
+    assert_eq!(run.stdout, "called\nFunction\n");
+    assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
+
+    // A builtin of no parameter read bare still keeps the tree-walker.
+    let dir = script("x = session_id\nprint(x)\n");
     let run = soli(dir.path(), &["s.sl"], true);
     assert!(
         run.stderr
-            .contains("engine: tree-walker — the script calls `helper` without parentheses"),
+            .contains("engine: tree-walker — the script calls `session_id` without parentheses"),
         "{}",
         run.stderr
     );

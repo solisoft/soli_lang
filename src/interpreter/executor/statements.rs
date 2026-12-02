@@ -13,6 +13,20 @@ use crate::span::Span;
 
 use super::{ControlFlow, Interpreter, RuntimeResult};
 
+/// What both engines raise for a `for` or a comprehension over a value that
+/// has no elements. It names the offending value, so the user can see *which*
+/// scalar snuck in.
+pub(crate) fn not_iterable(value: &Value, span: Span) -> RuntimeError {
+    let message = match value {
+        Value::Null => "cannot iterate over null".to_string(),
+        Value::Int(n) => format!("cannot iterate over int {}", n),
+        Value::Float(n) => format!("cannot iterate over float {}", n),
+        Value::Bool(b) => format!("cannot iterate over bool {}", b),
+        other => format!("cannot iterate over {}", other.type_name()),
+    };
+    RuntimeError::type_error(message, span)
+}
+
 impl Interpreter {
     /// Execute a statement, returning control flow information.
     pub(crate) fn execute(&mut self, stmt: &Stmt) -> RuntimeResult<ControlFlow> {
@@ -551,18 +565,7 @@ impl Interpreter {
                     Some(crate::interpreter::executor::calls::string_methods::char_to_value(ch))
                 })
             }
-            _ => {
-                // Include the offending value in the message so the user can
-                // see *which* scalar snuck into the iterable slot.
-                let message = match &iter_value {
-                    Value::Null => "cannot iterate over null".to_string(),
-                    Value::Int(n) => format!("cannot iterate over int {}", n),
-                    Value::Float(n) => format!("cannot iterate over float {}", n),
-                    Value::Bool(b) => format!("cannot iterate over bool {}", b),
-                    other => format!("cannot iterate over {}", other.type_name()),
-                };
-                Err(RuntimeError::type_error(message, iterable.span))
-            }
+            _ => Err(not_iterable(&iter_value, iterable.span)),
         }
     }
 

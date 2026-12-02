@@ -7,7 +7,7 @@ pub(crate) mod literals;
 mod loop_capture;
 pub(crate) mod operators;
 pub(crate) mod pattern_matching;
-mod statements;
+pub(crate) mod statements;
 mod variables;
 
 pub use variables::{

@@ -119,6 +119,7 @@ src/interpreter/builtins/template.rs FILE_MTIME_CACHE
 src/interpreter/builtins/template.rs PUBLIC_URL_CACHE
 crates/soli-core/src/interpreter/value.rs METHOD_EPOCH
 crates/soli-core/src/regex_cache.rs LOCAL_CACHE
+crates/soli-core/src/error/mod.rs NATIVE_CAUSE
 src/serve/eui/tree.rs MEMOS
 src/serve/eui/tree.rs SWEEP
 src/serve/middleware.rs DEMOTED_MIDDLEWARE

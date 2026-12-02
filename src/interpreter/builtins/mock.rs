@@ -110,6 +110,30 @@ pub fn record_call(mock: &Value, name: &str, args: &[Value]) {
     }
 }
 
+/// [`record_call`] for a call with named arguments: they are recorded as one
+/// hash after the positional ones, then the block — what a `Mock` receives.
+pub fn record_labelled_call<'a>(
+    mock: &Value,
+    name: &str,
+    positional: &[Value],
+    named: impl Iterator<Item = (&'a str, Value)>,
+    block: Option<&Value>,
+) {
+    let mut args = positional.to_vec();
+    let mut named: Vec<(&str, Value)> = named.collect();
+    if !named.is_empty() {
+        // The tree-walker holds them unordered: one order for both engines.
+        named.sort_by(|a, b| a.0.cmp(b.0));
+        args.push(crate::interpreter::value::hash_from_pairs(
+            named
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value)),
+        ));
+    }
+    args.extend(block.cloned());
+    record_call(mock, name, &args);
+}
+
 /// The `Mock` standing in for `name` on `class` (or on one of its ancestors),
 /// if `Mock.stub_class` / `Mock.stub_instance` put one there.
 /// The bool is true for a spy: record the call, then run the real method.
@@ -129,6 +153,16 @@ pub fn lookup_stub(class: &Class, name: &str, instance: bool) -> Option<(Value, 
         }
         None
     })
+}
+
+/// [`lookup_stub`] for a receiver: a class answers its static methods, an
+/// instance its own.
+pub fn stub_for(receiver: &Value, name: &str) -> Option<(Value, bool)> {
+    match receiver {
+        Value::Class(class) => lookup_stub(class, name, false),
+        Value::Instance(inst) => lookup_stub(&inst.borrow().class, name, true),
+        _ => None,
+    }
 }
 
 /// Drop every stub of this thread (`Mock.unstub_all()`).

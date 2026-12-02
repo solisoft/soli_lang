@@ -80,7 +80,7 @@ fn compile_function_proto(
         type_params: Vec::new(),
         name: func.name.clone(),
         params: func.params.to_vec(),
-        return_type: None,
+        return_type: func.return_type.clone(),
         body: (*func.body).clone(),
         span: func.span.unwrap_or_default(),
     };
@@ -1159,6 +1159,12 @@ impl Vm {
         ) {
             return Ok(false);
         }
+        if crate::interpreter::builtins::mock::stubs_active()
+            && crate::interpreter::builtins::mock::stub_for(&self.stack[receiver_idx], name)
+                .is_some()
+        {
+            return Ok(false);
+        }
         let (closure, defining_class) = match self.user_method_target(receiver_idx, name)? {
             Some((closure, defining_class)) => (closure, Some(defining_class)),
             // A plain static of a tree-walker class (`Metrics.time`, a
@@ -1282,11 +1288,33 @@ impl Vm {
         if check_privacy {
             self.check_private_receiver(receiver_idx, name)?;
         }
+        if crate::interpreter::builtins::mock::stubs_active() {
+            self.take_stub_labelled(receiver_idx, labels, name);
+        }
         if name == "new" {
             if let Value::Class(class) = &self.stack[receiver_idx] {
                 if crate::interpreter::executor::access::member::intercepts_new(class) {
                     let class = class.clone();
                     return self.class_new_named(&class, receiver_idx, labels, span);
+                }
+            }
+        }
+
+        // `obj.send("name", k: v)` is `obj.name(k: v)`.
+        if name == "send" && matches!(labels.first(), Some(None)) {
+            let receiver = &self.stack[receiver_idx];
+            if crate::interpreter::executor::calls::function::has_universal_send(receiver) {
+                if let Value::String(target) | Value::Symbol(target) =
+                    self.stack[receiver_idx + 1].clone()
+                {
+                    self.stack.remove(receiver_idx + 1);
+                    return self.call_method_named(
+                        receiver_idx,
+                        &labels[1..],
+                        &target,
+                        false,
+                        span,
+                    );
                 }
             }
         }
@@ -1300,11 +1328,12 @@ impl Vm {
             return self.call_closure_with_slots(closure, slots, supplied, Some(defining_class));
         }
 
-        let instance_without_field = matches!(
-            &self.stack[receiver_idx],
-            Value::Instance(inst) if !inst.borrow().fields.contains_key(name)
-        );
-        if instance_without_field {
+        let packed = match &self.stack[receiver_idx] {
+            Value::Instance(inst) => !inst.borrow().fields.contains_key(name),
+            Value::Class(class) => Self::static_missing(class, name),
+            _ => false,
+        };
+        if packed {
             let (positional, named, block) = self.take_labelled_arguments(labels, span)?;
             let mut argc = positional.len();
             for value in positional {
@@ -1325,7 +1354,7 @@ impl Vm {
                 self.push(block);
                 argc += 1;
             }
-            return self.call_method_slow_path(receiver_idx, argc, name);
+            return self.call_method_past_stubs(receiver_idx, argc, name);
         }
 
         // A native static (`Xml.document("rss", version: "2.0")`) is bound,
@@ -1335,13 +1364,25 @@ impl Vm {
         let object = self.stack[receiver_idx].clone();
         let callee = match Self::callee_native(&object, name) {
             Some(bound) => bound,
-            None => self.op_get_property_member(&object, name, span)?,
+            None => self.callee_member(&object, name, span)?,
         };
         self.stack[receiver_idx] = callee;
         // The block keeps its label: `call_value_named` binds it to a
         // function's `&block` (or by `block_parameter`'s rule) and hands any
         // other callee a plain trailing slot (#667).
         self.call_value_named(labels.len(), labels, span)
+    }
+
+    /// Is `Klass.name(k: v)` answered by the class's `method_missing`?
+    fn static_missing(class: &Rc<Class>, name: &str) -> bool {
+        (class.find_vm_static_method("method_missing").is_some()
+            || class.find_static_method("method_missing").is_some())
+            && name != "new"
+            && class.find_static_method(name).is_none()
+            && class.find_vm_static_method(name).is_none()
+            && class.find_native_static_method(name).is_none()
+            && !class.static_fields.borrow().contains_key(name)
+            && !crate::vm::vm_classes::is_class_reflection_member(name)
     }
 
     fn call_native(
@@ -1469,7 +1510,7 @@ impl Vm {
 
         // Call the native function, in a flamegraph span as above.
         let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
-        let result = (native.func)(&args).map_err(|e| RuntimeError::new(e, span))?;
+        let result = (native.func)(&args).map_err(|e| RuntimeError::from_native(e, span))?;
         drop(_native_span);
         self.push(result);
         Ok(())
@@ -1524,7 +1565,7 @@ impl Vm {
         let result = (native.func)(&self.stack[callee_idx + 1..]);
         drop(native_span);
         self.stack.truncate(callee_idx);
-        let value = result.map_err(|e| RuntimeError::new(e, span))?;
+        let value = result.map_err(|e| RuntimeError::from_native(e, span))?;
         self.push(value);
         Ok(())
     }
@@ -2170,7 +2211,7 @@ impl Vm {
         let mut native_args = Vec::with_capacity(user_args.len() + 1);
         native_args.push(Value::Class(class.clone()));
         native_args.extend(user_args);
-        let result = (native.func)(&native_args).map_err(|e| RuntimeError::new(e, span))?;
+        let result = (native.func)(&native_args).map_err(|e| RuntimeError::from_native(e, span))?;
 
         if !after_names.is_empty() {
             let updated_id = (name == "update").then(|| native_args[1].clone());
@@ -2260,24 +2301,15 @@ impl Vm {
         Ok(true)
     }
 
-    /// State-machine guards and transition hooks are closures declared in the
-    /// model body, so they carry a captured environment the bytecode path cannot
-    /// reconstruct. Refuse so the tree-walker runs them, which is what happened
-    /// before instance methods ran on the VM at all.
-    ///
-    /// Guards and `before_transition` hooks run before the state is written, so
-    /// refusing here costs nothing. `after_transition` runs after the write, so
-    /// `sm_fire_event_vm` checks for those up front instead.
+    /// A guard or a transition hook: a closure declared in the model body, run
+    /// in its own environment, as a scope's body is (`model_class_scope`).
     fn run_sm_closure_vm(
         &mut self,
-        _inst: &Rc<RefCell<Instance>>,
-        closure: &Function,
+        inst: &Rc<RefCell<Instance>>,
+        closure: &Rc<Function>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        Err(RuntimeError::EngineFallback(
-            format!("state-machine closure '{}'", closure.name),
-            span,
-        ))
+        crate::interpreter::Interpreter::for_bound_body().run_sm_closure(inst, closure, span)
     }
 
     /// State-machine event/predicate on a model instance (`pay`, `pay!`,
@@ -2382,17 +2414,6 @@ impl Vm {
             }
         };
 
-        // `after_transition` hooks run once the new state is written (and, with
-        // `!`, persisted), so a refusal from inside that loop would arrive with
-        // the row already changed and the handler would repeat the write on the
-        // tree-walker. Decide now, while nothing has been mutated.
-        if !sm::lookup_after(&class_name, &to_tag).is_empty() {
-            return Err(RuntimeError::EngineFallback(
-                format!("after_transition hook on '{}'", class_name),
-                span,
-            ));
-        }
-
         if let Some(guard) = sm::lookup_guard(&class_name, event) {
             let v = self.run_sm_closure_vm(inst, &guard, span)?;
             if matches!(v, Value::Bool(false) | Value::Null) {
@@ -2429,23 +2450,12 @@ impl Vm {
         inst.borrow_mut().set(machine.field.clone(), new_value);
 
         if persist {
-            // Bound before the call: an `if let` on `inst.borrow()` keeps the
-            // borrow alive through its body, and `save` borrows `inst`
-            // mutably (callbacks, the DB write).
-            let save = inst.borrow().class.find_native_method("save");
-            if let Some(native) = save {
-                let receiver_idx = self.stack.len();
-                self.push(Value::Instance(inst.clone()));
-                self.call_model_instance_native(
-                    inst.clone(),
-                    native,
-                    receiver_idx,
-                    0,
-                    "save",
-                    span,
-                )?;
-                let _ = self.pop();
-            }
+            let receiver = Value::Instance(inst.clone());
+            self.run_to_completion(|vm| {
+                let receiver_idx = vm.stack.len();
+                vm.push(receiver);
+                vm.call_method_slow_path(receiver_idx, 0, "save")
+            })?;
         }
 
         for hook in sm::lookup_after(&class_name, &to_tag) {
@@ -2604,7 +2614,7 @@ impl Vm {
                 init_args.push(instance_val.clone());
                 init_args.extend(self.stack[callee_idx + 1..].iter().cloned());
                 self.stack.truncate(callee_idx);
-                (init.func)(&init_args).map_err(|e| RuntimeError::new(e, span))?;
+                (init.func)(&init_args).map_err(|e| RuntimeError::from_native(e, span))?;
                 self.push(instance_val);
                 return Ok(());
             }
@@ -2707,7 +2717,7 @@ impl Vm {
             Constructor::Native(init) => {
                 let call_args: Vec<Value> = self.stack[receiver_idx..].to_vec();
                 self.stack.truncate(receiver_idx + 1);
-                (init.func)(&call_args).map_err(|e| RuntimeError::new(e, span))?;
+                (init.func)(&call_args).map_err(|e| RuntimeError::from_native(e, span))?;
             }
             Constructor::Absent => {
                 if let Some(refusal) = class.argument_refusal(argc) {
@@ -3105,6 +3115,74 @@ impl Vm {
         argc: usize,
         name: &str,
     ) -> Result<(), RuntimeError> {
+        if crate::interpreter::builtins::mock::stubs_active() {
+            self.take_stub(receiver_idx, argc, name);
+        }
+        self.call_method_past_stubs(receiver_idx, argc, name)
+    }
+
+    /// A method a test stubbed (`Mock.stub_class`, `stub_instance`) is asked of
+    /// its double, put in the receiver's place; a spied one (`Mock.spy_*`) is
+    /// recorded there and runs.
+    #[cold]
+    pub(crate) fn take_stub(&mut self, receiver_idx: usize, argc: usize, name: &str) {
+        let Some((mock, spy)) =
+            crate::interpreter::builtins::mock::stub_for(&self.stack[receiver_idx], name)
+        else {
+            return;
+        };
+        if spy {
+            let args = &self.stack[receiver_idx + 1..receiver_idx + 1 + argc];
+            crate::interpreter::builtins::mock::record_call(&mock, name, args);
+        } else {
+            self.stack[receiver_idx] = mock;
+        }
+    }
+
+    /// [`Self::take_stub`] for a call with labelled arguments.
+    #[cold]
+    fn take_stub_labelled(
+        &mut self,
+        receiver_idx: usize,
+        labels: &[Option<crate::interpreter::value::SoliStr>],
+        name: &str,
+    ) {
+        use crate::interpreter::builtins::mock;
+        let Some((double, spy)) = mock::stub_for(&self.stack[receiver_idx], name) else {
+            return;
+        };
+        if !spy {
+            self.stack[receiver_idx] = double;
+            return;
+        }
+        let args = &self.stack[receiver_idx + 1..];
+        let mut positional = Vec::new();
+        let mut named = Vec::new();
+        let mut block = None;
+        for (value, label) in args.iter().zip(labels) {
+            match label.as_deref() {
+                None => positional.push(value.clone()),
+                Some(super::chunk::BLOCK_LABEL) => block = Some(value),
+                Some(label) => named.push((label, value.clone())),
+            }
+        }
+        mock::record_labelled_call(&double, name, &positional, named.into_iter(), block);
+    }
+
+    /// The double's answer to a stubbed method read without parentheses.
+    #[cold]
+    pub(crate) fn call_stub(&mut self, mock: Value, name: &str) -> Result<Value, RuntimeError> {
+        let receiver_idx = self.stack.len();
+        self.push(mock);
+        self.run_to_completion(|vm| vm.call_method_past_stubs(receiver_idx, 0, name))
+    }
+
+    pub(crate) fn call_method_past_stubs(
+        &mut self,
+        receiver_idx: usize,
+        argc: usize,
+        name: &str,
+    ) -> Result<(), RuntimeError> {
         #[cfg(test)]
         SLOW_PATH_CALLS.with(|calls| calls.set(calls.get() + 1));
         if matches!(self.stack[receiver_idx], Value::QueryBuilder(_)) {
@@ -3149,16 +3227,17 @@ impl Vm {
                     let span = self.current_span();
                     return self.call_model_transaction_block(receiver_idx, span);
                 }
-                // Batch iteration runs the block once per record while walking a
-                // keyset cursor, which is query-builder machinery the VM does
-                // not implement (see the `Value::QueryBuilder` arm in
-                // `vm_classes.rs`). Demote the handler rather than failing it:
-                // without this the call dies with "Cannot access property".
                 if matches!(name, "find_each" | "in_batches" | "find_in_batches") {
-                    return Err(RuntimeError::EngineFallback(
-                        format!("model batch iteration '{}'", name),
-                        self.current_span(),
-                    ));
+                    let span = self.current_span();
+                    let qb = crate::interpreter::executor::calls::function::model_batch_builder(
+                        &class, name, span,
+                    )?;
+                    let args = self.stack.split_off(receiver_idx + 1);
+                    self.stack.truncate(receiver_idx);
+                    let result =
+                        self.call_query_builder_method(Value::QueryBuilder(qb), name, args, span)?;
+                    self.push(result);
+                    return Ok(());
                 }
                 if matches!(name, "create" | "update") {
                     let span = self.current_span();
@@ -3270,36 +3349,13 @@ impl Vm {
                 }
             }
         }
-        // `obj.send("name", args…)` calls `name` with the rest of the
-        // arguments, unless the class defines a `send` of its own — the
-        // tree-walker's universal `send`. Without it a policy that dispatched
-        // on the action (`policy.send(action + "?")`) failed on the VM and
-        // sent its `before_action`, and the actions behind it, to the
-        // interpreter for good.
-        if name == "send" && argc >= 1 {
-            if let Value::Instance(inst) = &self.stack[receiver_idx] {
-                let class = inst.borrow().class.clone();
-                let own_send = class.find_vm_method_with_class("send").is_some()
-                    || class.find_method("send").is_some()
-                    || class.find_native_method("send").is_some();
-                if !own_send {
-                    let target = match &self.stack[receiver_idx + 1] {
-                        Value::String(s) | Value::Symbol(s) => Some(s.clone()),
-                        _ => None,
-                    };
-                    if let Some(target) = target {
-                        self.stack.remove(receiver_idx + 1);
-                        return self.call_method_slow_path(receiver_idx, argc - 1, &target);
-                    }
-                }
-            }
+        if matches!(
+            name,
+            "send" | "define_method" | "alias_method" | "instance_eval" | "class_eval"
+        ) && self.call_reflection(receiver_idx, argc, name)?
+        {
+            return Ok(());
         }
-        // `Klass.send(...)` is not re-dispatched here: it falls to the class
-        // reflection refusal (`is_class_reflection_member`), and `soli serve`
-        // re-runs the action on the tree-walker, whose `send` is a native: a
-        // value thrown through it reaches the caller as a message.
-        // Calling the static from here answered a `DomainError` thrown
-        // through it with a 422 in production and a 500 under `--dev`.
         let compiled = match &self.stack[receiver_idx] {
             Value::Instance(inst) => {
                 let class = inst.borrow().class.clone();
@@ -3515,6 +3571,100 @@ impl Vm {
                         | "method_missing"
                 ),
         )
+    }
+
+    /// The reflection calls that need this VM: `send`, which calls another
+    /// method with the rest of the arguments, `define_method` and
+    /// `alias_method`, which take a compiled body, and `instance_eval` /
+    /// `class_eval`, whose block runs here with the receiver as `this`.
+    /// `false` when the class has a method of its own by that name, or the
+    /// call is not one of these.
+    #[cold]
+    fn call_reflection(
+        &mut self,
+        receiver_idx: usize,
+        argc: usize,
+        name: &str,
+    ) -> Result<bool, RuntimeError> {
+        let (class, instance) = match &self.stack[receiver_idx] {
+            Value::Class(class) => {
+                let own = class.find_static_method(name).is_some()
+                    || class.find_vm_static_method(name).is_some()
+                    || class.find_native_static_method(name).is_some()
+                    || class.static_fields.borrow().contains_key(name);
+                if own {
+                    return Ok(false);
+                }
+                (class.clone(), false)
+            }
+            Value::Instance(inst) => {
+                let inst = inst.borrow();
+                let class = inst.class.clone();
+                let own = inst.fields.contains_key(name)
+                    || class.find_vm_method_with_class(name).is_some()
+                    || class.find_method(name).is_some()
+                    || class.find_native_method(name).is_some();
+                if own {
+                    return Ok(false);
+                }
+                (class, true)
+            }
+            _ => return Ok(false),
+        };
+        match name {
+            "send" => {
+                let target = match self.stack[receiver_idx + 1..].first() {
+                    Some(Value::String(s) | Value::Symbol(s)) => s.clone(),
+                    _ => return Ok(false),
+                };
+                self.stack.remove(receiver_idx + 1);
+                // A field, a relation, a static value: read, as the bare
+                // member is.
+                let field = match &self.stack[receiver_idx] {
+                    Value::Instance(inst) => inst.borrow().fields.contains_key(target.as_str()),
+                    Value::Class(class) => {
+                        class.static_fields.borrow().contains_key(target.as_str())
+                    }
+                    _ => false,
+                };
+                if field && argc == 1 {
+                    let object = self.pop();
+                    let span = self.current_span();
+                    let value = self.op_get_property_member(&object, &target, span)?;
+                    self.push(value);
+                    return Ok(true);
+                }
+                self.call_method_slow_path(receiver_idx, argc - 1, &target)?;
+            }
+            "define_method" | "alias_method" => {
+                let span = self.current_span();
+                if argc != 2 {
+                    return Err(RuntimeError::wrong_arity(2, argc, span));
+                }
+                let args = &self.stack[receiver_idx + 1..];
+                let result = if name == "define_method" {
+                    crate::vm::vm_classes::define_method(&class, args)
+                } else {
+                    crate::vm::vm_classes::alias_method(&class, args)
+                }
+                .map_err(|message| RuntimeError::new(message, span))?;
+                self.stack.truncate(receiver_idx);
+                self.push(result);
+            }
+            _ => {
+                let block = match self.stack[receiver_idx + 1..].first() {
+                    Some(Value::VmClosure(closure))
+                        if argc == 1 && instance == (name == "instance_eval") =>
+                    {
+                        closure.clone()
+                    }
+                    _ => return Ok(false),
+                };
+                self.stack.truncate(receiver_idx + 1);
+                self.push_method_frame(block, 0, Some(class))?;
+            }
+        }
+        Ok(true)
     }
 
     /// `obj.name(args…)` answered by the instance's `method_missing`, the

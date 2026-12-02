@@ -772,7 +772,16 @@ impl Interpreter {
             let (start, end) = self.evaluate_range_bounds(left, right, range.span)?;
             return Ok((Box::new((start..end).map(Value::Int)), Some(range.span)));
         }
-        match self.evaluate(iterable)? {
+        let value = match self.evaluate(iterable)? {
+            // `[p.title for p in Post.where(…)]`: run the query, as `for` does.
+            Value::QueryBuilder(qb) => crate::interpreter::builtins::model::query_rows(&qb)
+                .map_err(|message| RuntimeError::new(message, iterable.span))?,
+            deferred @ Value::Deferred(_) => deferred
+                .force_checked()
+                .map_err(|message| RuntimeError::new(message, iterable.span))?,
+            other => other,
+        };
+        match value {
             Value::Array(arr) => {
                 let items: Vec<Value> = arr.borrow().iter().cloned().collect();
                 Ok((Box::new(items.into_iter()), None))
@@ -790,7 +799,10 @@ impl Interpreter {
                 let keys: Vec<Value> = hash.borrow().keys().map(|key| key.to_value()).collect();
                 Ok((Box::new(keys.into_iter()), None))
             }
-            _ => Err(RuntimeError::type_error("expected array", iterable.span)),
+            other => Err(crate::interpreter::executor::statements::not_iterable(
+                &other,
+                iterable.span,
+            )),
         }
     }
 
@@ -918,6 +930,9 @@ impl Interpreter {
         // Check user-defined functions/methods and native functions with 0 required params.
         // Use call_value to properly handle default parameter values.
         let should_auto_invoke = match &val {
+            // A lambda is a value: a variable that holds one hands it over, as
+            // on the VM (`auto_invocable`). Only a `def` is called by its name.
+            Value::Function(func) if func.name == "<lambda>" && !func.is_method => false,
             // For member access, only auto-invoke class methods, not lambda fields
             Value::Function(func) => {
                 (matches!(ctx, AutoInvokeContext::Variable) || func.is_method)

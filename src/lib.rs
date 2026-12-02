@@ -723,22 +723,13 @@ fn log_engine(choice: &str) {
 /// Only `soli serve` can take a request back and replay it on the
 /// interpreter; a script that hit one halfway would stop with an error after
 /// doing half its work. So it is decided before anything runs, from the
-/// source. The list mirrors the VM's refusals: class reflection
-/// (`vm_classes::is_class_reflection_member`), batch iteration
-/// (`find_each`, `in_batches`, `find_in_batches`), `method_missing`, model
-/// callbacks given as closures, state machines and `subscribe` with a block.
-/// A dynamic finder (`User.find_by_email`) runs on the VM, on the same path
-/// as `find_by`.
-///
-/// `send` and `methods` count too, on any receiver: the VM's instance `send`
-/// is not the tree-walker's (it raises on extra arguments, answers a field,
-/// applies defaults and lets a thrown value through unwrapped), and the VM
-/// refuses a class's. A name counts whether the program uses it after a `.`
-/// or bare, and whether or not the program binds it somewhere itself: one
-/// set of names for the whole program cannot tell a `def subscribe(topic)` in
-/// one function from the global `subscribe` in another, and a wrong guess
-/// stopped the script halfway, after its side effects, instead of costing
-/// speed.
+/// source: the class-body DSL (`validates`, `state_machine`, callbacks…), which
+/// the VM compiles as plain calls, and `subscribe` with a block. The name
+/// counts whether the program uses it after a `.` or bare, and whether or not
+/// the program binds it somewhere itself: one set of names for the whole
+/// program cannot tell a `def subscribe(topic)` in one function from the
+/// global `subscribe` in another, and a wrong guess stopped the script
+/// halfway, after its side effects, instead of costing speed.
 pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
     use ast::expr::ExprKind;
     use ast::stmt::StmtKind;
@@ -749,9 +740,7 @@ pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
             return;
         }
         if let StmtKind::Class(class) = &stmt.kind {
-            if class.methods.iter().any(|m| m.name == "method_missing") {
-                reason = Some("`method_missing`".to_string());
-            } else if let Some(name) = class_body_dsl(class) {
+            if let Some(name) = class_body_dsl(class) {
                 // The VM compiles a class body's DSL calls as plain calls:
                 // `validates(...)` would miss the class it declares on.
                 reason = Some(format!("a class-body `{name}`"));
@@ -763,51 +752,18 @@ pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
         if found.is_some() {
             return;
         }
-        let (name, receiver) = match &expr.kind {
-            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
-                (name.as_str(), Some(object))
-            }
-            ExprKind::Variable(name) => (name.as_str(), None),
+        let name = match &expr.kind {
+            ExprKind::Member { name, .. }
+            | ExprKind::SafeMember { name, .. }
+            | ExprKind::Variable(name) => name,
             _ => return,
         };
-        let on_a_class = receiver.is_some_and(|object| {
-            matches!(&object.kind, ExprKind::Variable(n) if n.starts_with(char::is_uppercase))
-        });
-        let hit = match name {
-            "class_eval" | "instance_eval" | "send" | "methods" | "subscribe" => true,
-            "respond_to?" | "inspect" | "to_s" | "to_string" => on_a_class,
-            other => vm_refuses_by_name(other),
-        };
-        if hit {
+        if name == "subscribe" {
             found = Some(format!("`{name}`"));
         }
     };
     ast::walk::walk_program(program, &mut on_stmt, &mut on_expr);
     reason.or(found)
-}
-
-/// Names the VM refuses on any receiver: batch iteration, state machines and
-/// model callbacks given as closures.
-fn vm_refuses_by_name(name: &str) -> bool {
-    matches!(
-        name,
-        "find_each"
-            | "in_batches"
-            | "find_in_batches"
-            | "state_machine"
-            | "after_transition"
-            | "before_transition"
-            | "before_save"
-            | "after_save"
-            | "before_create"
-            | "after_create"
-            | "before_update"
-            | "after_update"
-            | "before_delete"
-            | "after_delete"
-            | "before_validation"
-            | "after_validation"
-    )
 }
 
 /// The first class-body DSL call of `class` or of a class nested in it.
@@ -833,16 +789,15 @@ fn class_body_call(stmt: &ast::Stmt) -> Option<&str> {
     }
 }
 
-/// A bare name the tree-walker would call and the VM would not: a lambda
-/// with no required parameter kept in a variable, read without `()`
-/// (`x = helper`). A `def` read bare is called on both engines.
+/// A bare name the tree-walker would call and the VM would not: a builtin
+/// that takes no argument and is not called bare there (`x = session_id`). A
+/// `def` read bare is called on both engines, a lambda kept in a variable on
+/// neither.
 ///
-/// The tree-walker calls it; the VM — and so `soli serve` in production —
-/// hands over the function itself. Scripts were written against the
-/// tree-walker, so one that relies on this keeps running there. Names the
-/// script binds as a variable or a parameter are taken to be those, which
-/// misses a name used both ways; the cost of a wrong guess the other way is
-/// only speed.
+/// Scripts were written against the tree-walker, so one that relies on this
+/// keeps running there. Names the script binds as a variable or a parameter
+/// are taken to be those, which misses a name used both ways; the cost of a
+/// wrong guess the other way is only speed.
 pub fn bare_call_reason(
     program: &ast::Program,
     zero_arg_builtin: &dyn Fn(&str) -> bool,
@@ -851,31 +806,17 @@ pub fn bare_call_reason(
     use ast::stmt::StmtKind;
     use std::collections::HashSet;
 
-    let no_required = |params: &[ast::Parameter]| params.iter().all(|p| p.default_value.is_some());
-
-    // Functions the tree-walker would call bare, and names that are plainly
-    // variables.
-    let callable: std::cell::RefCell<HashSet<String>> = Default::default();
+    // Names that are plainly variables.
     let variables: std::cell::RefCell<HashSet<String>> = Default::default();
     let mut on_stmt = |stmt: &ast::Stmt| match &stmt.kind {
-        // A `def` read bare is called on both engines now (the VM's
-        // `AutoInvoke` / `SelfOrGlobal`): only a lambda kept in a variable
-        // still differs (#600, #631).
         StmtKind::Function(decl) => {
             for p in &decl.params {
                 variables.borrow_mut().insert(p.name.clone());
             }
         }
-        StmtKind::Let {
-            name, initializer, ..
-        } => match initializer.as_ref().map(|e| &e.kind) {
-            Some(ExprKind::Lambda { params, .. }) if no_required(params) => {
-                callable.borrow_mut().insert(name.clone());
-            }
-            _ => {
-                variables.borrow_mut().insert(name.clone());
-            }
-        },
+        StmtKind::Let { name, .. } => {
+            variables.borrow_mut().insert(name.clone());
+        }
         StmtKind::For {
             variable,
             index_variable,
@@ -903,17 +844,10 @@ pub fn bare_call_reason(
         ExprKind::Call { callee, .. } => {
             not_bare.insert(&**callee as *const ast::Expr);
         }
-        ExprKind::Assign { target, value } => {
+        ExprKind::Assign { target, .. } => {
             not_bare.insert(&**target as *const ast::Expr);
             if let ExprKind::Variable(name) = &target.kind {
-                match &value.kind {
-                    ExprKind::Lambda { params, .. } if no_required(params) => {
-                        callable.borrow_mut().insert(name.clone());
-                    }
-                    _ => {
-                        variables.borrow_mut().insert(name.clone());
-                    }
-                }
+                variables.borrow_mut().insert(name.clone());
             }
         }
         ExprKind::CompoundAssign { target, .. } => {
@@ -932,10 +866,7 @@ pub fn bare_call_reason(
     bare.into_iter()
         .filter(|(ptr, _)| !not_bare.contains(ptr))
         .map(|(_, name)| name)
-        .find(|name| {
-            callable.borrow().contains(name)
-                || (!variables.borrow().contains(name) && zero_arg_builtin(name))
-        })
+        .find(|name| !variables.borrow().contains(name) && zero_arg_builtin(name))
 }
 
 /// Run a parsed, resolved and checked program on the bytecode VM, its typed
@@ -2617,14 +2548,24 @@ too_many = record.pic_url(1, 2) rescue "refused"
         // `find_by_sql` shares the prefix and is a real static. It stays too.
         let sql = program("class User < Model\nend\nUser.find_by_sql(\"SELECT 1\")\n");
         assert_eq!(tree_walker_reason(&sql), None);
-        let batch = program("class User < Model\nend\nUser.find_each(fn(row) { row })\n");
-        assert!(
-            tree_walker_reason(&batch).is_some(),
-            "find_each still has no VM path"
-        );
-        // `send` picks the tree-walker, called or read, on a class or not.
-        for source in ["User.send(\"find\")\n", "f = User.send\n"] {
-            assert!(tree_walker_reason(&program(source)).is_some(), "{source}");
+    }
+
+    /// What the VM used to refuse runs there: reflection, batches,
+    /// `method_missing`, a lambda read bare.
+    #[test]
+    fn reflection_and_batches_stay_on_the_vm() {
+        let interp = script_interpreter();
+        for source in [
+            "class User < Model\nend\nUser.find_each(fn(row) { row })\n",
+            "User.send(\"find\")\n",
+            "class G\n  def hello\n    1\n  end\nend\nG.new().send(\"hello\")\n",
+            "class M\n  def method_missing(name, args)\n    name\n  end\nend\n",
+            "print(String.methods)\n",
+            "f = fn() { 1 }\ng = f\n",
+        ] {
+            let program = program(source);
+            assert_eq!(tree_walker_reason(&program), None, "{source}");
+            assert_eq!(script_bare_call_reason(&program, &interp), None, "{source}");
         }
     }
 
@@ -2643,61 +2584,57 @@ too_many = record.pic_url(1, 2) rescue "refused"
         );
     }
 
-    /// `send`, on an instance or a class, and the reflection and global names
-    /// pick the tree-walker wherever they appear, as they did up to 2.29.3.
-    /// The VM's `send` differs from the tree-walker's, and a name the program
-    /// binds in one place (`def subscribe(topic)`, a parameter `send`) did not
-    /// make another use of it the program's own: such a script ran on the VM
-    /// and stopped halfway.
+    /// A name the program binds in one place does not make another use of it
+    /// the program's own: such a script ran on the VM and stopped halfway.
     #[test]
-    fn send_and_the_reflection_names_pick_the_tree_walker() {
+    fn subscribe_picks_the_tree_walker_wherever_it_appears() {
         for source in [
-            // `send` called on an instance, a class, a variable holding one.
-            "class G\n  def hello\n    1\n  end\nend\nG.new().send(\"hello\")\n",
-            "class K\n  static def make(n)\n    n\n  end\nend\nk = K\nk.send(\"make\", 1)\n",
-            // A name bound in one function, the builtin in another.
             "def describe(subscribe)\n  subscribe\nend\nsubscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
-            "class P\n  def go\n    send(\"hi\")\n  end\nend\ndef configure(send = false)\n  send\nend\n",
-            "def list(methods)\n  methods\nend\nclass Q\n  def all\n    methods\n  end\nend\n",
-            // The global `subscribe` with a block, class reflection, batches.
             "subscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
-            "print(String.methods)\n",
-            "User.find_each(fn(row) { row })\n",
-            "class P\n  def go\n    send(\"x\")\n  end\nend\n",
         ] {
             assert!(tree_walker_reason(&program(source)).is_some(), "{source}");
         }
     }
 
-    /// The VM refuses `Klass.send(...)` (`EngineFallback`), as up to 2.29.3:
-    /// the tree-walker's class `send` binds arguments by position with no
-    /// defaults and no `this`, and wraps what the static throws ("Exception
-    /// in send: …"). Running it on the VM with full method semantics made a
-    /// served action answer differently in production than under `--dev`: a
-    /// `DomainError` thrown through it was a 422 on the VM and a 500 on the
-    /// tree-walker. `soli serve` re-runs a refused action on the tree-walker.
+    /// `Klass.send(...)` is the call it names, defaults and thrown values
+    /// included, and a class with a static `send` of its own calls it.
     #[test]
-    fn class_send_is_refused_on_the_vm() {
-        for source in [
-            "class K\n  static def make(n = 5)\n    n * 2\n  end\nend\nK.send(\"make\")\n",
-            "class K\n  static def make(n)\n    n * 2\n  end\nend\nk = K\nk.send(\"make\", 5)\n",
-            "class K\nend\nK.send(\"nope\")\n",
-        ] {
-            let err = run_vm_err(source);
-            assert!(
-                matches!(err, error::RuntimeError::EngineFallback(..)),
-                "{source}: {err:?}"
-            );
-        }
-        // A class with a static `send` of its own still calls it.
+    fn class_send_runs_on_the_vm() {
         let vm = run_vm(
-            "class Mailer\n  static def send(to)\n    \"mail to #{to}\"\n  end\nend\nm = Mailer.send(\"bob\")\n",
+            r#"
+class K
+  static def make(n = 5)
+    n * 2
+  end
+  static def boom()
+    throw {"code": 7}
+  end
+end
+class Mailer
+  static def send(to)
+    "mail to #{to}"
+  end
+end
+k = K
+a = K.send("make")
+b = k.send("make", 4)
+m = Mailer.send("bob")
+code = 0
+try
+  K.send("boom")
+catch e
+  code = e["code"]
+end
+"#,
         )
-        .expect("a static send is an ordinary static");
-        assert_eq!(
-            vm.globals.get("m").cloned(),
-            Some(Value::str("mail to bob"))
-        );
+        .expect("class send runs on the VM");
+        let global = |name: &str| vm.globals.get(name).cloned();
+        assert_eq!(global("a"), Some(Value::Int(10)));
+        assert_eq!(global("b"), Some(Value::Int(8)));
+        assert_eq!(global("m"), Some(Value::str("mail to bob")));
+        assert_eq!(global("code"), Some(Value::Int(7)));
+        let missing = run_vm_err("class K2\nend\nK2.send(\"nope\")\n");
+        assert!(missing.to_string().contains("nope"), "{missing}");
     }
 
     #[test]

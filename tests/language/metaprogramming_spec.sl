@@ -124,6 +124,116 @@ describe("method_missing") do
   end
 end
 
+class MetaDelegate
+  def method_missing(name, args)
+    if name == "boom"
+      throw {"code": 7}
+    end
+
+    "#{name}/#{args.length}"
+  end
+
+  static def method_missing(name, args)
+    if name == "boom"
+      throw {"code": 8}
+    end
+
+    "#{name}/#{args.length}"
+  end
+end
+
+describe("method_missing, read and thrown through") do
+  test("a bare read calls it, on an instance and on a class") do
+    assert_eq(new MetaDelegate().total, "total/0")
+    assert_eq(new MetaDelegate()&.total, "total/0")
+    assert_eq(MetaDelegate.total, "total/0")
+  end
+
+  test("named arguments reach it as one hash") do
+    assert_eq(new MetaDelegate().total(a: 1, b: 2), "total/1")
+    assert_eq(MetaDelegate.total(a: 1, b: 2), "total/1")
+  end
+
+  test("a thrown value reaches the catch as it was thrown") do
+    codes = []
+    for call in [
+      fn(x) { new MetaDelegate().boom() },
+      fn(x) { new MetaDelegate().boom },
+      fn(x) { MetaDelegate.boom() },
+      fn(x) { MetaDelegate.boom },
+      fn(x) { new MetaDelegate().send("boom") }
+    ]
+      try
+        call(1)
+      catch e
+        codes.push(e["code"])
+      end
+    end
+    assert_eq(codes, [7, 7, 8, 8, 7])
+  end
+end
+
+class MetaSend
+  n: Int = 3
+
+  def self.build(a, b = 2)
+    "#{a}-#{b}"
+  end
+
+  def join(a, b = 2)
+    "#{a}+#{b}"
+  end
+
+  private def secret(x = 1)
+    "secret #{x}"
+  end
+end
+
+describe("send, in full") do
+  test("takes default and named arguments") do
+    assert_eq(new MetaSend().send("join", 1), "1+2")
+    assert_eq(new MetaSend().send(:join, 1, b: 5), "1+5")
+    assert_eq(MetaSend.send("build", 1, b: 4), "1-4")
+    assert_eq(MetaSend.send(:build, 1), "1-2")
+  end
+
+  test("reaches a private method") do
+    assert_eq(new MetaSend().send("secret", 4), "secret 4")
+  end
+
+  test("reads a field") do
+    assert_eq(new MetaSend().send("n"), 3)
+  end
+
+  test("a name nothing answers raises") do
+    assert_raises("Cannot access property 'nope' on MetaSend") do
+      new MetaSend().send("nope")
+    end
+    assert_raises("Cannot access property 'nope' on MetaSend") do
+      MetaSend.send("nope")
+    end
+    assert_raises("send expects a method name as first argument") do
+      MetaSend.send(4)
+    end
+  end
+end
+
+describe("a class's reflection") do
+  test("methods lists its static methods") do
+    assert_eq(MetaSend.methods, ["build"])
+  end
+
+  test("respond_to? is about static methods") do
+    assert(MetaSend.respond_to?("build"))
+    assert_not(MetaSend.respond_to?("join"))
+  end
+
+  test("to_s and inspect name it") do
+    assert_eq(MetaSend.to_s, "<class MetaSend>")
+    assert_eq(MetaSend.inspect, "<class MetaSend>")
+  end
+end
+
 describe("instance_variables") do
   test("is empty for a fresh instance") do
     assert_eq(MetaFoo.new().instance_variables, [])
@@ -193,6 +303,21 @@ describe("instance_eval") do
     assert_eq(new MetaNamed().instance_eval { self.value }, 10)
   end
 
+  test("a block inside the block has the same this") do
+    assert_eq(new MetaNamed().instance_eval { [1, 2].map { |x| @value + x } }, [11, 12])
+  end
+
+  test("calls private methods, and a value it throws is kept") do
+    assert_eq(new MetaSend().instance_eval { secret(9) }, "secret 9")
+    thrown = nil
+    try
+      new MetaSend().instance_eval { throw {"a": 1} }
+    catch e
+      thrown = e
+    end
+    assert_eq(thrown, {"a": 1})
+  end
+
   test("can modify instance state") do
     counter = new MetaCounter()
     counter.instance_eval do
@@ -231,6 +356,18 @@ describe("define_method") do
     second = MetaBar.new()
     first.define_method("hello", fn() { "Hi!" })
     assert_eq(second.hello(), "Hi!")
+  end
+
+  test("the body sees the locals around it, and its blocks see this") do
+    extra = 10
+    named = new MetaNamed()
+    named.define_method("shifted", fn(xs) { xs.map { |x| @value + x + extra } })
+    assert_eq(named.shifted([1, 2]), [21, 22])
+  end
+
+  test("inside class_eval, on self") do
+    MetaNamed.class_eval { self.define_method("twice", fn() { @value * 2 }) }
+    assert_eq(new MetaNamed().twice, 20)
   end
 
   test("on a class, a zero-argument method auto-invokes") do
@@ -298,9 +435,14 @@ describe("alias_method") do
     assert_eq(MetaAliasAfterUse.new().greeting, "hello")
   end
 
-  test("aliasing a missing method returns an error message and defines nothing") do
+  test("aliasing a missing method raises and defines nothing") do
     foo = MetaFoo.new()
-    assert_eq(foo.alias_method("fake", "nonexistent"), "alias_method: method 'nonexistent' not found")
+    assert_raises("alias_method: method 'nonexistent' not found") do
+      foo.alias_method("fake", "nonexistent")
+    end
+    assert_raises("alias_method: method 'nonexistent' not found") do
+      MetaFoo.alias_method("fake", "nonexistent")
+    end
     assert_eq(foo.respond_to?("fake"), false)
   end
 end

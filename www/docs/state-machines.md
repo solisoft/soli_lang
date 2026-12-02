@@ -178,4 +178,4 @@ The machine is validated when the model loads (at server boot, and under `soli t
 
 ## Production Note
 
-Under the production VM, a machine with no guard and no transition hooks runs its event methods on the bytecode path. A machine that declares a `guard`, a `before_transition` or an `after_transition` transparently falls back to the tree-walking interpreter for the whole handler — those hooks are closures that need the scope they were declared in, which only the interpreter can reconstruct. It is the same mechanism closure-form model lifecycle callbacks use. Behavior is identical in development and production; no user action is required.
+Under the production VM, event methods run on the bytecode path. A `guard`, a `before_transition` and an `after_transition` are closures of the model's body: they run on the interpreter, in the scope they were declared in, and the rest of the handler stays on the VM. Behavior is identical in development and production. `pay!` saves through `save`, so the model's callbacks run.

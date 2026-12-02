@@ -976,14 +976,14 @@ pub(crate) const ROUTES_DSL_SOURCE: &str = r#"
         }
 
         // openapi(name, -> { … }) or openapi(name, {options}, -> { … }).
-        // routes.sl runs on the tree-walker, where reading a zero-argument
-        // lambda by name calls it (`namespace` above relies on the same): so
-        // the document is opened first and each argument is read exactly
-        // once, the options before the routes.
         fn openapi(name: Any, options: Any, block: Any = null) {
             router_openapi_enter(name);
-            router_openapi_options(options);
-            if (block != null) { block(); }
+            if (block == null) {
+                options();
+            } else {
+                router_openapi_options(options);
+                block();
+            }
             router_openapi_exit();
         }
 

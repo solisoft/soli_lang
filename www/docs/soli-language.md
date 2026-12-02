@@ -82,18 +82,17 @@ soli lint app/main.sl  # lint a single file
 ```
 
 A script runs on the bytecode VM, the engine `soli serve` uses in production, unless it needs the
-tree-walking interpreter: it uses class reflection such as `send`, `method_missing`, a model
-callback or a state machine, or it reads a function with no required parameter without
-parentheses (`x = helper`), which the interpreter calls and the VM would not. A bare `clock`
-runs on the VM. That is decided
-before the first line runs. `--tree` forces the interpreter, `--vm` the VM, and
+tree-walking interpreter: it declares a model with its DSL (`validates`, `before_save`,
+`state_machine`, …), or it reads a builtin with no parameter without parentheses
+(`x = session_id`), which the interpreter calls and the VM would not. A bare `clock` runs on the
+VM. That is decided before the first line runs. `--tree` forces the interpreter, `--vm` the VM, and
 `SOLI_ENGINE_LOG=1` prints which one runs and why (see
 [Configuration](configuration.md#script-engine)). `soli test`, the REPL and `soli serve --dev` use
 the interpreter.
 
 Errors read the same on both engines, at the same `line:column`, and a function's declared return
-type is checked on both (`function 'f' expected to return Int, got null`; `soli serve` in
-production runs apps without that check, as it always has). One difference you may meet: on the
+type is checked on both, methods and lambdas included (`function 'f' expected to return Int, got
+null`; `soli serve` in production runs apps without that check, as it always has). One difference you may meet: on the
 VM, a variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
 a function when the branch did not run — where the interpreter raises *Undefined variable*. The
 type checker refuses that read either way, so it only shows under `--no-type-check`; `soli serve`
@@ -1912,7 +1911,7 @@ f.class      # "Function"
 f.inspect    # "<function>"
 ```
 
-**Zero-arg caveat:** a zero-parameter function auto-invokes on bare access. `let g = fn() { 42 }; g.class` evaluates `g()` first, so `.class` sees the return value, not the function itself. Use a multi-arg function if you need to inspect the function value.
+**A bare name:** a `def` without parameters is called by its name alone (`x = helper`). A lambda kept in a variable is a value: `g = fn() { 42 }` then `g` is the function, and `g()` calls it.
 
 ---
 
@@ -5502,8 +5501,7 @@ Soli is written Ruby-style — in apps, specs, docs and `soli new` scaffolds ali
   `Post.new` builds an instance like `Post.new()`. One place keeps them: a
   **bare function** (`current_user()`, `csrf_token()`), so a call reads
   as one — both engines call a zero-argument def, helper or builtin read bare,
-  but a lambda kept in a variable needs them: production leaves a bare one
-  uncalled.
+  but a lambda kept in a variable needs them.
   `.any?`, `.all?` and `.none?` take a block
   (`xs.any? { |x| x.done }`); for emptiness write `xs.length > 0`.
 - **A blank line after every guard clause** (`return … if/unless …`,
