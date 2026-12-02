@@ -40,6 +40,25 @@ pub struct ServeOptions {
     pub inspect: Option<String>,
 }
 
+/// What `soli test` runs hooks and test bodies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TestEngine {
+    /// The tree-walking interpreter.
+    #[default]
+    Tree,
+    /// The bytecode VM, as `soli serve` runs an application in production.
+    Vm,
+}
+
+impl TestEngine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tree => "tree",
+            Self::Vm => "vm",
+        }
+    }
+}
+
 /// What `soli cloud` should do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloudAction {
@@ -202,6 +221,10 @@ pub enum Command {
         strict: Option<bool>,
         /// `--max-pending N`: fail when more than N tests did not run.
         max_pending: Option<usize>,
+        /// `--engine tree|vm`: what test bodies and hooks run on.
+        engine: TestEngine,
+        /// `--known-failures FILE`: the tests allowed to fail.
+        known_failures: Option<String>,
         /// `--watch`: rerun the suite whenever a `.sl`/`.slv` file changes.
         watch: bool,
     },
@@ -820,7 +843,7 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli check [--level off|loose|standard|strict] [--no-views] [paths...]");
     eprintln!("       soli lsp");
@@ -1057,6 +1080,7 @@ pub fn print_usage() {
     eprintln!("  soli test --require-assertions  Fail any test that makes no assertion");
     eprintln!("  soli test --strict            Fail a run that passes without checking anything");
     eprintln!("  soli test --max-pending N     Fail when more than N tests did not run");
+    eprintln!("  soli test --engine vm         Run tests on the VM, as production does");
     eprintln!("  soli test --watch             Rerun the suite whenever a .sl/.slv file changes");
     eprintln!("  soli test --browser           Also run browser specs (needs Chrome)");
     eprintln!("  soli test --profile           Profile the specs; hottest functions on stderr");
@@ -3122,6 +3146,8 @@ pub fn parse_args() -> Options {
                 let mut fail_fast = false;
                 let mut require_assertions = false;
                 let mut strict: Option<bool> = None;
+                let mut engine = TestEngine::Tree;
+                let mut known_failures: Option<String> = None;
                 let mut max_pending: Option<usize> = None;
                 let mut watch = false;
                 while i < args.len() {
@@ -3234,6 +3260,28 @@ pub fn parse_args() -> Options {
                                     process::exit(64);
                                 }));
                             }
+                            "--known-failures" => {
+                                i += 1;
+                                let Some(path) = args.get(i) else {
+                                    eprintln!("--known-failures requires a file");
+                                    process::exit(64);
+                                };
+                                known_failures = Some(path.clone());
+                            }
+                            "--engine" => {
+                                i += 1;
+                                engine = match args.get(i).map(String::as_str) {
+                                    Some("tree") => TestEngine::Tree,
+                                    Some("vm") => TestEngine::Vm,
+                                    other => {
+                                        eprintln!(
+                                            "--engine takes tree or vm (got '{}')",
+                                            other.unwrap_or_default()
+                                        );
+                                        process::exit(64);
+                                    }
+                                };
+                            }
                             "--watch" | "-w" => {
                                 watch = true;
                             }
@@ -3298,6 +3346,8 @@ pub fn parse_args() -> Options {
                     require_assertions,
                     strict,
                     max_pending,
+                    engine,
+                    known_failures,
                     watch,
                 };
                 return options;

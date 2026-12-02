@@ -2384,64 +2384,9 @@ impl Interpreter {
     }
 
     fn cache_fetch(&mut self, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        use crate::interpreter::builtins::cache::{cache_get_impl, cache_set_impl};
-
-        if arguments.is_empty() {
-            return Err(RuntimeError::wrong_arity(1, 0, span));
-        }
-        let key = match &arguments[0] {
-            Value::String(s) => s.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "Cache.fetch() expects string key",
-                    span,
-                ))
-            }
-        };
-
-        // Parse optional TTL and block from remaining args
-        let mut ttl: Option<u64> = None;
-        let mut block = None;
-        for arg in arguments.iter().skip(1) {
-            match arg {
-                Value::Int(i) => ttl = Some(*i as u64),
-                Value::Function(f) => block = Some(f.clone()),
-                _ => {}
-            }
-        }
-
-        // Check cache
-        let cached =
-            cache_get_impl(&key).map_err(|e| RuntimeError::General { message: e, span })?;
-        if !matches!(cached, Value::Null) {
-            return Ok(cached);
-        }
-
-        // Cache miss — no block means return null
-        let func = match block {
-            Some(f) => f,
-            None => return Ok(Value::Null),
-        };
-
-        // Execute block
-        let call_env = Environment::for_call_of(&func);
-        let result = match self.execute_block(&func.body, call_env)? {
-            ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-            ControlFlow::Continue => Value::Null,
-            ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-            ControlFlow::Throw(v) => {
-                // Carry the thrown value out of the callback.
-                // Replacing it with a generic message destroyed both the
-                // payload and the message the author wrote.
-                return Err(RuntimeError::Thrown { value: v, span });
-            }
-        };
-
-        // Store in cache
-        cache_set_impl(&key, &result, ttl)
-            .map_err(|e| RuntimeError::General { message: e, span })?;
-
-        Ok(result)
+        crate::interpreter::builtins::cache::fetch(&arguments, span, |block| {
+            self.call_value(block, Vec::new(), span)
+        })
     }
 }
 

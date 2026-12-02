@@ -34,9 +34,14 @@ impl Compiler {
 
         // Handle superclass
         if let Some(ref superclass_name) = decl.superclass {
-            let super_idx = self.add_string_constant(superclass_name);
-            self.emit(Op::GetGlobal(super_idx), line);
+            self.compile_module_ref(superclass_name, line)?;
             self.emit(Op::Inherit, line);
+        }
+
+        // A class declared in a function is a local of it, bound before its
+        // body is compiled: its own methods name it (`Vec.new` in a static).
+        if !nested && !top_level {
+            self.add_local(decl.name.clone(), false);
         }
 
         // Bind the class to its global name *before* compiling static field
@@ -194,12 +199,8 @@ impl Compiler {
         // Bind the class name. Top-level classes were bound to their global
         // early (above); just discard the working copy left on the stack. A
         // nested class stays on the stack for its parent.
-        if !nested {
-            if self.scope_depth > 0 {
-                self.add_local(decl.name.clone(), false);
-            } else {
-                self.emit(Op::Pop, line);
-            }
+        if top_level {
+            self.emit(Op::Pop, line);
         }
 
         Ok(())

@@ -1120,6 +1120,7 @@ impl Compiler {
             let Some(default) = &param.default_value else {
                 continue;
             };
+            self.resync_stack_height();
             // Slot 0 is reserved (`this` for methods, callee otherwise), so the
             // parameter at index `i` lives in local slot `i + 1`.
             let Ok(slot) = u16::try_from(i + 1) else {
@@ -1540,6 +1541,8 @@ fn stack_effect(op: Op) -> i32 {
         CallNamed(argc, _) | NewNamed(argc, _) => -(argc as i32),
         // [this, args…] collapse to the result: net -argc.
         CallSuperInit(argc) | CallSuperMethod(_, argc) => -(argc as i32),
+        // `this` replaced by the field, or by what the method answers.
+        GetSuper(_) => 0,
         SelfOrGlobal(_) | MarkPrivate(_) | MarkProtected(_) => 0,
         // `this` becomes the callee, and the resolution marker is pushed on
         // top; the call collapses `[callee, marker, args…]` to the result.
@@ -1557,7 +1560,7 @@ fn stack_effect(op: Op) -> i32 {
         // The array pushed; the argument replaced by the answer.
         LiteralArray(_) => 1,
         LiteralListIncludes(_, _) => 0,
-        ArrayPush | PushMethod | Spread | MatchLiteral => -1,
+        ArrayPush | ShovelMember(_) | PushMethod | Spread | MatchLiteral => -1,
         Range | GetIndex => -1,
         SetIndex => -2,
         // Objects.
@@ -4164,6 +4167,7 @@ mod stack_effect_tests {
     /// the frame: `Return`, `Loop`, `Throw`, `Rethrow`, `GetUpvalue`,
     /// `SetUpvalue`, `AppendUpvalue`, `AddAssignUpvalue`, `New`, `NewNamed`,
     /// `CallNamed`, `CallMethodById`, `CallSuperInit`, `CallSuperMethod`,
+    /// `GetSuper`, `ShovelMember`,
     /// `Module`, `Inherit`, `Include`, `Extend`, `Method`, `StaticMethod`,
     /// `Field`, `StaticField`, `ConstField`, `StaticConstField`, `MarkPrivate`,
     /// `MarkProtected`, `EnumPayload`, `TemplateComponent`, `TemplatePartial`,

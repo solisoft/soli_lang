@@ -128,6 +128,10 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::BlockBreak => out.push_str("BLOCK_BREAK"),
         Op::Array(n) => out.push_str(&format!("ARRAY        {:>5}", n)),
         Op::ArrayPush => out.push_str("ARRAY_PUSH"),
+        Op::ShovelMember(idx) => {
+            let name = constant_string(chunk, *idx);
+            out.push_str(&format!("SHOVEL_MEMBER     {:>5} ({})", idx, name));
+        }
         Op::MatchLiteral => out.push_str("MATCH_LITERAL"),
         Op::PushMethod => out.push_str("PUSH_METHOD"),
         Op::Hash(n) => out.push_str(&format!("HASH         {:>5}", n)),
@@ -371,6 +375,10 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         }
         Op::CallSuperInit(argc) => {
             out.push_str(&format!("CALL_SUPER_INIT    argc={}", argc));
+        }
+        Op::GetSuper(idx) => {
+            let name = constant_string(chunk, *idx);
+            out.push_str(&format!("GET_SUPER         {:>5} ({})", idx, name));
         }
         Op::CallSuperMethod(idx, argc) => {
             let name = constant_string(chunk, *idx);

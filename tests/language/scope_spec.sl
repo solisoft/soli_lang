@@ -1,6 +1,6 @@
 # Scope: what a nested block, a branch, a loop, a try, a function and a lambda
-# can see and change of the bindings around them. The spec runner uses the
-# tree-walking engine, which scopes strictly by block; the VM lets a name first
+# can see and change of the bindings around them. The tree-walking engine, the
+# spec runner's default, scopes strictly by block; the VM lets a name first
 # assigned in an `if`/`while` body be read after it (see www/docs/soli-language.md).
 # The `if` blocks below carry a comment so `soli fmt` keeps them blocks rather
 # than folding them into postfix modifiers, which would change what is tested.

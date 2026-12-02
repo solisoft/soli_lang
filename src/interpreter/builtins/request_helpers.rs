@@ -528,6 +528,9 @@ fn http_request(
     // response came back, passed over it.
     if let Some(error) = server_error {
         let error = format!("{method} {path}: {error}");
+        if super::test_progress::strict() && status < 500 {
+            return Err(error);
+        }
         if super::test_progress::strict() && !SERVER_ERRORS_ALLOWED.with(|cell| cell.get()) {
             return Err(format!(
                 "the application answered 500 to {error}\n(--strict: call allow_server_errors() \

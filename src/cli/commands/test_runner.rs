@@ -535,6 +535,8 @@ pub fn run_test(
     require_assertions: bool,
     strict: Option<bool>,
     max_pending: Option<usize>,
+    engine: crate::cli::args::TestEngine,
+    known_failures: Option<&str>,
 ) {
     let test_paths: Vec<PathBuf> = if paths.is_empty() {
         vec![std::env::current_dir()
@@ -610,6 +612,21 @@ pub fn run_test(
     let app_dir = resolve_app_dir(&test_path, test_path.is_file());
     let strict = strict.unwrap_or_else(|| strict_by_default(&app_dir));
     solilang::interpreter::builtins::test_progress::set_strict(strict);
+    solilang::interpreter::builtins::test_progress::set_on_vm(
+        engine == crate::cli::args::TestEngine::Vm,
+    );
+
+    if let Some(path) = known_failures {
+        let read = fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|list| {
+                solilang::interpreter::builtins::test_progress::set_known_failures(&list)
+            });
+        if let Err(error) = read {
+            eprintln!("--known-failures {path}: {error}");
+            solilang::debug::session::exit(64);
+        }
+    }
 
     if let Err(msg) = solilang::module::enforce_min_soli_version(&app_dir) {
         eprintln!("{}", msg);
@@ -999,6 +1016,7 @@ pub fn run_test(
                 .arg("--workers")
                 .arg("1")
                 .env("APP_ENV", "test")
+                .env("SOLI_TEST_ENGINE", engine.name())
                 // SEC-017 / SEC-084: hidden internal-only env signal for
                 // the SSRF bypass on test-server children. The value is
                 // a fresh UUID v4 minted per `soli test` run; `main.rs`
@@ -1609,6 +1627,14 @@ pub fn run_test(
     }
     println!("  {} assertions", total_assertions_val);
     print_not_run_reasons();
+    let vm_refusals = solilang::interpreter::builtins::test_progress::vm_refusals();
+    if vm_refusals > 0 {
+        println!(
+            "  {} {} the VM refuses (a server runs that code on the tree-walker)",
+            vm_refusals,
+            plural(vm_refusals, "block", "blocks")
+        );
+    }
     let empty_tests = solilang::interpreter::builtins::test_progress::empty_tests();
     if empty_tests > 0 {
         println!(

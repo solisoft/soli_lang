@@ -315,6 +315,8 @@ pub fn run() {
             require_assertions,
             strict,
             max_pending,
+            engine,
+            known_failures,
             watch,
         } => commands::run_test(
             paths,
@@ -331,6 +333,8 @@ pub fn run() {
             *require_assertions,
             *strict,
             *max_pending,
+            *engine,
+            known_failures.as_deref(),
             *watch,
         ),
         Command::Engine { action } => commands::run_engine(action),

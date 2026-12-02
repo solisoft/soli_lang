@@ -91,7 +91,7 @@ pub(crate) fn int_negate_overflow(n: i64, span: Span) -> RuntimeError {
 }
 
 /// `a..b` whose bounds are not both integers, built or counted through.
-fn range_operands_error(left: &Value, right: &Value, span: Span) -> RuntimeError {
+pub(crate) fn range_operands_error(left: &Value, right: &Value, span: Span) -> RuntimeError {
     RuntimeError::type_error(
         format!(
             "range (..) expects two integers, got {} and {}",
@@ -100,6 +100,24 @@ fn range_operands_error(left: &Value, right: &Value, span: Span) -> RuntimeError
         ),
         span,
     )
+}
+
+/// Whether `owner.name << value` writes an association of `owner` rather
+/// than pushing onto what `owner.name` reads as.
+pub(crate) fn shovels_into_association(
+    owner: &Rc<RefCell<crate::interpreter::value::Instance>>,
+    name: &str,
+) -> bool {
+    use crate::interpreter::builtins::model::{get_relation, habtm, RelationType};
+    let class = owner.borrow().class.clone();
+    if !class.is_model_subclass() {
+        return false;
+    }
+    let add = habtm::to_singular_method_name("add", name);
+    habtm::match_habtm_method(&class.name, &add).is_some()
+        || get_relation(&class.name, name).is_some_and(|relation| {
+            relation.through.is_some() || relation.relation_type == RelationType::HasMany
+        })
 }
 
 impl Interpreter {
@@ -153,9 +171,6 @@ impl Interpreter {
     }
 
     fn eval_shovel(&mut self, left: &Expr, right: &Expr, span: Span) -> RuntimeResult<Value> {
-        use crate::interpreter::builtins::model::habtm::{
-            habtm_add, match_habtm_method, to_singular_method_name,
-        };
         // `name << "x"` appends into the variable. Strings are values, so this
         // has to write the binding back; pushing into a clone would not.
         if let ExprKind::Variable(name) = &left.kind {
@@ -196,58 +211,19 @@ impl Interpreter {
             return self.shovel_array_push(&left_val, right_val, span);
         }
 
-        // Special case: `<instance>.<relation> << <value>` for HABTM and
-        // has_many through: associations.
+        // `<instance>.<relation> << <value>` writes the association.
         if let ExprKind::Member { object, name } = &left.kind {
             let obj_val = self.evaluate(object)?;
             let obj_val = obj_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
             if let Value::Instance(inst) = &obj_val {
-                let class_name = inst.borrow().class.name.clone();
-                let method_name = to_singular_method_name("add", name);
-                if let Some(matched) = match_habtm_method(&class_name, &method_name) {
+                if shovels_into_association(inst, name) {
                     let right_val = self.evaluate(right)?;
                     let right_val = right_val
                         .resolve()
                         .map_err(|e| RuntimeError::new(e, span))?;
-                    habtm_add(inst, &matched.relation, std::slice::from_ref(&right_val))
-                        .map_err(|e| RuntimeError::new(e, span))?;
-                    // Re-fetch the relation so the returned value reflects the new state.
+                    self.shovel_into_association(inst, name, &right_val, span)?;
+                    // Re-read, so the value reflects the new state.
                     return self.evaluate(left);
-                }
-                // `user.teams << team` on a through relation inserts the
-                // join record (raw row like HABTM; counter caches bumped).
-                // `user.posts << post` / `post.comments << comment` on a
-                // has_many (incl. `as:` inverses) stamps the FK — plus the
-                // polymorphic type pair — onto the record and saves it.
-                if inst.borrow().class.is_model_subclass() {
-                    if let Some(relation) =
-                        crate::interpreter::builtins::model::get_relation(&class_name, name)
-                    {
-                        if relation.through.is_some() {
-                            let right_val = self.evaluate(right)?;
-                            let right_val = right_val
-                                .resolve()
-                                .map_err(|e| RuntimeError::new(e, span))?;
-                            crate::interpreter::builtins::model::habtm::through_add(
-                                inst,
-                                &class_name,
-                                &relation,
-                                std::slice::from_ref(&right_val),
-                            )
-                            .map_err(|e| RuntimeError::new(e, span))?;
-                            return self.evaluate(left);
-                        }
-                        if relation.relation_type
-                            == crate::interpreter::builtins::model::RelationType::HasMany
-                        {
-                            let right_val = self.evaluate(right)?;
-                            let right_val = right_val
-                                .resolve()
-                                .map_err(|e| RuntimeError::new(e, span))?;
-                            self.push_to_has_many(inst, &relation, &right_val, span)?;
-                            return self.evaluate(left);
-                        }
-                    }
                 }
             }
             // Fall through: evaluate LHS via member access, then push.
@@ -267,6 +243,37 @@ impl Interpreter {
             .resolve()
             .map_err(|e| RuntimeError::new(e, span))?;
         self.shovel_array_push(&left_val, right_val, span)
+    }
+
+    /// `owner.relation << value`, for an `owner` and a name that
+    /// [`shovels_into_association`] accepts: the join row of a HABTM, the
+    /// join record of a through relation (counter caches bumped), or the
+    /// foreign key of a has_many (incl. `as:` inverses) stamped onto the
+    /// record, which is saved. Both engines write through here.
+    pub(crate) fn shovel_into_association(
+        &mut self,
+        inst: &std::rc::Rc<std::cell::RefCell<crate::interpreter::value::Instance>>,
+        name: &str,
+        right: &Value,
+        span: Span,
+    ) -> RuntimeResult<()> {
+        use crate::interpreter::builtins::model::{get_relation, habtm};
+        let class_name = inst.borrow().class.name.clone();
+        let method_name = habtm::to_singular_method_name("add", name);
+        if let Some(matched) = habtm::match_habtm_method(&class_name, &method_name) {
+            return habtm::habtm_add(inst, &matched.relation, std::slice::from_ref(right))
+                .map(|_| ())
+                .map_err(|e| RuntimeError::new(e, span));
+        }
+        match get_relation(&class_name, name) {
+            Some(relation) if relation.through.is_some() => {
+                habtm::through_add(inst, &class_name, &relation, std::slice::from_ref(right))
+                    .map(|_| ())
+                    .map_err(|e| RuntimeError::new(e, span))
+            }
+            Some(relation) => self.push_to_has_many(inst, &relation, right, span),
+            None => Ok(()),
+        }
     }
 
     /// `owner.posts << post` (has_many, incl. `as:` inverses): stamp the FK

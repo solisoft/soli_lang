@@ -1,0 +1,136 @@
+# What `soli test --engine vm tests/` fails today: one `file :: test` a line,
+# grouped by the card that owns the difference. The list only shrinks: a test
+# that passes, or no longer exists, fails the run until its line is removed.
+# A new difference between the engines is fixed, not added here.
+
+# Bonfire #1165 — Mock.stub_class / stub_instance / spy_on are not seen by the VM
+tests/builtins/mock_stub_spec.sl :: Mock.unstub_all undoes the stubs before the test ends
+tests/builtins/mock_stub_spec.sl :: a stub from before_all reaches the first test
+tests/builtins/mock_stub_spec.sl :: a stub from before_all still reaches the second
+tests/builtins/mock_stub_spec.sl :: a stub from before_all survives a test that stubs something else
+tests/builtins/mock_stub_spec.sl :: allow chains and spies allow_any_instance with and_call_original on an instance method
+tests/builtins/mock_stub_spec.sl :: allow chains and spies allow_any_instance with and_return
+tests/builtins/mock_stub_spec.sl :: allow chains and spies and_call runs a lambda with the arguments
+tests/builtins/mock_stub_spec.sl :: allow chains and spies and_call_original records and still runs the real method
+tests/builtins/mock_stub_spec.sl :: allow chains and spies and_return replaces a class method
+tests/builtins/mock_stub_spec.sl :: stubbing a model method that has callbacks a spied save still runs the callbacks, and is recorded
+tests/builtins/mock_stub_spec.sl :: stubbing a model method that has callbacks a stubbed save answers from the stub, not the callbacks
+tests/builtins/mock_stub_spec.sl :: stubbing model classes static model finders and instance save
+tests/builtins/mock_stub_spec.sl :: stubbing real classes instance stub with a constant
+tests/builtins/mock_stub_spec.sl :: stubbing real classes static stub via lambda, recorded
+
+# Bonfire #1166 — Constructs the VM refuses (production re-runs the action on the tree-walker)
+tests/builtins/core_spec.sl :: debug returns a Breakpoint value
+tests/builtins/model_columnar_spec.sl :: Columnar DSL validation (no DB) column DSL rejects unknown column types at class-body time
+tests/builtins/model_find_each_spec.sl :: find_each argument checking a batch_size above the ceiling raises
+tests/builtins/model_find_each_spec.sl :: find_each argument checking a non-callable first argument raises
+tests/builtins/model_find_each_spec.sl :: find_each argument checking a non-integer batch_size raises
+tests/builtins/model_find_each_spec.sl :: find_each argument checking a zero batch_size raises
+tests/builtins/model_find_each_spec.sl :: find_each argument checking no arguments raises
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve .pluck raises — projected rows carry no _key
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve an aggregate raises — it returns one value, not records
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve an explicit .limit raises
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve an explicit .offset raises
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve an explicit .order raises
+tests/builtins/model_find_each_spec.sl :: find_each rejects clauses keyset paging cannot serve inside grouped() raises — batches cannot be coalesced
+tests/builtins/model_find_each_spec.sl :: find_each walks every record a batch_size larger than the collection still visits everything
+tests/builtins/model_find_each_spec.sl :: find_each walks every record a batch_size of 1 still terminates
+tests/builtins/model_find_each_spec.sl :: find_each walks every record an empty result set never calls the block
+tests/builtins/model_find_each_spec.sl :: find_each walks every record composes with a filter
+tests/builtins/model_find_each_spec.sl :: find_each walks every record returns nil — it is a traversal, not a projection
+tests/builtins/model_find_each_spec.sl :: find_each walks every record takes a trailing block when no options are given
+tests/builtins/model_find_each_spec.sl :: find_each walks every record visits every record exactly once across several batches
+tests/builtins/model_find_each_spec.sl :: find_each walks every record yields model instances
+tests/builtins/model_find_each_spec.sl :: in_batches yields arrays a collection that divides evenly ends without an empty batch
+tests/builtins/model_find_each_spec.sl :: in_batches yields arrays an empty collection never calls the block
+tests/builtins/model_find_each_spec.sl :: in_batches yields arrays deleting inside the block does not skip records
+tests/builtins/model_find_each_spec.sl :: in_batches yields arrays find_in_batches is the same method
+tests/builtins/model_find_each_spec.sl :: in_batches yields arrays hands the block one array per batch
+tests/builtins/model_lifecycle_spec.sl :: schema DSL columnar and column column rejects an unknown type at load time
+tests/builtins/model_lifecycle_spec.sl :: schema DSL enum_field and state_machine a transition sets the enum value and runs both hooks
+tests/builtins/model_lifecycle_spec.sl :: schema DSL enum_field and state_machine can_X? reflects legality from the current state
+tests/builtins/model_lifecycle_spec.sl :: schema DSL enum_field and state_machine enum_field demands an enum class as its second argument
+tests/builtins/model_lifecycle_spec.sl :: schema DSL fulltext_index requires at least one field
+tests/builtins/model_lifecycle_spec.sl :: schema DSL table rejects an unusable SQL identifier at load time
+tests/builtins/model_lifecycle_spec.sl :: schema DSL timeseries rejects an unknown option at load time
+tests/builtins/model_validation_rules_spec.sl :: validates options are strict a misspelt option raises when the class loads
+tests/builtins/model_validation_rules_spec.sl :: validates options are strict a wrong-typed option value raises when the class loads
+tests/builtins/state_machine_spec.sl :: state machine can_X? queries false when the guard fails
+tests/builtins/state_machine_spec.sl :: state machine can_X? queries true when the transition is legal and the guard passes
+tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a machine without `initial` raises
+tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a machine without a matching enum_field raises
+tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a state from another enum raises
+tests/builtins/state_machine_spec.sl :: state machine hooks a before_transition returning false vetoes the transition
+tests/builtins/state_machine_spec.sl :: state machine hooks a before_transition returning true allows the transition
+tests/builtins/state_machine_spec.sl :: state machine hooks after_transition runs on entering the target state
+tests/builtins/state_machine_spec.sl :: state machine initial state a freshly built record is in the initial state
+tests/builtins/state_machine_spec.sl :: state machine persistence pay without the bang changes nothing in the database
+tests/builtins/state_machine_spec.sl :: state machine persistence pay! persists the new state
+tests/builtins/state_machine_spec.sl :: state machine predicates a predicate tracks the current state after a transition
+tests/builtins/state_machine_spec.sl :: state machine transitions a failed guard raises on the event
+tests/builtins/state_machine_spec.sl :: state machine transitions a legal event mutates the state field and returns true
+tests/builtins/state_machine_spec.sl :: state machine transitions events chain through the whole lifecycle
+tests/language/metaprogramming_spec.sl :: class_eval binds self to the class
+tests/language/metaprogramming_spec.sl :: class_eval binds this to the class
+tests/language/modules_spec.sl :: Module definition a module is a Class value
+
+# Bonfire #1167 — define_method / alias_method / instance_eval from a compiled function
+tests/builtins/extend_array_hash_spec.sl :: Array.define_method adds a method callable on any array
+tests/builtins/extend_array_hash_spec.sl :: Array.define_method builtin methods still work alongside
+tests/builtins/extend_array_hash_spec.sl :: Array.define_method this is the receiver itself, so the method can mutate it
+tests/builtins/extend_array_hash_spec.sl :: Hash.define_method a key named like a builtin still reads the key
+tests/builtins/extend_array_hash_spec.sl :: Hash.define_method a user method wins over the dot-access key fallback
+tests/builtins/extend_array_hash_spec.sl :: Hash.define_method adds a method callable on any hash
+tests/builtins/extend_int_methods_spec.sl :: Float.define_method adds a method callable on any Float
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method a method with arguments
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method a zero-argument method runs with or without parentheses
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method accepts a symbol as the name
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method adds a method callable on any Int
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method builtin methods still work alongside
+tests/builtins/extend_int_methods_spec.sl :: Int.define_method does not reach Float
+tests/builtins/extend_primitive_alias_spec.sl :: alias_method on primitives aliases a user method on Int
+tests/builtins/extend_primitive_alias_spec.sl :: alias_method on primitives aliases a user method on String
+tests/builtins/extend_primitive_alias_spec.sl :: alias_method on primitives raises when the method does not exist
+tests/builtins/extend_primitive_alias_spec.sl :: alias_method on primitives the alias keeps the original body when the method is redefined
+tests/builtins/extend_string_methods_spec.sl :: String.define_method a method with arguments
+tests/builtins/extend_string_methods_spec.sl :: String.define_method accepts a symbol as the name
+tests/builtins/extend_string_methods_spec.sl :: String.define_method adds a method callable on any string
+tests/builtins/extend_string_methods_spec.sl :: String.define_method builtin methods still work alongside
+tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method interpolation does not call it
+tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method the restored to_s returns the string itself
+tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method the user method wins
+tests/language/metaprogramming_spec.sl :: alias_method aliasing a missing method returns an error message and defines nothing
+tests/language/metaprogramming_spec.sl :: alias_method creates an alias for an existing method
+tests/language/metaprogramming_spec.sl :: alias_method the original keeps working beside the alias
+tests/language/metaprogramming_spec.sl :: define_method defines a method on the instance's class
+tests/language/metaprogramming_spec.sl :: define_method on a primitive type, this is the receiver
+tests/language/metaprogramming_spec.sl :: define_method the defined method takes arguments
+tests/language/metaprogramming_spec.sl :: define_method the method reaches every instance of the class
+tests/language/metaprogramming_spec.sl :: instance_eval binds this, self and @ to the instance
+tests/language/metaprogramming_spec.sl :: instance_eval can modify instance state
+tests/language/metaprogramming_spec.sl :: instance_eval reads a field default
+
+# Bonfire #1168 — Scope and constants
+tests/language/constants_spec.sl :: Constants reassigning a compound assignment raises too
+tests/language/constants_spec.sl :: Constants reassigning assignment raises and leaves the value
+tests/language/constants_spec.sl :: Constants visibility a const of the same name replaces a let binding
+tests/language/constants_spec.sl :: const_get resolves a const by name
+tests/language/constants_spec.sl :: const_get resolves a variable by name
+tests/language/scope_spec.sl :: Scope a global bound after a def does not capture the def's locals
+tests/language/scope_spec.sl :: Scope a global bound after a def is left as it was
+tests/language/scope_spec.sl :: Scope branches a name first assigned in an if body is gone after it
+tests/language/scope_spec.sl :: Scope nested blocks a name first assigned inside is gone after the block
+tests/language/syntax_details_spec.sl :: defined(name) is true for a function parameter
+tests/language/syntax_details_spec.sl :: defined(name) is true for a variable of the test
+
+# Bonfire #1169 — Return types, and error messages that differ
+tests/language/at_sigil_spec.sl :: @ sigil outside any class it raises
+tests/language/comprehensions_spec.sl :: Array comprehensions refuse a value that is not iterable
+tests/language/pipeline_spec.sl :: Pipeline operator errors piping into a value that is not callable raises
+tests/language/primitive_methods_spec.sl :: Int iterators with a bad argument downto with a non-function body raises
+tests/language/primitive_methods_spec.sl :: Int iterators with a bad argument times with a non-function argument raises
+tests/language/range_spread_spec.sl :: Range literal is not a slice: indexing an array with a range raises
+tests/language/type_system_spec.sl :: Return types are checked at runtime an Int is not a Float
+tests/language/type_system_spec.sl :: Return types are checked at runtime an explicit return of the wrong type raises
+tests/language/type_system_spec.sl :: Return types are checked at runtime an implicit return of the wrong type raises
+tests/language/type_system_spec.sl :: Return types are checked at runtime nil is not an Int

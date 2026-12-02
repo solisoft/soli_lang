@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use crate::error::RuntimeError;
 use crate::interpreter::environment::Environment;
-use crate::interpreter::executor::Interpreter;
 use crate::interpreter::value::{Class, NativeFunction, Value};
 use crate::span::Span;
 
@@ -127,7 +126,7 @@ thread_local! {
     static FACTORY_REGISTRY: RefCell<FactoryRegistry> = RefCell::new(FactoryRegistry::default());
 }
 
-pub fn factory_name_from_value(value: &Value) -> Result<String, RuntimeError> {
+fn factory_name_from_value(value: &Value) -> Result<String, RuntimeError> {
     match value {
         Value::String(s) => Ok(s.to_string()),
         other => Err(RuntimeError::General {
@@ -140,26 +139,64 @@ pub fn factory_name_from_value(value: &Value) -> Result<String, RuntimeError> {
     }
 }
 
+/// Runs a factory's block on the engine that met the call.
+type CallBlock<'a> = &'a mut dyn FnMut(Value, Vec<Value>) -> Result<Value, RuntimeError>;
+
+/// `Factory.create` / `create_with` / `create_list` / `insert`, which call the
+/// factory's block: a native cannot, so both engines intercept the call and
+/// come here. `None` when the arguments are not the method's, left to the
+/// placeholder to refuse.
+pub fn call(
+    method: &str,
+    args: &[Value],
+    span: Span,
+    block: CallBlock,
+) -> Option<Result<Value, RuntimeError>> {
+    let name = || factory_name_from_value(&args[0]);
+    let built = match (method, args) {
+        ("create", [_]) => name().and_then(|name| build(block, &name, None, span)),
+        ("create_with", [_, overrides]) => {
+            name().and_then(|name| build(block, &name, Some(overrides), span))
+        }
+        ("create_list", [_, Value::Int(n)]) if *n >= 0 => {
+            name().and_then(|name| build_list(block, &name, *n as usize, span))
+        }
+        ("create_list", [_, other]) => Err(RuntimeError::General {
+            message: format!(
+                "Factory.create_list expects count as non-negative integer, got {}",
+                other.type_name()
+            ),
+            span,
+        }),
+        ("insert", [_]) => name().and_then(|name| insert(block, &name, None, span)),
+        ("insert", [_, overrides]) => {
+            name().and_then(|name| insert(block, &name, Some(overrides), span))
+        }
+        _ => return None,
+    };
+    Some(built)
+}
+
 fn materialize_template(
-    interpreter: &mut Interpreter,
+    call: CallBlock,
     template: &FactoryTemplate,
     sequence: u64,
     span: Span,
 ) -> Result<Value, RuntimeError> {
     let base = match template {
         FactoryTemplate::Static(value) => value.clone(),
-        FactoryTemplate::Callable(callable) => interpreter
-            .call_value(callable.clone(), Vec::new(), span)
-            .map_err(|e| RuntimeError::General {
+        FactoryTemplate::Callable(callable) => {
+            call(callable.clone(), Vec::new()).map_err(|e| RuntimeError::General {
                 message: format!("Factory template failed: {}", e),
                 span,
-            })?,
+            })?
+        }
     };
     Ok(interpolate_value(&base, sequence))
 }
 
-pub fn build(
-    interpreter: &mut Interpreter,
+fn build(
+    call: CallBlock,
     name: &str,
     overrides: Option<&Value>,
     span: Span,
@@ -177,7 +214,7 @@ pub fn build(
             (template, sequence)
         };
 
-        let mut value = materialize_template(interpreter, &template, sequence, span)?;
+        let mut value = materialize_template(call, &template, sequence, span)?;
         if let Some(overrides) = overrides {
             value = merge_values(&value, overrides);
         }
@@ -185,21 +222,21 @@ pub fn build(
     })
 }
 
-pub fn build_list(
-    interpreter: &mut Interpreter,
+fn build_list(
+    call: CallBlock,
     name: &str,
     count: usize,
     span: Span,
 ) -> Result<Value, RuntimeError> {
     let mut items = Vec::with_capacity(count);
     for _ in 0..count {
-        items.push(build(interpreter, name, None, span)?);
+        items.push(build(call, name, None, span)?);
     }
     Ok(Value::Array(Rc::new(RefCell::new(items))))
 }
 
-pub fn insert(
-    interpreter: &mut Interpreter,
+fn insert(
+    call: CallBlock,
     name: &str,
     overrides: Option<&Value>,
     span: Span,
@@ -217,7 +254,7 @@ pub fn insert(
             })
     })?;
 
-    let attrs = build(interpreter, name, overrides, span)?;
+    let attrs = build(call, name, overrides, span)?;
     let class_val = Value::Class(class.clone());
     let native_create =
         class
@@ -257,7 +294,7 @@ pub fn register_factories(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Factory.create",
             Some(1),
-            stub("Factory.create is handled by the test interpreter"),
+            stub("Factory.create expects a name"),
         )),
     );
     native_static_methods.insert(
@@ -265,7 +302,7 @@ pub fn register_factories(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Factory.create_with",
             Some(2),
-            stub("Factory.create_with is handled by the test interpreter"),
+            stub("Factory.create_with expects a name and a hash"),
         )),
     );
     native_static_methods.insert(
@@ -273,7 +310,7 @@ pub fn register_factories(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Factory.create_list",
             Some(2),
-            stub("Factory.create_list is handled by the test interpreter"),
+            stub("Factory.create_list expects a name and a count"),
         )),
     );
     native_static_methods.insert(
@@ -281,7 +318,7 @@ pub fn register_factories(env: &mut Environment) {
         Rc::new(NativeFunction::new(
             "Factory.insert",
             None,
-            stub("Factory.insert is handled by the test interpreter"),
+            stub("Factory.insert expects a name, and optionally a hash"),
         )),
     );
 

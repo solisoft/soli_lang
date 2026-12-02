@@ -139,11 +139,14 @@ pub fn discard_stale() {
 /// `run` is the block body. `on_flush_err` turns a final-flush failure into
 /// the caller's error type. Nested `grouped` joins the outer batch; `--dev`
 /// without the test-runner flag skips coalescing (`coalesce == false`).
-pub fn with_grouped_block<T, E>(
+///
+/// The block's own value is read by its end: `grouped(fn() { Post.find_by(…) })`
+/// answers the record or nil, not the pending read.
+pub fn with_grouped_block<E>(
     coalesce: bool,
-    run: impl FnOnce() -> Result<T, E>,
+    run: impl FnOnce() -> Result<Value, E>,
     on_flush_err: impl FnOnce(String) -> E,
-) -> Result<T, E> {
+) -> Result<Value, E> {
     enter_block();
     if is_active() || !coalesce {
         let result = run();
@@ -152,7 +155,9 @@ pub fn with_grouped_block<T, E>(
     }
     begin();
     let outcome = match run() {
-        Ok(value) => end().map_err(on_flush_err).map(|()| value),
+        Ok(value) => end()
+            .and_then(|()| value.force_checked())
+            .map_err(on_flush_err),
         Err(err) => {
             let _ = end();
             Err(err)

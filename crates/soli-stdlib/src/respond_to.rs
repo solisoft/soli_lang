@@ -3,11 +3,15 @@
 //! Used as `respond_to(req, fn(format) { format.html(...); format.json(...); })`
 //! or `respond_to(req, {"html": fn() ..., "json": fn() ...})`.
 //!
-//! This module exposes only helpers; the actual call interception lives in
-//! `executor::calls::function::try_evaluate_respond_to`, where `&mut Interpreter`
-//! is in scope (a NativeFunction can't invoke a `Value::Function`).
+//! A `NativeFunction` can't invoke a `Value::Function`, so both engines
+//! intercept the call and hand [`run`] a way to call the handlers:
+//! `executor::calls::function::try_evaluate_respond_to` on the tree-walker,
+//! `NativeSpecial::RespondTo` on the VM. The global is a placeholder.
 
+use soli_core::error::RuntimeError;
+use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{HashKey, HashPairs, NativeFunction, StrKey, Value};
+use soli_syntax::span::Span;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -15,6 +19,76 @@ soli_ctx::request_local! {
     /// Per-worker stack of registration vecs. Pushed on `respond_to` entry,
     /// popped on exit so nested calls don't clobber each other.
     pub static RESPOND_TO_BUILDER: RefCell<Vec<Vec<(String, Value)>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Define the `respond_to` placeholder the VM intercepts.
+pub fn register_respond_to(env: &mut Environment) {
+    env.define(
+        "respond_to".to_string(),
+        Value::NativeFunction(NativeFunction::new("respond_to", Some(2), |_args| {
+            Err("respond_to expects a request and a block: \
+                 respond_to(req, fn(format) { ... })"
+                .to_string())
+        })),
+    );
+}
+
+/// Run `respond_to(req, second)`: collect the handlers `second` registers,
+/// then call the one the request asks for. `call` runs a function value on
+/// the engine that met the call.
+pub fn run(
+    req: &Value,
+    second: &Value,
+    span: Span,
+    mut call: impl FnMut(Value, Vec<Value>) -> Result<Value, RuntimeError>,
+) -> Result<Value, RuntimeError> {
+    let registrations = match second {
+        Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_) => {
+            RESPOND_TO_BUILDER.with(|stack| stack.borrow_mut().push(Vec::new()));
+            let outcome = call(second.clone(), vec![make_format_hash()]);
+            let registered =
+                RESPOND_TO_BUILDER.with(|stack| stack.borrow_mut().pop().unwrap_or_default());
+            outcome?;
+            registered
+        }
+        // Insertion order preserved: `*/*` takes the first entry.
+        Value::Hash(entries) => {
+            let mut registered = Vec::new();
+            for (key, handler) in entries.borrow().iter() {
+                let HashKey::String(name) = key else {
+                    continue;
+                };
+                if !matches!(
+                    handler,
+                    Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
+                ) {
+                    return Err(RuntimeError::type_error(
+                        format!(
+                            "respond_to hash entry '{}' must be a function (got {})",
+                            name,
+                            handler.type_name()
+                        ),
+                        span,
+                    ));
+                }
+                registered.push((name.to_string(), handler.clone()));
+            }
+            registered
+        }
+        other => {
+            return Err(RuntimeError::type_error(
+                format!(
+                    "respond_to expects a function or hash as its second argument (got {})",
+                    other.type_name()
+                ),
+                span,
+            ))
+        }
+    };
+    match pick_handler(&detect_request_format(req), &registrations) {
+        Some(handler) => call(handler, Vec::new()),
+        None => Ok(not_acceptable_response()),
+    }
 }
 
 /// All format tokens the DSL exposes as methods on the `format` object.

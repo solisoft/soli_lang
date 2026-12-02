@@ -2250,55 +2250,10 @@ impl Interpreter {
             }
         }
 
-        let result = match method {
-            "create" => {
-                if arg_values.len() != 1 {
-                    return Ok(None);
-                }
-                let name = factories::factory_name_from_value(&arg_values[0])?;
-                factories::build(self, &name, None, span)
-            }
-            "create_with" => {
-                if arg_values.len() != 2 {
-                    return Ok(None);
-                }
-                let name = factories::factory_name_from_value(&arg_values[0])?;
-                factories::build(self, &name, Some(&arg_values[1]), span)
-            }
-            "create_list" => {
-                if arg_values.len() != 2 {
-                    return Ok(None);
-                }
-                let name = factories::factory_name_from_value(&arg_values[0])?;
-                let count = match &arg_values[1] {
-                    Value::Int(n) if *n >= 0 => *n as usize,
-                    other => {
-                        return Err(RuntimeError::General {
-                            message: format!(
-                                "Factory.create_list expects count as non-negative integer, got {}",
-                                other.type_name()
-                            ),
-                            span,
-                        });
-                    }
-                };
-                factories::build_list(self, &name, count, span)
-            }
-            "insert" => {
-                let overrides = if arg_values.len() == 2 {
-                    Some(&arg_values[1])
-                } else if arg_values.len() == 1 {
-                    None
-                } else {
-                    return Ok(None);
-                };
-                let name = factories::factory_name_from_value(&arg_values[0])?;
-                factories::insert(self, &name, overrides, span)
-            }
-            _ => return Ok(None),
-        };
-
-        result.map(Some)
+        factories::call(method, &arg_values, span, &mut |callee, args| {
+            self.call_value(callee, args, span)
+        })
+        .transpose()
     }
 
     fn try_evaluate_grouped(
@@ -2351,97 +2306,18 @@ impl Interpreter {
         arguments: &[Argument],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::respond_to::{
-            detect_request_format, make_format_hash, not_acceptable_response, pick_handler,
-            RESPOND_TO_BUILDER,
-        };
-        use crate::interpreter::value::HashKey;
-
-        // Need exactly 2 positional args. Anything else: not our concern.
-        if arguments.len() != 2 {
+        // Anything but `(request, block or hash)` is the placeholder's to refuse.
+        let [Argument::Positional(req), Argument::Positional(second) | Argument::Block(second)] =
+            arguments
+        else {
             return Ok(None);
-        }
-        if !arguments
-            .iter()
-            .all(|a| matches!(a, Argument::Positional(_)))
-        {
-            return Ok(None);
-        }
-
-        let mut arg_values: Vec<Value> = Vec::with_capacity(2);
-        for arg in arguments {
-            if let Argument::Positional(expr) = arg {
-                arg_values.push(self.evaluate(expr)?);
-            }
-        }
-        let req = arg_values.remove(0);
-        let second = arg_values.remove(0);
-
-        // Push a fresh registration vec; popped before we leave (even on error).
-        RESPOND_TO_BUILDER.with(|stack| stack.borrow_mut().push(Vec::new()));
-
-        let registrations_result: RuntimeResult<Vec<(String, Value)>> = match &second {
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_) => {
-                // DSL form: invoke block with the format builder.
-                let format_obj = make_format_hash();
-                let call_result = self.call_value(second.clone(), vec![format_obj], span);
-                let regs =
-                    RESPOND_TO_BUILDER.with(|stack| stack.borrow_mut().pop().unwrap_or_default());
-                call_result.map(|_| regs)
-            }
-            Value::Hash(h) => {
-                // Hash form: read entries directly. Insertion order preserved (IndexMap).
-                let mut regs = Vec::new();
-                for (k, v) in h.borrow().iter() {
-                    if let HashKey::String(name) = k {
-                        if !matches!(
-                            v,
-                            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-                        ) {
-                            // Pop the builder we pushed before erroring.
-                            RESPOND_TO_BUILDER.with(|stack| {
-                                stack.borrow_mut().pop();
-                            });
-                            return Err(crate::error::RuntimeError::type_error(
-                                format!(
-                                    "respond_to hash entry '{}' must be a function (got {})",
-                                    name,
-                                    v.type_name()
-                                ),
-                                span,
-                            ));
-                        }
-                        regs.push((name.to_string(), v.clone()));
-                    }
-                }
-                RESPOND_TO_BUILDER.with(|stack| {
-                    stack.borrow_mut().pop();
-                });
-                Ok(regs)
-            }
-            _ => {
-                RESPOND_TO_BUILDER.with(|stack| {
-                    stack.borrow_mut().pop();
-                });
-                return Err(crate::error::RuntimeError::type_error(
-                    format!(
-                        "respond_to expects a function or hash as its second argument (got {})",
-                        second.type_name()
-                    ),
-                    span,
-                ));
-            }
         };
-
-        let registrations = registrations_result?;
-        let detected = detect_request_format(&req);
-        match pick_handler(&detected, &registrations) {
-            Some(handler) => {
-                let result = self.call_value(handler, Vec::new(), span)?;
-                Ok(Some(result))
-            }
-            None => Ok(Some(not_acceptable_response())),
-        }
+        let req = self.evaluate(req)?;
+        let second = self.evaluate(second)?;
+        crate::interpreter::builtins::respond_to::run(&req, &second, span, |callee, args| {
+            self.call_value(callee, args, span)
+        })
+        .map(Some)
     }
 
     /// SEC-013b: when `render_json` is called with an `Instance` whose class

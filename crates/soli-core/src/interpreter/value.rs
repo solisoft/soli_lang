@@ -1804,6 +1804,10 @@ pub enum NativeSpecial {
     AcrossTenants,
     RenderJson,
     AssertRaises,
+    RespondTo,
+    /// `Factory.create`, `.create_with`, `.create_list`, `.insert`.
+    Factory,
+    CacheFetch,
     Defined,
     ConstGet,
     /// `Xml.build` / `Xml.each` / `node.add` with a block
@@ -1822,6 +1826,11 @@ impl NativeSpecial {
             "across_tenants" => Self::AcrossTenants,
             "render_json" => Self::RenderJson,
             "assert_raises" => Self::AssertRaises,
+            "respond_to" => Self::RespondTo,
+            "Cache.fetch" => Self::CacheFetch,
+            "Factory.create" | "Factory.create_with" | "Factory.create_list" | "Factory.insert" => {
+                Self::Factory
+            }
             "defined" => Self::Defined,
             "const_get" => Self::ConstGet,
             _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,

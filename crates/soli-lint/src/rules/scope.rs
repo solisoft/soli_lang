@@ -265,6 +265,7 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "json_parse",
     // Controller helpers
     "render_json",
+    "respond_to",
     "render_jsonp",
     // Support helpers
     "fmt_blob_size",

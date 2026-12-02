@@ -1393,6 +1393,8 @@ pub fn run_dap() {
             false,
             Some(false),
             None,
+            crate::cli::args::TestEngine::Tree,
+            None,
         );
     });
     std::process::exit(solilang::dap::run());
@@ -2304,6 +2306,8 @@ pub fn run_test(
     require_assertions: bool,
     strict: Option<bool>,
     max_pending: Option<usize>,
+    engine: crate::cli::args::TestEngine,
+    known_failures: Option<&str>,
     watch: bool,
 ) {
     if watch {
@@ -2329,6 +2333,8 @@ pub fn run_test(
         require_assertions,
         strict,
         max_pending,
+        engine,
+        known_failures,
     );
 }
 

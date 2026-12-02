@@ -355,6 +355,105 @@ fn strict_is_read_from_soli_toml_and_the_flag_wins() -> TestResult {
     Ok(())
 }
 
+/// `--engine vm` has to run the specs there: a local a block assigns is read
+/// after the block on the VM only, so one spec fails on one engine.
+const TELLS_THE_ENGINES_APART: &str = "describe(\"engine\") do\n  test(\"is the tree-walker\") do\n    assert_raises(\"Undefined variable\") do\n      if true\n        # a block, not a postfix if\n        branch_local = 1\n      end\n      # soli-lint-disable-next-line smell/undefined-local\n      branch_local\n    end\n  end\n  test(\"adds\") do\n    assert_eq(1 + 1, 2)\n  end\nend\n";
+
+#[test]
+fn the_engine_flag_runs_the_specs_on_that_engine() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), TELLS_THE_ENGINES_APART)?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 0, "{text}");
+    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "tree"])?;
+    assert_eq!(code, 0, "{text}");
+    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("2 tests, 1 failed"), "{text}");
+    let (code, text) = soli_test(dir.path(), &["--engine", "jit"])?;
+    assert_eq!(code, 64, "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_known_failure_is_allowed_until_it_passes() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), TELLS_THE_ENGINES_APART)?;
+    let list = dir.path().join("known.txt");
+    let vm = [
+        "--strict",
+        "--engine",
+        "vm",
+        "--known-failures",
+        "known.txt",
+    ];
+    let line = "tests/canary_spec.sl :: engine is the tree-walker\n";
+
+    fs::write(&list, format!("# why\n\n{line}"))?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("1 known failure"), "{text}");
+
+    // The list does not hide a failure it does not name.
+    fs::write(&list, "# none\n")?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("as a known failure: tests/canary_spec.sl :: engine is the tree-walker"),
+        "{text}"
+    );
+
+    // A listed test that passes, and one its file no longer has.
+    fs::write(
+        &list,
+        format!("{line}tests/canary_spec.sl :: engine adds\n"),
+    )?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("but it passes: remove the line"), "{text}");
+    fs::write(
+        &list,
+        format!("{line}tests/canary_spec.sl :: engine is gone\n"),
+    )?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("this file has no such test"), "{text}");
+
+    // A list that cannot be read is not an empty list.
+    fs::write(&list, "not an entry\n")?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 64, "{text}");
+    fs::remove_file(&list)?;
+    let (code, text) = soli_test(dir.path(), &vm)?;
+    assert_eq!(code, 64, "{text}");
+    Ok(())
+}
+
+/// A handler that fails on the VM is answered by the tree-walker: the request
+/// succeeds, so only the server can tell the spec.
+#[test]
+fn an_engine_divergence_in_the_application_fails_a_vm_run() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    // Raises on its first run and answers on the re-run, as code the two
+    // engines disagree on does.
+    add_controller(
+        dir.path(),
+        "    Runs.count = Runs.count + 1\n    nil.first_run if Runs.count == 1\n    {\"status\": 200, \"headers\": {}, \"body\": \"ok\"}",
+    )?;
+    fs::create_dir_all(dir.path().join("app/models"))?;
+    fs::write(
+        dir.path().join("app/models/runs.sl"),
+        "class Runs\n  static count: Int = 0\nend\n",
+    )?;
+    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("engine divergence"), "{text}");
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}
+
 const READS_ONLY_THE_RESPONSE: &str = "describe(\"x\") do\n  test(\"t\") do\n    response = get(\"/\")\n    assert_not_null(response)\n  end\nend\n";
 
 #[test]

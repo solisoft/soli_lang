@@ -2,11 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+- **`soli test --engine vm`** runs the specs on the bytecode VM, the engine production uses, instead of the tree-walker. Under `--strict`, an action that fails on the VM and is answered by the interpreter's re-run fails the spec that sent the request. **`--known-failures FILE`** lists the tests allowed to fail; a listed test that passes, or no longer exists, fails the run. Soli's own suite runs on both engines in CI: 252 of its 4,860 tests failed on the VM, 122 still do and are listed in `tests/vm-known-failures.txt`.
+
 ### Changed
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
 
 ### Fixed
 - **A query is indexed and iterated on the VM and in every template.** `user.posts[0]` and `for post in user.posts`, as documented, raised `Cannot index QueryBuilder` / `Cannot iterate over QueryBuilder` on the VM, the production engine; `<% for post in user.posts %>` raised in a view the tree-walker renders.
+- **Found by running the specs on the VM.** An action that met one of these was re-run on the interpreter, at that cost, or answered 500 when it had already written:
+  - `respond_to` and `Cache.fetch` were unknown to the VM (and `Factory`, in a spec);
+  - a comprehension, or a `match` that binds, as the first argument of a function's last call (`render_json([p.x for p in posts])`), or in a parameter's default, read the wrong variable;
+  - a value read in `grouped` was not an operand (`total / per_page`, `total > 10`, `0..total`);
+  - `super.name` without parentheses called itself until the stack ended;
+  - `user.roles << role` on a relation failed;
+  - a native that rescues its block's error (`assert_raises`, for one) left the dead block's frame behind;
+  - a class declared in a function could not inherit from another, nor name itself.
+- **`respond_to(req) do |format| … end`** works, as the parenthesised form with a function did; it answered 500 on both engines.
+- **A `grouped` block answers the record or nil** when its last expression is a read, not the pending read: `assert_null(grouped(fn() { Post.find_by(…) }))` failed with "expected nil, got null".
 
 ## [2.46.0] - 2026-12-02
 

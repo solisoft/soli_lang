@@ -127,6 +127,10 @@ pub enum Op {
     /// they match (`pattern_matching::literal_pattern_equal`: same kind,
     /// same value — `1` is not `1.0`).
     MatchLiteral,
+    /// `object.name << value`, `[object, value]` on the stack: writes the
+    /// association when `name` is one of a model's, pushes onto the member
+    /// otherwise. Operand is the constant index of the name.
+    ShovelMember(u16),
     /// `recv.push(x)`: [`Op::ArrayPush`] when `recv` is an array, and the
     /// ordinary method call `push` otherwise — a user class with a `push`
     /// method got "can only push to arrays" (#638). Stack: [..., recv, x] →
@@ -230,6 +234,10 @@ pub enum Op {
     /// `super.method(args…)`: dispatch `method` (name constant) on the
     /// defining class's superclass with `this` in the callee slot.
     CallSuperMethod(u16, u8),
+    /// `super.name` with no parentheses: `this` on the stack is replaced by
+    /// the instance's field of that name, or by what the superclass's method
+    /// answers. Operand is the constant index of the name.
+    GetSuper(u16),
     /// Add a field with initializer to a class. Name from constant index.
     Field(u16),
     /// Add a static field with initializer to a class. Name from constant index.

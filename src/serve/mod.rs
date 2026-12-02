@@ -4903,6 +4903,8 @@ fn settle_engine_divergence(tree_walker_answered: bool) -> bool {
     if engine_flag("SOLI_ENGINE_LOG") || engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
         eprintln!("[soli engine] {message}");
     }
+    // The re-run answered the request, so nothing else tells the spec.
+    crate::interpreter::builtins::test_server::note_engine_divergence(|| message.clone());
     if engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
         eprintln!("[soli engine] SOLI_FAIL_ON_VM_DEMOTION: {message}");
         let _ = std::io::Write::flush(&mut std::io::stderr());
@@ -5195,13 +5197,13 @@ fn dispatch_http_request(
         &method,
         &path,
     );
-    if let Some(error) = crate::interpreter::builtins::test_server::take_server_error() {
-        if resp_data.status >= 500 {
-            resp_data.headers.push((
-                crate::interpreter::builtins::test_server::SERVER_ERROR_HEADER.to_string(),
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, error),
-            ));
-        }
+    if let Some(error) =
+        crate::interpreter::builtins::test_server::take_server_error(resp_data.status)
+    {
+        resp_data.headers.push((
+            crate::interpreter::builtins::test_server::SERVER_ERROR_HEADER.to_string(),
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, error),
+        ));
     }
     let usage_slot = usage::finish_request(usage_started, &path, resp_data.status);
     usage::tag_cacheable(&mut resp_data.headers, usage_slot);

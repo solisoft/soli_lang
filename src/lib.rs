@@ -1378,7 +1378,21 @@ fn run_with_path_and_coverage_inner(
     });
     interpreter.interpret(&program)?;
 
-    let (failed_count, failed_tests) = execute_test_suites(interpreter, &test_suites)?;
+    let mut runner = SpecRunner::new(interpreter, source_path);
+    let outcome = execute_test_suites(&mut runner, &test_suites);
+    // The VM's copy of the globals goes before they are released.
+    drop(runner);
+    let (mut failed_count, mut failed_tests) = outcome?;
+    for description in source_path
+        .map(interpreter::builtins::test_progress::unmet_known_failures)
+        .unwrap_or_default()
+    {
+        failed_count += 1;
+        failed_tests.push(format!(
+            "{description}: listed in --known-failures, but this file has no such test: \
+remove the line"
+        ));
+    }
 
     if failed_count > 0 {
         let error_msg = if failed_tests.len() == 1 {
@@ -1808,19 +1822,59 @@ fn ast_expr_to_value(expr: &ast::Expr) -> Value {
 }
 
 fn execute_test_suites(
-    interpreter: &mut interpreter::Interpreter,
+    runner: &mut SpecRunner,
     suites: &[interpreter::builtins::test_dsl::TestSuite],
 ) -> Result<(i64, Vec<String>), error::RuntimeError> {
-    execute_test_suites_in(interpreter, suites, "", &[], &[])
+    execute_test_suites_in(runner, suites, "", &[], &[])
 }
 
-/// Call a hook or a test body with the file's top-level environment in reach.
-fn call_spec_block(
-    interpreter: &mut interpreter::Interpreter,
-    block: &Value,
-) -> Result<Value, error::RuntimeError> {
-    let rebound = rebind_closure(block, &interpreter.environment);
-    interpreter.call_value(rebound, Vec::new(), span::Span::new(0, 0, 1, 1))
+/// The engine a spec file's hooks and test bodies run on.
+struct SpecRunner<'a> {
+    interpreter: &'a mut interpreter::Interpreter,
+    /// `soli test --engine vm`: the VM, built as a production worker builds
+    /// its own. The file and the application are loaded by the interpreter,
+    /// and every block runs on bytecode against a copy of its globals.
+    vm: Option<Box<vm::Vm>>,
+    /// The spec file, for `--known-failures`.
+    file: std::path::PathBuf,
+}
+
+impl<'a> SpecRunner<'a> {
+    fn new(interpreter: &'a mut interpreter::Interpreter, file: Option<&std::path::Path>) -> Self {
+        let vm = interpreter::builtins::test_progress::on_vm().then(|| {
+            let mut vm = Box::new(vm::Vm::new());
+            // `Mock` lives in an environment of its own, which a compiled
+            // method does not read.
+            for (name, value) in interpreter::builtins::mock::home_bindings() {
+                vm.globals.insert(name, value);
+            }
+            for (name, value) in interpreter.global_env().borrow().get_all_bindings() {
+                vm.globals.insert(name, value);
+            }
+            vm
+        });
+        Self {
+            interpreter,
+            vm,
+            file: file.map(std::path::Path::to_path_buf).unwrap_or_default(),
+        }
+    }
+
+    /// Call a hook or a test body with the file's top-level environment in
+    /// reach.
+    fn call_block(&mut self, block: &Value) -> Result<Value, error::RuntimeError> {
+        let rebound = rebind_closure(block, &self.interpreter.environment);
+        let span = span::Span::new(0, 0, 1, 1);
+        let Some(vm) = self.vm.as_mut() else {
+            return self.interpreter.call_value(rebound, Vec::new(), span);
+        };
+        let result = vm.call_value_direct(rebound, &[], span);
+        vm.reset();
+        if let Err(error::RuntimeError::EngineFallback(..)) = &result {
+            interpreter::builtins::test_progress::record_vm_refusal();
+        }
+        result
+    }
 }
 
 /// Whether a suite holds a test, whatever `--filter` lets through.
@@ -1853,7 +1907,7 @@ fn count_selected_tests(suite: &interpreter::builtins::test_dsl::TestSuite, pref
 /// setup and passing anyway. `skip()`/`pending()` in a `before_each` marks the
 /// test not run, which is how a suite skips itself when a service is missing.
 fn execute_test_suites_in(
-    interpreter: &mut interpreter::Interpreter,
+    runner: &mut SpecRunner,
     suites: &[interpreter::builtins::test_dsl::TestSuite],
     prefix: &str,
     outer_before_each: &[Value],
@@ -1875,7 +1929,7 @@ fn execute_test_suites_in(
 
         if let Some(before_all) = &suite.before_all {
             test_dsl::clear_not_run();
-            if let Err(error) = call_spec_block(interpreter, before_all) {
+            if let Err(error) = runner.call_block(before_all) {
                 let skipped = count_selected_tests(suite, prefix);
                 if let Some(reason) = test_dsl::take_not_run() {
                     test_progress::record_not_run(&reason, skipped);
@@ -1922,7 +1976,7 @@ fn execute_test_suites_in(
             test_dsl::clear_open_expectations();
             request_helpers::start_test_requests();
             for hook in &before_each {
-                if let Err(error) = call_spec_block(interpreter, hook) {
+                if let Err(error) = runner.call_block(hook) {
                     not_run = test_dsl::take_not_run();
                     if not_run.is_none() {
                         failure = Some(format!("before_each: {}", error));
@@ -1935,7 +1989,7 @@ fn execute_test_suites_in(
                 // Rebound to the interpreter's environment so top-level `def`
                 // functions (e.g. register_test_user) are reachable.
                 test_dsl::clear_not_run();
-                let result = call_spec_block(interpreter, &test.body);
+                let result = runner.call_block(&test.body);
                 // `pending()` / `skip()` unwind the body with an error, but the
                 // test is not a failure: it is counted apart and the file passes.
                 not_run = test_dsl::take_not_run();
@@ -1949,7 +2003,7 @@ fn execute_test_suites_in(
 
             // Teardown runs whatever happened above: it is what cleans up.
             for hook in after_each.iter() {
-                if let Err(error) = call_spec_block(interpreter, hook) {
+                if let Err(error) = runner.call_block(hook) {
                     let hook_skipped = test_dsl::take_not_run().is_some();
                     if failure.is_none() && not_run.is_none() && !hook_skipped {
                         failure = Some(format!("after_each: {}", error));
@@ -1983,6 +2037,32 @@ skip(\"why\") / pending(\"why\")"
                     );
                 }
             }
+            if test_progress::has_known_failures() {
+                let description = format!("{} {}", suite_path, test.name);
+                let listed = test_progress::is_known_failure(&runner.file, &description);
+                match (&mut failure, listed) {
+                    (Some(_), true) => {
+                        test_progress::record_not_run("known failure (--known-failures)", 1);
+                        request_helpers::take_server_errors();
+                        continue;
+                    }
+                    (None, true) => {
+                        failure = Some(
+                            "listed in --known-failures, but it passes: remove the line"
+                                .to_string(),
+                        );
+                    }
+                    (Some(text), false) => {
+                        let file = std::env::current_dir()
+                            .ok()
+                            .and_then(|dir| runner.file.strip_prefix(dir).ok())
+                            .unwrap_or(&runner.file)
+                            .display();
+                        text.push_str(&format!("\n  as a known failure: {file} :: {description}"));
+                    }
+                    (None, false) => {}
+                }
+            }
             // The only place individual `test(...)` blocks are counted. The
             // runner's own tally is per file, so without this the suite could
             // report how many files ran and how many assertions fired, but
@@ -2005,7 +2085,7 @@ skip(\"why\") / pending(\"why\")"
         }
 
         let (nested_failed, mut nested_errors) = execute_test_suites_in(
-            interpreter,
+            runner,
             &suite.nested_suites,
             &suite_path,
             &before_each,
@@ -2016,7 +2096,7 @@ skip(\"why\") / pending(\"why\")"
 
         if let Some(after_all) = &suite.after_all {
             test_dsl::clear_not_run();
-            if let Err(error) = call_spec_block(interpreter, after_all) {
+            if let Err(error) = runner.call_block(after_all) {
                 if test_dsl::take_not_run().is_none() {
                     test_progress::record_test(false);
                     failed_count += 1;

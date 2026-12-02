@@ -56,6 +56,7 @@ src/interpreter/builtins/browser.rs VIRTUAL_AUTHENTICATORS
 src/interpreter/builtins/factories.rs FACTORY_REGISTRY
 src/interpreter/builtins/jobs.rs CALLS
 src/interpreter/builtins/mock.rs MOCK_CLASS
+src/interpreter/builtins/mock.rs MOCK_HOME
 src/interpreter/builtins/mock.rs STUBS
 src/interpreter/builtins/mock.rs BYPASS
 src/interpreter/builtins/mod.rs STDOUT_CAPTURE

@@ -773,6 +773,11 @@ impl Compiler {
     /// `def signup … if post … redirect("/") end end` returned null on the VM
     /// and the server rendered the form again instead of redirecting.
     pub(crate) fn compile_tail_stmt(&mut self, stmt: &Stmt) -> CompileResult<()> {
+        // At the locals baseline, as in `compile_stmt_at`. Without it a body
+        // of one expression started at height 0 over the slot of `this` or the
+        // callee, and `show([x for x in xs])` took the callee's slot for the
+        // comprehension's: every element read as the result array.
+        self.resync_stack_height();
         let line = stmt.span.line as usize;
         // The last statement of a function or branch is compiled here, not in
         // `compile_stmt`: it needs its marker too.

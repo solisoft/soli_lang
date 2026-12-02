@@ -833,6 +833,8 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     // Register JWT builtins
     jwt::register_jwt_builtins(env);
 
+    respond_to::register_respond_to(env);
+
     // Register VAPID / Web Push builtins
     vapid::register_vapid_builtins(env);
 

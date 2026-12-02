@@ -46,7 +46,7 @@ crate::request_local! {
 
     /// What the current request failed on (test servers only), taken when its
     /// response leaves the worker.
-    static SERVER_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static SERVER_ERROR: RefCell<Option<(String, bool)>> = const { RefCell::new(None) };
 }
 
 /// Install a per-thread test-server port. `get_test_server_port()` on this
@@ -170,13 +170,27 @@ pub const SERVER_ERROR_HEADER: &str = "x-soli-test-error";
 /// Note what the request this worker is running failed on. Test servers only.
 pub fn note_server_error(message: impl FnOnce() -> String) {
     if is_test_runner_process() {
-        SERVER_ERROR.with(|cell| *cell.borrow_mut() = Some(message()));
+        SERVER_ERROR.with(|cell| *cell.borrow_mut() = Some((message(), false)));
     }
 }
 
-/// The note [`note_server_error`] left, cleared.
-pub fn take_server_error() -> Option<String> {
-    SERVER_ERROR.with(|cell| cell.borrow_mut().take())
+/// Note that the VM failed the request and the tree-walker's re-run answered
+/// it, whatever the answer's status. Servers of a `soli test --engine vm`.
+pub fn note_engine_divergence(message: impl FnOnce() -> String) {
+    if is_test_runner_process()
+        && crate::platform::env::var("SOLI_TEST_ENGINE").is_ok_and(|engine| engine == "vm")
+    {
+        SERVER_ERROR.with(|cell| *cell.borrow_mut() = Some((message(), true)));
+    }
+}
+
+/// What the request answered with `status` has to tell the spec: an engine
+/// divergence, or the error a 5xx answers for. Clears the note.
+pub fn take_server_error(status: u16) -> Option<String> {
+    SERVER_ERROR
+        .with(|cell| cell.borrow_mut().take())
+        .filter(|(_, any_status)| *any_status || status >= 500)
+        .map(|(message, _)| message)
 }
 
 /// The per-run token `soli test` hands its test servers as

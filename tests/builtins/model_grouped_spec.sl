@@ -106,8 +106,25 @@ describe("grouped coalesces reads") do
   end
 
   test("assert_null sees the resolved value of an inline grouped() call") do
-    pending("bug: assert_null(grouped(fn() { M.find_by(\"f\", \"miss\") })) fails with \"expected nil, got null\"")
     assert_null(grouped(fn() { GroupItem.find_by("name", "nope") }))
+  end
+
+  test("a pending read is an operand like another") do
+    result = grouped(fn() {
+      total = GroupItem.count
+      [total + 1, total - 1, total * 2, total / 3, total % 2, -total]
+    })
+
+    assert_eq(result, [4, 2, 6, 1.0, 1, -3])
+  end
+
+  test("a pending read is compared and bounds a range") do
+    result = grouped(fn() {
+      total = GroupItem.count
+      [total > 2, total <= 2, total == 3, [i for i in 0..total]]
+    })
+
+    assert_eq(result, [true, false, true, [0, 1, 2]])
   end
 
   test("reading a result mid-block auto-flushes and stays correct") do

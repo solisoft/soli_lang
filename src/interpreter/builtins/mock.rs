@@ -17,6 +17,8 @@ thread_local! {
     /// for the same reason as `Retry` (see `retry.rs`): evaluating it into the
     /// environment that receives it made the two hold each other forever.
     static MOCK_CLASS: RefCell<Option<Value>> = const { RefCell::new(None) };
+    /// The environment [`MOCK_CLASS`] was evaluated in.
+    static MOCK_HOME: RefCell<Option<Rc<RefCell<Environment>>>> = const { RefCell::new(None) };
 }
 
 /// Define the embedded `Mock` test-double class in `env`. Only in the test
@@ -58,6 +60,7 @@ fn mock_class() -> Result<Value, String> {
         .get("Mock")
         .ok_or_else(|| "mock stdlib did not define Mock".to_string())?;
     MOCK_CLASS.with(|slot| *slot.borrow_mut() = Some(class.clone()));
+    MOCK_HOME.with(|slot| *slot.borrow_mut() = Some(home));
     Ok(class)
 }
 
@@ -158,6 +161,20 @@ pub fn restore_stubs(snapshot: StubSnapshot) {
     } else {
         LIVE_STUBS.fetch_sub(before - after, Ordering::Relaxed);
     }
+}
+
+/// What the Mock classes' own environment defines beside them: the classes
+/// `mock.sl` keeps to itself and the natives it calls.
+pub fn home_bindings() -> Vec<(String, Value)> {
+    MOCK_HOME.with(|home| {
+        home.borrow().as_ref().map_or_else(Vec::new, |home| {
+            home.borrow()
+                .get_all_bindings()
+                .into_iter()
+                .filter(|(name, _)| name.starts_with("Mock") || name.starts_with("__mock_"))
+                .collect()
+        })
+    })
 }
 
 /// The natives `mock.sl` needs; defined in the class's home environment

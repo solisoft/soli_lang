@@ -26,6 +26,9 @@ static TESTS_PENDING: AtomicUsize = AtomicUsize::new(0);
 static TESTS_EMPTY: AtomicUsize = AtomicUsize::new(0);
 static REQUIRE_ASSERTIONS: AtomicBool = AtomicBool::new(false);
 static STRICT: AtomicBool = AtomicBool::new(false);
+/// Set by `soli test --engine vm`.
+static ON_VM: AtomicBool = AtomicBool::new(false);
+static VM_REFUSALS: AtomicUsize = AtomicUsize::new(0);
 /// How many tests each `pending()` / `skip()` reason stopped.
 static NOT_RUN_REASONS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
 static FAIL_FAST: AtomicBool = AtomicBool::new(false);
@@ -83,6 +86,107 @@ pub fn set_strict(enabled: bool) {
 
 pub fn strict() -> bool {
     STRICT.load(Ordering::Relaxed)
+}
+
+/// `soli test --engine vm`: hooks and test bodies run on the bytecode VM, the
+/// engine `soli serve` runs in production.
+pub fn set_on_vm(enabled: bool) {
+    ON_VM.store(enabled, Ordering::Relaxed);
+}
+
+pub fn on_vm() -> bool {
+    ON_VM.load(Ordering::Relaxed)
+}
+
+/// `soli test --known-failures FILE`: the tests allowed to fail, one
+/// `file_spec.sl :: describe names test name` a line (`#` starts a comment).
+/// The list only shrinks: a listed test that passes, or that its file no
+/// longer has, fails the run.
+#[derive(Default)]
+struct KnownFailures {
+    /// `(file, description, the runner met it)`.
+    entries: Vec<(String, String, bool)>,
+}
+
+static KNOWN_FAILURES: Mutex<Option<KnownFailures>> = Mutex::new(None);
+
+/// Read the list, or say which line is not one.
+pub fn set_known_failures(list: &str) -> Result<(), String> {
+    let mut known = KnownFailures::default();
+    for (index, line) in list.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((file, description)) = line.split_once(" :: ") else {
+            return Err(format!(
+                "line {}: expected `file_spec.sl :: test description`",
+                index + 1
+            ));
+        };
+        known.entries.push((
+            file.trim().to_string(),
+            description.trim().to_string(),
+            false,
+        ));
+    }
+    if let Ok(mut slot) = KNOWN_FAILURES.lock() {
+        *slot = Some(known);
+    }
+    Ok(())
+}
+
+/// Whether `--known-failures` was given.
+pub fn has_known_failures() -> bool {
+    KNOWN_FAILURES.lock().is_ok_and(|known| known.is_some())
+}
+
+/// Whether the test is listed; notes that the runner met it.
+pub fn is_known_failure(file: &std::path::Path, description: &str) -> bool {
+    let Ok(mut known) = KNOWN_FAILURES.lock() else {
+        return false;
+    };
+    let Some(known) = known.as_mut() else {
+        return false;
+    };
+    let mut listed = false;
+    for (entry_file, entry, met) in &mut known.entries {
+        if entry == description && file.ends_with(entry_file.as_str()) {
+            *met = true;
+            listed = true;
+        }
+    }
+    listed
+}
+
+/// Listed tests of `file` the runner did not meet. Empty when a filter or
+/// `--fail-fast` kept it from running them all.
+pub fn unmet_known_failures(file: &std::path::Path) -> Vec<String> {
+    if fail_fast_tripped() || NAME_FILTER.lock().is_ok_and(|filter| filter.is_some()) {
+        return Vec::new();
+    }
+    let Ok(known) = KNOWN_FAILURES.lock() else {
+        return Vec::new();
+    };
+    known.as_ref().map_or_else(Vec::new, |known| {
+        known
+            .entries
+            .iter()
+            .filter(|(entry_file, _, met)| !met && file.ends_with(entry_file.as_str()))
+            .map(|(_, description, _)| description.clone())
+            .collect()
+    })
+}
+
+/// Count one block the VM refused: production runs such code on the
+/// tree-walker.
+pub fn record_vm_refusal() {
+    VM_REFUSALS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Blocks counted by [`record_vm_refusal`] so far.
+pub fn vm_refusals() -> usize {
+    VM_REFUSALS.load(Ordering::Relaxed)
 }
 
 /// Count one test that finished without a failure and without asserting

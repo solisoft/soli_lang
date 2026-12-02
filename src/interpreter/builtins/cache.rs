@@ -1,8 +1,10 @@
 use super::solikv::{
     solikv_cmd, solikv_configure, solikv_del, solikv_get, solikv_set, with_solikv_config,
 };
+use crate::error::RuntimeError;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{stringify_to_string, Class, Instance, NativeFunction, Value};
+use crate::span::Span;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -142,8 +144,58 @@ fn extract_string_key(args: &[Value], fn_name: &str) -> Result<String, String> {
     }
 }
 
+/// `Cache.fetch(key, ttl?) { … }`: the cached value, or the block's, which is
+/// then stored. A native cannot call the block, so each engine intercepts the
+/// call and hands over `call`.
+pub fn fetch(
+    arguments: &[Value],
+    span: Span,
+    call: impl FnOnce(Value) -> Result<Value, RuntimeError>,
+) -> Result<Value, RuntimeError> {
+    let general = |message: String| RuntimeError::General { message, span };
+    let Some(key) = arguments.first() else {
+        return Err(RuntimeError::wrong_arity(1, 0, span));
+    };
+    let Value::String(key) = key else {
+        return Err(RuntimeError::type_error(
+            "Cache.fetch() expects string key",
+            span,
+        ));
+    };
+    let mut ttl: Option<u64> = None;
+    let mut block = None;
+    for arg in &arguments[1..] {
+        match arg {
+            Value::Int(seconds) => ttl = Some(*seconds as u64),
+            Value::Function(_) | Value::VmClosure(_) => block = Some(arg.clone()),
+            _ => {}
+        }
+    }
+
+    let cached = cache_get_impl(key).map_err(general)?;
+    if !matches!(cached, Value::Null) {
+        return Ok(cached);
+    }
+    let Some(block) = block else {
+        return Ok(Value::Null);
+    };
+    let result = call(block)?;
+    cache_set_impl(key, &result, ttl).map_err(general)?;
+    Ok(result)
+}
+
 pub fn register_cache_builtins(env: &mut Environment) {
     let mut cache_static_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
+
+    cache_static_methods.insert(
+        "fetch".to_string(),
+        Rc::new(NativeFunction::new("Cache.fetch", None, |_args| {
+            Err(
+                "Cache.fetch() expects a key and a block: Cache.fetch(\"key\") do ... end"
+                    .to_string(),
+            )
+        })),
+    );
 
     cache_static_methods.insert(
         "set".to_string(),

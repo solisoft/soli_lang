@@ -29,6 +29,39 @@ const CASES: &[(&str, &str)] = &[
         "a_global_bound_before_a_def_is_rebound_by_it",
         "count = 0\ndef bump\n  count = count + 1\nend\nbump()\nbump()\nprint(count)",
     ),
+    // --- found by running the spec suite on the VM (`soli test --engine vm`) ---
+    (
+        "comprehension_as_the_first_argument_of_the_last_call",
+        "def show(xs, label)\n  print(label, xs)\nend\ndef f(ps)\n  show([p[\"x\"] for p in ps], \"xs\")\nend\nf([{\"x\": 1}, {\"x\": 2}])\ndef g(ps, label)\n  n = 1\n  show([p + n for p in ps if p > 1], label)\nend\ng([1, 2, 3], \"ys\")\ndef h(ps)\n  show({p: p * 2 for p in ps}, \"zs\")\nend\nh([1, 2])",
+    ),
+    (
+        "binding_match_as_the_first_argument_of_the_last_call",
+        "def show(a, b)\n  print(a, b)\nend\ndef f(v)\n  show(match v { {\"k\": k} => k, n => n }, \"m\")\nend\nf({\"k\": 7})\nf(3)",
+    ),
+    (
+        "comprehension_in_a_parameter_default",
+        "def f(a, ys = [x * 2 for x in [1, 2]], zs = [y + 1 for y in [3] if y > 2])\n  print(a, ys, zs)\nend\nf(0)\nf(0, [5])",
+    ),
+    (
+        "super_without_parentheses",
+        "class A\n  def label\n    \"a\"\n  end\nend\nclass B < A\n  def label\n    \"b\" + super.label\n  end\nend\nclass C < B\n  def label\n    \"c\" + super.label\n  end\nend\nprint(C.new.label)",
+    ),
+    (
+        "a_native_that_swallows_a_blocks_error",
+        "def f\n  before = 1\n  r = [1, 2].map { |x| x } \n  v = ([3].map { |x| raise_it(x) }) rescue \"rescued\"\n  after = 2\n  print(before, r, v, after)\nend\ndef raise_it(x)\n  inner = x * 10\n  throw \"boom #{inner}\"\nend\nf()\nf()",
+    ),
+    (
+        "shovel_onto_a_member",
+        "class Box\n  items: Array\n  new()\n    @items = []\n  end\n  def add(x)\n    @items << x\n  end\nend\ndef f\n  b = Box.new\n  b.items << 1\n  b.add(2)\n  b.items << 3\n  print(b.items)\n  h = {\"xs\": []}\n  h[\"xs\"] << 4\n  print(h)\nend\nf()",
+    ),
+    (
+        "shovel_onto_what_is_not_an_array",
+        "def f\n  x = 5\n  try\n    x << 1\n  catch e\n    print(e.message)\n  end\nend\nf()",
+    ),
+    (
+        "a_class_local_to_a_function_inherits_from_another",
+        "def f\n  class Base\n    def hi\n      \"base\"\n    end\n    static def make\n      Base.new\n    end\n  end\n  class Derived < Base\n    def hi\n      \"derived \" + super.hi()\n    end\n  end\n  print(Derived.new.hi, Base.make.hi)\nend\nf()\nf()",
+    ),
     // --- #627: NaN sorts last, the same way on both engines ---
     (
         "sort_with_nan",

@@ -210,7 +210,18 @@ jobs:
         # --strict: a spec that passes without checking anything fails.
         # --max-pending: the number of specs that do not run only goes down;
         # the summary names each reason.
-        run: cargo run --locked -- test --strict --max-pending 132
+        run: cargo run --locked -- test --strict --max-pending 131
+
+      # The same specs on the bytecode VM, which is what production runs. The
+      # list of known differences only shrinks: a listed spec that passes
+      # fails the run until its line goes, and a new difference is fixed.
+      - name: Run Soli tests on the VM
+        env:
+          SOLI_TEST_SOLIDB_HOST: http://127.0.0.1:16745
+          SOLIDB_USERNAME: admin
+          SOLIDB_PASSWORD: admin
+          SOLI_KV_ALLOW_ADMIN: "1"
+        run: cargo run --locked -- test --strict --no-coverage --engine vm --known-failures tests/vm-known-failures.txt
 
       # The docs site's specs (www/tests): its controller, middleware, routes,
       # validation helpers and the search index (every routed docs page must
@@ -416,10 +427,10 @@ jobs:
   # that the unit tests structurally cannot see:
   #
   #   * A divergence needs both engines run over the same program. `soli test`
-  #     runs only the tree-walking interpreter and `soli serve` runs only the VM,
-  #     so a disagreement between them passes the suite and fails in production —
-  #     which is exactly how a function stored in a hash, `inspect` on nested
-  #     strings, `hash.to_s()` and `[].pop()` all came to differ.
+  #     runs the specs on one engine at a time (`--engine vm` for the second
+  #     pass above), and only sees what a spec asserts; a function stored in a
+  #     hash, `inspect` on nested strings, `hash.to_s()` and `[].pop()` all
+  #     came to differ with every spec green.
   #   * A too-narrow declared arity makes a working call fail `soli check`. Both
   #     engines agree perfectly and the method is still unreachable.
   #   * A panic is not how bad input should be reported, even now that release

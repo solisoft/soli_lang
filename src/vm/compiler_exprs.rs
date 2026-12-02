@@ -102,6 +102,14 @@ impl Compiler {
             ExprKind::Member { .. } if expr.is_bare_class_new() => {
                 self.compile_call(expr, &[], line)?;
             }
+            // `super.name` without parentheses: the same dispatch as
+            // `super.name()`. Read off `this` instead, it found the override
+            // it was written in and called itself until the stack ran out.
+            ExprKind::Member { object, name } if matches!(object.kind, ExprKind::Super) => {
+                self.compile_this(line)?;
+                let idx = self.add_string_constant(name);
+                self.emit(Op::GetSuper(idx), line);
+            }
             ExprKind::Member { object, name } => {
                 self.compile_expr(object)?;
                 let op = self.get_property_op(name);
@@ -580,6 +588,17 @@ impl Compiler {
                 self.compile_expr(right)?;
                 self.emit(append, line);
                 return Ok(());
+            }
+            if let ExprKind::Member { object, name } = &left.kind {
+                // A template's `@name` is a local of the view.
+                let view_local = self.template_mode && template_ivar(left).is_some();
+                if !view_local && !matches!(object.kind, ExprKind::Super) {
+                    self.compile_expr(object)?;
+                    self.compile_expr(right)?;
+                    let idx = self.add_string_constant(name);
+                    self.emit(Op::ShovelMember(idx), line);
+                    return Ok(());
+                }
             }
         }
         self.compile_expr(left)?;

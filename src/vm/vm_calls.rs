@@ -1389,6 +1389,38 @@ impl Vm {
                 }
             }
         }
+        if native.vm_special == NativeSpecial::RespondTo {
+            if let [req, second] = args.as_slice() {
+                let answer = crate::interpreter::builtins::respond_to::run(
+                    req,
+                    second,
+                    span,
+                    |callee, args| self.invoke_callable(callee, &args, span),
+                )?;
+                self.push(answer);
+                return Ok(());
+            }
+        }
+        if native.vm_special == NativeSpecial::CacheFetch {
+            let value = crate::interpreter::builtins::cache::fetch(&args, span, |block| {
+                self.invoke_callable(block, &[], span)
+            })?;
+            self.push(value);
+            return Ok(());
+        }
+        if native.vm_special == NativeSpecial::Factory {
+            let method = native.name.trim_start_matches("Factory.");
+            let built = crate::interpreter::builtins::factories::call(
+                method,
+                &args,
+                span,
+                &mut |callee, args| self.invoke_callable(callee, &args, span),
+            );
+            if let Some(built) = built {
+                self.push(built?);
+                return Ok(());
+            }
+        }
         if native.vm_special == NativeSpecial::AssertRaises {
             if let Some((fragment, block)) =
                 crate::interpreter::builtins::assertions::assert_raises_args(args.clone())
@@ -2899,17 +2931,117 @@ impl Vm {
         Ok(Some(init))
     }
 
+    /// `object.name << right`: a model's association is written, as the
+    /// tree-walker writes it; anything else is pushed onto what the member
+    /// reads as.
+    pub(crate) fn shovel_member(
+        &mut self,
+        object: Value,
+        name: &str,
+        right: Value,
+    ) -> Result<Value, RuntimeError> {
+        use crate::interpreter::executor::operators::shovels_into_association;
+        let span = self.current_span();
+        let object = Self::force_lazy_receiver(&object, span)?;
+        if let Value::Instance(inst) = &object {
+            // `@items << x` on a plain object: the field's array, no lookup.
+            if !inst.borrow().class.is_model_subclass() {
+                if let Some(Value::Array(items)) = inst.borrow().get(name) {
+                    items.borrow_mut().push(right);
+                    return Ok(Value::Array(items));
+                }
+            } else if shovels_into_association(inst, name) {
+                let right = Self::force_lazy_receiver(&right, span)?;
+                let mut interp = crate::interpreter::Interpreter::for_vm_fragment(&self.globals);
+                interp.shovel_into_association(inst, name, &right, span)?;
+                return self.op_get_property_member(&object, name, span);
+            }
+        }
+        let left = self.op_get_property_member(&object, name, span)?;
+        super::vm::shovel_value(left, right, span)
+    }
+
+    /// `super.name(args)`, `[this, args…]` on the stack: the superclass's
+    /// method, run with the receiver as `this`.
+    pub(crate) fn call_super_method(
+        &mut self,
+        name: &str,
+        argc: usize,
+    ) -> Result<(), RuntimeError> {
+        let span = self.current_span();
+        let receiver_idx = self.stack.len() - 1 - argc;
+        let superclass = self.frame_superclass(span)?;
+        // The nearest definition above the defining class, level
+        // by level: an ancestor's compiled method must not beat
+        // a nearer override that is still AST. A tree-walker one
+        // (a class copied from interpreter globals) is compiled
+        // as a method of the class that declares it, so its own
+        // `super` resolves from there.
+        if let Some((closure, defining_class)) = self.resolve_instance_method(&superclass, name)? {
+            self.call_closure_in_class(closure, argc, span, Some(defining_class))?;
+        } else if let Some(native) = superclass.find_native_method(name) {
+            let receiver = self.stack[receiver_idx].clone();
+            if let Value::Instance(ref inst) = receiver {
+                if inst.borrow().class.is_model_subclass() {
+                    self.call_model_instance_native(
+                        inst.clone(),
+                        native,
+                        receiver_idx,
+                        argc,
+                        name,
+                        span,
+                    )?;
+                } else {
+                    if let Some(expected) = native.arity {
+                        if argc != expected {
+                            return Err(RuntimeError::wrong_arity(expected, argc, span));
+                        }
+                    }
+                    let user_args: Vec<Value> =
+                        self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
+                    let _native_span =
+                        crate::serve::span_log::maybe_instrument_native(&native.name);
+                    let result =
+                        crate::interpreter::executor::access::member::call_native_instance_method(
+                            inst, &native, &user_args,
+                        )
+                        .map_err(|e| RuntimeError::new(e, span))?;
+                    drop(_native_span);
+                    self.stack.truncate(receiver_idx);
+                    self.stack.push(result);
+                }
+            } else {
+                return Err(RuntimeError::type_error(
+                    "super method called on non-instance",
+                    span,
+                ));
+            }
+        } else {
+            return Err(RuntimeError::no_such_property(
+                superclass.name.clone(),
+                name.to_string(),
+                span,
+            )
+            .with_hint(crate::interpreter::value::Class::instance_member_hint(
+                &superclass,
+                name,
+            )));
+        }
+        Ok(())
+    }
+
     /// Resolve the superclass of the class defining the currently executing
     /// method — the target of `super` dispatch (CallSuperInit /
     /// CallSuperMethod).
     pub(crate) fn frame_superclass(&self, span: Span) -> Result<Rc<Class>, RuntimeError> {
-        self.frames
-            .last()
-            .and_then(|frame| frame.class.clone())
-            .and_then(|class| class.superclass.clone())
-            .ok_or_else(|| {
-                RuntimeError::type_error("super used outside of a subclass method", span)
-            })
+        let class = self.frames.last().and_then(|frame| frame.class.clone());
+        let Some(class) = class else {
+            return Err(RuntimeError::type_error("'super' outside of class", span));
+        };
+        class
+            .superclass
+            .clone()
+            .ok_or_else(|| RuntimeError::type_error("class has no superclass", span))
     }
 
     /// JIT-compile a tree-walking method and run it to completion with the
@@ -3924,19 +4056,47 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         let saved_depth = self.return_depth;
         let frames_before = self.frames.len();
+        let stack_before = self.stack.len();
+        let iters_before = self.iter_stack.len();
         self.push(callee);
         let argc = args.len();
         for arg in args {
             self.push(arg.clone());
         }
-        self.call_value(argc, span)?;
-        if self.frames.len() == frames_before {
-            return Ok(self.pop());
+        let result = match self.call_value(argc, span) {
+            Err(error) => Err(error),
+            Ok(()) if self.frames.len() == frames_before => return Ok(self.pop()),
+            Ok(()) => {
+                self.return_depth = frames_before;
+                let result = self.run();
+                self.return_depth = saved_depth;
+                result
+            }
+        };
+        if result.is_err() {
+            self.abandon_call(frames_before, stack_before, iters_before);
         }
-        self.return_depth = frames_before;
-        let result = self.run();
-        self.return_depth = saved_depth;
         result
+    }
+
+    /// Drop what a failed nested call left: its frames, its values, its loops
+    /// and its handlers. A native that answers instead of passing the error on
+    /// (`assert_raises`) returns to a VM where the call never happened; it
+    /// used to return *into* the failed block, which went on past its `throw`.
+    #[cold]
+    fn abandon_call(&mut self, frames: usize, stack: usize, iters: usize) {
+        self.frames.truncate(frames);
+        self.debug_left();
+        self.close_upvalues(stack);
+        self.stack.truncate(stack);
+        self.iter_stack.truncate(iters);
+        while self
+            .exception_handlers
+            .last()
+            .is_some_and(|handler| handler.frame_depth > frames)
+        {
+            self.exception_handlers.pop();
+        }
     }
 
     /// Pre-arrange `return_depth` for a batch of closure invocations.
@@ -5253,6 +5413,14 @@ result = [a, out, b, len("xyz")]
             ("across_tenants", NativeSpecial::AcrossTenants),
             ("render_json", NativeSpecial::RenderJson),
             ("assert_raises", NativeSpecial::AssertRaises),
+            ("respond_to", NativeSpecial::RespondTo),
+            ("Cache.fetch", NativeSpecial::CacheFetch),
+            ("Cache.get", NativeSpecial::None),
+            ("Factory.create", NativeSpecial::Factory),
+            ("Factory.create_with", NativeSpecial::Factory),
+            ("Factory.create_list", NativeSpecial::Factory),
+            ("Factory.insert", NativeSpecial::Factory),
+            ("Factory.define", NativeSpecial::None),
             ("defined", NativeSpecial::Defined),
             ("const_get", NativeSpecial::ConstGet),
             ("Xml.build", NativeSpecial::XmlBlock),

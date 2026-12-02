@@ -350,8 +350,27 @@ fn shovel_into(slot: &mut Value, before: Value, rhs: Value) -> Result<Value, Str
             Ok(slot.clone())
         }
         other => Err(format!(
-            "<< expects an array or a string on the left, got {}",
+            "<< expects an array on the left, got {}",
             other.type_name()
+        )),
+    }
+}
+
+/// `left << right` where `left` is not a variable: an array is pushed into.
+pub(super) fn shovel_value(left: Value, right: Value, span: Span) -> Result<Value, RuntimeError> {
+    let left = if is_lazy(&left) {
+        Vm::force_lazy_receiver(&left, span)?
+    } else {
+        left
+    };
+    match left {
+        Value::Array(arr) => {
+            arr.borrow_mut().push(right);
+            Ok(Value::Array(arr))
+        }
+        other => Err(RuntimeError::type_error(
+            format!("<< expects an array on the left, got {}", other.type_name()),
+            span,
         )),
     }
 }
@@ -2508,7 +2527,10 @@ impl Vm {
                     self.stack.push(result);
                 }
                 Op::Negate => {
-                    let val = self.pop();
+                    let mut val = self.pop();
+                    if is_lazy(&val) {
+                        val = Self::force_lazy_receiver(&val, self.current_span())?;
+                    }
                     match val {
                         Value::Int(n) => {
                             match n.checked_neg() {
@@ -3751,11 +3773,16 @@ impl Vm {
                     if let Some(Value::Array(arr)) = self.stack.get(arr_idx).cloned() {
                         arr.borrow_mut().push(value);
                     } else {
-                        return Err(RuntimeError::type_error(
-                            "can only push to arrays",
-                            self.current_span(),
-                        ));
+                        let left = self.pop();
+                        let pushed = shovel_value(left, value, self.current_span())?;
+                        self.push(pushed);
                     }
+                }
+                Op::ShovelMember(name_idx) => {
+                    let name = self.read_string_constant(name_idx);
+                    let (object, value) = self.pop2();
+                    let pushed = self.shovel_member(object, &name, value)?;
+                    self.push(pushed);
                 }
                 Op::MatchLiteral => {
                     let (subject, literal) = self.pop2();
@@ -3817,6 +3844,11 @@ impl Vm {
                 }
                 Op::Range => {
                     let (start, end) = self.pop2();
+                    let (start, end) = if is_lazy(&start) || is_lazy(&end) {
+                        Self::forced_operands(start, end, self.current_span())?
+                    } else {
+                        (start, end)
+                    };
                     match (&start, &end) {
                         (Value::Int(a), Value::Int(b)) => {
                             // Exclusive of the end, matching the tree-walking
@@ -3836,10 +3868,13 @@ impl Vm {
                             self.stack.push(Value::Array(Rc::new(RefCell::new(arr))));
                         }
                         _ => {
-                            return Err(RuntimeError::type_error(
-                                "Range requires integer operands",
-                                self.current_span(),
-                            ));
+                            return Err(
+                                crate::interpreter::executor::operators::range_operands_error(
+                                    &start,
+                                    &end,
+                                    self.current_span(),
+                                ),
+                            );
                         }
                     }
                 }
@@ -4253,73 +4288,20 @@ impl Vm {
                     self.call_init_of(&superclass, argc as usize, span)?;
                 }
                 Op::CallSuperMethod(name_idx, argc) => {
-                    let argc = argc as usize;
-                    let span = self.current_span();
-                    let receiver_idx = self.stack.len() - 1 - argc;
                     // Shared, not copied: the name is only looked up, and
                     // copied into the error on a miss.
                     let name = self.read_string_constant(name_idx);
-                    let superclass = self.frame_superclass(span)?;
-                    // The nearest definition above the defining class, level
-                    // by level: an ancestor's compiled method must not beat
-                    // a nearer override that is still AST. A tree-walker one
-                    // (a class copied from interpreter globals) is compiled
-                    // as a method of the class that declares it, so its own
-                    // `super` resolves from there.
-                    if let Some((closure, defining_class)) =
-                        self.resolve_instance_method(&superclass, &name)?
-                    {
-                        self.call_closure_in_class(closure, argc, span, Some(defining_class))?;
-                    } else if let Some(native) = superclass.find_native_method(&name) {
-                        let receiver = self.stack[receiver_idx].clone();
-                        if let Value::Instance(ref inst) = receiver {
-                            if inst.borrow().class.is_model_subclass() {
-                                self.call_model_instance_native(
-                                    inst.clone(),
-                                    native,
-                                    receiver_idx,
-                                    argc,
-                                    &name,
-                                    span,
-                                )?;
-                            } else {
-                                if let Some(expected) = native.arity {
-                                    if argc != expected {
-                                        return Err(RuntimeError::wrong_arity(
-                                            expected, argc, span,
-                                        ));
-                                    }
-                                }
-                                let user_args: Vec<Value> =
-                                    self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                                let _native_span =
-                                    crate::serve::span_log::maybe_instrument_native(&native.name);
-                                let result = crate::interpreter::executor::access::member::call_native_instance_method(
-                                    inst, &native, &user_args,
-                                )
-                                .map_err(|e| RuntimeError::new(e, span))?;
-                                drop(_native_span);
-                                self.stack.truncate(receiver_idx);
-                                self.stack.push(result);
-                            }
-                        } else {
-                            return Err(RuntimeError::type_error(
-                                "super method called on non-instance",
-                                span,
-                            ));
-                        }
-                    } else {
-                        return Err(RuntimeError::no_such_property(
-                            format!("super({})", superclass.name),
-                            String::from(name.as_str()),
-                            span,
-                        )
-                        .with_hint(
-                            crate::interpreter::value::Class::instance_member_hint(
-                                &superclass,
-                                &name,
-                            ),
-                        ));
+                    self.call_super_method(&name, argc as usize)?;
+                }
+                Op::GetSuper(name_idx) => {
+                    let name = self.read_string_constant(name_idx);
+                    let field = match self.stack.last() {
+                        Some(Value::Instance(inst)) => inst.borrow().get(&name),
+                        _ => None,
+                    };
+                    match (field, self.stack.last_mut()) {
+                        (Some(value), Some(top)) => *top = value,
+                        _ => self.call_super_method(&name, 0)?,
                     }
                 }
                 Op::Field(idx) | Op::ConstField(idx) => {
@@ -4531,6 +4513,11 @@ impl Vm {
                 }
                 Op::GetIterRange => {
                     let (start, end) = self.pop2();
+                    let (start, end) = if is_lazy(&start) || is_lazy(&end) {
+                        Self::forced_operands(start, end, self.current_span())?
+                    } else {
+                        (start, end)
+                    };
                     match (&start, &end) {
                         (Value::Int(a), Value::Int(b)) => {
                             self.iter_stack.push(IterState::Range {
@@ -4539,10 +4526,13 @@ impl Vm {
                             });
                         }
                         _ => {
-                            return Err(RuntimeError::type_error(
-                                "Range requires integer operands",
-                                self.current_span(),
-                            ));
+                            return Err(
+                                crate::interpreter::executor::operators::range_operands_error(
+                                    &start,
+                                    &end,
+                                    self.current_span(),
+                                ),
+                            );
                         }
                     }
                 }
@@ -5986,23 +5976,42 @@ impl Vm {
     // these replaced had drifted: no Decimal arm, no array difference, and a
     // zero divisor raised before the left operand was even looked at.
 
+    /// The operands of an operator, a `Future` or a `grouped` read resolved:
+    /// `total / per_page` in a `grouped` block raised "Cannot divide int by
+    /// int", of the pending read itself.
+    #[inline]
+    fn forced_operands(a: Value, b: Value, span: Span) -> Result<(Value, Value), RuntimeError> {
+        if is_lazy(&a) || is_lazy(&b) {
+            return Ok((
+                Self::force_lazy_receiver(&a, span)?,
+                Self::force_lazy_receiver(&b, span)?,
+            ));
+        }
+        Ok((a, b))
+    }
+
     fn op_add(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = Self::forced_operands(a, b, span)?;
         crate::interpreter::Interpreter::eval_add(&a, &b, span)
     }
 
     fn op_subtract(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = Self::forced_operands(a, b, span)?;
         crate::interpreter::Interpreter::eval_subtract(&a, &b, span)
     }
 
     fn op_multiply(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = Self::forced_operands(a, b, span)?;
         crate::interpreter::Interpreter::eval_multiply(&a, &b, span)
     }
 
     fn op_divide(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = Self::forced_operands(a, b, span)?;
         crate::interpreter::Interpreter::eval_divide(&a, &b, span)
     }
 
     fn op_modulo(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = Self::forced_operands(a, b, span)?;
         crate::interpreter::Interpreter::eval_modulo(&a, &b, span)
     }
 
@@ -6010,6 +6019,10 @@ impl Vm {
     /// swapped), then word an error in source order.
     fn op_compare_less(&self, a: &Value, b: &Value, span: Span) -> Result<bool, RuntimeError> {
         use crate::interpreter::executor::operators::OrdOp;
+        if is_lazy(a) || is_lazy(b) {
+            let (a, b) = Self::forced_operands(a.clone(), b.clone(), span)?;
+            return crate::interpreter::Interpreter::compare_ordered(&a, OrdOp::Less, &b, span);
+        }
         crate::interpreter::Interpreter::compare_ordered(a, OrdOp::Less, b, span)
     }
 
@@ -6020,6 +6033,15 @@ impl Vm {
         span: Span,
     ) -> Result<bool, RuntimeError> {
         use crate::interpreter::executor::operators::OrdOp;
+        if is_lazy(a) || is_lazy(b) {
+            let (a, b) = Self::forced_operands(a.clone(), b.clone(), span)?;
+            return crate::interpreter::Interpreter::compare_ordered(
+                &a,
+                OrdOp::LessEqual,
+                &b,
+                span,
+            );
+        }
         crate::interpreter::Interpreter::compare_ordered(a, OrdOp::LessEqual, b, span)
     }
 

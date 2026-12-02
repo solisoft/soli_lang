@@ -472,6 +472,7 @@ soli test --fail-fast                 # stop scheduling tests after the first fa
 soli test --require-assertions        # fail any test that makes no assertion
 soli test --strict                    # fail a run that passes without checking anything
 soli test --max-pending 3             # fail when more than 3 tests did not run
+soli test --engine vm                 # run the specs on the bytecode VM
 soli test --watch                     # rerun the suite whenever a .sl / .slv file changes
 soli test --profile                   # sample the specs; hottest functions on stderr
 ```
@@ -529,6 +530,35 @@ suite). A 500 the application renders itself is an answer like another, and rais
 Strict or not, a test that fails lists what the application raised while it ran, the summary
 groups the tests that did not run by reason, and `--max-pending N` fails a run where more than
 N did not run.
+
+## Choosing the Engine
+
+Specs run on the tree-walking interpreter; `soli serve` runs actions on the bytecode VM in
+production. `soli test --engine vm` runs the `before_each`, `test` and `after_each` blocks on
+the VM as well (the file itself is loaded by the interpreter, as an application is):
+
+```bash
+soli test                             # the tree-walker
+soli test --engine vm                 # the VM: a second CI step catches what differs
+soli test --strict --engine vm --known-failures tests/vm-known-failures.txt
+```
+
+A server started by `soli test` uses the VM either way. When an action fails there and
+succeeds on the interpreter, production answers with the interpreter's result and nothing
+shows; under `--strict --engine vm` the request raises in the spec, with the VM's error.
+`Mock.stub_class`, `stub_instance` and `spy_on` only work on the tree-walker.
+
+`--known-failures FILE` lists the tests allowed to fail, one `file :: describe names test name`
+a line, `#` for comments:
+
+```
+# issue 42
+tests/models/order_spec.sl :: Order totals rounds half up
+```
+
+They count as not run. The list only shrinks: a listed test that passes, or that its file no
+longer has, fails the run until the line is removed. A failing test prints its line. The flag
+works with either engine, and replaces nothing in an application whose suite is green.
 
 ## Coverage Reporting
 
