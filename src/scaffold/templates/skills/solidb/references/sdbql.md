@@ -123,7 +123,10 @@ takes what used to need `INTO g`: `ARG_MAX(v, by)` / `MAX_BY`, `ARG_MIN(v,
 by)` / `MIN_BY` (v of the row with the extreme `by`; null `by` skipped; a tie
 keeps the earliest row's), `COUNT_IF(cond)`, `SUM_IF` / `AVG_IF` / `MIN_IF` /
 `MAX_IF` / `COUNT_DISTINCT_IF(x, cond)` (truthy `cond` only), `ANY_VALUE(x)`
-(first non-null), `FIRST(x)` / `LAST(x)` (first / last row, null included),
+(first non-null), `FIRST(x)` / `LAST(x)` (first / last row, null included,
+in the order rows arrive: key order, or the index's order when a `FILTER`
+uses an index — `FILTER d.n >= 0` on an index of `n` reads by `n` (3.3.0);
+group a sorted subquery to choose),
 `BOOL_AND(x)` / `EVERY`, `BOOL_OR(x)` (null for a group of nulls) and
 `STRING_AGG(x[, sep[, distinct]])` / `GROUP_CONCAT` (non-null values as text,
 `","` by default; null for none):
