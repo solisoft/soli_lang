@@ -946,7 +946,7 @@ end</code></pre>
                 <tr class="border-b border-white/5">
                     <td class="py-3 px-4"><code class="text-amber-300">page</code></td>
                     <td class="py-3 px-4 text-gray-400"><code>1</code></td>
-                    <td class="py-3 px-4 text-gray-400">Page number (1-indexed, clamped to valid range)</td>
+                    <td class="py-3 px-4 text-gray-400">Page number (1-indexed, clamped to valid range); the text of one is accepted, so <code>params["page"]</code> needs no conversion</td>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">per</code></td>

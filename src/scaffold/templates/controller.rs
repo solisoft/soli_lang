@@ -16,10 +16,12 @@ class {controller_name} < Controller
     this.layout = "application"
   }}
 
-  # GET /{resource} — every @field reaches the view and the layout, and the
-  # matching {resource}/<action> view renders by itself: no render() needed.
+  # GET /{resource}?page=2 — every @field reaches the view and the layout, and
+  # the matching {resource}/<action> view renders by itself: no render() needed.
   def index
-    @{resource} = {model_name}.all
+    page = {model_name}.paginate({{ "page": params["page"], "per": 25 }})
+    @{resource} = page["records"]
+    @pagination = page["pagination"]
     @title = "{index_title}"
   end
 
@@ -115,6 +117,7 @@ pub fn controller_test_template(
     model_var: &str,
     sample_attrs: &str,
     blank_attrs: Option<&str>,
+    form_tests: &str,
 ) -> String {
     let (invalid_test, invalid_update_test) = match blank_attrs {
         Some(blank) => (
@@ -138,6 +141,15 @@ pub fn controller_test_template(
         ),
         None => (String::new(), String::new()),
     };
+    let form_headers = if form_tests.is_empty() {
+        ""
+    } else {
+        r#"
+def _form_headers
+  {"headers": {"Content-Type": "application/x-www-form-urlencoded"}}
+end
+"#
+    };
     format!(
         r#"# {controller_name}Controller E2E tests - auto-generated scaffold
 #
@@ -147,7 +159,7 @@ pub fn controller_test_template(
 def _create_{model_var}
   {model_name}.create({sample_attrs})
 end
-
+{form_headers}
 describe("{controller_name}Controller") do
   before_each() do
     as_guest()
@@ -218,7 +230,7 @@ describe("{controller_name}Controller") do
     end{invalid_update_test}
   end
 
-  describe("DELETE /{resource_path}/:id") do
+{form_tests}  describe("DELETE /{resource_path}/:id") do
     test("deletes record") do
       record = _create_{model_var}()
       response = delete("/{resource_path}/#{{record._key}}")
@@ -254,6 +266,7 @@ mod tests {
             "user",
             r#"{"name": "Sample name"}"#,
             Some(r#"{"name": ""}"#),
+            "",
         );
         assert!(
             spec.contains(r#"describe("UsersController")"#),

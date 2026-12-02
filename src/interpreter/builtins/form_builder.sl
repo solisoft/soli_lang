@@ -162,16 +162,27 @@ class FormBuilder
         "<textarea id=\"#{input_id}\" name=\"#{input_name}\"#{class_attr}#{invalid}#{extra}>#{escaped_value}</textarea>"
     end
 
+    # A browser submits nothing for an unchecked box, so unchecking one could
+    # not be saved. On a field the model declares `Bool`, a hidden input sends
+    # "false" first; a checked box comes after it and wins. The model casts
+    # either text. {"include_hidden": false} leaves it out, true adds it to an
+    # untyped field (which then receives the *string* "false" — truthy).
     def check_box(field, options = null)
         opts = options ?? {}
-        extra = this.attributes_without(opts, ["class", "value", "name"])
+        extra = this.attributes_without(opts, ["class", "value", "name", "include_hidden"])
         class_attr = this.class_attribute(field, opts)
         current = this.value_for(field)
         checked = ""
         checked = " checked" if current == true || current.to_s == "true"
         input_id = this.id_for(field)
         input_name = this.name_for(field, opts)
-        "<input type=\"checkbox\" id=\"#{input_id}\" name=\"#{input_name}\" value=\"true\"#{checked}#{class_attr}#{extra}>"
+        hidden = ""
+        include_hidden = opts["include_hidden"] ?? __soli_bool_field(this.record, field)
+        # `tags[]` collects every value of the name: a "false" would be one.
+        if include_hidden && !input_name.contains("[]")
+            hidden = "<input type=\"hidden\" name=\"#{input_name}\" value=\"false\">"
+        end
+        hidden + "<input type=\"checkbox\" id=\"#{input_id}\" name=\"#{input_name}\" value=\"true\"#{checked}#{class_attr}#{extra}>"
     end
 
     def radio_button(field, value, options = null)
@@ -268,6 +279,12 @@ class FormBuilder
         value = opts["value"]
         if value.nil? && input_type != "password" && input_type != "file"
             value = this.value_for(field, opts)
+        end
+        # A DateTime as these inputs read it. UTC, as the text they submit is
+        # cast back.
+        if type(value) == "DateTime"
+            value = value.utc.format("%Y-%m-%d") if input_type == "date"
+            value = value.utc.format("%Y-%m-%dT%H:%M") if input_type == "datetime-local"
         end
         value_attr = ""
         if !value.nil?

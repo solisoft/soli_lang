@@ -108,7 +108,7 @@
             </div>
             <div>
                 <div class="font-medium text-white">Tests</div>
-                <div class="text-sm text-gray-500">tests/controllers/users_controller_spec.sl (controller E2E only &mdash; no model test file)</div>
+                <div class="text-sm text-gray-500">tests/controllers/users_controller_spec.sl (controller E2E, the form submitted as a browser does &mdash; no model test file)</div>
             </div>
         </div>
 
@@ -178,7 +178,12 @@
                 <tr>
                     <td class="px-6 py-4 font-mono text-amber-300">float</td>
                     <td class="px-6 py-4 text-gray-400">number</td>
-                    <td class="px-6 py-4 font-mono text-gray-500">price:float</td>
+                    <td class="px-6 py-4 font-mono text-gray-500">rating:float</td>
+                </tr>
+                <tr>
+                    <td class="px-6 py-4 font-mono text-amber-300">decimal</td>
+                    <td class="px-6 py-4 text-gray-400">number (exact amounts)</td>
+                    <td class="px-6 py-4 font-mono text-gray-500">price:decimal</td>
                 </tr>
                 <tr>
                     <td class="px-6 py-4 font-mono text-amber-300">boolean</td>
@@ -204,15 +209,13 @@
         </div>
         <div>
             <pre class="text-sm leading-7"><code class="language-soli"><span class="text-orange-400">class</span> <span class="text-yellow-200">User</span> <span class="text-orange-400">&lt;</span> <span class="text-yellow-200">Model</span>
-  <span class="text-orange-400">static</span>
-    <span class="text-gray-500"># Fields</span>
-    <span class="text-gray-500"># name (string)</span>
-    <span class="text-gray-500"># email (text)</span>
+  <span class="text-gray-500"># Fields — assigning one casts it to its type</span>
+  name: <span class="text-yellow-200">String</span>
+  email: <span class="text-yellow-200">String</span>
 
-    <span class="text-gray-500"># Validations (auto-generated)</span>
-    <span class="text-blue-400">validates</span>(<span class="text-green-400">"name"</span>, { <span class="text-green-400">"presence"</span>: <span class="text-orange-400">true</span> })
-    <span class="text-blue-400">validates</span>(<span class="text-green-400">"email"</span>, { <span class="text-green-400">"presence"</span>: <span class="text-orange-400">true</span> })
-  <span class="text-orange-400">end</span>
+  <span class="text-gray-500"># Validations</span>
+  <span class="text-blue-400">validates</span>(<span class="text-green-400">"name"</span>, { <span class="text-green-400">"presence"</span>: <span class="text-orange-400">true</span> })
+  <span class="text-blue-400">validates</span>(<span class="text-green-400">"email"</span>, { <span class="text-green-400">"presence"</span>: <span class="text-orange-400">true</span> })
 
   <span class="text-gray-500"># Callbacks — name a method defined below, e.g.</span>
   <span class="text-gray-500">#   before_save("normalize")</span>
@@ -235,10 +238,10 @@
   <span class="text-orange-400">end</span>
 
   <span class="text-orange-400">def</span> <span class="text-blue-400">index</span>
-    users = <span class="text-yellow-200">User</span>.<span class="text-blue-400">all</span>()
-    <span class="text-blue-400">render</span>(<span class="text-green-400">"users/index"</span>, {
-      <span class="text-green-400">"title"</span>: <span class="text-green-400">"Users"</span>
-    })
+    page = <span class="text-yellow-200">User</span>.<span class="text-blue-400">paginate</span>({<span class="text-green-400">"page"</span>: params[<span class="text-green-400">"page"</span>], <span class="text-green-400">"per"</span>: 25})
+    @users = page[<span class="text-green-400">"records"</span>]
+    @pagination = page[<span class="text-green-400">"pagination"</span>]
+    @title = <span class="text-green-400">"Users"</span>
   <span class="text-orange-400">end</span>
 
   <span class="text-orange-400">def</span> <span class="text-blue-400">show</span>

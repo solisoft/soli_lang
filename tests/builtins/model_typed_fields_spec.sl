@@ -52,7 +52,7 @@ describe("typed model fields") do
     assert_eq(TypedFieldsItem.count, 1)
   end
 
-  test("update_all takes text") do
+  test("update_all and paginate take text") do
     TypedFieldsItem.create_many([
       {"views": "1"},
       {"views": "2"},
@@ -60,5 +60,12 @@ describe("typed model fields") do
     ])
     TypedFieldsItem.where({"views": 3}).update_all({"published": "1"})
     assert_eq(TypedFieldsItem.find_by("views", 3).published, true)
+
+    page = TypedFieldsItem.paginate({
+      "page": "2",
+      "per": "2"
+    })
+    assert_eq(page["pagination"]["page"], 2)
+    assert_eq(page["records"].length, 1)
   end
 end

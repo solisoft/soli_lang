@@ -95,7 +95,7 @@ and are always HTML-escaped.
 | `f.hidden_field("token")` | `<input type="hidden">` |
 | `f.file_field("avatar")` | `<input type="file">` — pair with `"multipart": true` |
 | `f.text_area("body")` | `<textarea>` with the escaped value as content |
-| `f.check_box("published")` | checkbox, `value="true"`, checked when the field is `true`/`"true"` |
+| `f.check_box("published")` | checkbox, `value="true"`, checked when the field is `true`/`"true"`; a field the model types `Bool` gets a hidden `false` first |
 | `f.radio_button("size", "xl")` | radio, checked when the field equals the value |
 | `f.select("status", choices)` | `<select>` with the current value `selected` |
 | `f.label("title", text?, opts?)` | `<label for="title">` — text defaults to the field's translated name (`models.<model>.attributes.title`), else the humanized field name |
@@ -120,9 +120,15 @@ Top-level field names are flat (`name="title"` → `params["title"]`), and
 bracket names **nest**: the server parses `author[name]` into
 `params["author"]["name"]`, `tags[]` into an ordered array, and
 `items[][sku]` into an array of hashes — Rack-style, for form bodies,
-multipart bodies, and query strings alike. An unchecked `check_box` submits
-nothing; read it as `params["published"] == "true"`. Add
-`{"multiple": true}` to a `select` and the name gains `[]`, collecting the
+multipart bodies, and query strings alike. A browser sends nothing for
+an unchecked box: when the model declares the field `Bool`
+([typed fields](models.md#typed-fields)), `check_box` writes a hidden input
+named the same with the value `false` before it, so unchecking is saved and the
+record holds a boolean. `{"include_hidden": true}` adds it on an untyped field
+(the value is then the text `"false"`, which is truthy), `false` leaves it out,
+and a `tags[]` name never gets one. Without it, read the field as
+`params["published"] == "true"`. A `datetime_field` shows a `DateTime` in UTC.
+Add `{"multiple": true}` to a `select` and the name gains `[]`, collecting the
 selections into an array. A `{"name": "..."}` option overrides the derived
 name verbatim.
 

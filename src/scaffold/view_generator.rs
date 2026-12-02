@@ -189,7 +189,8 @@ pub fn create_form_partial(
             let builder_method = match f.field_type.as_str() {
                 "email" => "email_field",
                 "password" => "password_field",
-                "text" | "string" | "url" => "text_field",
+                "text" => "text_area",
+                "string" | "url" => "text_field",
                 "number" | "integer" | "float" => "number_field",
                 "boolean" | "bool" => "check_box",
                 "date" => "date_field",

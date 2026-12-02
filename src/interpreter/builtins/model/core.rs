@@ -1916,6 +1916,16 @@ pub(crate) fn strip_reserved_document_keys(data: &mut serde_json::Value, class_n
     }
 }
 
+/// `paginate`'s `page` or `per`: a positive number, also as the text a query
+/// string carries (`paginate({"page": params["page"]})` answered page 1 for
+/// every page). Anything else is `None`, the default.
+pub(crate) fn page_param(value: Option<&Value>) -> Option<usize> {
+    match super::attributes::AttributeType::Int.cast(value?)? {
+        Value::Int(n) if n > 0 => usize::try_from(n).ok(),
+        _ => None,
+    }
+}
+
 /// The attributes a mass assignment may set, as the model holds them: what
 /// `attr_accessible` lets through, each typed field cast to its type. Every
 /// path that takes an attributes hash goes through here.

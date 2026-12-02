@@ -60,6 +60,8 @@ fn sample_attrs(fields: &[FieldDefinition]) -> String {
                 "integer" | "int" | "number" => "1".to_string(),
                 "float" | "decimal" => "1.5".to_string(),
                 "boolean" | "bool" => "true".to_string(),
+                "date" => r#""2026-01-15""#.to_string(),
+                "datetime" => r#""2026-01-15T10:30""#.to_string(),
                 "email" => r#""user@example.com""#.to_string(),
                 "url" => r#""https://example.com""#.to_string(),
                 _ => format!(r#""Sample {name}""#),
@@ -68,6 +70,109 @@ fn sample_attrs(fields: &[FieldDefinition]) -> String {
         })
         .collect();
     format!("{{{}}}", pairs.join(", "))
+}
+
+/// The example group that submits the form as a browser does: every value is
+/// text, and the record must hold each field's own type. JSON, which the other
+/// examples post, would carry the types itself and prove nothing.
+fn form_tests(
+    fields: &[FieldDefinition],
+    resource_path: &str,
+    model_name: &str,
+    model_var: &str,
+) -> String {
+    let mut body = Vec::new();
+    let mut asserts = Vec::new();
+    let mut unchecked = Vec::new();
+    for f in fields {
+        let name = f.to_snake_case();
+        let declared = f.declaration().unwrap_or_default();
+        let (text, expected) = match f.field_type.as_str() {
+            "integer" | "int" => ("12", "12"),
+            "float" | "number" => ("1.5", "1.5"),
+            "decimal" => ("19.90", "19.90D"),
+            "boolean" | "bool" => ("true", "true"),
+            "date" => ("2026-01-15", r#""2026-01-15""#),
+            "datetime" => (
+                "2026-01-15T10:30",
+                r#"DateTime.parse("2026-01-15T10:30:00Z")"#,
+            ),
+            "email" => ("user@example.com", r#""user@example.com""#),
+            "url" => ("https://example.com", r#""https://example.com""#),
+            _ => ("Sample", r#""Sample""#),
+        };
+        // The hidden input of `check_box` comes first; the last value wins.
+        if declared.contains(": Bool") {
+            body.push(format!("{name}=false"));
+            unchecked.push(name.clone());
+        }
+        body.push(format!(
+            "{name}={}",
+            text.replace('@', "%40").replace(':', "%3A")
+        ));
+        if !declared.is_empty() {
+            asserts.push(format!("      assert_eq(saved.{name}, {expected})"));
+        }
+    }
+    if asserts.is_empty() {
+        return String::new();
+    }
+    // One pair per line: the whole form on one is past the linter's width.
+    let body = body
+        .iter()
+        .map(|pair| format!(r#"        "{pair}""#))
+        .collect::<Vec<_>>()
+        .join(",\n");
+    let asserts = asserts.join("\n");
+    let uncheck_test = if unchecked.is_empty() {
+        String::new()
+    } else {
+        let body: Vec<String> = unchecked.iter().map(|n| format!("{n}=false")).collect();
+        let asserts: Vec<String> = unchecked
+            .iter()
+            .map(|n| format!("      assert_eq({model_name}.find(record._key).{n}, false)"))
+            .collect();
+        let hidden: Vec<String> = unchecked
+            .iter()
+            .map(|n| {
+                format!(
+                    r#"      assert_contains(res_body(page), "type=\"hidden\" name=\"{n}\" value=\"false\"")"#
+                )
+            })
+            .collect();
+        format!(
+            r#"
+
+    test("unchecking a box is saved") do
+      record = _create_{model_var}()
+      page = get("/{resource_path}/#{{record._key}}/edit")
+{hidden}
+      put("/{resource_path}/#{{record._key}}", "{body}", _form_headers())
+{asserts}
+    end"#,
+            hidden = hidden.join("\n"),
+            body = body.join("&"),
+            asserts = asserts.join("\n"),
+        )
+    };
+    format!(
+        r#"  # What a browser sends: every value is text. The record holds the types the
+  # model declares.
+  describe("the form") do
+    test("is saved with the model's types") do
+      before = {model_name}.all.map {{ |record| record._key }}
+      form = [
+{body}
+      ]
+      response = post("/{resource_path}", form.join("&"), _form_headers())
+      assert_eq(res_status(response), 302)
+      saved = {model_name}.all.find {{ |record| !before.includes?(record._key) }}
+{asserts}
+    end{uncheck_test}
+  end
+
+"#
+    )
 }
 
 /// Create controller tests for a scaffold
@@ -110,6 +215,12 @@ pub fn create_tests(app_path: &Path, name: &str, fields: &[FieldDefinition]) -> 
         &to_snake_case(name),
         &sample_attrs(fields),
         blank_attrs.as_deref(),
+        &form_tests(
+            fields,
+            &resource_path,
+            &to_pascal_case(name),
+            &to_snake_case(name),
+        ),
     );
 
     let controller_test_path =

@@ -12,7 +12,8 @@ pub fn model_template(
 # Collection: {collection_name}
 
 class {model_name} < Model
-  # Fields
+  # Fields — assigning one casts it to its type ("true" → true); a value that
+  # does not cast fails validation
   {field_comments}
 
   # Validations

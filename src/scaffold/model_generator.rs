@@ -31,7 +31,10 @@ pub fn create_model(app_path: &Path, name: &str, fields: &[FieldDefinition]) -> 
 
     let field_comments = fields
         .iter()
-        .map(|f| format!("        # {} ({})", f.to_snake_case(), f.field_type))
+        .map(|f| match f.declaration() {
+            Some(declaration) => format!("        {declaration}"),
+            None => format!("        # {} ({})", f.to_snake_case(), f.field_type),
+        })
         .collect::<Vec<_>>()
         .join("\n");
 

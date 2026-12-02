@@ -626,19 +626,11 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 _ => return Err("paginate() expects a Hash argument".to_string()),
             };
 
-            let page = match params.get(&crate::interpreter::value::HashKey::String("page".into()))
-            {
-                Some(Value::Int(n)) if *n > 0 => *n as usize,
-                _ => 1,
-            };
-            let per = match params.get(&crate::interpreter::value::HashKey::String("per".into())) {
-                // Clamped: `per` is a request parameter, and an
-                // unbounded page size loads the whole collection.
-                Some(Value::Int(n)) if *n > 0 => {
-                    crate::interpreter::limits::clamp_page_size(*n as usize)
-                }
-                _ => 25,
-            };
+            let page = page_param(params.get(&HashKey::String("page".into()))).unwrap_or(1);
+            // Clamped: `per` is a request parameter, and an unbounded page
+            // size loads the whole collection.
+            let per = page_param(params.get(&HashKey::String("per".into())))
+                .map_or(25, crate::interpreter::limits::clamp_page_size);
 
             let mut qb = super::query::QueryBuilder::new_with_class(class_name, collection, class);
             // Same in-band error convention as `Model.count()`: the query

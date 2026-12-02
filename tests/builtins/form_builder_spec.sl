@@ -37,6 +37,14 @@ def __soli_translation(record, field, locale)
   ((record["translated_fields"] ?? {})[field] ?? {})[locale]
 end
 
+# template.rs: whether the record's model declares the field Bool. Here, a
+# record says so itself.
+def __soli_bool_field(record, field)
+  return false if record.nil?
+
+  (record["bool_fields"] ?? []).includes?(field)
+end
+
 # template.rs: each error as "<Field> <message>", a _base error alone.
 def __soli_full_messages(record)
   (record["_errors"] ?? []).map do |err|
@@ -265,6 +273,32 @@ describe("check_box") do
 
   test("is unchecked when the field is missing") do
     assert_not(form_for({}).check_box("published").includes?("checked"))
+  end
+
+  test("a Bool field submits its unchecked state, before the box") do
+    html = form_for({"bool_fields": ["published"]}).check_box("published")
+    assert(html.starts_with("<input type=\"hidden\" name=\"published\" value=\"false\"><input type=\"checkbox\""))
+  end
+
+  test("include_hidden decides for any field, and is no attribute") do
+    off = form_for({"bool_fields": ["published"]}).check_box("published", {"include_hidden": false})
+    assert_not(off.includes?("hidden"))
+    on = form_for({}).check_box("published", {"include_hidden": true})
+    assert_contains(on, "type=\"hidden\"")
+    assert_not(on.includes?("include_hidden"))
+  end
+
+  test("a collecting name never gets a hidden value") do
+    html = form_for({"bool_fields": ["tags"]}).check_box("tags", {"name": "tags[]"})
+    assert_not(html.includes?("hidden"))
+  end
+end
+
+describe("date and time fields") do
+  test("a DateTime is written as its input reads it") do
+    at = DateTime.parse("2026-12-02T10:30:00Z")
+    assert_contains(form_for({"at": at}).datetime_field("at"), "value=\"2026-12-02T10:30\"")
+    assert_contains(form_for({"at": at}).date_field("at"), "value=\"2026-12-02\"")
   end
 end
 

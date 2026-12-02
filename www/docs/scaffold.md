@@ -71,8 +71,9 @@ soli generate scaffold post title:string body:text author:string
 | `email` | Email address (creates unique index) |
 | `password` | Password field (creates unique index). Typed blind in the form and **not displayed** by the generated index and show pages; stored as typed — for sign-in use `soli generate auth`, for another secret `encrypts` it |
 | `integer` | Whole number |
-| `float` | Decimal number |
-| `boolean` | True/false value |
+| `float` | Number with a fraction |
+| `decimal` | Exact decimal number (amounts) |
+| `boolean` | True/false value, `false` by default |
 | `date` | Date field |
 | `datetime` | Date and time field |
 | `url` | URL field |
@@ -86,7 +87,7 @@ Fields with types `string`, `text`, `email`, `password`, and `url` automatically
 ### Model
 
 The model includes:
-- Field comments documenting the schema
+- [Typed fields](models.md#typed-fields), which cast what a form sends
 - Auto-generated validations for string-based fields
 - Before save callback hooks
 
@@ -95,9 +96,10 @@ The model includes:
 # Collection: posts
 
 class Post < Model
-  # Fields
-  # title (string)
-  # body (text)
+  # Fields — assigning one casts it to its type ("true" → true); a value that
+  # does not cast fails validation
+  title: String
+  body: String
 
   # Validations
   validates("title", { "presence": true })
@@ -124,7 +126,9 @@ class PostsController < Controller
 
   # @fields reach the view and layout; posts/<action> renders by itself
   def index
-    @posts = Post.all
+    page = Post.paginate({"page": params["page"], "per": 25})
+    @posts = page["records"]
+    @pagination = page["pagination"]
     @title = "PostsController"
   end
 
@@ -154,7 +158,7 @@ end
 
 | Action | Method | Path | Description |
 |--------|--------|------|-------------|
-| index | GET | /posts | List all records |
+| index | GET | /posts | List the records, 25 a page (`?page=2`) |
 | show | GET | /posts/:id | Show single record |
 | new | GET | /posts/new | Show create form |
 | create | POST | /posts | Create new record |
@@ -168,7 +172,7 @@ Located in `app/views/<resource>/`:
 
 | File | Purpose |
 |------|---------|
-| `index.html.slv` | Table view of all records |
+| `index.html.slv` | Table of one page of records, with its page links |
 | `show.html.slv` | Detail view of single record |
 | `new.html.slv` | Create form |
 | `edit.html.slv` | Edit form |
@@ -180,7 +184,9 @@ Scaffold writes **one** controller E2E spec at
 `tests/controllers/<name>_controller_spec.sl`. It covers index / new / show /
 edit status codes, create, update and delete, and passes on a fresh app: it
 creates the records it reads from a sample value for each scaffolded field, and
-checks the 422 on a blank form when a field is validated. There is no separate
+checks the 422 on a blank form when a field is validated. It also submits the
+form as a browser does — every value as text, the boxes unchecked — and checks
+that the record holds each field's own type. There is no separate
 model test file — add `tests/<name>_model_spec.sl` (or similar) yourself if you
 want model-level coverage.
 
@@ -216,7 +222,7 @@ The generated form automatically uses appropriate HTML input types:
 | Field Type | HTML Input |
 |------------|------------|
 | string | text |
-| text | text |
+| text | textarea |
 | email | email |
 | password | password |
 | integer | number |

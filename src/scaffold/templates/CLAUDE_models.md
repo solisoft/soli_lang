@@ -44,9 +44,11 @@ class Post < Model
 end
 ```
 
-Models are **untyped** — you don't declare `title: String` at class level.
-Fields are inferred from what you assign / persist, and validated by the rules
-you register.
+Fields need no declaration. One that **is** declared with a type — `title: String`,
+`published: Bool = false`, `views: Int`, `price: Decimal`, `at: DateTime` — is cast
+on assignment (`"12"` → `12`); a value that does not cast fails validation.
+Declare every non-text field a form edits: untyped, it stores the text it was sent.
+Values given to `where(...)` are not cast.
 
 ## Concerns (shared mixins)
 

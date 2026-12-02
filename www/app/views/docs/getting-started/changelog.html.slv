@@ -24,6 +24,7 @@
         <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">Typed model fields cast what they are assigned.</strong> A field declared <code class="text-cyan-400">published: Bool = false</code>, <code class="text-cyan-400">views: Int</code>, <code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">starts_at: DateTime</code> (also <code class="text-cyan-400">String</code>, <code class="text-cyan-400">Float</code>, and <code class="text-cyan-400">T?</code>) holds that type whatever assigned it: <code class="text-cyan-400">create</code>, <code class="text-cyan-400">new</code>, <code class="text-cyan-400">update</code>, <code class="text-cyan-400">save(hash)</code>, <code class="text-cyan-400">record.field = &hellip;</code>, <code class="text-cyan-400">create_many</code>, <code class="text-cyan-400">find_or_create_by</code>, <code class="text-cyan-400">update_all</code>, and a row read back. <code class="text-cyan-400">"true"</code> is <code class="text-cyan-400">true</code>, blank text is <code class="text-cyan-400">nil</code> (except for <code class="text-cyan-400">String</code>), and a value that does not cast is kept and refused by validation (<code class="text-cyan-400">wrong_type</code>). A form&rsquo;s values were stored as the text they came as, so <code class="text-cyan-400">where(&lbrace;"published": true&rbrace;)</code> found nothing. A field that is also <code class="text-cyan-400">encrypts</code> stays a string; values given to a query are not cast.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">paginate</code> accepts the text of a page number.</strong> <code class="text-cyan-400">paginate(&lbrace;"page": params["page"]&rbrace;)</code> answered page 1 for every page.</li>
             <li><strong class="text-white"><code class="text-cyan-400">find_or_create_by</code> finds on the SQL adapters.</strong> Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.</li>
             <li><strong class="text-white"><code class="text-cyan-400">reload</code> reads a record as <code class="text-cyan-400">find</code> does.</strong> It left <code class="text-cyan-400">encrypts</code> fields as ciphertext, and did not rebuild enums and value fields.</li>
         </ul>
@@ -31,6 +32,14 @@
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">Decimal</code> is accepted as a type annotation</strong> (<code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">-&gt; Decimal</code>); it was a syntax error.</li>
             <li><strong class="text-white">Two decimals of one value are equal whatever their digits:</strong> <code class="text-cyan-400">19.90</code> read from a row and <code class="text-cyan-400">19.9D</code> compared different, and as hash keys too.</li>
+        </ul>
+        <h3 id="unreleased-scaffold" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Scaffold</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">soli generate scaffold</code></strong> declares typed fields on the model, gives <code class="text-cyan-400">text</code> a textarea, paginates the index (25 a page), and writes a spec that submits the form as a browser does.</li>
+        </ul>
+        <h3 id="unreleased-forms" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Forms</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white"><code class="text-cyan-400">f.check_box</code> of a field the model types <code class="text-cyan-400">Bool</code></strong> writes a hidden <code class="text-cyan-400">false</code> input first, so unchecking a box is saved. <code class="text-cyan-400">&lbrace;"include_hidden": false&rbrace;</code> leaves it out; untyped fields are unchanged.</li>
         </ul>
         <h3 id="unreleased-openapi" class="text-xl font-semibold text-white mb-4 scroll-mt-24">OpenAPI</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">

@@ -228,3 +228,19 @@ fn a_model_the_vm_declares_casts_too() -> Outcome {
     assert_eq!(lines, ["8", "10"]);
     Ok(())
 }
+
+/// What a query string carries: `paginate({"page": params["page"]})`.
+#[test]
+fn paginate_takes_the_text_of_a_page_number() -> Outcome {
+    on_both_engines(
+        &format!(
+            r#"{ITEM}
+Item.create_many([{{"views": 1}}, {{"views": 2}}, {{"views": 3}}])
+for page in ["2", 2, "x", nil, "-1", "99"]
+  print(Item.paginate({{"page": page, "per": "2"}})["pagination"]["page"], Item.order("views").paginate({{"page": page, "per": "2"}})["records"].length)
+end
+"#
+        ),
+        &["2 1", "2 1", "1 2", "1 2", "1 2", "2 1"],
+    )
+}

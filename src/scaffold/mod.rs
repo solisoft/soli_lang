@@ -64,6 +64,27 @@ impl FieldDefinition {
     pub fn to_title_case(&self) -> String {
         utils::to_title_case(&self.name)
     }
+
+    /// The field in the model's body (`published: Bool = false`), which casts
+    /// what a form sends; `None` for a type the model does not cast, or a name
+    /// that is a keyword and cannot start a declaration.
+    pub fn declaration(&self) -> Option<String> {
+        let ty = match self.field_type.as_str() {
+            // A day is its ISO text: a `DateTime` would add a time and a zone.
+            "string" | "text" | "email" | "password" | "url" | "date" => "String",
+            "integer" | "int" => "Int",
+            "float" | "number" => "Float",
+            "decimal" => "Decimal",
+            "boolean" | "bool" => "Bool = false",
+            "datetime" => "DateTime",
+            _ => return None,
+        };
+        let name = self.to_snake_case();
+        if crate::lexer::TokenKind::keyword(&name).is_some() {
+            return None;
+        }
+        Some(format!("{name}: {ty}"))
+    }
 }
 
 /// Create scaffold for a resource with field definitions

@@ -9,9 +9,12 @@
 - **`SOLI_TEST_TRUNCATE_EACH_FILE=1`** empties a worker's test database after each spec file (the collections holding rows, `_migrations` excepted), so every file starts from an empty schema instead of the rows of the files its worker ran before. On that suite: runner peak 1.0 GB → 376 MB, test servers 1.7 GB → 428 MB, time 117 s → 147 s.
 
 ### Changed
+- **`soli generate scaffold`** declares typed fields on the model, gives `text` a textarea, paginates the index (25 a page), and writes a spec that submits the form as a browser does.
+- **`f.check_box` of a field the model types `Bool`** writes a hidden `false` input first, so unchecking a box is saved. `{"include_hidden": false}` leaves it out; untyped fields are unchanged.
 - **A `permit()` body documents the types of the model's fields.**
 
 ### Fixed
+- **`paginate` accepts the text of a page number.** `paginate({"page": params["page"]})` answered page 1 for every page.
 - **`find_or_create_by` finds on the SQL adapters.** Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.
 - **`reload` reads a record as `find` does.** It left `encrypts` fields as ciphertext, and did not rebuild enums and value fields.
 - **Two decimals of one value are equal whatever their digits:** `19.90` read from a row and `19.9D` compared different, and as hash keys too.

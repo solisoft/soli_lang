@@ -55,6 +55,12 @@ pub fn index_view_template(
             </tbody>
         </table>
     </div>
+
+    <% if @pagination["total_pages"] > 1 %>
+    <div class="mt-4">
+        <%- paginate(@pagination, {{"path": "/{resource}"}}) %>
+    </div>
+    <% end %>
 </div>
 "#,
         title = title,

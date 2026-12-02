@@ -73,7 +73,8 @@ fn create_scaffold_writes_model_controller_views() {
     let controller = fs::read_to_string(dir.path().join("app/controllers/posts_controller.sl"))
         .expect("controller not created");
     assert!(controller.contains("class PostsController < Controller"));
-    assert!(controller.contains("@posts = Post.all"));
+    assert!(controller.contains("page = Post.paginate({"));
+    assert!(controller.contains("@posts = page[\"records\"]"));
     // Only a controller E2E spec is generated (not a model test, not *_test.sl).
     assert!(
         dir.path()
@@ -167,7 +168,7 @@ fn create_scaffold_takes_the_name_singular_or_plural() {
             fs::read_to_string(dir.path().join("app/controllers/categories_controller.sl"))
                 .unwrap_or_else(|_| panic!("{name}: controller not created"));
         assert!(controller.contains("class CategoriesController < Controller"));
-        assert!(controller.contains("@categories = Category.all"), "{name}");
+        assert!(controller.contains("page = Category.paginate({"), "{name}");
         let index = fs::read_to_string(dir.path().join("app/views/categories/index.html.slv"))
             .expect("index view");
         assert!(index.contains("categories.each do |category|"), "{name}");

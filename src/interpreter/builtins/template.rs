@@ -1133,6 +1133,24 @@ pub fn register_static_template_helpers(env: &mut Environment) {
         )),
     );
 
+    // __soli_bool_field(record, field) — whether the record's model declares
+    // `field: Bool`: what decides if `check_box` submits its unchecked state.
+    env.define(
+        "__soli_bool_field".to_string(),
+        Value::NativeFunction(NativeFunction::new("__soli_bool_field", Some(2), |args| {
+            use crate::interpreter::builtins::model::attributes::{types_of, AttributeType};
+            let (Value::Instance(inst), Value::String(field)) = (&args[0], &args[1]) else {
+                return Ok(Value::Bool(false));
+            };
+            let declared = types_of(&inst.borrow().class.name).is_some_and(|types| {
+                types
+                    .iter()
+                    .any(|(name, ty)| name == field.as_str() && *ty == AttributeType::Bool)
+            });
+            Ok(Value::Bool(declared))
+        })),
+    );
+
     // __soli_translation(record, field, locale) — a per-locale form field's
     // value: the record's translation of `field` in `locale` (staged, then
     // stored), from a model instance or a hash's `translated_fields`.

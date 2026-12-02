@@ -795,7 +795,7 @@ it. Use the server's own knob — Postgres `statement_timeout`, MySQL
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `page` | `1` | Page number (1-indexed, clamped to valid range) |
+| `page` | `1` | Page number (1-indexed, clamped to valid range); the text of one is accepted, so `params["page"]` needs no conversion |
 | `per` | `25` | Results per page |
 
 ### Return Value

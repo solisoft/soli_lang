@@ -1476,19 +1476,13 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
+        use crate::interpreter::builtins::model::core::page_param;
         use crate::interpreter::value::HashKey;
-        let page = match params.get(&HashKey::String("page".into())) {
-            Some(Value::Int(n)) if *n > 0 => *n as usize,
-            _ => 1,
-        };
-        let per = match params.get(&HashKey::String("per".into())) {
-            // Clamped: `per` is a request parameter, and an
-            // unbounded page size loads the whole collection.
-            Some(Value::Int(n)) if *n > 0 => {
-                crate::interpreter::limits::clamp_page_size(*n as usize)
-            }
-            _ => 25,
-        };
+        let page = page_param(params.get(&HashKey::String("page".into()))).unwrap_or(1);
+        // Clamped: `per` is a request parameter, and an unbounded page size
+        // loads the whole collection.
+        let per = page_param(params.get(&HashKey::String("per".into())))
+            .map_or(25, crate::interpreter::limits::clamp_page_size);
 
         // Forced: inside `grouped` the count comes back deferred, and the
         // page arithmetic needs the number.
