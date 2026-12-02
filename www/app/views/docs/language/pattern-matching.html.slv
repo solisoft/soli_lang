@@ -153,7 +153,7 @@ end</code></pre>
     <!-- Type-Based Dispatch -->
     <section id="section-type-dispatch" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Type-Based Dispatch</h2>
-        <p class="text-gray-400 mb-4">A type pattern puts the type first and the binding after it: <code class="text-amber-400">Int: n</code>. It exists for the four primitive types &mdash; <code class="text-amber-400">Int</code>, <code class="text-amber-400">Float</code>, <code class="text-amber-400">Bool</code> and <code class="text-amber-400">String</code>. The name-first form <code class="text-amber-400">n: Int</code> does not parse, since those type names are keywords. For a class, the name-first <code class="text-amber-400">p: Point</code> is a class test that <strong class="text-white">binds nothing</strong> &mdash; <code class="text-amber-400">p</code> is undefined in the arm; read the value through the scrutinee, or bind it with a guard (<code class="text-amber-400">p if type(p) == "Point"</code>). Arrays and hashes have no type pattern (<code class="text-amber-400">Array: a</code> is a type error): bind the value and test it in a guard with <code class="text-amber-400">type()</code>.</p>
+        <p class="text-gray-400 mb-4">A type pattern puts the type first and the binding after it: <code class="text-amber-400">Int: n</code>. It exists for the four primitive types &mdash; <code class="text-amber-400">Int</code>, <code class="text-amber-400">Float</code>, <code class="text-amber-400">Bool</code> and <code class="text-amber-400">String</code>. The name-first form <code class="text-amber-400">n: Int</code> is the same pattern; it also takes <code class="text-amber-400">Array</code>, <code class="text-amber-400">Hash</code> and a class: <code class="text-amber-400">p: Point</code> tests the class and binds <code class="text-amber-400">p</code>.</p>
         <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
         <div class="p-4 overflow-x-auto">
 <pre><code class="language-soli text-sm">class Point
@@ -170,9 +170,9 @@ def describe_value(val) -> String
     Int: n => "Integer: #{n}",
     Float: f => "Float: #{f}",
     Bool: b => "Boolean: #{b}",
-    arr if type(arr) == "array" => "Array with #{arr.length} elements",
-    h if type(h) == "hash" => "Hash with #{h.length} keys",
-    p if type(p) == "Point" => "Point at #{p.x}",
+    arr: Array => "Array with #{arr.length} elements",
+    h: Hash => "Hash with #{h.length} keys",
+    p: Point => "Point at #{p.x}",
     nil => "nil",
     _ => "Unknown type: #{type(val)}"
   }

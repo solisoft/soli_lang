@@ -542,8 +542,20 @@ impl TypeChecker {
                 Ok(())
             }
 
-            MatchPattern::Destructuring { type_name, .. } => {
-                if let Some(class) = self.env.get_class(type_name).cloned() {
+            MatchPattern::Destructuring { name, type_name } => {
+                let built_in = match type_name.as_str() {
+                    "Int" => Some(Type::Int),
+                    "Float" => Some(Type::Float),
+                    "Bool" => Some(Type::Bool),
+                    "String" => Some(Type::String),
+                    "Void" => Some(Type::Null),
+                    "Array" | "Hash" => Some(Type::Any),
+                    _ => None,
+                };
+                if let Some(bound) = built_in {
+                    self.env.define(name.clone(), bound);
+                    Ok(())
+                } else if let Some(class) = self.env.get_class(type_name).cloned() {
                     if !input_type.is_assignable_to(&Type::Class(class.clone())) {
                         return Err(TypeError::mismatch(
                             type_name.clone(),
@@ -551,6 +563,7 @@ impl TypeChecker {
                             Span::default(),
                         ));
                     }
+                    self.env.define(name.clone(), Type::Class(class));
                     Ok(())
                 } else {
                     Err(TypeError::UndefinedType(type_name.clone(), Span::default()))

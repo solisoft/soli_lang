@@ -232,7 +232,6 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
             inst.set("key", Value::String(key));
             inst.set("limit", Value::Int(limit));
             inst.set("window", Value::Int(window));
-            inst.set("reset", Value::Int(0));
             Ok(Value::Null)
         })),
     );
@@ -396,21 +395,19 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                         rem
                     }
                 };
-                let reset = match this.borrow().fields.get("reset").cloned() {
-                    Some(Value::Int(i)) => i,
-                    _ => {
-                        let key = match this.borrow().fields.get("key").cloned() {
-                            Some(Value::String(s)) => s.clone(),
-                            _ => return Err("RateLimiter instance missing key".to_string()),
-                        };
-                        let window = match this.borrow().fields.get("window").cloned() {
-                            Some(Value::Int(i)) => i as u64,
-                            _ => return Err("RateLimiter instance missing window".to_string()),
-                        };
-                        let (_, _, reset_time) = RATE_LIMIT_STORE
-                            .read(|store| store.status(&key, limit, Duration::from_secs(window)));
-                        reset_time.as_secs() as i64
-                    }
+                let reset = {
+                    let key = match this.borrow().fields.get("key").cloned() {
+                        Some(Value::String(s)) => s.clone(),
+                        _ => return Err("RateLimiter instance missing key".to_string()),
+                    };
+                    let window = match this.borrow().fields.get("window").cloned() {
+                        Some(Value::Int(i)) => i as u64,
+                        _ => return Err("RateLimiter instance missing window".to_string()),
+                    };
+                    let (_, _, reset_time) = RATE_LIMIT_STORE
+                        .read(|store| store.status(&key, limit, Duration::from_secs(window)));
+                    // Rounded up, as `retry_after`: 0 would say "now".
+                    reset_time.as_millis().div_ceil(1000) as i64
                 };
 
                 let mut headers: HashPairs = HashPairs::default();
@@ -557,7 +554,6 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                 inst.set("key", Value::String(key.into()));
                 inst.set("limit", Value::Int(limit as i64));
                 inst.set("window", Value::Int(window as i64));
-                inst.set("reset", Value::Int(0));
                 Ok(Value::Instance(Rc::new(RefCell::new(inst))))
             },
         )),

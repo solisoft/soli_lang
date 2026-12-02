@@ -122,9 +122,20 @@ mod tests {
 
     #[test]
     fn the_same_id_always_takes_the_same_stripe() {
-        let first = id_lock("1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0");
+        const ID: &str = "1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+        let first = id_lock(ID);
+        let (taken, waiting) = std::sync::mpsc::channel();
+        let second = std::thread::spawn(move || {
+            let _again = id_lock(ID);
+            taken.send(()).is_ok()
+        });
+        assert!(
+            waiting
+                .recv_timeout(std::time::Duration::from_millis(100))
+                .is_err(),
+            "the same id was locked twice at once"
+        );
         drop(first);
-        let again = id_lock("1f0e2d3c-4b5a-6978-8796-a5b4c3d2e1f0");
-        drop(again);
+        assert!(matches!(second.join(), Ok(true)));
     }
 }

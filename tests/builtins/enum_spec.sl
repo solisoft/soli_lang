@@ -138,7 +138,6 @@ describe("Enum equality") do
   end
 
   test("assert_eq agrees with == on structurally equal values") do
-    pending("bug: assert_eq(Status.Pending(\"x\"), Status.Pending(\"x\")) fails although == is true")
     assert_eq(Status.Pending(reason: "x"), Status.Pending(reason: "x"))
     assert_eq(Status.parse("Active"), Status.Active)
   end
@@ -174,7 +173,6 @@ describe("Enum serialization and reconstruction") do
   end
 
   test("parse refuses a tag that is not a variant") do
-    pending("bug: Status.parse(\"Bogus\") returns <Status __variant: \"Bogus\"> instead of raising")
     assert_raises() do
       Status.parse("Bogus")
     end

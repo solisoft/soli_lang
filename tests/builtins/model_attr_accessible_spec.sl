@@ -101,7 +101,6 @@ describe("attr_accessible") do
     end
 
     test("Model.new(hash) filters too") do
-      pending("bug: WhitelistedPost.new({\"role\": \"admin\"}).save persists role — new(hash) skips the whitelist")
       post = WhitelistedPost.new({"title": "Hi", "role": "admin"})
 
       assert_null(post.role)

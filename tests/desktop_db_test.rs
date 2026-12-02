@@ -137,7 +137,7 @@ fn credentials_survive_a_restart() {
 ///
 /// Run with: `cargo test --test desktop_db_test orphan_helper -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "a helper run by hand: it holds a database open to be killed (#1162)"]
 fn orphan_helper_holds_a_database_open() {
     let Some(binary) = find_solidb() else {
         solilang::platform::test_skip::skip(

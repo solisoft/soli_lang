@@ -244,7 +244,7 @@ describe("NanoID generation") do
   end
 
   test("NanoID.generate without parentheses generates an id") do
-    pending("bug: a variadic native static (NanoID.generate, Crypto.random_token) is not called without ()")
+    pending("bug #1196: a variadic native static (NanoID.generate, Crypto.random_token) is not called without ()")
     assert_eq(NanoID.generate.length, 21)
   end
 
@@ -264,7 +264,6 @@ describe("NanoID generation") do
   end
 
   test("a non-ASCII alphabet is honored") do
-    pending("bug: nanoid(3, \"é\") never returns (any alphabet with a multi-byte char hangs)")
     assert_eq(nanoid(3, "é"), "ééé")
   end
 end

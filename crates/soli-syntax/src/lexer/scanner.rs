@@ -1176,6 +1176,15 @@ impl<'a> Scanner<'a> {
         Ok(self.make_token(TokenKind::SymbolLiteral(name)))
     }
 
+    /// At the `!=` of `x!=1`, which compares: a name does not take that `!`.
+    /// `save!==x` and the key `{insert!=>1}` keep theirs.
+    fn at_not_equal(&self) -> bool {
+        let mut ahead = self.source[self.current_pos..].chars();
+        ahead.next() == Some('!')
+            && ahead.next() == Some('=')
+            && !matches!(ahead.next(), Some('=' | '>' | '~'))
+    }
+
     fn scan_identifier(&mut self, first: char) -> Result<Token, LexerError> {
         let mut value = String::from(first);
 
@@ -1198,7 +1207,7 @@ impl<'a> Scanner<'a> {
             self.advance();
             has_suffix = true;
         }
-        if self.peek() == Some('!') {
+        if self.peek() == Some('!') && !self.at_not_equal() {
             value.push('!');
             self.advance();
             has_suffix = true;
@@ -1477,8 +1486,13 @@ mod tests {
     #[test]
     fn test_interpolated_string() {
         let tokens = scan(r#" "Hello #{name}!" "#);
-        println!("TEST OUTPUT: {:?}", tokens);
-        // Should have: Literal("Hello "), InterpolatedString marker, Literal("name"), Literal("!")
+        assert_eq!(
+            tokens,
+            vec![
+                TokenKind::InterpolatedString(vec!["Hello ".into(), "#{name}".into(), "!".into()]),
+                TokenKind::Eof
+            ]
+        );
     }
 
     #[test]

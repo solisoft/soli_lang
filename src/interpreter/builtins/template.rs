@@ -1488,6 +1488,7 @@ pub fn register_static_template_helpers(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("html_escape", Some(1), |args| {
             let s = match &args[0] {
                 Value::String(s) => s.clone(),
+                Value::Null => "".into(),
                 other => format!("{}", other).into(),
             };
             Ok(Value::String(html::html_escape(&s).into()))
@@ -1693,7 +1694,8 @@ pub fn register_static_template_helpers(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("time_ago", Some(1), |args| {
             let timestamp = match &args[0] {
                 Value::Int(n) => *n,
-                Value::String(s) => datetime_helpers::datetime_parse(s).unwrap_or(0),
+                Value::String(s) => datetime_helpers::datetime_parse(s)
+                    .ok_or_else(|| format!("time_ago() cannot read \"{s}\" as a date"))?,
                 other => {
                     return Err(format!(
                         "time_ago() expects timestamp (int) or date string, got {}",
@@ -3059,6 +3061,7 @@ pub fn register_template_builtins(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("html_escape", Some(1), |args| {
             let s = match &args[0] {
                 Value::String(s) => s.clone(),
+                Value::Null => "".into(),
                 other => format!("{}", other).into(),
             };
             Ok(Value::String(
@@ -3075,6 +3078,7 @@ pub fn register_template_builtins(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("h", Some(1), |args| {
             let s = match &args[0] {
                 Value::String(s) => s.clone(),
+                Value::Null => "".into(),
                 other => format!("{}", other).into(),
             };
             Ok(Value::String(

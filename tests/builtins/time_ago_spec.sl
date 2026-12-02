@@ -348,14 +348,12 @@ describe("time_ago") do
     end
 
     test("raises on a string that is not a date") do
-      pending("bug: time_ago(\"garbage\") reads the string as the epoch and returns \"56 years ago\"")
       assert_raises() do
         time_ago("garbage")
       end
     end
 
     test("measures against the frozen clock") do
-      pending("bug: time_ago reads Utc::now and ignores freeze_time")
       freeze_time(1700000000)
       assert_eq(time_ago(1700000000 - 30), "30 seconds ago")
     end

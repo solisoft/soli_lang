@@ -553,12 +553,20 @@ pub fn upsert_cron(
         "next_run_at": next_run_at,
     });
     if existing.is_some() {
-        let patch = serde_json::json!({
+        let mut patch = serde_json::json!({
             "cron_expression": expression,
             "handler": handler,
             "args": doc["args"].clone(),
             "enabled": true,
         });
+        // A new expression moves the next run; the same one keeps its position.
+        let unchanged = existing
+            .as_ref()
+            .and_then(|d| d.get("cron_expression"))
+            .is_some_and(|was| was == expression);
+        if !unchanged {
+            patch["next_run_at"] = doc["next_run_at"].clone();
+        }
         if db::is_sql() {
             db::sql::update(CRON_COLLECTION, name, patch, true)?;
         } else {

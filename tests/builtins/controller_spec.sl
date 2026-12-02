@@ -282,7 +282,6 @@ describe("respond_to (DSL form)") do
   end
 
   test("a trailing do block works like the fn form") do
-    pending("bug: respond_to(req) do |format| ... end raises Undefined variable 'respond_to'")
     response = respond_to(request_with({"accept": "application/json"})) do |format|
       format.json { respond("json") }
     end

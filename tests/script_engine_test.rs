@@ -236,21 +236,24 @@ fn decimal_and_array_difference_scripts_stay_on_the_vm() {
 
 #[test]
 fn an_invalid_decimal_literal_raises_as_on_the_tree_walker() {
-    // `%n[abcD]` reads as the decimal literal `abc.00`, and an integer part
-    // past Decimal's range does not parse either. The VM loaded a silent 0
-    // for both. The compiler now refuses them, so the tree-walker runs the
-    // script and raises "Invalid decimal literal" where one is evaluated.
-    let source = "x = %n[abcD] rescue \"invalid\"\nprint(x)\n";
+    // An integer part past Decimal's range. The VM loaded a silent 0. The
+    // compiler refuses it, so the tree-walker runs the script and raises
+    // "Invalid decimal literal" where it is evaluated.
+    let source = "x = 99999999999999999999999999999999.5D rescue \"invalid\"\nprint(x)\n";
     assert_same(source);
     let dir = script(source);
     let run = soli(dir.path(), &["s.sl"], true);
     assert_eq!(run.stdout, "invalid\n", "{}", run.stderr);
     assert!(
         run.stderr
-            .contains("the VM cannot compile it (Invalid decimal literal: abc.00"),
+            .contains("the VM cannot compile it (Invalid decimal literal: 9999"),
         "{}",
         run.stderr
     );
+    // Text that is no number at all is a parse error.
+    let dir = script("x = %n[abcD] rescue \"invalid\"\nprint(x)\n");
+    let run = soli(dir.path(), &["s.sl"], true);
+    assert!(run.stderr.contains("is not a number"), "{}", run.stderr);
     assert_same("price = 99999999999999999999999999999999.5D\nprint(price)\n");
 }
 

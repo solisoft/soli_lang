@@ -39,7 +39,6 @@ describe("Integer negation") do
   test("abs raises on the smallest Int as negation does") do
     # `(-9223372036854775807 - 1).abs` returns -9223372036854775808 on both
     # engines: it wraps where `-x` raises.
-    pending("bug: Int#abs wraps on the smallest Int instead of raising an overflow")
     assert_raises("integer overflow") do
       INT_SMALLEST.abs
     end

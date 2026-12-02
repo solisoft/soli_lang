@@ -133,7 +133,6 @@ describe("Cron schedules") do
   end
 
   test("rescheduling by name moves the next run") do
-    pending("bug: Cron.schedule's upsert changes cron_expression but keeps the old next_run_at")
     Cron.schedule(SCHEDULE_NAME, Cron.daily_at("03:00"), "ReportJob", {})
     Cron.schedule(SCHEDULE_NAME, Cron.daily_at("04:00"), "ReportJob", {})
     assert_match(find_schedule(SCHEDULE_NAME)["next_run_at"], "T04:00:00Z$")

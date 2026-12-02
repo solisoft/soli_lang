@@ -105,7 +105,13 @@ pub fn register_security_headers_builtins(env: &mut Environment) {
 
     env.define(
         "set_csp".to_string(),
-        Value::NativeFunction(NativeFunction::new("set_csp", Some(1), |args| {
+        Value::NativeFunction(NativeFunction::new("set_csp", None, |args| {
+            if !(1..=2).contains(&args.len()) {
+                return Err(format!(
+                    "set_csp() takes a policy and an optional report_only, got {} arguments",
+                    args.len()
+                ));
+            }
             let policy = match &args[0] {
                 Value::String(s) => s.clone(),
                 other => {
@@ -131,28 +137,24 @@ pub fn register_security_headers_builtins(env: &mut Environment) {
 
     env.define(
         "set_csp_default_src".to_string(),
-        Value::NativeFunction(NativeFunction::new(
-            "set_csp_default_src",
-            Some(1),
-            |args| {
-                let sources: Vec<String> = args
-                    .iter()
-                    .filter_map(|v| {
-                        if let Value::String(s) = v {
-                            Some(s.to_string())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                let policy = format!("default-src {}", sources.join(" "));
-                SECURITY_HEADERS_CONFIG.write(|config| {
-                    config.csp = Some(policy);
-                });
-                invalidate_security_headers_cache();
-                Ok(Value::Null)
-            },
-        )),
+        Value::NativeFunction(NativeFunction::new("set_csp_default_src", None, |args| {
+            let sources: Vec<String> = args
+                .iter()
+                .filter_map(|v| {
+                    if let Value::String(s) = v {
+                        Some(s.to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            let policy = format!("default-src {}", sources.join(" "));
+            SECURITY_HEADERS_CONFIG.write(|config| {
+                config.csp = Some(policy);
+            });
+            invalidate_security_headers_cache();
+            Ok(Value::Null)
+        })),
     );
 
     env.define(
@@ -201,7 +203,13 @@ pub fn register_security_headers_builtins(env: &mut Environment) {
 
     env.define(
         "set_hsts".to_string(),
-        Value::NativeFunction(NativeFunction::new("set_hsts", Some(1), |args| {
+        Value::NativeFunction(NativeFunction::new("set_hsts", None, |args| {
+            if !(1..=3).contains(&args.len()) {
+                return Err(format!(
+                    "set_hsts() takes a max_age and optional include_subdomains and preload, got {} arguments",
+                    args.len()
+                ));
+            }
             let max_age = match &args[0] {
                 Value::Int(i) => *i as u64,
                 other => {

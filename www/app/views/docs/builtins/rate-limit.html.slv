@@ -83,7 +83,7 @@ println("Remaining: " + str(status["remaining"]) + "/" + str(status["limit"]))</
         <div class="bg-[#171412] rounded-xl border border-gray-700 p-6">
             <div class="flex items-center gap-3 mb-4">
                 <span class="px-2 py-1 bg-blue-500/20 text-blue-400 text-xs font-bold rounded">Returns</span>
-                <span class="text-gray-300">Hash with: <code class="text-orange-400">X-RateLimit-Limit</code>, <code class="text-orange-400">X-RateLimit-Remaining</code>, <code class="text-orange-400">X-RateLimit-Reset</code></span>
+                <span class="text-gray-300">Hash with: <code class="text-orange-400">X-RateLimit-Limit</code>, <code class="text-orange-400">X-RateLimit-Remaining</code>, <code class="text-orange-400">X-RateLimit-Reset</code> (seconds until the window resets, rounded up)</span>
             </div>
         </div>
     </section>

@@ -113,7 +113,6 @@ describe("Decimal comparison and equality") do
   end
 
   test("a computed value equals a literal with fewer trailing zeros") do
-    pending("bug: Decimal == compares scale, so 1.25D * 2 (2.50) != 2.5D and neither < nor > holds")
     assert_eq(1.25D * 2, 2.5D)
     assert_eq(100.00D + 8.5D, 108.5D)
   end
@@ -157,7 +156,6 @@ describe("Decimals in collections") do
   end
 
   test("sort with no block orders them") do
-    pending("bug: Array#sort with no block leaves Decimal elements unsorted")
     sorted = [3.00D, 1.5D, 2.25D].sort
     assert_eq(sorted.map { |price| price.to_s }, ["1.5", "2.25", "3.00"])
   end
@@ -168,7 +166,6 @@ describe("Decimals in collections") do
   end
 
   test("sum keeps an exact decimal sum") do
-    pending("bug: Array#sum converts Decimal elements to Float (3.3000000000000003)")
     total = [1.10D, 2.20D].sum
     assert_eq(type(total), "decimal")
     assert_eq(str(total), "3.3")

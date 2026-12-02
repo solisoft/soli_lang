@@ -18,6 +18,7 @@ pub fn register_html_builtins(env: &mut Environment) {
             Some(1),
             |args| match &args[0] {
                 Value::String(s) => Ok(Value::String(html_escape(s).into())),
+                Value::Null => Ok(Value::String("".into())),
                 other => Err(format!(
                     "html_escape expects string, got {}",
                     other.type_name()
@@ -167,10 +168,16 @@ pub fn strip_html(s: &str) -> String {
     let mut result = String::new();
     let mut in_tag = false;
 
-    for c in s.chars() {
-        if c == '<' {
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        // A tag opens on `<` and a letter, `/`, `!` or `?`, as in HTML; any
+        // other `<` is text.
+        let opens = |next: Option<&char>| {
+            next.is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?'))
+        };
+        if c == '<' && !in_tag && opens(chars.peek()) {
             in_tag = true;
-        } else if c == '>' {
+        } else if c == '>' && in_tag {
             in_tag = false;
         } else if !in_tag {
             result.push(c);

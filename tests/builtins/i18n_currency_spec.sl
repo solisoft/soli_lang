@@ -59,7 +59,6 @@ describe("I18n.format_currency") do
     end
 
     test("a negative amount puts the sign before the symbol") do
-      pending("bug: format_currency(-9.5, \"USD\", \"en\") gives \"$-9.50\", not \"-$9.50\"")
       assert_eq(I18n.format_currency(-9.5, "USD", "en"), "-$9.50")
     end
   end

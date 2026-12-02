@@ -191,7 +191,7 @@ describe("Solidb client against a server") do
     end
 
     test("the address-first one-shot globals work as documented") do
-      pending("bug: the instance-first solidb_auth/solidb_query/solidb_ping globals shadow the address-first forms")
+      pending("bug #1196: the instance-first solidb_auth/solidb_query/solidb_ping globals shadow the address-first forms")
       assert_eq(solidb_auth(solidb_host(), db_name(), spec_username(), spec_password()), "Authenticated")
       assert_eq(solidb_query(solidb_host(), db_name(), "RETURN @n", {"n": 3}), [3])
     end
@@ -281,7 +281,6 @@ describe("Solidb client against a server") do
     end
 
     test("create_collection refuses the columnar type") do
-      pending("bug: create_collection(name, \"columnar\") creates a collection instead of raising")
       assert_raises("create_columnar") do
         raw_db().create_collection("client_spec_columnar_type", "columnar")
       end
@@ -308,7 +307,6 @@ describe("Solidb client against a server") do
     end
 
     test("get returns nil for a missing key") do
-      pending("bug: Solidb#get raises DocumentNotFound instead of returning nil")
       name = collection("client_spec_get_missing")
       assert_null(raw_db().get(name, "nope"))
     end
@@ -341,7 +339,6 @@ describe("Solidb client against a server") do
     end
 
     test("upsert inserts a missing document") do
-      pending("bug: Solidb#upsert raises 'Update failed: HTTP 404' instead of inserting")
       name = collection("client_spec_upsert_new")
       client = raw_db()
       client.upsert(name, "fresh", {"n": 1})
@@ -364,7 +361,6 @@ describe("Solidb client against a server") do
     end
 
     test("list returns the documents of a collection") do
-      pending("bug: Solidb#list requests /collection/<name>/documents, which SoliDB answers 404")
       name = collection("client_spec_list")
       client = raw_db()
       client.insert(name, "l1", {"n": 1})
@@ -475,7 +471,6 @@ describe("Solidb client against a server") do
     end
 
     test("index options are optional, as documented") do
-      pending("bug: create_index needs 4 arguments and create_vector_index 5 — the options hash is not optional")
       name = collection("client_spec_idx_noopts")
       client = raw_db()
       assert_eq(client.create_index(name, "by_value", ["value"]), "Created index: by_value on client_spec_idx_noopts")

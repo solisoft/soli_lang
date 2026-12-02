@@ -287,7 +287,6 @@ describe("alias_method") do
   end
 
   test("on a class, a method added by define_method can be aliased") do
-    pending("bug: Class.alias_method of a define_method'd method returns nil, but instances cannot call it")
     MetaAliasDefined.define_method("shout", fn() { "HELLO!" })
     MetaAliasDefined.alias_method("yell", "shout")
     assert_eq(MetaAliasDefined.new().yell, "HELLO!")
@@ -319,7 +318,6 @@ describe("Class.new") do
   end
 
   test("without parentheses builds an instance") do
-    pending("bug: `MetaGreeter.new` without parens returns the constructor Function (and is a type error in a script)")
     greeter = MetaGreeter.new
     assert_eq(greeter.say, "hello")
   end

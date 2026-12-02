@@ -170,6 +170,18 @@ jobs:
           cat /tmp/solikv/server.log
           exit 1
 
+      - name: Start SeaweedFS (S3 client test)
+        run: |
+          docker run -d --name s3 -p 127.0.0.1:8333:8333 \
+            -e AWS_ACCESS_KEY_ID=soli-e2e -e AWS_SECRET_ACCESS_KEY=soli-e2e-secret \
+            chrislusf/seaweedfs:4.56 server -dir=/data -s3 -volume.max=5 -master.volumeSizeLimitMB=64
+          for i in $(seq 1 30); do
+            curl -fs -o /dev/null http://127.0.0.1:8333/healthz && exit 0
+            sleep 1
+          done
+          docker logs s3
+          exit 1
+
       - name: Run tests
         # printpdf (pdf/vendor) is a member through its path, but its unit
         # tests read upstream example fonts the vendored copy does not carry.
@@ -184,6 +196,9 @@ jobs:
           SOLI_SKIP_REPORT: /tmp/skipped-tests.tsv
           SOLIKV_TEST_HOST: 127.0.0.1:6380
           SOLI_TEST_SOLIDB: /tmp/solidb/solidb
+          S3_E2E_ENDPOINT: http://127.0.0.1:8333
+          S3_E2E_ACCESS_KEY: soli-e2e
+          S3_E2E_SECRET_KEY: soli-e2e-secret
         run: |
           set -o pipefail
           cargo test --workspace --exclude printpdf --locked --no-fail-fast 2>&1 | tee /tmp/rust-tests.log
@@ -216,8 +231,18 @@ jobs:
         # test_floor: the number of tests that ran only goes up (tests/floors.txt).
         run: |
           set -o pipefail
-          cargo run --locked -- test --strict --max-pending 131 2>&1 | tee /tmp/specs.log
+          cargo run --locked -- test --strict --max-pending 66 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
+
+      # A `pending("bug…")` whose spec passes is a fix nobody recorded, and a
+      # regression nobody would see.
+      - name: Pending bugs that pass
+        env:
+          SOLI_TEST_SOLIDB_HOST: http://127.0.0.1:16745
+          SOLIDB_USERNAME: admin
+          SOLIDB_PASSWORD: admin
+          SOLI_KV_ALLOW_ADMIN: "1"
+        run: scripts/stale_pendings.sh target/debug/soli
 
       # The same specs on the bytecode VM, which is what production runs. The
       # list of known differences only shrinks: a listed spec that passes
@@ -347,6 +372,9 @@ jobs:
         # workflow will eventually reach; this gate keeps the number from
         # growing while fixes land. See scripts/lint_unwraps.sh.
         run: scripts/lint_unwraps.sh
+
+      - name: Ignored tests name their card
+        run: scripts/lint_ignored_tests.sh
 
   fmt:
     if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"

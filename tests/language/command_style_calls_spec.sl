@@ -211,7 +211,7 @@ end
 
 describe("Command-style method calls with positional arguments") do
   test("a method with one positional argument") do
-    pending("bug: `log.push 5` parses as `log.push` then a separate `5`, silently pushing nothing")
+    pending("bug #1196: `log.push 5` parses as `log.push` then a separate `5`, silently pushing nothing")
     log = []
     log.push 5
     assert_eq(log, [5])

@@ -24,7 +24,6 @@ describe("security headers") do
     end
 
     test("set_csp takes a report-only flag, as documented") do
-      pending("bug: set_csp is declared with arity 1, so the documented report_only argument raises")
       set_csp("default-src 'none'", true)
       assert_eq(get_security_headers()["Content-Security-Policy-Report-Only"], "default-src 'none'")
     end
@@ -35,7 +34,6 @@ describe("security headers") do
     end
 
     test("set_csp_default_src joins several sources, as documented") do
-      pending("bug: set_csp_default_src is declared with arity 1, the documented ...sources form raises")
       set_csp_default_src("'self'", "https://cdn.example")
       assert_eq(get_security_headers()["Content-Security-Policy"], "default-src 'self' https://cdn.example")
     end
@@ -69,7 +67,6 @@ describe("security headers") do
     end
 
     test("takes include_subdomains and preload flags, as documented") do
-      pending("bug: set_hsts is declared with arity 1, so the documented include_subdomains/preload raise")
       set_hsts(600, true, true)
       assert_eq(get_security_headers()["Strict-Transport-Security"], "max-age=600; includeSubDomains; preload")
     end
@@ -224,7 +221,6 @@ describe("h() HTML escaping") do
   end
 
   test("renders nil as the empty string") do
-    pending("bug: h(nil) returns the string \"null\", which a view would print")
     assert_eq(h(nil), "")
   end
 end

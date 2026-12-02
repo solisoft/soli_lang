@@ -478,7 +478,10 @@ impl TypeChecker {
             }),
             "sum" => Ok(Type::Function {
                 params: vec![],
-                return_type: Box::new(Type::Float),
+                return_type: Box::new(match inner_type {
+                    Type::Int | Type::Float | Type::Decimal(_) => inner_type.clone(),
+                    _ => Type::Any,
+                }),
             }),
             // `to_s` is the Ruby-conventional alias of `to_string`; the runtime
             // has always answered it and only the checker did not know.
@@ -1205,25 +1208,6 @@ mod optional_arg_builtin_tests {
         assert!(check(source).is_err(), "{source:?} should be refused");
     }
 
-    /// #679: `xs.last(2)` was refused with "Cannot call non-function type
-    /// 'Int'" — the bare element type was called.
-    #[test]
-    #[ignore = "requires method_registry hook; covered in solilang"]
-    fn first_and_last_take_a_count_and_read_bare_as_the_element() {
-        accepts("xs = [1, 2, 3]\nprint(xs.last(2).length + xs.first(1)[0])\n");
-        accepts("xs = [1, 2, 3]\nprint(xs.last + xs.first + 1)\n");
-        accepts("xs = [1, 2, 3]\nprint(xs.last() + 1)\n");
-    }
-
-    #[test]
-    #[ignore = "requires method_registry hook; covered in solilang"]
-    fn a_bare_to_i_is_the_int_it_returns() {
-        accepts("x = \"12\".to_i + 1\nprint(x)\n");
-        accepts("y = \"12\".to_i\nprint(y + 1)\n");
-        accepts("print(\"12\".to_int + 1)\n");
-        accepts("let n: Int = \"12\".to_i\nprint(n)\n");
-    }
-
     #[test]
     fn to_i_with_a_radix_or_empty_parens_still_type_checks() {
         accepts("print(\"ff\".to_i(16) + 1)\n");
@@ -1238,63 +1222,10 @@ mod optional_arg_builtin_tests {
     }
 
     #[test]
-    #[ignore = "requires method_registry hook; covered in solilang"]
-    fn other_string_methods_with_optional_arguments_read_bare() {
-        accepts("print(\"a b\".split[0] + \"!\")\n");
-        accepts("print(\"a,b\".split(\",\")[0] + \"!\")\n");
-        accepts("let s: String = \"a_b\".camelize\nprint(s)\n");
-        accepts("let s: String = \"a_b\".camelize(true)\nprint(s)\n");
-        accepts("let s: String = \"aab\".squeeze\nprint(s)\n");
-        accepts("let s: String = \"aab\".squeeze(\"a\")\nprint(s)\n");
-        // The runtime reads the piped-into member bare: `"a,b".split` is
-        // already an Array, so both engines raise "Cannot call non-function
-        // value".
-        refuses("print(\",\" |> \"a,b\".split())\n");
-        refuses("print(16 |> \"ff\".to_i())\n");
-        // A method the runtime does not call bare still takes the piped value.
-        accepts("print(\"a\" |> \"ab\".starts_with?())\n");
-    }
-
-    #[test]
     fn empty_takes_no_argument() {
         accepts("let b: Bool = \"\".empty?\nprint(b)\n");
         accepts("print(\"\".empty?())\n");
         refuses("print(\"\".empty?(\"x\"))\n");
-    }
-
-    #[test]
-    #[ignore = "requires method_registry hook; covered in solilang"]
-    fn array_methods_with_optional_arguments_read_bare() {
-        for method in [
-            "sort",
-            "reverse",
-            "uniq",
-            "compact",
-            "compact_blank",
-            "flatten",
-            "shuffle",
-            "all",
-            "rotate",
-        ] {
-            accepts(&format!("print([2, 1].{method}[0] + 1)\n"));
-            accepts(&format!("print([2, 1].{method}()[0] + 1)\n"));
-        }
-        accepts("print([2, 1].sort(fn(a, b) { a - b })[0] + 1)\n");
-        accepts("print([1, 2, 3].rotate(2)[0] + 1)\n");
-        accepts("print([[1], [2]].flatten(1).length)\n");
-        accepts("print([1, 2].count + 1)\n");
-        accepts("print([1, 2].count(fn(x) { x > 1 }) + 1)\n");
-        accepts("print([1, 2].count { |x| x > 1 } + 1)\n");
-    }
-
-    /// Bare, `each_with_index` answers `[item, index]` pairs, not the
-    /// receiver it answers when given a block.
-    #[test]
-    #[ignore = "requires method_registry hook; covered in solilang"]
-    fn a_bare_each_with_index_is_the_pairs() {
-        accepts("print([5, 6].each_with_index[0][1] + 1)\n");
-        accepts("print([5, 6].each_with_index.map { |pair| pair[1] })\n");
-        accepts("[5, 6].each_with_index do |x, i|\n  print(x + i)\nend\n");
     }
 
     /// The runtime does not call these bare, so neither does the checker.

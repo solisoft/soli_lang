@@ -1519,7 +1519,7 @@ impl Interpreter {
     fn is_blank(value: &Value) -> bool {
         match value {
             Value::Null => true,
-            Value::String(s) => s.is_empty(),
+            Value::String(s) => s.trim().is_empty(),
             Value::Array(a) => a.borrow().is_empty(),
             Value::Hash(h) => h.borrow().is_empty(),
             _ => false,
@@ -1750,16 +1750,7 @@ impl Interpreter {
         if !arguments.is_empty() {
             return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
         }
-        let mut total = 0.0;
-        for item in items {
-            match item {
-                Value::Int(n) => total += *n as f64,
-                Value::Float(n) => total += *n,
-                Value::Decimal(d) => total += d.to_f64(),
-                _ => return Err(RuntimeError::type_error("sum expects numeric array", span)),
-            }
-        }
-        Ok(Value::Float(total))
+        super::array_ops::sum(items, span)
     }
 
     fn array_min(

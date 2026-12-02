@@ -64,7 +64,8 @@ pub fn register_datetime_builtins(env: &mut Environment) {
             use super::i18n::helpers as i18n_helpers;
             let timestamp = match &args[0] {
                 Value::Int(n) => *n,
-                Value::String(s) => helpers::datetime_parse(s).unwrap_or(0),
+                Value::String(s) => helpers::datetime_parse(s)
+                    .ok_or_else(|| format!("time_ago() cannot read \"{s}\" as a date"))?,
                 other => {
                     return Err(format!(
                         "time_ago() expects timestamp (int) or date string, got {}",

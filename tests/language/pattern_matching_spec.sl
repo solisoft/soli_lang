@@ -168,7 +168,6 @@ describe("Pattern matching") do
     test("compare numbers by value across Int and Float, as == does") do
       # `0 == 0.0` is true on both engines and the VM matches; the tree engine
       # returns "other".
-      pending("bug: on the tree engine an Int literal pattern misses an equal Float")
       assert_eq(literal_kind(0.0), "zero")
     end
 
@@ -242,7 +241,6 @@ describe("Pattern matching") do
 
     test("Array or Hash after the name tests for the built-in collections") do
       # The VM matches both; the tree engine falls through to `_`.
-      pending("bug: on the tree engine `x: Array` / `x: Hash` never match")
       assert_eq(builtin_kind([1]), "array")
       assert_eq(builtin_kind({"a": 1}), "hash")
       assert_eq(builtin_kind(1), "other")
@@ -253,7 +251,6 @@ describe("Pattern matching") do
       # there does not even parse (a type keyword), and for a class the name
       # is parsed and discarded: `cat: MatchCat => cat.name` raises
       # "Undefined variable 'cat'".
-      pending("bug: a `name: Type` pattern binds nothing, though the docs use the name")
       result = match new MatchCat("Tom") {
         cat: MatchCat => cat.name,
         _ => "other"

@@ -89,10 +89,7 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
             let open_at = out.len();
             out.push(b'{');
             for (key, item) in hash.iter() {
-                let (HashKey::String(key) | HashKey::Symbol(key)) = key else {
-                    continue;
-                };
-                write_key(out, key);
+                write_key(out, &key.json_key());
                 write_value(out, item, depth)?;
                 out.push(b',');
             }
@@ -192,8 +189,7 @@ fn close(out: &mut Vec<u8>, open_at: usize, bracket: u8) {
     }
 }
 
-/// A top-level hash written from borrowed entries: string keys only, the way
-/// the serde wrappers these functions replaced wrote it.
+/// A top-level hash written from borrowed entries.
 fn write_string_keyed<'a>(
     out: &mut Vec<u8>,
     entries: impl Iterator<Item = (&'a HashKey, &'a Value)>,
@@ -202,11 +198,9 @@ fn write_string_keyed<'a>(
     let open_at = out.len();
     out.push(b'{');
     for (key, item) in entries {
-        if let HashKey::String(key) = key {
-            write_key(out, key);
-            write_value(out, item, depth)?;
-            out.push(b',');
-        }
+        write_key(out, &key.json_key());
+        write_value(out, item, depth)?;
+        out.push(b',');
     }
     close(out, open_at, b'}');
     Ok(())

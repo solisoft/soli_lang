@@ -422,7 +422,6 @@ describe("against SoliDB") do
     end
 
     test("runs without parentheses like any zero-argument method") do
-      pending("bug: static delete_all, clear_mocks, with_deleted, only_deleted without () return the bound fn")
       AdvUser.create({"name": "Wiped"})
       AdvUser.delete_all
       assert_eq(AdvUser.count, 0)

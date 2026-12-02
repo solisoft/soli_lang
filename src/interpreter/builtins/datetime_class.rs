@@ -9,8 +9,6 @@ use std::rc::Rc;
 
 use chrono::{Datelike, Duration, NaiveDate, Timelike};
 
-use super::datetime::local_zone;
-
 use super::i18n::helpers::{get_locale as i18n_get_locale, interpolate, lookup_translation};
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Class, DtZone, Instance, NativeFunction, Value};
@@ -766,7 +764,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
     dt_static_methods.insert(
         "now".to_string(),
         Rc::new(NativeFunction::new("DateTime.now", Some(0), move |_args| {
-            let now = local_zone::now_local();
+            let now = super::datetime::helpers::utc_now();
             // Nanoseconds, not seconds times a billion. `millisecond()` is a
             // method on this value and it answered 0 for every instant this
             // constructor ever made -- so a duration measured between two
@@ -785,7 +783,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
     dt_static_methods.insert(
         "utc".to_string(),
         Rc::new(NativeFunction::new("DateTime.utc", Some(0), move |_args| {
-            let now = chrono::Utc::now();
+            let now = super::datetime::helpers::utc_now();
             Ok(Value::DateTime(
                 now.timestamp_nanos_opt().unwrap_or(0),
                 DtZone::UTC,

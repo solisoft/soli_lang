@@ -49,7 +49,7 @@ fn pattern_needs_interpreter(pattern: &MatchPattern) -> bool {
         MatchPattern::EnumVariant { bindings, .. } => {
             bindings.iter().any(pattern_needs_interpreter)
         }
-        // `v: Type` — a bare type test, which binds nothing.
+        // `v: Type` — a type test that binds `v`.
         MatchPattern::Destructuring { .. } => false,
     }
 }
@@ -58,9 +58,7 @@ fn pattern_needs_interpreter(pattern: &MatchPattern) -> bool {
 ///
 /// Everything except wildcard and literal does: they either bind (and so need
 /// somewhere for the value to live) or test in a way the stack-only path has no
-/// form for. `Destructuring` binds nothing but still belongs here — the
-/// stack-only path has no compilation for it at all, and letting it through
-/// produced garbage rather than a refusal.
+/// form for.
 fn is_binding_pattern(pattern: &MatchPattern) -> bool {
     matches!(
         pattern,
@@ -277,7 +275,8 @@ impl Compiler {
 
             // `MatchType` peeks, so on failure its copy is still there; on
             // success that same copy is the binding.
-            MatchPattern::Typed { name, type_name } => {
+            MatchPattern::Typed { name, type_name }
+            | MatchPattern::Destructuring { name, type_name } => {
                 self.emit(Op::GetLocal(slot), line);
                 let idx = self.add_string_constant(type_name);
                 let f = self.emit_jump(Op::MatchType(idx, 0), line);
@@ -360,18 +359,6 @@ impl Compiler {
                     self.add_local(rest_name.clone(), false);
                     live += 1;
                 }
-            }
-
-            // `v: Type` — a type test that binds nothing, matching the
-            // tree-walker (the name before the colon is discarded there too).
-            // The field-carrying form is unreachable; see
-            // `pattern_needs_interpreter`.
-            MatchPattern::Destructuring { type_name, .. } => {
-                self.emit(Op::GetLocal(slot), line);
-                let ty = self.add_string_constant(type_name);
-                let f = self.emit_jump(Op::MatchType(ty, 0), line);
-                fails.push((f, live + 1));
-                self.emit(Op::Pop, line);
             }
 
             MatchPattern::EnumVariant {

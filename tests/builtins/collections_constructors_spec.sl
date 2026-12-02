@@ -22,13 +22,11 @@ end
 
 describe("Range.new") do
   test("builds an instance of Range from two ints") do
-    pending("bug: Range.new(1, 5) raises 'Range.new() requires integer end' (reads args[1]/args[2])")
     range = Range.new(1, 5)
     assert_eq(range.class, "Range")
   end
 
   test("refuses a non-int start") do
-    pending("bug: Range.new(\"a\", 5) reports 'requires integer end', not the bad start")
     assert_raises("Range.new() requires integer start") do
       Range.new("a", 5)
     end

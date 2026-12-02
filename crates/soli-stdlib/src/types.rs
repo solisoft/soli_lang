@@ -6,7 +6,33 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use soli_core::interpreter::environment::Environment;
-use soli_core::interpreter::value::{HashKey, Instance, NativeFunction, Value};
+use soli_core::interpreter::value::{HashKey, Instance, NativeFunction, StrKey, Value};
+
+/// Why `stored` names no variant of the enum, if it names one at all.
+fn unknown_variant(class: &soli_core::interpreter::value::Class, stored: &Value) -> Option<String> {
+    let tag = match stored {
+        Value::String(tag) => tag.clone(),
+        Value::Hash(pairs) => match pairs.borrow().get(&StrKey("variant")) {
+            Some(Value::String(tag)) => tag.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let statics = class.static_fields.borrow();
+    let Some(Value::Hash(variants)) = statics.get("__enum_variants") else {
+        return None;
+    };
+    let variants = variants.borrow();
+    if variants.get(&StrKey(tag.as_str())).is_some() {
+        return None;
+    }
+    let names: Vec<String> = variants.keys().map(|key| key.to_string()).collect();
+    Some(format!(
+        "{} has no variant '{tag}' (it has {})",
+        class.name,
+        names.join(", ")
+    ))
+}
 
 /// Register all type conversion built-in functions.
 pub fn register_type_builtins(env: &mut Environment) {
@@ -71,6 +97,9 @@ pub fn register_type_builtins(env: &mut Environment) {
                     ))
                 }
             };
+            if let Some(error) = unknown_variant(&class_rc, &args[1]) {
+                return Err(error);
+            }
             Ok(soli_core::interpreter::value::build_enum_value(
                 &class_rc, &args[1],
             ))

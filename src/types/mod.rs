@@ -6,6 +6,9 @@ pub use soli_types::{RuntimeGlobal, Type, TypeChecker};
 
 pub mod runtime_globals;
 
+#[cfg(test)]
+mod runtime_tests;
+
 #[cfg(all(test, feature = "eui"))]
 mod eui_window_tests {
     fn check(source: &str) -> Result<(), String> {

@@ -118,13 +118,11 @@ describe("Static block") do
   end
 
   test("every block of a class runs") do
-    pending("bug: with two static blocks, the parser keeps only the last (src/parser/declarations.rs)")
     assert_eq(TwoBlocks.second, 2)
     assert_eq(TwoBlocks.first, 1)
   end
 
   test("an error raised in the block propagates") do
-    pending("bug: the tree engine swallows a static-block error when the class is declared inside a function")
     assert_raises("boom") do
       class Exploding
         static {

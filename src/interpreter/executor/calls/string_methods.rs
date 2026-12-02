@@ -183,6 +183,14 @@ pub(crate) fn char_to_value(c: char) -> Value {
     Value::String(SoliStr::from(&*c.encode_utf8(&mut buf)))
 }
 
+/// `text` without its line ending, `\r\n` being one.
+pub(crate) fn chomp(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .or_else(|| text.strip_suffix('\r'))
+        .unwrap_or(text)
+}
+
 /// `s.split(delim)` as one `Value::String` per piece.
 ///
 /// Each piece goes straight into a `SoliStr`. `part.to_string().into()` built
@@ -192,6 +200,10 @@ pub(crate) fn char_to_value(c: char) -> Value {
 /// the whole string a second time; letting the `Vec` grow is cheaper for the
 /// handful of pieces a split usually yields.
 pub(crate) fn split_to_values(s: &str, delim: &str) -> Vec<Value> {
+    // `str::split("")` also answers an empty string at both ends.
+    if delim.is_empty() {
+        return chars_to_values(s);
+    }
     s.split(delim)
         .map(|part| Value::String(SoliStr::from(part)))
         .collect()
@@ -619,12 +631,7 @@ impl Interpreter {
                 if !arguments.is_empty() {
                     return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
                 }
-                let result = text
-                    .strip_suffix('\n')
-                    .or_else(|| text.strip_suffix("\r\n"))
-                    .or_else(|| text.strip_suffix('\r'))
-                    .unwrap_or(text);
-                Ok(reuse_or_slice(s, result))
+                Ok(reuse_or_slice(s, chomp(text)))
             }
             "lstrip" => {
                 if !arguments.is_empty() {
@@ -1823,13 +1830,7 @@ mod tests {
 
     #[test]
     fn split_to_values_matches_str_split() {
-        for (s, d) in [
-            ("a,b,,c", ","),
-            ("", ","),
-            ("abc", ""),
-            ("x", ","),
-            ("a::b", "::"),
-        ] {
+        for (s, d) in [("a,b,,c", ","), ("", ","), ("x", ","), ("a::b", "::")] {
             let got: Vec<String> = split_to_values(s, d)
                 .into_iter()
                 .map(|v| match v {
@@ -1840,6 +1841,8 @@ mod tests {
             let expected: Vec<String> = s.split(d).map(str::to_string).collect();
             assert_eq!(got, expected, "{s:?}.split({d:?})");
         }
+        assert_eq!(split_to_values("abc", "").len(), 3);
+        assert!(split_to_values("", "").is_empty());
     }
 
     #[test]

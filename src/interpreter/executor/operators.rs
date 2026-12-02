@@ -46,7 +46,7 @@ pub(crate) enum OrdOp {
 /// `Money` already used the checked forms; bare `Decimal` did not, so
 /// `10000000000.0D * params["qty"]` took the handler down with a panic instead
 /// of raising. Same treatment as the Int operators above.
-fn decimal_op(
+pub(crate) fn decimal_op(
     a: rust_decimal::Decimal,
     op: &str,
     b: rust_decimal::Decimal,

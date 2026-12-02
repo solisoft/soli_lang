@@ -70,13 +70,11 @@ describe("sorting DateTimes") do
   end
 
   test("sort orders them by instant") do
-    pending("bug: Array#sort leaves DateTimes in their original order")
     moments = [DateTime.from_unix(3), DateTime.from_unix(1), DateTime.from_unix(2)]
     assert_eq(moments.sort().map { |moment| moment.to_unix }, [1, 2, 3])
   end
 
   test("min and max pick the earliest and latest") do
-    pending("bug: Array#min returns the latest DateTime, not the earliest")
     moments = [DateTime.from_unix(3), DateTime.from_unix(1), DateTime.from_unix(2)]
     assert_eq(moments.min.to_unix, 1)
     assert_eq(moments.max.to_unix, 3)

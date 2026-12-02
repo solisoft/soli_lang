@@ -35,11 +35,11 @@ pub fn register_range_class(env: &mut Environment) {
         Rc::new(NativeFunction::new("Range.new", Some(2), {
             let class_ref = empty_class.clone();
             move |args| {
-                let start = match args.get(1) {
+                let start = match args.first() {
                     Some(Value::Int(n)) => *n,
                     _ => return Err("Range.new() requires integer start".to_string()),
                 };
-                let end = match args.get(2) {
+                let end = match args.get(1) {
                     Some(Value::Int(n)) => *n,
                     _ => return Err("Range.new() requires integer end".to_string()),
                 };

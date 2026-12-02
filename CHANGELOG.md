@@ -13,6 +13,23 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **`Model.new(hash)` goes through `attr_accessible`.** It wrote every key it was given, the ones `create` and `update` drop included: `User.new({"role": "admin"})` then `save` stored the role.
+- **The `Solidb` client.** `db.get` of a missing key answers `nil` and `db.upsert` inserts it, as documented (both raised a 404); `db.list` works (it asked for a route SoliDB does not have); `create_index` and `create_vector_index` take their options as optional; `create_collection(name, "columnar")` raises instead of making a collection that cannot be queried.
+- **`Cron.schedule` again with another expression** moves the next run; it kept the time of the old expression.
+- **`soli check` and the type check before a run refuse an unknown type name.** `let x: Strng = 5`, a parameter, a return type or a field typed with a name no class, interface, enum or builtin has accepted every value (E0303).
+- **`Array#sum` keeps Int and Decimal exact, on both engines.** Integers past 2^53 lost digits, a sum past the Int range was rounded (it raises "integer overflow"), and Decimals became floats. The checker types the result accordingly.
+- **Patterns.** `match` compares an Int literal with an equal Float; `x: Array`, `x: Hash`, `x: Int` and `name: Type` bind the name, on both engines (some matched without binding, some did not parse).
+- **Lexing and parsing.** `x!=1` without spaces is `x != 1`; `%n[1_000]` reads its underscore and a `%n[…]` element that is no number is a parse error; every `static { }` block of a class runs, in order, and an error in one is raised (it was dropped on the tree-walker).
+- **Strings and numbers.** `"abc".split("")` answers the characters, without an empty string at both ends; `chomp` removes a whole `\r\n`; `Int#divmod` floors, as `%` does; `"  "` is blank for `compact_blank`; a regex of two or three `\w` no longer exceeds the size limit (100 kB, now 2 MB).
+- **Symbols and enums.** `sort`, `min` and `max` accept symbols; `assert_eq` and `assert_ne` compare enums as `==` does; `Status.parse("Bogus")` raises instead of making a variant that is not declared.
+- **JSON writes every hash key.** A key that is an Int, a Float, a Bool, a Symbol or a Decimal was left out of `to_json`, with its value.
+- **`V.string.required` without parentheses on the VM** answered the method, and the field was not validated.
+- **`Crypto.x25519_*` answers what RFC 7748 says.** The private key was not clamped, so a secret shared with any other implementation did not match. A private key kept from before gives another public key than the one stored with it: make the pair again.
+- **`parse_multipart`** accepts a `Content-Type` with parameters and quotes, keeps a file's bytes exactly, and no longer raises on every call.
+- **Validation errors name their field:** a type error carried an empty one, and an array element `[0].name` without the array's name.
+- **`freeze_time` reaches `DateTime.now`, `DateTime.utc` and `time_ago`.** `time_ago("garbage")` raises; it said "56 years ago".
+- **HTML and currency helpers.** `h(nil)` is `""`, not `"null"`; `strip_html("1 < 2")` keeps the text after a bare `<`; a negative amount is `-$9.50`, not `$-9.50`.
+- **Smaller ones.** `RateLimiter#reset` is callable (a field of that name hid it) and `X-RateLimit-Reset` rounds up; `sleep(-1)` returns at once (it slept without end); `set_csp`, `set_hsts`, `set_csp_default_src` and `SOAP.to_xml` refuse arguments they ignored; `Range.new` checks its arguments.
 - **A recursion without end in a spec fails its test.** The stack of the runner's threads was too small for the call-depth limit: the process aborted, and the rest of the suite with it.
 - **The ORM answers the same on every adapter.** One table of about 310 cases now runs on SQLite, Postgres, MySQL, D1 and SoliDB, on both engines (`tests/orm_matrix_test.rs`); a model method without a case fails the build. What it found, all silent:
   - Postgres document tables: `gt` / `gte` / `lt` / `lte` with an integer compared against a number close to 0, in `where`, `count`, `exists`, `delete_all`, `update_all` and the relation filters. `{"price": {"lt": 25}}` matched nothing, `{"price": {"gt": 25}}` matched every row;

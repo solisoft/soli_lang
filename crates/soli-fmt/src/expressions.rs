@@ -1332,8 +1332,7 @@ impl Printer<'_> {
         match p {
             MatchPattern::Wildcard => self.write("_"),
             MatchPattern::Variable(name) => self.write(name),
-            // Parsed only from the type-first spelling, `Int: n`; the
-            // name-first one does not parse, the type names being keywords.
+            // The type-first spelling, `Int: n`.
             MatchPattern::Typed { name, type_name } => {
                 self.write(type_name);
                 self.write(": ");

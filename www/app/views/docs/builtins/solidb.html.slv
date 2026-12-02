@@ -144,7 +144,7 @@ db.timeout(60).query(sdbql)</code></pre>
                     <tbody class="text-gray-300">
                         <tr class="border-b border-white/5">
                             <td class="py-3 pr-4"><code class="text-emerald-400">db.get(coll, key)</code></td>
-                            <td class="py-3 pr-4">Fetch one document by <code class="text-orange-400">_key</code>. Meant to return <code class="text-orange-400">nil</code> on a missing key, but currently <strong>raises</strong> <code class="text-orange-400">Get failed: HTTP 404 &hellip; DocumentNotFound</code> &mdash; write <code class="text-emerald-400">db.get(coll, key) rescue nil</code> for the &ldquo;or nil&rdquo; shape.</td>
+                            <td class="py-3 pr-4">Fetch one document by <code class="text-orange-400">_key</code>; <code class="text-orange-400">nil</code> when there is none. A collection that does not exist raises.</td>
                             <td class="py-3"><code class="text-orange-400">Hash</code></td>
                         </tr>
                         <tr class="border-b border-white/5">
@@ -159,7 +159,7 @@ db.timeout(60).query(sdbql)</code></pre>
                         </tr>
                         <tr class="border-b border-white/5">
                             <td class="py-3 pr-4"><code class="text-emerald-400">db.upsert(coll, key, doc)</code></td>
-                            <td class="py-3 pr-4">Merge <code class="text-orange-400">doc</code> into an <strong>existing</strong> document. A missing key raises <code class="text-orange-400">Update failed: HTTP 404 &hellip; DocumentNotFound</code> &mdash; it does not insert. For create-or-update: <code class="text-emerald-400">db.upsert(c, k, d) rescue db.insert(c, k, d)</code>, or an SDBQL <code class="text-orange-400">UPSERT</code>.</td>
+                            <td class="py-3 pr-4">Merge <code class="text-orange-400">doc</code> into the document, or insert it under <code class="text-orange-400">key</code> when there is none. Two requests, not one: for an atomic one, an SDBQL <code class="text-orange-400">UPSERT</code>.</td>
                             <td class="py-3"><code class="text-orange-400">Hash</code></td>
                         </tr>
                         <tr class="border-b border-white/5">
@@ -178,9 +178,9 @@ db.timeout(60).query(sdbql)</code></pre>
             <pre data-filename="Example" class="mt-4"><code class="language-soli text-sm">db.insert("users", "1", { "name": "Alice", "email": "alice@example.com" })
 db.insert("users", null, { "name": "Bob" })   # auto-generated key
 db.update("users", "1", { "age": 31 })
-db.upsert("users", "1", { "active": true })    # merges into the existing "1"
+db.upsert("users", "1", { "active": true })    # merges into "1", or inserts it
 db.get("users", "1")
-db.get("users", "404") rescue nil               # nil on a missing key
+db.get("users", "404")                          # nil
 db.delete("users", "1")</code></pre>
         </div>
     </section>
@@ -201,7 +201,7 @@ db.delete("users", "1")</code></pre>
                     <tbody class="text-gray-300">
                         <tr class="border-b border-white/5">
                             <td class="py-3 pr-4"><code class="text-emerald-400">db.create_collection(name, type?)</code></td>
-                            <td class="py-3"><code class="text-orange-400">type</code> is optional &mdash; <code class="text-orange-400">"blob"</code>, <code class="text-orange-400">"edge"</code>, <code class="text-orange-400">"columnar"</code>, <code class="text-orange-400">"timeseries"</code>; default is a regular document collection.</td>
+                            <td class="py-3"><code class="text-orange-400">type</code> is optional &mdash; <code class="text-orange-400">"blob"</code>, <code class="text-orange-400">"edge"</code>, <code class="text-orange-400">"timeseries"</code>; default is a regular document. <code class="text-orange-400">"columnar"</code> raises: use <code class="text-emerald-400">create_columnar</code> collection.</td>
                         </tr>
                         <tr class="border-b border-white/5">
                             <td class="py-3 pr-4"><code class="text-emerald-400">db.drop_collection(name)</code></td>
@@ -236,8 +236,8 @@ db.delete("users", "1")</code></pre>
                     </thead>
                     <tbody class="text-gray-300">
                         <tr class="border-b border-white/5">
-                            <td class="py-3 pr-4"><code class="text-emerald-400">db.create_index(coll, name, fields, options)</code></td>
-                            <td class="py-3"><code class="text-orange-400">fields</code> is an Array of field names (or a single String). <code class="text-orange-400">options</code> is required &mdash; pass <code class="text-orange-400">{}</code> for the defaults (likewise <code class="text-emerald-400">db.create_vector_index(coll, name, field, dimension, options)</code> needs its metric, e.g. <code class="text-orange-400">"cosine"</code>). Common options: <code class="text-orange-400">{ "unique": true }</code>, <code class="text-orange-400">{ "sparse": true }</code>.</td>
+                            <td class="py-3 pr-4"><code class="text-emerald-400">db.create_index(coll, name, fields, options?)</code></td>
+                            <td class="py-3"><code class="text-orange-400">fields</code> is an Array of field names (or a single String). Both <code class="text-orange-400">options</code> and the metric of <code class="text-emerald-400">db.create_vector_index(coll, name, field, dimension, options?)</code> may be left out. Common options: <code class="text-orange-400">{ "unique": true }</code>, <code class="text-orange-400">{ "type": "persistent" }</code>.</td>
                         </tr>
                         <tr class="border-b border-white/5">
                             <td class="py-3 pr-4"><code class="text-emerald-400">db.drop_index(coll, name)</code></td>
@@ -263,7 +263,7 @@ db.delete("users", "1")</code></pre>
                 </table>
             </div>
             <pre data-filename="Example" class="mt-4"><code class="language-soli text-sm">db.create_index("users", "idx_email", ["email"], { "unique": true })
-db.create_index("posts", "idx_published", ["published_at"], { "sparse": true })
+db.create_index("posts", "idx_published", ["published_at"], { "type": "persistent" })
 db.drop_index("users", "idx_email")</code></pre>
         </div>
     </section>
@@ -346,8 +346,7 @@ db.auth(env("SOLIDB_USERNAME"), env("SOLIDB_PASSWORD"))
 
 ["Alice", "Bob", "Carol"].each do |name|
   doc = { "name": name }
-  # upsert only merges into an existing key; insert the first time
-  db.upsert("users", name.downcase, doc) rescue db.insert("users", name.downcase, doc)
+  db.upsert("users", name.downcase, doc)
 end
 
 println("seeded #{db.query("FOR u IN users RETURN 1").length} users")</code></pre>

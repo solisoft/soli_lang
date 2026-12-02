@@ -67,6 +67,7 @@ tests/builtins/state_machine_spec.sl :: state machine initial state a freshly bu
 tests/builtins/state_machine_spec.sl :: state machine persistence pay without the bang changes nothing in the database
 tests/builtins/state_machine_spec.sl :: state machine persistence pay! persists the new state
 tests/builtins/state_machine_spec.sl :: state machine predicates a predicate tracks the current state after a transition
+tests/builtins/state_machine_spec.sl :: state machine transitions assert_eq agrees with == on the state a transition wrote
 tests/builtins/state_machine_spec.sl :: state machine transitions a failed guard raises on the event
 tests/builtins/state_machine_spec.sl :: state machine transitions a legal event mutates the state field and returns true
 tests/builtins/state_machine_spec.sl :: state machine transitions events chain through the whole lifecycle

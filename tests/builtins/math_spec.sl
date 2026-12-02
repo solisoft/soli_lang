@@ -89,7 +89,6 @@ describe("Int and Float magnitude") do
   end
 
   test("pow raises when the Int overflows") do
-    pending("bug: 2.pow(64) wraps to 0 instead of raising an integer overflow")
     assert_raises("overflow") do
       2.pow(64)
     end
@@ -173,7 +172,6 @@ describe("Int#divmod") do
   end
 
   test("floors a negative divisor, the remainder taking its sign") do
-    pending("bug: 7.divmod(-2) is [-3, 1]; floored division gives [-4, -1], as (-7).divmod(2) and Float#divmod do")
     assert_eq(7.divmod(-2), [-4, -1])
   end
 

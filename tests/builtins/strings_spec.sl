@@ -193,7 +193,6 @@ describe("whitespace") do
   end
 
   test("chomp removes a CRLF line ending whole") do
-    pending("bug: \"hello\\r\\n\".chomp is \"hello\\r\"; it strips the \\n and leaves the \\r")
     assert_eq("hello\r\n".chomp, "hello")
   end
 
@@ -342,7 +341,6 @@ describe("slicing") do
   end
 
   test("split on the empty string gives the characters") do
-    pending("bug: \"abc\".split(\"\") is [\"\", \"a\", \"b\", \"c\", \"\"], with empty strings at both ends")
     assert_eq("abc".split(""), ["a", "b", "c"])
   end
 

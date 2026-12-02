@@ -364,10 +364,10 @@ Every method the client exposes, grouped. Reference: [database.md](database.md#r
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `db.get(coll, key)` | `Hash` | Fetch one document by `_key`. Meant to return `nil` on a missing key, but currently **raises** `Get failed: HTTP 404 … DocumentNotFound` — write `db.get(coll, key) rescue nil` for the "or nil" shape. |
+| `db.get(coll, key)` | `Hash` | Fetch one document by `_key`; `nil` when there is none. A collection that does not exist raises. |
 | `db.insert(coll, key?, doc)` | `Hash` | Create; pass `null` key to auto-generate. |
 | `db.update(coll, key, doc)` | `Hash` | Patch an existing document (fails if missing). |
-| `db.upsert(coll, key, doc)` | `Hash` | Merge `doc` into an **existing** document. A missing key raises `Update failed: HTTP 404 … DocumentNotFound` — it does not insert. For create-or-update: `db.upsert(c, k, d) rescue db.insert(c, k, d)`, or an SDBQL `UPSERT`. |
+| `db.upsert(coll, key, doc)` | `Hash` | Merge `doc` into the document, or insert it under `key` when there is none. Two requests, not one: for an atomic one, an SDBQL `UPSERT`. |
 | `db.delete(coll, key)` | `String` | Remove a document. |
 | `db.list(coll)` | `Array` | List documents (capped at 100 — use `query` for more). |
 
@@ -375,7 +375,7 @@ Every method the client exposes, grouped. Reference: [database.md](database.md#r
 
 | Method | Description |
 |--------|-------------|
-| `db.create_collection(name, type?)` | `type`: `"blob"` / `"edge"` / `"timeseries"` / `"columnar"` / default document. `"columnar"` creates an empty columnar collection; `create_columnar` declares its columns. |
+| `db.create_collection(name, type?)` | `type`: `"blob"` / `"edge"` / `"timeseries"` / default document. `"columnar"` raises: use `create_columnar`, which declares the columns. |
 | `db.drop_collection(name)` | Drop a collection. |
 | `db.list_collections()` | One hash per collection: `name`, `type`, `count`, `stats`, … |
 | `db.collection_stats(name)` | Document count, index list, storage size. |
@@ -393,7 +393,7 @@ Every method the client exposes, grouped. Reference: [database.md](database.md#r
 
 | Method | Description |
 |--------|-------------|
-| `db.create_index(coll, name, fields, options)` | `options` is required — pass `{}` for the defaults: `{ "unique": true }`, `{ "type": "persistent"\|"hash"\|"fulltext"\|"bloom"\|"cuckoo" }`. |
+| `db.create_index(coll, name, fields, options?)` | `options`: `{ "unique": true }`, `{ "type": "persistent"\|"hash"\|"fulltext"\|"bloom"\|"cuckoo" }`. |
 | `db.drop_index(coll, name)` | Drop an index by name. |
 | `db.list_indexes(coll)` | All indexes on `coll` (including the primary index). |
 | `db.create_counter(coll, field, options?)` | Have SoliDB number `field` on insert: 1, 2, 3…, with no gap. `options`: `start`, `reset` (`"day"`\|`"week"`\|`"month"`\|`"year"`), `timezone`, `prefix`, `suffix`, `padding`, `durable`. Returns the counter with its `state`. An insert must leave the field out and reads it from the answer. SoliDB after 2.11.0. |

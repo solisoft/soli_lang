@@ -223,12 +223,20 @@ pub(crate) fn call_int_method_impl(
             };
             // `i64::MIN.divmod(-1)`: the quotient is 2^63, which no Int holds;
             // unchecked, `div_euclid` panicked (a 500 from user input).
-            let quotient = n
-                .checked_div_euclid(divisor)
+            let truncated = n
+                .checked_div(divisor)
                 .ok_or_else(|| int_overflow(n, "divmod", divisor, span))?;
+            // Floored: the remainder has the divisor's sign, as Float's has.
+            let remainder = n % divisor;
+            let floors = remainder != 0 && (remainder < 0) != (divisor < 0);
+            let (quotient, remainder) = if floors {
+                (truncated - 1, remainder + divisor)
+            } else {
+                (truncated, remainder)
+            };
             Ok(Value::Array(Rc::new(RefCell::new(vec![
                 Value::Int(quotient),
-                Value::Int(n.rem_euclid(divisor)),
+                Value::Int(remainder),
             ]))))
         }
         _ => Err(RuntimeError::no_such_property(

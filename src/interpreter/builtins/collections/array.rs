@@ -573,18 +573,11 @@ pub fn register_array_class(env: &mut Environment) {
                 _ => return Err("Array.sum() called on non-Array".to_string()),
             };
             match this.borrow().fields.get("__value").cloned() {
-                Some(Value::Array(arr)) => {
-                    let mut total = 0.0;
-                    for item in arr.borrow().iter() {
-                        match item {
-                            Value::Int(n) => total += *n as f64,
-                            Value::Float(n) => total += *n,
-                            Value::Decimal(d) => total += d.to_f64(),
-                            _ => return Err("sum expects numeric array".to_string()),
-                        }
-                    }
-                    Ok(Value::Float(total))
-                }
+                Some(Value::Array(arr)) => crate::interpreter::executor::calls::array_ops::sum(
+                    &arr.borrow(),
+                    crate::span::Span::default(),
+                )
+                .map_err(|e| e.to_string()),
                 _ => Err("Array missing internal value".to_string()),
             }
         })),

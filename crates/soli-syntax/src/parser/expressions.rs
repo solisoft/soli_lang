@@ -146,9 +146,17 @@ impl Parser {
                 Ok(Expr::new(ExprKind::Array(exprs), start_span))
             }
             TokenKind::NumberArrayLiteral(elements) => {
-                let exprs: Vec<Expr> = elements
+                let exprs: ParseResult<Vec<Expr>> = elements
                     .iter()
-                    .map(|s| {
+                    .map(|written| {
+                        // `1_000`, as in a number literal.
+                        let s = written.replace('_', "");
+                        let invalid = || {
+                            ParserError::general(
+                                format!("`{written}` in %n[…] is not a number"),
+                                start_span,
+                            )
+                        };
                         if s.ends_with('D') || s.ends_with('d') {
                             let value = if let Some(dot_pos) = s[..s.len() - 1].find('.') {
                                 let before_dot = &s[..dot_pos];
@@ -162,17 +170,20 @@ impl Parser {
                             } else {
                                 format!("{}.00", &s[..s.len() - 1])
                             };
-                            Expr::new(ExprKind::DecimalLiteral(value), start_span)
+                            if value.parse::<f64>().is_err() {
+                                return Err(invalid());
+                            }
+                            Ok(Expr::new(ExprKind::DecimalLiteral(value), start_span))
                         } else if let Ok(n) = s.parse::<i64>() {
-                            Expr::new(ExprKind::IntLiteral(n), start_span)
-                        } else if let Ok(n) = s.parse::<f64>() {
-                            Expr::new(ExprKind::FloatLiteral(n), start_span)
+                            Ok(Expr::new(ExprKind::IntLiteral(n), start_span))
+                        } else if let Some(n) = s.parse::<f64>().ok().filter(|n| n.is_finite()) {
+                            Ok(Expr::new(ExprKind::FloatLiteral(n), start_span))
                         } else {
-                            Expr::new(ExprKind::IntLiteral(0), start_span)
+                            Err(invalid())
                         }
                     })
                     .collect();
-                Ok(Expr::new(ExprKind::Array(exprs), start_span))
+                Ok(Expr::new(ExprKind::Array(exprs?), start_span))
             }
             TokenKind::Null => Ok(Expr::new(ExprKind::Null, start_span)),
 
@@ -1903,12 +1914,17 @@ impl Parser {
 
             // `v: Type` — a type test. Reached only when the identifier is
             // followed by a colon, because the arm above takes every other
-            // identifier; the type after the colon is the whole test, and the
-            // name binds nothing.
+            // identifier. The name binds the value.
             Identifier(name) => {
                 self.advance();
                 self.expect(&TokenKind::Colon)?;
-                let type_name = self.expect_identifier()?;
+                let type_name = match &self.peek().kind {
+                    Int | Float | Bool | String | Void => {
+                        let keyword = self.advance().kind;
+                        format!("{keyword}")
+                    }
+                    _ => self.expect_identifier()?,
+                };
                 Ok(MatchPattern::Destructuring { name, type_name })
             }
 

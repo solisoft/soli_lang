@@ -119,7 +119,6 @@ describe("session store") do
     end
 
     test("a write right after destroy lands in a fresh session") do
-      pending("bug: after session_destroy(), session_set is silently dropped until session_regenerate()")
       session_destroy()
       session_set("after_destroy", 1)
       assert_eq(session_get("after_destroy"), 1)

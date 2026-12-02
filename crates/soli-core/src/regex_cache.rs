@@ -22,8 +22,9 @@ const MAX_CACHE_SIZE: NonZero<usize> = NonZero::new(128).unwrap();
 /// Maximum regex complexity (nesting level) to prevent ReDoS.
 const REGEX_NEST_LIMIT: u32 = 10;
 
-/// Maximum size of the compiled regex in bytes.
-const REGEX_SIZE_LIMIT: usize = 100_000;
+/// Maximum size of the compiled regex in bytes. A Unicode `\w` alone takes
+/// about 50 kB: 100 kB refused `(\w+)@(\w+)`.
+const REGEX_SIZE_LIMIT: usize = 2_000_000;
 
 /// Shared cache: `Arc` so cache hits only clone a refcount, not recompile.
 static REGEX_CACHE: LazyLock<Mutex<LruCache<String, Arc<Regex>>>> =

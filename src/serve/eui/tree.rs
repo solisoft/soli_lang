@@ -3881,7 +3881,7 @@ mod fingerprint_cost {
     /// much is walking the hash and how much is BLAKE3 over what the walk
     /// produced?
     #[test]
-    #[ignore]
+    #[ignore = "a measurement, run by hand (#1162)"]
     fn what_a_style_fingerprint_costs() {
         let mut map = crate::interpreter::value::HashPairs::default();
         map.insert(HashKey::String("width".into()), Value::Int(90));

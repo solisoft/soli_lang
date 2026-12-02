@@ -113,7 +113,7 @@ describe("state machine") do
     end
 
     test("a freshly built record has the initial state in its field") do
-      pending("bug: `initial` is not written to the field: SmOrder.new().status is nil")
+      pending("bug #1196: `initial` is not written to the field: SmOrder.new().status is nil")
 
       assert_eq(SmOrder.new().status, OrderState.Pending)
     end
@@ -150,7 +150,6 @@ describe("state machine") do
     end
 
     test("assert_eq agrees with == on the state a transition wrote") do
-      pending("bug: after order.pay, status == OrderState.Paid but assert_eq(status, OrderState.Paid) fails")
       order = new_order(OrderState.Pending, 10)
       order.pay
 

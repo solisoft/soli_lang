@@ -35,6 +35,14 @@ pub fn datetime_now() -> i64 {
     FROZEN_NOW.with(|frozen| frozen.borrow().unwrap_or_else(|| Utc::now().timestamp()))
 }
 
+/// The instant `DateTime.now` answers: the frozen second, or the clock.
+pub fn utc_now() -> chrono::DateTime<Utc> {
+    FROZEN_NOW
+        .with(|frozen| *frozen.borrow())
+        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
+        .unwrap_or_else(Utc::now)
+}
+
 /// Format a Unix timestamp using strftime format string.
 ///
 /// # Arguments
@@ -180,8 +188,7 @@ pub fn time_ago(timestamp: i64) -> String {
 /// # Returns
 /// Localized human-readable string like "il y a 5 minutes", "vor 2 Stunden"
 pub fn time_ago_localized(timestamp: i64, locale: &str) -> String {
-    let now = Utc::now().timestamp();
-    let diff = now - timestamp;
+    let diff = datetime_now() - timestamp;
 
     if diff < 0 {
         return get_time_ago_text(locale, "future", 0);

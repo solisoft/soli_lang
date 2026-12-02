@@ -370,7 +370,7 @@ describe("Duration.humanize") do
   end
 
   test("is called without parentheses like any zero-argument method") do
-    pending("bug: a native method with optional arguments is not called without parens (.humanize gives a Function)")
+    pending("bug #1196: a native method with optional arguments is not called without parens (.humanize gives a Function)")
     assert_eq(Duration.of_seconds(7200).humanize, "2 hours")
   end
 end
@@ -418,7 +418,6 @@ describe("Array.compact_blank") do
   end
 
   test("drops whitespace-only strings, which .blank? calls blank") do
-    pending("bug: compact_blank keeps \"  \" although \"  \".blank? is true")
     assert_eq(["  ", "x"].compact_blank, ["x"])
   end
 end

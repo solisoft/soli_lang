@@ -195,7 +195,7 @@ describe("Cache") do
     end
 
     test("a cached nil is a hit for the next fetch") do
-      pending("bug: Cache.fetch re-runs the block when the cached value is nil, though Cache.has reports the key")
+      pending("bug #1196: Cache.fetch re-runs the block when the cached value is nil, though Cache.has reports the key")
       calls = 0
       Cache.fetch("nil_hit") do
         calls = calls + 1

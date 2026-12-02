@@ -168,7 +168,6 @@ describe("%n[] number arrays") do
   end
 
   test("underscores separate digits as in a number literal") do
-    pending("bug: %n[1_000 2] gives [0, 2] — an element that does not parse silently becomes 0")
     assert_eq(%n[1_000 2], [1000, 2])
   end
 

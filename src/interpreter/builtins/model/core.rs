@@ -1909,7 +1909,7 @@ pub(crate) fn page_param(value: Option<&Value>) -> Option<usize> {
 /// The attributes a mass assignment may set, as the model holds them: what
 /// `attr_accessible` lets through, each typed field cast to its type. Every
 /// path that takes an attributes hash goes through here.
-pub(super) fn filter_mass_assign(class_name: &str, data: &Value) -> Value {
+pub(crate) fn filter_mass_assign(class_name: &str, data: &Value) -> Value {
     super::attributes::cast_attributes(class_name, permitted_attributes(class_name, data))
 }
 

@@ -1017,6 +1017,7 @@ result = match x {
 print(result);  # "the answer"
 
 # Type matching: the type comes first (Int, Float, Bool, String).
+# `name: Type` binds too (`s: String`), and takes Array, Hash and classes.
 # `Any` keeps the checker from refusing the Int arm of a known String.
 let value: Any = "hello"
 match value {

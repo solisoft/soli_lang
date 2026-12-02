@@ -221,7 +221,8 @@ fn validate_field(
     }
 
     // Coerce value to the expected type
-    let coerced = coercion::coerce_value(&value, &validator.validator_type)?;
+    let coerced = coercion::coerce_value(&value, &validator.validator_type)
+        .map_err(|error| name_error(field_name, "", &error))?;
 
     // Validate against rules
     for rule in &validator.rules {
@@ -232,7 +233,8 @@ fn validate_field(
     match validator.validator_type {
         ValidatorType::Array => {
             if let Some(element_schema) = &validator.nested_schema {
-                let validated_elements = validate_array_elements(&coerced, element_schema)?;
+                let validated_elements = validate_array_elements(&coerced, element_schema)
+                    .map_err(|error| name_error(field_name, "", &error))?;
                 return Ok(Some(validated_elements));
             }
         }
@@ -316,6 +318,11 @@ fn create_error(field: &str, message: &str, code: &str) -> Value {
 
 /// Prefix an error with a field name for nested validation.
 fn prefix_error(prefix: &str, error: &Value) -> Value {
+    name_error(prefix, ".", error)
+}
+
+/// `error` with `prefix` and `separator` before its field: `items` + `[0].name`.
+fn name_error(prefix: &str, separator: &str, error: &Value) -> Value {
     if let Value::Hash(h) = error {
         let mut pairs: HashPairs = HashPairs::default();
         for (k, v) in h.borrow().iter() {
@@ -324,7 +331,7 @@ fn prefix_error(prefix: &str, error: &Value) -> Value {
                     if let Value::String(field) = v {
                         pairs.insert(
                             k.clone(),
-                            Value::String(format!("{}.{}", prefix, field).into()),
+                            Value::String(format!("{prefix}{separator}{field}").into()),
                         );
                     } else {
                         pairs.insert(k.clone(), v.clone());

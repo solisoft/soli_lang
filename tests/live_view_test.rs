@@ -91,14 +91,28 @@ fn registry_send_to_missing_id_errors() {
 #[test]
 fn registry_send_to_existing_succeeds() {
     let registry = LiveRegistry::new();
-    let inst = instance("X", "s");
+    let (sender, receiver) = async_channel::unbounded();
+    let inst = LiveViewInstance::new(
+        "X".to_string(),
+        PathBuf::from("/tmp/X.html.slv"),
+        serde_json::Value::Null,
+        "s".to_string(),
+        Arc::new(sender),
+    );
     let id = inst.id.clone();
     registry.register(inst);
 
-    // The receiver is dropped at this point, but try_send may still queue
-    // into the unbounded channel. The send should not panic — accept either
-    // outcome.
-    let _ = registry.send(&id, ServerMessage::HeartbeatAck);
+    assert!(registry.send(&id, ServerMessage::HeartbeatAck).is_ok());
+    assert!(receiver.try_recv().is_ok(), "nothing reached the socket");
+}
+
+#[test]
+fn registry_send_to_a_closed_socket_errors() {
+    let registry = LiveRegistry::new();
+    let inst = instance("X", "s"); // its receiver is dropped
+    let id = inst.id.clone();
+    registry.register(inst);
+    assert!(registry.send(&id, ServerMessage::HeartbeatAck).is_err());
 }
 
 #[test]

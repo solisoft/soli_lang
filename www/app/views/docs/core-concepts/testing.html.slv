@@ -1064,7 +1064,7 @@ end</code></pre>
         <p class="text-gray-400 mb-4">With <code class="text-amber-400">SOLI_REQUIRE_DB=1</code> &mdash; what CI should set &mdash; the skip becomes a failure (<code>SOLI_REQUIRE_DB=1 but this test needs SoliKV: &hellip;</code>), so a misconfigured CI cannot pass by skipping. A test database the runner cannot reset or empty fails the run there too. This replaces probing with <code>Model.create</code> in a top-level <code>try</code> and <code>return</code>-ing early from each test, which made tests pass while testing nothing.</p>
 
         <h3 class="text-xl font-semibold text-white mb-4">Time Travel</h3>
-        <p class="text-gray-400 mb-4">Pin <code>datetime_now()</code> for cron, TTL, and expiration specs. Cleared automatically before each test.</p>
+        <p class="text-gray-400 mb-4">Pin <code>datetime_now()</code>, <code>DateTime.now</code>, <code>DateTime.utc</code> and <code>time_ago</code> for cron, TTL, and expiration specs. Cleared automatically before each test.</p>
         <pre data-filename="tests/time_spec.sl"><code class="language-soli text-sm">freeze_time(1_700_000_000)
 travel_to("2024-06-15")
 unfreeze_time()</code></pre>

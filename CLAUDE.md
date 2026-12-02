@@ -63,6 +63,9 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh`.
   overnight); CI's newer stable clippy; Windows (`windows-check`: compare normalised paths,
   not Unix literals). It does run the wasm32 check of `edge/` (code under `src/` that names
   a `#[cfg(not(target_arch = "wasm32"))]` module breaks CI `edge` and the cf deploy).
+- **Ignored and pending tests name their card**: `#[ignore = "… (#1234)"]`
+  (`scripts/lint_ignored_tests.sh`), `pending("bug #1234: …")`. CI runs
+  `scripts/stale_pendings.sh <soli>`: a pending bug whose spec passes fails it.
 - **Test counts have floors** (`tests/floors.txt`, read by CI through
   `scripts/test_floor.sh`): raise one when adding tests; lower it only in the commit that
   removes them.

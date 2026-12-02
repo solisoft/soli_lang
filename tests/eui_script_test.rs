@@ -119,7 +119,7 @@ fn a_handler_that_is_not_a_def_of_the_script_is_named() {
 }
 
 #[test]
-#[cfg_attr(feature = "eui-desktop", ignore = "this build has the window")]
+#[cfg_attr(feature = "eui-desktop", ignore = "this build has the window (#1162)")]
 fn without_the_window_the_error_says_how_to_get_one() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("app.sl"), COUNTER).expect("write");

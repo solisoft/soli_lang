@@ -75,7 +75,7 @@ describe("String interpolation") do
     end
 
     test("an instance renders through its to_s") do
-      pending("bug: interpolation and str() ignore a user-defined to_s and print the inspect form")
+      pending("bug #1196: interpolation and str() ignore a user-defined to_s and print the inspect form")
       assert_eq("p=#{new Point(1, 2)}", "p=(1, 2)")
     end
   end

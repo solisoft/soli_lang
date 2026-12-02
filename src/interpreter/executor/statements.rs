@@ -1363,8 +1363,13 @@ impl Interpreter {
         let previous_env = std::mem::replace(&mut self.environment, env);
         let result = self.execute(stmt);
         self.environment = previous_env;
-        result?;
-        Ok(())
+        match result? {
+            super::ControlFlow::Throw(value) => Err(RuntimeError::Thrown {
+                value,
+                span: stmt.span,
+            }),
+            _ => Ok(()),
+        }
     }
 }
 

@@ -258,8 +258,14 @@ pub fn register_soap_class(env: &mut Environment) {
     // SOAP.to_xml(hash, root_element?) -> String
     soap_static_methods.insert(
         "to_xml".to_string(),
-        Rc::new(NativeFunction::new("SOAP.to_xml", Some(1), |args| {
-            let hash = match &args[0] {
+        Rc::new(NativeFunction::new("SOAP.to_xml", None, |args| {
+            if args.len() > 2 {
+                return Err(format!(
+                    "SOAP.to_xml() takes a hash and an optional root element, got {} arguments",
+                    args.len()
+                ));
+            }
+            let hash = match args.first().unwrap_or(&Value::Null) {
                 Value::Hash(h) => h.clone(),
                 other => {
                     return Err(format!(
@@ -272,7 +278,12 @@ pub fn register_soap_class(env: &mut Environment) {
             let root_element = if args.len() > 1 {
                 match &args[1] {
                     Value::String(s) => s.clone(),
-                    _ => "root".into(),
+                    other => {
+                        return Err(format!(
+                            "SOAP.to_xml() expects a string root element, got {}",
+                            other.type_name()
+                        ))
+                    }
                 }
             } else {
                 "root".into()

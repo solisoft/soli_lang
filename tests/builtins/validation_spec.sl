@@ -258,13 +258,11 @@ describe("validate") do
     end
 
     test("an element error names the array field") do
-      pending("bug: an array element error's field is \"[0].name\", without the array's name \"items\"")
       schema = {"items": V.array(V.hash({"id": V.int().required(), "name": V.string().required()})).required()}
       assert_eq(error_of({"items": [{"id": 1}]}, schema)["field"], "items[0].name")
     end
 
     test("a type error names its field") do
-      pending("bug: a type_error carries field \"\" instead of the field name")
       assert_eq(error_of({"age": "x"}, {"age": V.int()})["field"], "age")
     end
   end
@@ -319,7 +317,6 @@ describe("validate") do
 
   describe("builder syntax") do
     test("a zero-argument builder method works without parentheses") do
-      pending("bug: V.string().required (no parens) yields the function, so validate reports invalid_schema")
       assert(valid?({"name": "John"}, {"name": V.string.required}))
     end
   end

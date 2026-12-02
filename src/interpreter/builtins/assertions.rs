@@ -148,7 +148,7 @@ pub fn register_assertions(env: &mut Environment) {
         "assert_eq".to_string(),
         Value::NativeFunction(NativeFunction::new("assert_eq", None, |args| {
             let message = split_message("assert_eq", args, 2)?;
-            if args[0] == args[1] {
+            if crate::interpreter::value::enum_aware_equal(&args[0], &args[1]) {
                 pass()
             } else {
                 Err(with_message(
@@ -167,7 +167,7 @@ pub fn register_assertions(env: &mut Environment) {
         "assert_ne".to_string(),
         Value::NativeFunction(NativeFunction::new("assert_ne", None, |args| {
             let message = split_message("assert_ne", args, 2)?;
-            if args[0] != args[1] {
+            if !crate::interpreter::value::enum_aware_equal(&args[0], &args[1]) {
                 pass()
             } else {
                 Err(with_message(

@@ -52,7 +52,6 @@ describe("freeze_time") do
   end
 
   test("pins DateTime.now too") do
-    pending("bug: DateTime.now reads the wall clock and ignores freeze_time")
     freeze_time(1700000000)
     assert_eq(DateTime.now.to_unix, 1700000000)
   end

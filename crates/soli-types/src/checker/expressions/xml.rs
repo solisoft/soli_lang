@@ -209,40 +209,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires runtime_globals hooks; covered in solilang::types::runtime_tests"]
-    fn building_mutating_and_serialising() {
-        accepts(
-            "doc = Xml.document(\"rss\", version: \"2.0\")\n\
-             channel = doc.root.add(\"channel\")\n\
-             channel.add(\"title\", \"News & views\")\n\
-             [1, 2].each do |i|\n  item = channel.add(\"item\", id: i)\n  item.add(\"title\", \"P#{i}\")\n  \
-             item.add(\"link\", \"u\", rel: \"alternate\", type: \"text/html\")\n  item.add_cdata(\"<b/>\")\nend\n\
-             let xml: String = doc.to_xml(indent: 2)\n\
-             let compact: String = doc.to_xml\n\
-             let same: String = doc.to_s\n\
-             let bare: XmlDocument = Xml.document\n\
-             el = Xml.element(\"a\", [\"t\", Xml.element(\"b\")], {\"x\": 1})\n\
-             el.children[0].remove\n\
-             el.prepend(\"s\")\n\
-             el.append(Xml.element(\"c\"))\n\
-             el.children[0].insert_before(\"x\")\n\
-             el.children[0].insert_after(Xml.element(\"d\"))\n\
-             el.children[0].replace(Xml.element(\"e\"))\n\
-             el.add_text(\"t\")\n\
-             el.add_comment(\"c\")\n\
-             el.add_pi(\"php\", \"echo 1\")\n\
-             old = el.remove_attribute(\"x\")\n\
-             copy = el.dup\n\
-             el[\"id\"] = 1\n\
-             el[\"id\"] = nil\n\
-             el.set(\"k\", \"v\")\n\
-             el.text = \"new\"\n\
-             el.name = \"renamed\"\n\
-             print(xml, compact, same, bare, old, copy == el)\n",
-        );
-    }
-
-    #[test]
     fn the_block_builder_and_streaming() {
         accepts(
             "doc = Xml.build(\"feed\", {\"xmlns\": \"urn:a\"}) do |f|\n  f.add(\"title\", \"T\")\n  \

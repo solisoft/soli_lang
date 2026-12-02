@@ -490,8 +490,12 @@ impl SoliDBClient {
             seg(collection)?,
             seg(key)?
         );
-        let response: Value = self.request(reqwest::Method::GET, &path, None)?;
-        Ok(Some(response))
+        match self.request(reqwest::Method::GET, &path, None) {
+            Ok(response) => Ok(Some(response)),
+            // The document, not the collection: that one stays an error.
+            Err(e) if e.message.contains("DocumentNotFound") => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn update(
@@ -526,23 +530,27 @@ impl SoliDBClient {
         Ok(())
     }
 
+    /// SoliDB has no route that lists a collection's documents: a query does.
     pub fn list(
         &self,
         collection: &str,
         limit: i32,
         offset: i32,
     ) -> Result<Vec<Value>, SoliDBError> {
-        let db = self.get_db()?;
-        let path = format!(
-            "/_api/database/{}/collection/{}/documents?limit={}&offset={}",
-            db, collection, limit, offset
-        );
-        let response: Value = self.request(reqwest::Method::GET, &path, None)?;
-        Ok(response
-            .get("documents")
-            .and_then(|d| d.as_array())
-            .cloned()
-            .unwrap_or_default())
+        // The name goes into the query's text.
+        if collection.is_empty()
+            || !collection
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(SoliDBError {
+                message: format!("invalid collection name {collection:?}"),
+            });
+        }
+        self.query(
+            &format!("FOR doc IN {collection} LIMIT {offset}, {limit} RETURN doc"),
+            None,
+        )
     }
 
     pub fn query(

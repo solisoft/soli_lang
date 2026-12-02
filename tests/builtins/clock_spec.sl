@@ -44,14 +44,12 @@ describe("sleep") do
   end
 
   test("a negative Int is a no-op") do
-    pending("bug: sleep(-1) casts -1 to u64 and blocks forever")
     start = clock()
     sleep(-1)
     assert_lt(clock() - start, 0.5)
   end
 
   test("a negative Float is a no-op") do
-    pending("bug: sleep(-0.5) panics the interpreter (negative Duration)")
     start = clock()
     sleep(-0.5)
     assert_lt(clock() - start, 0.5)

@@ -55,12 +55,12 @@ describe("Void return type") do
   end
 
   test("a body ending in an assignment returns nil") do
-    pending("bug: a -> Void function whose last line is an assignment raises 'expected to return Void, got int'")
+    pending("bug #1196: a -> Void function whose last line is an assignment raises 'expected to return Void, got int'")
     assert_null(void_ending_in_assignment())
   end
 
   test("a method ending in an instance-variable assignment returns nil") do
-    pending("bug: a -> Void method whose last line is `@count = @count + 1` raises 'expected to return Void, got int'")
+    pending("bug #1196: a -> Void method whose last line is `@count = @count + 1` raises 'expected to return Void, got int'")
     counter = new VoidCounter()
     assert_null(counter.bump)
     assert_eq(counter.count, 1)

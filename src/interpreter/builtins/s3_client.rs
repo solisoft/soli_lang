@@ -936,17 +936,16 @@ mod tests {
     }
 
     /// The whole client against a live S3-compatible server — SeaweedFS,
-    /// Garage, MinIO or AWS itself. Not part of the normal run:
-    ///
-    /// ```text
-    /// S3_E2E_ENDPOINT=http://127.0.0.1:8333 S3_E2E_ACCESS_KEY=… S3_E2E_SECRET_KEY=… \
-    ///   cargo test --lib s3_client -- --ignored
-    /// ```
+    /// Garage, MinIO or AWS itself, named by `S3_E2E_ENDPOINT`,
+    /// `S3_E2E_ACCESS_KEY` and `S3_E2E_SECRET_KEY` (CI starts a SeaweedFS).
     #[test]
-    #[ignore = "needs a live S3-compatible endpoint (S3_E2E_ENDPOINT, _ACCESS_KEY, _SECRET_KEY)"]
     fn round_trip_against_a_live_endpoint() {
         let env =
             |name: &str| crate::platform::env::var(format!("S3_E2E_{name}")).unwrap_or_default();
+        if env("ENDPOINT").is_empty() {
+            crate::platform::test_skip::skip("s3", "S3_E2E_ENDPOINT names no endpoint");
+            return;
+        }
         let region = Some(env("REGION")).filter(|r| !r.is_empty());
         let config = S3Config::new(
             env("ACCESS_KEY"),

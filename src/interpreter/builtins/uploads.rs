@@ -95,13 +95,8 @@ pub fn register_upload_builtins(env: &mut Environment) {
                 return Ok(Value::Array(Rc::new(RefCell::new(vec![]))));
             }
 
-            let boundary = extract_boundary(&content_type)
-                .ok_or_else(|| "No boundary found in Content-Type".to_string())?;
-
-            match multer::parse_boundary(&boundary) {
-                Ok(_) => {}
-                Err(e) => return Err(format!("Invalid boundary: {}", e)),
-            }
+            let boundary = multer::parse_boundary(&*content_type)
+                .map_err(|_| "No boundary found in Content-Type".to_string())?;
 
             let files = parse_multipart_data(&body, &boundary)?;
 
@@ -329,13 +324,6 @@ struct UploadResult {
     blob_id: String,
 }
 
-fn extract_boundary(content_type: &str) -> Option<String> {
-    content_type
-        .split("boundary=")
-        .nth(1)
-        .map(|s| s.trim().to_string())
-}
-
 fn parse_multipart_data(body: &str, boundary: &str) -> Result<Vec<ParsedFile>, String> {
     // SEC-031 / SEC-090: cap at the same `SOLI_MAX_UPLOAD_FILES` limit the
     // server-side `parse_multipart_body` enforces. A multipart body packed
@@ -355,8 +343,7 @@ fn parse_multipart_data(body: &str, boundary: &str) -> Result<Vec<ParsedFile>, S
             break;
         }
 
-        let part = part.trim();
-        if part.is_empty() || part == "--" {
+        if part.trim().is_empty() || part.starts_with("--") {
             continue;
         }
 
@@ -364,7 +351,9 @@ fn parse_multipart_data(body: &str, boundary: &str) -> Result<Vec<ParsedFile>, S
             let headers_section = &part[..headers_end];
             let data = &part[headers_end + 4..];
 
-            let clean_data = data.trim().trim_end_matches("--").trim();
+            // The line break before the next boundary is the boundary's; the
+            // rest is the file, byte for byte.
+            let clean_data = data.strip_suffix("\r\n").unwrap_or(data);
 
             let mut filename = String::new();
             let mut content_type = String::new();
@@ -457,8 +446,8 @@ fn parse_multipart_from_req(req: &Value) -> Result<Vec<ParsedFile>, String> {
         return Ok(vec![]);
     }
 
-    let boundary = extract_boundary(&content_type)
-        .ok_or_else(|| "No boundary found in Content-Type".to_string())?;
+    let boundary = multer::parse_boundary(&*content_type)
+        .map_err(|_| "No boundary found in Content-Type".to_string())?;
 
     parse_multipart_data(&body, &boundary)
 }

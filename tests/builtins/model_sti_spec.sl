@@ -112,7 +112,6 @@ describe("STI persistence and hydration") do
   end
 
   test("a subclass exists refuses rows outside its hierarchy") do
-    pending("bug: executing .exists rebuilds the query from `FOR doc IN <collection>` and drops the STI type scope")
     StiUser.create({"email": "plain@x.co"})
     assert_eq(StiAdmin.where("email == @e", {"e": "plain@x.co"}).exists.first, false)
   end

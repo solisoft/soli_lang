@@ -23,20 +23,20 @@ impl Interpreter {
 
             MatchPattern::Variable(name) => Ok(Some(vec![(name.clone(), value.clone())])),
 
-            MatchPattern::Typed { name, type_name } => {
-                let matches = match type_name.as_str() {
-                    "Int" => matches!(value, Value::Int(_)),
-                    "Float" => matches!(value, Value::Float(_)),
-                    "Bool" => matches!(value, Value::Bool(_)),
-                    "String" => matches!(value, Value::String(_)),
-                    "Void" => matches!(value, Value::Null),
-                    _ => {
-                        if let Value::Instance(inst) = value {
-                            inst.borrow().class.name == *type_name
-                        } else {
-                            false
-                        }
-                    }
+            // `Int: n` and `n: Int`.
+            MatchPattern::Typed { name, type_name }
+            | MatchPattern::Destructuring { name, type_name } => {
+                // The VM's `MatchType` test.
+                let matches = match value {
+                    Value::Int(_) => type_name == "Int",
+                    Value::Float(_) => type_name == "Float",
+                    Value::Bool(_) => type_name == "Bool",
+                    Value::String(_) => type_name == "String",
+                    Value::Null => type_name == "Void",
+                    Value::Array(_) => type_name == "Array",
+                    Value::Hash(_) => type_name == "Hash",
+                    Value::Instance(inst) => inst.borrow().class.name == *type_name,
+                    _ => false,
                 };
 
                 if matches {
@@ -134,17 +134,6 @@ impl Interpreter {
                 Ok(Some(bindings))
             }
 
-            // `v: Type` — a class test that binds nothing.
-            MatchPattern::Destructuring { type_name, .. } => {
-                let Value::Instance(instance) = value else {
-                    return Ok(None);
-                };
-                if instance.borrow().class.name != *type_name {
-                    return Ok(None);
-                }
-                Ok(Some(Vec::new()))
-            }
-
             MatchPattern::EnumVariant {
                 enum_name,
                 variant_name,
@@ -232,6 +221,7 @@ pub(crate) fn literal_pattern_equal(literal: &Value, value: &Value) -> bool {
     match (literal, value) {
         (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Float(a), Value::Float(b)) => a == b,
+        (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => *a as f64 == *b,
         (Value::String(a), Value::String(b)) => a == b,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Null, Value::Null) => true,

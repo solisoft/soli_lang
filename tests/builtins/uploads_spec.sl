@@ -22,7 +22,6 @@ end
 
 describe("parse_multipart") do
   test("returns the file parts of a multipart body, with a sanitized filename") do
-    pending("bug: parse_multipart always raises 'Invalid boundary: failed to decode Content-Type'")
     files = parse_multipart({"body": MULTIPART_BODY, "headers": {"content-type": BOUNDARY_HEADER}})
     assert_eq(files.length, 1)
     assert_eq(files[0]["field_name"], "avatar")

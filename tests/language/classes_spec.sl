@@ -617,7 +617,7 @@ describe("Private and protected visibility") do
   end
 
   test("a private static field is refused from outside") do
-    pending("bug: `private static` fields are readable and writable from outside the class")
+    pending("bug #1196: `private static` fields are readable and writable from outside the class")
     class HiddenCounter
       private static counter: Int = 0
     end

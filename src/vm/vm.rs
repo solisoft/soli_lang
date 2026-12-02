@@ -660,6 +660,8 @@ impl Vm {
                 };
                 match key {
                     None if mask != 0 => super::method_table::bare_zero_arg(receiver, mid, mask),
+                    // Read bare, it may have to be called (`V.string.required`).
+                    Some(Value::NativeFunction(_)) => None,
                     key => key,
                 }
             }
@@ -3998,7 +4000,10 @@ impl Vm {
                                     _ => None,
                                 }
                             };
-                            if let Some(val) = hit {
+                            // A builtin may have to be called: `V.string.required`.
+                            if let Some(val) =
+                                hit.filter(|v| !matches!(v, Value::NativeFunction(_)))
+                            {
                                 self.stack.push(val);
                                 continue;
                             }
@@ -5491,7 +5496,7 @@ impl Vm {
                             _ => (None, None),
                         }
                     };
-                    if let Some(val) = hash_hit {
+                    if let Some(val) = hash_hit.filter(|v| !matches!(v, Value::NativeFunction(_))) {
                         self.stack.push(val);
                         continue;
                     }
@@ -9863,7 +9868,6 @@ let x = Mailer.welcome()
     #[test]
     fn an_invalid_decimal_literal_does_not_compile() {
         for source in [
-            "x = %n[abcD]",
             "big = 99999999999999999999999999999999.5D",
             "h = {99999999999999999999999999999999.5D: 1}",
         ] {

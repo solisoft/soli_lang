@@ -2224,7 +2224,7 @@ mod tests {
     /// --nocapture`: how many of an app's views compile, and why the rest do
     /// not.
     #[test]
-    #[ignore]
+    #[ignore = "a report over another app's views, run by hand (#1162)"]
     fn coverage_report() {
         let Ok(dir) = crate::platform::env::var("SOLI_VM_TEMPLATE_DIR") else {
             return;

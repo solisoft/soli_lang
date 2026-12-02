@@ -15,11 +15,16 @@ pub fn register_clock_builtins(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("sleep", Some(1), |args| {
             match &args[0] {
                 Value::Int(n) => {
-                    thread::sleep(std::time::Duration::from_secs(*n as u64));
+                    if let Ok(seconds) = u64::try_from(*n) {
+                        thread::sleep(std::time::Duration::from_secs(seconds));
+                    }
                     Ok(Value::Null)
                 }
+                Value::Float(f) if *f < 0.0 => Ok(Value::Null),
                 Value::Float(f) => {
-                    thread::sleep(std::time::Duration::from_secs_f64(*f));
+                    let pause = std::time::Duration::try_from_secs_f64(*f)
+                        .map_err(|_| format!("sleep() cannot wait {f} seconds"))?;
+                    thread::sleep(pause);
                     Ok(Value::Null)
                 }
                 _ => Err("sleep() expects number".to_string()),

@@ -184,7 +184,6 @@ describe("Bang suffix on method names") do
   test("a name followed by != without spaces compares") do
     # `count!=1` lexes as an assignment to a new name `count!`; Ruby reads it
     # as `count != 1`.
-    pending("bug: `x!=1` assigns to `x!` instead of comparing")
     count = 2
     assert_eq(count!=1, true)
   end

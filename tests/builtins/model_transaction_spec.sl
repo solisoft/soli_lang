@@ -166,7 +166,7 @@ describe("Model.transaction") do
     end
 
     test("a block held in a variable is refused with a hint to inline it") do
-      pending("bug: Model.transaction(variable) fails with 'got int' instead of the inline-block hint")
+      pending("bug #1196: Model.transaction(variable) fails with 'got int' instead of the inline-block hint")
       block = fn() { 1 }
 
       assert_raises("inline function literal") do
@@ -289,7 +289,7 @@ describe("Model.transaction") do
 
   describe("transaction handle") do
     test("commit persists the handle's writes") do
-      pending("bug: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
+      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       handle = TxAccount.transaction()
       handle.create({"name": "manual", "balance": 1})
       assert_eq(handle.commit(), true)
@@ -298,7 +298,7 @@ describe("Model.transaction") do
     end
 
     test("rollback discards the handle's writes") do
-      pending("bug: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
+      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       handle = TxAccount.transaction()
       handle.create({"name": "manual", "balance": 1})
       assert_eq(handle.rollback(), true)
@@ -307,7 +307,7 @@ describe("Model.transaction") do
     end
 
     test("get, update and delete go through the handle") do
-      pending("bug: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
+      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       key = TxAccount.find_by("name", "existing")._key
       handle = TxAccount.transaction()
       assert_eq(handle.get(key)["balance"], 10)

@@ -68,7 +68,6 @@ describe("SOAP") do
     end
 
     test("takes the root element name as a second argument") do
-      pending("bug: SOAP.to_xml is registered with arity 1, so its root_element argument raises")
       assert_eq(SOAP.to_xml({"a": 1}, "request"), "<request><a>1</a></request>")
     end
   end

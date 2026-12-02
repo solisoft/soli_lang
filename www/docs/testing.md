@@ -415,7 +415,7 @@ from each test, which made tests pass while testing nothing.
 
 ### Time Travel
 
-Pin `datetime_now()` for cron, TTL, and expiration specs:
+Pin `datetime_now()`, `DateTime.now`, `DateTime.utc` and `time_ago` for cron, TTL, and expiration specs:
 
 ```soli
 freeze_time(1_700_000_000)          # int timestamp

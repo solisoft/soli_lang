@@ -7,6 +7,7 @@
 //! recursively with an optional depth. Sharing one implementation keeps the
 //! engines in lockstep so a fix lands in exactly one place.
 
+use crate::error::RuntimeError;
 use crate::interpreter::value::{HashPairs, SoliStr, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -437,6 +438,46 @@ fn key_or_null(v: &Value) -> crate::interpreter::value::HashKey {
     as_hash_key(v).unwrap_or(crate::interpreter::value::HashKey::Null)
 }
 
+/// `sum` — what `+` from element to element gives: Ints stay an Int (and
+/// overflow as `+` does), Decimals stay exact, a Float makes it a Float.
+pub(crate) fn sum(items: &[Value], span: crate::span::Span) -> Result<Value, RuntimeError> {
+    use crate::interpreter::executor::operators::{decimal_op, int_overflow};
+    use crate::interpreter::value::DecimalValue;
+    let mut ints = 0i64;
+    let mut floats: Option<f64> = None;
+    let mut decimals: Option<DecimalValue> = None;
+    for item in items {
+        match item {
+            Value::Int(n) => {
+                ints = ints
+                    .checked_add(*n)
+                    .ok_or_else(|| int_overflow(ints, "+", *n, span))?;
+            }
+            Value::Float(n) => floats = Some(floats.unwrap_or(0.0) + n),
+            Value::Decimal(d) => {
+                let so_far = decimals
+                    .take()
+                    .unwrap_or(DecimalValue(Default::default(), 0));
+                decimals = Some(DecimalValue(
+                    decimal_op(so_far.0, "+", d.0, span)?,
+                    so_far.1.max(d.1),
+                ));
+            }
+            _ => return Err(RuntimeError::type_error("sum expects numeric array", span)),
+        }
+    }
+    Ok(match (floats, decimals) {
+        (Some(floats), decimals) => {
+            Value::Float(ints as f64 + floats + decimals.map_or(0.0, |d| d.to_f64()))
+        }
+        (None, Some(decimals)) => Value::Decimal(DecimalValue(
+            decimal_op(decimals.0, "+", ints.into(), span)?,
+            decimals.1,
+        )),
+        (None, None) => Value::Int(ints),
+    })
+}
+
 /// `sum(field)` — total a numeric field across records.
 ///
 /// Ints stay integral (so money-as-cents does not silently become a float);
@@ -689,7 +730,7 @@ pub(crate) fn default_sort_order(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::Array(x), Value::Array(y)) => array_order(x, y, default_sort_order),
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Float(x), Value::Float(y)) => float_order(*x, *y),
-        (Value::String(x), Value::String(y)) => x.cmp(y),
+        (Value::String(x), Value::String(y)) | (Value::Symbol(x), Value::Symbol(y)) => x.cmp(y),
         (Value::Int(x), Value::Float(y)) => float_order(*x as f64, *y),
         (Value::Float(x), Value::Int(y)) => float_order(*x, *y as f64),
         _ => decimal_or_datetime_order(a, b).unwrap_or(Ordering::Equal),
@@ -709,7 +750,9 @@ pub(crate) fn min_or_max(items: &[Value], want_max: bool) -> Value {
         let order = match (item, best) {
             (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
             (Value::Float(x), Value::Float(y)) => x.partial_cmp(y),
-            (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+            (Value::String(x), Value::String(y)) | (Value::Symbol(x), Value::Symbol(y)) => {
+                Some(x.cmp(y))
+            }
             (Value::Int(x), Value::Float(y)) => (*x as f64).partial_cmp(y),
             (Value::Float(x), Value::Int(y)) => x.partial_cmp(&(*y as f64)),
             (Value::Float(x), _) | (_, Value::Float(x)) if x.is_nan() => None,

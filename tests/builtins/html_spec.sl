@@ -20,7 +20,6 @@ describe("html_escape") do
   end
 
   test("renders nil as the empty string") do
-    pending("bug: html_escape(nil) returns the string \"null\"")
     assert_eq(html_escape(nil), "")
   end
 end
@@ -78,7 +77,6 @@ describe("strip_html") do
   end
 
   test("keeps a bare less-than sign in text") do
-    pending("bug: strip_html(\"1 < 2 and 3 > 2\") returns \"1  2\" — a bare < is read as a tag")
     assert_eq(strip_html("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2")
   end
 

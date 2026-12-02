@@ -551,8 +551,8 @@ fn register_solidb_class(env: &mut Environment) {
         ("list_columnar", 0),
         ("list_collections", 0),
         ("collection_stats", 1),
-        ("create_index", 4),
-        ("create_vector_index", 5),
+        ("create_index", 3),
+        ("create_vector_index", 4),
         ("drop_index", 2),
         ("drop_vector_index", 2),
         ("list_indexes", 1),
@@ -585,6 +585,8 @@ fn register_solidb_class(env: &mut Environment) {
                 | "create_columnar"
                 | "blob_response"
                 | "create_counter"
+                | "create_index"
+                | "create_vector_index"
                 | "create_foreign_key"
         );
         let registered_arity = if variadic { None } else { Some(arity) };
@@ -831,6 +833,16 @@ fn register_solidb_class(env: &mut Environment) {
                         exec_db_json(move || {
                             let client =
                                 connected_client(&host, &database, &auth_username, &auth_password)?;
+                            let missing = merge
+                                && client
+                                    .get(&collection, &key)
+                                    .map_err(|e| format!("Upsert failed: {}", e))?
+                                    .is_none();
+                            if missing {
+                                return client
+                                    .insert(&collection, Some(&key), document)
+                                    .map_err(|e| format!("Upsert failed: {}", e));
+                            }
                             let result = client
                                 .update(&collection, &key, document, merge)
                                 .map_err(|e| format!("Update failed: {}", e))?;
@@ -973,6 +985,12 @@ fn register_solidb_class(env: &mut Environment) {
                         };
                         let auth_username = auth_username.clone();
                         let auth_password = auth_password.clone();
+                        if collection_type.as_deref() == Some("columnar") {
+                            return Err(
+                                "create_collection() does not make columnar stores: use create_columnar()"
+                                    .to_string(),
+                            );
+                        }
                         exec_db_sync(move || {
                             let client =
                                 connected_client(&host, &database, &auth_username, &auth_password)?;

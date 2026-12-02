@@ -844,29 +844,40 @@ fn interpolated_string_typechecks() {
     check_ok(r#"let n = 5; let s: String = "n=#{n}";"#);
 }
 
-// =====================================================================
-// Bug-pinning tests
-//
-// The tests below document behaviour the type checker should arguably
-// reject but currently accepts. They are `#[ignore]`'d so the suite stays
-// green; remove the `#[ignore]` once the underlying bug is fixed and the
-// test will turn into a real regression check.
-// =====================================================================
-
-/// BUG: `resolve_type` silently turns an unknown type name into
-/// `Type::Unknown`, which `is_assignable_to` treats as compatible with
-/// everything. As a result, a typo in a type annotation (e.g.
-/// `let x: NotARealType = 5`) is silently accepted instead of producing
-/// `TypeError::UndefinedType`. See `src/types/checker/mod.rs::resolve_type`.
+/// A name no class, interface or builtin has accepted every value: a typo in
+/// an annotation took its check away.
 #[test]
-#[ignore = "BUG: unknown type names should error, not become Type::Unknown"]
-fn bug_unknown_type_name_in_annotation_is_silently_accepted() {
-    let errors = check_err("let x: NotARealType = 42;");
-    assert_any(
-        &errors,
-        |e| matches!(e, TypeError::UndefinedType(name, _) if name == "NotARealType"),
-        "UndefinedType(NotARealType)",
-    );
+fn an_unknown_type_name_in_an_annotation_is_refused() {
+    for source in [
+        "let x: NotARealType = 42;",
+        "def f(x: NotARealType) -> Int { return 1; }",
+        "def f() -> NotARealType { return 1; }",
+        "let x: NotARealType? = nil;",
+        "let x: NotARealType[] = [];",
+        "let x: NotARealType<Int> = 42;",
+        "class A { x: NotARealType; }",
+    ] {
+        let errors = check_err(source);
+        assert_any(
+            &errors,
+            |e| matches!(e, TypeError::UndefinedType(name, _) if name == "NotARealType"),
+            source,
+        );
+    }
+}
+
+#[test]
+fn a_type_declared_later_nested_or_by_the_runtime_is_known() {
+    for source in [
+        "def f(x: Later?) { 1 }\nclass Later { x: Int; }",
+        "def f(x: Shape?) { 1 }\ninterface Shape { def area -> Int; }",
+        "def f(x: Status?) { 1 }\nenum Status { Open, Closed }",
+        "def make { class Inner { x: Int; } def g(x: Inner?) { 1 } }",
+        "def f(x: Decimal?, h: Hash?, a: Array?, d: DateTime?, m: Model?) { 1 }",
+        "def f(x: int?, s: string?) { 1 }",
+    ] {
+        check_ok(source);
+    }
 }
 
 /// `new ClassName()` builds an instance of the class (#693): a member the

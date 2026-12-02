@@ -89,9 +89,11 @@ fn bytes_to_value(bytes: &[u8]) -> Value {
 fn x25519_scalar_mult(scalar: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
     use curve25519_dalek::montgomery::MontgomeryPoint;
 
-    let scalar_val = Scalar::from_bytes_mod_order(*scalar);
-    let mont_point = MontgomeryPoint(*point);
-    (mont_point * scalar_val).0
+    // RFC 7748: the scalar is clamped and used as it is. Reduced modulo the
+    // group order, as it was, it gave another point than every other
+    // implementation for a key that was not clamped, or a point with a
+    // small-order part.
+    MontgomeryPoint(*point).mul_clamped(*scalar).0
 }
 
 /// SEC-088: per RFC 7748 §6.1 / §6.2, an X25519 shared secret of all
@@ -2257,6 +2259,30 @@ mod tests {
         ] {
             let _ = x25519_scalar_mult(&scalar, &point);
         }
+    }
+
+    /// RFC 7748 §5.2, both vectors.
+    #[test]
+    fn x25519_gives_the_vectors_of_rfc_7748() -> Result<(), String> {
+        for (scalar, point, expected) in [
+            (
+                "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4",
+                "e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c",
+                "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552",
+            ),
+            (
+                "4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d",
+                "e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493",
+                "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957",
+            ),
+        ] {
+            let bytes = |hex: &str| -> Result<[u8; 32], String> {
+                hex_to_bytes(hex)?.try_into().map_err(|_| hex.to_string())
+            };
+            let shared = x25519_scalar_mult(&bytes(scalar)?, &bytes(point)?);
+            assert_eq!(bytes_to_hex(&shared), expected);
+        }
+        Ok(())
     }
 
     #[test]

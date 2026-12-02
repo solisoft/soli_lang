@@ -183,7 +183,6 @@ describe("through: live queries") do
   end
 
   test("exists respects the through filter") do
-    pending("bug: executing .exists rebuilds the query from `FOR doc IN <collection>` and drops the through: filter")
     owner = ThrUser.create({"name": "owner"})
     stranger = ThrUser.create({"name": "stranger"})
     team = ThrTeam.create({"name": "Owned"})

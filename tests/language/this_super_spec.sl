@@ -227,7 +227,6 @@ describe("super") do
   end
 
   test("super(args) skips a parent with no constructor") do
-    pending("bug: tree engine: super(args) via a constructor-less parent skips the grandparent constructor")
     assert_eq(new Puppy("bit").name, "bit")
   end
 

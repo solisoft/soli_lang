@@ -344,7 +344,9 @@ impl Parser {
                 // Check if this is a static block: static { ... }
                 if let Some(next) = self.tokens.get(self.current + 1) {
                     if matches!(next.kind, TokenKind::LeftBrace) {
-                        static_block = Some(self.parse_static_block()?);
+                        // Several blocks run as one, in the order written.
+                        let block = self.parse_static_block()?;
+                        static_block.get_or_insert_with(Vec::new).extend(block);
                         continue;
                     }
                 }

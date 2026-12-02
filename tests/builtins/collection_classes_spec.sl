@@ -183,7 +183,6 @@ describe("Array") do
     end
 
     test("sum of Ints is an Int") do
-      pending("bug: [1, 2].sum is a Float")
       assert_eq(type([1, 2].sum), "int")
     end
 

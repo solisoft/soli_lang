@@ -25,7 +25,7 @@ impl Vm {
         span: Span,
     ) -> Result<Value, RuntimeError> {
         use crate::interpreter::executor::calls::string_methods::{
-            camelize_string, downcase_string, identity_string, reuse_or_slice, string_succ,
+            camelize_string, chomp, downcase_string, identity_string, reuse_or_slice, string_succ,
             upcase_string,
         };
         let text: &str = s.as_ref();
@@ -113,12 +113,7 @@ impl Vm {
             }
             "chomp" => {
                 check_arity(0, args.len(), span)?;
-                let result = text
-                    .strip_suffix('\n')
-                    .or_else(|| text.strip_suffix("\r\n"))
-                    .or_else(|| text.strip_suffix('\r'))
-                    .unwrap_or(text);
-                Ok(reuse_or_slice(s, result))
+                Ok(reuse_or_slice(s, chomp(text)))
             }
             "squeeze" => {
                 if args.len() > 1 {

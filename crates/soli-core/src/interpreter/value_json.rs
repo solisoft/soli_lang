@@ -234,9 +234,7 @@ pub fn value_to_json(value: &Value) -> Result<serde_json::Value, String> {
                 let borrow = hash.borrow();
                 let mut map = serde_json::Map::with_capacity(borrow.len());
                 for (k, v) in borrow.iter() {
-                    if let HashKey::String(key) = k {
-                        map.insert(key.to_string(), inner(v, depth + 1)?);
-                    }
+                    map.insert(k.json_key().into_owned(), inner(v, depth + 1)?);
                 }
                 Ok(serde_json::Value::Object(map))
             }

@@ -7,6 +7,7 @@ mod statements;
 use crate::ast::*;
 use crate::environment::TypeEnvironment;
 use crate::error::TypeError;
+use crate::span::Span;
 use crate::type_repr::{ClassType, Type};
 
 pub(crate) type TypeResult<T> = Result<T, TypeError>;
@@ -45,6 +46,9 @@ pub struct TypeChecker {
     /// The `strict` level: every parameter and return type must be written
     /// (see [`TypeChecker::require_annotations`]).
     pub(crate) strict: bool,
+    /// The annotations that named no known type when they were read. What is
+    /// declared later settles them at the end of [`TypeChecker::check`].
+    pub(crate) unresolved_types: std::cell::RefCell<Vec<(String, Span)>>,
     /// An application's file: an undefined `*_path` / `*_url` is a route
     /// helper (see [`TypeChecker::declare_request_scope`]).
     pub(crate) route_helpers: bool,
@@ -72,6 +76,7 @@ impl TypeChecker {
             declaring_project: false,
             job_classes: std::collections::HashSet::new(),
             strict: false,
+            unresolved_types: Default::default(),
             route_helpers: false,
             view: false,
             view_callee: false,
@@ -302,6 +307,7 @@ impl TypeChecker {
         if self.strict {
             self.check_annotations(&program.statements);
         }
+        self.report_unresolved_types(program);
 
         if self.errors.is_empty() {
             Ok(())
@@ -325,6 +331,7 @@ impl TypeChecker {
                     } else if let Some(iface) = self.env.get_interface(name) {
                         Type::Interface(iface.clone())
                     } else {
+                        self.note_unresolved_type(name, annotation.span);
                         Type::Unknown
                     }
                 }
@@ -358,7 +365,10 @@ impl TypeChecker {
                             generic.args.iter().map(|a| self.resolve_type(a)).collect();
                         Type::Interface(applied)
                     }
-                    None => Type::Unknown,
+                    None => {
+                        self.note_unresolved_type(&generic.name, annotation.span);
+                        Type::Unknown
+                    }
                 },
             },
             TypeKind::Nullable(inner) => match self.resolve_type(inner) {
@@ -376,7 +386,69 @@ impl TypeChecker {
     }
 }
 
+fn note_class_names(decl: &ClassDecl, names: &mut std::collections::HashSet<String>) {
+    names.insert(decl.name.clone());
+    for nested in &decl.nested_classes {
+        note_class_names(nested, names);
+    }
+}
+
 impl TypeChecker {
+    /// Whether `name` is a type the checker has no model of, but that exists: a
+    /// builtin the runtime tests (`Decimal`, `Hash`), one of its classes, or a
+    /// name of another file (declared as `Any`).
+    fn is_type_of_elsewhere(&self, name: &str) -> bool {
+        soli_core::interpreter::value::TypeCheck::builtin(name).is_some()
+            || name.contains("::")
+            || self.env.get_class(name).is_some()
+            || self.env.get_interface(name).is_some()
+            || self.env.get_enum(name).is_some()
+            || self.env.get(name).is_some()
+            || crate::hooks::is_runtime_class(name)
+            || crate::hooks::is_runtime_global(name)
+    }
+
+    fn note_unresolved_type(&self, name: &str, span: Span) {
+        if !self.declaring_project && !self.is_type_of_elsewhere(name) {
+            self.unresolved_types
+                .borrow_mut()
+                .push((name.to_string(), span));
+        }
+    }
+
+    /// `let x: Strng = 5`: a name no class, interface or builtin has accepted
+    /// everything, so a typo in an annotation took its check away.
+    fn report_unresolved_types(&mut self, program: &Program) {
+        let mut unresolved = self.unresolved_types.take();
+        if unresolved.is_empty() {
+            return;
+        }
+        let mut declared = std::collections::HashSet::new();
+        soli_syntax::ast::walk::walk_program(
+            program,
+            &mut |stmt| match &stmt.kind {
+                StmtKind::Class(decl) => {
+                    note_class_names(decl, &mut declared);
+                }
+                StmtKind::Enum(decl) => {
+                    declared.insert(decl.name.clone());
+                }
+                StmtKind::Interface(decl) => {
+                    declared.insert(decl.name.clone());
+                }
+                _ => {}
+            },
+            &mut |_| {},
+        );
+        unresolved.sort_by_key(|(_, span)| (span.line, span.column));
+        unresolved.dedup();
+        for (name, span) in unresolved {
+            if !declared.contains(&name) && !self.is_type_of_elsewhere(&name) {
+                self.errors.push(TypeError::UndefinedType(name, span));
+            }
+        }
+    }
+
     /// `strict`: report every parameter and return type left unwritten in
     /// the `def`s and methods of `statements`, classes nested included.
     fn check_annotations(&mut self, statements: &[Stmt]) {

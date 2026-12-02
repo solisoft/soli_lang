@@ -3430,12 +3430,10 @@ pub fn assign_attributes(
         return;
     };
     let mut inst_mut = instance.borrow_mut();
-    // A model's typed fields are cast, as `create` casts them.
+    // A model's attributes go through `attr_accessible` and their types, as
+    // `create`'s do: `Post.new(params)` then `save` is the same write.
     let attributes = if inst_mut.class.is_model_subclass() {
-        crate::interpreter::builtins::model::attributes::cast_attributes(
-            &inst_mut.class.name,
-            given.clone(),
-        )
+        crate::interpreter::builtins::model::filter_mass_assign(&inst_mut.class.name, given)
     } else {
         given.clone()
     };

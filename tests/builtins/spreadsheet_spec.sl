@@ -121,7 +121,6 @@ describe("Spreadsheet") do
     end
 
     test("quotes a cell that contains a comma, so it parses back") do
-      pending("bug: Spreadsheet.to_csv does not quote cells containing a comma or a quote")
       data = [{"desc": "Hello, World", "n": "1"}]
       assert_eq(Spreadsheet.csv(Spreadsheet.to_csv(data)), data)
     end

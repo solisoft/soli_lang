@@ -110,7 +110,6 @@ describe("throw") do
     # inside `soli test` the worker thread's stack overflows first — already at
     # ~200 frames, under the cap — and the whole process aborts ("thread has
     # overflowed its stack").
-    pending("bug: in soli test, deep recursion overflows the worker stack and aborts")
     assert_raises("call stack too deep") do
       recurse_forever(0)
     end

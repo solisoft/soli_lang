@@ -651,7 +651,7 @@ describe("Field-keyed array methods") do
   end
 
   test("avg and tally are called without parentheses, like sum") do
-    pending("bug: `[2, 3].avg` and `[1, 1].tally` without () return the bound method, on both engines")
+    pending("bug #1196: `[2, 3].avg` and `[1, 1].tally` without () return the bound method, on both engines")
     assert_eq([2, 3].avg, 2.5)
     assert_eq([1, 1].tally, {1: 2})
   end

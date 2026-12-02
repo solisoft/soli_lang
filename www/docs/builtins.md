@@ -2496,7 +2496,7 @@ Computes the shared secret from a private key and another party's public key.
 - `private_key` (String) - Your hex-encoded private key
 - `public_key` (String) - Their hex-encoded public key
 
-**Returns:** String - Hex-encoded shared secret
+**Returns:** String - Hex-encoded shared secret (RFC 7748, as every other X25519 implementation answers)
 
 **Example:**
 ```soli
@@ -5472,7 +5472,7 @@ A query inside the block (`User.count`, `find`) sees the block's own inserts on 
 
 ### freeze_time(timestamp) / travel_to(timestamp) / unfreeze_time()
 
-Pins `datetime_now()` to a fixed Unix timestamp (int or parseable date string). Cleared by `unfreeze_time()` and automatically before each test example.
+Pins `datetime_now()`, `DateTime.now`, `DateTime.utc` and `time_ago` to a fixed Unix timestamp (int or parseable date string). Cleared by `unfreeze_time()` and automatically before each test example.
 
 ```soli
 freeze_time(1_700_000_000)
@@ -6309,7 +6309,7 @@ Generates rate limit headers for HTTP responses.
 **Returns:** Hash with:
 - `X-RateLimit-Limit` - Total limit
 - `X-RateLimit-Remaining` - Requests remaining
-- `X-RateLimit-Reset` - Reset timestamp
+- `X-RateLimit-Reset` - Seconds until the window resets, rounded up
 
 **limiter.reset()**
 

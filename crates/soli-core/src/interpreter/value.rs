@@ -331,6 +331,17 @@ impl HashKey {
     }
 }
 
+impl HashKey {
+    /// The key as JSON writes it: an object has text keys only, so `{1: "a"}`
+    /// is `{"1":"a"}` and `{:a => 1}` is `{"a":1}`.
+    pub fn json_key(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            HashKey::String(s) | HashKey::Symbol(s) => std::borrow::Cow::Borrowed(s.as_str()),
+            other => std::borrow::Cow::Owned(other.to_string()),
+        }
+    }
+}
+
 impl std::fmt::Display for HashKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -3654,12 +3665,7 @@ impl Value {
                 let borrow = hash.borrow();
                 let mut map = serializer.serialize_map(Some(borrow.len()))?;
                 for (k, v) in borrow.iter() {
-                    match k {
-                        HashKey::String(key) | HashKey::Symbol(key) => {
-                            map.serialize_entry(key, v)?;
-                        }
-                        _ => {}
-                    }
+                    map.serialize_entry(&*k.json_key(), v)?;
                 }
                 map.end()
             }
@@ -4274,7 +4280,7 @@ impl TypeCheck {
     /// The built-in type a name spells, in any ASCII case (`int`, `Int`,
     /// `INT`), or `None` for a class name. Dispatches on the length first,
     /// so a name is compared against at most three candidates.
-    fn builtin(name: &str) -> Option<Self> {
+    pub fn builtin(name: &str) -> Option<Self> {
         let is = |candidate: &str| name.eq_ignore_ascii_case(candidate);
         let check = match name.len() {
             3 if is("int") => Self::Int,
@@ -5358,8 +5364,7 @@ mod value_misc_tests {
     // field, env binding, and VM stack slot; the AST node sizes are paid by
     // every parsed statement/expression. These bounds
     // lock in the memory-footprint reductions so a fat inline variant can't
-    // silently creep back. Run `cargo test size_guards -- --nocapture` to see
-    // the live numbers. Tighten the bounds when a reduction lands.
+    // silently creep back. Tighten them when a reduction lands.
     // ---------------------------------------------------------------------
     #[test]
     fn size_guards() {
@@ -5369,27 +5374,20 @@ mod value_misc_tests {
         use crate::span::Span;
         use std::mem::size_of;
 
-        eprintln!(
-            "size_of::<Value>()          = {}",
-            size_of::<super::Value>()
-        );
-        eprintln!(
-            "size_of::<NativeFunction>() = {}",
-            size_of::<super::NativeFunction>()
-        );
-        eprintln!(
-            "size_of::<ValueMethod>()    = {}",
-            size_of::<super::ValueMethod>()
-        );
-        eprintln!("size_of::<Span>()           = {}", size_of::<Span>());
-        eprintln!("size_of::<Expr>()           = {}", size_of::<Expr>());
-        eprintln!("size_of::<ExprKind>()       = {}", size_of::<ExprKind>());
-        eprintln!("size_of::<Stmt>()           = {}", size_of::<Stmt>());
-        eprintln!("size_of::<StmtKind>()       = {}", size_of::<StmtKind>());
-        eprintln!(
-            "size_of::<TypeAnnotation>() = {}",
-            size_of::<TypeAnnotation>()
-        );
+        let sizes = [
+            ("Value", size_of::<super::Value>(), 24),
+            ("NativeFunction", size_of::<super::NativeFunction>(), 8),
+            ("ValueMethod", size_of::<super::ValueMethod>(), 32),
+            ("Span", size_of::<Span>(), 16),
+            ("Expr", size_of::<Expr>(), 72),
+            ("ExprKind", size_of::<ExprKind>(), 56),
+            ("Stmt", size_of::<Stmt>(), 192),
+            ("StmtKind", size_of::<StmtKind>(), 152),
+            ("TypeAnnotation", size_of::<TypeAnnotation>(), 48),
+        ];
+        for (name, size, bound) in sizes {
+            assert!(size <= bound, "{name} takes {size} bytes, at most {bound}");
+        }
     }
 
     /// Functions built from one declaration share its parsed body — the

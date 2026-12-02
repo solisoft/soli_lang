@@ -491,7 +491,7 @@ expect(user).to_not_be_null();</code></pre>
             </section>
             <section id="def-freeze-time" class="scroll-mt-20">
                 <code class="font-mono text-amber-400">freeze_time(ts)</code>
-                <p class="text-gray-400 text-sm mt-1">Pin <code>datetime_now()</code>; cleared before each test</p>
+                <p class="text-gray-400 text-sm mt-1">Pin <code>datetime_now()</code>, <code>DateTime.now</code> and <code>time_ago</code>; cleared before each test</p>
             </section>
             <section id="def-travel-to" class="scroll-mt-20">
                 <code class="font-mono text-amber-400">travel_to(ts)</code>

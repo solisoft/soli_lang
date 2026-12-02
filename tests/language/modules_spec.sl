@@ -138,7 +138,7 @@ describe("Module definition") do
   end
 
   test("a module method reaches a sibling by its bare name") do
-    pending("bug: a bare sibling call in a module method invoked on the module raises \"Undefined variable 'area'\"")
+    pending("bug #1196: a bare sibling call in a module method invoked on the module raises \"Undefined variable 'area'\"")
     assert_eq(Geometry.sibling_area(1), 6)
   end
 
@@ -180,7 +180,7 @@ describe("Constants in modules") do
   end
 
   test("an instance const reaches the including class") do
-    pending("bug: tree engine: a module's `const` field is not copied into the includer")
+    pending("bug #1196: tree engine: a module's `const` field is not copied into the includer")
     assert_eq(new Tile().sides, 4)
   end
 end

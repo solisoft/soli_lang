@@ -62,14 +62,12 @@ describe("RateLimiter") do
     end
 
     test("the reset header tells when the window resets") do
-      pending("bug: the constructor stamps a `reset` field of 0, which headers() reports as X-RateLimit-Reset")
       limiter = RateLimiter("ctor:reset_header", 1, 60)
       limiter.allowed
       assert_ne(limiter.headers["X-RateLimit-Reset"], "0")
     end
 
     test("reset reopens this limiter's bucket") do
-      pending("bug: the constructor's `reset` field (0) shadows the reset() method, so it returns 0 and resets nothing")
       limiter = RateLimiter("ctor:reset", 1, 60)
       limiter.allowed
       assert_eq(limiter.reset(), true)

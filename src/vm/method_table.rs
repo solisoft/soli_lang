@@ -112,7 +112,7 @@ use std::rc::Rc;
 
 use crate::error::RuntimeError;
 use crate::interpreter::executor::calls::string_methods::{
-    downcase_string, identity_string, reuse_or_slice, split_to_values, upcase_string,
+    chomp, downcase_string, identity_string, reuse_or_slice, split_to_values, upcase_string,
 };
 use crate::interpreter::value::{
     hash_get_value, HashKey, HashPairs, SoliStr, StrKey, SymKey, Value,
@@ -156,12 +156,7 @@ pub fn string_method_zero_arg(s: &SoliStr, mid: MethodId) -> Option<Value> {
         }
         13 => {
             // chomp
-            let r = s
-                .strip_suffix('\n')
-                .or_else(|| s.strip_suffix("\r\n"))
-                .or_else(|| s.strip_suffix('\r'))
-                .unwrap_or(s.as_str());
-            Some(reuse_or_slice(s, r))
+            Some(reuse_or_slice(s, chomp(s)))
         }
         14 => {
             // reverse
@@ -1071,6 +1066,7 @@ mod tests {
         assert_eq!(text("  pad me  ", "rstrip"), "  pad me");
         assert_eq!(text("line\r", "chomp"), "line");
         assert_eq!(text("line\n", "chomp"), "line");
+        assert_eq!(text("line\r\n", "chomp"), "line");
         assert_eq!(text("Mixed Case", "upcase"), "MIXED CASE");
         assert_eq!(text("Mixed Case", "downcase"), "mixed case");
         assert_eq!(text("école", "upcase"), "ÉCOLE");

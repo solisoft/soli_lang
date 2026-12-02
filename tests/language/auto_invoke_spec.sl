@@ -89,7 +89,7 @@ describe("Auto-invoke on Array methods") do
   end
 
   test("join with its separator omitted") do
-    pending("bug: arr.join without parens returns a bound Method instead of calling join()")
+    pending("bug #1196: arr.join without parens returns a bound Method instead of calling join()")
     assert_eq(["a", "b"].join, "ab")
   end
 
@@ -215,7 +215,7 @@ describe("Auto-invoke on user-defined methods") do
   end
 
   test("a zero-parameter lambda field is read, not invoked") do
-    pending("bug: `action = box.action` calls a zero-parameter lambda field; only type(box.action) sees the Function")
+    pending("bug #1196: `action = box.action` calls a zero-parameter lambda field; only type(box.action) sees the Function")
     box = new ActionBox(fn() { "called" })
     assert_eq(type(box.action), "Function")
     action = box.action

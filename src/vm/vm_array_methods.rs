@@ -429,32 +429,7 @@ impl Vm {
                 if !args.is_empty() {
                     return Err(RuntimeError::wrong_arity(0, args.len(), span));
                 }
-                let items = arr.borrow();
-                let mut has_float = false;
-                let mut has_decimal = false;
-                let mut total_i = 0i64;
-                let mut total_f = 0.0f64;
-                for item in items.iter() {
-                    match item {
-                        Value::Int(n) => total_i += n,
-                        Value::Float(n) => {
-                            has_float = true;
-                            total_f += n;
-                        }
-                        Value::Decimal(d) => {
-                            has_decimal = true;
-                            total_f += d.to_f64();
-                        }
-                        _ => {
-                            return Err(RuntimeError::type_error("sum expects numeric array", span))
-                        }
-                    }
-                }
-                if has_float || has_decimal {
-                    Ok(Value::Float(total_i as f64 + total_f))
-                } else {
-                    Ok(Value::Int(total_i))
-                }
+                crate::interpreter::executor::calls::array_ops::sum(&arr.borrow(), span)
             }
             // One definition for both engines (`array_ops::min_or_max`).
             "min" | "max" => {
@@ -1286,7 +1261,7 @@ impl Vm {
 fn is_blank(value: &Value) -> bool {
     match value {
         Value::Null => true,
-        Value::String(s) => s.is_empty(),
+        Value::String(s) => s.trim().is_empty(),
         Value::Array(a) => a.borrow().is_empty(),
         Value::Hash(h) => h.borrow().is_empty(),
         _ => false,

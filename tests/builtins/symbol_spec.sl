@@ -42,7 +42,7 @@ describe("symbol literals") do
   end
 
   test("is_a? names the symbol type") do
-    pending("bug: Symbol#is_a? is in the method registry but raises \"symbol does not support methods\"")
+    pending("bug #1196: Symbol#is_a? is in the method registry but raises \"symbol does not support methods\"")
     assert(:name.is_a?("symbol"))
   end
 end
@@ -87,7 +87,6 @@ describe("symbols as hash keys") do
   end
 
   test("survive to_json") do
-    pending("bug: to_json drops symbol keys, {:a => 1}.to_json is \"{}\"")
     assert_eq({:a => 1}.to_json, "{\"a\":1}")
   end
 
@@ -125,7 +124,6 @@ describe("symbols in expressions") do
   end
 
   test("sort orders symbols by name") do
-    pending("bug: Array#sort leaves symbols in their original order ([:b, :a].sort() is [:b, :a])")
     assert_eq([:b, :a].sort(), [:a, :b])
   end
 end

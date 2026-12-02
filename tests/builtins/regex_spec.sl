@@ -24,7 +24,6 @@ describe("Regex.matches") do
   end
 
   test("compiles a pattern with two \\w groups") do
-    pending("bug: \"(\\\\w+)@(\\\\w+)\" fails with \"Compiled regex exceeds size limit of 100000 bytes\"")
     assert(Regex.matches("(\\w+)@(\\w+)", "a@b"))
   end
 end
