@@ -4474,12 +4474,13 @@ mod decimal_tests {
     }
 
     /// A literal's precision is the digits written after its point, also
-    /// past the 28 places the value keeps: the two literals below print
-    /// alike and compare unequal, on both engines.
+    /// past the 28 places the value keeps. Equality is by value: the two long
+    /// literals below print alike and are equal, on both engines.
     #[test]
     fn a_decimal_literal_keeps_the_precision_it_was_written_with() {
         let price = DecimalValue::from_literal("19.99").expect("19.99");
         assert_eq!(price, DecimalValue(Decimal::from_str("19.99").unwrap(), 2));
+        assert_eq!(price.precision(), 2);
         assert_eq!(DecimalValue::from_literal("1.00").unwrap().precision(), 2);
         assert_eq!(DecimalValue::from_literal("-2.5").unwrap().precision(), 1);
 
@@ -4487,8 +4488,12 @@ mod decimal_tests {
         assert_eq!(long.precision(), 32);
         assert_eq!(long.to_string(), "1.1234567890123456789012345679");
         let rounded = DecimalValue::from_literal("1.1234567890123456789012345679").unwrap();
-        assert_eq!(long.value(), rounded.value());
-        assert_ne!(long, rounded);
+        assert_eq!(rounded.precision(), 28);
+        assert_eq!(long, rounded);
+        assert_eq!(
+            DecimalValue::from_literal("19.90"),
+            DecimalValue::from_literal("19.9")
+        );
     }
 
     #[test]
