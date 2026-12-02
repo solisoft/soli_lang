@@ -1,5 +1,6 @@
 //! Core runtime data structures for the Solilang interpreter and VM.
 
+pub mod call_shape;
 pub mod deadline;
 pub mod environment;
 pub mod hidden_class;

@@ -17,7 +17,18 @@
 # The last error is re-raised when every attempt fails.
 
 class Retry
+    # An option neither method reads: a misspelt one left the default.
+    static def _check(name, opts, known)
+        for key in opts.keys
+            if !known.contains(key)
+                throw "Retry." + name + "() has no option \"" + str(key) + "\" (options: " + known.join(", ") + ")";
+            end
+        end
+        opts
+    end
+
     static def with_backoff(block, opts = {})
+        Retry._check("with_backoff", opts, ["attempts", "base_delay", "max_delay", "factor"]);
         # `??` (nil-coalescing), not `||`: with `||` a supplied 0 is falsey and
         # silently became the default, so `{"attempts": 0}` ran 3 times and
         # `{"base_delay": 0}` slept 0.5s. Config-driven zeros are ordinary.
@@ -72,6 +83,7 @@ class Retry
     # max_delay entirely and retried at a constant 0.25s, so a long deadline
     # meant hundreds of tight retries against a service that was already down.
     static def within(block, opts = {})
+        Retry._check("within", opts, ["deadline", "base_delay", "max_delay", "factor"]);
         # See `with_backoff`: `??` so a supplied 0 means 0. `{"deadline": 0}`
         # used to wait the full default 10 seconds.
         let deadline_secs = opts["deadline"] ?? 10;

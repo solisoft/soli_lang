@@ -1,5 +1,6 @@
 //! Core Model types, registry, and database configuration.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1379,6 +1380,8 @@ pub(super) fn build_uploader_config_from_args(
         None => return Err("uploader() requires an options hash".to_string()),
     };
 
+    super::uploaders::check_options(&format!("uploader(\"{name}\")"), &options, true)?;
+
     let mut multiple = false;
     let mut content_types: Vec<String> = Vec::new();
     let mut max_size: Option<u64> = None;
@@ -1616,6 +1619,10 @@ pub(super) fn build_attached_config_from_args(
             ))
         }
     };
+
+    if let Some(options) = &options {
+        super::uploaders::check_options(&format!("has_*_attached(\"{name}\")"), options, false)?;
+    }
 
     let mut content_types: Vec<String> = Vec::new();
     let mut max_size: Option<u64> = None;
@@ -2243,9 +2250,11 @@ impl Model {
         // server round-trip. Reorder rows from similar/graph_rag/hybrid by a phrase.
         env.define(
             "rerank".to_string(),
-            Value::NativeFunction(NativeFunction::new("rerank", None, |args| {
-                super::rerank::exec_rerank(args)
-            })),
+            Value::NativeFunction(NativeFunction::checked(
+                "rerank",
+                CallShape::up_to(3),
+                super::rerank::exec_rerank,
+            )),
         );
 
         // llm_generate(system, user) -> String
@@ -2502,6 +2511,12 @@ fn number_to_value(n: serde_json::Number) -> Value {
 /// in-memory instance's field value and `_rev` so subsequent reads observe
 /// the same state the DB now holds.
 pub(super) fn apply_field_delta(args: &[Value], sign: i64, op_name: &str) -> Result<Value, String> {
+    if args.len() > 3 {
+        return Err(format!(
+            "{op_name}() takes at most 2 arguments, got {}",
+            args.len() - 1
+        ));
+    }
     let instance = match &args[0] {
         Value::Instance(inst) => inst.clone(),
         _ => return Err("Expected instance".to_string()),
@@ -2920,77 +2935,80 @@ pub fn register_model_builtins(env: &mut Environment) {
     // [Class, Hash].
     env.define(
         "timeseries".to_string(),
-        Value::NativeFunction(NativeFunction::new("timeseries", None, |args| {
-            use crate::interpreter::value::HashKey;
-            let class_name = get_class_name_from_class(args)?;
-            let collection = class_name_to_collection(&class_name);
+        Value::NativeFunction(NativeFunction::checked(
+            "timeseries",
+            CallShape::up_to(2),
+            |args| {
+                use crate::interpreter::value::HashKey;
+                let class_name = get_class_name_from_class(args)?;
+                let collection = class_name_to_collection(&class_name);
 
-            let mut spec = super::registry::TimeseriesSpec::default();
-            if let Some(opts) = args.get(1) {
-                let hash = match opts {
-                    Value::Hash(h) => h.clone(),
-                    other => {
-                        return Err(format!(
+                let mut spec = super::registry::TimeseriesSpec::default();
+                if let Some(opts) = args.get(1) {
+                    let hash = match opts {
+                        Value::Hash(h) => h.clone(),
+                        other => {
+                            return Err(format!(
                             "timeseries options must be a hash (retention:, timestamp:), got {}",
                             other.type_name()
                         ))
-                    }
-                };
-                for (k, v) in hash.borrow().iter() {
-                    let key = match k {
-                        HashKey::String(s) => s.to_string(),
-                        _ => {
-                            return Err(
-                                "timeseries options must be retention: or timestamp:".to_string()
-                            )
                         }
                     };
-                    match key.as_str() {
-                        "retention" => {
-                            let val = match v {
-                                Value::String(s) => s.to_string(),
-                                other => {
-                                    return Err(format!(
-                                        "timeseries retention: must be a duration string \
+                    for (k, v) in hash.borrow().iter() {
+                        let key = match k {
+                            HashKey::String(s) => s.to_string(),
+                            _ => {
+                                return Err("timeseries options must be retention: or timestamp:"
+                                    .to_string())
+                            }
+                        };
+                        match key.as_str() {
+                            "retention" => {
+                                let val = match v {
+                                    Value::String(s) => s.to_string(),
+                                    other => {
+                                        return Err(format!(
+                                            "timeseries retention: must be a duration string \
                                          like \"30d\", got {}",
-                                        other.type_name()
-                                    ))
-                                }
-                            };
-                            validate_retention_duration(&val)?;
-                            spec.retention = Some(val);
-                        }
-                        "timestamp" => {
-                            let val = match v {
-                                Value::String(s) => s.to_string(),
-                                Value::Symbol(s) => s.to_string(),
-                                other => {
-                                    return Err(format!(
-                                        "timeseries timestamp: must be a field name, got {}",
-                                        other.type_name()
-                                    ))
-                                }
-                            };
-                            validate_field_name(&val, "timeseries")?;
-                            spec.timestamp_field = Some(val);
-                        }
-                        other => {
-                            return Err(format!(
-                                "timeseries: unknown option '{}': expected retention: or \
+                                            other.type_name()
+                                        ))
+                                    }
+                                };
+                                validate_retention_duration(&val)?;
+                                spec.retention = Some(val);
+                            }
+                            "timestamp" => {
+                                let val = match v {
+                                    Value::String(s) => s.to_string(),
+                                    Value::Symbol(s) => s.to_string(),
+                                    other => {
+                                        return Err(format!(
+                                            "timeseries timestamp: must be a field name, got {}",
+                                            other.type_name()
+                                        ))
+                                    }
+                                };
+                                validate_field_name(&val, "timeseries")?;
+                                spec.timestamp_field = Some(val);
+                            }
+                            other => {
+                                return Err(format!(
+                                    "timeseries: unknown option '{}': expected retention: or \
                                  timestamp:",
-                                other
-                            ))
+                                    other
+                                ))
+                            }
                         }
                     }
                 }
-            }
 
-            let mut metadata = get_or_create_metadata(&class_name);
-            metadata.timeseries = Some(spec);
-            update_metadata(&class_name, metadata);
-            super::registry::register_collection_type(&collection, "timeseries");
-            Ok(Value::Null)
-        })),
+                let mut metadata = get_or_create_metadata(&class_name);
+                metadata.timeseries = Some(spec);
+                update_metadata(&class_name, metadata);
+                super::registry::register_collection_type(&collection, "timeseries");
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // columnar [compression: "lz4"|"none"] — mark the model as backed by the
@@ -3056,86 +3074,90 @@ pub fn register_model_builtins(env: &mut Environment) {
     // whitelist because unknown types silently degrade to String there.
     env.define(
         "column".to_string(),
-        Value::NativeFunction(NativeFunction::new("column", None, |args| {
-            use crate::interpreter::value::HashKey;
-            let class_name = get_class_name_from_class(args)?;
+        Value::NativeFunction(NativeFunction::checked(
+            "column",
+            CallShape::up_to(4),
+            |args| {
+                use crate::interpreter::value::HashKey;
+                let class_name = get_class_name_from_class(args)?;
 
-            let name = match args.get(1) {
-                Some(Value::String(s)) => s.to_string(),
-                Some(Value::Symbol(s)) => s.to_string(),
-                _ => {
-                    return Err(
-                        "column expects a name and a type, e.g. column \"url\", \"string\""
-                            .to_string(),
-                    )
-                }
-            };
-            validate_field_name(&name, "column")?;
+                let name = match args.get(1) {
+                    Some(Value::String(s)) => s.to_string(),
+                    Some(Value::Symbol(s)) => s.to_string(),
+                    _ => {
+                        return Err(
+                            "column expects a name and a type, e.g. column \"url\", \"string\""
+                                .to_string(),
+                        )
+                    }
+                };
+                validate_field_name(&name, "column")?;
 
-            let data_type = match args.get(2) {
-                Some(Value::String(s)) => s.to_lowercase().to_string(),
-                Some(Value::Symbol(s)) => s.to_lowercase().to_string(),
-                _ => {
+                let data_type = match args.get(2) {
+                    Some(Value::String(s)) => s.to_lowercase().to_string(),
+                    Some(Value::Symbol(s)) => s.to_lowercase().to_string(),
+                    _ => {
+                        return Err(format!(
+                            "column \"{}\" requires a type: one of {}",
+                            name,
+                            super::columnar::COLUMN_TYPES.join(", ")
+                        ))
+                    }
+                };
+                if !super::columnar::COLUMN_TYPES.contains(&data_type.as_str()) {
                     return Err(format!(
-                        "column \"{}\" requires a type: one of {}",
+                        "column \"{}\": unknown type {:?} — expected one of {}",
                         name,
+                        data_type,
                         super::columnar::COLUMN_TYPES.join(", ")
-                    ))
+                    ));
                 }
-            };
-            if !super::columnar::COLUMN_TYPES.contains(&data_type.as_str()) {
-                return Err(format!(
-                    "column \"{}\": unknown type {:?} — expected one of {}",
-                    name,
-                    data_type,
-                    super::columnar::COLUMN_TYPES.join(", ")
-                ));
-            }
 
-            let mut nullable = false;
-            let mut indexed = false;
-            if let Some(Value::Hash(opts)) = args.get(3) {
-                for (k, v) in opts.borrow().iter() {
-                    let key = match k {
-                        HashKey::String(s) => s.to_string(),
-                        _ => continue,
-                    };
-                    let flag = match v {
-                        Value::Bool(b) => *b,
-                        other => {
-                            return Err(format!(
-                                "column \"{}\" option {} must be a bool, got {}",
-                                name,
-                                key,
-                                other.type_name()
-                            ))
-                        }
-                    };
-                    match key.as_str() {
-                        "nullable" => nullable = flag,
-                        "indexed" => indexed = flag,
-                        other => {
-                            return Err(format!(
-                                "column \"{}\": unknown option '{}': expected nullable: or \
+                let mut nullable = false;
+                let mut indexed = false;
+                if let Some(Value::Hash(opts)) = args.get(3) {
+                    for (k, v) in opts.borrow().iter() {
+                        let key = match k {
+                            HashKey::String(s) => s.to_string(),
+                            _ => continue,
+                        };
+                        let flag = match v {
+                            Value::Bool(b) => *b,
+                            other => {
+                                return Err(format!(
+                                    "column \"{}\" option {} must be a bool, got {}",
+                                    name,
+                                    key,
+                                    other.type_name()
+                                ))
+                            }
+                        };
+                        match key.as_str() {
+                            "nullable" => nullable = flag,
+                            "indexed" => indexed = flag,
+                            other => {
+                                return Err(format!(
+                                    "column \"{}\": unknown option '{}': expected nullable: or \
                                  indexed:",
-                                name, other
-                            ))
+                                    name, other
+                                ))
+                            }
                         }
                     }
                 }
-            }
 
-            super::registry::add_columnar_column(
-                &class_name,
-                super::registry::ColumnarColumnDef {
-                    name,
-                    data_type,
-                    nullable,
-                    indexed,
-                },
-            );
-            Ok(Value::Null)
-        })),
+                super::registry::add_columnar_column(
+                    &class_name,
+                    super::registry::ColumnarColumnDef {
+                        name,
+                        data_type,
+                        nullable,
+                        indexed,
+                    },
+                );
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // vector_index "embedding", dimension: 1536[, metric:, m:,
@@ -3293,45 +3315,50 @@ pub fn register_model_builtins(env: &mut Environment) {
     // {lat, lon} field; enables Model.near() / Model.within().
     env.define(
         "geo_index".to_string(),
-        Value::NativeFunction(NativeFunction::new("geo_index", None, |args| {
-            use crate::interpreter::value::HashKey;
-            let class_name = get_class_name_from_class(args)?;
+        Value::NativeFunction(NativeFunction::checked(
+            "geo_index",
+            CallShape::up_to(3),
+            |args| {
+                use crate::interpreter::value::HashKey;
+                let class_name = get_class_name_from_class(args)?;
 
-            let field = match args.get(1) {
-                Some(Value::String(s)) => s.to_string(),
-                Some(Value::Symbol(s)) => s.to_string(),
-                _ => {
-                    return Err(
-                        "geo_index expects a field name, e.g. geo_index \"location\"".to_string(),
-                    )
-                }
-            };
-            validate_field_name(&field, "geo_index")?;
+                let field = match args.get(1) {
+                    Some(Value::String(s)) => s.to_string(),
+                    Some(Value::Symbol(s)) => s.to_string(),
+                    _ => {
+                        return Err(
+                            "geo_index expects a field name, e.g. geo_index \"location\""
+                                .to_string(),
+                        )
+                    }
+                };
+                validate_field_name(&field, "geo_index")?;
 
-            let mut name: Option<String> = None;
-            if let Some(Value::Hash(opts)) = args.get(2) {
-                for (k, v) in opts.borrow().iter() {
-                    match (k, v) {
-                        (HashKey::String(key), Value::String(s)) if key.as_str() == "name" => {
-                            validate_field_name(s, "geo_index")?;
-                            name = Some(s.to_string());
+                let mut name: Option<String> = None;
+                if let Some(Value::Hash(opts)) = args.get(2) {
+                    for (k, v) in opts.borrow().iter() {
+                        match (k, v) {
+                            (HashKey::String(key), Value::String(s)) if key.as_str() == "name" => {
+                                validate_field_name(s, "geo_index")?;
+                                name = Some(s.to_string());
+                            }
+                            (HashKey::String(key), _) => {
+                                return Err(format!("geo_index: unknown option '{}'", key))
+                            }
+                            _ => {}
                         }
-                        (HashKey::String(key), _) => {
-                            return Err(format!("geo_index: unknown option '{}'", key))
-                        }
-                        _ => {}
                     }
                 }
-            }
-            super::registry::add_geo_index(
-                &class_name,
-                super::registry::GeoIndexDef {
-                    name: name.unwrap_or_else(|| format!("geo_{}", field)),
-                    field,
-                },
-            );
-            Ok(Value::Null)
-        })),
+                super::registry::add_geo_index(
+                    &class_name,
+                    super::registry::GeoIndexDef {
+                        name: name.unwrap_or_else(|| format!("geo_{}", field)),
+                        field,
+                    },
+                );
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // index "email", unique: true / index ["tenant_id", "email"], type:
@@ -3609,21 +3636,29 @@ pub fn register_model_builtins(env: &mut Environment) {
     );
     env.define(
         "has_one_attached".to_string(),
-        Value::NativeFunction(NativeFunction::new("has_one_attached", None, |args| {
-            let class_name = get_class_name_from_class(args)?;
-            let config = build_attached_config_from_args(&class_name, args, false)?;
-            register_uploader(&class_name, config);
-            Ok(Value::Null)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "has_one_attached",
+            CallShape::up_to(3),
+            |args| {
+                let class_name = get_class_name_from_class(args)?;
+                let config = build_attached_config_from_args(&class_name, args, false)?;
+                register_uploader(&class_name, config);
+                Ok(Value::Null)
+            },
+        )),
     );
     env.define(
         "has_many_attached".to_string(),
-        Value::NativeFunction(NativeFunction::new("has_many_attached", None, |args| {
-            let class_name = get_class_name_from_class(args)?;
-            let config = build_attached_config_from_args(&class_name, args, true)?;
-            register_uploader(&class_name, config);
-            Ok(Value::Null)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "has_many_attached",
+            CallShape::up_to(3),
+            |args| {
+                let class_name = get_class_name_from_class(args)?;
+                let config = build_attached_config_from_args(&class_name, args, true)?;
+                register_uploader(&class_name, config);
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // model_uploader_config(class_name, field) - Read an uploader config from
@@ -3734,25 +3769,29 @@ pub fn register_model_builtins(env: &mut Environment) {
         let rel_type = rel_type.clone();
         env.define(
             method_name.clone(),
-            Value::NativeFunction(NativeFunction::new(&method_name, None, move |args| {
-                let class_name = get_class_name_from_class(args)?;
-                let name = arg_str_or_sym(args, 1, "relation", "name")?;
+            Value::NativeFunction(NativeFunction::checked(
+                &method_name,
+                CallShape::up_to(3),
+                move |args| {
+                    let class_name = get_class_name_from_class(args)?;
+                    let name = arg_str_or_sym(args, 1, "relation", "name")?;
 
-                let options = parse_relation_options(args.get(2), &rel_type)?;
+                    let options = parse_relation_options(args.get(2), &rel_type)?;
 
-                let relation = build_relation(&class_name, &name, rel_type.clone(), &options);
-                register_relation(&class_name, relation);
-                Ok(Value::Null)
-            })),
+                    let relation = build_relation(&class_name, &name, rel_type.clone(), &options);
+                    register_relation(&class_name, relation);
+                    Ok(Value::Null)
+                },
+            )),
         );
     }
 
     // has_and_belongs_to_many global function
     env.define(
         "has_and_belongs_to_many".to_string(),
-        Value::NativeFunction(NativeFunction::new(
+        Value::NativeFunction(NativeFunction::checked(
             "has_and_belongs_to_many",
-            None,
+            CallShape::up_to(3),
             |args| {
                 let class_name = get_class_name_from_class(args)?;
                 let name = arg_str_or_sym(args, 1, "has_and_belongs_to_many", "name")?;

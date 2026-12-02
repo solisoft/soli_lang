@@ -1,5 +1,6 @@
 //! Request helper functions for Rails-like E2E controller testing.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -84,79 +85,115 @@ pub fn register_request_helpers(env: &mut Environment) {
 
     env.define(
         "get".to_string(),
-        Value::NativeFunction(NativeFunction::new("get", None, |args| {
-            let path = arg_string(args, 0, "get(path)")?;
-            let options = args.get(2).cloned();
-            http_request("GET", &path, None, None, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "get",
+            CallShape::up_to(3),
+            |args| {
+                let path = arg_string(args, 0, "get(path)")?;
+                // `get(path, options)`, or `get(path, nil, options)` as `post` has it.
+                let options = args
+                    .get(2)
+                    .or_else(|| args.get(1).filter(|v| !matches!(v, Value::Null)))
+                    .cloned();
+                http_request("GET", &path, None, None, options)
+            },
+        )),
     );
 
     env.define(
         "post".to_string(),
-        Value::NativeFunction(NativeFunction::new("post", None, |args| {
-            let path = arg_string(args, 0, "post(path, data)")?;
-            let data = args.get(1).cloned();
-            let options = args.get(2).cloned();
-            http_request("POST", &path, None, data, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "post",
+            CallShape::up_to(3),
+            |args| {
+                let path = arg_string(args, 0, "post(path, data)")?;
+                let data = args.get(1).cloned();
+                let options = args.get(2).cloned();
+                http_request("POST", &path, None, data, options)
+            },
+        )),
     );
 
     env.define(
         "put".to_string(),
-        Value::NativeFunction(NativeFunction::new("put", None, |args| {
-            let path = arg_string(args, 0, "put(path, data)")?;
-            let data = args.get(1).cloned();
-            let options = args.get(2).cloned();
-            http_request("PUT", &path, None, data, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "put",
+            CallShape::up_to(3),
+            |args| {
+                let path = arg_string(args, 0, "put(path, data)")?;
+                let data = args.get(1).cloned();
+                let options = args.get(2).cloned();
+                http_request("PUT", &path, None, data, options)
+            },
+        )),
     );
 
     env.define(
         "patch".to_string(),
-        Value::NativeFunction(NativeFunction::new("patch", None, |args| {
-            let path = arg_string(args, 0, "patch(path, data)")?;
-            let data = args.get(1).cloned();
-            let options = args.get(2).cloned();
-            http_request("PATCH", &path, None, data, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "patch",
+            CallShape::up_to(3),
+            |args| {
+                let path = arg_string(args, 0, "patch(path, data)")?;
+                let data = args.get(1).cloned();
+                let options = args.get(2).cloned();
+                http_request("PATCH", &path, None, data, options)
+            },
+        )),
     );
 
     env.define(
         "delete".to_string(),
-        Value::NativeFunction(NativeFunction::new("delete", None, |args| {
-            let path = arg_string(args, 0, "delete(path)")?;
-            let options = args.get(1).cloned();
-            http_request("DELETE", &path, None, None, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "delete",
+            CallShape::up_to(2),
+            |args| {
+                let path = arg_string(args, 0, "delete(path)")?;
+                let options = args.get(1).cloned();
+                http_request("DELETE", &path, None, None, options)
+            },
+        )),
     );
 
     env.define(
         "head".to_string(),
-        Value::NativeFunction(NativeFunction::new("head", None, |args| {
-            let path = arg_string(args, 0, "head(path)")?;
-            let options = args.get(1).cloned();
-            http_request("HEAD", &path, None, None, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "head",
+            CallShape::up_to(2),
+            |args| {
+                let path = arg_string(args, 0, "head(path)")?;
+                let options = args.get(1).cloned();
+                http_request("HEAD", &path, None, None, options)
+            },
+        )),
     );
 
     env.define(
         "options".to_string(),
-        Value::NativeFunction(NativeFunction::new("options", None, |args| {
-            let path = arg_string(args, 0, "options(path)")?;
-            let options = args.get(1).cloned();
-            http_request("OPTIONS", &path, None, None, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "options",
+            CallShape::up_to(2),
+            |args| {
+                let path = arg_string(args, 0, "options(path)")?;
+                let options = args.get(1).cloned();
+                http_request("OPTIONS", &path, None, None, options)
+            },
+        )),
     );
 
     env.define(
         "request".to_string(),
-        Value::NativeFunction(NativeFunction::new("request", None, |args| {
-            let method = arg_string(args, 0, "request(method, path)")?;
-            let path = arg_string(args, 1, "request(method, path)")?;
-            let body = args.get(2).cloned();
-            let options = args.get(3).cloned();
-            http_request(&method, &path, None, body, options)
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "request",
+            CallShape::up_to(4),
+            |args| {
+                let method = arg_string(args, 0, "request(method, path)")?;
+                let path = arg_string(args, 1, "request(method, path)")?;
+                let body = args.get(2).cloned();
+                let options = args.get(3).cloned();
+                http_request(&method, &path, None, body, options)
+            },
+        )),
     );
 
     env.define(

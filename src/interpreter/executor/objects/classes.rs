@@ -71,8 +71,8 @@ impl Interpreter {
     /// Fields first (inherited ones included), then the constructor: the
     /// class's own or the nearest inherited one, else a native constructor
     /// (`__construct__`, e.g. `Error`'s message). Arguments bind positionally,
-    /// then by name, then from defaults. With no constructor at all the
-    /// arguments are ignored, as they always were.
+    /// then by name, then from defaults. With no constructor at all there is
+    /// nothing to bind them to, and they are refused.
     pub(crate) fn instantiate_class(
         &mut self,
         class: &Rc<crate::interpreter::value::Class>,
@@ -303,6 +303,10 @@ impl Interpreter {
             init_args.push(Value::Instance(instance.clone()));
             init_args.extend(positional_args);
             (init.func)(&init_args).map_err(|e| RuntimeError::new(e, span))?;
+        } else if let Some(refusal) =
+            class.argument_refusal(positional_args.len() + named_args.len())
+        {
+            return Err(RuntimeError::type_error(refusal, span));
         }
         Ok(())
     }

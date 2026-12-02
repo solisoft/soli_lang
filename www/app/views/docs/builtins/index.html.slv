@@ -7,6 +7,9 @@
         <p class="text-xl text-gray-300 leading-8">
             Complete reference for all 170+ built-in functions in Soli. From I/O and string manipulation to HTTP requests, cryptography, testing utilities, caching, rate limiting, and security headers.
         </p>
+        <p class="text-gray-400 mt-4 leading-7">
+            A builtin refuses what it does not read: an argument too many, an option it has none of (<code class="text-cyan-400">HTTP.get() has no option "timeuot", did you mean "timeout"?</code>) and an option of another type raise on both engines. Hashes that hold your data, such as attributes, locals, headers or JWT claims, take any key.
+        </p>
     </div>
 
     <!-- Quick Navigation -->

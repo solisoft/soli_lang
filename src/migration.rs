@@ -889,6 +889,11 @@ class MigrationDb {{
     # SoliDB-shaped index call, so a shared migration keeps working on SQL.
     fn create_index(table: String, name: String, fields: Any, options: Any = null) -> Any {{
         let opts = {{ "name": name }};
+        for key in (options ?? {{}}).keys {{
+            if (!["unique", "type", "sparse"].contains(key)) {{
+                throw "create_index() has no option \"" + str(key) + "\" (options: unique, type, sparse)";
+            }}
+        }}
         if (options != null && options["unique"] == true) {{
             opts["unique"] = true;
         }}

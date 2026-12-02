@@ -412,7 +412,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
         "transaction".to_string(),
         Rc::new(NativeFunction::new(
             "Model.transaction",
-            Some(1),
+            Some(2),
             |args| match args.get(1) {
                 Some(Value::String(s)) => {
                     use super::crud::exec_transaction_sdbql;

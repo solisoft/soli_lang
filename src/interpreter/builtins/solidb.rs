@@ -1,5 +1,6 @@
 //! SoliDB client built-in functions.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -521,6 +522,29 @@ fn register_global_solidb_functions(env: &mut Environment) {
     );
 }
 
+/// What the calls with options accept. An index declared `{"uniqe": true}` was
+/// created without being unique.
+fn call_shape(method: &str) -> Option<CallShape> {
+    let shape = match method {
+        "create_columnar" => CallShape::up_to(3).hash_options(2, "compression:String"),
+        "create_counter" => CallShape::up_to(3).options(
+            2,
+            "start:Int reset:String timezone:String prefix:String suffix:String padding:Int \
+             durable:Bool",
+        ),
+        // `sparse` never did anything and is in migrations already run.
+        "create_index" => CallShape::up_to(4).hash_options(3, "unique:Bool type:String sparse"),
+        "create_vector_index" => {
+            CallShape::up_to(5).hash_options(4, "metric:String quantization:String")
+        }
+        "create_foreign_key" => {
+            CallShape::up_to(4).options(3, "name:String on_delete:String by:String")
+        }
+        _ => return None,
+    };
+    Some(shape.of_a_method())
+}
+
 fn register_solidb_class(env: &mut Environment) {
     // Each instance method is registered twice from the same closure: as a
     // standalone `solidb_<name>` global (legacy / explicit form) and as a
@@ -604,6 +628,10 @@ fn register_solidb_class(env: &mut Environment) {
                         "solidb_{}() requires at least {} argument(s)",
                         method, arity
                     ));
+                }
+
+                if let Some(shape) = call_shape(&method) {
+                    shape.check(&method, args)?;
                 }
 
                 let instance_rc = match &args[0] {
@@ -1190,14 +1218,14 @@ fn register_solidb_class(env: &mut Environment) {
                                 let borrowed = arr.borrow();
                                 borrowed
                                     .iter()
-                                    .filter_map(|v| {
-                                        if let Value::String(s) = v {
-                                            Some(s.to_string())
-                                        } else {
-                                            None
-                                        }
+                                    .map(|v| match v {
+                                        Value::String(s) | Value::Symbol(s) => Ok(s.to_string()),
+                                        other => Err(format!(
+                                            "create_index() expects string fields, got {}",
+                                            other.type_name()
+                                        )),
                                     })
-                                    .collect()
+                                    .collect::<Result<_, String>>()?
                             }
                             Value::String(s) => vec![s.clone().to_string()],
                             other => {

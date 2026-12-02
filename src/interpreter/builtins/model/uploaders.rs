@@ -88,6 +88,22 @@ pub fn get_uploaders(class_name: &str) -> Vec<UploaderConfig> {
     })
 }
 
+/// Refuse an option an attachment does not read, or one of the wrong type:
+/// `"max_size": "5mb"` was no limit, a misspelt `encrypted` a plaintext blob.
+pub fn check_options(
+    what: &str,
+    options: &crate::interpreter::value::HashPairs,
+    multiple: bool,
+) -> Result<(), String> {
+    use crate::interpreter::call_shape::Options;
+    const ATTACHED: &str = "content_types:Array max_size:Int collection:String format:String \
+         quality:Int max_width:Int max_height:Int service:String encrypted:Bool";
+    const UPLOADER: &str = "multiple:Bool content_types:Array max_size:Int collection:String \
+         format:String quality:Int max_width:Int max_height:Int service:String encrypted:Bool";
+    let known = if multiple { UPLOADER } else { ATTACHED };
+    Options::parse(known).check(what, options)
+}
+
 /// Read a string-valued field from an Instance — convenience for native
 /// helpers that need to inspect an instance's blob-id columns. Returns
 /// `None` for missing fields, null values, or non-string values.

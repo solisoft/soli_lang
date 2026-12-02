@@ -238,8 +238,8 @@ where ne int on bool	*	["f1", "f2", "f3"]
 where key	*	[["f2"], ["f1", "f3"]]
 where hash eq	*	!where() eq on "m" expects a scalar
 where dotted	*	!where(): invalid field name for SQL: "m.a"
-where decimal	*	!where() gt on "f" expects a scalar
-where decimal eq	*	!where() operator hash for "f" is empty. Use gt/gte/lt/lte/ne/like/ilike/in.
+where decimal	*	[]	stored and bound as text (to decide)
+where decimal eq	*	[]	stored and bound as text (to decide)
 count gt	*	2
 exists gt	*	[true, false]
 delete_all gt	*	1

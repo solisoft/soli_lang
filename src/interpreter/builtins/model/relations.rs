@@ -108,30 +108,76 @@ fn option_string(value: &Value) -> Option<String> {
     }
 }
 
+/// The name an option gives, or `nil` as if it were left out.
+fn named(option: &str, value: &Value) -> Result<Option<String>, String> {
+    match option_string(value) {
+        None if !matches!(value, Value::Null) => Err(format!(
+            "`{option}:` expects a name, got {}",
+            value.type_name()
+        )),
+        name => Ok(name),
+    }
+}
+
+fn relation_option_names(kind: &RelationType) -> &'static [&'static str] {
+    match kind {
+        RelationType::HasMany => &[
+            "class_name",
+            "foreign_key",
+            "dependent",
+            "through",
+            "source",
+            "as",
+        ],
+        RelationType::HasOne => &["class_name", "foreign_key", "dependent", "as"],
+        RelationType::BelongsTo | RelationType::Polymorphic => {
+            &["class_name", "foreign_key", "counter_cache", "polymorphic"]
+        }
+        RelationType::HasAndBelongsToMany => &[
+            "class_name",
+            "foreign_key",
+            "association_foreign_key",
+            "join_table",
+        ],
+    }
+}
+
 /// Parse the optional trailing options hash of a relation DSL call.
-/// Unknown keys stay silently ignored (back-compat); the new option keys
-/// validate their host relation kind and value shape, raising at class-load
-/// time with an actionable message.
+/// An unknown key, a key of another relation kind or a value of the wrong
+/// shape raises at class-load time: a misspelt `dependent:` was a relation
+/// whose rows stayed behind.
 pub fn parse_relation_options(
     arg: Option<&Value>,
     kind: &RelationType,
 ) -> Result<RelationOptions, String> {
     let mut options = RelationOptions::default();
-    let Some(Value::Hash(hash)) = arg else {
-        return Ok(options);
+    let hash = match arg {
+        None | Some(Value::Null) => return Ok(options),
+        Some(Value::Hash(hash)) => hash,
+        Some(other) => {
+            return Err(format!(
+                "a relation takes its options as a hash, got {}",
+                other.type_name()
+            ))
+        }
     };
 
     use crate::interpreter::value::HashKey;
     for (k, v) in hash.borrow().iter() {
-        let HashKey::String(key) = k else { continue };
+        let HashKey::String(key) = k else {
+            return Err(format!(
+                "a relation option is a string, not the symbol or value {}",
+                k.json_key()
+            ));
+        };
         match key.as_ref() {
-            "class_name" => options.class_name = option_string(v),
-            "foreign_key" => options.foreign_key = option_string(v),
+            "class_name" => options.class_name = named(key, v)?,
+            "foreign_key" => options.foreign_key = named(key, v)?,
             "join_table" if matches!(kind, RelationType::HasAndBelongsToMany) => {
-                options.join_table = option_string(v)
+                options.join_table = named(key, v)?
             }
             "association_foreign_key" if matches!(kind, RelationType::HasAndBelongsToMany) => {
-                options.association_foreign_key = option_string(v)
+                options.association_foreign_key = named(key, v)?
             }
             "dependent" => {
                 if !matches!(kind, RelationType::HasMany | RelationType::HasOne) {
@@ -211,7 +257,16 @@ pub fn parse_relation_options(
                     );
                 }
             }
-            _ => {}
+            unknown => {
+                let known = relation_option_names(kind);
+                let hint = crate::error::suggest::best_match(unknown, known)
+                    .map(|near| format!(", did you mean `{near}:`?"))
+                    .unwrap_or_default();
+                return Err(format!(
+                    "`{unknown}:` is not an option of this relation{hint} (options: {})",
+                    known.join(", ")
+                ));
+            }
         }
     }
 
@@ -922,10 +977,26 @@ mod tests {
     }
 
     #[test]
-    fn parse_unknown_keys_stay_ignored() {
-        let hash = options_hash(&[("some_future_option", Value::Bool(true))]);
-        let options = parse_relation_options(Some(&hash), &RelationType::BelongsTo).unwrap();
-        assert!(options.class_name.is_none());
+    fn what_a_relation_does_not_read_is_refused() {
+        let refused = |value: &Value, kind: RelationType| {
+            parse_relation_options(Some(value), &kind)
+                .err()
+                .unwrap_or_default()
+        };
+        let hash = options_hash(&[("dependant", Value::String("delete".into()))]);
+        let err = refused(&hash, RelationType::HasMany);
+        assert!(err.contains("did you mean `dependent:`?"), "got: {err}");
+        let hash = options_hash(&[("join_table", Value::String("a_b".into()))]);
+        let err = refused(&hash, RelationType::HasMany);
+        assert!(err.contains("`join_table:` is not an option"), "got: {err}");
+        let hash = options_hash(&[("class_name", Value::Int(1))]);
+        let err = refused(&hash, RelationType::BelongsTo);
+        assert!(
+            err.contains("`class_name:` expects a name, got int"),
+            "{err}"
+        );
+        let err = refused(&Value::String("Post".into()), RelationType::BelongsTo);
+        assert!(err.contains("options as a hash, got string"), "got: {err}");
     }
 
     #[test]

@@ -210,6 +210,46 @@ pub(crate) fn call_native_instance_method(
     (native.func)(&args)
 }
 
+/// Call `method` for `send`, as a call by name does: its arity and the defaults
+/// of its parameters. An argument too many was dropped, one missing left its
+/// parameter unbound.
+fn send_to(method: &Rc<Function>, this: Option<Value>, args: Vec<Value>) -> Result<Value, String> {
+    let callee = match this {
+        None => method.clone(),
+        Some(this) => {
+            let mut env = Environment::for_call(method.closure.clone());
+            env.define("this".to_string(), this);
+            Rc::new(Function {
+                name: method.name.clone(),
+                params: method.params.clone(),
+                body: method.body.clone(),
+                closure: Rc::new(RefCell::new(env)),
+                is_method: method.is_method,
+                span: method.span,
+                source_path: method.source_path.clone(),
+                defining_superclass: method.defining_superclass.clone(),
+                return_type: method.return_type.clone(),
+                cached_env: RefCell::new(None),
+                jit_cache: RefCell::new(None),
+                jit_closure: RefCell::new(None),
+                binds_this: false,
+                kernel: None,
+                defined_at: method.defined_at,
+            })
+        }
+    };
+    let mut interpreter = Interpreter::for_bound_body();
+    // Coverage: the lines belong to the file that declares the method.
+    interpreter.current_source_path = method.source_path.as_ref().map(std::path::PathBuf::from);
+    interpreter
+        .call_value(
+            Value::Function(callee),
+            args,
+            method.span.unwrap_or_default(),
+        )
+        .map_err(|e| e.to_string())
+}
+
 /// Bind a Model subclass's native static method to the class value: model
 /// statics (`User.create`, `User.where`, …) expect the class as `args[0]`
 /// so they can resolve the collection. Shared by the tree-walker
@@ -222,11 +262,22 @@ pub(crate) fn bind_native_static_to_model_class(
     let class_val = class_val.clone();
     let original_func = native_method.func.clone();
     let method_name = name.to_string();
+    let arity = native_method.arity;
     let bound_func = NativeFunction::new_with_auto(
         format!("bound_{}", name),
-        None, // Variadic - don't check arity at VM level
+        None, // too few arguments is the native's to say
         native_method.is_auto_invocable,
         move |args| {
+            // The arity counts the class. `User.delete_all({"stale": true})`
+            // dropped its filter and deleted every row.
+            if let Some(most) = arity.filter(|arity| args.len() >= *arity) {
+                return Err(format!(
+                    "{method_name}() takes at most {} argument{}, got {}",
+                    most.saturating_sub(1),
+                    if most == 2 { "" } else { "s" },
+                    args.len()
+                ));
+            }
             // Columnar models have no document API — reject the inherited
             // document statics here (the one choke point shared by the
             // tree-walker and the VM) with an honest pointer at the
@@ -1048,43 +1099,12 @@ impl Interpreter {
                             new_args.extend(call_args.iter().cloned());
                             (native_method.func)(&new_args)
                         } else if let Some(method) = inst_ref.class.find_method(&method_name) {
-                            // User-defined method - execute it directly
                             drop(inst_ref);
-                            let mut bound_env = Environment::for_call(method.closure.clone());
-                            bound_env
-                                .define("this".to_string(), Value::Instance(inst_clone.clone()));
-
-                            // Bind call arguments to parameters
-                            for (i, arg) in call_args.iter().enumerate() {
-                                if i < method.params.len() {
-                                    bound_env.define(method.params[i].name.clone(), arg.clone());
-                                }
-                            }
-
-                            let call_env_rc = Rc::new(RefCell::new(bound_env));
-                            let env_clone = call_env_rc.borrow().clone();
-
-                            let mut interpreter = Interpreter::for_bound_body();
-                            // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-                            // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-                            // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-                            // fichier, quel que soit le nombre d'appels.
-                            if let Some(ref declaring_file) = method.source_path {
-                                interpreter.current_source_path =
-                                    Some(std::path::PathBuf::from(declaring_file));
-                            }
-                            match interpreter.execute_block(&method.body, env_clone) {
-                                Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Continue)
-                                | Ok(crate::interpreter::executor::ControlFlow::Break) => {
-                                    Ok(Value::Null)
-                                }
-                                Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                                    Err(format!("Exception in send: {}", e))
-                                }
-                                Err(e) => Err(format!("Error in send: {}", e)),
-                            }
+                            send_to(
+                                &method,
+                                Some(Value::Instance(inst_clone.clone())),
+                                call_args,
+                            )
                         } else if let Some(mm_method) = inst_ref.class.find_method("method_missing")
                         {
                             // Fall back to method_missing
@@ -2128,6 +2148,7 @@ impl Interpreter {
             // Metaprogramming: send (call static method dynamically)
             "send" => {
                 let class_clone = class.clone();
+                let class_val = class_val.clone();
                 return Ok(Value::NativeFunction(NativeFunction::new(
                     "send",
                     None,
@@ -2144,39 +2165,24 @@ impl Interpreter {
                         };
                         let call_args: Vec<Value> = args[1..].to_vec();
 
-                        // Check static methods
                         if let Some(method) = class_clone.find_static_method(&method_name) {
-                            // Build environment for method execution
-                            let call_env = Environment::for_call(method.closure.clone());
-                            let mut env_inner = call_env;
-
-                            // Bind call arguments to parameters
-                            for (i, arg) in call_args.iter().enumerate() {
-                                if i < method.params.len() {
-                                    env_inner.define(method.params[i].name.clone(), arg.clone());
-                                }
-                            }
-                            let call_env_rc = Rc::new(RefCell::new(env_inner));
-                            let env_clone = call_env_rc.borrow().clone();
-
-                            let mut interpreter = Interpreter::for_bound_body();
-                            let result = match interpreter.execute_block(&method.body, env_clone) {
-                                Ok(crate::interpreter::executor::ControlFlow::Return(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Normal(v)) => Ok(v),
-                                Ok(crate::interpreter::executor::ControlFlow::Continue)
-                                | Ok(crate::interpreter::executor::ControlFlow::Break) => {
-                                    Ok(Value::Null)
-                                }
-                                Ok(crate::interpreter::executor::ControlFlow::Throw(e)) => {
-                                    Err(format!("Exception in send: {}", e))
-                                }
-                                Err(e) => Err(format!("Error in send: {}", e)),
-                            };
-                            result
-                        } else if let Some(native_method) =
+                            let this = method.binds_this.then(|| class_val.clone());
+                            send_to(&method, this, call_args)
+                        } else if let Some(native) =
                             class_clone.find_native_static_method(&method_name)
                         {
-                            (native_method.func)(&call_args)
+                            if !class_clone.is_model_subclass() {
+                                return (native.func)(&call_args);
+                            }
+                            // A model's statics take the class first.
+                            match bind_native_static_to_model_class(
+                                &class_val,
+                                &method_name,
+                                &native,
+                            ) {
+                                Value::NativeFunction(bound) => (bound.func)(&call_args),
+                                _ => Err(format!("undefined method `{}`", method_name)),
+                            }
                         } else {
                             Err(format!("undefined method `{}`", method_name))
                         }

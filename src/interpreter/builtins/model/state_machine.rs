@@ -245,6 +245,14 @@ fn hash_get<'a>(hash: &'a crate::interpreter::value::HashPairs, key: &str) -> Op
     hash.get(&HashKey::String(key.into()))
 }
 
+fn refuse_unknown_keys(
+    what: &str,
+    hash: &crate::interpreter::value::HashPairs,
+    known: &'static str,
+) -> Result<(), String> {
+    crate::interpreter::call_shape::Options::parse(known).check(what, hash)
+}
+
 fn with_current_event<F>(f: F) -> Result<(), String>
 where
     F: FnOnce(&mut EventBuilder) -> Result<(), String>,
@@ -283,6 +291,7 @@ fn record_transition(args: &[Value]) -> Result<Value, String> {
     let (from, to) = match args {
         [Value::Hash(h)] => {
             let h = h.borrow();
+            refuse_unknown_keys("transition", &h, "from to")?;
             let from = hash_get(&h, "from")
                 .ok_or_else(|| "transition(...) is missing 'from'".to_string())?;
             let to =
@@ -319,13 +328,14 @@ fn record_hook(args: &[Value], after: bool) -> Result<Value, String> {
     } else {
         "before_transition"
     };
-    if args.len() < 2 {
+    if args.len() != 2 {
         return Err(format!("{}(to_state, fn) expects two arguments", label));
     }
     let func = as_function(args.last().unwrap())?;
     let to_tag = match &args[0] {
         Value::Hash(h) => {
             let h = h.borrow();
+            refuse_unknown_keys(label, &h, "to")?;
             let to = hash_get(&h, "to").ok_or_else(|| format!("{}(...) is missing 'to'", label))?;
             extract_tag(to)?
         }

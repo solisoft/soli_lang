@@ -9,10 +9,20 @@
 
 ### Changed
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
+- **A call refuses what it does not read, on both engines.** It was accepted and ignored.
+  - A class without a constructor raises for positional arguments: `Ledger.new(3)` built an empty one, as did a class whose constructor was written `def initialize`.
+  - An unknown option raises, with the name it resembles, and so does an option of the wrong type: `HTTP.*`, `JWT.sign`, `I18n.*`, `Job` / `Cron` / `Webhook`, `S3`, `SOAP`, the `pdf_*` functions and their `sign` hash, `Money.format`, WebAuthn, `Xml.c14n_exclusive`, `CircuitBreaker.configure`, `Retry.*`, `Mailer.configure` and `Mailer.deliver`, the request helpers of specs (`get("/x", {"headres": …})`). `HTTP.get(url, {"timeuot": 5})` ran without a timeout.
+  - A relation, an uploader, `has_one_attached` or a state machine refuses an option it does not read: `has_many "lines", dependant: "destroy"` deleted nothing. `attachments` refuses an `encrypted` that is not a boolean.
+  - A migration helper refuses an option it does not read, or of another type: `db.create_index("users", "idx", ["email"], {"uniqe": true})` made an index that was not unique. `create_counter`, `create_foreign_key`, `create_vector_index`, `create_columnar` and the SQL `add_index` too, and `find_each` / `in_batches`.
+  - A model call refuses an argument too many. `Model.delete_all({"stale": true})` dropped the filter and deleted every row; `count`, `all`, `sum`, `find_by` and `paginate` dropped theirs too. Filter with `where`.
+  - `render_json(data, "404")`, `render_text` and `render_jsonp` refuse a status that is not an integer: they answered 200. `set_hsts(age, "yes")` and `V.array("int")` raise.
+  - `get(path, options)` in a spec reads its options as the second argument too; they were ignored there.
 - **`soli test` draws no coverage verdict without `--coverage-min`.** It printed `❌ … below threshold 80%` and exited 0.
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **`send` checks the arity and fills the defaults, on the tree-walker too.** An argument too many was dropped, one missing left its parameter unbound, and a static method called through it had no `this`.
+- **A missing argument reports how many are required on the VM,** as on the tree-walker: `def f(a, b = 2)` called with none said "expected 2".
 - **A `before_action` or `after_action` written as a block is as old as its controller, on both engines.** It rebound any global of the worker, one a later file bound included, so `current = …` in a hook stayed for the next request; run by the interpreter, it also left `req`, `response`, `this`, `__handler` and `__result` among the globals.
 - **A counter cache whose parent is on another connection** was written on the child's: the count never moved. One that cannot be written is logged (`counter cache: posts/1.comments_count is off by 1`); it was dropped.
 - **`soli db:migrate` names what it skips.** A file of `db/migrations` that is not `<version>_<name>.sl` was skipped without a word, and one that cannot be read ran on the default connection; it stops the run. `_name.sl` was a migration of version "".

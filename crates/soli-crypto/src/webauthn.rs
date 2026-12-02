@@ -599,6 +599,51 @@ fn bool_opt(obj: &Json, key: &str, what: &str) -> Result<bool, String> {
     }
 }
 
+const REGISTRATION_OPTIONS: &[&str] = &[
+    "rp_id",
+    "rp_name",
+    "user_id",
+    "user_name",
+    "display_name",
+    "user_verification",
+    "resident_key",
+    "algorithms",
+    "exclude_credentials",
+    "timeout",
+    "authenticator_attachment",
+];
+
+const AUTHENTICATION_OPTIONS: &[&str] =
+    &["rp_id", "user_verification", "allow_credentials", "timeout"];
+
+const EXPECTED: &[&str] = &[
+    "challenge",
+    "origin",
+    "origins",
+    "rp_id",
+    "require_user_verification",
+    "algorithms",
+    "public_key",
+    "sign_count",
+    "credential_id",
+    "user_handle",
+];
+
+/// Refuse a key none of these functions reads: a misspelt
+/// `require_user_verification` was a check the caller believed enforced.
+fn refuse_unknown(obj: &Json, known: &[&str]) -> Result<(), String> {
+    let unknown = obj
+        .as_object()
+        .and_then(|map| map.keys().find(|key| !known.contains(&key.as_str())));
+    match unknown {
+        Some(key) => Err(format!(
+            "unknown key \"{key}\" (known: {})",
+            known.join(", ")
+        )),
+        None => Ok(()),
+    }
+}
+
 /// What the relying party expects of a ceremony response.
 pub struct Expected {
     pub challenge: String,
@@ -613,6 +658,7 @@ impl Expected {
         if !expected.is_object() {
             return Err("expected must be a Hash".to_string());
         }
+        refuse_unknown(expected, EXPECTED)?;
         let challenge = required_str(expected, "challenge", "expected challenge")?.to_string();
         let origins = match expected.get("origins").or_else(|| expected.get("origin")) {
             Some(Json::String(s)) if !s.is_empty() => vec![s.clone()],
@@ -1035,6 +1081,7 @@ pub fn registration_options(opts: &Json) -> Result<Json, String> {
     if !opts.is_object() {
         return Err("expects an options Hash".to_string());
     }
+    refuse_unknown(opts, REGISTRATION_OPTIONS)?;
     let rp_id = required_str(opts, "rp_id", "rp_id")?;
     let rp_name = json_str(opts, "rp_name")
         .filter(|s| !s.is_empty())
@@ -1110,6 +1157,7 @@ pub fn authentication_options(opts: &Json) -> Result<Json, String> {
     if !opts.is_object() {
         return Err("expects an options Hash".to_string());
     }
+    refuse_unknown(opts, AUTHENTICATION_OPTIONS)?;
     let rp_id = required_str(opts, "rp_id", "rp_id")?;
     let user_verification = one_of(
         opts,

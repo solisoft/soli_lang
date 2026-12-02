@@ -30,6 +30,7 @@
 //! the POP3 client (see `pop3.rs`), adding STARTTLS (port 587) on top of
 //! implicit TLS (port 465). MIME construction uses the `mail-builder` crate.
 
+use crate::interpreter::call_shape::Options;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -770,12 +771,22 @@ mod smtp {
 // Native builtins (wired to the Soli prelude below)
 // ---------------------------------------------------------------------------
 
+/// What `Mailer.configure` reads.
+const CONFIGURE_OPTIONS: &str = "delivery_method host port user pass tls from domain url \
+    api_key api_key_header binding account_id request";
+
+/// What a mail hash holds. `bodyy` delivered an empty message. A `request`
+/// hook reads the mail itself, so it may carry more and does not come here.
+const MAIL_KEYS: &str = "from to cc bcc reply_to subject text html headers alternatives \
+    attachments";
+
 /// `__mailer_configure(opts_hash)` — merge options into the global config.
 fn mailer_configure(args: &[Value]) -> Result<Value, String> {
     let Some(Value::Hash(opts)) = args.first() else {
         return Err("Mailer.configure expects a Hash of options".to_string());
     };
     let opts = opts.borrow();
+    Options::parse(CONFIGURE_OPTIONS).check("Mailer.configure", &opts)?;
     MAILER_CONFIG.write(|cfg| {
         if let Some(dm) = hash_get(&opts, "delivery_method").and_then(|v| as_string(&v)) {
             cfg.delivery_method = match dm.as_str() {
@@ -898,6 +909,7 @@ fn deliver_mail(args: &[Value]) -> Result<Value, String> {
     let Some(Value::Hash(mail)) = args.first() else {
         return Err("Mailer.deliver expects a Hash".to_string());
     };
+    Options::parse(MAIL_KEYS).check("Mailer.deliver", &mail.borrow())?;
     let cfg = MAILER_CONFIG.read(|c| c.clone());
 
     match cfg.delivery_method {

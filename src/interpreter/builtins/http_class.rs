@@ -23,6 +23,7 @@
 //!
 //! Also provides helpers for working with HTTP responses.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::{IpAddr, ToSocketAddrs};
@@ -38,6 +39,11 @@ use crate::interpreter::value::{
     hash_from_pairs, Class, FutureState, HashKey, HashPairs, HttpFutureKind, NativeFunction, Value,
 };
 use crate::serve::get_tokio_handle;
+
+/// The options every `HTTP.<verb>` takes.
+const HTTP_OPTIONS: &str = "timeout headers follow_redirects response";
+/// [`HTTP_OPTIONS`], and those of a call that sends a body.
+const HTTP_BODY_OPTIONS: &str = "timeout headers follow_redirects response multipart";
 
 const BLOCKED_SCHEMES: &[&str] = &["javascript", "file", "ftp", "ssh", "telnet", "gopher"];
 
@@ -1985,412 +1991,141 @@ pub fn register_http_class(env: &mut Environment) {
 
     http_static_methods.insert(
         "get".to_string(),
-        Rc::new(NativeFunction::new("HTTP.get", None, |args| {
-            if args.is_empty() {
-                return Err("HTTP.get() requires a URL".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.get() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.get",
+            CallShape::up_to(2).options(1, HTTP_OPTIONS),
+            |args| {
+                if args.is_empty() {
+                    return Err("HTTP.get() requires a URL".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let opts = extract_options(args.get(1))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let resp =
-                            send_logged("GET", &url, opts.apply(client.get(&*url), &[])).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        read_response_body(resp, mode).await
-                    }) {
-                        Ok(body) => Ok(body.into_value()),
-                        Err(e) => Err(e),
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.get() expects string URL, got {}",
+                            other.type_name()
+                        ))
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp =
-                                opts.apply(client.get(&*url), &[])
-                                    .send()
-                                    .await
-                                    .map_err(|e| {
-                                        format!(
-                                            "HTTP request failed: {}",
-                                            describe_request_error(&e)
-                                        )
-                                    })?;
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let opts = extract_options(args.get(1))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let resp = send_logged("GET", &url, opts.apply(client.get(&*url), &[]))
+                                .await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_body(resp, mode)
-                                .await
-                                .map(ResponseBody::into_wire)
-                        })
-                    },
-                    body_future_kind(mode),
-                )),
-            }
-        })),
+
+                            read_response_body(resp, mode).await
+                        }) {
+                            Ok(body) => Ok(body.into_value()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp =
+                                    opts.apply(client.get(&*url), &[]).send().await.map_err(
+                                        |e| {
+                                            format!(
+                                                "HTTP request failed: {}",
+                                                describe_request_error(&e)
+                                            )
+                                        },
+                                    )?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_body(resp, mode)
+                                    .await
+                                    .map(ResponseBody::into_wire)
+                            })
+                        },
+                        body_future_kind(mode),
+                    )),
+                }
+            },
+        )),
     );
 
     http_static_methods.insert(
         "post".to_string(),
-        Rc::new(NativeFunction::new("HTTP.post", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.post() requires a URL and body".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.post() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.post",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.post() requires a URL and body".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.post()")?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let defaults: Vec<(&str, &str)> = content_type
-                            .map(|ct| ("Content-Type", ct))
-                            .into_iter()
-                            .collect();
-                        let req = opts.apply(body.attach(client.post(&*url))?, &defaults);
-                        let resp = send_logged("POST", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        read_response_body(resp, mode).await
-                    }) {
-                        Ok(body) => Ok(body.into_value()),
-                        Err(e) => Err(e),
-                    }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let defaults: Vec<(&str, &str)> = content_type
-                                .map(|ct| ("Content-Type", ct))
-                                .into_iter()
-                                .collect();
-                            let resp = opts
-                                .apply(body.attach(client.post(&*url))?, &defaults)
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
-                            let status = resp.status();
-                            if !status.is_success() {
-                                let body = read_capped_text_async(resp).await.unwrap_or_default();
-                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                            }
-                            read_response_body(resp, mode)
-                                .await
-                                .map(ResponseBody::into_wire)
-                        })
-                    },
-                    body_future_kind(mode),
-                )),
-            }
-        })),
-    );
-
-    http_static_methods.insert(
-        "put".to_string(),
-        Rc::new(NativeFunction::new("HTTP.put", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.put() requires a URL and body".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.put() expects string URL, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.put()")?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let defaults: Vec<(&str, &str)> = content_type
-                            .map(|ct| ("Content-Type", ct))
-                            .into_iter()
-                            .collect();
-                        let req = opts.apply(body.attach(client.put(&*url))?, &defaults);
-                        let resp = send_logged("PUT", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        read_response_body(resp, mode).await
-                    }) {
-                        Ok(body) => Ok(body.into_value()),
-                        Err(e) => Err(e),
-                    }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let defaults: Vec<(&str, &str)> = content_type
-                                .map(|ct| ("Content-Type", ct))
-                                .into_iter()
-                                .collect();
-                            let resp = opts
-                                .apply(body.attach(client.put(&*url))?, &defaults)
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
-                            let status = resp.status();
-                            if !status.is_success() {
-                                let body = read_capped_text_async(resp).await.unwrap_or_default();
-                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                            }
-                            read_response_body(resp, mode)
-                                .await
-                                .map(ResponseBody::into_wire)
-                        })
-                    },
-                    body_future_kind(mode),
-                )),
-            }
-        })),
-    );
-
-    http_static_methods.insert(
-        "patch".to_string(),
-        Rc::new(NativeFunction::new("HTTP.patch", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.patch() requires a URL and body".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.patch() expects string URL, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.patch()")?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let defaults: Vec<(&str, &str)> = content_type
-                            .map(|ct| ("Content-Type", ct))
-                            .into_iter()
-                            .collect();
-                        let req = opts.apply(body.attach(client.patch(&*url))?, &defaults);
-                        let resp = send_logged("PATCH", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        read_response_body(resp, mode).await
-                    }) {
-                        Ok(body) => Ok(body.into_value()),
-                        Err(e) => Err(e),
-                    }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let defaults: Vec<(&str, &str)> = content_type
-                                .map(|ct| ("Content-Type", ct))
-                                .into_iter()
-                                .collect();
-                            let resp = opts
-                                .apply(body.attach(client.patch(&*url))?, &defaults)
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
-                            let status = resp.status();
-                            if !status.is_success() {
-                                let body = read_capped_text_async(resp).await.unwrap_or_default();
-                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                            }
-                            read_response_body(resp, mode)
-                                .await
-                                .map(ResponseBody::into_wire)
-                        })
-                    },
-                    body_future_kind(mode),
-                )),
-            }
-        })),
-    );
-
-    http_static_methods.insert(
-        "delete".to_string(),
-        Rc::new(NativeFunction::new("HTTP.delete", None, |args| {
-            if args.is_empty() {
-                return Err("HTTP.delete() requires a URL".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.delete() expects string URL, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let opts = extract_options(args.get(1))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let resp =
-                            send_logged("DELETE", &url, opts.apply(client.delete(&*url), &[]))
-                                .await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        read_response_body(resp, mode).await
-                    }) {
-                        Ok(body) => Ok(body.into_value()),
-                        Err(e) => Err(e),
-                    }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp = opts.apply(client.delete(&*url), &[]).send().await.map_err(
-                                |e| format!("HTTP request failed: {}", describe_request_error(&e)),
-                            )?;
-                            let status = resp.status();
-                            if !status.is_success() {
-                                let body = read_capped_text_async(resp).await.unwrap_or_default();
-                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                            }
-                            read_response_body(resp, mode)
-                                .await
-                                .map(ResponseBody::into_wire)
-                        })
-                    },
-                    body_future_kind(mode),
-                )),
-            }
-        })),
-    );
-
-    http_static_methods.insert(
-        "head".to_string(),
-        Rc::new(NativeFunction::new("HTTP.head", None, |args| {
-            if args.is_empty() {
-                return Err("HTTP.head() requires a URL".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.head() expects string URL, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let opts = extract_options(args.get(1))?;
-            let follow = opts.follow_redirects;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http(async move {
-                        let resp =
-                            send_logged("HEAD", &url, opts.apply(client.head(&*url), &[])).await?;
-                        let status = resp.status().as_u16();
-                        Ok(format!(
-                            "{} {}",
-                            status,
-                            resp.status().canonical_reason().unwrap_or("")
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.post() expects string URL, got {}",
+                            other.type_name()
                         ))
-                    }) {
-                        Ok(text) => Ok(Value::String(text.into())),
-                        Err(e) => Err(e),
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp =
-                                opts.apply(client.head(&*url), &[])
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.post()")?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let defaults: Vec<(&str, &str)> = content_type
+                                .map(|ct| ("Content-Type", ct))
+                                .into_iter()
+                                .collect();
+                            let req = opts.apply(body.attach(client.post(&*url))?, &defaults);
+                            let resp = send_logged("POST", &url, req).await?;
+
+                            let status = resp.status();
+                            if !status.is_success() {
+                                let body = read_capped_text_async(resp).await.unwrap_or_default();
+                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
+                            }
+
+                            read_response_body(resp, mode).await
+                        }) {
+                            Ok(body) => Ok(body.into_value()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let defaults: Vec<(&str, &str)> = content_type
+                                    .map(|ct| ("Content-Type", ct))
+                                    .into_iter()
+                                    .collect();
+                                let resp = opts
+                                    .apply(body.attach(client.post(&*url))?, &defaults)
                                     .send()
                                     .await
                                     .map_err(|e| {
@@ -2399,18 +2134,352 @@ pub fn register_http_class(env: &mut Environment) {
                                             describe_request_error(&e)
                                         )
                                     })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_body(resp, mode)
+                                    .await
+                                    .map(ResponseBody::into_wire)
+                            })
+                        },
+                        body_future_kind(mode),
+                    )),
+                }
+            },
+        )),
+    );
+
+    http_static_methods.insert(
+        "put".to_string(),
+        Rc::new(NativeFunction::checked(
+            "HTTP.put",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.put() requires a URL and body".to_string());
+                }
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.put() expects string URL, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.put()")?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let defaults: Vec<(&str, &str)> = content_type
+                                .map(|ct| ("Content-Type", ct))
+                                .into_iter()
+                                .collect();
+                            let req = opts.apply(body.attach(client.put(&*url))?, &defaults);
+                            let resp = send_logged("PUT", &url, req).await?;
+
                             let status = resp.status();
+                            if !status.is_success() {
+                                let body = read_capped_text_async(resp).await.unwrap_or_default();
+                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
+                            }
+
+                            read_response_body(resp, mode).await
+                        }) {
+                            Ok(body) => Ok(body.into_value()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let defaults: Vec<(&str, &str)> = content_type
+                                    .map(|ct| ("Content-Type", ct))
+                                    .into_iter()
+                                    .collect();
+                                let resp = opts
+                                    .apply(body.attach(client.put(&*url))?, &defaults)
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_body(resp, mode)
+                                    .await
+                                    .map(ResponseBody::into_wire)
+                            })
+                        },
+                        body_future_kind(mode),
+                    )),
+                }
+            },
+        )),
+    );
+
+    http_static_methods.insert(
+        "patch".to_string(),
+        Rc::new(NativeFunction::checked(
+            "HTTP.patch",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.patch() requires a URL and body".to_string());
+                }
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.patch() expects string URL, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let (body, content_type) = outgoing_body(&args[1], args.get(2), "HTTP.patch()")?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let defaults: Vec<(&str, &str)> = content_type
+                                .map(|ct| ("Content-Type", ct))
+                                .into_iter()
+                                .collect();
+                            let req = opts.apply(body.attach(client.patch(&*url))?, &defaults);
+                            let resp = send_logged("PATCH", &url, req).await?;
+
+                            let status = resp.status();
+                            if !status.is_success() {
+                                let body = read_capped_text_async(resp).await.unwrap_or_default();
+                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
+                            }
+
+                            read_response_body(resp, mode).await
+                        }) {
+                            Ok(body) => Ok(body.into_value()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let defaults: Vec<(&str, &str)> = content_type
+                                    .map(|ct| ("Content-Type", ct))
+                                    .into_iter()
+                                    .collect();
+                                let resp = opts
+                                    .apply(body.attach(client.patch(&*url))?, &defaults)
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_body(resp, mode)
+                                    .await
+                                    .map(ResponseBody::into_wire)
+                            })
+                        },
+                        body_future_kind(mode),
+                    )),
+                }
+            },
+        )),
+    );
+
+    http_static_methods.insert(
+        "delete".to_string(),
+        Rc::new(NativeFunction::checked(
+            "HTTP.delete",
+            CallShape::up_to(2).options(1, HTTP_OPTIONS),
+            |args| {
+                if args.is_empty() {
+                    return Err("HTTP.delete() requires a URL".to_string());
+                }
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.delete() expects string URL, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let opts = extract_options(args.get(1))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let resp =
+                                send_logged("DELETE", &url, opts.apply(client.delete(&*url), &[]))
+                                    .await?;
+
+                            let status = resp.status();
+                            if !status.is_success() {
+                                let body = read_capped_text_async(resp).await.unwrap_or_default();
+                                return Err(format!("HTTP {} error: {}", status.as_u16(), body));
+                            }
+
+                            read_response_body(resp, mode).await
+                        }) {
+                            Ok(body) => Ok(body.into_value()),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp =
+                                    opts.apply(client.delete(&*url), &[]).send().await.map_err(
+                                        |e| {
+                                            format!(
+                                                "HTTP request failed: {}",
+                                                describe_request_error(&e)
+                                            )
+                                        },
+                                    )?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_body(resp, mode)
+                                    .await
+                                    .map(ResponseBody::into_wire)
+                            })
+                        },
+                        body_future_kind(mode),
+                    )),
+                }
+            },
+        )),
+    );
+
+    http_static_methods.insert(
+        "head".to_string(),
+        Rc::new(NativeFunction::checked(
+            "HTTP.head",
+            CallShape::up_to(2).options(1, HTTP_OPTIONS),
+            |args| {
+                if args.is_empty() {
+                    return Err("HTTP.head() requires a URL".to_string());
+                }
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.head() expects string URL, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let opts = extract_options(args.get(1))?;
+                let follow = opts.follow_redirects;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http(async move {
+                            let resp =
+                                send_logged("HEAD", &url, opts.apply(client.head(&*url), &[]))
+                                    .await?;
+                            let status = resp.status().as_u16();
                             Ok(format!(
                                 "{} {}",
-                                status.as_u16(),
-                                status.canonical_reason().unwrap_or("")
+                                status,
+                                resp.status().canonical_reason().unwrap_or("")
                             ))
-                        })
-                    },
-                    HttpFutureKind::String,
-                )),
-            }
-        })),
+                        }) {
+                            Ok(text) => Ok(Value::String(text.into())),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp =
+                                    opts.apply(client.head(&*url), &[]).send().await.map_err(
+                                        |e| {
+                                            format!(
+                                                "HTTP request failed: {}",
+                                                describe_request_error(&e)
+                                            )
+                                        },
+                                    )?;
+                                let status = resp.status();
+                                Ok(format!(
+                                    "{} {}",
+                                    status.as_u16(),
+                                    status.canonical_reason().unwrap_or("")
+                                ))
+                            })
+                        },
+                        HttpFutureKind::String,
+                    )),
+                }
+            },
+        )),
     );
 
     // HTTP.download(url, path, options?) -> Int
@@ -2475,125 +2544,57 @@ pub fn register_http_class(env: &mut Environment) {
 
     http_static_methods.insert(
         "get_json".to_string(),
-        Rc::new(NativeFunction::new("HTTP.get_json", None, |args| {
-            if args.is_empty() {
-                return Err("HTTP.get_json() requires a URL".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.get_json() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.get_json",
+            CallShape::up_to(2).options(1, HTTP_OPTIONS),
+            |args| {
+                if args.is_empty() {
+                    return Err("HTTP.get_json() requires a URL".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let opts = extract_options(args.get(1))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-            refuse_byte_mode(mode, "HTTP.get_json()")?;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http_local(async move {
-                        let req = opts.apply(client.get(&*url), &[("Accept", "application/json")]);
-                        let resp = send_logged("GET", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        let text = read_response_text(resp, mode).await?;
-                        crate::interpreter::value::parse_json(&text)
-                            .map_err(|e| format!("Failed to parse JSON: {}", e))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.get_json() expects string URL, got {}",
+                            other.type_name()
+                        ))
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp = opts
-                                .apply(client.get(&*url), &[("Accept", "application/json")])
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let opts = extract_options(args.get(1))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+                refuse_byte_mode(mode, "HTTP.get_json()")?;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http_local(async move {
+                            let req =
+                                opts.apply(client.get(&*url), &[("Accept", "application/json")]);
+                            let resp = send_logged("GET", &url, req).await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_text(resp, mode).await
-                        })
-                    },
-                    HttpFutureKind::Json,
-                )),
-            }
-        })),
-    );
 
-    // HTTP.get_jsonp(url) - Fetch a JSONP endpoint and unwrap the `callback(...)`
-    // padding, returning the parsed value. Mirrors get_json but strips the
-    // JavaScript wrapper before parsing.
-    http_static_methods.insert(
-        "get_jsonp".to_string(),
-        Rc::new(NativeFunction::new("HTTP.get_jsonp", None, |args| {
-            if args.is_empty() {
-                return Err("HTTP.get_jsonp() requires a URL".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.get_jsonp() expects string URL, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let opts = extract_options(args.get(1))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-            refuse_byte_mode(mode, "HTTP.get_jsonp()")?;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http_local(async move {
-                        let req = opts.apply(client.get(&*url), &[]);
-                        let resp = send_logged("GET", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
+                            let text = read_response_text(resp, mode).await?;
+                            crate::interpreter::value::parse_json(&text)
+                                .map_err(|e| format!("Failed to parse JSON: {}", e))
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
                         }
-
-                        let text = read_response_text(resp, mode).await?;
-                        let inner = crate::interpreter::jsonp::strip_jsonp_padding(&text)?;
-                        crate::interpreter::value::parse_json(inner)
-                            .map_err(|e| format!("Failed to parse JSONP: {}", e))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp =
-                                opts.apply(client.get(&*url), &[])
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp = opts
+                                    .apply(client.get(&*url), &[("Accept", "application/json")])
                                     .send()
                                     .await
                                     .map_err(|e| {
@@ -2602,428 +2603,569 @@ pub fn register_http_class(env: &mut Environment) {
                                             describe_request_error(&e)
                                         )
                                     })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_text(resp, mode).await
+                            })
+                        },
+                        HttpFutureKind::Json,
+                    )),
+                }
+            },
+        )),
+    );
+
+    // HTTP.get_jsonp(url) - Fetch a JSONP endpoint and unwrap the `callback(...)`
+    // padding, returning the parsed value. Mirrors get_json but strips the
+    // JavaScript wrapper before parsing.
+    http_static_methods.insert(
+        "get_jsonp".to_string(),
+        Rc::new(NativeFunction::checked(
+            "HTTP.get_jsonp",
+            CallShape::up_to(2).options(1, HTTP_OPTIONS),
+            |args| {
+                if args.is_empty() {
+                    return Err("HTTP.get_jsonp() requires a URL".to_string());
+                }
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.get_jsonp() expects string URL, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let opts = extract_options(args.get(1))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+                refuse_byte_mode(mode, "HTTP.get_jsonp()")?;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http_local(async move {
+                            let req = opts.apply(client.get(&*url), &[]);
+                            let resp = send_logged("GET", &url, req).await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_text(resp, mode).await
-                        })
-                    },
-                    HttpFutureKind::Jsonp,
-                )),
-            }
-        })),
+
+                            let text = read_response_text(resp, mode).await?;
+                            let inner = crate::interpreter::jsonp::strip_jsonp_padding(&text)?;
+                            crate::interpreter::value::parse_json(inner)
+                                .map_err(|e| format!("Failed to parse JSONP: {}", e))
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp =
+                                    opts.apply(client.get(&*url), &[]).send().await.map_err(
+                                        |e| {
+                                            format!(
+                                                "HTTP request failed: {}",
+                                                describe_request_error(&e)
+                                            )
+                                        },
+                                    )?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_text(resp, mode).await
+                            })
+                        },
+                        HttpFutureKind::Jsonp,
+                    )),
+                }
+            },
+        )),
     );
 
     http_static_methods.insert(
         "post_json".to_string(),
-        Rc::new(NativeFunction::new("HTTP.post_json", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.post_json() requires a URL and data".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.post_json() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.post_json",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.post_json() requires a URL and data".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let json_body = value_to_json(&args[1])?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-            refuse_byte_mode(mode, "HTTP.post_json()")?;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http_local(async move {
-                        let req = opts.apply(
-                            client.post(&*url).body(json_body),
-                            &[("Content-Type", "application/json")],
-                        );
-                        let resp = send_logged("POST", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        let text = read_response_text(resp, mode).await?;
-                        crate::interpreter::value::parse_json(&text)
-                            .map_err(|e| format!("Failed to parse JSON: {}", e))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.post_json() expects string URL, got {}",
+                            other.type_name()
+                        ))
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp = opts
-                                .apply(
-                                    client.post(&*url).body(json_body),
-                                    &[("Content-Type", "application/json")],
-                                )
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let json_body = value_to_json(&args[1])?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+                refuse_byte_mode(mode, "HTTP.post_json()")?;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http_local(async move {
+                            let req = opts.apply(
+                                client.post(&*url).body(json_body),
+                                &[("Content-Type", "application/json")],
+                            );
+                            let resp = send_logged("POST", &url, req).await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_text(resp, mode).await
-                        })
-                    },
-                    HttpFutureKind::Json,
-                )),
-            }
-        })),
+
+                            let text = read_response_text(resp, mode).await?;
+                            crate::interpreter::value::parse_json(&text)
+                                .map_err(|e| format!("Failed to parse JSON: {}", e))
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp = opts
+                                    .apply(
+                                        client.post(&*url).body(json_body),
+                                        &[("Content-Type", "application/json")],
+                                    )
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_text(resp, mode).await
+                            })
+                        },
+                        HttpFutureKind::Json,
+                    )),
+                }
+            },
+        )),
     );
 
     http_static_methods.insert(
         "put_json".to_string(),
-        Rc::new(NativeFunction::new("HTTP.put_json", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.put_json() requires a URL and data".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.put_json() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.put_json",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.put_json() requires a URL and data".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let json_body = value_to_json(&args[1])?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-            refuse_byte_mode(mode, "HTTP.put_json()")?;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http_local(async move {
-                        let req = opts.apply(
-                            client.put(&*url).body(json_body),
-                            &[("Content-Type", "application/json")],
-                        );
-                        let resp = send_logged("PUT", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        let text = read_response_text(resp, mode).await?;
-                        crate::interpreter::value::parse_json(&text)
-                            .map_err(|e| format!("Failed to parse JSON: {}", e))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.put_json() expects string URL, got {}",
+                            other.type_name()
+                        ))
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp = opts
-                                .apply(
-                                    client.put(&*url).body(json_body),
-                                    &[("Content-Type", "application/json")],
-                                )
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let json_body = value_to_json(&args[1])?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+                refuse_byte_mode(mode, "HTTP.put_json()")?;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http_local(async move {
+                            let req = opts.apply(
+                                client.put(&*url).body(json_body),
+                                &[("Content-Type", "application/json")],
+                            );
+                            let resp = send_logged("PUT", &url, req).await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_text(resp, mode).await
-                        })
-                    },
-                    HttpFutureKind::Json,
-                )),
-            }
-        })),
+
+                            let text = read_response_text(resp, mode).await?;
+                            crate::interpreter::value::parse_json(&text)
+                                .map_err(|e| format!("Failed to parse JSON: {}", e))
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp = opts
+                                    .apply(
+                                        client.put(&*url).body(json_body),
+                                        &[("Content-Type", "application/json")],
+                                    )
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_text(resp, mode).await
+                            })
+                        },
+                        HttpFutureKind::Json,
+                    )),
+                }
+            },
+        )),
     );
 
     http_static_methods.insert(
         "patch_json".to_string(),
-        Rc::new(NativeFunction::new("HTTP.patch_json", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.patch_json() requires a URL and data".to_string());
-            }
-            let url = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.patch_json() expects string URL, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.patch_json",
+            CallShape::up_to(3).options(2, HTTP_BODY_OPTIONS),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.patch_json() requires a URL and data".to_string());
                 }
-            };
-
-            validate_url_for_ssrf(&url)?;
-
-            let json_body = value_to_json(&args[1])?;
-
-            let opts = extract_options(args.get(2))?;
-            let follow = opts.follow_redirects;
-            let mode = opts.response;
-            refuse_byte_mode(mode, "HTTP.patch_json()")?;
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    match block_on_user_http_local(async move {
-                        let req = opts.apply(
-                            client.patch(&*url).body(json_body),
-                            &[("Content-Type", "application/json")],
-                        );
-                        let resp = send_logged("PATCH", &url, req).await?;
-
-                        let status = resp.status();
-                        if !status.is_success() {
-                            let body = read_capped_text_async(resp).await.unwrap_or_default();
-                            return Err(format!("HTTP {} error: {}", status.as_u16(), body));
-                        }
-
-                        let text = read_response_text(resp, mode).await?;
-                        crate::interpreter::value::parse_json(&text)
-                            .map_err(|e| format!("Failed to parse JSON: {}", e))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                let url = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.patch_json() expects string URL, got {}",
+                            other.type_name()
+                        ))
                     }
-                }
-                _ => Ok(spawn_http_future(
-                    move || {
-                        run_user_http_request_with(follow, move |client| async move {
-                            let resp = opts
-                                .apply(
-                                    client.patch(&*url).body(json_body),
-                                    &[("Content-Type", "application/json")],
-                                )
-                                .send()
-                                .await
-                                .map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
+                };
+
+                validate_url_for_ssrf(&url)?;
+
+                let json_body = value_to_json(&args[1])?;
+
+                let opts = extract_options(args.get(2))?;
+                let follow = opts.follow_redirects;
+                let mode = opts.response;
+                refuse_byte_mode(mode, "HTTP.patch_json()")?;
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        match block_on_user_http_local(async move {
+                            let req = opts.apply(
+                                client.patch(&*url).body(json_body),
+                                &[("Content-Type", "application/json")],
+                            );
+                            let resp = send_logged("PATCH", &url, req).await?;
+
                             let status = resp.status();
                             if !status.is_success() {
                                 let body = read_capped_text_async(resp).await.unwrap_or_default();
                                 return Err(format!("HTTP {} error: {}", status.as_u16(), body));
                             }
-                            read_response_text(resp, mode).await
-                        })
-                    },
-                    HttpFutureKind::Json,
-                )),
-            }
-        })),
+
+                            let text = read_response_text(resp, mode).await?;
+                            crate::interpreter::value::parse_json(&text)
+                                .map_err(|e| format!("Failed to parse JSON: {}", e))
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            run_user_http_request_with(follow, move |client| async move {
+                                let resp = opts
+                                    .apply(
+                                        client.patch(&*url).body(json_body),
+                                        &[("Content-Type", "application/json")],
+                                    )
+                                    .send()
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
+                                let status = resp.status();
+                                if !status.is_success() {
+                                    let body =
+                                        read_capped_text_async(resp).await.unwrap_or_default();
+                                    return Err(format!(
+                                        "HTTP {} error: {}",
+                                        status.as_u16(),
+                                        body
+                                    ));
+                                }
+                                read_response_text(resp, mode).await
+                            })
+                        },
+                        HttpFutureKind::Json,
+                    )),
+                }
+            },
+        )),
     );
 
     http_static_methods.insert(
         "request".to_string(),
-        Rc::new(NativeFunction::new("HTTP.request", None, |args| {
-            if args.len() < 2 {
-                return Err("HTTP.request() requires at least method and URL".to_string());
-            }
-
-            let method = match &args[0] {
-                Value::String(s) => s.to_uppercase(),
-                other => {
-                    return Err(format!(
-                        "HTTP.request() method must be string, got {}",
-                        other.type_name()
-                    ))
+        Rc::new(NativeFunction::checked(
+            "HTTP.request",
+            CallShape::up_to(4),
+            |args| {
+                if args.len() < 2 {
+                    return Err("HTTP.request() requires at least method and URL".to_string());
                 }
-            };
 
-            let url = match &args[1] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "HTTP.request() URL must be string, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
+                let method = match &args[0] {
+                    Value::String(s) => s.to_uppercase(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.request() method must be string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
 
-            validate_url_for_ssrf(&url)?;
+                let url = match &args[1] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "HTTP.request() URL must be string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
 
-            // The 3rd arg is a flat headers hash. A `timeout` key (seconds) is
-            // pulled out as the per-call timeout rather than sent as a header,
-            // and a nested `headers` hash is merged in so the same options
-            // shape as `HTTP.get(url, {"headers": ...})` works here too.
-            let timeout = extract_timeout(args.get(2))?;
-            let follow = extract_follow_redirects(args.get(2))?;
-            let mode = extract_response_mode(args.get(2))?;
+                validate_url_for_ssrf(&url)?;
 
-            let mut headers_vec: Vec<(String, String)> = extract_headers(args.get(2))?;
-            if args.len() > 2 {
-                if let Value::Hash(headers) = &args[2] {
-                    for (key, value) in headers.borrow().iter() {
-                        let key_str = match key {
-                            HashKey::String(s) => s.clone(),
-                            _ => continue,
-                        };
-                        if matches!(
-                            key_str.as_ref(),
-                            "timeout" | "headers" | "multipart" | "follow_redirects" | "response"
-                        ) {
-                            continue;
+                // The 3rd arg is a flat headers hash. A `timeout` key (seconds) is
+                // pulled out as the per-call timeout rather than sent as a header,
+                // and a nested `headers` hash is merged in so the same options
+                // shape as `HTTP.get(url, {"headers": ...})` works here too.
+                let timeout = extract_timeout(args.get(2))?;
+                let follow = extract_follow_redirects(args.get(2))?;
+                let mode = extract_response_mode(args.get(2))?;
+
+                let mut headers_vec: Vec<(String, String)> = extract_headers(args.get(2))?;
+                if args.len() > 2 {
+                    if let Value::Hash(headers) = &args[2] {
+                        for (key, value) in headers.borrow().iter() {
+                            let key_str = match key {
+                                HashKey::String(s) => s.clone(),
+                                _ => continue,
+                            };
+                            if matches!(
+                                key_str.as_ref(),
+                                "timeout"
+                                    | "headers"
+                                    | "multipart"
+                                    | "follow_redirects"
+                                    | "response"
+                            ) {
+                                continue;
+                            }
+                            let value_str = match value {
+                                Value::String(s) => s.clone(),
+                                Value::Null => continue,
+                                _ => format!("{}", value).into(),
+                            };
+                            validate_header(&key_str, &value_str)?;
+                            headers_vec.push((key_str.to_string(), value_str.to_string()));
                         }
-                        let value_str = match value {
-                            Value::String(s) => s.clone(),
-                            Value::Null => continue,
-                            _ => format!("{}", value).into(),
-                        };
-                        validate_header(&key_str, &value_str)?;
-                        headers_vec.push((key_str.to_string(), value_str.to_string()));
                     }
                 }
-            }
 
-            // Same body rules as `HTTP.post` (a byte Array is sent raw, a
-            // Hash as JSON, or as multipart with `"multipart": true` in the
-            // 3rd argument) — except that no Content-Type is implied: the
-            // headers here are the caller's.
-            let body_opt: Option<OutgoingBody> = match args.get(3) {
-                None => None,
-                Some(Value::Null) => Some(OutgoingBody::Text(String::new())),
-                Some(v @ (Value::String(_) | Value::Hash(_) | Value::Array(_))) => {
-                    Some(outgoing_body(v, args.get(2), "HTTP.request()")?.0)
-                }
-                Some(other) => Some(OutgoingBody::Text(format!("{}", other))),
-            };
-
-            match get_tokio_handle() {
-                Some(_) => {
-                    let client = user_http_client(follow).clone();
-                    let method_clone = method.clone();
-                    let body_opt_clone = body_opt.clone();
-                    let headers_vec_clone = headers_vec.clone();
-                    match block_on_user_http_local(async move {
-                        let mut request = match method_clone.as_str() {
-                            "GET" => client.get(&*url),
-                            "POST" => client.post(&*url),
-                            "PUT" => client.put(&*url),
-                            "DELETE" => client.delete(&*url),
-                            "PATCH" => client.patch(&*url),
-                            "HEAD" => client.head(&*url),
-                            _ => return Err(format!("Unsupported HTTP method: {}", method_clone)),
-                        };
-
-                        for (key, value) in &headers_vec_clone {
-                            request = request.header(key.as_str(), value.as_str());
-                        }
-
-                        if let Some(body) = body_opt_clone {
-                            request = body.attach(request)?;
-                        }
-
-                        let request = apply_timeout(request, timeout);
-                        let resp = send_logged(&method_clone, &url, request).await?;
-
-                        let status = resp.status().as_u16();
-                        let status_text =
-                            resp.status().canonical_reason().unwrap_or("").to_string();
-
-                        let headers = response_headers_hash(header_map_pairs(resp.headers()));
-
-                        let body = read_response_body(resp, mode).await?;
-
-                        create_http_response(status, status_text, headers, body)
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                // Same body rules as `HTTP.post` (a byte Array is sent raw, a
+                // Hash as JSON, or as multipart with `"multipart": true` in the
+                // 3rd argument) — except that no Content-Type is implied: the
+                // headers here are the caller's.
+                let body_opt: Option<OutgoingBody> = match args.get(3) {
+                    None => None,
+                    Some(Value::Null) => Some(OutgoingBody::Text(String::new())),
+                    Some(v @ (Value::String(_) | Value::Hash(_) | Value::Array(_))) => {
+                        Some(outgoing_body(v, args.get(2), "HTTP.request()")?.0)
                     }
-                }
-                _ => {
-                    let method_clone = method.clone();
-                    let body_opt_clone = body_opt.clone();
-                    let headers_vec_clone = headers_vec.clone();
-                    Ok(spawn_http_future(
-                        move || {
-                            run_user_http_request_with(follow, move |client| async move {
-                                let mut request = match method_clone.as_str() {
-                                    "GET" => client.get(&*url),
-                                    "POST" => client.post(&*url),
-                                    "PUT" => client.put(&*url),
-                                    "DELETE" => client.delete(&*url),
-                                    "PATCH" => client.patch(&*url),
-                                    "HEAD" => client.head(&*url),
-                                    _ => {
-                                        return Err(format!(
-                                            "Unsupported HTTP method: {}",
-                                            method_clone
-                                        ))
+                    Some(other) => Some(OutgoingBody::Text(format!("{}", other))),
+                };
+
+                match get_tokio_handle() {
+                    Some(_) => {
+                        let client = user_http_client(follow).clone();
+                        let method_clone = method.clone();
+                        let body_opt_clone = body_opt.clone();
+                        let headers_vec_clone = headers_vec.clone();
+                        match block_on_user_http_local(async move {
+                            let mut request = match method_clone.as_str() {
+                                "GET" => client.get(&*url),
+                                "POST" => client.post(&*url),
+                                "PUT" => client.put(&*url),
+                                "DELETE" => client.delete(&*url),
+                                "PATCH" => client.patch(&*url),
+                                "HEAD" => client.head(&*url),
+                                _ => {
+                                    return Err(format!(
+                                        "Unsupported HTTP method: {}",
+                                        method_clone
+                                    ))
+                                }
+                            };
+
+                            for (key, value) in &headers_vec_clone {
+                                request = request.header(key.as_str(), value.as_str());
+                            }
+
+                            if let Some(body) = body_opt_clone {
+                                request = body.attach(request)?;
+                            }
+
+                            let request = apply_timeout(request, timeout);
+                            let resp = send_logged(&method_clone, &url, request).await?;
+
+                            let status = resp.status().as_u16();
+                            let status_text =
+                                resp.status().canonical_reason().unwrap_or("").to_string();
+
+                            let headers = response_headers_hash(header_map_pairs(resp.headers()));
+
+                            let body = read_response_body(resp, mode).await?;
+
+                            create_http_response(status, status_text, headers, body)
+                        }) {
+                            Ok(v) => Ok(v),
+                            Err(e) => Err(e),
+                        }
+                    }
+                    _ => {
+                        let method_clone = method.clone();
+                        let body_opt_clone = body_opt.clone();
+                        let headers_vec_clone = headers_vec.clone();
+                        Ok(spawn_http_future(
+                            move || {
+                                run_user_http_request_with(follow, move |client| async move {
+                                    let mut request = match method_clone.as_str() {
+                                        "GET" => client.get(&*url),
+                                        "POST" => client.post(&*url),
+                                        "PUT" => client.put(&*url),
+                                        "DELETE" => client.delete(&*url),
+                                        "PATCH" => client.patch(&*url),
+                                        "HEAD" => client.head(&*url),
+                                        _ => {
+                                            return Err(format!(
+                                                "Unsupported HTTP method: {}",
+                                                method_clone
+                                            ))
+                                        }
+                                    };
+
+                                    for (key, value) in &headers_vec_clone {
+                                        request = request.header(key.as_str(), value.as_str());
                                     }
-                                };
 
-                                for (key, value) in &headers_vec_clone {
-                                    request = request.header(key.as_str(), value.as_str());
-                                }
+                                    if let Some(body) = body_opt_clone {
+                                        request = body.attach(request)?;
+                                    }
 
-                                if let Some(body) = body_opt_clone {
-                                    request = body.attach(request)?;
-                                }
+                                    let request = apply_timeout(request, timeout);
+                                    let resp = request.send().await.map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
 
-                                let request = apply_timeout(request, timeout);
-                                let resp = request.send().await.map_err(|e| {
-                                    format!("HTTP request failed: {}", describe_request_error(&e))
-                                })?;
+                                    let status = resp.status().as_u16();
+                                    let status_text =
+                                        resp.status().canonical_reason().unwrap_or("").to_string();
 
-                                let status = resp.status().as_u16();
-                                let status_text =
-                                    resp.status().canonical_reason().unwrap_or("").to_string();
+                                    let headers_map =
+                                        response_headers_json(header_map_pairs(resp.headers()));
 
-                                let headers_map =
-                                    response_headers_json(header_map_pairs(resp.headers()));
+                                    let body = read_response_body(resp, mode).await?.into_wire();
 
-                                let body = read_response_body(resp, mode).await?.into_wire();
+                                    let result = serde_json::json!({
+                                        "status": status,
+                                        "status_text": status_text,
+                                        "headers": headers_map,
+                                        "body": body
+                                    });
 
-                                let result = serde_json::json!({
-                                    "status": status,
-                                    "status_text": status_text,
-                                    "headers": headers_map,
-                                    "body": body
-                                });
-
-                                Ok(result.to_string())
-                            })
-                        },
-                        if mode == ResponseMode::Binary {
-                            HttpFutureKind::FullResponseBytes
-                        } else {
-                            HttpFutureKind::FullResponse
-                        },
-                    ))
+                                    Ok(result.to_string())
+                                })
+                            },
+                            if mode == ResponseMode::Binary {
+                                HttpFutureKind::FullResponseBytes
+                            } else {
+                                HttpFutureKind::FullResponse
+                            },
+                        ))
+                    }
                 }
-            }
-        })),
+            },
+        )),
     );
 
     http_static_methods.insert(
@@ -3055,7 +3197,7 @@ pub fn register_http_class(env: &mut Environment) {
 
     http_static_methods.insert(
         "get_all".to_string(),
-        Rc::new(NativeFunction::new("HTTP.get_all", None, |args| {
+        Rc::new(NativeFunction::checked("HTTP.get_all", CallShape::up_to(2).options(1, HTTP_OPTIONS), |args| {
             if args.is_empty() {
                 return Err("HTTP.get_all() requires an array of URLs".to_string());
             }
@@ -3117,7 +3259,7 @@ pub fn register_http_class(env: &mut Environment) {
 
     http_static_methods.insert(
         "get_all_json".to_string(),
-        Rc::new(NativeFunction::new("HTTP.get_all_json", None, |args| {
+        Rc::new(NativeFunction::checked("HTTP.get_all_json", CallShape::up_to(2).options(1, HTTP_OPTIONS), |args| {
             if args.is_empty() {
                 return Err("HTTP.get_all_json() requires an array of URLs".to_string());
             }
@@ -4261,7 +4403,11 @@ fn register_http_stream(static_methods: &mut HashMap<String, Rc<NativeFunction>>
     STREAM_CLASS.with(|c| *c.borrow_mut() = Some(class));
     static_methods.insert(
         "stream".to_string(),
-        Rc::new(NativeFunction::new("HTTP.stream", None, http_stream)),
+        Rc::new(NativeFunction::checked(
+            "HTTP.stream",
+            CallShape::up_to(4),
+            http_stream,
+        )),
     );
     stream_to::register(static_methods);
 }

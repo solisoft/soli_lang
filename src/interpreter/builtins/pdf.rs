@@ -52,6 +52,7 @@
 //! response hash (`application/pdf`, binary body via `body_base64`) — return
 //! it straight from a controller action, no `file_write_base64` dance.
 
+use crate::interpreter::call_shape::{CallShape, Options};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -66,6 +67,21 @@ use time::OffsetDateTime;
 use crate::interpreter::builtins::{pades, pdf_markdown};
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
+
+/// The keys of a `sign` hash, and the options of `pdf_sign`.
+const SIGN_OPTIONS: &str = "cert:String key:String chain:Array reason:String location:String \
+    name:String contact:String field:String incremental:Bool tsa:String appearance:Hash";
+
+/// The options of everything that renders a PDF or a preview of one. One set:
+/// a hash may be shared between `pdf_render` and `pdf_preview`, and a preview
+/// ignores what it cannot draw.
+const PDF_OPTIONS: &str =
+    "font_dirs:Array fetch_images:Bool title:String author:String subject:String \
+    stationery:String attachments:Array password:String owner_password:String permissions:Array \
+    pdfa:Bool sign:Hash profile:String filename:String dpi:Number \
+    width:Number height:Number pages:Any page:Int out_dir:String \
+    prefix:String format:String quality:Number headingColor:String textColor:String \
+    linkColor:String codeColor:String fontSize:Number lineHeight:Number fonts:Array";
 
 /// Register the PDF builtins.
 /// Teach the PDF renderer which image sources it may load.
@@ -94,7 +110,7 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     register_pdf_invoice_data(env);
     env.define(
         "pdf_render".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_render", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("pdf_render", CallShape::up_to(3).options(2, PDF_OPTIONS), |args| {
             if args.len() < 2 || args.len() > 3 {
                 return Err(format!(
                     "pdf_render() expects 2 or 3 arguments (template, data, options?), got {}",
@@ -124,23 +140,27 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // exists only as bytes.
     env.define(
         "pdf_preview".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_preview", None, |args| {
-            if args.len() < 2 || args.len() > 3 {
-                return Err(format!(
-                    "pdf_preview() expects 2 or 3 arguments (template, data, options?), got {}",
-                    args.len()
-                ));
-            }
-            let template = arg_string(&args[0], "pdf_preview", "template")?;
-            let data = arg_string(&args[1], "pdf_preview", "data")?;
-            let (pages, format) = preview_pages(
-                template.as_bytes(),
-                data.as_bytes(),
-                args.get(2),
-                "pdf_preview",
-            )?;
-            preview_result(pages, format, args.get(2), "pdf_preview")
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "pdf_preview",
+            CallShape::up_to(3).options(2, PDF_OPTIONS),
+            |args| {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!(
+                        "pdf_preview() expects 2 or 3 arguments (template, data, options?), got {}",
+                        args.len()
+                    ));
+                }
+                let template = arg_string(&args[0], "pdf_preview", "template")?;
+                let data = arg_string(&args[1], "pdf_preview", "data")?;
+                let (pages, format) = preview_pages(
+                    template.as_bytes(),
+                    data.as_bytes(),
+                    args.get(2),
+                    "pdf_preview",
+                )?;
+                preview_result(pages, format, args.get(2), "pdf_preview")
+            },
+        )),
     );
 
     // Where every element landed. A visual editor cannot work this out itself:
@@ -150,34 +170,38 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // and drawn per item.
     env.define(
         "pdf_layout_map".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_layout_map", None, |args| {
-            if args.len() < 2 || args.len() > 3 {
-                return Err(format!(
+        Value::NativeFunction(NativeFunction::checked(
+            "pdf_layout_map",
+            CallShape::up_to(3).options(2, PDF_OPTIONS),
+            |args| {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!(
                     "pdf_layout_map() expects 2 or 3 arguments (template, data, options?), got {}",
                     args.len()
                 ));
-            }
-            let template = arg_string(&args[0], "pdf_layout_map", "template")?;
-            let data = arg_string(&args[1], "pdf_layout_map", "data")?;
-            let opts = render_options(args.get(2))?;
-            let boxes = soli_pdf::layout_boxes(template.as_bytes(), data.as_bytes(), &opts)
-                .map_err(|e| format!("pdf_layout_map() failed: {e}"))?;
-            let out: Vec<Value> = boxes
-                .into_iter()
-                .map(|b| {
-                    let mut h = HashPairs::default();
-                    h.insert(HashKey::String("path".into()), Value::String(b.path.into()));
-                    h.insert(HashKey::String("kind".into()), Value::String(b.kind.into()));
-                    h.insert(HashKey::String("page".into()), Value::Int(b.page as i64));
-                    h.insert(HashKey::String("x".into()), Value::Float(b.x as f64));
-                    h.insert(HashKey::String("y".into()), Value::Float(b.y as f64));
-                    h.insert(HashKey::String("w".into()), Value::Float(b.w as f64));
-                    h.insert(HashKey::String("h".into()), Value::Float(b.h as f64));
-                    Value::Hash(std::rc::Rc::new(std::cell::RefCell::new(h)))
-                })
-                .collect();
-            Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(out))))
-        })),
+                }
+                let template = arg_string(&args[0], "pdf_layout_map", "template")?;
+                let data = arg_string(&args[1], "pdf_layout_map", "data")?;
+                let opts = render_options(args.get(2))?;
+                let boxes = soli_pdf::layout_boxes(template.as_bytes(), data.as_bytes(), &opts)
+                    .map_err(|e| format!("pdf_layout_map() failed: {e}"))?;
+                let out: Vec<Value> = boxes
+                    .into_iter()
+                    .map(|b| {
+                        let mut h = HashPairs::default();
+                        h.insert(HashKey::String("path".into()), Value::String(b.path.into()));
+                        h.insert(HashKey::String("kind".into()), Value::String(b.kind.into()));
+                        h.insert(HashKey::String("page".into()), Value::Int(b.page as i64));
+                        h.insert(HashKey::String("x".into()), Value::Float(b.x as f64));
+                        h.insert(HashKey::String("y".into()), Value::Float(b.y as f64));
+                        h.insert(HashKey::String("w".into()), Value::Float(b.w as f64));
+                        h.insert(HashKey::String("h".into()), Value::Float(b.h as f64));
+                        Value::Hash(std::rc::Rc::new(std::cell::RefCell::new(h)))
+                    })
+                    .collect();
+                Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(out))))
+            },
+        )),
     );
 
     // Markdown → PDF: fold a Markdown document into the layout engine's
@@ -187,7 +211,7 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // linkColor, codeColor).
     env.define(
         "pdf_from_markdown".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_from_markdown", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("pdf_from_markdown", CallShape::up_to(2).options(1, PDF_OPTIONS), |args| {
             if args.is_empty() || args.len() > 2 {
                 return Err(format!(
                     "pdf_from_markdown() expects 1 or 2 arguments (markdown, options?), got {}",
@@ -216,9 +240,9 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // the argument shape differs: there is no `data` document.
     env.define(
         "pdf_preview_from_markdown".to_string(),
-        Value::NativeFunction(NativeFunction::new(
+        Value::NativeFunction(NativeFunction::checked(
             "pdf_preview_from_markdown",
-            None,
+            CallShape::up_to(2).options(1, PDF_OPTIONS),
             |args| {
                 if args.is_empty() || args.len() > 2 {
                     return Err(format!(
@@ -247,27 +271,32 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // values in and locks the fields.
     env.define(
         "pdf_fill".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_fill", None, |args| {
-            if args.len() < 2 || args.len() > 3 {
-                return Err(format!(
-                    "pdf_fill() expects 2 or 3 arguments (pdf, data, options?), got {}",
-                    args.len()
-                ));
-            }
-            let source = arg_string(&args[0], "pdf_fill", "pdf")?;
-            let pdf_bytes = load_pdf_source(&source)?;
-            let values = parse_field_values(&args[1])?;
-            let flatten = matches!(
-                args.get(2).and_then(|o| match o {
-                    Value::Hash(h) => h.borrow().get(&HashKey::String("flatten".into())).cloned(),
-                    _ => None,
-                }),
-                Some(Value::Bool(true))
-            );
-            let filled = soli_pdf::fill_form(&pdf_bytes, &values, flatten)
-                .map_err(|e| format!("pdf_fill() failed: {e}"))?;
-            Ok(b64(filled))
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "pdf_fill",
+            CallShape::up_to(3).options(2, "flatten:Bool"),
+            |args| {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!(
+                        "pdf_fill() expects 2 or 3 arguments (pdf, data, options?), got {}",
+                        args.len()
+                    ));
+                }
+                let source = arg_string(&args[0], "pdf_fill", "pdf")?;
+                let pdf_bytes = load_pdf_source(&source)?;
+                let values = parse_field_values(&args[1])?;
+                let flatten = matches!(
+                    args.get(2).and_then(|o| match o {
+                        Value::Hash(h) =>
+                            h.borrow().get(&HashKey::String("flatten".into())).cloned(),
+                        _ => None,
+                    }),
+                    Some(Value::Bool(true))
+                );
+                let filled = soli_pdf::fill_form(&pdf_bytes, &values, flatten)
+                    .map_err(|e| format!("pdf_fill() failed: {e}"))?;
+                Ok(b64(filled))
+            },
+        )),
     );
 
     // Merge several PDFs into one (each source is a path or base64 bytes).
@@ -299,46 +328,50 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // `{"pages": "2-3"}` for some of them, `{"per_page": true}` for an array.
     env.define(
         "pdf_text".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_text", None, |args| {
-            if args.is_empty() || args.len() > 2 {
-                return Err(format!(
-                    "pdf_text() expects 1 or 2 arguments (pdf, options?), got {}",
-                    args.len()
-                ));
-            }
-            let source = arg_string(&args[0], "pdf_text", "pdf")?;
-            let pdf = load_pdf_source(&source).map_err(|e| format!("pdf_text(): {e}"))?;
-            let (mut pages, mut per_page) = (None, false);
-            match args.get(1) {
-                None | Some(Value::Null) => {}
-                Some(Value::Hash(options)) => {
-                    let options = options.borrow();
-                    if let Some(selection) = options.get(&HashKey::String("pages".into())) {
-                        pages = Some(
-                            parse_page_selection(selection)
-                                .map_err(|e| format!("pdf_text(): {e}"))?,
+        Value::NativeFunction(NativeFunction::checked(
+            "pdf_text",
+            CallShape::up_to(2).options(1, "pages per_page:Bool"),
+            |args| {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "pdf_text() expects 1 or 2 arguments (pdf, options?), got {}",
+                        args.len()
+                    ));
+                }
+                let source = arg_string(&args[0], "pdf_text", "pdf")?;
+                let pdf = load_pdf_source(&source).map_err(|e| format!("pdf_text(): {e}"))?;
+                let (mut pages, mut per_page) = (None, false);
+                match args.get(1) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Hash(options)) => {
+                        let options = options.borrow();
+                        if let Some(selection) = options.get(&HashKey::String("pages".into())) {
+                            pages = Some(
+                                parse_page_selection(selection)
+                                    .map_err(|e| format!("pdf_text(): {e}"))?,
+                            );
+                        }
+                        per_page = matches!(
+                            options.get(&HashKey::String("per_page".into())),
+                            Some(Value::Bool(true))
                         );
                     }
-                    per_page = matches!(
-                        options.get(&HashKey::String("per_page".into())),
-                        Some(Value::Bool(true))
-                    );
+                    Some(other) => {
+                        return Err(format!(
+                            "pdf_text(): expects an options hash, got {}",
+                            other.type_name()
+                        ))
+                    }
                 }
-                Some(other) => {
-                    return Err(format!(
-                        "pdf_text(): expects an options hash, got {}",
-                        other.type_name()
-                    ))
+                let texts = soli_pdf::extract_text(&pdf, pages.as_deref())
+                    .map_err(|e| format!("pdf_text() failed: {e}"))?;
+                if per_page {
+                    let items = texts.into_iter().map(|t| Value::String(t.into())).collect();
+                    return Ok(Value::Array(Rc::new(RefCell::new(items))));
                 }
-            }
-            let texts = soli_pdf::extract_text(&pdf, pages.as_deref())
-                .map_err(|e| format!("pdf_text() failed: {e}"))?;
-            if per_page {
-                let items = texts.into_iter().map(|t| Value::String(t.into())).collect();
-                return Ok(Value::Array(Rc::new(RefCell::new(items))));
-            }
-            Ok(Value::String(texts.join("\u{c}").into()))
-        })),
+                Ok(Value::String(texts.join("\u{c}").into()))
+            },
+        )),
     );
 
     // Keep a subset of pages: `pdf_pages(pdf, "1-3,7")` or `pdf_pages(pdf, [1,3])`.
@@ -357,21 +390,28 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // Stamp text (label / diagonal watermark) onto an existing PDF's pages.
     env.define(
         "pdf_stamp".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_stamp", None, |args| {
-            if args.len() < 2 || args.len() > 3 {
-                return Err(format!(
-                    "pdf_stamp() expects 2 or 3 arguments (pdf, text, options?), got {}",
-                    args.len()
-                ));
-            }
-            let source = arg_string(&args[0], "pdf_stamp", "pdf")?;
-            let pdf = load_pdf_source(&source).map_err(|e| format!("pdf_stamp(): {e}"))?;
-            let text = arg_string(&args[1], "pdf_stamp", "text")?;
-            let opts = build_stamp_options(text, args.get(2));
-            let out =
-                soli_pdf::stamp(&pdf, &opts).map_err(|e| format!("pdf_stamp() failed: {e}"))?;
-            Ok(b64(out))
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "pdf_stamp",
+            CallShape::up_to(3).options(
+                2,
+                "size:Number rotation:Number opacity:Number x:Number y:Number color:String pages",
+            ),
+            |args| {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!(
+                        "pdf_stamp() expects 2 or 3 arguments (pdf, text, options?), got {}",
+                        args.len()
+                    ));
+                }
+                let source = arg_string(&args[0], "pdf_stamp", "pdf")?;
+                let pdf = load_pdf_source(&source).map_err(|e| format!("pdf_stamp(): {e}"))?;
+                let text = arg_string(&args[1], "pdf_stamp", "text")?;
+                let opts = build_stamp_options(text, args.get(2));
+                let out =
+                    soli_pdf::stamp(&pdf, &opts).map_err(|e| format!("pdf_stamp() failed: {e}"))?;
+                Ok(b64(out))
+            },
+        )),
     );
 
     // Digitally sign an EXISTING PDF (path or base64) — the standalone sibling
@@ -516,7 +556,7 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // response key (decoded server-side in `extract_response`).
     env.define(
         "pdf_response".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_response", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("pdf_response", CallShape::up_to(3).options(2, PDF_OPTIONS), |args| {
             if args.len() < 2 || args.len() > 3 {
                 return Err(format!(
                     "pdf_response() expects 2 or 3 arguments (template, data, options?), got {}",
@@ -566,7 +606,7 @@ pub fn register_pdf_builtins(env: &mut Environment) {
     // `pdf_response`.
     env.define(
         "pdf_preview_response".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_preview_response", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("pdf_preview_response", CallShape::up_to(3).options(2, PDF_OPTIONS), |args| {
             if args.len() < 2 || args.len() > 3 {
                 return Err(format!(
                     "pdf_preview_response() expects 2 or 3 arguments (template, data, options?), got {}",
@@ -648,7 +688,7 @@ pub fn register_pdf_builtins(env: &mut Environment) {
 
     env.define(
         "pdf_facturx".to_string(),
-        Value::NativeFunction(NativeFunction::new("pdf_facturx", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("pdf_facturx", CallShape::up_to(4).options(3, PDF_OPTIONS), |args| {
             if args.len() < 3 || args.len() > 4 {
                 return Err(format!(
                     "pdf_facturx() expects 3 or 4 arguments (template, data, xml, options?), got {}",
@@ -686,9 +726,9 @@ pub fn register_pdf_builtins(env: &mut Environment) {
 
     env.define(
         "pdf_facturx_from_invoice".to_string(),
-        Value::NativeFunction(NativeFunction::new(
+        Value::NativeFunction(NativeFunction::checked(
             "pdf_facturx_from_invoice",
-            None,
+            CallShape::up_to(3).options(2, PDF_OPTIONS),
             |args| {
                 if args.len() < 2 || args.len() > 3 {
                     return Err(format!(
@@ -1391,6 +1431,7 @@ fn build_sign_config(opts: Option<&Value>) -> Result<Option<SignConfig>, String>
 /// Parse a `{ cert, key, chain?, reason?, …, tsa?, appearance? }` hash into a
 /// [`SignConfig`]. Shared by the `sign` render option and the `pdf_sign` builtin.
 fn sign_config_from_hash(sb: &HashPairs) -> Result<SignConfig, String> {
+    Options::parse(SIGN_OPTIONS).check("sign", sb)?;
     let cert_in =
         sign_str(sb, "cert").ok_or("sign: `cert` (PEM string or path) is required".to_string())?;
     let key_in =

@@ -2,6 +2,7 @@
 //!
 //! Provides functions for signing and verifying JWTs.
 
+use soli_core::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -188,7 +189,7 @@ pub fn register_jwt_builtins(env: &mut Environment) {
     // `JWT.sign` is the class form; this name stays as a deprecated alias.
     env.define(
         "jwt_sign".to_string(),
-        Value::NativeFunction(NativeFunction::new("jwt_sign", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("jwt_sign", CallShape::up_to(3).options(2, "expires_in:Int algorithm:String key:String kid:String typ:String exp:Int nbf:Int iat aud:String|Array iss:String jti:String"), |args| {
             if args.len() < 2 {
                 return Err("jwt_sign() requires at least payload and secret".to_string());
             }

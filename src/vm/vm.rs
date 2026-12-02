@@ -2740,7 +2740,7 @@ impl Vm {
                         let total_params = closure.proto.param_names.len();
                         if argc < arity || argc > total_params {
                             return Err(RuntimeError::wrong_arity(
-                                total_params,
+                                if argc < arity { arity } else { total_params },
                                 argc,
                                 self.current_span(),
                             ));

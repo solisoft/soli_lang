@@ -1673,6 +1673,15 @@ impl Interpreter {
         let (Some(name_expr), Some(block_expr)) = (name_expr, block) else {
             return Ok(None);
         };
+        if arguments.len() > 2 {
+            return Err(RuntimeError::type_error(
+                format!(
+                    "event takes a name and a block, got {} arguments",
+                    arguments.len()
+                ),
+                span,
+            ));
+        }
 
         let event_name = match self.evaluate(name_expr)? {
             Value::Symbol(s) => s.to_string(),

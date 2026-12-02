@@ -15,6 +15,7 @@
 //! filled, in the same order — though the order does not matter, since every
 //! entry is an independent closure keyed by its own name.
 
+use crate::interpreter::call_shape::CallShape;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -113,19 +114,23 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
         let rel_type = rel_type.clone();
         native_static_methods.insert(
             rel_method.to_string(),
-            Rc::new(NativeFunction::new(&method_label, None, move |args| {
-                let class_name = get_class_name_from_class(args)?;
-                let name = arg_str_or_sym(args, 1, "relation", "name")?;
+            Rc::new(NativeFunction::checked(
+                &method_label,
+                CallShape::up_to(3),
+                move |args| {
+                    let class_name = get_class_name_from_class(args)?;
+                    let name = arg_str_or_sym(args, 1, "relation", "name")?;
 
-                // Optional config hash: class_name/foreign_key overrides
-                // plus dependent:/through:/source:/counter_cache: (validated
-                // per relation kind — a bad option raises at class load).
-                let options = parse_relation_options(args.get(2), &rel_type)?;
+                    // Optional config hash: class_name/foreign_key overrides
+                    // plus dependent:/through:/source:/counter_cache: (validated
+                    // per relation kind — a bad option raises at class load).
+                    let options = parse_relation_options(args.get(2), &rel_type)?;
 
-                let relation = build_relation(&class_name, &name, rel_type.clone(), &options);
-                register_relation(&class_name, relation);
-                Ok(Value::Null)
-            })),
+                    let relation = build_relation(&class_name, &name, rel_type.clone(), &options);
+                    register_relation(&class_name, relation);
+                    Ok(Value::Null)
+                },
+            )),
         );
     }
 
@@ -133,9 +138,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
     //   { class_name, foreign_key, association_foreign_key, join_table }
     native_static_methods.insert(
         "has_and_belongs_to_many".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Model.has_and_belongs_to_many",
-            None,
+            CallShape::up_to(3),
             |args| {
                 let class_name = get_class_name_from_class(args)?;
                 let name = match args.get(1) {
@@ -177,9 +182,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
     native_static_methods.insert(
         "has_one_attached".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Model.has_one_attached",
-            None,
+            CallShape::up_to(3),
             |args| {
                 let class_name = get_class_name_from_class(args)?;
                 let config = build_attached_config_from_args(&class_name, args, false)?;
@@ -190,9 +195,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
     );
     native_static_methods.insert(
         "has_many_attached".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Model.has_many_attached",
-            None,
+            CallShape::up_to(3),
             |args| {
                 let class_name = get_class_name_from_class(args)?;
                 let config = build_attached_config_from_args(&class_name, args, true)?;

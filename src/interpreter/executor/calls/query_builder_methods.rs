@@ -96,6 +96,9 @@ impl Interpreter {
             "create" => self.qb_create(qb, arguments, span),
             "where" => self.qb_where(qb, arguments, span),
             "where_translated" => {
+                if arguments.len() > 1 {
+                    return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
+                }
                 let class_name = crate::interpreter::symbol::symbol_string(
                     qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
                         .class_name,
@@ -1135,6 +1138,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 span,
             ));
         };
+        crate::interpreter::call_shape::Options::parse("batch_size")
+            .check(method_name, &pairs.borrow())
+            .map_err(|e| RuntimeError::type_error(e, span))?;
         let found = pairs
             .borrow()
             .get(&crate::interpreter::value::HashKey::String(
@@ -1424,6 +1430,9 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.len() > 1 {
+            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
+        }
         let params = match arguments.first() {
             Some(Value::Hash(h)) => h.borrow().clone(),
             _ => {
@@ -1684,6 +1693,9 @@ through relation's records instead"
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.len() > 3 {
+            return Err(RuntimeError::wrong_arity(3, arguments.len(), span));
+        }
         // 1-arg form: group_by("country") or group_by(["country", "plan"]) —
         // sets multi-key grouping; combine with .aggregate({...})/.having().
         // Without aggregates, an implicit per-group count applies.

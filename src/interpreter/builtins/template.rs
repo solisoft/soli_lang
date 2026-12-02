@@ -2,6 +2,7 @@
 //!
 //! Provides the `render()` function for use in controllers to render templates.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -1865,31 +1866,36 @@ pub fn register_static_template_helpers(env: &mut Environment) {
         )),
     );
 
-    let render_partial_fn = NativeFunction::new("render_partial", None, |args| {
-        if args.is_empty() {
-            return Err("render_partial() requires at least 1 argument (partial name)".to_string());
-        }
-        let partial_name = match &args[0] {
-            Value::String(s) => s.clone(),
-            other => {
-                return Err(format!(
-                    "render_partial() expects string partial name, got {}",
-                    other.type_name()
-                ))
+    let render_partial_fn =
+        NativeFunction::checked("render_partial", CallShape::up_to(2), |args| {
+            if args.is_empty() {
+                return Err(
+                    "render_partial() requires at least 1 argument (partial name)".to_string(),
+                );
             }
-        };
-        let data = if args.len() > 1 {
-            args[1].clone()
-        } else {
-            Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
-        };
-        let data = resolve_futures_in_value(data);
-        // The app's helpers resolve in the template env, and the controller's
-        // `@ivars` through the include's scope: nothing is copied into
-        // `data`, which is the caller's own hash.
-        crate::template::with_rendering_cache(|cache| cache.render_partial(&partial_name, &data))
+            let partial_name = match &args[0] {
+                Value::String(s) => s.clone(),
+                other => {
+                    return Err(format!(
+                        "render_partial() expects string partial name, got {}",
+                        other.type_name()
+                    ))
+                }
+            };
+            let data = if args.len() > 1 {
+                args[1].clone()
+            } else {
+                Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
+            };
+            let data = resolve_futures_in_value(data);
+            // The app's helpers resolve in the template env, and the controller's
+            // `@ivars` through the include's scope: nothing is copied into
+            // `data`, which is the caller's own hash.
+            crate::template::with_rendering_cache(|cache| {
+                cache.render_partial(&partial_name, &data)
+            })
             .map(crate::template::renderer::page_into_value)
-    });
+        });
     env.define(
         "render_partial".to_string(),
         Value::NativeFunction(render_partial_fn.clone()),
@@ -2764,6 +2770,21 @@ fn merge_response_headers(response: &Value, headers: Vec<(SoliStr, SoliStr)>) {
     }
 }
 
+/// The status a `render_*` helper was given; 200 without one.
+fn status_arg(func: &str, status: Option<&Value>) -> Result<u16, String> {
+    match status {
+        None | Some(Value::Null) => Ok(200),
+        Some(Value::Int(code)) => u16::try_from(*code)
+            .ok()
+            .filter(|code| (100..1000).contains(code))
+            .ok_or_else(|| format!("{func}() expects an HTTP status, got {code}")),
+        Some(other) => Err(format!(
+            "{func}() expects an integer status, got {}",
+            other.type_name()
+        )),
+    }
+}
+
 /// Register template-related builtin functions.
 pub fn register_template_builtins(env: &mut Environment) {
     // dev_mode?() — is this process `soli serve --dev`?
@@ -2785,17 +2806,247 @@ pub fn register_template_builtins(env: &mut Environment) {
     // Returns a response hash with status, headers, and body
     env.define(
         "render".to_string(),
-        Value::NativeFunction(NativeFunction::new("render", None, |args| {
+        Value::NativeFunction(NativeFunction::checked(
+            "render",
+            CallShape::up_to(3),
+            |args| {
+                if args.is_empty() {
+                    return Err("render() requires at least 1 argument (template name)".to_string());
+                }
+
+                // Get template name
+                let template_name = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => {
+                        return Err(format!(
+                            "render() template name must be a string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+
+                // Get data (default to empty hash)
+                let data = if args.len() > 1 {
+                    args[1].clone()
+                } else {
+                    Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
+                };
+
+                // Validate data is a hash
+                if !matches!(data, Value::Hash(_)) {
+                    return Err(format!(
+                        "render() data must be a hash, got {}",
+                        data.type_name()
+                    ));
+                }
+
+                // Resolve any futures in the data before rendering
+                // This ensures async operations (HTTP requests, etc.) complete before template use
+                let data = resolve_futures_in_value(data);
+
+                // Capture the pristine locals for the e2e test client *before* the
+                // req/helpers/instance-var injections below — those would pollute
+                // assigns() with framework internals (and unserializable native
+                // functions). Only when this process is a test-runner server;
+                // otherwise it's a single atomic load with zero further cost.
+                let captured_assigns: Option<(String, bool)> =
+                    if crate::interpreter::builtins::test_server::is_test_runner_process() {
+                        Some(capture_assigns_json(&with_controller_assigns(&data)))
+                    } else {
+                        None
+                    };
+
+                // Get options (layout, status, etc.)
+                let options = if args.len() > 2 {
+                    match &args[2] {
+                        Value::Hash(h) => Some(h.clone()),
+                        other => {
+                            return Err(format!(
+                                "render() options must be a hash, got {}",
+                                other.type_name()
+                            ))
+                        }
+                    }
+                } else {
+                    None
+                };
+
+                // `headers` are merged onto the response once it is rendered; an
+                // unknown option raises here, before anything renders.
+                let extra_headers = match &options {
+                    Some(opts) => render_option_headers(opts)?,
+                    None => Vec::new(),
+                };
+
+                // Extract layout option - check options hash first, then data hash
+                let layout = if let Some(opts) = &options {
+                    opts.borrow().get(&StrKey("layout")).cloned()
+                } else {
+                    None
+                };
+
+                // If not found in options, check data hash for layout key
+                let layout = if layout.is_none() {
+                    if let Value::Hash(data_hash) = &data {
+                        data_hash.borrow().get(&StrKey("layout")).cloned()
+                    } else {
+                        None
+                    }
+                } else {
+                    layout
+                };
+
+                // Still nothing? Fall back to the controller's registered
+                // layout — the `static { this.layout = "..." }` declaration on
+                // the controller class. This is the last stop before the
+                // "application" default, so an explicit `layout` in the
+                // `render()` call or data hash always wins.
+                let layout = if layout.is_none() {
+                    get_current_controller_registered_layout()
+                } else {
+                    layout
+                };
+
+                // Process layout value
+                let layout = match layout {
+                    Some(Value::String(s)) => Some(Some(s)),
+                    Some(Value::Bool(false)) => Some(None), // layout: false
+                    Some(Value::Null) => Some(None),
+                    None => None, // No layout specified
+                    _ => None,
+                };
+
+                // Extract status option (default 200)
+                let status = if let Some(opts) = &options {
+                    if let Some(Value::Int(n)) = opts.borrow().get(&StrKey("status")) {
+                        *n
+                    } else {
+                        200
+                    }
+                } else {
+                    200
+                };
+
+                // Get template cache and render
+                let cache = get_template_cache()?;
+
+                // Inside an action, a bare name means the controller's own view:
+                // `render("new")` from `posts#create` is `posts/new`. The controller's
+                // directory wins only when that file exists, so a top-level view
+                // (`render("about")`) keeps working. When neither exists, the error
+                // names both places, not only the one looked at last.
+                let mut also_looked_for: Option<String> = None;
+                let template_name: crate::interpreter::value::SoliStr =
+                    match crate::interpreter::builtins::controller::registry::get_current_view_dir()
+                    {
+                        Some(dir) if !template_name.contains('/') => {
+                            let in_controller_dir = format!("{dir}/{template_name}");
+                            if cache.template_exists(&in_controller_dir) {
+                                in_controller_dir.into()
+                            } else {
+                                also_looked_for = Some(in_controller_dir);
+                                template_name
+                            }
+                        }
+                        _ => template_name,
+                    };
+
+                // What is added below goes into a copy: the action's hash stays as
+                // it was, and a `const` passed here never keeps one request's `req`
+                // or `@ivars` for the next.
+                let data = detached_from_caller(data, args.get(1));
+
+                // Inject req from current thread context into data (before helpers)
+                // This allows views to access req.params, req.query, etc.
+                inject_request_context(&data);
+
+                // Expose controller instance fields (e.g. `@title = "..."` in the action
+                // becomes a bare `title` local in the view). Explicit render() data wins.
+                inject_controller_instance_vars(&data);
+
+                // Convert layout option for render call
+                let layout_arg = match &layout {
+                    Some(Some(name)) => Some(Some(name.as_ref())),
+                    Some(None) => Some(None),
+                    None => None,
+                };
+
+                // Set view context for debugging (in case of error)
+                set_view_debug_context(Some(data.clone()));
+
+                // Production caches the finished response; dev keeps the plain
+                // render, so its view timing and hot reload are exactly as before.
+                // The app's helpers resolve in the template env (the last names
+                // defined there), so they are no longer copied into `data`.
+                let result = if is_dev_mode() {
+                    let rendered = {
+                        let _phase = crate::serve::phase_log::PhaseTimer::start("view");
+                        cache.render(&template_name, &data, layout_arg)
+                    };
+                    rendered.map(|body| html_response(body, status))
+                } else {
+                    let _phase = crate::serve::phase_log::PhaseTimer::start("view");
+                    cache.render_html_response(&template_name, &data, layout_arg, status)
+                };
+
+                if let Ok(response) = &result {
+                    merge_response_headers(response, extra_headers);
+                }
+
+                match result {
+                    Ok(response) => {
+                        // Clear context on success
+                        clear_current_request();
+                        set_view_debug_context(None);
+                        // Ship the rendered view path + locals to the e2e test
+                        // client (test-runner only). Response finalization reads
+                        // this and emits the `x-soli-test-*` headers.
+                        if let Some((assigns_json, partial)) = captured_assigns {
+                            crate::interpreter::builtins::test_server::set_captured_render(
+                                captured_view_path(&template_name),
+                                assigns_json,
+                                partial,
+                            );
+                        }
+                        Ok(response)
+                    }
+                    Err(e) => {
+                        // Keep context set for debugging
+                        clear_current_request();
+                        // Only the top-level view itself: a missing partial or
+                        // layout inside it keeps its own message.
+                        match also_looked_for {
+                            Some(tried)
+                                if e.starts_with(&format!(
+                                    "Template '{template_name}' not found"
+                                )) =>
+                            {
+                                Err(format!("{e} (looked for '{tried}' first)"))
+                            }
+                            _ => Err(e),
+                        }
+                    }
+                }
+            },
+        )),
+    );
+
+    // render_partial(name, data?) - Render a partial template (no layout).
+    // Also exposed as the shorter alias `partial(...)`.
+    let render_partial_fn =
+        NativeFunction::checked("render_partial", CallShape::up_to(2), |args| {
             if args.is_empty() {
-                return Err("render() requires at least 1 argument (template name)".to_string());
+                return Err(
+                    "render_partial() requires at least 1 argument (partial name)".to_string(),
+                );
             }
 
-            // Get template name
-            let template_name = match &args[0] {
+            // Get partial name
+            let partial_name = match &args[0] {
                 Value::String(s) => s.clone(),
                 other => {
                     return Err(format!(
-                        "render() template name must be a string, got {}",
+                        "render_partial() name must be a string, got {}",
                         other.type_name()
                     ))
                 }
@@ -2808,246 +3059,26 @@ pub fn register_template_builtins(env: &mut Environment) {
                 Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
             };
 
-            // Validate data is a hash
-            if !matches!(data, Value::Hash(_)) {
-                return Err(format!(
-                    "render() data must be a hash, got {}",
-                    data.type_name()
-                ));
-            }
-
             // Resolve any futures in the data before rendering
-            // This ensures async operations (HTTP requests, etc.) complete before template use
             let data = resolve_futures_in_value(data);
 
-            // Capture the pristine locals for the e2e test client *before* the
-            // req/helpers/instance-var injections below — those would pollute
-            // assigns() with framework internals (and unserializable native
-            // functions). Only when this process is a test-runner server;
-            // otherwise it's a single atomic load with zero further cost.
-            let captured_assigns: Option<(String, bool)> =
-                if crate::interpreter::builtins::test_server::is_test_runner_process() {
-                    Some(capture_assigns_json(&with_controller_assigns(&data)))
-                } else {
-                    None
-                };
-
-            // Get options (layout, status, etc.)
-            let options = if args.len() > 2 {
-                match &args[2] {
-                    Value::Hash(h) => Some(h.clone()),
-                    other => {
-                        return Err(format!(
-                            "render() options must be a hash, got {}",
-                            other.type_name()
-                        ))
-                    }
-                }
-            } else {
-                None
-            };
-
-            // `headers` are merged onto the response once it is rendered; an
-            // unknown option raises here, before anything renders.
-            let extra_headers = match &options {
-                Some(opts) => render_option_headers(opts)?,
-                None => Vec::new(),
-            };
-
-            // Extract layout option - check options hash first, then data hash
-            let layout = if let Some(opts) = &options {
-                opts.borrow().get(&StrKey("layout")).cloned()
-            } else {
-                None
-            };
-
-            // If not found in options, check data hash for layout key
-            let layout = if layout.is_none() {
-                if let Value::Hash(data_hash) = &data {
-                    data_hash.borrow().get(&StrKey("layout")).cloned()
-                } else {
-                    None
-                }
-            } else {
-                layout
-            };
-
-            // Still nothing? Fall back to the controller's registered
-            // layout — the `static { this.layout = "..." }` declaration on
-            // the controller class. This is the last stop before the
-            // "application" default, so an explicit `layout` in the
-            // `render()` call or data hash always wins.
-            let layout = if layout.is_none() {
-                get_current_controller_registered_layout()
-            } else {
-                layout
-            };
-
-            // Process layout value
-            let layout = match layout {
-                Some(Value::String(s)) => Some(Some(s)),
-                Some(Value::Bool(false)) => Some(None), // layout: false
-                Some(Value::Null) => Some(None),
-                None => None, // No layout specified
-                _ => None,
-            };
-
-            // Extract status option (default 200)
-            let status = if let Some(opts) = &options {
-                if let Some(Value::Int(n)) = opts.borrow().get(&StrKey("status")) {
-                    *n
-                } else {
-                    200
-                }
-            } else {
-                200
-            };
-
-            // Get template cache and render
-            let cache = get_template_cache()?;
-
-            // Inside an action, a bare name means the controller's own view:
-            // `render("new")` from `posts#create` is `posts/new`. The controller's
-            // directory wins only when that file exists, so a top-level view
-            // (`render("about")`) keeps working. When neither exists, the error
-            // names both places, not only the one looked at last.
-            let mut also_looked_for: Option<String> = None;
-            let template_name: crate::interpreter::value::SoliStr =
-                match crate::interpreter::builtins::controller::registry::get_current_view_dir() {
-                    Some(dir) if !template_name.contains('/') => {
-                        let in_controller_dir = format!("{dir}/{template_name}");
-                        if cache.template_exists(&in_controller_dir) {
-                            in_controller_dir.into()
-                        } else {
-                            also_looked_for = Some(in_controller_dir);
-                            template_name
-                        }
-                    }
-                    _ => template_name,
-                };
-
-            // What is added below goes into a copy: the action's hash stays as
-            // it was, and a `const` passed here never keeps one request's `req`
-            // or `@ivars` for the next.
+            // `req`, `params` and `cookies` go into a copy: the hash is the
+            // caller's own, a helper's, a service's or an action's.
             let data = detached_from_caller(data, args.get(1));
-
-            // Inject req from current thread context into data (before helpers)
-            // This allows views to access req.params, req.query, etc.
             inject_request_context(&data);
 
-            // Expose controller instance fields (e.g. `@title = "..."` in the action
-            // becomes a bare `title` local in the view). Explicit render() data wins.
-            inject_controller_instance_vars(&data);
-
-            // Convert layout option for render call
-            let layout_arg = match &layout {
-                Some(Some(name)) => Some(Some(name.as_ref())),
-                Some(None) => Some(None),
-                None => None,
-            };
-
-            // Set view context for debugging (in case of error)
-            set_view_debug_context(Some(data.clone()));
-
-            // Production caches the finished response; dev keeps the plain
-            // render, so its view timing and hot reload are exactly as before.
-            // The app's helpers resolve in the template env (the last names
-            // defined there), so they are no longer copied into `data`.
-            let result = if is_dev_mode() {
-                let rendered = {
-                    let _phase = crate::serve::phase_log::PhaseTimer::start("view");
-                    cache.render(&template_name, &data, layout_arg)
-                };
-                rendered.map(|body| html_response(body, status))
-            } else {
+            // The app's helpers resolve in the template env: not copied. Inside
+            // a render (a helper calling `partial`), the cache rendering it.
+            let rendered = {
                 let _phase = crate::serve::phase_log::PhaseTimer::start("view");
-                cache.render_html_response(&template_name, &data, layout_arg, status)
+                crate::template::with_rendering_cache(|cache| {
+                    cache.render_partial(&partial_name, &data)
+                })?
             };
 
-            if let Ok(response) = &result {
-                merge_response_headers(response, extra_headers);
-            }
-
-            match result {
-                Ok(response) => {
-                    // Clear context on success
-                    clear_current_request();
-                    set_view_debug_context(None);
-                    // Ship the rendered view path + locals to the e2e test
-                    // client (test-runner only). Response finalization reads
-                    // this and emits the `x-soli-test-*` headers.
-                    if let Some((assigns_json, partial)) = captured_assigns {
-                        crate::interpreter::builtins::test_server::set_captured_render(
-                            captured_view_path(&template_name),
-                            assigns_json,
-                            partial,
-                        );
-                    }
-                    Ok(response)
-                }
-                Err(e) => {
-                    // Keep context set for debugging
-                    clear_current_request();
-                    // Only the top-level view itself: a missing partial or
-                    // layout inside it keeps its own message.
-                    match also_looked_for {
-                        Some(tried)
-                            if e.starts_with(&format!("Template '{template_name}' not found")) =>
-                        {
-                            Err(format!("{e} (looked for '{tried}' first)"))
-                        }
-                        _ => Err(e),
-                    }
-                }
-            }
-        })),
-    );
-
-    // render_partial(name, data?) - Render a partial template (no layout).
-    // Also exposed as the shorter alias `partial(...)`.
-    let render_partial_fn = NativeFunction::new("render_partial", None, |args| {
-        if args.is_empty() {
-            return Err("render_partial() requires at least 1 argument (partial name)".to_string());
-        }
-
-        // Get partial name
-        let partial_name = match &args[0] {
-            Value::String(s) => s.clone(),
-            other => {
-                return Err(format!(
-                    "render_partial() name must be a string, got {}",
-                    other.type_name()
-                ))
-            }
-        };
-
-        // Get data (default to empty hash)
-        let data = if args.len() > 1 {
-            args[1].clone()
-        } else {
-            Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
-        };
-
-        // Resolve any futures in the data before rendering
-        let data = resolve_futures_in_value(data);
-
-        // `req`, `params` and `cookies` go into a copy: the hash is the
-        // caller's own, a helper's, a service's or an action's.
-        let data = detached_from_caller(data, args.get(1));
-        inject_request_context(&data);
-
-        // The app's helpers resolve in the template env: not copied. Inside
-        // a render (a helper calling `partial`), the cache rendering it.
-        let rendered = {
-            let _phase = crate::serve::phase_log::PhaseTimer::start("view");
-            crate::template::with_rendering_cache(|cache| {
-                cache.render_partial(&partial_name, &data)
-            })?
-        };
-
-        // Return just the string for partials (they're typically embedded)
-        Ok(crate::template::renderer::page_into_value(rendered))
-    });
+            // Return just the string for partials (they're typically embedded)
+            Ok(crate::template::renderer::page_into_value(rendered))
+        });
     env.define(
         "render_partial".to_string(),
         Value::NativeFunction(render_partial_fn.clone()),
@@ -3308,105 +3339,103 @@ pub fn register_template_builtins(env: &mut Environment) {
     // Policy layer's `authorize(record)`) and still halt the request.
     env.define(
         "forbidden".to_string(),
-        Value::NativeFunction(NativeFunction::new("forbidden", None, |args| {
-            let message = match args.first() {
-                Some(Value::String(s)) => s.to_string(),
-                Some(other) => format!("{}", other),
-                None => "Forbidden".to_string(),
-            };
-            Err(format!(
-                "{}{}",
-                crate::error::RuntimeError::FORBIDDEN_MARKER,
-                message
-            ))
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "forbidden",
+            CallShape::up_to(1),
+            |args| {
+                let message = match args.first() {
+                    Some(Value::String(s)) => s.to_string(),
+                    Some(other) => format!("{}", other),
+                    None => "Forbidden".to_string(),
+                };
+                Err(format!(
+                    "{}{}",
+                    crate::error::RuntimeError::FORBIDDEN_MARKER,
+                    message
+                ))
+            },
+        )),
     );
 
     // render_json(data, status?) - Render JSON response with automatic content type
     env.define(
         "render_json".to_string(),
-        Value::NativeFunction(NativeFunction::new("render_json", None, |args| {
-            if args.is_empty() {
-                return Err("render_json() requires at least one argument".to_string());
-            }
-
-            // Auto-resolve any Futures in the data
-            let data = resolve_futures_in_value(args[0].clone());
-            let status = if args.len() > 1 {
-                match &args[1] {
-                    Value::Int(n) => *n as u16,
-                    _ => 200,
+        Value::NativeFunction(NativeFunction::checked(
+            "render_json",
+            CallShape::up_to(2),
+            |args| {
+                if args.is_empty() {
+                    return Err("render_json() requires at least one argument".to_string());
                 }
-            } else {
-                200
-            };
 
-            // Serialize directly from Value (same path as
-            // JSON.stringify / json_stringify). The old path was
-            // value_to_json → intermediate serde_json::Value tree →
-            // serde_json::to_string, which allocates every key/string twice
-            // and uses the slower writer — measurable on the pure-JSON bench
-            // row where Express's V8 path was ~20% ahead.
-            let body = match &data {
-                Value::String(s) => s.to_string(),
-                _ => stringify_to_string(&data)
-                    .map_err(|e| format!("JSON serialization error: {}", e))?,
-            };
+                // Auto-resolve any Futures in the data
+                let data = resolve_futures_in_value(args[0].clone());
+                let status = status_arg("render_json", args.get(1))?;
 
-            // Set fast-path response to bypass Value::Hash round-trip in extract_response
-            crate::interpreter::builtins::server::set_fast_path_response(
-                crate::interpreter::builtins::server::FastPathResponse {
-                    status,
-                    headers: vec![(
-                        "Content-Type".to_string(),
-                        "application/json; charset=utf-8".to_string(),
-                    )],
-                    body,
-                },
-            );
+                // Serialize directly from Value (same path as
+                // JSON.stringify / json_stringify). The old path was
+                // value_to_json → intermediate serde_json::Value tree →
+                // serde_json::to_string, which allocates every key/string twice
+                // and uses the slower writer — measurable on the pure-JSON bench
+                // row where Express's V8 path was ~20% ahead.
+                let body = match &data {
+                    Value::String(s) => s.to_string(),
+                    _ => stringify_to_string(&data)
+                        .map_err(|e| format!("JSON serialization error: {}", e))?,
+                };
 
-            // Return Null since extract_response will use the fast-path
-            Ok(Value::Null)
-        })),
+                // Set fast-path response to bypass Value::Hash round-trip in extract_response
+                crate::interpreter::builtins::server::set_fast_path_response(
+                    crate::interpreter::builtins::server::FastPathResponse {
+                        status,
+                        headers: vec![(
+                            "Content-Type".to_string(),
+                            "application/json; charset=utf-8".to_string(),
+                        )],
+                        body,
+                    },
+                );
+
+                // Return Null since extract_response will use the fast-path
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // render_text(text, status?) - Render plain text response with automatic content type
     env.define(
         "render_text".to_string(),
-        Value::NativeFunction(NativeFunction::new("render_text", None, |args| {
-            if args.is_empty() {
-                return Err("render_text() requires at least one argument".to_string());
-            }
-
-            let text = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => format!("{}", other).into(),
-            };
-
-            let status = if args.len() > 1 {
-                match &args[1] {
-                    Value::Int(n) => *n as u16,
-                    _ => 200,
+        Value::NativeFunction(NativeFunction::checked(
+            "render_text",
+            CallShape::up_to(2),
+            |args| {
+                if args.is_empty() {
+                    return Err("render_text() requires at least one argument".to_string());
                 }
-            } else {
-                200
-            };
 
-            // Set fast-path response to bypass Value::Hash round-trip in extract_response
-            crate::interpreter::builtins::server::set_fast_path_response(
-                crate::interpreter::builtins::server::FastPathResponse {
-                    status,
-                    headers: vec![(
-                        "Content-Type".to_string(),
-                        "text/plain; charset=utf-8".to_string(),
-                    )],
-                    body: text.to_string(),
-                },
-            );
+                let text = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    other => format!("{}", other).into(),
+                };
 
-            // Return Null since extract_response will use the fast-path
-            Ok(Value::Null)
-        })),
+                let status = status_arg("render_text", args.get(1))?;
+
+                // Set fast-path response to bypass Value::Hash round-trip in extract_response
+                crate::interpreter::builtins::server::set_fast_path_response(
+                    crate::interpreter::builtins::server::FastPathResponse {
+                        status,
+                        headers: vec![(
+                            "Content-Type".to_string(),
+                            "text/plain; charset=utf-8".to_string(),
+                        )],
+                        body: text.to_string(),
+                    },
+                );
+
+                // Return Null since extract_response will use the fast-path
+                Ok(Value::Null)
+            },
+        )),
     );
 
     // render_jsonp(data, status?) - Render a JSONP response wrapping the JSON in
@@ -3416,61 +3445,60 @@ pub fn register_template_builtins(env: &mut Environment) {
     // returns 400 (without reflecting the value) when the callback is invalid.
     env.define(
         "render_jsonp".to_string(),
-        Value::NativeFunction(NativeFunction::new("render_jsonp", None, |args| {
-            if args.is_empty() {
-                return Err("render_jsonp() requires at least one argument".to_string());
-            }
-
-            // Auto-resolve any Futures in the data
-            let data = resolve_futures_in_value(args[0].clone());
-            let status = if args.len() > 1 {
-                match &args[1] {
-                    Value::Int(n) => *n as u16,
-                    _ => 200,
+        Value::NativeFunction(NativeFunction::checked(
+            "render_jsonp",
+            CallShape::up_to(2),
+            |args| {
+                if args.is_empty() {
+                    return Err("render_jsonp() requires at least one argument".to_string());
                 }
-            } else {
-                200
-            };
 
-            let json_body = match &data {
-                Value::String(s) => s.to_string(),
-                _ => stringify_to_string(&data)
-                    .map_err(|e| format!("JSON serialization error: {}", e))?,
-            };
+                // Auto-resolve any Futures in the data
+                let data = resolve_futures_in_value(args[0].clone());
+                let status = status_arg("render_jsonp", args.get(1))?;
 
-            // Resolve the callback from `?callback`; wrap when valid, fall back
-            // to plain JSON when absent, reject when present-but-invalid.
-            let (status, content_type, body) = match current_request_query_param("callback") {
-                None => (
-                    status,
-                    "application/json; charset=utf-8".to_string(),
-                    json_body,
-                ),
-                Some(callback) if crate::interpreter::jsonp::is_valid_jsonp_callback(&callback) => {
-                    (
+                let json_body = match &data {
+                    Value::String(s) => s.to_string(),
+                    _ => stringify_to_string(&data)
+                        .map_err(|e| format!("JSON serialization error: {}", e))?,
+                };
+
+                // Resolve the callback from `?callback`; wrap when valid, fall back
+                // to plain JSON when absent, reject when present-but-invalid.
+                let (status, content_type, body) = match current_request_query_param("callback") {
+                    None => (
                         status,
-                        "application/javascript; charset=utf-8".to_string(),
-                        // `/**/` is the standard content-sniffing hardening prefix.
-                        format!("/**/{}({});", callback, json_body),
-                    )
-                }
-                Some(_) => (
-                    400,
-                    "text/plain; charset=utf-8".to_string(),
-                    "Invalid JSONP callback".to_string(),
-                ),
-            };
+                        "application/json; charset=utf-8".to_string(),
+                        json_body,
+                    ),
+                    Some(callback)
+                        if crate::interpreter::jsonp::is_valid_jsonp_callback(&callback) =>
+                    {
+                        (
+                            status,
+                            "application/javascript; charset=utf-8".to_string(),
+                            // `/**/` is the standard content-sniffing hardening prefix.
+                            format!("/**/{}({});", callback, json_body),
+                        )
+                    }
+                    Some(_) => (
+                        400,
+                        "text/plain; charset=utf-8".to_string(),
+                        "Invalid JSONP callback".to_string(),
+                    ),
+                };
 
-            crate::interpreter::builtins::server::set_fast_path_response(
-                crate::interpreter::builtins::server::FastPathResponse {
-                    status,
-                    headers: vec![("Content-Type".to_string(), content_type)],
-                    body,
-                },
-            );
+                crate::interpreter::builtins::server::set_fast_path_response(
+                    crate::interpreter::builtins::server::FastPathResponse {
+                        status,
+                        headers: vec![("Content-Type".to_string(), content_type)],
+                        body,
+                    },
+                );
 
-            Ok(Value::Null)
-        })),
+                Ok(Value::Null)
+            },
+        )),
     );
 }
 

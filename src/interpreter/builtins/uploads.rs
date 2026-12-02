@@ -1,4 +1,5 @@
 use super::args::hash_str;
+use crate::interpreter::call_shape::CallShape;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -877,77 +878,87 @@ fn register_uploader_helpers(env: &mut Environment) {
 
     env.define(
         "upload_url".to_string(),
-        Value::NativeFunction(NativeFunction::new("upload_url", None, |args| {
-            // upload_url(model, field_name [, blob_id])
-            let inst = match args.first() {
-                Some(Value::Instance(inst)) => inst.clone(),
-                Some(Value::Null) | None => return Ok(Value::Null),
-                Some(other) => {
-                    return Err(format!(
-                        "upload_url() expects a model instance, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-            let field = match args.get(1) {
-                Some(Value::String(s)) => s.clone(),
-                _ => return Err("upload_url() expects a string field name".to_string()),
-            };
-            // Third arg is polymorphic for ergonomics:
-            //   String → blob_id (multiple-mode shorthand)
-            //   Hash   → options { blob_id?, w?, h?, thumb?, crop?, fit?,
-            //                       fmt?, q?, gray? }
-            //   Null   → no options
-            let (blob_id_arg, mut query_pairs) = parse_upload_url_options(args.get(2));
-            let fmt_ext = take_format_extension(&mut query_pairs);
+        Value::NativeFunction(NativeFunction::checked(
+            "upload_url",
+            CallShape::up_to(3),
+            |args| {
+                // upload_url(model, field_name [, blob_id])
+                let inst = match args.first() {
+                    Some(Value::Instance(inst)) => inst.clone(),
+                    Some(Value::Null) | None => return Ok(Value::Null),
+                    Some(other) => {
+                        return Err(format!(
+                            "upload_url() expects a model instance, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                let field = match args.get(1) {
+                    Some(Value::String(s)) => s.clone(),
+                    _ => return Err("upload_url() expects a string field name".to_string()),
+                };
+                // Third arg is polymorphic for ergonomics:
+                //   String → blob_id (multiple-mode shorthand)
+                //   Hash   → options { blob_id?, w?, h?, thumb?, crop?, fit?,
+                //                       fmt?, q?, gray? }
+                //   Null   → no options
+                let (blob_id_arg, mut query_pairs) = parse_upload_url_options(args.get(2));
+                let fmt_ext = take_format_extension(&mut query_pairs);
 
-            let inst_ref = inst.borrow();
-            let class_name = inst_ref.class.name.clone();
-            let key = match inst_ref.get("_key") {
-                Some(Value::String(s)) => s,
-                _ => return Ok(Value::Null),
-            };
+                let inst_ref = inst.borrow();
+                let class_name = inst_ref.class.name.clone();
+                let key = match inst_ref.get("_key") {
+                    Some(Value::String(s)) => s,
+                    _ => return Ok(Value::Null),
+                };
 
-            let Some(config) = get_uploader(&class_name, &field) else {
-                return Ok(Value::Null);
-            };
-
-            let resource = upload_resource(&class_name);
-            let base = format!("/{}/{}/{}", resource, key, field);
-
-            if config.multiple {
-                let Some(blob_id) = blob_id_arg else {
+                let Some(config) = get_uploader(&class_name, &field) else {
                     return Ok(Value::Null);
                 };
-                // Blob id is in the path → URL is unique per blob without a
-                // cache buster. Query string just carries transforms.
-                let ext = fmt_ext.unwrap_or_else(|| {
-                    stored_extension(inst_ref.get(&format!("{}_content_types", field)), &blob_id)
-                });
-                let path = format!("{}/{}{}", base, blob_id, ext);
-                return Ok(Value::String(append_query(&path, &query_pairs).into()));
-            }
 
-            // Single mode: tack `?v=<blob_id>` on so the URL changes whenever
-            // the underlying blob is replaced. Browsers / CDNs treat URLs
-            // with different query strings as different cache entries —
-            // cheapest correct invalidation strategy.
-            let Some(stored_id) =
-                get_uploader_field_value_as_string(&inst_ref, &format!("{}_blob_id", field))
-            else {
-                return Ok(Value::Null);
-            };
-            let ext = fmt_ext.unwrap_or_else(|| {
-                get_uploader_field_value_as_string(&inst_ref, &format!("{}_content_type", field))
+                let resource = upload_resource(&class_name);
+                let base = format!("/{}/{}/{}", resource, key, field);
+
+                if config.multiple {
+                    let Some(blob_id) = blob_id_arg else {
+                        return Ok(Value::Null);
+                    };
+                    // Blob id is in the path → URL is unique per blob without a
+                    // cache buster. Query string just carries transforms.
+                    let ext = fmt_ext.unwrap_or_else(|| {
+                        stored_extension(
+                            inst_ref.get(&format!("{}_content_types", field)),
+                            &blob_id,
+                        )
+                    });
+                    let path = format!("{}/{}{}", base, blob_id, ext);
+                    return Ok(Value::String(append_query(&path, &query_pairs).into()));
+                }
+
+                // Single mode: tack `?v=<blob_id>` on so the URL changes whenever
+                // the underlying blob is replaced. Browsers / CDNs treat URLs
+                // with different query strings as different cache entries —
+                // cheapest correct invalidation strategy.
+                let Some(stored_id) =
+                    get_uploader_field_value_as_string(&inst_ref, &format!("{}_blob_id", field))
+                else {
+                    return Ok(Value::Null);
+                };
+                let ext = fmt_ext.unwrap_or_else(|| {
+                    get_uploader_field_value_as_string(
+                        &inst_ref,
+                        &format!("{}_content_type", field),
+                    )
                     .and_then(|ct| content_type_extension(&ct))
                     .map(|ext| format!(".{ext}"))
                     .unwrap_or_default()
-            });
-            let mut all_pairs = vec![("v".to_string(), stored_id)];
-            all_pairs.extend(query_pairs);
-            let path = format!("{}{}", base, ext);
-            Ok(Value::String(append_query(&path, &all_pairs).into()))
-        })),
+                });
+                let mut all_pairs = vec![("v".to_string(), stored_id)];
+                all_pairs.extend(query_pairs);
+                let path = format!("{}{}", base, ext);
+                Ok(Value::String(append_query(&path, &all_pairs).into()))
+            },
+        )),
     );
 
     // __soli_content_type_ext("image/jpeg") → "jpg", or nil: the table

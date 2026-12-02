@@ -274,7 +274,12 @@ pub fn register_circuit_breaker_class(env: &mut Environment) {
                                     .to_string(),
                             ),
                         },
-                        _ => {}
+                        other => {
+                            return Err(format!(
+                                "CircuitBreaker.configure() has no option \"{other}\" \
+                                 (options: threshold, reset_after)"
+                            ))
+                        }
                     }
                 }
                 with_circuit(&name, |c| {

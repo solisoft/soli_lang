@@ -142,6 +142,12 @@ pub fn expand_translated_order(
 /// `order_translated(field, direction?)`'s arguments: the field and
 /// `"ASC"` / `"DESC"`.
 pub fn order_translated_args(args: &[Value]) -> Result<(String, String), String> {
+    if args.len() > 2 {
+        return Err(format!(
+            "order_translated() takes at most 2 arguments, got {}",
+            args.len()
+        ));
+    }
     let field = match args.first() {
         Some(Value::String(s)) | Some(Value::Symbol(s)) => s.to_string(),
         _ => return Err("order_translated(field, direction?) expects a field name".to_string()),

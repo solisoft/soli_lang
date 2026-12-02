@@ -646,7 +646,11 @@ impl Vm {
 
         // Check arity: argc must be between required and total
         if argc < arity || argc > total_params {
-            return Err(RuntimeError::wrong_arity(total_params, argc, span));
+            return Err(RuntimeError::wrong_arity(
+                if argc < arity { arity } else { total_params },
+                argc,
+                span,
+            ));
         }
 
         // Reserve a stack slot for every parameter the caller omitted. The slot
@@ -982,9 +986,12 @@ impl Vm {
                 if class.find_constructor().is_none()
                     && class.find_native_method(NATIVE_CONSTRUCTOR).is_none()
                 {
-                    // No constructor anywhere: the arguments go nowhere, as
-                    // on the tree-walker (`new Point(x: 1)` on a class that
-                    // only declares fields).
+                    // No constructor anywhere to bind them to (`new Point(x: 1)`
+                    // on a class that only declares fields).
+                    let given = positional.len() + named.len();
+                    if let Some(refusal) = class.argument_refusal(given) {
+                        return Err(RuntimeError::type_error(refusal, span));
+                    }
                     let instance = Rc::new(RefCell::new(Instance::new(class.clone())));
                     self.init_fields(class, &instance, span)?;
                     self.stack.truncate(callee_idx);
@@ -2601,9 +2608,10 @@ impl Vm {
                 self.push(instance_val);
                 return Ok(());
             }
-            // No constructor: drop any args (tree-walker parity) and yield the
-            // instance.
             Constructor::Absent => {
+                if let Some(refusal) = class.argument_refusal(argc) {
+                    return Err(RuntimeError::type_error(refusal, span));
+                }
                 self.stack.truncate(callee_idx);
                 self.push(instance_val);
             }
@@ -2701,9 +2709,12 @@ impl Vm {
                 self.stack.truncate(receiver_idx + 1);
                 (init.func)(&call_args).map_err(|e| RuntimeError::new(e, span))?;
             }
-            // No constructor: drop args, evaluate to `this` (matching
-            // tree-walker behavior).
-            Constructor::Absent => self.stack.truncate(receiver_idx + 1),
+            Constructor::Absent => {
+                if let Some(refusal) = class.argument_refusal(argc) {
+                    return Err(RuntimeError::type_error(refusal, span));
+                }
+                self.stack.truncate(receiver_idx + 1);
+            }
         }
         Ok(())
     }
@@ -3285,11 +3296,10 @@ impl Vm {
         }
         // `Klass.send(...)` is not re-dispatched here: it falls to the class
         // reflection refusal (`is_class_reflection_member`), and `soli serve`
-        // re-runs the action on the tree-walker, whose class `send` binds by
-        // position, applies no defaults and wraps a throw ("Exception in
-        // send: …"). Calling the static with full method semantics answered
-        // a `DomainError` thrown through it with a 422 in production and a
-        // 500 under `--dev`.
+        // re-runs the action on the tree-walker, whose `send` is a native: a
+        // value thrown through it reaches the caller as a message.
+        // Calling the static from here answered a `DomainError` thrown
+        // through it with a 422 in production and a 500 under `--dev`.
         let compiled = match &self.stack[receiver_idx] {
             Value::Instance(inst) => {
                 let class = inst.borrow().class.clone();
@@ -3607,7 +3617,7 @@ impl Vm {
         let total_params = closure.proto.param_names.len();
         if argc < arity || argc > total_params {
             return Err(RuntimeError::wrong_arity(
-                total_params,
+                if argc < arity { arity } else { total_params },
                 argc,
                 self.current_span(),
             ));

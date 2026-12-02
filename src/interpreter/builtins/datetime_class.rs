@@ -434,9 +434,9 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
 
     dur_native_methods.insert(
         String::from("humanize"),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Duration.humanize",
-            None,
+            crate::interpreter::call_shape::CallShape::up_to(1).of_a_method(),
             move |args| {
                 let this = match args.first() {
                     Some(Value::Instance(inst)) => inst,

@@ -100,6 +100,8 @@ tests/builtins/extend_string_methods_spec.sl :: String.define_method builtin met
 tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method interpolation does not call it
 tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method the restored to_s returns the string itself
 tests/builtins/extend_string_methods_spec.sl :: shadowing a builtin String method the user method wins
+tests/builtins/silent_calls_spec.sl :: send binds the class in a static method
+tests/builtins/silent_calls_spec.sl :: send checks the arity of a static method
 tests/language/metaprogramming_spec.sl :: alias_method aliasing a missing method returns an error message and defines nothing
 tests/language/metaprogramming_spec.sl :: alias_method creates an alias for an existing method
 tests/language/metaprogramming_spec.sl :: alias_method the original keeps working beside the alias

@@ -1,5 +1,6 @@
 //! Cryptographic built-in functions and Crypto class.
 
+use soli_core::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -848,49 +849,59 @@ pub fn register_crypto_builtins(env: &mut Environment) {
     // Crypto.encrypt(plaintext, key?) -> String (base64 nonce‖ciphertext)
     crypto_static_methods.insert(
         "encrypt".to_string(),
-        Rc::new(NativeFunction::new("Crypto.encrypt", None, |args| {
-            let plaintext = match args.first() {
-                Some(Value::String(s)) => s.to_string(),
-                _ => return Err("Crypto.encrypt(plaintext, key?) expects a string".to_string()),
-            };
-            let key = match args.get(1) {
-                Some(Value::String(s)) => Some(s.to_string()),
-                None | Some(Value::Null) => None,
-                Some(other) => {
-                    return Err(format!(
-                        "Crypto.encrypt key must be a string, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-            Ok(Value::String(
-                aes_encrypt(&plaintext, &resolve_aes_key(key.as_deref())?)?.into(),
-            ))
-        })),
+        Rc::new(NativeFunction::checked(
+            "Crypto.encrypt",
+            CallShape::up_to(2),
+            |args| {
+                let plaintext = match args.first() {
+                    Some(Value::String(s)) => s.to_string(),
+                    _ => return Err("Crypto.encrypt(plaintext, key?) expects a string".to_string()),
+                };
+                let key = match args.get(1) {
+                    Some(Value::String(s)) => Some(s.to_string()),
+                    None | Some(Value::Null) => None,
+                    Some(other) => {
+                        return Err(format!(
+                            "Crypto.encrypt key must be a string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                Ok(Value::String(
+                    aes_encrypt(&plaintext, &resolve_aes_key(key.as_deref())?)?.into(),
+                ))
+            },
+        )),
     );
 
     // Crypto.decrypt(ciphertext, key?) -> String
     crypto_static_methods.insert(
         "decrypt".to_string(),
-        Rc::new(NativeFunction::new("Crypto.decrypt", None, |args| {
-            let ciphertext = match args.first() {
-                Some(Value::String(s)) => s.to_string(),
-                _ => return Err("Crypto.decrypt(ciphertext, key?) expects a string".to_string()),
-            };
-            let key = match args.get(1) {
-                Some(Value::String(s)) => Some(s.to_string()),
-                None | Some(Value::Null) => None,
-                Some(other) => {
-                    return Err(format!(
-                        "Crypto.decrypt key must be a string, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-            Ok(Value::String(
-                aes_decrypt(&ciphertext, &resolve_aes_key(key.as_deref())?)?.into(),
-            ))
-        })),
+        Rc::new(NativeFunction::checked(
+            "Crypto.decrypt",
+            CallShape::up_to(2),
+            |args| {
+                let ciphertext = match args.first() {
+                    Some(Value::String(s)) => s.to_string(),
+                    _ => {
+                        return Err("Crypto.decrypt(ciphertext, key?) expects a string".to_string())
+                    }
+                };
+                let key = match args.get(1) {
+                    Some(Value::String(s)) => Some(s.to_string()),
+                    None | Some(Value::Null) => None,
+                    Some(other) => {
+                        return Err(format!(
+                            "Crypto.decrypt key must be a string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                Ok(Value::String(
+                    aes_decrypt(&ciphertext, &resolve_aes_key(key.as_deref())?)?.into(),
+                ))
+            },
+        )),
     );
 
     // Crypto.sha256(data) -> String

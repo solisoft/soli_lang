@@ -1034,7 +1034,7 @@ Six values are falsy. Everything else is truthy.
 
 `0.0` is **truthy**, even though `0` is falsy: only the integer zero counts. A
 `Decimal` is always truthy whatever its value, which matters for money —
-`Decimal("0.00")` does not vanish in a condition.
+`0.00D` does not vanish in a condition.
 
 This is closer to Python than to Ruby, where only `false` and `nil` are falsy.
 Two consequences worth knowing: `if xs.length` is a valid emptiness test, and
@@ -2755,6 +2755,11 @@ from_area = Rectangle.from_area(24.0, 2.0);  # 2:1 aspect ratio
 print(from_area.width);   # ~3.464
 print(from_area.height);  # ~6.928
 ```
+
+A class without a constructor takes its fields by name, `Bag.new(a: 1)` or
+`Bag.new({"a": 1})`, and refuses positional arguments: `Bag.new(3)` raises `Bag
+has no constructor and takes no arguments (got 1)`. A constructor is
+`new(…)`; a `def initialize` is a method like another.
 
 Inside a static method, `this` is the class it was called on — a subclass
 when called on one — so a factory written once builds the right class:

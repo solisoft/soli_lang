@@ -8,6 +8,7 @@
 
 pub mod helpers;
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -288,24 +289,28 @@ pub fn register_i18n_class(env: &mut Environment) {
     // I18n.locale_chain(locale?) — the locales a lookup tries, in order.
     i18n_static_methods.insert(
         "locale_chain".to_string(),
-        Rc::new(NativeFunction::new("I18n.locale_chain", None, |args| {
-            let locale = match args.first() {
-                None | Some(Value::Null) => get_locale(),
-                Some(Value::String(s)) => s.to_string(),
-                Some(other) => {
-                    return Err(format!(
-                        "I18n.locale_chain expects a locale string, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-            Ok(Value::Array(Rc::new(std::cell::RefCell::new(
-                helpers::locale_chain(&locale)
-                    .into_iter()
-                    .map(|l| Value::String(l.into()))
-                    .collect(),
-            ))))
-        })),
+        Rc::new(NativeFunction::checked(
+            "I18n.locale_chain",
+            CallShape::up_to(1),
+            |args| {
+                let locale = match args.first() {
+                    None | Some(Value::Null) => get_locale(),
+                    Some(Value::String(s)) => s.to_string(),
+                    Some(other) => {
+                        return Err(format!(
+                            "I18n.locale_chain expects a locale string, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
+                Ok(Value::Array(Rc::new(std::cell::RefCell::new(
+                    helpers::locale_chain(&locale)
+                        .into_iter()
+                        .map(|l| Value::String(l.into()))
+                        .collect(),
+                ))))
+            },
+        )),
     );
 
     // I18n.default_locale() - The fallback locale.
@@ -327,70 +332,74 @@ pub fn register_i18n_class(env: &mut Environment) {
     //   auto-loaded `config/locales/*.yml` store yields no hit.
     i18n_static_methods.insert(
         "translate".to_string(),
-        Rc::new(NativeFunction::new("I18n.translate", None, |args| {
-            if args.is_empty() {
-                return Err("I18n.translate expects a key string".to_string());
-            }
-            let key = match &args[0] {
-                Value::String(s) => s.clone(),
-                _ => return Err("I18n.translate expects a key string".to_string()),
-            };
+        Rc::new(NativeFunction::checked(
+            "I18n.translate",
+            CallShape::up_to(3),
+            |args| {
+                if args.is_empty() {
+                    return Err("I18n.translate expects a key string".to_string());
+                }
+                let key = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    _ => return Err("I18n.translate expects a key string".to_string()),
+                };
 
-            let mut locale = get_locale();
-            let mut values: Option<Rc<RefCell<HashPairs>>> = None;
-            let mut legacy: Option<Rc<RefCell<HashPairs>>> = None;
+                let mut locale = get_locale();
+                let mut values: Option<Rc<RefCell<HashPairs>>> = None;
+                let mut legacy: Option<Rc<RefCell<HashPairs>>> = None;
 
-            if args.len() > 1 {
-                match &args[1] {
-                    Value::String(s) => locale = s.clone().to_string(),
-                    Value::Null => {}
-                    Value::Hash(h) => values = Some(h.clone()),
-                    other => {
-                        return Err(format!(
+                if args.len() > 1 {
+                    match &args[1] {
+                        Value::String(s) => locale = s.clone().to_string(),
+                        Value::Null => {}
+                        Value::Hash(h) => values = Some(h.clone()),
+                        other => {
+                            return Err(format!(
                         "I18n.translate second arg must be a locale string or values hash, got {}",
                         other.type_name()
                     ))
+                        }
                     }
                 }
-            }
-            if args.len() > 2 {
-                match &args[2] {
-                    Value::Null => {}
-                    Value::Hash(h) => match classify_trailing_hash(h) {
-                        TrailingHash::Legacy(table) => legacy = Some(table),
-                        TrailingHash::Values(hash) => values = Some(hash),
-                    },
-                    other => {
-                        return Err(format!(
-                            "I18n.translate third arg must be a hash, got {}",
-                            other.type_name()
-                        ))
+                if args.len() > 2 {
+                    match &args[2] {
+                        Value::Null => {}
+                        Value::Hash(h) => match classify_trailing_hash(h) {
+                            TrailingHash::Legacy(table) => legacy = Some(table),
+                            TrailingHash::Values(hash) => values = Some(hash),
+                        },
+                        other => {
+                            return Err(format!(
+                                "I18n.translate third arg must be a hash, got {}",
+                                other.type_name()
+                            ))
+                        }
                     }
                 }
-            }
 
-            let raw = helpers::lookup_translation(&locale, &key)
-                .or_else(|| {
-                    legacy
-                        .as_ref()
-                        .and_then(|t| legacy_lookup(&t.borrow(), &locale, &key))
-                })
-                .unwrap_or_else(|| key.clone().to_string());
+                let raw = helpers::lookup_translation(&locale, &key)
+                    .or_else(|| {
+                        legacy
+                            .as_ref()
+                            .and_then(|t| legacy_lookup(&t.borrow(), &locale, &key))
+                    })
+                    .unwrap_or_else(|| key.clone().to_string());
 
-            let interp = values
-                .as_ref()
-                .map(|v| values_to_strings(&v.borrow()))
-                .unwrap_or_default();
-            // An `_html` key is meant to be rendered raw, so anything
-            // interpolated into it has to be escaped here — otherwise the
-            // translation is the injection point.
-            let rendered = if helpers::key_promises_html(&key) {
-                helpers::interpolate_escaped(&raw, &interp)
-            } else {
-                helpers::interpolate(&raw, &interp)
-            };
-            Ok(Value::String(rendered.into()))
-        })),
+                let interp = values
+                    .as_ref()
+                    .map(|v| values_to_strings(&v.borrow()))
+                    .unwrap_or_default();
+                // An `_html` key is meant to be rendered raw, so anything
+                // interpolated into it has to be escaped here — otherwise the
+                // translation is the injection point.
+                let rendered = if helpers::key_promises_html(&key) {
+                    helpers::interpolate_escaped(&raw, &interp)
+                } else {
+                    helpers::interpolate(&raw, &interp)
+                };
+                Ok(Value::String(rendered.into()))
+            },
+        )),
     );
 
     // I18n.plural(key, n, locale_or_values?, values?) - Pluralized translate.
@@ -401,236 +410,250 @@ pub fn register_i18n_class(env: &mut Environment) {
     // `"You have {count} items"`.
     i18n_static_methods.insert(
         "plural".to_string(),
-        Rc::new(NativeFunction::new("I18n.plural", None, |args| {
-            if args.len() < 2 {
-                return Err("I18n.plural expects (key, n, ...)".to_string());
-            }
-            let key = match &args[0] {
-                Value::String(s) => s.clone(),
-                _ => return Err("I18n.plural expects a key string".to_string()),
-            };
-            let n = match &args[1] {
-                Value::Int(i) => *i,
-                Value::Float(f) => *f as i64,
-                _ => return Err("I18n.plural expects a number".to_string()),
-            };
+        Rc::new(NativeFunction::checked(
+            "I18n.plural",
+            CallShape::up_to(4),
+            |args| {
+                if args.len() < 2 {
+                    return Err("I18n.plural expects (key, n, ...)".to_string());
+                }
+                let key = match &args[0] {
+                    Value::String(s) => s.clone(),
+                    _ => return Err("I18n.plural expects a key string".to_string()),
+                };
+                let n = match &args[1] {
+                    Value::Int(i) => *i,
+                    Value::Float(f) => *f as i64,
+                    _ => return Err("I18n.plural expects a number".to_string()),
+                };
 
-            let mut locale = get_locale();
-            let mut values: Option<Rc<RefCell<HashPairs>>> = None;
-            let mut legacy: Option<Rc<RefCell<HashPairs>>> = None;
+                let mut locale = get_locale();
+                let mut values: Option<Rc<RefCell<HashPairs>>> = None;
+                let mut legacy: Option<Rc<RefCell<HashPairs>>> = None;
 
-            if args.len() > 2 {
-                match &args[2] {
-                    Value::String(s) => locale = s.clone().to_string(),
-                    Value::Null => {}
-                    Value::Hash(h) => values = Some(h.clone()),
-                    other => {
-                        return Err(format!(
+                if args.len() > 2 {
+                    match &args[2] {
+                        Value::String(s) => locale = s.clone().to_string(),
+                        Value::Null => {}
+                        Value::Hash(h) => values = Some(h.clone()),
+                        other => {
+                            return Err(format!(
                             "I18n.plural third arg must be a locale string or values hash, got {}",
                             other.type_name()
                         ))
+                        }
                     }
                 }
-            }
-            if args.len() > 3 {
-                match &args[3] {
-                    Value::Null => {}
-                    Value::Hash(h) => match classify_trailing_hash(h) {
-                        TrailingHash::Legacy(table) => legacy = Some(table),
-                        TrailingHash::Values(hash) => values = Some(hash),
-                    },
-                    other => {
-                        return Err(format!(
-                            "I18n.plural fourth arg must be a hash, got {}",
-                            other.type_name()
-                        ))
+                if args.len() > 3 {
+                    match &args[3] {
+                        Value::Null => {}
+                        Value::Hash(h) => match classify_trailing_hash(h) {
+                            TrailingHash::Legacy(table) => legacy = Some(table),
+                            TrailingHash::Values(hash) => values = Some(hash),
+                        },
+                        other => {
+                            return Err(format!(
+                                "I18n.plural fourth arg must be a hash, got {}",
+                                other.type_name()
+                            ))
+                        }
                     }
                 }
-            }
 
-            let raw = helpers::lookup_plural(&locale, &key, n)
-                .or_else(|| {
-                    legacy
-                        .as_ref()
-                        .and_then(|t| legacy_lookup_plural(&t.borrow(), &locale, &key, n))
-                })
-                .unwrap_or_else(|| key.clone().to_string());
+                let raw = helpers::lookup_plural(&locale, &key, n)
+                    .or_else(|| {
+                        legacy
+                            .as_ref()
+                            .and_then(|t| legacy_lookup_plural(&t.borrow(), &locale, &key, n))
+                    })
+                    .unwrap_or_else(|| key.clone().to_string());
 
-            let mut interp = values
-                .as_ref()
-                .map(|v| values_to_strings(&v.borrow()))
-                .unwrap_or_default();
-            if !interp.iter().any(|(k, _)| k == "count") {
-                interp.push(("count".to_string(), n.to_string()));
-            }
-            let rendered = if helpers::key_promises_html(&key) {
-                helpers::interpolate_escaped(&raw, &interp)
-            } else {
-                helpers::interpolate(&raw, &interp)
-            };
-            Ok(Value::String(rendered.into()))
-        })),
+                let mut interp = values
+                    .as_ref()
+                    .map(|v| values_to_strings(&v.borrow()))
+                    .unwrap_or_default();
+                if !interp.iter().any(|(k, _)| k == "count") {
+                    interp.push(("count".to_string(), n.to_string()));
+                }
+                let rendered = if helpers::key_promises_html(&key) {
+                    helpers::interpolate_escaped(&raw, &interp)
+                } else {
+                    helpers::interpolate(&raw, &interp)
+                };
+                Ok(Value::String(rendered.into()))
+            },
+        )),
     );
 
     // I18n.format_number(n, locale?) - Format number with locale
     i18n_static_methods.insert(
         "format_number".to_string(),
-        Rc::new(NativeFunction::new("I18n.format_number", None, |args| {
-            let n = match &args[0] {
-                Value::Int(i) => *i as f64,
-                Value::Float(f) => *f,
-                _ => return Err("I18n.format_number expects a number".to_string()),
-            };
+        Rc::new(NativeFunction::checked(
+            "I18n.format_number",
+            CallShape::up_to(2),
+            |args| {
+                let n = match &args[0] {
+                    Value::Int(i) => *i as f64,
+                    Value::Float(f) => *f,
+                    _ => return Err("I18n.format_number expects a number".to_string()),
+                };
 
-            let locale = if args.len() > 1 {
-                match &args[1] {
-                    Value::String(s) => s.clone(),
-                    Value::Null => get_locale().into(),
-                    _ => {
-                        return Err("I18n.format_number locale must be a string or null".to_string())
+                let locale = if args.len() > 1 {
+                    match &args[1] {
+                        Value::String(s) => s.clone(),
+                        Value::Null => get_locale().into(),
+                        _ => {
+                            return Err(
+                                "I18n.format_number locale must be a string or null".to_string()
+                            )
+                        }
                     }
-                }
-            } else {
-                get_locale().into()
-            };
+                } else {
+                    get_locale().into()
+                };
 
-            // The application's `number.separator` / `number.delimiter` win
-            // (a new locale, or another convention for a built-in one).
-            let separator = helpers::locale_setting(&locale, "number.separator");
-            let delimiter = helpers::locale_setting(&locale, "number.delimiter");
-            if separator.is_some() || delimiter.is_some() {
-                let text = format!("{}", n);
-                let (int_part, frac_part) = match text.split_once('.') {
-                    Some((i, f)) => (i.to_string(), Some(f.to_string())),
-                    None => (text, None),
-                };
-                let int_part = match &delimiter {
-                    Some(d) => helpers::group_digits(&int_part, d),
-                    None => int_part,
-                };
-                let formatted = match frac_part {
-                    Some(f) => format!("{int_part}{}{f}", separator.as_deref().unwrap_or(".")),
-                    None => int_part,
-                };
-                return Ok(Value::String(formatted.into()));
-            }
+                // The application's `number.separator` / `number.delimiter` win
+                // (a new locale, or another convention for a built-in one).
+                let separator = helpers::locale_setting(&locale, "number.separator");
+                let delimiter = helpers::locale_setting(&locale, "number.delimiter");
+                if separator.is_some() || delimiter.is_some() {
+                    let text = format!("{}", n);
+                    let (int_part, frac_part) = match text.split_once('.') {
+                        Some((i, f)) => (i.to_string(), Some(f.to_string())),
+                        None => (text, None),
+                    };
+                    let int_part = match &delimiter {
+                        Some(d) => helpers::group_digits(&int_part, d),
+                        None => int_part,
+                    };
+                    let formatted = match frac_part {
+                        Some(f) => format!("{int_part}{}{f}", separator.as_deref().unwrap_or(".")),
+                        None => int_part,
+                    };
+                    return Ok(Value::String(formatted.into()));
+                }
 
-            let formatted = match locale.as_ref() {
-                "fr" | "de" | "es" | "it" => {
-                    // Use comma as decimal separator
-                    format!("{}", n).replace('.', ",")
-                }
-                _ => {
-                    // Use dot as decimal separator (default for "en" and others)
-                    format!("{}", n)
-                }
-            };
-            Ok(Value::String(formatted.into()))
-        })),
+                let formatted = match locale.as_ref() {
+                    "fr" | "de" | "es" | "it" => {
+                        // Use comma as decimal separator
+                        format!("{}", n).replace('.', ",")
+                    }
+                    _ => {
+                        // Use dot as decimal separator (default for "en" and others)
+                        format!("{}", n)
+                    }
+                };
+                Ok(Value::String(formatted.into()))
+            },
+        )),
     );
 
     // I18n.format_currency(amount, currency, locale?) - Format currency
     i18n_static_methods.insert(
         "format_currency".to_string(),
-        Rc::new(NativeFunction::new("I18n.format_currency", None, |args| {
-            let amount = match &args[0] {
-                Value::Int(i) => *i as f64,
-                Value::Float(f) => *f,
-                _ => return Err("I18n.format_currency expects a number".to_string()),
-            };
+        Rc::new(NativeFunction::checked(
+            "I18n.format_currency",
+            CallShape::up_to(3),
+            |args| {
+                let amount = match &args[0] {
+                    Value::Int(i) => *i as f64,
+                    Value::Float(f) => *f,
+                    _ => return Err("I18n.format_currency expects a number".to_string()),
+                };
 
-            let currency = match &args[1] {
-                Value::String(s) => s.clone(),
-                _ => return Err("I18n.format_currency expects a currency code".to_string()),
-            };
-
-            let locale = if args.len() > 2 {
-                match &args[2] {
+                let currency = match &args[1] {
                     Value::String(s) => s.clone(),
-                    Value::Null => get_locale().into(),
-                    _ => {
-                        return Err(
-                            "I18n.format_currency locale must be a string or null".to_string()
-                        )
+                    _ => return Err("I18n.format_currency expects a currency code".to_string()),
+                };
+
+                let locale = if args.len() > 2 {
+                    match &args[2] {
+                        Value::String(s) => s.clone(),
+                        Value::Null => get_locale().into(),
+                        _ => {
+                            return Err(
+                                "I18n.format_currency locale must be a string or null".to_string()
+                            )
+                        }
                     }
-                }
-            } else {
-                get_locale().into()
-            };
+                } else {
+                    get_locale().into()
+                };
 
-            let symbol = match currency.as_ref() {
-                "USD" => "$",
-                "EUR" => "€",
-                "GBP" => "£",
-                "JPY" => "¥",
-                _ => &currency,
-            };
+                let symbol = match currency.as_ref() {
+                    "USD" => "$",
+                    "EUR" => "€",
+                    "GBP" => "£",
+                    "JPY" => "¥",
+                    _ => &currency,
+                };
 
-            let (builtin_decimal, builtin_thousands, builtin_after) = match locale.as_ref() {
-                "fr" | "de" | "es" | "it" => (",", ".", true),
-                _ => (".", ",", false), // default for "en" and others
-            };
-            // The application's `number.currency.*`, then `number.*`, win.
-            let setting = |key: &str| {
-                helpers::locale_setting(&locale, &format!("number.currency.{key}"))
-                    .or_else(|| helpers::locale_setting(&locale, &format!("number.{key}")))
-            };
-            let decimal_owned = setting("separator");
-            let thousands_owned = setting("delimiter");
-            let currency_format = helpers::locale_setting(&locale, "number.currency.format");
-            let decimal_sep = decimal_owned.as_deref().unwrap_or(builtin_decimal);
-            let thousands_sep = thousands_owned.as_deref().unwrap_or(builtin_thousands);
-            let symbol_after = builtin_after;
+                let (builtin_decimal, builtin_thousands, builtin_after) = match locale.as_ref() {
+                    "fr" | "de" | "es" | "it" => (",", ".", true),
+                    _ => (".", ",", false), // default for "en" and others
+                };
+                // The application's `number.currency.*`, then `number.*`, win.
+                let setting = |key: &str| {
+                    helpers::locale_setting(&locale, &format!("number.currency.{key}"))
+                        .or_else(|| helpers::locale_setting(&locale, &format!("number.{key}")))
+                };
+                let decimal_owned = setting("separator");
+                let thousands_owned = setting("delimiter");
+                let currency_format = helpers::locale_setting(&locale, "number.currency.format");
+                let decimal_sep = decimal_owned.as_deref().unwrap_or(builtin_decimal);
+                let thousands_sep = thousands_owned.as_deref().unwrap_or(builtin_thousands);
+                let symbol_after = builtin_after;
 
-            // Round to total cents first so the integer and fractional parts
-            // can't desync. Computing them independently caused a carry bug:
-            // amount = 9.995 produced int_part=9 and frac_part=100 (rounded
-            // up) → "9,100 €" instead of "10,00 €".
-            let cents = (amount * 100.0).round() as i64;
-            // The sign goes before the symbol: `-$9.50`.
-            let sign = if cents < 0 { "-" } else { "" };
-            let int_part = (cents / 100).abs();
-            let frac_part = (cents % 100).abs();
-            let int_str = int_part.to_string();
-            let formatted_int: String = int_str
-                .chars()
-                .rev()
-                .collect::<Vec<_>>()
-                .chunks(3)
-                .map(|chunk| chunk.iter().collect::<String>())
-                .collect::<Vec<_>>()
-                .join(thousands_sep)
-                .chars()
-                .rev()
-                .collect();
+                // Round to total cents first so the integer and fractional parts
+                // can't desync. Computing them independently caused a carry bug:
+                // amount = 9.995 produced int_part=9 and frac_part=100 (rounded
+                // up) → "9,100 €" instead of "10,00 €".
+                let cents = (amount * 100.0).round() as i64;
+                // The sign goes before the symbol: `-$9.50`.
+                let sign = if cents < 0 { "-" } else { "" };
+                let int_part = (cents / 100).abs();
+                let frac_part = (cents % 100).abs();
+                let int_str = int_part.to_string();
+                let formatted_int: String = int_str
+                    .chars()
+                    .rev()
+                    .collect::<Vec<_>>()
+                    .chunks(3)
+                    .map(|chunk| chunk.iter().collect::<String>())
+                    .collect::<Vec<_>>()
+                    .join(thousands_sep)
+                    .chars()
+                    .rev()
+                    .collect();
 
-            let number = if frac_part > 0 {
-                format!("{}{}{:02}", formatted_int, decimal_sep, frac_part)
-            } else {
-                formatted_int
-            };
-            let result = if let Some(template) = currency_format {
-                // `"{amount} {unit}"`, `"{unit}{amount}"`, …
-                helpers::interpolate(
-                    &template,
-                    &[
-                        ("amount".to_string(), number),
-                        ("unit".to_string(), symbol.to_string()),
-                    ],
-                )
-            } else if symbol_after {
-                format!("{} {}", number, symbol)
-            } else {
-                format!("{}{}", symbol, number)
-            };
-            Ok(Value::String(format!("{sign}{result}").into()))
-        })),
+                let number = if frac_part > 0 {
+                    format!("{}{}{:02}", formatted_int, decimal_sep, frac_part)
+                } else {
+                    formatted_int
+                };
+                let result = if let Some(template) = currency_format {
+                    // `"{amount} {unit}"`, `"{unit}{amount}"`, …
+                    helpers::interpolate(
+                        &template,
+                        &[
+                            ("amount".to_string(), number),
+                            ("unit".to_string(), symbol.to_string()),
+                        ],
+                    )
+                } else if symbol_after {
+                    format!("{} {}", number, symbol)
+                } else {
+                    format!("{}{}", symbol, number)
+                };
+                Ok(Value::String(format!("{sign}{result}").into()))
+            },
+        )),
     );
 
     // I18n.format_date(ts, locale?) - Format date with locale
     i18n_static_methods.insert(
         "format_date".to_string(),
-        Rc::new(NativeFunction::new("I18n.format_date", None, |args| {
+        Rc::new(NativeFunction::checked("I18n.format_date", CallShape::up_to(2), |args| {
             let ts = match &args[0] {
                 Value::Int(n) => *n,
                 _ => return Err("I18n.format_date requires a timestamp".to_string()),

@@ -2963,6 +2963,26 @@ impl Class {
         None
     }
 
+    /// Why the constructor of a class that declares none (nor inherits one)
+    /// refuses `given` arguments: they went nowhere. `None` without arguments,
+    /// and for a model, whose attributes are bound elsewhere.
+    pub fn argument_refusal(&self, given: usize) -> Option<String> {
+        if given == 0 || self.is_model_subclass() {
+            return None;
+        }
+        let hint = if self.find_method("initialize").is_some()
+            || self.find_vm_method("initialize").is_some()
+        {
+            ": a constructor is `new(…)`, not `def initialize`"
+        } else {
+            ""
+        };
+        Some(format!(
+            "{} has no constructor and takes no arguments (got {given}){hint}",
+            self.name
+        ))
+    }
+
     /// Whether this class or one of its superclasses declares
     /// `implements interface`.
     pub fn implements(&self, interface: &str) -> bool {

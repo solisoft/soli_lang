@@ -11,6 +11,7 @@
 //! and never mutate their arguments. Currency mismatches are errors, not
 //! silent coercions.
 
+use soli_core::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -296,83 +297,87 @@ pub fn register_money_class(env: &mut Environment) {
     m.insert(
         "format".to_string(),
         // Arity 1 or 2 (optional opts hash); validated below.
-        Rc::new(NativeFunction::new("Money.format", None, |args| {
-            if args.is_empty() || args.len() > 2 {
-                return Err("Money.format() expects (money, opts?)".to_string());
-            }
-            let (amount, c) = parts_of(&args[0], "Money.format()")?;
-            let (mut want_symbol, locale): (bool, String) = match args.get(1) {
-                None | Some(Value::Null) => (true, "en".to_string()),
-                Some(Value::Hash(h)) => {
-                    let h = h.borrow();
-                    let sym = !matches!(
-                        h.get(&HashKey::String("symbol".into())),
-                        Some(Value::Bool(false))
-                    );
-                    let loc = match h.get(&HashKey::String("locale".into())) {
-                        Some(Value::String(l)) => l.as_str().to_string(),
-                        _ => "en".to_string(),
-                    };
-                    (sym, loc)
+        Rc::new(NativeFunction::checked(
+            "Money.format",
+            CallShape::up_to(2).options(1, "symbol:Bool locale:String"),
+            |args| {
+                if args.is_empty() || args.len() > 2 {
+                    return Err("Money.format() expects (money, opts?)".to_string());
                 }
-                Some(other) => {
-                    return Err(format!(
-                        "Money.format() opts expects a hash, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-            let symbol = currency_symbol(&c);
-            if symbol.is_none() {
-                want_symbol = false;
-            }
-            let exp = currency_exponent(&c);
-            let comma_decimal = matches!(locale.as_str(), "de" | "fr" | "nl");
-            let neg = amount.is_sign_negative();
-            let scaled = amount.abs() * Decimal::from(10u64.pow(exp));
-            let units = scaled.round().to_u64().unwrap_or_default();
-            let divisor = 10u64.pow(exp);
-            let major = units / divisor;
-            let minor = units % divisor;
-            let major_str = {
-                let digits = major.to_string();
-                let group = if comma_decimal { '.' } else { ',' };
-                let mut grouped = String::new();
-                let bytes = digits.as_bytes();
-                for (i, ch) in bytes.iter().enumerate() {
-                    if i > 0 && (bytes.len() - i).is_multiple_of(3) {
-                        grouped.push(group);
+                let (amount, c) = parts_of(&args[0], "Money.format()")?;
+                let (mut want_symbol, locale): (bool, String) = match args.get(1) {
+                    None | Some(Value::Null) => (true, "en".to_string()),
+                    Some(Value::Hash(h)) => {
+                        let h = h.borrow();
+                        let sym = !matches!(
+                            h.get(&HashKey::String("symbol".into())),
+                            Some(Value::Bool(false))
+                        );
+                        let loc = match h.get(&HashKey::String("locale".into())) {
+                            Some(Value::String(l)) => l.as_str().to_string(),
+                            _ => "en".to_string(),
+                        };
+                        (sym, loc)
                     }
-                    grouped.push(*ch as char);
-                }
-                grouped
-            };
-            // Same locale set as the grouping char above: a locale that groups
-            // with '.' must not also use '.' as the decimal separator, or
-            // `Money.format(1234.5 EUR, {"locale": "fr"})` renders the
-            // ambiguous "1.234.50 €".
-            let decimal_sep = if comma_decimal { ',' } else { '.' };
-            let minor_str = if exp == 0 {
-                String::new()
-            } else {
-                format!("{}{:0width$}", decimal_sep, minor, width = exp as usize)
-            };
-            let body = format!("{major_str}{minor_str}");
-            let sign = if neg { "-" } else { "" };
-            let out = match (want_symbol, symbol) {
-                (true, Some(sym)) => {
-                    if locale == "fr" {
-                        format!("{sign}{body} {sym}")
-                    } else if c == "EUR" {
-                        format!("{sign}{body} €")
-                    } else {
-                        format!("{sign}{sym}{body}")
+                    Some(other) => {
+                        return Err(format!(
+                            "Money.format() opts expects a hash, got {}",
+                            other.type_name()
+                        ))
                     }
+                };
+                let symbol = currency_symbol(&c);
+                if symbol.is_none() {
+                    want_symbol = false;
                 }
-                _ => format!("{sign}{body} {c}"),
-            };
-            Ok(Value::String(out.into()))
-        })),
+                let exp = currency_exponent(&c);
+                let comma_decimal = matches!(locale.as_str(), "de" | "fr" | "nl");
+                let neg = amount.is_sign_negative();
+                let scaled = amount.abs() * Decimal::from(10u64.pow(exp));
+                let units = scaled.round().to_u64().unwrap_or_default();
+                let divisor = 10u64.pow(exp);
+                let major = units / divisor;
+                let minor = units % divisor;
+                let major_str = {
+                    let digits = major.to_string();
+                    let group = if comma_decimal { '.' } else { ',' };
+                    let mut grouped = String::new();
+                    let bytes = digits.as_bytes();
+                    for (i, ch) in bytes.iter().enumerate() {
+                        if i > 0 && (bytes.len() - i).is_multiple_of(3) {
+                            grouped.push(group);
+                        }
+                        grouped.push(*ch as char);
+                    }
+                    grouped
+                };
+                // Same locale set as the grouping char above: a locale that groups
+                // with '.' must not also use '.' as the decimal separator, or
+                // `Money.format(1234.5 EUR, {"locale": "fr"})` renders the
+                // ambiguous "1.234.50 €".
+                let decimal_sep = if comma_decimal { ',' } else { '.' };
+                let minor_str = if exp == 0 {
+                    String::new()
+                } else {
+                    format!("{}{:0width$}", decimal_sep, minor, width = exp as usize)
+                };
+                let body = format!("{major_str}{minor_str}");
+                let sign = if neg { "-" } else { "" };
+                let out = match (want_symbol, symbol) {
+                    (true, Some(sym)) => {
+                        if locale == "fr" {
+                            format!("{sign}{body} {sym}")
+                        } else if c == "EUR" {
+                            format!("{sign}{body} €")
+                        } else {
+                            format!("{sign}{sym}{body}")
+                        }
+                    }
+                    _ => format!("{sign}{body} {c}"),
+                };
+                Ok(Value::String(out.into()))
+            },
+        )),
     );
 
     let class = Class {

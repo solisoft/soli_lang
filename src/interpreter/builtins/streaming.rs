@@ -18,6 +18,7 @@
 //! Senders live in process-global registries (the Pop3-connection pattern):
 //! id→sender for the handler-driven path, topic→[senders] for pub/sub.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -395,8 +396,14 @@ fn sse_broadcast_builtin(args: &[Value]) -> Result<Value, String> {
     };
     let data = as_text(args.get(1));
     let event = match args.get(2) {
+        None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.to_string()),
-        _ => None,
+        Some(other) => {
+            return Err(format!(
+                "sse_broadcast(topic, data, event?) expects a string event, got {}",
+                other.type_name()
+            ))
+        }
     };
     let delivered = crate::serve::realtime::fanout(
         crate::serve::realtime::Target::Sse {
@@ -525,9 +532,9 @@ pub fn register_streaming_builtins(env: &mut Environment) {
     );
     env.define(
         "sse_broadcast".to_string(),
-        Value::NativeFunction(NativeFunction::new(
+        Value::NativeFunction(NativeFunction::checked(
             "sse_broadcast",
-            None,
+            CallShape::up_to(3),
             sse_broadcast_builtin,
         )),
     );

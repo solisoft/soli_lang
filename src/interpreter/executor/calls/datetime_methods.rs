@@ -55,6 +55,9 @@ pub(crate) fn call_datetime_method_impl(
             span,
         ));
     };
+    if let Some(arity) = func.arity.filter(|arity| arguments.len() > *arity) {
+        return Err(RuntimeError::wrong_arity(arity, arguments.len(), span));
+    }
     let recv = Value::DateTime(nanos, zone);
     let call = |args: &[Value]| (func.func)(args).map_err(|e| RuntimeError::type_error(e, span));
     match arguments {

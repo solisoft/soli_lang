@@ -923,6 +923,10 @@ fn parse_c14n_opts(value: &Value) -> Result<C14nOpts, String> {
     match value {
         Value::Hash(h) => {
             let h = h.borrow();
+            crate::interpreter::call_shape::Options::parse(
+                "inclusive_prefixes id enveloped_signature:Bool",
+            )
+            .check("Xml.c14n_exclusive", &h)?;
             let get = |k: &str| h.get(&HashKey::String(k.to_string().into())).cloned();
             let prefix_list = match get("inclusive_prefixes") {
                 Some(v) => parse_prefix_list(&v)?,

@@ -9,6 +9,7 @@
 //! the same bucket, the same keys, from either side.
 //! The existing `uploader(...)` DSL still defaults to SoliDB blobs.
 
+use crate::interpreter::call_shape::CallShape;
 use std::fs;
 use std::path::PathBuf;
 
@@ -534,11 +535,15 @@ fn hash_str_ref<'a>(hash: &'a HashPairs, key: &str) -> Option<&'a str> {
 }
 
 /// Whether an uploader config asks for encryption at rest (`"encrypted": true`).
-fn wants_encryption(config: &HashPairs) -> bool {
-    matches!(
-        config.get(&HashKey::String("encrypted".into())),
-        Some(Value::Bool(true))
-    )
+fn wants_encryption(config: &HashPairs) -> Result<bool, String> {
+    match config.get(&HashKey::String("encrypted".into())) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(wanted)) => Ok(*wanted),
+        Some(other) => Err(format!(
+            "attachment config \"encrypted\" expects true or false, got {}",
+            other.type_name()
+        )),
+    }
 }
 
 /// The bytes of a stored blob as the application wrote them. A sealed blob is
@@ -600,7 +605,7 @@ pub fn register_attachment_builtins(env: &mut Environment) {
             let filename = hash_str(&file, "filename").unwrap_or_else(|| "file".into());
             let content_type = hash_str(&file, "content_type")
                 .unwrap_or_else(|| "application/octet-stream".into());
-            let encrypted = wants_encryption(&config);
+            let encrypted = wants_encryption(&config)?;
             if let Some(tus_id) = hash_str(&file, "tus_id") {
                 if !file.contains_key(&HashKey::String("data".into())) {
                     let id = if encrypted {
@@ -624,7 +629,7 @@ pub fn register_attachment_builtins(env: &mut Environment) {
     // presigned S3 PUT so the browser sends the file to the bucket, not to us.
     env.define(
         "direct_upload".to_string(),
-        Value::NativeFunction(NativeFunction::new("direct_upload", None, |args| {
+        Value::NativeFunction(NativeFunction::checked("direct_upload", CallShape::up_to(3), |args| {
             let config = match args.first() {
                 Some(Value::Hash(h)) => h.borrow().clone(),
                 _ => return Err("direct_upload(config, file, expires_in?) expects a config hash".into()),
@@ -639,7 +644,7 @@ pub fn register_attachment_builtins(env: &mut Environment) {
                     "direct_upload needs an s3 attachment service, not {service:?}; use resumable_uploads() for disk"
                 ));
             }
-            if wants_encryption(&config) {
+            if wants_encryption(&config)? {
                 return Err(
                     "direct_upload cannot encrypt: the browser sends the file straight to the bucket; \
                      use resumable_uploads() for an encrypted attachment"
@@ -754,7 +759,7 @@ pub fn register_attachment_builtins(env: &mut Environment) {
                 "disk" => read_disk(&collection, &id),
                 _ => return Ok(Value::Null),
             }?;
-            let data = unseal(&collection, wants_encryption(&config), data)?;
+            let data = unseal(&collection, wants_encryption(&config)?, data)?;
             // The store recorded the sealed length; the caller wants the file's.
             meta.size = data.len() as u64;
             let mut pairs = HashPairs::default();
@@ -952,7 +957,7 @@ pub fn register_attachment_builtins(env: &mut Environment) {
                         ))
                     }
                 };
-                let sealed = if wants_encryption(&config) {
+                let sealed = if wants_encryption(&config)? {
                     Some(Sealed {
                         purpose: super::blob_crypto::purpose(&collection),
                         keys: super::blob_crypto::keyring()?,

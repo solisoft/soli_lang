@@ -6,6 +6,7 @@
 //! - SOAP.wrap(body, namespace?) -> String
 //! - SOAP.parse(response) -> Hash
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -148,68 +149,78 @@ pub fn register_soap_class(env: &mut Environment) {
     // SOAP.wrap(body, namespace?) -> String
     soap_static_methods.insert(
         "wrap".to_string(),
-        Rc::new(NativeFunction::new("SOAP.wrap", None, |args| {
-            let body = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => {
-                    return Err(format!(
-                        "SOAP.wrap() expects string body, got {}",
-                        other.type_name()
-                    ))
-                }
-            };
-
-            let namespace = if args.len() > 1 {
-                match &args[1] {
+        Rc::new(NativeFunction::checked(
+            "SOAP.wrap",
+            CallShape::up_to(3).options(2, "escape:Bool"),
+            |args| {
+                let body = match &args[0] {
                     Value::String(s) => s.clone(),
-                    _ => SOAP11_NS.to_string().into(),
-                }
-            } else {
-                SOAP11_NS.to_string().into()
-            };
+                    other => {
+                        return Err(format!(
+                            "SOAP.wrap() expects string body, got {}",
+                            other.type_name()
+                        ))
+                    }
+                };
 
-            let escape_body = if args.len() > 2 {
-                if let Value::Hash(opts) = &args[2] {
-                    let opts = opts.borrow();
-                    opts.get(&HashKey::String("escape".into()))
-                        .map(|v| matches!(v, Value::Bool(true)))
-                        .unwrap_or(false)
+                let namespace = if args.len() > 1 {
+                    match &args[1] {
+                        Value::String(s) => s.clone(),
+                        Value::Null => SOAP11_NS.to_string().into(),
+                        other => {
+                            return Err(format!(
+                                "SOAP.wrap() expects a string namespace, got {}",
+                                other.type_name()
+                            ))
+                        }
+                    }
+                } else {
+                    SOAP11_NS.to_string().into()
+                };
+
+                let escape_body = if args.len() > 2 {
+                    if let Value::Hash(opts) = &args[2] {
+                        let opts = opts.borrow();
+                        opts.get(&HashKey::String("escape".into()))
+                            .map(|v| matches!(v, Value::Bool(true)))
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    }
                 } else {
                     false
-                }
-            } else {
-                false
-            };
+                };
 
-            let safe_body = if escape_body {
-                let mut result = String::new();
-                for c in body.chars() {
-                    match c {
-                        '<' => result.push_str("&lt;"),
-                        '>' => result.push_str("&gt;"),
-                        '&' => result.push_str("&amp;"),
-                        '"' => result.push_str("&quot;"),
-                        '\'' => result.push_str("&apos;"),
-                        _ => result.push(c),
+                let safe_body = if escape_body {
+                    let mut result = String::new();
+                    for c in body.chars() {
+                        match c {
+                            '<' => result.push_str("&lt;"),
+                            '>' => result.push_str("&gt;"),
+                            '&' => result.push_str("&amp;"),
+                            '"' => result.push_str("&quot;"),
+                            '\'' => result.push_str("&apos;"),
+                            _ => result.push(c),
+                        }
                     }
-                }
-                result
-            } else {
-                body.to_string()
-            };
+                    result
+                } else {
+                    body.to_string()
+                };
 
-            let envelope = format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?>
+                let envelope = format!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>
 <soap:Envelope xmlns:soap="{}">
   <soap:Body>
     {}
   </soap:Body>
 </soap:Envelope>"#,
-                namespace, safe_body
-            );
+                    namespace, safe_body
+                );
 
-            Ok(Value::String(envelope.into()))
-        })),
+                Ok(Value::String(envelope.into()))
+            },
+        )),
     );
 
     // SOAP.parse(xml_string) -> Hash

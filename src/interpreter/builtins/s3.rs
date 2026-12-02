@@ -16,6 +16,7 @@
 //! - AWS_REGION or S3_REGION (default: us-east-1)
 //! - S3_ENDPOINT (optional, for MinIO/custom endpoints)
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -58,13 +59,18 @@ pub fn register_s3_class(env: &mut Environment) {
 
     s3_static_methods.insert(
         "list_buckets".to_string(),
-        Rc::new(NativeFunction::new("S3.list_buckets", None, |_args| {
-            let client = S3Client::from_env()?;
-            let names =
-                run(client.list_buckets()).map_err(|e| format!("Failed to list buckets: {}", e))?;
-            let buckets: Vec<Value> = names.into_iter().map(|n| Value::String(n.into())).collect();
-            Ok(Value::Array(Rc::new(RefCell::new(buckets))))
-        })),
+        Rc::new(NativeFunction::checked(
+            "S3.list_buckets",
+            CallShape::up_to(0),
+            |_args| {
+                let client = S3Client::from_env()?;
+                let names = run(client.list_buckets())
+                    .map_err(|e| format!("Failed to list buckets: {}", e))?;
+                let buckets: Vec<Value> =
+                    names.into_iter().map(|n| Value::String(n.into())).collect();
+                Ok(Value::Array(Rc::new(RefCell::new(buckets))))
+            },
+        )),
     );
 
     s3_static_methods.insert(

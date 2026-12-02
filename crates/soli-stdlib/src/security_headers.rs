@@ -219,8 +219,16 @@ pub fn register_security_headers_builtins(env: &mut Environment) {
                     ))
                 }
             };
-            let include_subdomains = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
-            let preload = args.get(2).map(|v| v.is_truthy()).unwrap_or(false);
+            let flag = |index: usize, name: &str, default: bool| match args.get(index) {
+                None | Some(Value::Null) => Ok(default),
+                Some(Value::Bool(b)) => Ok(*b),
+                Some(other) => Err(format!(
+                    "set_hsts() expects a boolean {name}, got {}",
+                    other.type_name()
+                )),
+            };
+            let include_subdomains = flag(1, "include_subdomains", true)?;
+            let preload = flag(2, "preload", false)?;
 
             SECURITY_HEADERS_CONFIG.write(|config| {
                 config.hsts = Some(HstsConfig {

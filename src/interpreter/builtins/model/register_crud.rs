@@ -744,7 +744,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
         "mock_query_result".to_string(),
         Rc::new(NativeFunction::new(
             "Model.mock_query_result",
-            Some(2),
+            Some(3),
             |args| {
                 let query = match args.get(1) {
                     Some(Value::String(s)) => s.clone(),

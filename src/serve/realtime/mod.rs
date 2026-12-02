@@ -577,7 +577,9 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let id = tenant::current_id();
+        // An application of its own: the counters are per application, and
+        // another test asserts that its own publishes nothing.
+        let id = tenant::register("/realtime-publisher".into());
         for n in 0..3 {
             queue
                 .try_send((id, Envelope::new(Target::WsAll, n.to_string())))

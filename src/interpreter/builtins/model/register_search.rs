@@ -30,6 +30,12 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
         "similar".to_string(),
         Rc::new(NativeFunction::new("Model.similar", None, |args| {
             use super::query::{SimilarInput, SimilarSpec};
+            if args.len() > 5 {
+                return Err(format!(
+                    "similar() takes at most 4 arguments, got {}",
+                    args.len() - 1
+                ));
+            }
             let class = get_class_rc_from_args(args)?;
             let class_name = class.name.clone();
             let collection = class_name_to_collection(&class_name);

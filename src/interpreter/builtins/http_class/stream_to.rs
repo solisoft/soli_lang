@@ -17,6 +17,7 @@
 //! with its process — it is not resumed, and its job is not enqueued.
 
 use super::*;
+use crate::interpreter::call_shape::CallShape;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -785,7 +786,11 @@ fn http_stream_cancel(args: &[Value]) -> Result<Value, String> {
 pub(super) fn register(static_methods: &mut HashMap<String, Rc<NativeFunction>>) {
     static_methods.insert(
         "stream_to".to_string(),
-        Rc::new(NativeFunction::new("HTTP.stream_to", None, http_stream_to)),
+        Rc::new(NativeFunction::checked(
+            "HTTP.stream_to",
+            CallShape::up_to(5),
+            http_stream_to,
+        )),
     );
     static_methods.insert(
         "stream_status".to_string(),

@@ -82,6 +82,15 @@ pub fn exec_rerank(args: &[Value]) -> Result<Value, String> {
 
     let mut field: Option<String> = None;
     let mut limit: Option<usize> = None;
+    if let Some(other) = args
+        .get(2)
+        .filter(|v| !matches!(v, Value::Hash(_) | Value::Null))
+    {
+        return Err(format!(
+            "rerank: options must be a hash, got {}",
+            other.type_name()
+        ));
+    }
     if let Some(Value::Hash(h)) = args.get(2) {
         for (k, v) in h.borrow().iter() {
             let key = match k {

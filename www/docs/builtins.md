@@ -2,6 +2,12 @@
 
 Soli provides a comprehensive set of built-in functions for common programming tasks. This reference documents all available functions organized by category.
 
+A builtin refuses what it does not read: an argument too many, an option it
+has none of (`HTTP.get() has no option "timeuot", did you mean "timeout"?`) and
+an option of another type (`JWT.sign() option "expires_in" expects Int, got
+float`) raise on both engines. Hashes that hold your data, such as attributes,
+locals, headers or JWT claims, take any key.
+
 ---
 
 ## Core Functions

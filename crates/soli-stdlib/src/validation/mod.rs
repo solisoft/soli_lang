@@ -7,6 +7,7 @@ mod coercion;
 mod rules;
 mod validator;
 
+use soli_core::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -17,6 +18,18 @@ use soli_core::interpreter::value::{Class, HashKey, HashPairs, NativeFunction, V
 pub use coercion::coerce_value;
 pub use rules::*;
 pub use validator::*;
+
+/// The schema of an array's elements or of a hash's keys.
+fn schema_arg(func: &str, schema: Option<&Value>) -> Result<Option<Value>, String> {
+    match schema {
+        None | Some(Value::Null) => Ok(None),
+        Some(schema @ (Value::Hash(_) | Value::Instance(_))) => Ok(Some(schema.clone())),
+        Some(other) => Err(format!(
+            "{func}() expects a schema, got {}",
+            other.type_name()
+        )),
+    }
+}
 
 /// Register the validation builtins in the given environment.
 pub fn register_validation_builtins(env: &mut Environment) {
@@ -71,25 +84,33 @@ fn register_v_class(env: &mut Environment) {
     // V.array(schema) - Create an array validator with element schema
     native_static_methods.insert(
         "array".to_string(),
-        Rc::new(NativeFunction::new("V.array", None, |args| {
-            let element_schema = args.first().cloned();
-            Ok(create_validator_with_schema(
-                ValidatorType::Array,
-                element_schema,
-            ))
-        })),
+        Rc::new(NativeFunction::checked(
+            "V.array",
+            CallShape::up_to(1),
+            |args| {
+                let element_schema = schema_arg("V.array", args.first())?;
+                Ok(create_validator_with_schema(
+                    ValidatorType::Array,
+                    element_schema,
+                ))
+            },
+        )),
     );
 
     // V.hash(schema) - Create a hash validator with nested schema
     native_static_methods.insert(
         "hash".to_string(),
-        Rc::new(NativeFunction::new("V.hash", None, |args| {
-            let nested_schema = args.first().cloned();
-            Ok(create_validator_with_schema(
-                ValidatorType::Hash,
-                nested_schema,
-            ))
-        })),
+        Rc::new(NativeFunction::checked(
+            "V.hash",
+            CallShape::up_to(1),
+            |args| {
+                let nested_schema = schema_arg("V.hash", args.first())?;
+                Ok(create_validator_with_schema(
+                    ValidatorType::Hash,
+                    nested_schema,
+                ))
+            },
+        )),
     );
 
     let v_class = Class {

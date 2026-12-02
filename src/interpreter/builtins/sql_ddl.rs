@@ -8,6 +8,7 @@
 //! SQLite.
 
 use crate::db::ddl;
+use crate::interpreter::call_shape::CallShape;
 use crate::interpreter::value::{value_to_json, HashKey, NativeFunction, Value};
 use crate::interpreter::Environment;
 
@@ -218,6 +219,9 @@ pub fn register_sql_ddl_builtins(env: &mut Environment) {
         "__soli_sql_add_index".to_string(),
         Value::NativeFunction(NativeFunction::new("__soli_sql_add_index", None, |args| {
             let op = "add_index(table, columns, options?)";
+            CallShape::up_to(3)
+                .options(2, "unique:Bool name:String")
+                .check("add_index", args)?;
             let dialect = require_sql(op)?;
             let table = arg_string(args, 0, op, "the table name")?;
             let columns = string_list(args.get(1), op)?;

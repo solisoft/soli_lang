@@ -14,6 +14,7 @@
 //! The decisions live in `crate::serve::spam`; this file reads `req` and the
 //! options and builds the answers.
 
+use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -45,29 +46,33 @@ pub fn register_spam_builtins(env: &mut Environment) {
     // pow_field(bits = 17) -> String
     env.define(
         "pow_field".to_string(),
-        Value::NativeFunction(NativeFunction::new("pow_field", None, |args| {
-            let bits = match args.first() {
-                None | Some(Value::Null) => spam::DEFAULT_POW_BITS,
-                Some(Value::Int(n)) if *n >= 1 => (*n as u32).min(spam::MAX_POW_BITS),
-                Some(other) => {
-                    return Err(format!(
-                        "pow_field() expects a difficulty in bits (1-{}), got {}",
-                        spam::MAX_POW_BITS,
-                        other.type_name()
-                    ))
-                }
-            };
-            crate::template::response_cache::mark_response_dirty();
-            let challenge = spam::pow_challenge(bits, unix_now_secs());
-            Ok(Value::String(
-                format!(
-                    "<input type=\"hidden\" name=\"{}\" value=\"\" data-soli-pow=\"{}\">",
-                    spam::POW_FIELD,
-                    challenge
-                )
-                .into(),
-            ))
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "pow_field",
+            CallShape::up_to(1),
+            |args| {
+                let bits = match args.first() {
+                    None | Some(Value::Null) => spam::DEFAULT_POW_BITS,
+                    Some(Value::Int(n)) if *n >= 1 => (*n as u32).min(spam::MAX_POW_BITS),
+                    Some(other) => {
+                        return Err(format!(
+                            "pow_field() expects a difficulty in bits (1-{}), got {}",
+                            spam::MAX_POW_BITS,
+                            other.type_name()
+                        ))
+                    }
+                };
+                crate::template::response_cache::mark_response_dirty();
+                let challenge = spam::pow_challenge(bits, unix_now_secs());
+                Ok(Value::String(
+                    format!(
+                        "<input type=\"hidden\" name=\"{}\" value=\"\" data-soli-pow=\"{}\">",
+                        spam::POW_FIELD,
+                        challenge
+                    )
+                    .into(),
+                ))
+            },
+        )),
     );
 
     // client_ip(req) -> String | nil
@@ -83,13 +88,17 @@ pub fn register_spam_builtins(env: &mut Environment) {
     // spam_check(req, options = {}) -> nil | {"reason", "show", "score"}
     env.define(
         "spam_check".to_string(),
-        Value::NativeFunction(NativeFunction::new("spam_check", None, |args| {
-            let Some(req) = args.first() else {
-                return Err("spam_check(req, options = {}) expects the request".to_string());
-            };
-            let options = Options::read(args.get(1))?;
-            Ok(spam_check(req, &options))
-        })),
+        Value::NativeFunction(NativeFunction::checked(
+            "spam_check",
+            CallShape::up_to(2),
+            |args| {
+                let Some(req) = args.first() else {
+                    return Err("spam_check(req, options = {}) expects the request".to_string());
+                };
+                let options = Options::read(args.get(1))?;
+                Ok(spam_check(req, &options))
+            },
+        )),
     );
 
     register_spam_filter_class(env);

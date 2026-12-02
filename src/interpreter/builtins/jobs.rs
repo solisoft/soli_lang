@@ -11,6 +11,7 @@
 //! (`crate::jobs::engine`) claims and runs them inside the Soli process. No
 //! database calls back into the app.
 
+use crate::interpreter::call_shape::{CallShape, Options};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -21,6 +22,12 @@ use crate::jobs::{scheduler, store, JobDoc};
 
 use crate::interpreter::value_json::json_to_value_or_null;
 use std::cell::RefCell;
+
+/// The options of `Job.enqueue` and its `_in` / `_at` forms.
+const JOB_OPTIONS: &str = "queue:String priority:Int max_retries:Int run_at:String";
+/// The options of `Webhook.enqueue` and its `_in` / `_at` forms.
+const WEBHOOK_OPTIONS: &str =
+    "queue:String priority:Int max_retries:Int run_at:String secret:String headers:Hash";
 
 thread_local! {
     /// Per-worker registry of loaded `app/jobs/*_job.sl` classes, keyed by
@@ -296,6 +303,7 @@ fn job_queue_and_opts(arg: Option<&Value>) -> Result<(String, serde_json::Value)
         None | Some(Value::Null) => {}
         Some(Value::String(s)) => queue = s.to_string(),
         Some(hash @ Value::Hash(_)) => {
+            Options::parse(JOB_OPTIONS).check_arg("Job.enqueue", Some(hash))?;
             if let serde_json::Value::Object(map) = value_to_json(hash)? {
                 for (k, v) in map {
                     if k == "queue" {
@@ -452,8 +460,14 @@ fn job_list(args: &[Value]) -> Result<Value, String> {
     refused_on_queues("Job.list", "see the queue in the Cloudflare dashboard")?;
     // No argument lists every queue; a string narrows to one.
     let queue = match args.first() {
+        None | Some(Value::Null) => None,
         Some(Value::String(s)) => Some(s.to_string()),
-        _ => None,
+        Some(other) => {
+            return Err(format!(
+                "list() expects a queue name, got {}",
+                other.type_name()
+            ))
+        }
     };
     let jobs = store::list(queue.as_deref()).map_err(|e| format!("Job.list failed: {e}"))?;
     Ok(json_to_value_or_null(serde_json::Value::Array(jobs)))
@@ -624,7 +638,11 @@ fn cron_update_method(args: &[Value]) -> Result<Value, String> {
     }
     let name = arg_string(args, 0, "Cron.update")?;
     let fields = match &args[1] {
-        Value::Hash(_) => value_to_json(&args[1])?,
+        Value::Hash(h) => {
+            Options::parse("cron_expression handler args enabled:Bool last_run_at next_run_at")
+                .check("Cron.update", &h.borrow())?;
+            value_to_json(&args[1])?
+        }
         other => {
             return Err(format!(
                 "Cron.update() expects hash for fields, got {}",
@@ -688,15 +706,27 @@ fn register_job_class(env: &mut Environment) {
     let mut statics: HashMap<String, Rc<NativeFunction>> = HashMap::new();
     statics.insert(
         "enqueue".to_string(),
-        Rc::new(NativeFunction::new("Job.enqueue", None, job_enqueue)),
+        Rc::new(NativeFunction::checked(
+            "Job.enqueue",
+            CallShape::up_to(3),
+            job_enqueue,
+        )),
     );
     statics.insert(
         "enqueue_in".to_string(),
-        Rc::new(NativeFunction::new("Job.enqueue_in", None, job_enqueue_in)),
+        Rc::new(NativeFunction::checked(
+            "Job.enqueue_in",
+            CallShape::up_to(4),
+            job_enqueue_in,
+        )),
     );
     statics.insert(
         "enqueue_at".to_string(),
-        Rc::new(NativeFunction::new("Job.enqueue_at", None, job_enqueue_at)),
+        Rc::new(NativeFunction::checked(
+            "Job.enqueue_at",
+            CallShape::up_to(4),
+            job_enqueue_at,
+        )),
     );
     statics.insert(
         "cancel".to_string(),
@@ -708,7 +738,11 @@ fn register_job_class(env: &mut Environment) {
     );
     statics.insert(
         "list".to_string(),
-        Rc::new(NativeFunction::new("Job.list", None, job_list)),
+        Rc::new(NativeFunction::checked(
+            "Job.list",
+            CallShape::up_to(1),
+            job_list,
+        )),
     );
     statics.insert(
         "queues".to_string(),
@@ -727,25 +761,25 @@ fn register_webhook_class(env: &mut Environment) {
     let mut statics: HashMap<String, Rc<NativeFunction>> = HashMap::new();
     statics.insert(
         "enqueue".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Webhook.enqueue",
-            None,
+            CallShape::up_to(3).options(2, WEBHOOK_OPTIONS),
             webhook_enqueue,
         )),
     );
     statics.insert(
         "enqueue_in".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Webhook.enqueue_in",
-            None,
+            CallShape::up_to(4).options(3, WEBHOOK_OPTIONS),
             webhook_enqueue_in,
         )),
     );
     statics.insert(
         "enqueue_at".to_string(),
-        Rc::new(NativeFunction::new(
+        Rc::new(NativeFunction::checked(
             "Webhook.enqueue_at",
-            None,
+            CallShape::up_to(4).options(3, WEBHOOK_OPTIONS),
             webhook_enqueue_at,
         )),
     );
@@ -755,7 +789,11 @@ fn register_webhook_class(env: &mut Environment) {
     );
     statics.insert(
         "list".to_string(),
-        Rc::new(NativeFunction::new("Webhook.list", None, job_list)),
+        Rc::new(NativeFunction::checked(
+            "Webhook.list",
+            CallShape::up_to(1),
+            job_list,
+        )),
     );
 
     let class = Class {
@@ -770,7 +808,11 @@ fn register_cron_class(env: &mut Environment) {
     let mut statics: HashMap<String, Rc<NativeFunction>> = HashMap::new();
     statics.insert(
         "schedule".to_string(),
-        Rc::new(NativeFunction::new("Cron.schedule", None, cron_schedule)),
+        Rc::new(NativeFunction::checked(
+            "Cron.schedule",
+            CallShape::up_to(4),
+            cron_schedule,
+        )),
     );
     statics.insert(
         "list".to_string(),

@@ -357,6 +357,12 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
     native_static_methods.insert(
             "group_by".to_string(),
             Rc::new(NativeFunction::new("Model.group_by", None, |args| {
+            if args.len() > 4 {
+                return Err(format!(
+                    "group_by() takes at most 3 arguments, got {}",
+                    args.len() - 1
+                ));
+            }
                 let class = get_class_rc_from_args(args)?;
                 let class_name = class.name.clone();
                 let collection = class_name_to_collection(&class_name);
