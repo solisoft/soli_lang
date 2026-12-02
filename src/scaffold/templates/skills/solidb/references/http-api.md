@@ -256,7 +256,7 @@ rows that survive it (and a COLLECT's groups); through 2.7.2 that was
 
 | Method & path | Body | Response |
 |---------------|------|----------|
-| `POST /_api/database/{db}/index/{coll}` | `{"name":"idx_age","fields":["age"]}`; `"field":"x"` also accepted; `"type"`: `persistent` (default; `skiplist`/`btree` are aliases), `hash`, `fulltext`, `bloom`, `cuckoo`; `"unique": true`; fulltext: `min_length`, `fold_accents` | `{"name","field","fields","type":"Persistent","unique":false,"status":"created"}`; unknown type → `400 "Unknown index type: geo"` |
+| `POST /_api/database/{db}/index/{coll}` | `{"name":"idx_age","fields":["age"]}`; `"field":"x"` also accepted; `"type"`: `persistent` (default; `skiplist`/`btree` are aliases), `hash`, `fulltext`, `bloom`, `cuckoo` (on a document collection these two answer `==` like `hash`; through 3.3.0 they answered `[]` for any value written after the index was created); `"unique": true`; fulltext: `min_length`, `fold_accents` | `{"name","field","fields","type":"Persistent","unique":false,"status":"created"}`; unknown type → `400 "Unknown index type: geo"` |
 | `GET /_api/database/{db}/index/{coll}` | | `{"indexes":[{"name","fields","index_type","unique","unique_values","indexed_documents"}]}` |
 | `DELETE /_api/database/{db}/index/{coll}/{name}` | | `204` |
 | `PUT /_api/database/{db}/index/{coll}/rebuild` | | (unverified) |
