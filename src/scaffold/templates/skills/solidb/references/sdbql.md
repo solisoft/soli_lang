@@ -146,6 +146,32 @@ a text that is not a decimal fails the query (`500 "DEC_SUM: 0.5 is a float
 …"`), unlike `SUM`, which skips what is not a number. Store money as text
 (`"19.90"`) to use it; the scalar `DEC_*` functions are in functions.md.
 
+After 3.2.0 (observed 2026-12-02 on a build of `main`) AGGREGATE also takes
+`DEC_MIN(x)` / `DEC_MAX(x)` (the value as stored, compared as a decimal:
+`MAX` on money text says `"9.00"` > `"100.00"`), `DEC_AVG(x[, scale[,
+mode]])`, `DEC_SUM_IF(x, cond)`, `PERCENTILES(x, [50, 95, 99][, method])`
+(an array, one sort; shares its numbers with a MEDIAN / PERCENTILE of the
+same expression) and `OBJECT_AGG(key, value)` (`{[key]: value}`; a null key
+skipped, a repeated key keeps the latest row's value):
+
+```sdbql
+FOR l IN [{c: "a", x: "9.00", p: true}, {c: "a", x: "100.00", p: false},
+          {c: "b", x: "0.10", p: true}, {c: "b", x: "0.20", p: true}]
+  COLLECT c = l.c AGGREGATE lo = DEC_MIN(l.x), hi = DEC_MAX(l.x), naive = MAX(l.x),
+    avg = DEC_AVG(l.x, 2), paid = DEC_SUM_IF(l.x, l.p), by = OBJECT_AGG(l.x, l.p)
+  RETURN {c, lo, hi, naive, avg, paid, by}
+-- [{"c":"a","lo":"9.00","hi":"100.00","naive":"9.00","avg":"54.50","paid":"9.00","by":{"100.00":false,"9.00":true}},
+--  {"c":"b","lo":"0.10","hi":"0.20","naive":"0.20","avg":"0.15","paid":"0.30","by":{"0.10":true,"0.20":true}}]
+FOR x IN 1..100 COLLECT AGGREGATE p = PERCENTILES(x, [50, 95, 99]), m = MEDIAN(x) RETURN {p, m}
+-- [{"p":[50.0,95.0,99.0],"m":50.5}]
+```
+
+A float among DEC_* values fails the query as DEC_SUM does; `DEC_AVG(x, 40)`
+→ `500 "DEC_AVG: the scale must be an integer from 0 to 28 …"`;
+`PERCENTILES(x, 95)` → `500 "PERCENTILES: the ranks are an array …"`. All
+of them merge exactly (parallel scans, ROLLUP / CUBE); the DEC_ ones are
+also sent by shards.
+
 `ARRAY_AGG(x ORDER BY k [DESC], … [LIMIT n])` (after 3.1.2, card #1136;
 observed 2026-12-01; `ARRAY_AGG` without ORDER BY = `COLLECT_LIST`, which
 takes the same clause, as does `STRING_AGG(x, sep ORDER BY k)`) keeps the

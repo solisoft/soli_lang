@@ -66,13 +66,19 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3.0` |
 | `DEC_ADD("0.1", "0.2")` vs `0.1 + 0.2`; `DEC_ADD("19.90", "0.10")`, `DEC_MUL("19.90", 3)`, `DEC_MUL("19.90", "0.2")`, `DEC_DIV("10", "3", 2)`, `DEC_ROUND("0.125", 2)`, `DEC_ROUND("0.125", 2, "half_up")`, `DEC_ROUND("20", 2)`, `DEC_CMP("2.50", "2.5")`, `DEC_SUM(["0.10", null, "0.20"])`, `DEC_ADD("1", null)` | `"0.3"` vs `0.30000000000000004`; `"20.00"`, `"59.70"`, `"3.980"`, `"3.33"`, `"0.12"` (default **half_even**, unlike ROUND), `"0.13"`, `"20.00"`, `0`, `"0.30"`, `null` (after 3.1.2, card #1139: decimals as text or integers, results as text, 28 digits). `DEC_ADD(0.1, "1")` → `500 "DEC_ADD: 0.1 is a float, which holds no exact decimal; pass decimals as text …"`; `DEC_DIV("1", "0", 2)` → `500 "… division by zero"`; `DEC_DIV` without a scale → `500`. `COLLECT … AGGREGATE total = DEC_SUM(l.amount)` over 1,000 rows of "0.10"/"0.20"/"19.90" → `"3373.30"` where `SUM(TO_NUMBER(…))` → `3373.2999999999997`; a float among the values fails the query (`500 "DEC_SUM: 0.5 is a float …"`) |
 | `DEC_SPLIT("10", 3)`, `DEC_SPLIT("100", [50, 30, 20])`, `DEC_SPLIT("0.05", 3)`, `DEC_SPLIT("-10", 3)` | `["3.33","3.33","3.34"]`, `["50.00","30.00","20.00"]`, `["0.01","0.02","0.02"]`, `["-3.33","-3.33","-3.34"]` (after 3.1.2, card #1139: parts of scale 2 by default that add up exactly; extra cents to the largest remainders, the last parts on a tie; `DEC_SPLIT("10.005", 3)` → `500 "… has more digits than the scale 2; round it first"`) |
+| `LET a = ["9.00", "100.00", "-12.50", null]` then `MAX(a)`, `DEC_MAX(a)`, `DEC_MIN(a)`, `DEC_AVG(a)`, `DEC_AVG(a, 2)`, `DEC_ABS("-12.50")`, `DEC_NEG("12.50")` | `"9.00"` (**text order**: "9" > "1"), `"100.00"`, `"-12.50"`, `"32.166666666666666666666666667"`, `"32.17"`, `"12.50"`, `"-12.50"` (after 3.2.0, observed 2026-12-02 on a build of `main`: DEC_MIN/DEC_MAX compare as decimals and return the value as given; `DEC_AVG(arr, scale?, mode?)` keeps at least the digits its values had (`["10.00","20.00"]` → `"15.00"`); a float → `500 "DEC_MAX: 1.5 is a float …"`) |
+| `DEC_FORMAT("12345.6")`, `DEC_FORMAT("1234567.125", 2, "fr")`, `DEC_FORMAT("2.665", 2, null, "half_up")`, `NUMBER_FORMAT("98765432109876543.21", 2)` | `"12,345.60"`, `"1 234 567,12"` (narrow no-break spaces; half_even by default), `"2.67"`, `"98,765,432,109,876,543.21"` (after 3.2.0, observed 2026-12-02 on a build of `main`: `DEC_FORMAT(x, decimals = 2, locale \| {decimal, thousands}, mode?)`; NUMBER_FORMAT now also takes a decimal as text and formats its digits, no float in between) |
 | `SUM([])`, `AVG([])`, `MAX([])` | `-0.0`, `null`, `null` (since 2.9.5 `SUM([])` → `0`) |
 | `SUM` of ten `0.1`, `AVG([0.1,0.2,0.3])` | `1.0`, `0.19999999999999998` after 2.7.3 (exact sum, rounded once; through 2.7.3 a running f64 sum: `0.9999999999999999`, `0.20000000000000004`). Also in `COLLECT … AGGREGATE`. `+` still rounds each step: `0.1 + 0.2` → `0.30000000000000004` |
 | `SUM(FOR … RETURN …)` over zero rows | `-0.0` (since 2.9.5: `0`) |
 | `PERCENTILE([1,2,3,4,5,6,7,8,9,10], 90)` | `9.0` (write the list or `1..10`; `[1..10]` is a nested array). After 2.13.0 also a `COLLECT … AGGREGATE p = PERCENTILE(x, 90)`, as is `APPROX_COUNT_DISTINCT(x)` (sdbql.md, COLLECT) |
+| `PERCENTILES([1,2,3,4,5,6,7,8,9,10], [50, 90])`, `PERCENTILES([1,2,3,4], [50], "interpolation")` | `[5.0, 9.0]`, `[2.5]` (after 3.2.0, observed 2026-12-02 on a build of `main`: ranks 0–100 like PERCENTILE, one sort; a bad rank → `null` in its slot. Also `COLLECT … AGGREGATE p = PERCENTILES(x, [50, 95, 99])`, see sdbql.md) |
 | `STDDEV([3,1,2,2])` / `STDDEV_SAMP` / `VARIANCE` / `VAR_SAMP` | `0.707…` / `0.816…` / `0.5` / `0.666…` |
 | `COUNT_DISTINCT([3,1,2,2])`, `PRODUCT([3,1,2,2])` | `3`, `12.0` |
 | `COUNT([1,2])` / `LENGTH([1,2])` | `2` |
+| `SAFE_DIV(3, 0)`, `SAFE_DIV(3, 0, 0)`, `null / 4`, `SAFE_DIV(null, 4)`, `SAFE_DIV(1, 4)` | `null`, `0`, `0` (**`/` reads null as 0**), `null`, `0.25` (after 3.2.0, observed 2026-12-02 on a build of `main`: a fallback (null by default) when b is 0 or either side is not a number) |
+| `WIDTH_BUCKET(42, 0, 100, 10)`, `WIDTH_BUCKET(-1, 0, 100, 10)`, `WIDTH_BUCKET(100, 0, 100, 10)` | `5`, `0`, `11` (after 3.2.0, observed 2026-12-02 on a build of `main`: SQL's; reversed when low > high) |
+| `HISTOGRAM([12, 48, 51, 230, 900], [0, 50, 250, 1000])`, `HISTOGRAM([1, 2, 2, 3, 4], 3)` | `[{min:0,max:50,count:2},{min:50,max:250,count:2},{min:250,max:1000,count:1}]`, `[{min:1,max:2,count:1},{min:2,max:3,count:2},{min:3,max:4,count:2}]` (after 3.2.0, observed 2026-12-02 on a build of `main`: edges, or a count of equal buckets between `low?` and `high?` (the data's by default); a bucket holds its min, the last also its max; out of range dropped) |
 
 ### Arrays
 
@@ -91,6 +97,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `REMOVE_VALUE([1,2,1], 1)` | `[2]` |
 | `TAKE([1,2,3], 2)`, `DROP([1,2,3], 1)`, `CHUNK([1,2,3,4], 2)` | `[1,2]`, `[2,3]`, `[[1,2],[3,4]]` |
 | `ZIP(["a"], [1])` | `{a: 1}` |
+| `SLIDING_WINDOW([1,2,3,4,5], 3)`, `SLIDING_WINDOW([1,2,3,4,5], 2, 2)`, `SUM_BY([{q:2},{q:3}], "q")` | `[[1,2,3],[2,3,4],[3,4,5]]`, `[[1,2],[3,4]]` (whole windows only), `5` (after 3.2.0, observed 2026-12-02 on a build of `main`; lambda forms below) |
 
 ### Lambdas (`x -> expr`, `(acc, x) -> expr`)
 
@@ -99,6 +106,9 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `MAP([1,2], x -> x * 2)` | `[2,4]` |
 | `FILTER([1,2,3], x -> x > 1)` | `[2,3]` |
 | `REDUCE([1,2,3], (acc, x) -> acc + x, 10)` | `16` |
+| `SCAN([1,2,3,4], (acc, x) -> acc + x, 0)` | `[1,3,6,10]` (after 3.2.0, observed 2026-12-02 on a build of `main`: REDUCE keeping each step, the initial value not in it) |
+| `SUM_BY([{q:2,p:10},{q:1,p:5.5}], i -> i.q * i.p)` | `25.5` (after 3.2.0, observed 2026-12-02 on a build of `main`: SUM's exact arithmetic without the MAP array; a path string works too) |
+| `PARTITION([1,2,3,4], x -> x % 2 == 0)`, `[1,2,3] \|> PARTITION(x -> x > 1)` | `{pass:[2,4], fail:[1,3]}`, `{pass:[2,3], fail:[1]}` (after 3.2.0, observed 2026-12-02 on a build of `main`: one pass; `PARTITION BY` in `OVER` unchanged) |
 | `FIND([5,6,7], x -> x > 5)` | `6` |
 | `EVERY([1,2], x -> x > 0)` / `ALL(…)` | `true` |
 | `SOME([1,2], x -> x > 1)` | `true` (`ANY(` is taken by the quantifier syntax — parse error) |
@@ -135,6 +145,9 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `TO_NUMBER("12")`, `TO_NUMBER("x")` | `12`, `0` |
 | `TO_STRING(12)`, `TO_BOOL(0)`, `TO_ARRAY(1)` | `"12"`, `false`, `[1]` |
 | `COALESCE(null, 1)`, `NOT_NULL(null, 2)`, `NULLIF(1, 1)` | `1`, `2`, `null` |
+| `LET u = {nickname: "  ", name: "Ann", phone: null, tags: [1, null]}` then `COALESCE(u.nickname, u.name)`, `COALESCE_EMPTY(u.nickname, u.name)`, `BLANK_TO_NULL(u.nickname)`, `COMPACT(u)`, `COMPACT(u, true)` | `"  "`, `"Ann"`, `null`, `{nickname:"  ", name:"Ann", tags:[1,null]}`, `{…, tags:[1]}` (after 3.2.0, observed 2026-12-02 on a build of `main`: COALESCE_EMPTY skips null, blank text, `[]`, `{}`; COMPACT drops null array items / null-valued keys, deep with `true`) |
+| `FLATTEN_OBJECT({a: {b: 1, c: {d: [1]}}, e: {}})`, `UNFLATTEN_OBJECT({"a.b": 1, "a.c": 2})`, `FLATTEN_OBJECT({a: {b: 1}}, "_")` | `{"a.b":1, "a.c.d":[1], "e":{}}`, `{a:{b:1, c:2}}`, `{"a_b":1}` (after 3.2.0, observed 2026-12-02 on a build of `main`: arrays and empty objects are values, so they round-trip; `UNFLATTEN_OBJECT({"a": 1, "a.b": 2})` → `500 "… 'a' is both a value and an object"`) |
+| `IS_IP("10.1.2.3")`, `IS_IP("2001:db8::1", 4)`, `IS_IP("10.01.2.3")`, `IS_IPV6("::1")`, `CIDR_CONTAINS("10.0.0.0/8", "10.200.3.4")`, `CIDR_CONTAINS(["10.0.0.0/8", "172.16.0.0/12"], "172.20.1.1")`, `CIDR_CONTAINS("10.0.0.0/8", "::ffff:10.0.0.1")`, `CIDR_CONTAINS("10.0.0.0/8", "nope")` | `true`, `false`, `false` (no leading zeros), `true`, `true`, `true`, `true`, `false` (after 3.2.0, observed 2026-12-02 on a build of `main`: IPv4 and IPv6; a bad address is in no network, a bad network → `500 "CIDR_CONTAINS: '10.0.0.0/33' is not a network …"`) |
 | `IF(1 > 0, "y", "n")` | `"y"` |
 
 ### Dates
@@ -154,6 +167,10 @@ string results are ISO 8601 with milliseconds and `Z`.
 | `DATE_FORMAT("2025-03-04T05:06:07Z", "%Y-%m-%d")` | `"2025-03-04"` (strftime) |
 | `DATE_TRUNC("2025-03-04T05:06:07Z", "month")` | `"2025-03-01T00:00:00.000Z"` |
 | `TIME_BUCKET("2025-01-01T10:07:00Z", "5m")` | `"2025-01-01T10:05:00.000Z"` |
+| `DATE_OVERLAPS("2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")`, the same with a 5th arg `true`, `DATE_OVERLAPS("2026-12-01", null, "2027-06-01", "2027-07-01")` | `false` (half-open `[start, end)`: back to back is no overlap), `true` (inclusive), `true` (null end = open-ended, null start = distant past) (after 3.2.0, observed 2026-12-02 on a build of `main`) |
+| `DATE_BUSINESS_DAYS("2026-12-07", "2026-12-14")`, `DATE_BUSINESS_DAYS("2026-12-21", "2027-01-04", ["2026-12-25", "2027-01-01"])`, `DATE_BUSINESS_DAYS("2026-12-14", "2026-12-07")`, `DATE_ADD_BUSINESS_DAYS("2026-12-24T09:00:00Z", 2, ["2026-12-25"])`, `DATE_ADD_BUSINESS_DAYS("2026-12-14T08:00:00Z", -1)` | `5` (Mon → next Mon, `[start, end)` like DATE_DIFF, **not** Excel's inclusive NETWORKDAYS), `8`, `-5`, `"2026-12-29T09:00:00.000Z"`, `"2026-12-11T08:00:00.000Z"` (after 3.2.0, observed 2026-12-02 on a build of `main`: `(…, holidays?, timezone?, weekend?)`; weekend as DATE_DAYOFWEEK numbers, `[0, 6]` by default, `[5, 6]` for Fri–Sat; holidays as `"YYYY-MM-DD"`; the wall-clock time is kept) |
+| `DATE_AGE("1990-06-15", "2026-12-02")`, `DATE_AGE("2024-02-29", "2025-02-28")`, `DATE_AGE("2024-02-29", "2025-03-01")` | `{years:36, months:5, days:17}`, `{years:0, months:11, days:30}`, `{years:1, months:0, days:1}` (after 3.2.0, observed 2026-12-02 on a build of `main`: `DATE_AGE(start, at = now, timezone?)`; a month is complete on the same day of the month) |
+| `LET d = [100, 120, 90, 150, null, 130]` then `MOVING_AVG(d, 3)`, `MOVING_AVG(d, 3, 3)`, `EMA([10, 20, 30], 0.5)`, `EMA([10, 20, 30], 3)`, `PCT_CHANGE([100, 110, 99, 0, 5])`, `PCT_CHANGE([100, 50, 200, 100], 2)`, `CUMULATIVE_SUM([1, 2, null, 3])`, `CUMULATIVE_SUM(["100.00", "-30.10", "5.05"])` | `[100.0,110.0,103.33333333333333,120.0,120.0,140.0]` (nulls skipped in the window), `[null,null,103.33…,120.0,null,null]` (3 values at least), `[10.0,15.0,22.5]`, the same (span 3 = alpha 0.5), `[null,10.0,-10.0,-100.0,null]` (**percent**, null from 0), `[null,null,100.0,100.0]`, `[1,3,3,6]`, `["100.00","69.90","74.95"]` (exact, text) (after 3.2.0, observed 2026-12-02 on a build of `main`: as long as the input; `{t, v}` objects come back as the same objects in time order with `v` replaced; `MOVING_AVG(series, "7d")` windows by time, `t` in ms) |
 
 ### Geo, vector, fulltext
 
@@ -203,8 +220,8 @@ is confirmed.
   LEVENSHTEIN_MATCH SIMILARITY FUZZY_MATCH NGRAM_MATCH JACCARD SEMANTIC
 - **Math / aggregate:** ABS ACOS ASIN ATAN ATAN2 AVERAGE AVG CBRT CEIL CEILING
   CLAMP COS COUNT_DISTINCT COUNT_UNIQUE UNIQUE_COUNT DEG DEGREES EXP EXP2 FLOOR
-  DEC_ADD DEC_CMP DEC_DIV DEC_MUL DEC_ROUND DEC_SPLIT DEC_SUB DEC_SUM GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
-  QUANTILE PI POW POWER PRODUCT RAD RADIANS RAND RAND_INT RANDOM RANDOM_INT
+  DEC_ABS DEC_ADD DEC_AVG DEC_CMP DEC_DIV DEC_FORMAT DEC_MAX DEC_MIN DEC_MUL DEC_NEG DEC_ROUND DEC_SPLIT DEC_SUB DEC_SUM GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
+  PERCENTILES SAFE_DIV WIDTH_BUCKET HISTOGRAM QUANTILE PI POW POWER PRODUCT RAD RADIANS RAND RAND_INT RANDOM RANDOM_INT
   ROUND SIGN SIN SQRT STDDEV STDDEV_POP STDDEV_POPULATION STDDEV_SAMP
   STDDEV_SAMPLE SUM TAN TRUNC TRUNCATE VARIANCE VAR_POP VARIANCE_POPULATION
   VAR_SAMP VARIANCE_SAMPLE BIT_AND BIT_OR BIT_XOR BIT_NOT BIT_NEGATE
@@ -214,19 +231,21 @@ is confirmed.
   MINUS MODE NTH OUTERSECTION PAIRWISE POP POSITION PUSH RANGE REMOVE_NTH
   REMOVE_VALUE REMOVE_VALUES SHIFT SHUFFLE SKIP SLICE SORTED SORTED_DESC
   SORTED_UNIQUE SYMDIFF TAKE TRANSPOSE UNION UNION_DISTINCT UNIQUE UNSHIFT ZIP
-  ZIP_OBJECT
+  ZIP_OBJECT SLIDING_WINDOW SUM_BY
 - **Lambda:** MAP FILTER FLAT_MAP REDUCE FIND GROUP_BY SORT_BY KEY_BY DISTINCT_BY COUNT_BY
   MIN_BY MAX_BY WINDOW_BY EVERY ALL SOME NONE MAP_KEYS MAP_VALUES FILTER_KEYS
+  SCAN SUM_BY PARTITION
 - **Object / misc:** ATTRIBUTES KEYS VALUES ENTRIES FROM_ENTRIES MERGE
   MERGE_RECURSIVE DEEP_MERGE DIFF GET HAS KEEP KEEP_RECURSIVE UNSET
   UNSET_RECURSIVE SET_PATH UNSET_PATH REDACT MATCHES VALUE PARSE_URL
   QUERY_STRING PARSE_IDENTIFIER PARSE_COLLECTION PARSE_KEY COALESCE NOT_NULL
   NULLIF IF ASSERT TRY APPLY CALL IN_RANGE EXISTS HASH CRC32 FNV64
-  IPV4_FROM_NUMBER IPV4_TO_NUMBER
+  IPV4_FROM_NUMBER IPV4_TO_NUMBER COALESCE_EMPTY BLANK_TO_NULL COMPACT
+  FLATTEN_OBJECT UNFLATTEN_OBJECT CIDR_CONTAINS
 - **Types / casts:** IS_ARRAY IS_LIST IS_BOOL IS_BOOLEAN IS_DATE IS_DATESTRING
   IS_DATETIME IS_DOCUMENT IS_EMPTY IS_INT IS_INTEGER IS_KEY IS_NULL IS_NUMBER
   IS_NUMERIC IS_OBJECT IS_STRING IS_SAME_COLLECTION IS_EMAIL IS_URL IS_UUID
-  IS_IPV4 IS_IBAN IS_SIREN IS_SIRET LUHN TO_ARRAY TO_LIST TO_BOOL TO_BOOLEAN
+  IS_IPV4 IS_IP IS_IPV6 IS_IBAN IS_SIREN IS_SIRET LUHN TO_ARRAY TO_LIST TO_BOOL TO_BOOLEAN
   TO_NUMBER TO_NUM TO_STRING TO_STR TYPEOF TYPE_OF TYPENAME
 - **JSON / encoding / crypto:** JSON_PARSE PARSE_JSON JSON_STRINGIFY
   JSON_STRINGIFY_PRETTY TO_JSON JSON_POINTER BASE64_ENCODE BASE64_DECODE
@@ -240,7 +259,8 @@ is confirmed.
   DATE_MONTH DATE_PARSE DATE_QUARTER DATE_ROUND DATE_SECOND DATE_SERIES
   DATE_TIMESTAMP DATE_TRUNC DATE_WEEK DATE_YEAR DATE_TIMEZONE DATE_TIMEZONES
   DATE_LOCALTOUTC DATE_UTCTOLOCAL HUMAN_TIME TIME_BUCKET DELTA FILL RATE
-  RESAMPLE
+  RESAMPLE DATE_OVERLAPS DATE_BUSINESS_DAYS DATE_ADD_BUSINESS_DAYS DATE_AGE
+  MOVING_AVG EMA PCT_CHANGE CUMULATIVE_SUM
 - **Geo:** DISTANCE GEO_DISTANCE GEO_WITHIN GEO_CONTAINS GEO_INTERSECTS
   GEO_EQUALS GEO_IN_RANGE GEO_AREA GEO_POINT GEO_LINESTRING GEO_POLYGON
   GEO_MULTIPOINT GEO_MULTILINESTRING GEO_MULTIPOLYGON NEAR
