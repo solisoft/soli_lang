@@ -9,7 +9,8 @@ in the tables were each run and returned exactly the value shown.
 
 An unknown name raises `Unknown function: X` in `RETURN`/`LET`. Inside a
 `FILTER` it silently matched nothing through 2.9.4; after it, the query fails
-there too. Function names are case-insensitive.
+there too. Inside a `SORT` it sorted every row as null through 3.3.0; after
+it, the query fails there too. Function names are case-insensitive.
 
 A function that exists, called with arguments it has no form for, answers
 `NAME: not applicable to (kinds)` after 2.13.0 (`AVG(3)` → `AVG: not

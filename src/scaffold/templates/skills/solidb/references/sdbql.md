@@ -35,7 +35,7 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
 | `QUALIFY` | `QUALIFY expr` | Since 3.1.0. Once, after the body, before `SORT`. See below |
 | `EXPLAIN` | `EXPLAIN [ANALYZE] <query>` | Since 3.1.0. One plan row. See below |
 | `LET` | `LET x = expr` | Also after `SORT`/`LIMIT` (then computed only for surviving rows; not visible to earlier clauses) |
-| `SORT` | `SORT e1 [ASC\|DESC], e2 …` | Stable. Any expression |
+| `SORT` | `SORT e1 [ASC\|DESC], e2 …` | Stable. Any expression. A row whose key errors sorts as null; an unknown function or a missing bind variable fails the query (through 3.3.0 it sorted everything as null) |
 | `LIMIT` | `LIMIT n` / `LIMIT offset, n` | Bind vars allowed: `LIMIT @o, @n` |
 | `COLLECT` | see below | |
 | `RETURN` | `RETURN expr` / `RETURN DISTINCT expr` | A query with only writes and no RETURN gives `result: []` |

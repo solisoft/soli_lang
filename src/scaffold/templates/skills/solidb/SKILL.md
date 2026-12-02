@@ -146,7 +146,10 @@ must be validated against a whitelist and spliced into the query text.
    function given a value it cannot take) drops the row silently. Through
    2.9.4 so did an unknown function and a missing bind variable: the query
    returned `[]`, not an error. Since 2.9.5 those two fail the query, as in
-   `RETURN` (`Unknown function: X`, `Bind variable '@x' not found`).
+   `RETURN` (`Unknown function: X`, `Bind variable '@x' not found`). In a
+   `SORT` they sorted every row as null (storage order, no error) through
+   3.3.0; after it they fail the query too. A row error in `SORT` still
+   sorts that row as null (first in `ASC`).
 2. **`UPSERT` only finds documents by `_key`/`_id`.** `UPSERT { email: @e } …`
    never matches anything and **inserts a duplicate every time**. Also `OLD`
    is not bound inside the `UPDATE` expression (`Variable 'OLD' not found`).
