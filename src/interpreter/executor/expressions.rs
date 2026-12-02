@@ -761,12 +761,15 @@ impl Interpreter {
         let range = iterable.without_parens();
         if let ExprKind::Binary {
             left,
-            operator: crate::ast::BinaryOp::Range,
+            operator,
             right,
         } = &range.kind
         {
-            let (start, end) = self.evaluate_range_bounds(left, right, range.span)?;
-            return Ok((Box::new((start..end).map(Value::Int)), Some(range.span)));
+            if let Some(excludes_end) = operator.range_excludes_end() {
+                let (start, end) =
+                    self.evaluate_range_bounds(left, right, excludes_end, range.span)?;
+                return Ok((Box::new((start..end).map(Value::Int)), Some(range.span)));
+            }
         }
         let value = match self.evaluate(iterable)? {
             // `[p.title for p in Post.where(…)]`: run the query, as `for` does.

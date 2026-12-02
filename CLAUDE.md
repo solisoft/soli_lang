@@ -151,9 +151,9 @@ on zero-arg method calls (`Post.all`) but keep them on bare functions
 (`current_user()`); blocks `xs.map { |x| x * 2 }`, `fn(x) { … }` only for stored
 lambdas, always with braces; implicit returns; a blank line after a guard clause; `nil`
 not `null`; no `let` unless annotating; every controller action has a `# GET /path`
-comment, helpers are `_private`. Ruby habits that break: ranges are exclusive
-(`(1..51)` = 1–50); `0`, `""`, `[]`, `{}` are falsy; a paren-less `def name` whose
-body starts with `(` takes that line as its parameters. Run `soli lint` and `soli fmt`.
+comment, helpers are `_private`. Ruby habits that break: a paren-less
+`def name` whose body starts with `(` takes that line as its parameters;
+`range(a, b)` leaves its end out (`a..b` includes it, `a...b` does not). Run `soli lint` and `soli fmt`.
 
 ## Releasing
 

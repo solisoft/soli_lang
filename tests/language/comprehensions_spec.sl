@@ -12,13 +12,14 @@ describe("Array comprehensions") do
   end
 
   test("iterate over a range") do
-    assert_eq([x + 1 for x in 1..4], [2, 3, 4])
+    assert_eq([x + 1 for x in 1..3], [2, 3, 4])
+    assert_eq([x + 1 for x in 1...3], [2, 3])
   end
 
   test("iterate over a range in parentheses, as over a bare one") do
     low = 2
-    assert_eq([x * 10 for x in (low..5)], [20, 30, 40])
-    assert_eq([x for x in ((0..10)) if x % 5 == 0], [0, 5])
+    assert_eq([x * 10 for x in (low..4)], [20, 30, 40])
+    assert_eq([x for x in ((0...10)) if x % 5 == 0], [0, 5])
     assert_eq([x for x in (3..1)], [])
   end
 
@@ -35,7 +36,7 @@ describe("Array comprehensions") do
 
   test("the condition can read the enclosing scope") do
     limit = 2
-    assert_eq([x for x in 1..6 if x > limit], [3, 4, 5])
+    assert_eq([x for x in 1..5 if x > limit], [3, 4, 5])
   end
 
   test("call methods on each element") do
@@ -44,7 +45,7 @@ describe("Array comprehensions") do
   end
 
   test("can build an array per element") do
-    assert_eq([[x, x * 2] for x in 1..4], [[1, 2], [2, 4], [3, 6]])
+    assert_eq([[x, x * 2] for x in 1..3], [[1, 2], [2, 4], [3, 6]])
   end
 
   test("iterate over nested arrays element by element") do
@@ -128,13 +129,13 @@ describe("Hash comprehensions") do
   end
 
   test("a later element overwrites an earlier one with the same key") do
-    by_parity = {n % 2: n for n in 1..5}
+    by_parity = {n % 2: n for n in 1..4}
     assert_eq(by_parity[1], 3)
     assert_eq(by_parity[0], 4)
   end
 
   test("iterate over a range, in parentheses or not") do
-    assert_eq({(n): n * n for n in (1..4)}, {1: 1, 2: 4, 3: 9})
-    assert_eq({(n): n for n in 0..3 if n > 0}, {1: 1, 2: 2})
+    assert_eq({(n): n * n for n in (1..3)}, {1: 1, 2: 4, 3: 9})
+    assert_eq({(n): n for n in 0...3 if n > 0}, {1: 1, 2: 2})
   end
 end

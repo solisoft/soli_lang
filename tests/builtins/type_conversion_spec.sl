@@ -102,7 +102,7 @@ describe("type") do
     assert_eq(type([1, 2, 3]), "array")
     assert_eq(type(hash()), "hash")
     assert_eq(type({}), "hash")
-    assert_eq(type(1..3), "array")
+    assert_eq(type(1..2), "array")
   end
 
   test("names functions and the time classes") do

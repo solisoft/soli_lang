@@ -2,7 +2,7 @@
 // whole range into an array before looping; the VM iterates inline)
 fn sum_range(n: Int) -> Int {
     let total = 0;
-    for (i in 0..n) {
+    for (i in 0...n) {
         total = total + i;
     }
     return total;

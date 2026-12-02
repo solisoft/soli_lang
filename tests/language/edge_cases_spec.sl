@@ -31,14 +31,15 @@ describe("Edge cases") do
       assert_eq(result, "truthy")
     end
 
-    test("0, empty string, [] and {} are falsy") do
-      executed = false
-      executed = true if 0
-      assert_not(executed)
-      executed = true if ""
-      assert_not(executed)
-      assert_eq([] ? "t" : "f", "f")
-      assert_eq({} ? "t" : "f", "f")
+    test("0, empty string, [] and {} are truthy") do
+      ran = []
+      ran.push(0) if 0
+      ran.push("") if ""
+      ran.push(1) unless 0
+      ran.push(2) unless ""
+      assert_eq(ran, [0, ""])
+      assert_eq([] ? "t" : "f", "t")
+      assert_eq({} ? "t" : "f", "t")
     end
 
     test("nil and false are falsy") do
@@ -46,7 +47,7 @@ describe("Edge cases") do
       assert_eq(false ? "t" : "f", "f")
     end
 
-    test("0.0 is truthy, unlike 0") do
+    test("0.0 is truthy") do
       assert_eq(0.0 ? "t" : "f", "t")
     end
   end

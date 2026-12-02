@@ -48,7 +48,7 @@ Every Soli value is this enum (`src/interpreter/value.rs`). The VM uses the **sa
 | `Super` | `super.foo` | |
 | `Breakpoint` / `Continue` | Control-flow sentinels | |
 
-**Truthiness:** only `false` and `null` are falsy. `0` and `""` are truthy. Don’t write Rust `if value` without going through the engine’s truth helper.
+**Truthiness:** only `false` and `null` are falsy. `0`, `""`, `[]` and `{}` are truthy. Don’t write Rust `if value` without going through the engine’s truth helper.
 
 Hashes use `HashKey` (int, string, symbol, bool, null, decimal) — not arbitrary `Value`s as keys.
 

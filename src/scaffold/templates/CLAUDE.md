@@ -98,9 +98,9 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 
 | You'd write | In Soli | Why |
 |---|---|---|
-| `(1..50).map` for 1–50 | `(1..51).map` | Ranges exclude the end |
-| `if count` / `if name` meaning "not nil" | `unless x.nil?` | `0`, `""`, `[]`, `{}` are **falsy** |
-| `x \|\| default` where `0` or `""` is valid | `x ?? default` | `\|\|` replaces any falsy value, `??` only `nil` |
+| `for i in 0..xs.length` | `for i in 0...xs.length` | `a..b` includes its end, `a...b` leaves it out; `range(a, b)` leaves it out |
+| `if (xs.length)`, `if (name)` for "not empty" | `if xs.any?`, `if name.present?` | Only `nil` and `false` are falsy: `0`, `""`, `[]`, `{}` are **truthy** |
+| `x \|\| default` for a blank field | `x.blank? ? default : x` | `\|\|` replaces `nil` and `false`, not `""` |
 | `// comment`, `${x}`, `@"raw"`, `[[raw]]` | `# comment`, `"#{x}"`, `"""raw"""`, `r"raw"` | `[[` is a nested array |
 | `reduce(0) { \|acc, x\| … }` | `reduce(fn(acc, x) { acc + x }, 0)`, or `xs.map(&:total).sum` | No Ruby form of `reduce` |
 | `for key, value in hash` | `for key in hash.keys` | The pair form silently fails |

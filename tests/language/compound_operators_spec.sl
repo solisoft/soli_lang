@@ -175,13 +175,16 @@ describe("Logical compound assignment") do
       assert_eq(value, "fallback")
     end
 
-    test("assigns over 0 and an empty string, which are falsy") do
+    test("keeps 0 and the empty values, which are truthy") do
       count = 0
       count ||= 10
-      assert_eq(count, 10)
+      assert_eq(count, 0)
       text = ""
       text ||= "x"
-      assert_eq(text, "x")
+      assert_eq(text, "")
+      list = []
+      list ||= [1]
+      assert_eq(list, [])
     end
 
     test("keeps an existing truthy value") do
@@ -216,9 +219,15 @@ describe("Logical compound assignment") do
       flag = false
       flag &&= 99
       assert_eq(flag, false)
+    end
+
+    test("assigns over 0 and an empty string, which are truthy") do
       count = 0
       count &&= 5
-      assert_eq(count, 0)
+      assert_eq(count, 5)
+      text = ""
+      text &&= "x"
+      assert_eq(text, "x")
     end
   end
 

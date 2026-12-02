@@ -126,7 +126,7 @@ impl TypeChecker {
                     })
                 }
             }
-            BinaryOp::Range => {
+            BinaryOp::Range | BinaryOp::RangeExclusive => {
                 if (matches!(left_type, Type::Int) && matches!(right_type, Type::Int))
                     || matches!(left_type, Type::Any | Type::Unknown)
                     || matches!(right_type, Type::Any | Type::Unknown)
@@ -135,8 +135,8 @@ impl TypeChecker {
                 } else {
                     Err(TypeError::General {
                         message: format!(
-                            "range (..) expects two integers, got {} and {}",
-                            left_type, right_type
+                            "range ({operator}) expects two integers, got {left_type} and \
+                             {right_type}"
                         ),
                         span,
                     })
@@ -175,7 +175,7 @@ impl TypeChecker {
     /// Check a logical `&&` / `||` expression.
     ///
     /// **The result is an operand, not a boolean.** `a || b` answers `a` when
-    /// `a` is truthy and `b` otherwise; `&&` is the mirror. So `0 || 7` is `7`
+    /// `a` is truthy and `b` otherwise; `&&` is the mirror. So `nil || 7` is `7`
     /// and `getenv("HOST") || "localhost"` is a `String` — which is the
     /// default-value idiom the conventions teach.
     ///

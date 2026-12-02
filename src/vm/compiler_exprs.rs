@@ -622,7 +622,8 @@ impl Compiler {
             BinaryOp::LessEqual => self.emit(Op::LessEqual, line),
             BinaryOp::Greater => self.emit(Op::Greater, line),
             BinaryOp::GreaterEqual => self.emit(Op::GreaterEqual, line),
-            BinaryOp::Range => self.emit(Op::Range, line),
+            BinaryOp::Range => self.emit(Op::Range(false), line),
+            BinaryOp::RangeExclusive => self.emit(Op::Range(true), line),
             BinaryOp::Shovel => self.emit(Op::ArrayPush, line),
         };
         Ok(())

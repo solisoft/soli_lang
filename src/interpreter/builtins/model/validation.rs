@@ -161,6 +161,8 @@ fn run_custom_method(
             }
         }
     }
+    // The list `@_errors.push` adds to: a saved record's own is nil.
+    record.set("_errors", Value::Array(Rc::new(RefCell::new(Vec::new()))));
     let record = Rc::new(RefCell::new(record));
     let mut env = Environment::for_call_of(&func);
     env.define("this".to_string(), Value::Instance(record.clone()));

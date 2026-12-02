@@ -521,9 +521,9 @@ MagicLink.where({"user_id": user._key}).delete_all
 owners = MagicLink.issue(user, "198.51.100.7")
 again = MagicLink.issue(user, "198.51.100.7")
 held = MagicLink.cookie_with(MagicLink.cookie_with("junk." + owners["nonce"], again["nonce"]), "f" * 64)
-refused = (0..10).map { |i| MagicLink.issue(user, "203.0.113.9") }.filter { |sent| sent.nil? }.length
+refused = (0...10).map { |i| MagicLink.issue(user, "203.0.113.9") }.filter { |sent| sent.nil? }.length
 after_one_address = MagicLink.where({"user_id": user._key}).count
-(0..200).each do |i|
+(0...200).each do |i|
   MagicLink.issue(user, "192.0.2.#{i}")
 end
 full = MagicLink.where({"user_id": user._key}).count

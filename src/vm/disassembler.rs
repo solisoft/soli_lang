@@ -158,7 +158,8 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
                 out.push_str(&format!(" user_method={}", name));
             }
         }
-        Op::Range => out.push_str("RANGE"),
+        Op::Range(false) => out.push_str("RANGE"),
+        Op::Range(true) => out.push_str("RANGE_EXCL"),
         Op::GetIndex => out.push_str("GET_INDEX"),
         Op::SetIndex => out.push_str("SET_INDEX"),
         Op::BuildString(n) => out.push_str(&format!("BUILD_STRING {:>5}", n)),
@@ -249,7 +250,8 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::Rethrow => out.push_str("RETHROW"),
         Op::PopHandler => out.push_str("POP_HANDLER"),
         Op::GetIter => out.push_str("GET_ITER"),
-        Op::GetIterRange => out.push_str("GET_ITER_RNG"),
+        Op::GetIterRange(false) => out.push_str("GET_ITER_RNG"),
+        Op::GetIterRange(true) => out.push_str("GET_ITER_RNG_EXCL"),
         Op::ForIter(offset) => out.push_str(&format!("FOR_ITER     {:>5}", offset)),
         Op::ForIterRange(offset) => out.push_str(&format!("FOR_ITER_RNG {:>5}", offset)),
         Op::Print(n) => out.push_str(&format!("PRINT        {:>5}", n)),

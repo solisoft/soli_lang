@@ -121,7 +121,7 @@ describe("grouped coalesces reads") do
   test("a pending read is compared and bounds a range") do
     result = grouped(fn() {
       total = GroupItem.count
-      [total > 2, total <= 2, total == 3, [i for i in 0..total]]
+      [total > 2, total <= 2, total == 3, [i for i in 0...total]]
     })
 
     assert_eq(result, [true, false, true, [0, 1, 2]])

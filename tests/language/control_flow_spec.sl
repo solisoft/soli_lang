@@ -122,7 +122,7 @@ describe("if") do
       assert_eq(result, "both positive")
     end
 
-    test("tests truthiness: 0 is falsy, 0.0 is truthy") do
+    test("tests truthiness: 0 and 0.0 are truthy, nil and false are not") do
       ran = []
       if 0
         ran.push("zero")
@@ -130,7 +130,13 @@ describe("if") do
       if 0.0
         ran.push("zero float")
       end
-      assert_eq(ran, ["zero float"])
+      if nil
+        ran.push("nil")
+      end
+      if false
+        ran.push("false")
+      end
+      assert_eq(ran, ["zero", "zero float"])
     end
   end
 
@@ -720,12 +726,17 @@ describe("for") do
     for i in 0..5
       sum = sum + i
     end
+    assert_eq(sum, 15)
+    sum = 0
+    for i in 0...5
+      sum = sum + i
+    end
     assert_eq(sum, 10)
   end
 
   test("an empty or inverted range literal does not iterate") do
     count = 0
-    for i in 5..5
+    for i in 5...5
       count = count + 1
     end
     for i in 5..2
@@ -736,7 +747,7 @@ describe("for") do
 
   test("a second variable takes the index, on a range") do
     pairs = []
-    for value, i in 10..13
+    for value, i in 10..12
       pairs.push(str(i) + ":" + str(value))
     end
     assert_eq(pairs.join(","), "0:10,1:11,2:12")
@@ -773,7 +784,7 @@ describe("for") do
 
   test("takes a parenthesized header and braces instead of end") do
     sum = 0
-    for (i in 0..5) {
+    for (i in 0...5) {
       sum = sum + i
     }
     labels = []

@@ -4723,7 +4723,7 @@
       "category": "Language",
       "path": "/docs/language/operators#section-logical",
       "signature": "start..end",
-      "description": "Range operator. Creates an array of integers from start to end (exclusive).",
+      "description": "Range operator. start..end includes its end, start...end leaves it out. Creates an array of integers.",
       "keywords": [
         "range",
         "iteration",

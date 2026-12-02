@@ -316,9 +316,24 @@ pub enum BinaryOp {
     LessEqual,
     Greater,
     GreaterEqual,
+    /// `a..b`: from `a` to `b`, which it includes.
     Range,
     /// `<<` — array push / HABTM mutator. Always returns the LHS.
     Shovel,
+    /// `a...b`: from `a` to `b`, which it leaves out.
+    RangeExclusive,
+}
+
+impl BinaryOp {
+    /// For `..` and `...`, whether the end is left out; `None` for any other
+    /// operator.
+    pub fn range_excludes_end(self) -> Option<bool> {
+        match self {
+            BinaryOp::Range => Some(false),
+            BinaryOp::RangeExclusive => Some(true),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for BinaryOp {
@@ -336,6 +351,7 @@ impl std::fmt::Display for BinaryOp {
             BinaryOp::Greater => write!(f, ">"),
             BinaryOp::GreaterEqual => write!(f, ">="),
             BinaryOp::Range => write!(f, ".."),
+            BinaryOp::RangeExclusive => write!(f, "..."),
             BinaryOp::Shovel => write!(f, "<<"),
         }
     }

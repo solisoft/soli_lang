@@ -196,7 +196,7 @@ describe("Operand-valued operators") do
   test("|| answers the first truthy operand, not a Bool") do
     let host: String = getenv("SOLI_SPEC_UNSET_HOST") || "localhost"
     assert_eq(host, "localhost")
-    let fallback: Int = 0 || 42
+    let fallback: Int = nil || 42
     assert_eq(fallback, 42)
     let kept: Int = 7 || 42
     assert_eq(kept, 7)
@@ -308,20 +308,38 @@ describe("Shovel operator <<") do
   end
 end
 
-# The falsy set, pinned: false, nil, 0, "", [] and {} — and nothing else.
+# The falsy set, pinned: false and nil, and nothing else.
 describe("Truthiness") do
   test("the whole falsy set") do
     assert_eq(false || "f", "f")
     assert_eq(nil || "f", "f")
-    assert_eq(0 || "f", "f")
-    assert_eq("" || "f", "f")
-    assert_eq([] || "f", "f")
-    assert_eq({} || "f", "f")
   end
 
-  test("0.0 is truthy even though 0 is not") do
+  test("zero and the empty values are truthy") do
+    assert_eq(0 || "f", 0)
     assert_eq(0.0 || "f", 0.0)
-    assert_eq(0 || "f", "f")
+    assert_eq("" || "f", "")
+    assert_eq([] || "f", [])
+    assert_eq({} || "f", {})
+    assert_eq(0 && "t", "t")
+    assert_eq("" && "t", "t")
+    assert_eq([] && "t", "t")
+    assert_eq({} && "t", "t")
+  end
+
+  test("a condition on a local, and its negation, agree with ||") do
+    branches = [0, "", [], {}, nil, false].map do |v|
+      a = "f"
+      a = "t" if v
+      b = "t"
+      b = "f" unless v
+      c = !v ? "f" : "t"
+      a + b + c
+    end
+    assert_eq(branches, ["ttt", "ttt", "ttt", "ttt", "fff", "fff"])
+    assert_eq([0, "", nil, false, []].filter { |v| v }, [0, "", []])
+    assert_eq([nil, 0].find { |v| v }, 0)
+    assert([false, ""].any? { |v| v })
   end
 
   test("everything else is truthy") do

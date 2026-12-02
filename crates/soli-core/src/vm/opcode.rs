@@ -169,8 +169,9 @@ pub enum Op {
     /// calls it); [`NO_USER_METHOD`] when it would have been `CallMethodById`,
     /// which has no such gate.
     LiteralListIncludes(u16, u16),
-    /// Build a range from two values on the stack.
-    Range,
+    /// Build a range from two values on the stack; the operand says whether
+    /// its end is left out (`...`).
+    Range(bool),
     /// Get element at index: stack has [obj, index].
     GetIndex,
     /// Set element at index: stack has [obj, index, value].
@@ -280,8 +281,9 @@ pub enum Op {
     // --- Iterators ---
     /// Pop iterable, push iterator state.
     GetIter,
-    /// Pop two ints (start, end), push IterState::Range directly (zero allocation).
-    GetIterRange,
+    /// Pop two ints (start, end), push IterState::Range directly (zero
+    /// allocation); the operand is [`Op::Range`]'s.
+    GetIterRange(bool),
     /// Pop what the element's `ArrayPush` / `SetIndex` left on the stack,
     /// then refuse once the result of a comprehension over a range, the
     /// array or hash in local `slot`, holds more than `SOLI_MAX_RANGE_LEN`

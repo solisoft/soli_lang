@@ -88,7 +88,7 @@ class Notifier
   end
 end
 
-for i in 0..200000
+for i in 0...200000
   notifier = new Notifier()
 end
 print("done")

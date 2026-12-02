@@ -36,7 +36,7 @@
       <legend>Lines</legend>
       <table class="lines">
         <tr><th>Description</th><th>Qty</th><th>Unit price</th><th>VAT %</th><th></th></tr>
-        <% (0..doc["lines"].length).each do |i| %>
+        <% (0...doc["lines"].length).each do |i| %>
           <% line = doc["lines"][i] %>
           <tr soli-key="line-<%= i %>">
             <td><input name="name" value="<%= line["name"] %>" maxlength="80" soli-value-index="<%= i %>" soli-change="line" soli-debounce="400"></td>

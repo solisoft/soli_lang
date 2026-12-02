@@ -263,7 +263,7 @@ class OauthSso
 
       user = User.new
       user.email = email
-      user.name = name || email.split("@")[0]
+      user.name = name.blank? ? email.split("@")[0] : name
       # The account that opens a `first_user` app runs it, as at /signup.
       user.role = "admin" if auth_signup_mode() == "first_user"
       # The provider verified the address. No password: this account signs in

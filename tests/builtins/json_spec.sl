@@ -69,7 +69,7 @@ describe("JSON.stringify") do
     expected = "{\"_key\":\"k1\",\"body\":\"b\",\"title\":\"t\",\"views\":3}"
     assert_eq(JSON.stringify(JsonSpecPost.new("t")), expected)
     # Same data, same bytes, whichever instance holds it.
-    posts = (0..20).map { |i| JSON.stringify(JsonSpecPost.new("t")) }
+    posts = (0...20).map { |i| JSON.stringify(JsonSpecPost.new("t")) }
     assert_eq(posts.uniq.length, 1)
   end
 

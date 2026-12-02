@@ -125,30 +125,30 @@ describe("Negation") do
     end
   end
 
-  context("falsy values") do
+  context("empty values and zero, which are truthy") do
     test("empty string") do
-      assert_eq(not "", true)
-      assert_eq(not not "", false)
+      assert_eq(not "", false)
+      assert_eq(not not "", true)
     end
 
     test("zero") do
-      assert_eq(not 0, true)
-      assert_eq(not not 0, false)
+      assert_eq(not 0, false)
+      assert_eq(not not 0, true)
     end
 
-    test("0.0 is truthy, unlike 0") do
+    test("zero float") do
       assert_eq(not 0.0, false)
       assert_eq(!0.0, false)
     end
 
     test("empty array") do
-      assert_eq(not [], true)
-      assert_eq(not not [], false)
+      assert_eq(not [], false)
+      assert_eq(not not [], true)
     end
 
     test("empty hash") do
-      assert_eq(not {}, true)
-      assert_eq(not not {}, false)
+      assert_eq(not {}, false)
+      assert_eq(not not {}, true)
     end
   end
 end

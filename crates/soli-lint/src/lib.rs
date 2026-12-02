@@ -192,7 +192,7 @@ pub(crate) fn check_scope(
 ) {
     rules::scope::check_undefined_locals(params, body, visible_names, diagnostics);
     rules::shadow::check_shadowed_builtins(params, body, visible_names, test_file, diagnostics);
-    rules::reflex::check_number_conditions(params, body, diagnostics);
+    rules::reflex::check_typed_conditions(params, body, diagnostics);
 }
 
 impl Linter {

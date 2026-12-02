@@ -20,7 +20,7 @@
         <p class="text-gray-400 mb-4">
             <code class="text-amber-400">Bytes</code> is one binary value. PDF, images, uploads and HTTP bodies stay base64 strings; this class does not change those return types.
             <code class="text-amber-400">to_string</code> refuses bytes that are not UTF-8.
-            <code class="text-amber-400">slice(start, end?)</code> is exclusive at <code class="text-amber-400">end</code>, like a Soli range, and <code class="text-amber-400">end</code> defaults to the length.
+            <code class="text-amber-400">slice(start, end?)</code> is exclusive at <code class="text-amber-400">end</code>, like <code class="text-amber-400">range()</code>, and <code class="text-amber-400">end</code> defaults to the length.
         </p>
         <div class="rounded-xl bg-white/5 border border-white/10 p-5">
             <pre data-filename="Example"><code class="language-soli text-sm">hello = Bytes.from_string("hello")

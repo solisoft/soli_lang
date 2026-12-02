@@ -9,7 +9,7 @@ const OK_BODY = "{\"ok\":true}"
 
 # Bytes a text read chokes on — a PNG signature (0x89, CR LF, 0x1A), NUL,
 # 0xFF 0xFE, a Latin-1 é — then every byte value once.
-const BINARY_BYTES = [137, 80, 78, 71, 13, 10, 26, 10, 0, 255, 254, 233, ...(0..256).map { |i| i }]
+const BINARY_BYTES = [137, 80, 78, 71, 13, 10, 26, 10, 0, 255, 254, 233, ...(0...256).map { |i| i }]
 const BINARY_PATH = "/tmp/soli_http_spec_binary.png"
 
 def url(path)

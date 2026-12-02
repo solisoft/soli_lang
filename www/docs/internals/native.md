@@ -85,7 +85,7 @@ operator by operator (`src/interpreter/executor/operators.rs`, `src/vm/vm.rs`):
 | Float `%` | Rust `f64 %` (NaN for a zero divisor) | call to `soli_native_fmod` |
 | Int meets Float | Int converted to f64 | `fcvt_from_sint` first |
 | Int comparisons | exact `i64` | `icmp` |
-| truthiness | `0` falsy, every Float truthy (`0.0`, NaN) | `truthy()` |
+| truthiness | every number truthy (`0`, `0.0`, NaN) | `truthy()` |
 | <code>&amp;&amp;</code> / <code>&#124;&#124;</code> | yield an operand | branch + merge on the operand's value |
 | call depth | `MAX_CALL_DEPTH` frames | `depth >= max_depth` → decline `Depth`; each kernel call passes `depth + 1` |
 | falls off the end | no value | decline `FellThrough` |

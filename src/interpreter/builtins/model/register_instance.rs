@@ -203,7 +203,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                         if column_schema.is_some() {
                             super::column_mode::adopt_row_fields(&mut inst_mut, &result);
                         }
-                        inst_mut.set("_errors", Value::Array(Rc::new(RefCell::new(vec![]))));
+                        inst_mut.set("_errors", Value::Null);
                         let changes = super::dirty::finalize_persist(&mut inst_mut);
                         super::counter_cache::bump_for_changes(&inst_mut, &changes);
                         drop(inst_mut);
@@ -386,7 +386,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                                     inst_mut.set("_rev", json_to_value(rev));
                                 }
                             }
-                            inst_mut.set("_errors", Value::Array(Rc::new(RefCell::new(vec![]))));
+                            inst_mut.set("_errors", Value::Null);
                             let changes = super::dirty::finalize_persist(&mut inst_mut);
                             super::counter_cache::bump_for_changes(&inst_mut, &changes);
                             drop(inst_mut);
@@ -434,7 +434,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                                 }
                             }
                             super::crud::adopt_assigned_fields(&mut inst_mut, &result);
-                            inst_mut.set("_errors", Value::Array(Rc::new(RefCell::new(vec![]))));
+                            inst_mut.set("_errors", Value::Null);
                             super::dirty::finalize_persist(&mut inst_mut);
                             super::counter_cache::bump_for_instance(&inst_mut, 1);
                             drop(inst_mut);
@@ -663,8 +663,9 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
             };
             let inst_ref = instance.borrow();
             match inst_ref.get("_errors") {
+                // `_errors` is nil on a record without an error.
+                None | Some(Value::Null) => Ok(Value::Array(Rc::new(RefCell::new(vec![])))),
                 Some(errors) => Ok(errors),
-                None => Ok(Value::Array(Rc::new(RefCell::new(vec![])))),
             }
         })),
     );
@@ -1383,9 +1384,13 @@ fn validate_instance(instance: &Rc<RefCell<Instance>>) -> Result<bool, String> {
     let errors =
         super::validation::run_validations(&class.name, Some(&class), &data, key.as_deref())?;
     let valid = errors.is_empty();
-    let values = errors.iter().map(|e| e.to_value()).collect();
-    instance
-        .borrow_mut()
-        .set("_errors", Value::Array(Rc::new(RefCell::new(values))));
+    let errors = if valid {
+        Value::Null
+    } else {
+        Value::Array(Rc::new(RefCell::new(
+            errors.iter().map(|e| e.to_value()).collect(),
+        )))
+    };
+    instance.borrow_mut().set("_errors", errors);
     Ok(valid)
 }

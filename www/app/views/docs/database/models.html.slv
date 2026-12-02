@@ -1619,12 +1619,6 @@ n = alice.traverse(Follow).count</code></pre>
         </div>
     </div>
 
-    <div class="my-4 p-3 rounded-lg bg-yellow-500/10 border border-yellow-500/20 mb-4">
-        <p class="text-yellow-300 text-sm">
-            <strong>Depth gotcha:</strong> Soli's <code>1..3</code> range literal materializes to the exclusive-end array <code>[1, 2]</code>. Prefer an explicit <code>[1, 3]</code> array for depth ranges.
-        </p>
-    </div>
-
     <div class="my-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-6">
         <ul class="text-amber-300 text-sm space-y-1 list-disc list-inside">
             <li>Results are instances of the target model &mdash; the class is resolved per document, so mixed-vertex graphs return the right class for each vertex.</li>

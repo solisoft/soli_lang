@@ -897,6 +897,8 @@ impl Parser {
             TokenKind::Greater => self.binary_expr(left, BinaryOp::Greater, precedence),
             TokenKind::GreaterEqual => self.binary_expr(left, BinaryOp::GreaterEqual, precedence),
             TokenKind::Range => self.binary_expr(left, BinaryOp::Range, precedence),
+            // Between two values `...` is the range that leaves its end out.
+            TokenKind::Spread => self.binary_expr(left, BinaryOp::RangeExclusive, precedence),
             TokenKind::LessLess => self.binary_expr(left, BinaryOp::Shovel, precedence),
 
             // Ternary operator: cond ? then_expr : else_expr

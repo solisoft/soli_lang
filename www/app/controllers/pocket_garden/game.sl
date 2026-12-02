@@ -7,7 +7,8 @@ import "./shop.sl"
 import "./herbarium.sl"
 
 export def pocket_garden(event_data)
-  state = event_data["state"] || Garden.fresh
+  state = event_data["state"]
+  state = Garden.fresh if state.blank?
   params = event_data["params"] ?? {}
   props = params["props"] ?? {}
   # `connect` and every resize carry the window's size: the screens lay

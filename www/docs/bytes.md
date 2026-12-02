@@ -10,7 +10,7 @@ Three classes for values the rest of the framework already moves around as strin
 hello = Bytes.from_string("hello")
 hello.length                  # 5
 hello.to_base64               # "aGVsbG8="
-hello.slice(1, 4).to_string   # "ell" — end is exclusive, like a Soli range
+hello.slice(1, 4).to_string   # "ell" — end is exclusive, like range()
 
 raw = Bytes.from_array([104, 105])
 raw.to_string                 # "hi"

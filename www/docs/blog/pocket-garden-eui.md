@@ -80,7 +80,8 @@ full:
 
 ```soli
 export def pocket_garden(event_data)
-  state = event_data["state"] || Garden.fresh
+  state = event_data["state"]
+  state = Garden.fresh if state.blank?
   params = event_data["params"] ?? {}
   props = params["props"] ?? {}
   # `connect` and every resize carry the window's size: the screens lay
@@ -102,9 +103,9 @@ end
 
 Four details carry most of the weight.
 
-**`event_data["state"] || Garden.fresh`** starts a new game. The first event is
-`connect`, and it arrives with an empty state. In Soli an empty hash is falsy, so
-`||` swaps it for a fresh garden; `??` would not, because `{}` is not `nil`.
+**`Garden.fresh if state.blank?`** starts a new game. The first event is
+`connect`, and it arrives with an empty state. An empty hash is neither `nil` nor
+falsy, so `||` and `??` would keep it; `.blank?` is the test for emptiness.
 
 **The handler is a list of verbs.** Each arm hands the state to a function and
 returns what that function returns. The rules live elsewhere, so this stays the
@@ -545,7 +546,8 @@ import "./shop.sl"
 import "./herbarium.sl"
 
 export def pocket_garden(event_data)
-  state = event_data["state"] || Garden.fresh
+  state = event_data["state"]
+  state = Garden.fresh if state.blank?
   params = event_data["params"] ?? {}
   props = params["props"] ?? {}
   # `connect` and every resize carry the window's size: the screens lay

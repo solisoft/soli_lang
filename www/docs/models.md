@@ -2554,11 +2554,7 @@ n = alice.traverse(Follow).count
 | Option | Default | Description |
 |--------|---------|-------------|
 | `direction` | `"out"` | `"out"` (OUTBOUND), `"in"` (INBOUND), or `"any"` |
-| `depth` | `1` | Int `n` traverses depth `1..n`; a `[min, max]` array sets an explicit range |
-
-> **Depth gotcha:** Soli's `1..3` range literal materializes to the
-> exclusive-end array `[1, 2]`. Prefer an explicit `[1, 3]` array for depth
-> ranges.
+| `depth` | `1` | Int `n` traverses depth `1..n`; a `[min, max]` array or a range (`2..4`) sets an explicit one |
 
 - Results are instances of the target model — the class is resolved per
   document, so mixed-vertex graphs return the right class for each vertex.

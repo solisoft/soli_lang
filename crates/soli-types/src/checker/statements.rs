@@ -108,9 +108,9 @@ impl TypeChecker {
                 then_branch,
                 else_branch,
             } => {
-                // Any value is a condition: Soli tests truthiness (`false`,
-                // `nil`, `0`, `""`, `[]` and `{}` are falsy), so `if xs.length`
-                // and `if hash` run, and refusing them refused working code.
+                // Any value is a condition: Soli tests truthiness (`false`
+                // and `nil` are falsy), so `if hash` runs, and refusing it
+                // refused working code.
                 self.check_expr(condition)?;
                 self.check_stmt(then_branch)?;
                 if let Some(else_br) = else_branch {

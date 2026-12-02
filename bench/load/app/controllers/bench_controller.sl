@@ -21,7 +21,7 @@ class BenchController < Controller
     # GET /bench/json_many?n=100 — serialize an array of N generated objects.
     def json_many
         let count = this._clamp(params["n"], 100)
-        let items = (0..count).map do |index| this._sample_widget(index) end
+        let items = (0...count).map do |index| this._sample_widget(index) end
 
         return this._json({ "count": count, "items": items })
     end
@@ -29,7 +29,7 @@ class BenchController < Controller
     # GET /bench/view?n=50 — render a template over N in-memory rows (no DB).
     def view
         let count = this._clamp(params["n"], 50)
-        let items = (0..count).map do |index| this._sample_widget(index) end
+        let items = (0...count).map do |index| this._sample_widget(index) end
 
         return render("bench/view", { "title": "View benchmark", "items": items })
     end

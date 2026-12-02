@@ -101,10 +101,10 @@ pub fn clamp_page_size(requested: usize) -> usize {
     requested.min(max_page_size())
 }
 
-/// Validate a `start..end` range before it is materialised.
+/// Validate a range from `start` up to `end`, left out, before it is materialised.
 ///
 /// An empty range (`end <= start`) is fine and yields nothing — that is how
-/// `for i in 0..items.length()` behaves on an empty list.
+/// `for i in 0...items.length` behaves on an empty list.
 pub fn check_range(start: i64, end: i64, what: &str) -> Result<(), String> {
     if end <= start {
         return Ok(());
@@ -123,8 +123,8 @@ pub fn check_range(start: i64, end: i64, what: &str) -> Result<(), String> {
 /// Validate the result of a comprehension over a range once it holds `len`
 /// elements.
 ///
-/// `[f(i) for i in 0..n]` counts through its range instead of building it
-/// (so a filter that keeps nothing, as in `[i for i in 0..n if i < 0]`, has
+/// `[f(i) for i in 0...n]` counts through its range instead of building it
+/// (so a filter that keeps nothing, as in `[i for i in 0...n if i < 0]`, has
 /// nothing to refuse), but it builds its result, one element per kept item:
 /// a request-supplied `n` could grow it until the allocator fails, which
 /// aborts the process. Up to 2.29.3 the range itself was built and refused by
@@ -223,7 +223,7 @@ mod tests {
     }
 
     /// An empty or reversed range yields nothing and must not be an error —
-    /// `for i in 0..list.length()` on an empty list is normal code.
+    /// `for i in 0...list.length` on an empty list is normal code.
     #[test]
     fn an_empty_range_is_not_an_error() {
         assert!(check_range(0, 0, "range()").is_ok());

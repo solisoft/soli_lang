@@ -119,7 +119,7 @@ print(bad._key.nil?, bad.views, bad._errors.map {{ |e| e["field"] + " " + e["mes
 ok = Item.create({{"views": "1"}})
 sent = {{"views": "abc"}}
 ok.views = sent["views"]
-print(ok.save, ok._errors.length, Item.find(ok._key).views)
+print(ok.save, ok.errors.length, Item.find(ok._key).views)
 print(Item.update(ok._key, {{"views": "nope"}}))
 "#
         ),

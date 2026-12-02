@@ -1,4 +1,4 @@
-use soli_syntax::ast::expr::{Argument, BinaryOp, Expr, ExprKind, InterpolatedPart};
+use soli_syntax::ast::expr::{Argument, Expr, ExprKind, InterpolatedPart};
 
 use super::rules;
 use super::Linter;
@@ -60,8 +60,14 @@ impl Linter {
                     expr.span,
                     &mut self.diagnostics,
                 );
-                if *operator == BinaryOp::Range {
-                    rules::reflex::check_range_end(left, right, expr.span, &mut self.diagnostics);
+                if let Some(excludes_end) = operator.range_excludes_end() {
+                    rules::reflex::check_range_end(
+                        left,
+                        right,
+                        excludes_end,
+                        expr.span,
+                        &mut self.diagnostics,
+                    );
                 }
                 self.lint_expr(left);
                 self.lint_expr(right);
@@ -153,13 +159,6 @@ impl Linter {
                     expr.span,
                     &mut self.diagnostics,
                 );
-                if is_or {
-                    rules::reflex::check_number_default(
-                        &operands,
-                        expr.span,
-                        &mut self.diagnostics,
-                    );
-                }
                 for operand in operands {
                     self.lint_expr(operand);
                 }
@@ -199,6 +198,7 @@ impl Linter {
                 self.depth += 1;
                 rules::smell::check_deep_nesting(self.depth, expr.span, &mut self.diagnostics);
                 rules::reflex::check_create_condition(condition, &mut self.diagnostics);
+                rules::reflex::check_always_true(condition, &mut self.diagnostics);
                 self.lint_expr(condition);
                 self.lint_expr(then_branch);
                 if let Some(else_b) = else_branch {

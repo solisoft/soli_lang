@@ -29,7 +29,7 @@ let reachable = db.ping() rescue false
 # round to zero.
 def measure(label, work) {
     let started = DateTime.now()
-    for i in 1..ROUNDS {
+    for i in 1...ROUNDS {
         work()
     }
     let elapsed = Duration.between(started, DateTime.now()).total_seconds()

@@ -68,7 +68,7 @@ end
 
 # Newer / Older, and a link per page named by the releases it holds.
 def changelog_pager(releases: Array, page: Int, total: Int) -> String
-  links = (1..total + 1).map do |number|
+  links = (1..total).map do |number|
     first = releases[(number - 1) * changelog_per_page()]["label"]
     last_index = number * changelog_per_page() - 1
     last_index = releases.length - 1 if last_index > releases.length - 1

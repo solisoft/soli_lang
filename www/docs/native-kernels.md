@@ -184,9 +184,8 @@ nothing. Every error is therefore raised by the engine, with the message and lin
 A long native loop that overflows at its last iteration is replayed from the start by the engine
 to raise the error. That is only the slow path on the way to an error.
 
-Two behaviors worth knowing, because they are the language's and kernels keep them: **every Float
-is truthy**, `0.0` included (`0` is falsy; the type checker refuses a Float condition anyway), and
-**`&&` / `||` return one of their operands**, not a `Bool` (`3 && 5` is `5`).
+Two behaviors worth knowing, because they are the language's and kernels keep them: **every number
+is truthy**, `0` and `0.0` included, and **`&&` / `||` return one of their operands**, not a `Bool` (`3 && 5` is `5`).
 
 ## Write the hot loop inside the function
 

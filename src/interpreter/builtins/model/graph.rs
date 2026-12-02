@@ -288,9 +288,8 @@ pub struct TraverseSpec {
 /// Resolve the edge argument (an edge model class or a raw edge-collection
 /// name) plus the options hash (`direction:`, `depth:`) of a traverse() call.
 ///
-/// `depth:` accepts an Int (meaning 1..N) or a `[min, max]` array. Note Soli
-/// ranges materialize to exclusive-end arrays (`1..3` == `[1, 2]`), so an
-/// array longer than 2 is treated as [min(a), max(a)].
+/// `depth:` accepts an Int (meaning 1..N), a `[min, max]` array, or a range:
+/// `1..3` is the array `[1, 2, 3]`, read as [min(a), max(a)].
 pub fn parse_traverse_options(args: &[Value]) -> Result<TraverseSpec, String> {
     let edge_arg = args
         .first()
@@ -374,9 +373,8 @@ pub fn parse_traverse_options(args: &[Value]) -> Result<TraverseSpec, String> {
                                 )),
                             })
                             .collect::<Result<_, _>>()?;
-                        // A Soli range literal (1..3) materializes to an
-                        // exclusive-end array [1, 2]; min/max keeps both the
-                        // [min, max] pair form and range form sensible.
+                        // A range literal (1..3) is an array, [1, 2, 3]:
+                        // min and max read it as they read [min, max].
                         let (min, max) = match (ints.iter().min(), ints.iter().max()) {
                             (Some(&min), Some(&max)) => (min, max),
                             _ => return Err("traverse() depth array is empty".to_string()),

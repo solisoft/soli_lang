@@ -38,7 +38,7 @@ def named(req: Any) -> Any {
 // handler that actually computes something.
 def checksum(limit: Int) -> Int {
     let total = 0;
-    for i in 1..limit {
+    for i in 1...limit {
         total = total + i * 7 % 13;
     }
     return total;

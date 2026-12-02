@@ -221,7 +221,7 @@ describe("c14n trio compatibility") do
       assert_eq(c14n_json("<a/><?xml version=\"1.0\"?>"), "\"<a></a>\"")
     end
     test("300 declarations on one element") do
-      assert_eq(c14n_json("<a " + (0..300).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + "/>").length.to_s, "9")
+      assert_eq(c14n_json("<a " + (0...300).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + "/>").length.to_s, "9")
     end
     test("depth 256") do
       assert_eq(c14n_json(deep(256, "")).length.to_s, "1794")
@@ -235,7 +235,7 @@ describe("c14n trio compatibility") do
     test("2000 attributes") do
       # limit: at most 1024 attributes per element (SOLI_MAX_XML_ATTRS)
       # was: 27789
-      assert_eq(c14n_json("<a " + (0..2000).map { |i| "x#{i}=\"#{i}\"" }.join(" ") + "/>").length.to_s, "106")
+      assert_eq(c14n_json("<a " + (0...2000).map { |i| "x#{i}=\"#{i}\"" }.join(" ") + "/>").length.to_s, "106")
     end
     test("name of 5000 bytes") do
       # limit: names are at most 4096 bytes (MAX_NAME_LEN)

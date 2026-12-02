@@ -322,7 +322,7 @@ print("no password, no count", User.find(sso._key).failed_attempts.nil?, sso.loc
             "reset false true",
             "attempts 1 false",
             "cleared 0",
-            "resave true []",
+            "resave true null",
             "policy true false false",
             "no password, no count true false",
         ]

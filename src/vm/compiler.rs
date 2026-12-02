@@ -1664,7 +1664,7 @@ fn stack_effect(op: Op) -> i32 {
         LiteralArray(_) => 1,
         LiteralListIncludes(_, _) => 0,
         ArrayPush | ShovelMember(_) | ShovelConst(_) | PushMethod | Spread | MatchLiteral => -1,
-        Range | GetIndex => -1,
+        Range(_) | GetIndex => -1,
         SetIndex => -2,
         // Objects.
         GetProperty(_, _, _) | GetPropertyOrNull(_) | GetMethod(_) => 0,
@@ -1682,7 +1682,7 @@ fn stack_effect(op: Op) -> i32 {
         // Iterators (GetIter/GetIterRange consume from the value stack; ForIter
         // pushes the element on the continue path — loops resync regardless).
         GetIter => -1,
-        GetIterRange => -2,
+        GetIterRange(_) => -2,
         PopRangeComprehension(_) => -1,
         ForIter(_) | ForIterRange(_) => 1,
         // I/O: pop n, push the Null result.
@@ -3421,7 +3421,7 @@ mod inplace_peephole_tests {
                        vals.map { |v| n(v) }.join(\"\")]";
         assert_eq!(
             vm_result(program),
-            "[TFFFTTTFTFTFTTT, TFFFTTTFTFTFTTT, TFFFTTTFTFTFTTT]"
+            "[TFFTTTTTTTTTTTT, TFFTTTTTTTTTTTT, TFFTTTTTTTTTTTT]"
         );
     }
 
@@ -3509,7 +3509,7 @@ def ternary(v)
 end
 vals = [true, false, nil, 0, 1, -1, 0.0, "", "a", [], [0], {}, {"a": 1}, :s, fn(x) { x }]
 let result = [unless_block, bang_block, guard, postfix, double_bang, ternary].map { |form| vals.map { |v| form(v) }.join("") }"#;
-        let row = "TFFFTTTFTFTFTTT";
+        let row = "TFFTTTTTTTTTTTT";
         assert_eq!(
             vm_result(program),
             format!("[{row}, {row}, {row}, {row}, {row}, {row}]")
@@ -3845,7 +3845,7 @@ let result = [unless_block, bang_block, guard, postfix, double_bang, ternary].ma
             "c = true\nx = c ? 1 : 2\nx",
             "v = 2\nx = match v {\n  1 => 10,\n  n => n * 100\n}\nx",
             "x = boom() rescue 0\nx",
-            "x = 0\nx ||= 5\nx",
+            "x = nil\nx ||= 5\nx",
         ];
         for body in cases {
             let ops = fn_ops(body);
@@ -3856,7 +3856,7 @@ let result = [unless_block, bang_block, guard, postfix, double_bang, ternary].ma
             );
         }
 
-        let program = "def boom\n  throw \"boom\"\nend\n\ndef f(a, b, c, v)\n  x = a || b\n  y = a && b\n  z = a ?? 3\n  t = c ? 1 : 2\n  m = match v {\n    1 => 10,\n    n => n * 100\n  }\n  r = boom() rescue 30\n  n0 = 0\n  n0 ||= 5\n  [x, y, z, t, m, r, n0]\nend\nlet result = [f(nil, 2, true, 1), f(4, 2, false, 7)]";
+        let program = "def boom\n  throw \"boom\"\nend\n\ndef f(a, b, c, v)\n  x = a || b\n  y = a && b\n  z = a ?? 3\n  t = c ? 1 : 2\n  m = match v {\n    1 => 10,\n    n => n * 100\n  }\n  r = boom() rescue 30\n  n0 = nil\n  n0 ||= 5\n  [x, y, z, t, m, r, n0]\nend\nlet result = [f(nil, 2, true, 1), f(4, 2, false, 7)]";
         assert_eq!(
             vm_result(program),
             "[[2, null, 3, 1, 10, 30, 5], [4, 2, 4, 2, 700, 30, 5]]"
@@ -4411,7 +4411,8 @@ mod stack_effect_tests {
             (&[Constant(INT)], HashWithKeys(KEY_LIST, 1)),
             (&[GetLocal(KEYS), Constant(INT)], ArrayPush),
             (&[Array(0), GetLocal(KEYS)], Spread),
-            (&[Constant(ZERO), Constant(INT)], Range),
+            (&[Constant(ZERO), Constant(INT)], Range(false)),
+            (&[Constant(ZERO), Constant(INT)], Range(true)),
             (&[GetLocal(KEYS), Constant(ZERO)], GetIndex),
             (&[GetLocal(KEYS), Constant(ZERO), Constant(INT)], SetIndex),
             (&[Constant(STR), Constant(INT)], BuildString(2)),
@@ -4421,11 +4422,12 @@ mod stack_effect_tests {
             (&[GetLocal(FLAT), Constant(INT)], SetProperty(KEY)),
             // Iterators (the iterator itself lives on `iter_stack`).
             (&[GetLocal(KEYS)], GetIter),
-            (&[Constant(ZERO), Constant(INT)], GetIterRange),
+            (&[Constant(ZERO), Constant(INT)], GetIterRange(false)),
+            (&[Constant(ZERO), Constant(INT)], GetIterRange(true)),
             (&[Constant(INT)], PopRangeComprehension(KEYS)),
             (&[GetLocal(KEYS), GetIter], ForIter(0)),
             (
-                &[Constant(ZERO), Constant(INT), GetIterRange],
+                &[Constant(ZERO), Constant(INT), GetIterRange(false)],
                 ForIterRange(0),
             ),
             (&[GetLocal(KEYS), GetIter], PopIter),

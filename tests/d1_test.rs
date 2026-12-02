@@ -216,7 +216,7 @@ Note.where({"views": {"lt": 5}}).delete_all
 check("delete_all", Note.count, 1)
 
 # 120 rows = 240 parameters: past D1's 100, so the adapter must chunk.
-created = Note.create_many((0..120).map { |i| {"title": "bulk #{i}", "views": i} })
+created = Note.create_many((0...120).map { |i| {"title": "bulk #{i}", "views": i} })
 check("create_many", created["created"], 120)
 check("count after bulk", Note.count, 121)
 

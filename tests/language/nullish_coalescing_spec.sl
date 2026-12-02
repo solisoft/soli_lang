@@ -23,7 +23,7 @@ describe("Nullish coalescing ??") do
       assert_eq("value" ?? "default", "value")
     end
 
-    test("keeps falsy values that are not nil") do
+    test("keeps false, zero and the empty values") do
       assert_eq(0 ?? 100, 0)
       assert_eq(false ?? true, false)
       assert_eq("" ?? "default", "")

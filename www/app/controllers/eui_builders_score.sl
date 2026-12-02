@@ -534,7 +534,7 @@ def score_fill_k(ink, cmds, ox, oy, k, sp)
     c = cmds[i]
     out.push(c)
     args = [2, 2, 4, 6, 0][c]
-    for jj in 0..args
+    for jj in 0...args
       v = cmds[i + 1 + jj]
       out.push(score_r((jj % 2 == 0 ? ox + v * k : oy + v * k) * sp))
     end
@@ -1213,7 +1213,7 @@ def score_note(toks, i, st)
   dots = st["dots"]
   ticks = score_whole() / base
   add = ticks
-  for _ in 0..dots
+  for _ in 0...dots
     score_refuse("too many dots for a 1/#{base}", tk["at"]) if add % 2 == 1
     add = add / 2
     ticks += add
@@ -1260,7 +1260,7 @@ def score_key_alters(fifths)
   out = [0, 0, 0, 0, 0, 0, 0]
   sharps = [3, 0, 4, 1, 5, 2, 6]
   flats = [6, 2, 5, 1, 4, 0, 3]
-  for k in 0..score_max(fifths, -fifths)
+  for k in 0...score_max(fifths, -fifths)
     if fifths > 0
       out[sharps[k]] = 1
     else
@@ -1820,7 +1820,7 @@ def score_gaps(bar, k)
   return [score_max(6.0 * k, 4.0)] if items.length == 0
 
   out.push(1.2 + items[0]["left"])
-  for i in 0..items.length
+  for i in 0...items.length
     ev = items[i]
     if i + 1 < items.length
       nxt = items[i + 1]
@@ -1926,7 +1926,7 @@ def score_break(bars, width, indent, rest = 0.0)
     best.push(-1.0)
     from_bar.push(0)
   end
-  for i in 0..count
+  for i in 0...count
     next if best[i] < 0.0
 
     room = i == 0 ? width - indent : width - rest
@@ -2057,7 +2057,7 @@ def score_line_terms(bars)
       leasts.push(4.0)
     else
       base += 1.2 + items[0]["left"]
-      for j in 0..items.length
+      for j in 0...items.length
         ev = items[j]
         ideals.push(ev["ideal"])
         leasts.push(j + 1 < items.length ? ev["right"] + 0.6 + items[j + 1]["left"] : ev["right"] + 0.8)
@@ -2074,7 +2074,7 @@ def score_terms_width(terms, k)
   total = terms["base"]
   ideals = terms["ideals"]
   leasts = terms["leasts"]
-  for j in 0..ideals.length
+  for j in 0...ideals.length
     total += score_max(ideals[j] * k, leasts[j])
   end
   total
@@ -2082,7 +2082,7 @@ end
 
 def score_fit(bars, width, lo, hi)
   terms = score_line_terms(bars)
-  for _ in 0..30
+  for _ in 0...30
     mid = (lo + hi) / 2.0
     if score_terms_width(terms, mid) > width
       hi = mid
@@ -2259,7 +2259,7 @@ def score_marks(systems)
           ci = 0
           while ci < c.length
             args = [2, 2, 4, 6, 0][c[ci]]
-            for jj in 0..args
+            for jj in 0...args
               if jj % 2 == 0
                 px = c[ci + 1 + jj]
                 py = c[ci + 2 + jj]
@@ -2766,7 +2766,7 @@ def score_reach(sys)
     i = 0
     while i < c.length
       args = [2, 2, 4, 6, 0][c[i]]
-      for jj in 0..args
+      for jj in 0...args
         if jj % 2 == 1
           hi = score_min(hi, c[i + 1 + jj])
           lo = score_max(lo, c[i + 1 + jj])
@@ -2814,7 +2814,7 @@ def score_quant(y, toward)
   inside = y > -0.6 && y < 4.6
   best = nil
   base = y.floor - 2
-  for i in 0..6
+  for i in 0...6
     line = float(base + i)
     half_line = SCORE_RULE["staff"] / 2.0
     bt = SCORE_RULE["beam"]
@@ -3166,7 +3166,7 @@ def score_fill(ink, cmds, ox, oy, sp)
     c = cmds[i]
     out.push(c)
     args = [2, 2, 4, 6, 0][c]
-    for jj in 0..args
+    for jj in 0...args
       v = cmds[i + 1 + jj]
       out.push(score_r((jj % 2 == 0 ? ox + v : oy + v) * sp))
     end
@@ -3837,7 +3837,7 @@ def score_draw_system(paths, sys, sp, ink, ranges)
   top = sys["top"]
   right = sys["right"]
   left = sys["left"] ?? 0.0
-  for i in 0..5
+  for i in 0...5
     paths.push(score_rect(ink, left, top + i - SCORE_RULE["staff"] / 2.0, right - left, SCORE_RULE["staff"], sp))
   end
   bars = sys["bars"]
@@ -4063,7 +4063,7 @@ def score_draw_brace(paths, ink, x, y0, y1, sp)
     c = cmds[ci]
     out.push(c)
     args = [2, 2, 4, 6, 0][c]
-    for jj in 0..args
+    for jj in 0...args
       v = cmds[ci + 1 + jj]
       out.push(jj % 2 == 0 ? v - best["bbox"][2] : v * scale)
     end
@@ -4127,7 +4127,7 @@ def score_draw_key_from(paths, ink, fifths, clef, x, top, sp, cancel, skip)
   name = cancel ? "accidentalNatural" : (fifths > 0 ? "accidentalSharp" : "accidentalFlat")
   g = score_glyph(name)
   n = score_max(fifths, -fifths)
-  for i in skip..n
+  for i in skip...n
     pos = (fifths > 0 ? sharps[i] : flats[i]) + shift
     score_draw_glyph(paths, ink, name, x, top + score_y(pos), sp)
     x += g["advance"] + 0.1
@@ -4264,7 +4264,7 @@ def score_draw_rest(paths, ink, ev, top, sp)
   score_draw_glyph(paths, ink, name, ev["x"], top + y, sp)
   if ev["dots"] > 0
     dx = ev["x"] + score_glyph(name)["advance"] + 0.3
-    for _ in 0..ev["dots"]
+    for _ in 0...ev["dots"]
       score_draw_glyph(paths, ink, "augmentationDot", dx, top + 1.5, sp)
       dx += 0.6
     end
@@ -4312,7 +4312,7 @@ def score_draw_note(paths, ink, ev, top, sp)
     if ev["dots"] > 0
       dot_pos = hd["pos"] % 2 == 0 ? hd["pos"] + 1 : hd["pos"]
       dx = dot_x
-      for _ in 0..ev["dots"]
+      for _ in 0...ev["dots"]
         score_draw_glyph(paths, ink, "augmentationDot", dx, top + score_y(dot_pos), sp)
         dx += 0.6
       end
@@ -4350,7 +4350,7 @@ end
 def score_draw_beam(paths, ink, g, top, sp)
   notes = g["notes"]
   dir = g["up"] ? 1.0 : -1.0
-  for level in 0..g["n"]
+  for level in 0...g["n"]
     off = level * SCORE_RULE["beam_step"] * dir
     i = 0
     while i < notes.length

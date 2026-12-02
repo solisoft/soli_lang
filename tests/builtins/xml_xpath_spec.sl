@@ -240,7 +240,7 @@ describe("Xml queries") do
     test("expression limits") do
       doc = Xml.parse("<a/>")
       assert_raises("XPath too complex: more than 64 steps") do
-        doc.xpath((1..66).map { |i| "a" }.join("/"))
+        doc.xpath((1..65).map { |i| "a" }.join("/"))
       end
       assert_raises("XPath too complex: the expression is longer than 4096 bytes") do
         doc.xpath("a[@x='#{"y" * 5000}']")
@@ -250,7 +250,7 @@ describe("Xml queries") do
     test("the visit budget stops a runaway query") do
       top = Xml.element("a")
       node = top
-      (1..5000).each do |i|
+      (1..4999).each do |i|
         node = node.add("a")
       end
       node.add_text("x")

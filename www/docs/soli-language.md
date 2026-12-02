@@ -312,9 +312,9 @@ has both).
 
 ### Conditions
 
-Any value can be a condition: `false`, `nil`, `0`, `""`, `[]` and `{}` are
-falsy, everything else (including `0.0`) is truthy. `if xs.length`, `if hash`
-and `while node` are all valid, and `soli check` accepts them.
+Any value can be a condition: `false` and `nil` are falsy, everything else is
+truthy — `0`, `0.0`, `""`, `[]` and `{}` included. `if user` and `while node`
+test for nil; emptiness is `xs.empty?`, `xs.any?` or `name.blank?`.
 
 ### Constants
 
@@ -475,7 +475,7 @@ target meets a condition. They follow the short-circuit semantics of their
 matching binary operators.
 
 ```soli
-# ||=  Assign only if the current value is falsy (false, null, 0, "", [], {})
+# ||=  Assign only if the current value is falsy (false or null)
 name = null;
 name ||= "Anonymous";   # name is now "Anonymous"
 
@@ -500,9 +500,9 @@ cache["key"] ||= expensive_lookup();   # compute once, reuse on repeat
 
 | Operator | Equivalent to            | Use when                                    |
 |----------|--------------------------|---------------------------------------------|
-| `a ||= b` | `a = a || b`            | You want a fallback for any falsy value — `0` and `""` included |
+| `a ||= b` | `a = a || b`            | You want a fallback for `false` as well as `null` |
 | `a &&= b` | `a = a && b`            | You want to update only when already set    |
-| `a ??= b` | `a = a ?? b`            | You want a default only for `null` (keeps `false`/`0`) |
+| `a ??= b` | `a = a ?? b`            | You want a default only for `null` (keeps `false`) |
 
 The right-hand side is **not evaluated** when the condition fails, so it's
 safe to use expensive expressions on the right. Nothing is written either: on a
@@ -925,11 +925,15 @@ for i in range(0, 5)
   print(i);  # 0, 1, 2, 3, 4
 end
 
-# Or with the range operator, which also stops before its end. A loop counts
-# through a..b, in parentheses or not, without building an array first
-# (range() builds one), so it has no SOLI_MAX_RANGE_LEN limit either.
-for i in 0..5
-  print(i)  # 0, 1, 2, 3, 4
+# Or with a range operator: a..b includes its end, a...b leaves it out. A loop
+# counts through either, in parentheses or not, without building an array
+# first (range() builds one), so it has no SOLI_MAX_RANGE_LEN limit either.
+for i in 1..5
+  print(i)  # 1, 2, 3, 4, 5
+end
+
+for i in 0...items.length
+  print(items[i])  # every index
 end
 
 # Range with step
@@ -1032,31 +1036,33 @@ match value {
 
 ### Truthiness
 
-Six values are falsy. Everything else is truthy.
+`false` and `nil` are falsy, as in Ruby. Everything else is truthy: `0`, `0.0`,
+`0.00D`, `""`, `[]` and `{}` too.
 
-`0.0` is **truthy**, even though `0` is falsy: only the integer zero counts. A
-`Decimal` is always truthy whatever its value, which matters for money —
-`0.00D` does not vanish in a condition.
+So a condition asks whether a value is *there*, not whether it is empty.
+`if xs.length` is always true (`soli lint` reports it as `smell/always-true`):
+write `if xs.any?`, `if name.present?`, `if count > 0`. And `count ||= 10` keeps
+a count of zero.
 
-This is closer to Python than to Ruby, where only `false` and `nil` are falsy.
-Two consequences worth knowing: `if xs.length` is a valid emptiness test, and
-`count ||= 10` replaces a zero count rather than only a missing one.
+> Up to 2.46, `0`, `""`, `[]` and `{}` were falsy. Where a condition or an `||`
+> relied on it, test for what was meant: `x.blank?` / `x.present?` for text and
+> collections (`nil` included), `x == 0` for a number.
 
 ```soli
 # The whole falsy set — there is nothing else
-falsy_values = [false, null, 0, "", [], {}];
+falsy_values = [false, null];
 
 # Truthy values (everything else)
-if "hello"
-  print("Non-empty string is truthy");
+if ""
+  print("An empty string is truthy");
 end
 
-if [1, 2, 3]
-  print("Non-empty array is truthy");
+if []
+  print("An empty array is truthy");
 end
 
-if 42
-  print("Non-zero number is truthy");
+if 0
+  print("Zero is truthy");
 end
 
 # Practical examples
@@ -5526,8 +5532,8 @@ Soli is written Ruby-style — in apps, specs, docs and `soli new` scaffolds ali
   `null` stays inside SDBQL strings and JSON, and is what `print` shows.
 - **No `let` by default, no semicolons** — `name = value`; `let` for a type
   annotation or to avoid mutating an outer variable.
-- **Ranges are exclusive**: `(1..51).map { |i| … }` yields 1 to 50 — Ruby's
-  `(1..50)` gives 49 items here.
+- **`a..b` includes its end, `a...b` leaves it out**: `(1..50).map { |i| … }`
+  yields 1 to 50, `0...xs.length` every index. (`range(a, b)` leaves it out.)
 
 ### Variables & Types
 

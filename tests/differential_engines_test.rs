@@ -192,7 +192,7 @@ const CASES: &[(&str, &str)] = &[
         "for_value_assign_in_if",
         "let c = 0\nfor v in [1, 2, 3, 4, 5] { if v > 2 { c = c + 1 } }\nprint(c)",
     ),
-    ("for_range_sum", "let s = 0\nfor v in 1..5 { s = s + v }\nprint(s)"),
+    ("for_range_sum", "let s = 0\nfor v in 1...5 { s = s + v }\nprint(s)"),
     (
         // Mutating the iterated array inside the body: both engines iterate
         // LIVE (bounds-checked indexing, appended items are visited) — pinned
@@ -228,7 +228,7 @@ const CASES: &[(&str, &str)] = &[
     (
         // Range with a negative/empty span must not iterate.
         "for_range_empty",
-        "let s = 0\nfor v in 5..5 { s = s + 1 }\nfor v in 5..2 { s = s + 1 }\nprint(s)",
+        "let s = 0\nfor v in 5...5 { s = s + 1 }\nfor v in 5...2 { s = s + 1 }\nprint(s)",
     ),
     (
         // A range in parentheses is counted through, as a bare one is, by a
@@ -237,25 +237,25 @@ const CASES: &[(&str, &str)] = &[
         "parenthesized_range_iterates_like_a_bare_one",
         r##"def total(n)
   sum = 0
-  for i in (0..n)
+  for i in (0...n)
     sum += i
   end
   sum
 end
 
 print(total(5), total(0), total(-3))
-for i in ((2..5))
+for i in ((2...5))
   print(i)
 end
-for value, index in (10..13)
+for value, index in (10...13)
   print(value, index)
 end
 fns = []
-for i in (0..3)
+for i in (0...3)
   fns.push(fn() { i * 10 })
 end
 print(fns.map { |f| f() })
-for i in (0..20)
+for i in (0...20)
   next if i % 3 != 0
   break if i > 10
 
@@ -263,11 +263,11 @@ for i in (0..20)
 end
 low = 3
 high = 7
-print([i * i for i in (low..high)], [i for i in ((0..10)) if i % 4 == 0])
-print({(i): i + 1 for i in (1..4)}, [i for i in (5..1)], {(i): i for i in (2..2)})
-print([[i, i * 2] for i in (0..2)], [j for j in (high..high + 2)])
-numbers = (1..4)
-print(numbers, numbers.length, (1..4).each { |x| x }, (0..3).map { |x| x * 2 })"##,
+print([i * i for i in (low...high)], [i for i in ((0...10)) if i % 4 == 0])
+print({(i): i + 1 for i in (1...4)}, [i for i in (5...1)], {(i): i for i in (2...2)})
+print([[i, i * 2] for i in (0...2)], [j for j in (high...high + 2)])
+numbers = (1...4)
+print(numbers, numbers.length, (1...4).each { |x| x }, (0...3).map { |x| x * 2 })"##,
     ),
     // --- closures capturing loop variables / locals ---
     (
@@ -283,7 +283,7 @@ print(numbers, numbers.length, (1..4).each { |x| x }, (0..3).map { |x| x * 2 })"
         // for `1..3`, so this isolates closure-capture from the range-bounds
         // divergence (see `for_range_sum`, tracked separately).
         "for_range_closure_capture",
-        "let fns = []\nfor x in 1..3 { fns.push(fn() { return x * 10 }) }\nprint(fns[0]())\nprint(fns[1]())",
+        "let fns = []\nfor x in 1...3 { fns.push(fn() { return x * 10 }) }\nprint(fns[0]())\nprint(fns[1]())",
     ),
     (
         "nested_for_closures",
@@ -468,7 +468,7 @@ print(loop_store(3))"##,
     ),
     (
         "list_comprehension_range",
-        "let r = [x * x for x in 1..5]\nprint(r)",
+        "let r = [x * x for x in 1...5]\nprint(r)",
     ),
     (
         "list_comprehension_empty",
@@ -832,7 +832,7 @@ end
 for c in "ab"
   print(c)
 end
-print([x for x in (1..4)])
+print([x for x in (1...4)])
 n = 5
 r = [n * 2 for n in [1, 2] if n.nope == 1] rescue "x"
 print(n, r)
@@ -1185,7 +1185,7 @@ idx = []
 end
 print(idx)
 out = []
-(1..6).each do |i|
+(1...6).each do |i|
   break if i == 3
   out.push(i)
 end
@@ -2348,7 +2348,7 @@ print(plain == plain, plain == Plain.new())"##,
     (
         // Templates (`Kernel` in `vm_callback_loop.rs`) evaluate pure callback bodies without a frame; every hand-off — overflow, floats, mixed types, strings, null, unhashable keys, a side-effecting body — must give what the frame path gives.
         "callback_templates_match_the_frame_path",
-        "fn main() {\n  let big = 9223372036854775807\n  let a = [1, 2, 3, 4]\n  print(a.map(fn(x) x * 2))\n  print(a.map(fn(x) x))\n  print(a.filter(fn(x) x > 2))\n  print(a.filter(fn(x) x <= 2))\n  print([1.5, 2.5].map(fn(x) x * 2.0))\n  print([1, 2.5, 3].map(fn(x) x + 1))\n  print([1, \"s\", 3].filter(fn(x) x == 1))\n  try { print([1, big].map(fn(x) x * 2)) } catch e { print(\"overflow\") }\n  try { print([1, big].map(fn(x) x + 1)) } catch e { print(\"overflow2\") }\n  print([big, 1].map(fn(x) x - 1))\n  let h = {\"a\": 1, \"b\": 2.5, \"c\": 3}\n  print(h.map(fn(k, v) [k, v + 1]))\n  print({\"a\": 1, \"b\": 2}.map(fn(k, v) [v, k]))\n  print(h.filter(fn(k, v) v > 1))\n  print(h.any?(fn(k, v) v > 2))\n  print(h.all?(fn(k, v) v > 0))\n  print(h.transform_values(fn(v) v * 10))\n  print(h.transform_keys(fn(k) k))\n  print(h.each_value(fn(v) v) == h)\n  let n = {\"x\": null, \"y\": 1}\n  print(n.filter(fn(k, v) v))\n  try { print(n.transform_values(fn(v) v + 1)) } catch e { print(\"null+1\") }\n  try { print({\"a\": 1.5}.map(fn(k, v) [v, k])) } catch e { print(\"unhashable\") }\n  let ints = {1: 10, 2: 20}\n  print(ints.transform_keys(fn(k) k * 2))\n  print(ints.map(fn(k, v) [k, v * 2]))\n  let big12 = {}\n  for i in 0..12 { big12[\"k#{i}\"] = i }\n  print(big12.filter(fn(k, v) v >= 9))\n  print(big12.transform_values(fn(v) v - 1))\n  print(big12.any?(fn(k, v) v > 10))\n  let s = [3, 1, 2]\n  let calls = 0\n  print(s.map(fn(x) { calls = calls + 1\n    x * 2 }))\n  print(calls)\n  print([].map(fn(x) x * 2))\n  print({}.filter(fn(k, v) v > 1))\n}\nmain()",
+        "fn main() {\n  let big = 9223372036854775807\n  let a = [1, 2, 3, 4]\n  print(a.map(fn(x) x * 2))\n  print(a.map(fn(x) x))\n  print(a.filter(fn(x) x > 2))\n  print(a.filter(fn(x) x <= 2))\n  print([1.5, 2.5].map(fn(x) x * 2.0))\n  print([1, 2.5, 3].map(fn(x) x + 1))\n  print([1, \"s\", 3].filter(fn(x) x == 1))\n  try { print([1, big].map(fn(x) x * 2)) } catch e { print(\"overflow\") }\n  try { print([1, big].map(fn(x) x + 1)) } catch e { print(\"overflow2\") }\n  print([big, 1].map(fn(x) x - 1))\n  let h = {\"a\": 1, \"b\": 2.5, \"c\": 3}\n  print(h.map(fn(k, v) [k, v + 1]))\n  print({\"a\": 1, \"b\": 2}.map(fn(k, v) [v, k]))\n  print(h.filter(fn(k, v) v > 1))\n  print(h.any?(fn(k, v) v > 2))\n  print(h.all?(fn(k, v) v > 0))\n  print(h.transform_values(fn(v) v * 10))\n  print(h.transform_keys(fn(k) k))\n  print(h.each_value(fn(v) v) == h)\n  let n = {\"x\": null, \"y\": 1}\n  print(n.filter(fn(k, v) v))\n  try { print(n.transform_values(fn(v) v + 1)) } catch e { print(\"null+1\") }\n  try { print({\"a\": 1.5}.map(fn(k, v) [v, k])) } catch e { print(\"unhashable\") }\n  let ints = {1: 10, 2: 20}\n  print(ints.transform_keys(fn(k) k * 2))\n  print(ints.map(fn(k, v) [k, v * 2]))\n  let big12 = {}\n  for i in 0...12 { big12[\"k#{i}\"] = i }\n  print(big12.filter(fn(k, v) v >= 9))\n  print(big12.transform_values(fn(v) v - 1))\n  print(big12.any?(fn(k, v) v > 10))\n  let s = [3, 1, 2]\n  let calls = 0\n  print(s.map(fn(x) { calls = calls + 1\n    x * 2 }))\n  print(calls)\n  print([].map(fn(x) x * 2))\n  print({}.filter(fn(k, v) v > 1))\n}\nmain()",
     ),
     (
         // The accumulator template (`total = total + v` in a loop callback) writes a captured variable: open and closed cells, ints, floats, a mixed and a string sum (frame path), overflow midway.
@@ -2358,7 +2358,7 @@ print(plain == plain, plain == Plain.new())"##,
     (
         // `map` callbacks returning pairs: pooled arrays, a pair the callback keeps, nested and unhashable pairs.
         "callback_map_pairs_and_pool",
-        "fn main() {\n  let h = {\"a\": 1, \"b\": 2, \"c\": 3}\n  print(h.map(fn(k, v) [k, v * 2]))\n  let saved = []\n  print(h.map(fn(k, v) { let p = [k + k, v]\n    saved.push(p)\n    p }))\n  print(saved)\n  let lits = []\n  for i in 0..3 { lits.push([i, i]) }\n  print(lits)\n  print(h.map(fn(k, v) [k, [v, v]]))\n  try { h.map(fn(k, v) [1.5, v]) } catch e { print(\"err\") }\n  print([1, 2].map(fn(x) [x, x]))\n}\nmain()",
+        "fn main() {\n  let h = {\"a\": 1, \"b\": 2, \"c\": 3}\n  print(h.map(fn(k, v) [k, v * 2]))\n  let saved = []\n  print(h.map(fn(k, v) { let p = [k + k, v]\n    saved.push(p)\n    p }))\n  print(saved)\n  let lits = []\n  for i in 0...3 { lits.push([i, i]) }\n  print(lits)\n  print(h.map(fn(k, v) [k, [v, v]]))\n  try { h.map(fn(k, v) [1.5, v]) } catch e { print(\"err\") }\n  print([1, 2].map(fn(x) [x, x]))\n}\nmain()",
     ),
     (
         // `each |pair|` refills the previous pair in place only when the callback kept no reference to it.
@@ -2386,7 +2386,7 @@ print(plain == plain, plain == Plain.new())"##,
         // repeated key keeps the first key's position with the last value;
         // past eight entries the hash moves to its indexed form, same order.
         "hash_literal_keys_small_and_large",
-        "let d = {\"a\": 1, \"b\": 2, \"a\": 3}\nprint(d)\nprint(d.keys())\nlet big = {\"k1\": 1, \"k2\": 2, \"k3\": 3, \"k4\": 4, \"k5\": 5, \"k6\": 6, \"k7\": 7, \"k8\": 8, \"k9\": 9, \"k10\": 10}\nprint(big.keys())\nbig.delete(\"k2\")\nprint(big[\"k9\"])\nprint(big.length())\nlet grow = {}\nfor i in 0..12 { grow[\"g#{i}\"] = i }\ngrow.delete(\"g0\")\nprint(grow.keys())\nprint({\"x\": 1, \"y\": 2} == {\"y\": 2, \"x\": 1})",
+        "let d = {\"a\": 1, \"b\": 2, \"a\": 3}\nprint(d)\nprint(d.keys())\nlet big = {\"k1\": 1, \"k2\": 2, \"k3\": 3, \"k4\": 4, \"k5\": 5, \"k6\": 6, \"k7\": 7, \"k8\": 8, \"k9\": 9, \"k10\": 10}\nprint(big.keys())\nbig.delete(\"k2\")\nprint(big[\"k9\"])\nprint(big.length())\nlet grow = {}\nfor i in 0...12 { grow[\"g#{i}\"] = i }\ngrow.delete(\"g0\")\nprint(grow.keys())\nprint({\"x\": 1, \"y\": 2} == {\"y\": 2, \"x\": 1})",
     ),
     (
         // `a && <comparison>` inside an `if`: the `&&` short-circuit jumps
@@ -2394,7 +2394,7 @@ print(plain == plain, plain == Plain.new())"##,
         // unfused. An off-by-one in its jump-target guard fused it anyway, and
         // the short-circuit landed inside the then-branch.
         "and_with_comparison_rhs_in_if",
-        "fn f(cond) {\n  let t = 0\n  for k in 0..10 { if cond(k) { t = t + k } }\n  return t\n}\nlet t1 = 0\nfor k in 0..10 { if k > 4 && k != 7 { t1 = t1 + k } }\nprint(t1)\nlet t2 = 0\nfor k in 0..10 { if k > 4 && k < 7 { t2 = t2 + k } }\nprint(t2)\nlet t3 = 0\nfor k in 0..10 { if k != 7 && k > 4 { t3 = t3 + k } }\nprint(t3)\nlet t4 = 0\nfor k in 0..10 { if k < 3 || k >= 8 { t4 = t4 + k } }\nprint(t4)\nlet t5 = 0\nlet k = 0\nwhile k < 10 { if k > 1 && k <= 5 { t5 = t5 + k }\n  k = k + 1 }\nprint(t5)",
+        "fn f(cond) {\n  let t = 0\n  for k in 0...10 { if cond(k) { t = t + k } }\n  return t\n}\nlet t1 = 0\nfor k in 0...10 { if k > 4 && k != 7 { t1 = t1 + k } }\nprint(t1)\nlet t2 = 0\nfor k in 0...10 { if k > 4 && k < 7 { t2 = t2 + k } }\nprint(t2)\nlet t3 = 0\nfor k in 0...10 { if k != 7 && k > 4 { t3 = t3 + k } }\nprint(t3)\nlet t4 = 0\nfor k in 0...10 { if k < 3 || k >= 8 { t4 = t4 + k } }\nprint(t4)\nlet t5 = 0\nlet k = 0\nwhile k < 10 { if k > 1 && k <= 5 { t5 = t5 + k }\n  k = k + 1 }\nprint(t5)",
     ),
     (
         // The VM's fast dispatch tier hands an op back to the general arm
@@ -2403,7 +2403,7 @@ print(plain == plain, plain == Plain.new())"##,
         // mixed int/float arithmetic and comparison, string `+`, float locals
         // in the fused local ops, and string equality against a constant.
         "fast_tier_hands_off_to_the_general_arm",
-        "fn f() {\n  let big = 9223372036854775807\n  try { print(big + 1) } catch e { print(\"overflow\") }\n  let s = \"\"\n  let i = 0\n  while i < 3 { s = s + \"ab\"\n    i = i + 1 }\n  print(s)\n  let x = 1.5\n  let y = 2\n  print(x + y)\n  print(y * x - 1)\n  print(y < x)\n  print(x <= 1.5)\n  print(x + x)\n  x += 1\n  print(x)\n  let name = \"soli\"\n  print(name == \"soli\")\n  print(name != \"ruby\")\n  let n = null\n  print(n == null)\n  let t = 0\n  for k in 0..10 { if k > 4 && k != 7 { t = t + k } }\n  print(t)\n}\nf()",
+        "fn f() {\n  let big = 9223372036854775807\n  try { print(big + 1) } catch e { print(\"overflow\") }\n  let s = \"\"\n  let i = 0\n  while i < 3 { s = s + \"ab\"\n    i = i + 1 }\n  print(s)\n  let x = 1.5\n  let y = 2\n  print(x + y)\n  print(y * x - 1)\n  print(y < x)\n  print(x <= 1.5)\n  print(x + x)\n  x += 1\n  print(x)\n  let name = \"soli\"\n  print(name == \"soli\")\n  print(name != \"ruby\")\n  let n = null\n  print(n == null)\n  let t = 0\n  for k in 0...10 { if k > 4 && k != 7 { t = t + k } }\n  print(t)\n}\nf()",
     ),
     (
         // The fused local ops (`IncrLocal`, `DecrLocal`, `AddLocalsInPlace`,
@@ -3059,7 +3059,7 @@ print(before(early, late), before(late, early))"##,
     // the rest is a copy the subject does not share.
     (
         "match_array_shape_on_non_array_subjects",
-        "fn f(v) { return match v { [] => \"empty\", [a] => \"one\", [a, ...r] => \"many\", _ => \"not\" } }\nprint([f([]), f([1]), f([1, 2]), f(\"ab\"), f({\"a\": 1}), f(nil), f(0), f(1..3)])",
+        "fn f(v) { return match v { [] => \"empty\", [a] => \"one\", [a, ...r] => \"many\", _ => \"not\" } }\nprint([f([]), f([1]), f([1, 2]), f(\"ab\"), f({\"a\": 1}), f(nil), f(0), f(1...3)])",
     ),
     (
         "match_array_nested_shape",
@@ -3251,7 +3251,7 @@ print(before(early, late), before(late, early))"##,
     ),
     (
         "next_in_range_for",
-        "let kept = []\nfor i in 1..6 { if i % 2 == 0 { next }\n  kept.push(i) }\nprint(kept)",
+        "let kept = []\nfor i in 1...6 { if i % 2 == 0 { next }\n  kept.push(i) }\nprint(kept)",
     ),
     (
         "next_with_body_locals",
@@ -3297,7 +3297,7 @@ print(before(early, late), before(late, early))"##,
     ),
     (
         "break_in_range_for",
-        "let out = []\nfor i in 1..10 { if i > 3 { break }\n  out.push(i) }\nprint(out)",
+        "let out = []\nfor i in 1...10 { if i > 3 { break }\n  out.push(i) }\nprint(out)",
     ),
     (
         "break_inner_loop_only",
@@ -3544,7 +3544,7 @@ print(before(early, late), before(late, early))"##,
     // and a longer shuffled array that exercises many merge levels.
     (
         "sort_default_order_shapes",
-        "print([5, -3, 9, 0, 9, 2].sort())\nprint([\"pear\", \"Apple\", \"apple\", \"\", \"z\"].sort())\nprint([0.0, -0.0, 1.5, -2.25, -0.0, 0.0].sort())\nprint([3, 1.5, 2, -0.5].sort())\nprint([5, \"a\", 3, nil, 1].sort())\nprint([{\"k\": 2}, 1, {\"k\": 1}].sort())\nxs = (0..300).map { |k| (k * 7919) % 300 }\nsorted = xs.sort\nprint(sorted.length, sorted[0], sorted[299], sorted == (0..300).map { |k| k })\nprint(xs[0], xs[1])\nwords = (0..120).map { |k| \"w#{(k * 37) % 120}\" }\nprint(words.sort()[0], words.sort()[1], words.sort()[119])\nprint([].sort, [1].sort)",
+        "print([5, -3, 9, 0, 9, 2].sort())\nprint([\"pear\", \"Apple\", \"apple\", \"\", \"z\"].sort())\nprint([0.0, -0.0, 1.5, -2.25, -0.0, 0.0].sort())\nprint([3, 1.5, 2, -0.5].sort())\nprint([5, \"a\", 3, nil, 1].sort())\nprint([{\"k\": 2}, 1, {\"k\": 1}].sort())\nxs = (0...300).map { |k| (k * 7919) % 300 }\nsorted = xs.sort\nprint(sorted.length, sorted[0], sorted[299], sorted == (0...300).map { |k| k })\nprint(xs[0], xs[1])\nwords = (0...120).map { |k| \"w#{(k * 37) % 120}\" }\nprint(words.sort()[0], words.sort()[1], words.sort()[119])\nprint([].sort, [1].sort)",
     ),
     // A function's value is its last statement's, and a trailing `if` /
     // `unless` yields its taken branch's. The VM returned null unless the last
@@ -4436,7 +4436,7 @@ print(many(0, s: 100, r: 99, q: 1, p: 1, o: 1, n: 1, m: 1, l: 1, k: 1, i: 1, h: 
         // `if v`, `unless v`, `if !v` and `while k` on a local compile to the
         // fused `JumpIfLocalFalsy` / `JumpIfLocalTruthy`, which test the slot
         // in place; every truthiness class must branch as the tree-walker
-        // does (`0.0` truthy, `0`, `""`, `[]`, `{}` falsy). `&&`/`||` keep the
+        // does (only `nil` and `false` falsy). `&&`/`||` keep the
         // tested value, so they stay unfused.
         "local_condition_fused_branches",
         r##"class Box
@@ -4534,7 +4534,7 @@ while !(i < 0)
 end
 print(until_like)
 print([1, 2, 3, 4].map { |x| x unless x > 2 })
-print((0..6).filter { |x| !(x % 3 == 0) })"##,
+print((0...6).filter { |x| !(x % 3 == 0) })"##,
     ),
     // The ops that read their name from the constant pool by sharing it
     // rather than copying it (T33.20): AddAssignGlobal (hit and the insert of
@@ -6092,7 +6092,7 @@ print(xs.find { true })
 print(xs.count { true })
 print(xs.any? { true }, xs.all? { false }, xs.none? { false }, xs.one? { true })
 print(xs.sort_by { 1 })
-print((1..3).map { 0 })
+print((1...3).map { 0 })
 def visits(list)
   seen = 0
   list.each { seen = seen + 1 }
@@ -7404,21 +7404,21 @@ fn ranges_that_loops_count_through_are_not_built() {
     let limit = [("SOLI_MAX_RANGE_LEN", "100")];
     let counted = r##"def walk(n)
   sum = 0
-  for i in (0..n)
+  for i in (0...n)
     sum += i
   end
-  for i in ((0..n))
+  for i in ((0...n))
     sum += 1
   end
-  for i, k in 0..n
+  for i, k in 0...n
     sum += k
   end
   sum
 end
 
 print(walk(1000))
-print([i for i in (0..1000) if i % 250 == 0], [i for i in 0..1000 if i > 997])
-print({(i): i for i in (0..1000) if i % 400 == 0}.length, {(i): i for i in 0..1000 if i < 2})
+print([i for i in (0...1000) if i % 250 == 0], [i for i in 0...1000 if i > 997])
+print({(i): i for i in (0...1000) if i % 400 == 0}.length, {(i): i for i in 0...1000 if i < 2})
 "##;
     for vm in [false, true] {
         let (ok, stdout, stderr) =
@@ -7431,10 +7431,10 @@ print({(i): i for i in (0..1000) if i % 400 == 0}.length, {(i): i for i in 0..10
     }
 
     let built = [
-        "numbers = (0..1000)\nprint(numbers.length)\n",
-        "print((0..1000).map { |i| i }.length)\n",
-        "for i in (0..1000).reverse()\n  print(i)\nend\n",
-        "print([...(0..1000)].length)\n",
+        "numbers = (0...1000)\nprint(numbers.length)\n",
+        "print((0...1000).map { |i| i }.length)\n",
+        "for i in (0...1000).reverse()\n  print(i)\nend\n",
+        "print([...(0...1000)].length)\n",
     ];
     for (idx, source) in built.iter().enumerate() {
         for vm in [false, true] {
@@ -7457,8 +7457,8 @@ print({(i): i for i in (0..1000) if i % 400 == 0}.length, {(i): i for i in 0..10
 #[test]
 fn a_comprehension_over_a_range_is_held_to_the_range_limit() {
     let limit = [("SOLI_MAX_RANGE_LEN", "100")];
-    let kept = "print([i for i in 0..100].length, {(i): i for i in (0..100)}.length)\n\
-                print([i for i in 0..100000 if i % 1000 == 0].length)\n";
+    let kept = "print([i for i in 0...100].length, {(i): i for i in (0...100)}.length)\n\
+                print([i for i in 0...100000 if i % 1000 == 0].length)\n";
     for vm in [false, true] {
         let (ok, stdout, stderr) = run_with_env(kept, &format!("compr_kept_{vm}"), vm, &limit);
         assert!(ok, "vm: {vm}: {stderr}");
@@ -7466,18 +7466,18 @@ fn a_comprehension_over_a_range_is_held_to_the_range_limit() {
     }
 
     let refused = [
-        ("print([i for i in 0..101].length)\n", "1:19"),
+        ("print([i for i in 0...101].length)\n", "1:19"),
         (
-            "def f(n)\n  [i * i for i in (0..n)]\nend\nprint(f(1000).length)\n",
+            "def f(n)\n  [i * i for i in (0...n)]\nend\nprint(f(1000).length)\n",
             "2:20",
         ),
         (
-            "def f(n)\n  [i for i in 0..n if i >= 0]\nend\nprint(f(1000).length)\n",
+            "def f(n)\n  [i for i in 0...n if i >= 0]\nend\nprint(f(1000).length)\n",
             "2:15",
         ),
-        ("print({(i): i for i in ((0..1000))}.length)\n", "1:26"),
+        ("print({(i): i for i in ((0...1000))}.length)\n", "1:26"),
         (
-            "def f(n)\n  h = {(i): 1 for i in 0..n}\n  h\nend\nprint(f(1000).length)\n",
+            "def f(n)\n  h = {(i): 1 for i in 0...n}\n  h\nend\nprint(f(1000).length)\n",
             "2:24",
         ),
     ];
@@ -8416,9 +8416,9 @@ fn app_loaded_classes_agree_on_both_engines() {
 fn sort_by_over_mixed_type_and_nan_keys_returns_on_both_engines() {
     let source = r#"
 pool = [3, "b", 1.5, 2, "a", 7, 0.25, "c", 5, 1, "NaN".to_f, nil]
-rows = (0..72).map { |i| {"k": pool[(i * 7 + i / 3) % 12], "i": i} }
+rows = (0...72).map { |i| {"k": pool[(i * 7 + i / 3) % 12], "i": i} }
 def stable(sorted)
-  (1..sorted.length).all? do |j|
+  (1...sorted.length).all? do |j|
     a = sorted[j - 1]
     b = sorted[j]
     same = type(a["k"]) == type(b["k"]) && a["k"] == b["k"]

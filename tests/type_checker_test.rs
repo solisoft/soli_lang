@@ -195,12 +195,12 @@ fn not_returns_bool() {
 
 #[test]
 fn range_two_ints_typechecks() {
-    check_ok("let r = 1..10;");
+    check_ok("let r = 1...10;");
 }
 
 #[test]
 fn range_with_float_errors() {
-    let errors = check_err("let r = 1.5..10;");
+    let errors = check_err("let r = 1.5...10;");
     assert_any(
         &errors,
         |e| matches!(e, TypeError::General { .. }),
@@ -356,8 +356,8 @@ fn if_statement_with_bool_typechecks() {
 
 #[test]
 fn if_statement_with_int_condition_typechecks() {
-    // Every value has a truthiness (`0`, `""`, `[]`, `{}`, `nil` and `false`
-    // are falsy), so any type may stand as a condition.
+    // Every value has a truthiness (`nil` and `false` are falsy), so any type
+    // may stand as a condition.
     check_ok("if 5 { let x = 1; }");
 }
 

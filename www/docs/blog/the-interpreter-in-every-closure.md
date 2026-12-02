@@ -46,7 +46,7 @@ end
 # GET /validate
 def validate(req)
   errors = 0
-  (0..5).each do |i|
+  (0...5).each do |i|
     gadget = Gadget.create({"name": "n#{i}", "code": "c", "flag": "on", "strict": true, "nickname": "ab"})
     errors = errors + gadget._errors.length
   end

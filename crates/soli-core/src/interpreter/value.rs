@@ -1007,42 +1007,29 @@ impl Value {
         }
     }
 
-    /// Soli truthiness: `false`, `nil`, `0`, `""`, `[]` and `{}` are falsy,
-    /// everything else (`0.0` included) is truthy.
+    /// Soli truthiness: `false` and `nil` are falsy, everything else (`0`,
+    /// `""`, `[]` and `{}` included) is truthy.
     ///
-    /// Inlined for the scalar tags, which is what nearly every condition
-    /// tests: the VM's conditional jumps call this once per branch, and as an
-    /// out-of-line function the `Bool` case paid a call, a stack frame and a
-    /// return around a one-byte read. Collections, strings and `Deferred`
-    /// (which may flush a query batch) go to `is_truthy_slow`, kept out of
-    /// line so the dispatch loop does not inline a batch flush at each site.
+    /// Inlined: the VM's conditional jumps call this once per branch, and as
+    /// an out-of-line function the `Bool` case paid a call, a stack frame and
+    /// a return around a one-byte read. A `Deferred` (which may flush a query
+    /// batch) goes to `deferred_is_truthy`, kept out of line so the dispatch
+    /// loop does not inline a batch flush at each site.
     #[inline]
     pub fn is_truthy(&self) -> bool {
         match self {
             Value::Bool(b) => *b,
             Value::Null => false,
-            Value::Int(i) => *i != 0,
-            _ => self.is_truthy_slow(),
+            // Truthiness follows the resolved query result (`nil` for a row
+            // that is not there), so resolve before testing.
+            Value::Deferred(_) => self.deferred_is_truthy(),
+            _ => true,
         }
     }
 
     #[inline(never)]
-    fn is_truthy_slow(&self) -> bool {
-        match self {
-            Value::Bool(b) => *b,
-            Value::Null => false,
-            Value::Int(0) => false,
-            Value::Decimal(_) => true,
-            Value::String(s) if s.is_empty() => false,
-            Value::Array(arr) if arr.borrow().is_empty() => false,
-            Value::Hash(hash) if hash.borrow().is_empty() => false,
-            Value::Future(_) => true,
-            Value::VmClosure(_) => true,
-            // Truthiness follows the resolved query result (e.g. an empty
-            // array is falsy), so resolve before testing.
-            Value::Deferred(_) => self.force_deferred().is_truthy(),
-            _ => true,
-        }
+    fn deferred_is_truthy(&self) -> bool {
+        self.force_deferred().is_truthy()
     }
 
     /// Convert this value to a HashKey if possible.
@@ -1597,12 +1584,12 @@ impl Value {
                     write!(f, "<{}", inst_ref.class.name)?;
                     let mut first = true;
                     for (k, v) in inst_ref.fields.iter() {
-                        // Hide _errors when empty
+                        // A record with no error does not show `_errors`.
                         if k == "_errors" {
-                            if let Value::Array(arr) = v {
-                                if arr.borrow().is_empty() {
-                                    continue;
-                                }
+                            match v {
+                                Value::Null => continue,
+                                Value::Array(errors) if errors.borrow().is_empty() => continue,
+                                _ => {}
                             }
                         }
                         if first {
@@ -5157,20 +5144,21 @@ mod value_misc_tests {
     }
 
     #[test]
-    fn is_truthy_distinguishes_zero_empty_collections() {
-        // Truthy
-        assert!(Value::Int(1).is_truthy());
-        assert!(Value::Float(0.0).is_truthy());
-        assert!(Value::String("hi".into()).is_truthy());
-        assert!(Value::Bool(true).is_truthy());
-        // Falsy: Bool(false), Null, Int(0), empty string, empty array, empty hash
-        assert!(!Value::Bool(false).is_truthy());
+    fn only_nil_and_false_are_falsy() {
         assert!(!Value::Null.is_truthy());
-        assert!(!Value::Int(0).is_truthy());
-        assert!(!Value::String(String::new().into()).is_truthy());
-        assert!(!Value::Array(Rc::new(RefCell::new(Vec::new()))).is_truthy());
-        let h = HashPairs::default();
-        assert!(!Value::Hash(Rc::new(RefCell::new(h))).is_truthy());
+        assert!(!Value::Bool(false).is_truthy());
+        for truthy in [
+            Value::Bool(true),
+            Value::Int(0),
+            Value::Int(1),
+            Value::Float(0.0),
+            Value::String(String::new().into()),
+            Value::String("hi".into()),
+            Value::Array(Rc::new(RefCell::new(Vec::new()))),
+            Value::Hash(Rc::new(RefCell::new(HashPairs::default()))),
+        ] {
+            assert!(truthy.is_truthy(), "{truthy:?}");
+        }
     }
 
     #[test]

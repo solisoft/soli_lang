@@ -12,7 +12,7 @@ def up(db: Any) -> Any {
   let s_len = statuses.length()
   let batch = []
   let total = 3000
-  for i in 0..total
+  for i in 0...total
     let fi = i % fn_len
     let li = (i + i / fn_len) % ln_len
     let ri = i % r_len

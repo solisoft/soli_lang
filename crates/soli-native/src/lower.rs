@@ -7,7 +7,7 @@
 //!   `i64::MIN / -1` is an error.
 //! - A Float division by zero is an error; a Float `%` by zero is NaN.
 //! - An Int meeting a Float is converted to f64 first.
-//! - `0` is falsy and every Float is truthy, `0.0` and NaN included.
+//! - every number is truthy, `0`, `0.0` and NaN included.
 //! - `&&`/`||` yield an operand, not a Bool.
 //!
 //! Every case where an engine would raise becomes a *decline*: the kernel
@@ -417,10 +417,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
     fn truthy(&mut self, v: Value, ty: Ty) -> Value {
         match ty {
-            Ty::Int => self.builder.ins().icmp_imm_s(IntCC::NotEqual, v, 0),
             Ty::Bool => v,
-            // Every Float is truthy, 0.0 and NaN included.
-            Ty::Float => self.builder.ins().iconst(types::I8, 1),
+            // Every number is truthy, 0, 0.0 and NaN included.
+            Ty::Int | Ty::Float => self.builder.ins().iconst(types::I8, 1),
         }
     }
 

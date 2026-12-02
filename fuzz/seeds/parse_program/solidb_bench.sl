@@ -8,7 +8,7 @@ println("==============================");
 
 // Test 1: Ping
 let start = DateTime.now();
-for i in 1..100 {
+for i in 1..99 {
     let result = db.ping();
 }
 let end = DateTime.now();
@@ -17,7 +17,7 @@ println("100 pings:", ping_time.total_millis(), "ms");
 
 // Test 2: Query
 let start = DateTime.now();
-for i in 1..100 {
+for i in 1..99 {
     let result = db.query("FOR u IN users LIMIT 1 RETURN u", {});
 }
 let end = DateTime.now();
@@ -26,7 +26,7 @@ println("100 queries:", query_time.total_millis(), "ms");
 
 // Test 3: Get document
 let start = DateTime.now();
-for i in 1..100 {
+for i in 1..99 {
     let result = db.get("users", "user1");
 }
 let end = DateTime.now();

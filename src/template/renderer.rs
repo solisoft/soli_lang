@@ -808,9 +808,13 @@ mod tests {
     /// A `Value::Deferred` holding an already-resolved array, as an `@ivar`
     /// assigned inside `grouped(fn() { ... })` reaches a view.
     fn resolved_deferred(items: Vec<Value>) -> Value {
+        deferred_of(Value::Array(Rc::new(RefCell::new(items))))
+    }
+
+    fn deferred_of(resolved: Value) -> Value {
         Value::Deferred(Rc::new(RefCell::new(
             crate::interpreter::value::DeferredCell {
-                resolved: Some(Value::Array(Rc::new(RefCell::new(items)))),
+                resolved: Some(resolved),
                 failed: None,
                 delivered: false,
             },
@@ -948,16 +952,21 @@ mod tests {
     }
 
     #[test]
-    fn if_tests_a_grouped_deferred_by_its_rows() {
-        // `<% if %>` uses `Value::is_truthy`, which resolves a Deferred: an
-        // empty `grouped` result is falsy, as it is in Soli code.
-        let Ok(nodes) = parse_template("<% if posts %>some<% else %>none<% end %>") else {
+    fn if_tests_what_a_grouped_deferred_resolves_to() {
+        // `<% if %>` uses `Value::is_truthy`, which resolves a Deferred: a
+        // row that is not there is falsy, as it is in Soli code.
+        let Ok(nodes) = parse_template("<% if post %>some<% else %>none<% end %>") else {
             panic!("template should parse");
         };
-        let empty = make_hash(vec![("posts", resolved_deferred(vec![]))]);
-        assert_eq!(render_nodes(&nodes, &empty, None), Ok("none".to_string()));
-        let full = make_hash(vec![("posts", resolved_deferred(vec![Value::Int(1)]))]);
-        assert_eq!(render_nodes(&nodes, &full, None), Ok("some".to_string()));
+        for (resolved, shown) in [
+            (Value::Null, "none"),
+            (Value::Bool(false), "none"),
+            (Value::Int(0), "some"),
+            (Value::Array(Rc::new(RefCell::new(vec![]))), "some"),
+        ] {
+            let data = make_hash(vec![("post", deferred_of(resolved))]);
+            assert_eq!(render_nodes(&nodes, &data, None), Ok(shown.to_string()));
+        }
     }
 
     #[test]

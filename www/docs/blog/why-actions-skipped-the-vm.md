@@ -32,7 +32,7 @@ hashes, filters them twice, maps, sums, counts, and returns JSON.
 class BenchController < Controller
   def work
     users = []
-    for i in 0..100
+    for i in 0...100
       users.push({"id": i, "name": "user#{i}", "age": 18 + i % 50, "active": i % 3 != 0})
     end
     adults = users.filter(fn(u) u["active"]).filter(fn(u) u["age"] >= 30)

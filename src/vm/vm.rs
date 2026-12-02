@@ -1391,7 +1391,7 @@ impl Vm {
                 Op::ForIterRange(exit_offset) => {
                     let state = self.iter_stack.last_mut().unwrap();
                     if let IterState::Range { current, end } = state {
-                        // Exclusive of `end`, matching the tree-walker.
+                        // `end` is past the last (`range_bounds`).
                         if *current < *end {
                             let value = Value::Int(*current);
                             *current += 1;
@@ -3933,41 +3933,33 @@ impl Vm {
                 Op::LiteralListIncludes(list_idx, user_method) => {
                     self.op_literal_list_includes(list_idx, user_method)?;
                 }
-                Op::Range => {
+                Op::Range(excludes_end) => {
                     let (start, end) = self.pop2();
+                    let span = self.current_span();
                     let (start, end) = if is_lazy(&start) || is_lazy(&end) {
-                        Self::forced_operands(start, end, self.current_span())?
+                        Self::forced_operands(start, end, span)?
                     } else {
                         (start, end)
                     };
-                    match (&start, &end) {
-                        (Value::Int(a), Value::Int(b)) => {
-                            // Exclusive of the end, matching the tree-walking
-                            // interpreter's `eval_range` (`start..end`). Bounded
-                            // for the same reason: an eager collect from a
-                            // request-supplied bound is an allocation failure,
-                            // which aborts the process instead of the request.
-                            // (`GetIterRange` needs no check — it iterates
-                            // lazily and allocates nothing.)
-                            crate::interpreter::limits::check_range(*a, *b, "range (..)").map_err(
-                                |message| RuntimeError::General {
-                                    message,
-                                    span: self.current_span(),
-                                },
-                            )?;
-                            let arr: Vec<Value> = (*a..*b).map(Value::Int).collect();
-                            self.stack.push(Value::Array(Rc::new(RefCell::new(arr))));
-                        }
-                        _ => {
-                            return Err(
-                                crate::interpreter::executor::operators::range_operands_error(
-                                    &start,
-                                    &end,
-                                    self.current_span(),
-                                ),
-                            );
-                        }
-                    }
+                    // Bounded as the tree-walker's `eval_range` is: an eager
+                    // collect from a request-supplied bound is an allocation
+                    // failure, which aborts the process instead of the
+                    // request. (`GetIterRange` needs no check — it iterates
+                    // lazily and allocates nothing.)
+                    let (start, end) = crate::interpreter::executor::operators::range_bounds(
+                        &start,
+                        &end,
+                        excludes_end,
+                        span,
+                    )?;
+                    crate::interpreter::limits::check_range(
+                        start,
+                        end,
+                        crate::interpreter::executor::operators::range_name(excludes_end),
+                    )
+                    .map_err(|message| RuntimeError::General { message, span })?;
+                    let arr: Vec<Value> = (start..end).map(Value::Int).collect();
+                    self.stack.push(Value::Array(Rc::new(RefCell::new(arr))));
                 }
                 Op::GetIndex => {
                     let index = self.stack.pop().unwrap();
@@ -4619,30 +4611,21 @@ impl Vm {
                     let state = self.create_iterator(iterable, span)?;
                     self.iter_stack.push(state);
                 }
-                Op::GetIterRange => {
+                Op::GetIterRange(excludes_end) => {
                     let (start, end) = self.pop2();
+                    let span = self.current_span();
                     let (start, end) = if is_lazy(&start) || is_lazy(&end) {
-                        Self::forced_operands(start, end, self.current_span())?
+                        Self::forced_operands(start, end, span)?
                     } else {
                         (start, end)
                     };
-                    match (&start, &end) {
-                        (Value::Int(a), Value::Int(b)) => {
-                            self.iter_stack.push(IterState::Range {
-                                current: *a,
-                                end: *b,
-                            });
-                        }
-                        _ => {
-                            return Err(
-                                crate::interpreter::executor::operators::range_operands_error(
-                                    &start,
-                                    &end,
-                                    self.current_span(),
-                                ),
-                            );
-                        }
-                    }
+                    let (current, end) = crate::interpreter::executor::operators::range_bounds(
+                        &start,
+                        &end,
+                        excludes_end,
+                        span,
+                    )?;
+                    self.iter_stack.push(IterState::Range { current, end });
                 }
                 Op::PopIter => {
                     self.iter_stack.pop();
@@ -4675,7 +4658,7 @@ impl Vm {
                     // Inlined range iteration — no method call, no enum match
                     let state = self.iter_stack.last_mut().unwrap();
                     if let IterState::Range { current, end } = state {
-                        // Exclusive of `end`, matching the tree-walker.
+                        // `end` is past the last (`range_bounds`).
                         if *current < *end {
                             let val = Value::Int(*current);
                             *current += 1;
@@ -6020,7 +6003,7 @@ impl Vm {
                 }
             }
             IterState::Range { current, end } => {
-                // Exclusive of `end`, matching the tree-walker.
+                // `end` is past the last (`range_bounds`).
                 if *current < *end {
                     let val = Value::Int(*current);
                     *current += 1;

@@ -43,7 +43,7 @@ const PARAGRAPH_TEMPLATE = """{"fonts": [], "content": [{"type": "paragraph", "v
 
 # pdf_pages raises on a page the document does not have.
 def page_count(pdf)
-  (1..21).filter { |page| (pdf_pages(pdf, [page]) rescue nil).present? }.length
+  (1..20).filter { |page| (pdf_pages(pdf, [page]) rescue nil).present? }.length
 end
 
 def signed_pdf

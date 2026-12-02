@@ -13,7 +13,7 @@ describe("String.define_method") do
 
   test("a method with arguments") do
     String.define_method("spec_repeat_n", fn(count) {
-      (0..count).map { |_i| this }.join("")
+      (0...count).map { |_i| this }.join("")
     })
     assert_eq("ab".spec_repeat_n(3), "ababab")
     assert_eq("ab".spec_repeat_n(0), "")

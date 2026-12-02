@@ -237,11 +237,15 @@ for i in range(0, 5)
   print(i);  # 0, 1, 2, 3, 4
 end
 
-# Or with the range operator, which also stops before its end. A loop counts
-# through a..b, in parentheses or not, without building an array first
-# (range() builds one), so it has no SOLI_MAX_RANGE_LEN limit either.
-for i in 0..5
-  print(i)  # 0, 1, 2, 3, 4
+# Or with a range operator: a..b includes its end, a...b leaves it out. A loop
+# counts through either, in parentheses or not, without building an array
+# first (range() builds one), so it has no SOLI_MAX_RANGE_LEN limit either.
+for i in 1..5
+  print(i)  # 1, 2, 3, 4, 5
+end
+
+for i in 0...items.length
+  print(items[i])  # every index
 end
 
 # Range with step

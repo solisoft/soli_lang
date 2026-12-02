@@ -221,7 +221,7 @@ end</code></pre>
         <div class="my-6 p-5 rounded-xl bg-amber-500/10 border border-amber-500/20">
             <h4 class="text-base font-semibold text-amber-400 mb-2">Two behaviors kernels keep</h4>
             <p class="text-amber-200/80 text-sm">
-                <strong>Every Float is truthy</strong>, <code>0.0</code> included (<code>0</code> is falsy; the type checker refuses a Float condition anyway), and <strong><code>&amp;&amp;</code> / <code>||</code> return one of their operands</strong>, not a <code>Bool</code> (<code>3 &amp;&amp; 5</code> is <code>5</code>). Both are the language&rsquo;s rules, not the kernels&rsquo;.
+                <strong>Every number is truthy</strong>, <code>0</code> and <code>0.0</code> included, and <strong><code>&amp;&amp;</code> / <code>||</code> return one of their operands</strong>, not a <code>Bool</code> (<code>3 &amp;&amp; 5</code> is <code>5</code>). Both are the language&rsquo;s rules, not the kernels&rsquo;.
             </p>
         </div>
     </section>

@@ -271,8 +271,8 @@ mod tests {
              print(doc.root.parent ? \"child\" : \"root\")\n\
              print(\"orphan\") unless doc.root.parent\n"
         ));
-        // Any value is a condition (#693): a String one is a truthiness
-        // test, `""` being falsy.
+        // Any value is a condition (#693): a String one is tested
+        // for nil.
         accepts(&format!("{FEED}if doc.root.text\n  print(1)\nend\n"));
     }
 

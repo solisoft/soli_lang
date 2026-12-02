@@ -1,18 +1,17 @@
 //! Habits from Ruby and JavaScript that run without an error in Soli and do
-//! something else: `0` is falsy, a range stops before its end, and
-//! `Model.create` returns a record whether or not it was saved.
+//! something else: a condition on a value that is always true, a range one
+//! off its collection's length, and `Model.create`, which returns a record whether or
+//! not it was saved.
 //!
-//! Each rule keeps to shapes whose result is wrong or lossy as written. An
-//! exclusive range over literals (`1..51`) or an emptiness test on a string
-//! or an array is ordinary Soli and is never flagged.
+//! Each rule keeps to shapes whose result is wrong as written.
 
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Argument, BinaryOp, Expr, ExprKind, UnaryOp};
 use soli_syntax::ast::stmt::{Parameter, Stmt, StmtKind};
-use soli_syntax::ast::types::{TypeAnnotation, TypeKind};
+use soli_syntax::ast::types::TypeKind;
 use soli_syntax::span::Span;
 
-pub const ZERO_IS_FALSY: &str = "smell/zero-is-falsy";
+pub const ALWAYS_TRUE: &str = "smell/always-true";
 pub const RANGE_END: &str = "smell/range-end";
 pub const CREATE_IS_TRUTHY: &str = "smell/create-is-truthy";
 
@@ -25,82 +24,47 @@ fn warn(rule: &'static str, message: String, span: Span, out: &mut Vec<LintDiagn
     });
 }
 
-/// `quantity || 10`: the default also replaces 0. Only a whole number other
-/// than zero counts (`x || 0` changes nothing, and `0.0` is truthy), and not
-/// after `params["page"]`, text whose blank is meant to take the default.
-pub fn check_number_default(operands: &[&Expr], span: Span, out: &mut Vec<LintDiagnostic>) {
-    let [values @ .., default] = operands else {
-        return;
-    };
-    let Some(number) = nonzero_number(default) else {
-        return;
-    };
-    if values.iter().any(|value| reads_text(value)) {
-        return;
-    }
-    warn(
-        ZERO_IS_FALSY,
-        format!(
-            "`|| {number}` also replaces 0, which is falsy in Soli — `?? {number}` replaces \
-             only nil"
-        ),
-        span,
-        out,
-    );
-}
-
-fn nonzero_number(expr: &Expr) -> Option<i64> {
-    match expr.kind {
-        ExprKind::IntLiteral(n) if n != 0 => Some(n),
-        _ => None,
-    }
-}
-
-/// A value that is text as it stands: a request parameter or a variable of
-/// the environment.
-fn reads_text(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Grouping(inner) => reads_text(inner),
-        ExprKind::Index { object, .. } => text_source(object),
-        ExprKind::Call { callee, .. } => {
-            matches!(&callee.kind, ExprKind::Variable(name) if name == "getenv" || name == "env")
-                || matches!(&callee.kind, ExprKind::Member { object, name }
-                    if matches!(name.as_str(), "get" | "dig" | "fetch") && text_source(object))
+/// `if xs.length`: a number is true, 0 included. Each side of `&&`, `||` and
+/// `!` is tested for itself.
+pub fn check_always_true(condition: &Expr, out: &mut Vec<LintDiagnostic>) {
+    for tested in tested_values(condition) {
+        if is_count(tested) {
+            warn(
+                ALWAYS_TRUE,
+                "a number is always true in a condition, 0 included — write `> 0`, or \
+                 `.any?` / `.empty?` on the collection"
+                    .to_string(),
+                tested.span,
+                out,
+            );
         }
-        ExprKind::Member { object, .. } | ExprKind::SafeMember { object, .. } => {
-            text_source(object)
-        }
-        _ => false,
     }
 }
 
-fn text_source(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Variable(name) => matches!(name.as_str(), "params" | "req" | "ENV"),
-        ExprKind::Index { object, .. }
-        | ExprKind::Member { object, .. }
-        | ExprKind::SafeMember { object, .. }
-        | ExprKind::Grouping(object) => text_source(object),
-        ExprKind::Call { callee, .. } => text_source(callee),
-        _ => false,
-    }
-}
-
-/// `0..xs.length - 1` skips the last element; `1..pages` stops one short of
-/// the count it names.
-pub fn check_range_end(start: &Expr, end: &Expr, span: Span, out: &mut Vec<LintDiagnostic>) {
+/// `0..xs.length` goes one past the last element; `0...xs.length - 1` skips
+/// it.
+pub fn check_range_end(
+    start: &Expr,
+    end: &Expr,
+    excludes_end: bool,
+    span: Span,
+    out: &mut Vec<LintDiagnostic>,
+) {
     let end = ungrouped(end);
-    if let ExprKind::Binary {
-        left,
-        operator: BinaryOp::Subtract,
-        right,
-    } = &end.kind
-    {
+    if excludes_end {
+        let ExprKind::Binary {
+            left,
+            operator: BinaryOp::Subtract,
+            right,
+        } = &end.kind
+        else {
+            return;
+        };
         if matches!(right.kind, ExprKind::IntLiteral(1)) && is_count(ungrouped(left)) {
             warn(
                 RANGE_END,
-                "a range stops before its end, so this one skips the last element — drop the \
-                 `- 1`"
+                "`...` leaves its end out, so this range skips the last element — drop the \
+                 `- 1`, or write `..`"
                     .to_string(),
                 span,
                 out,
@@ -108,15 +72,12 @@ pub fn check_range_end(start: &Expr, end: &Expr, span: Span, out: &mut Vec<LintD
         }
         return;
     }
-    // `1..xs.length` is left alone: it walks the indexes after the first.
-    let names_a_count = matches!(end.kind, ExprKind::Variable(_))
-        || matches!(&end.kind, ExprKind::Member { object, .. }
-            if matches!(object.kind, ExprKind::This));
-    if matches!(ungrouped(start).kind, ExprKind::IntLiteral(1)) && names_a_count {
+    // `1..xs.length` is left alone: it counts the elements.
+    if matches!(ungrouped(start).kind, ExprKind::IntLiteral(0)) && is_count(end) {
         warn(
             RANGE_END,
-            "a range stops before its end, so this one never reaches it — write `+ 1` after \
-             it, or `1.upto(…)` which includes it"
+            "`..` includes its end, so this range goes one past the last element — write \
+             `...`"
                 .to_string(),
             span,
             out,
@@ -188,7 +149,9 @@ fn bound_from_create(stmt: &Stmt) -> Option<&str> {
 
 fn condition_of(stmt: &Stmt) -> Option<&Expr> {
     match &stmt.kind {
-        StmtKind::If { condition, .. } | StmtKind::Unless { condition, .. } => Some(condition),
+        StmtKind::If { condition, .. }
+        | StmtKind::Unless { condition, .. }
+        | StmtKind::While { condition, .. } => Some(condition),
         StmtKind::Expression(expr) => match &expr.kind {
             ExprKind::If { condition, .. } => Some(condition),
             _ => None,
@@ -207,43 +170,48 @@ fn is_create_call(expr: &Expr) -> bool {
         && matches!(arguments.as_slice(), [Argument::Positional(_)])
 }
 
-/// A condition on a parameter declared `Int`: `return unless count` also
-/// returns for 0. `x.nil?` says what was meant, `x == 0` the other.
-pub fn check_number_conditions(params: &[Parameter], body: &[Stmt], out: &mut Vec<LintDiagnostic>) {
-    let numbers: Vec<&str> = params
+/// A condition on a parameter declared `Int`, `String`, `Array`…: 0, `""`,
+/// `[]` and `{}` are true, so the test never fails. A nullable parameter is
+/// tested for nil, and left alone.
+pub fn check_typed_conditions(params: &[Parameter], body: &[Stmt], out: &mut Vec<LintDiagnostic>) {
+    let always_true: Vec<&Parameter> = params
         .iter()
-        .filter(|p| is_number(&p.type_annotation))
-        .map(|p| p.name.as_str())
+        .filter(|p| is_never_nil(p) && emptiness_test(&p.type_annotation.kind).is_some())
         .collect();
-    if numbers.is_empty() {
+    if always_true.is_empty() {
         return;
     }
     for stmt in body {
-        check_number_stmt(&numbers, stmt, out);
+        check_typed_stmt(&always_true, stmt, out);
     }
 }
 
-fn check_number_stmt(numbers: &[&str], stmt: &Stmt, out: &mut Vec<LintDiagnostic>) {
-    if let Some(condition) = condition_of(stmt) {
-        let tested = subject(condition);
-        if let ExprKind::Variable(name) = &tested.kind {
-            if numbers.contains(&name.as_str()) {
-                warn(
-                    ZERO_IS_FALSY,
-                    format!(
-                        "`{name}` is an Int, and 0 is falsy in Soli — test `{name}.nil?` or \
-                         `{name} == 0`"
-                    ),
-                    tested.span,
-                    out,
-                );
-            }
-        }
+fn check_typed_stmt(params: &[&Parameter], stmt: &Stmt, out: &mut Vec<LintDiagnostic>) {
+    for tested in condition_of(stmt).map(tested_values).unwrap_or_default() {
+        let ExprKind::Variable(name) = &tested.kind else {
+            continue;
+        };
+        let Some(param) = params.iter().find(|p| &p.name == name) else {
+            continue;
+        };
+        let Some(test) = emptiness_test(&param.type_annotation.kind) else {
+            continue;
+        };
+        warn(
+            ALWAYS_TRUE,
+            format!(
+                "`{name}` is declared `{}`, always true in a condition: only nil and false \
+                 are falsy — test `{name}{test}`",
+                param.type_annotation
+            ),
+            tested.span,
+            out,
+        );
     }
     match &stmt.kind {
         StmtKind::Block(stmts) => stmts
             .iter()
-            .for_each(|stmt| check_number_stmt(numbers, stmt, out)),
+            .for_each(|stmt| check_typed_stmt(params, stmt, out)),
         StmtKind::If {
             then_branch,
             else_branch,
@@ -254,23 +222,50 @@ fn check_number_stmt(numbers: &[&str], stmt: &Stmt, out: &mut Vec<LintDiagnostic
             else_branch,
             ..
         } => {
-            check_number_stmt(numbers, then_branch, out);
+            check_typed_stmt(params, then_branch, out);
             if let Some(else_branch) = else_branch {
-                check_number_stmt(numbers, else_branch, out);
+                check_typed_stmt(params, else_branch, out);
             }
         }
         StmtKind::While { body, .. } | StmtKind::For { body, .. } => {
-            check_number_stmt(numbers, body, out)
+            check_typed_stmt(params, body, out)
         }
         _ => {}
     }
 }
 
-fn is_number(annotation: &TypeAnnotation) -> bool {
-    match &annotation.kind {
-        TypeKind::Named(name) => name == "Int",
-        TypeKind::Nullable(inner) => is_number(inner),
-        _ => false,
+fn is_never_nil(param: &Parameter) -> bool {
+    !matches!(
+        param.default_value.as_ref().map(|value| &value.kind),
+        Some(ExprKind::Null)
+    )
+}
+
+/// What to write instead of testing a value of this type, whose values are
+/// all true. `None` for a type with a falsy value, or one not known.
+fn emptiness_test(kind: &TypeKind) -> Option<&'static str> {
+    match kind {
+        TypeKind::Named(name) => match name.as_str() {
+            "Int" | "Float" | "Decimal" => Some(" != 0"),
+            "String" => Some(".present?"),
+            "Array" | "Hash" => Some(".any?"),
+            _ => None,
+        },
+        TypeKind::Array(_) | TypeKind::Hash { .. } => Some(".any?"),
+        _ => None,
+    }
+}
+
+/// The values a condition tests the truth of: `a && !b` tests `a` and `b`.
+fn tested_values(condition: &Expr) -> Vec<&Expr> {
+    let tested = subject(condition);
+    match &tested.kind {
+        ExprKind::LogicalAnd { left, right } | ExprKind::LogicalOr { left, right } => {
+            let mut values = tested_values(left);
+            values.extend(tested_values(right));
+            values
+        }
+        _ => vec![tested],
     }
 }
 
@@ -311,73 +306,83 @@ mod tests {
     }
 
     #[test]
-    fn a_number_default_that_swallows_zero_is_flagged() -> Result<(), String> {
+    fn a_condition_on_a_count_is_flagged() -> Result<(), String> {
         let src = r#"
-def f(opts, post)
-  a = opts["limit"] || 10
-  b = post.views || 1
-  c = opts["a"] || opts["b"] || 3
-  d = opts["limit"] ?? 10
-  e = post.views || 0
-  g = params["page"] || 1
-  h = post.title || "none"
-  i = params.get("per") || post.per || 25
-  j = post.get("per") || 25
-  [a, b, c, d, e, g, h, i, j]
+def f(xs, post)
+  return 1 if xs.length
+
+  return 2 unless post && post.comments.count
+
+  while xs.size
+    xs.pop
+  end
+  a = xs.length ? 1 : 2
+  return 3 if xs.length > 0
+
+  return 4 if xs.count { |x| x > 1 } == 0
+
+  return 5 if xs.any? && !xs.size
+
+  a
 end
 "#;
-        assert_eq!(lines(super::ZERO_IS_FALSY, src)?, [3, 4, 5, 11]);
+        assert_eq!(lines(super::ALWAYS_TRUE, src)?, [3, 5, 7, 10, 15]);
         Ok(())
     }
 
     #[test]
-    fn a_condition_on_a_number_parameter_is_flagged() -> Result<(), String> {
+    fn a_condition_on_a_parameter_that_is_never_falsy_is_flagged() -> Result<(), String> {
         let src = r#"
-def f(count: Int, pages: Int?, rate: Float, xs: Array, name: String)
+def f(count: Int, pages: Int?, ok: Bool, xs: Array, name: String, opts: Hash = nil)
   return 1 unless count
 
   if !pages
     return 2
   end
-  return 3 if xs && rate
+  return 3 if xs && ok
 
   return 4 unless name
 
-  return 5 if count == 0
+  return 5 if count == 0 || opts
 
   for x in xs
-    print(x) if pages
+    print(x) if name
   end
 end
 "#;
-        assert_eq!(lines(super::ZERO_IS_FALSY, src)?, [3, 5, 15]);
+        assert_eq!(lines(super::ALWAYS_TRUE, src)?, [3, 8, 10, 15]);
         Ok(())
     }
 
     #[test]
-    fn a_range_one_short_of_its_count_is_flagged() -> Result<(), String> {
+    fn a_range_one_off_its_count_is_flagged() -> Result<(), String> {
         let src = r#"
 def f(xs, pages)
+  for i in 0..xs.length
+    print(i)
+  end
+  for i in 0...xs.size - 1
+    print(i)
+  end
+  (0..(xs.count)).map { |i| i }
+  for i in 1..xs.size
+    print(i)
+  end
   for i in 0..xs.length - 1
     print(i)
   end
-  for i in 1..xs.size
+  for i in 0...xs.length
     print(i)
   end
   for i in 1..pages
     print(i)
   end
-  for i in 0..xs.length
-    print(i)
-  end
-  for i in 1..pages + 1
-    print(i)
-  end
-  (1..51).map { |i| i }
-  (0..pages).map { |i| i }
+  (1..50).map { |i| i }
+  (0...pages).map { |i| i }
+  (0...pages - 1).map { |i| i }
 end
 "#;
-        assert_eq!(lines(super::RANGE_END, src)?, [3, 9]);
+        assert_eq!(lines(super::RANGE_END, src)?, [3, 6, 9]);
         Ok(())
     }
 

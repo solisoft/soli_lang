@@ -66,7 +66,7 @@ the bytes go, using the same table, folded stacks and speedscope output:
 
 ```soli
 def build_rows(count)
-  (0..count).map { |i| {"id": i, "title": "Post #{i}"} }
+  (0...count).map { |i| {"id": i, "title": "Post #{i}"} }
 end
 
 def render_rows(rows)

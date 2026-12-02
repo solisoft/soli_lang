@@ -77,7 +77,7 @@ end
 
 # Not an action: the `_` keeps it out of the router.
 def _rows()
-  (1..51).map { |i| { &quot;id&quot;: i, &quot;title&quot;: &quot;Post title #{i}&quot;, &quot;views&quot;: i * 7 } }
+  (1..50).map { |i| { &quot;id&quot;: i, &quot;title&quot;: &quot;Post title #{i}&quot;, &quot;views&quot;: i * 7 } }
 end</code></pre></div>
 <div data-panel="rails" class="hidden"><pre class="bg-black/40 border border-white/10 rounded-xl p-4 overflow-x-auto"><code class="language-ruby">def rows
   (1..50).map { |i| { id: i, title: &quot;Post title #{i}&quot;, views: i * 7 } }

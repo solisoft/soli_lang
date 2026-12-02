@@ -305,7 +305,7 @@ Three subtleties:
 class OrdersDispatcherJob
   static def perform(args: Hash)
     partitions = ES.topic("orders")["partitions"].length
-    (0..partitions).each { |partition| OrdersDrainJob.perform_later({"partition": partition}) }
+    (0...partitions).each { |partition| OrdersDrainJob.perform_later({"partition": partition}) }
   end
 end
 ```

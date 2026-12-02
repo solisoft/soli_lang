@@ -55,6 +55,7 @@ impl Linter {
                 self.depth += 1;
                 rules::smell::check_deep_nesting(self.depth, stmt.span, &mut self.diagnostics);
                 rules::reflex::check_create_condition(condition, &mut self.diagnostics);
+                rules::reflex::check_always_true(condition, &mut self.diagnostics);
                 self.lint_expr(condition);
                 self.lint_stmt(then_branch);
                 if let Some(else_b) = else_branch {
@@ -66,6 +67,7 @@ impl Linter {
             StmtKind::While { condition, body } => {
                 self.depth += 1;
                 rules::smell::check_deep_nesting(self.depth, stmt.span, &mut self.diagnostics);
+                rules::reflex::check_always_true(condition, &mut self.diagnostics);
                 self.lint_expr(condition);
                 self.lint_stmt(body);
                 self.depth -= 1;

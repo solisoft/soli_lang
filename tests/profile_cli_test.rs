@@ -137,12 +137,12 @@ fn unsupported_profile_kinds_and_rates_are_refused() {
 
 const ALLOC_SCRIPT: &str = r#"
 def make_rows(n)
-  (0..n).map { |i| {"id": i, "title": "Row number #{i}", "tags": ["a", "b", "c"]} }
+  (0...n).map { |i| {"id": i, "title": "Row number #{i}", "tags": ["a", "b", "c"]} }
 end
 
 def small(n)
   total = 0
-  (0..n).each do |i|
+  (0...n).each do |i|
     total = total + i
   end
   total

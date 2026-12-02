@@ -48,13 +48,13 @@ describe("Math") do
   end
 
   test("random is a Float in [0, 1)") do
-    draws = (0..200).map { |_i| Math.random() }
+    draws = (0...200).map { |_i| Math.random() }
     assert(draws.all? { |draw| draw >= 0.0 && draw < 1.0 })
     assert_eq(type(draws[0]), "float")
   end
 
   test("random varies") do
-    assert_gt(((0..20).map { |_i| Math.random() }).uniq.length, 1)
+    assert_gt(((0...20).map { |_i| Math.random() }).uniq.length, 1)
   end
 end
 

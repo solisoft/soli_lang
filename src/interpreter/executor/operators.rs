@@ -91,15 +91,54 @@ pub(crate) fn int_negate_overflow(n: i64, span: Span) -> RuntimeError {
 }
 
 /// `a..b` whose bounds are not both integers, built or counted through.
-pub(crate) fn range_operands_error(left: &Value, right: &Value, span: Span) -> RuntimeError {
+pub(crate) fn range_operands_error(
+    left: &Value,
+    right: &Value,
+    excludes_end: bool,
+    span: Span,
+) -> RuntimeError {
     RuntimeError::type_error(
         format!(
-            "range (..) expects two integers, got {} and {}",
+            "{} expects two integers, got {} and {}",
+            range_name(excludes_end),
             left.type_name(),
             right.type_name()
         ),
         span,
     )
+}
+
+/// How a range is named in an error.
+pub(crate) fn range_name(excludes_end: bool) -> &'static str {
+    if excludes_end {
+        "range (...)"
+    } else {
+        "range (..)"
+    }
+}
+
+/// The first integer of `left..right` (or of `left...right`, which leaves its
+/// end out) and the one after its last, on both engines.
+pub(crate) fn range_bounds(
+    left: &Value,
+    right: &Value,
+    excludes_end: bool,
+    span: Span,
+) -> RuntimeResult<(i64, i64)> {
+    let (Value::Int(start), Value::Int(end)) = (left, right) else {
+        return Err(range_operands_error(left, right, excludes_end, span));
+    };
+    let past_end = if excludes_end {
+        *end
+    } else {
+        end.checked_add(1).ok_or_else(|| {
+            RuntimeError::new(
+                format!("range (..) cannot include {end}, the largest integer: write `...`"),
+                span,
+            )
+        })?
+    };
+    Ok((*start, past_end))
 }
 
 /// Whether `owner.name << value` writes an association of `owner` rather
@@ -159,6 +198,7 @@ impl Interpreter {
         &mut self,
         left: &Expr,
         right: &Expr,
+        excludes_end: bool,
         span: Span,
     ) -> RuntimeResult<(i64, i64)> {
         let left_val = self.evaluate(left)?;
@@ -167,10 +207,7 @@ impl Interpreter {
         let right_val = right_val
             .resolve()
             .map_err(|e| RuntimeError::new(e, span))?;
-        match (&left_val, &right_val) {
-            (Value::Int(start), Value::Int(end)) => Ok((*start, *end)),
-            _ => Err(range_operands_error(&left_val, &right_val, span)),
-        }
+        range_bounds(&left_val, &right_val, excludes_end, span)
     }
 
     fn eval_shovel(&mut self, left: &Expr, right: &Expr, span: Span) -> RuntimeResult<Value> {
@@ -389,7 +426,8 @@ create the record first, or use {}.create({{...}})",
             BinaryOp::LessEqual => ordered(OrdOp::LessEqual).map(Value::Bool),
             BinaryOp::Greater => ordered(OrdOp::Greater).map(Value::Bool),
             BinaryOp::GreaterEqual => ordered(OrdOp::GreaterEqual).map(Value::Bool),
-            BinaryOp::Range => self.eval_range(left_val, right_val, span),
+            BinaryOp::Range => self.eval_range(left_val, right_val, false, span),
+            BinaryOp::RangeExclusive => self.eval_range(left_val, right_val, true, span),
             BinaryOp::Shovel => match left_val {
                 Value::Array(arr) => {
                     arr.borrow_mut().push(right_val.clone());
@@ -406,16 +444,18 @@ create the record first, or use {}.create({{...}})",
         }
     }
 
-    fn eval_range(&self, left: &Value, right: &Value, span: Span) -> RuntimeResult<Value> {
-        match (left, right) {
-            (Value::Int(start), Value::Int(end)) => {
-                crate::interpreter::limits::check_range(*start, *end, "range (..)")
-                    .map_err(|message| RuntimeError::General { message, span })?;
-                let arr: Vec<Value> = (*start..*end).map(Value::Int).collect();
-                Ok(Value::Array(Rc::new(RefCell::new(arr))))
-            }
-            _ => Err(range_operands_error(left, right, span)),
-        }
+    fn eval_range(
+        &self,
+        left: &Value,
+        right: &Value,
+        excludes_end: bool,
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        let (start, end) = range_bounds(left, right, excludes_end, span)?;
+        crate::interpreter::limits::check_range(start, end, range_name(excludes_end))
+            .map_err(|message| RuntimeError::General { message, span })?;
+        let arr: Vec<Value> = (start..end).map(Value::Int).collect();
+        Ok(Value::Array(Rc::new(RefCell::new(arr))))
     }
 
     /// `left + right`, on both engines (see the module docs).

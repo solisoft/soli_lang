@@ -114,7 +114,7 @@ class TwoFactor < Model
 
   # Replace the backup codes. Returns the new ones in plaintext, to show once.
   def new_backup_codes
-    codes = (0 .. TWO_FACTOR_BACKUP_CODES).map do |_|
+    codes = (0...TWO_FACTOR_BACKUP_CODES).map do |_|
       Crypto.random_hex(10)
     end
     @backup_code_digests = codes.map do |code|

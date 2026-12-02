@@ -198,7 +198,7 @@ soli build --release</code></pre>
             <li><strong class="text-white">A blank line after every guard clause</strong> (<code class="text-amber-400">return &hellip; if/unless &hellip;</code>, <code class="text-amber-400">next if &hellip;</code>), unless the next line is <code class="text-amber-400">end</code>, <code class="text-amber-400">else</code>/<code class="text-amber-400">elsif</code> or another guard. <code class="text-amber-400">soli fmt</code> inserts it.</li>
             <li><strong class="text-white"><code class="text-amber-400">nil</code>, not <code class="text-amber-400">null</code></strong> &mdash; the same value (<code class="text-amber-400">nil == null</code>), but write <code class="text-amber-400">nil</code>; <code class="text-amber-400">null</code> stays inside SDBQL strings and JSON, and is what <code class="text-amber-400">print</code> shows.</li>
             <li><strong class="text-white">No <code class="text-amber-400">let</code> by default, no semicolons</strong> &mdash; <code class="text-amber-400">name = value</code>.</li>
-            <li><strong class="text-white">Ranges are exclusive</strong>: <code class="text-amber-400">(1..51).map { |i| &hellip; }</code> yields 1 to 50 &mdash; Ruby&rsquo;s <code class="text-amber-400">(1..50)</code> gives 49 items here.</li>
+            <li><strong class="text-white"><code class="text-amber-400">a..b</code> includes its end, <code class="text-amber-400">a...b</code> leaves it out</strong>: <code class="text-amber-400">(1..50).map { |i| &hellip; }</code> yields 1 to 50, <code class="text-amber-400">0...xs.length</code> every index. (<code class="text-amber-400">range(a, b)</code> leaves it out.)</li>
         </ul>
         <pre data-filename="style.sl"><code class="language-soli text-sm">class BankAccount
   balance: Float
@@ -214,7 +214,7 @@ soli build --release</code></pre>
   end
 end
 
-rows = (1..51).map { |i| { id: i, title: "Post title #{i}", views: i * 7 } }
+rows = (1..50).map { |i| { id: i, title: "Post title #{i}", views: i * 7 } }
 active_names = users.filter { |u| u.active }.map { |u| u.name }
 
 def status_label(code)

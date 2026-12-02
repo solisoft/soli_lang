@@ -267,13 +267,14 @@ greeting = user&.greet
 # Combine with ?? for default values
 display_name = user&.name ?? "Anonymous"</code></pre>
 
-                <p class="text-gray-400 mb-3">Creates a range of integers (exclusive end). As a value it is an array, of at most <code>SOLI_MAX_RANGE_LEN</code> elements; a <code>for</code> loop or a comprehension counts through it instead, in parentheses or not, without building that array. A comprehension&rsquo;s result is held to the same limit, since it is built.</p>
+                <p class="text-gray-400 mb-3">Creates a range of integers: <code>a..b</code> includes its end, <code>a...b</code> leaves it out, as in Ruby (up to 2.46, <code>a..b</code> left it out). As a value it is an array, of at most <code>SOLI_MAX_RANGE_LEN</code> elements; a <code>for</code> loop or a comprehension counts through it instead, in parentheses or not, without building that array. A comprehension&rsquo;s result is held to the same limit, since it is built.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm"># Range creates an array
-numbers = 1..5  # [1, 2, 3, 4]
+numbers = 1..4   # [1, 2, 3, 4]
+numbers = 1...4  # [1, 2, 3]
 
 # Use in for loops: counted, not built
-for i in 0..10
-  print(i)  # 0, 1, 2, 3, 4, 5, 6, 7, 8, 9
+for i in 0...items.length
+  print(items[i])
 end</code></pre>
     </section>
 
@@ -365,7 +366,7 @@ msg += " World"   # msg is now "Hello World"</code></pre>
                 <tbody class="divide-y divide-white/5">
                     <tr id="op-or-equal" class="scroll-mt-20">
                         <td class="py-2 px-4"><a href="#op-or-equal" class="text-amber-400 font-mono hover:text-amber-300">||=</a></td>
-                        <td class="py-2 px-4 text-gray-400">Assign if current value is falsy &mdash; <code>false</code>, <code>null</code>, <code>0</code>, <code>&quot;&quot;</code>, <code>[]</code> or <code>{}</code></td>
+                        <td class="py-2 px-4 text-gray-400">Assign if current value is falsy &mdash; <code>false</code> or <code>null</code></td>
                         <td class="py-2 px-4 text-gray-500">a ||= b is a = a || b</td>
                     </tr>
                     <tr id="op-and-equal" class="scroll-mt-20">
@@ -388,7 +389,7 @@ name ||= "Anonymous"   # name is now "Anonymous"
 name = "Alice"
 name ||= "Anonymous"   # name stays "Alice"
 
-# ??= : default only for null (preserves false / 0)
+# ??= : default only for null (preserves false)
 port = null
 port ??= 8080          # port is now 8080
 

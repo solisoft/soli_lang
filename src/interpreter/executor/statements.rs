@@ -479,20 +479,23 @@ impl Interpreter {
         let range = iterable.without_parens();
         if let ExprKind::Binary {
             left,
-            operator: BinaryOp::Range,
+            operator,
             right,
         } = &range.kind
         {
-            let (mut current, end) = self.evaluate_range_bounds(left, right, range.span)?;
-            return self.run_for_loop(variable, index_variable, body, || {
-                if current < end {
-                    let val = Value::Int(current);
-                    current += 1;
-                    Some(val)
-                } else {
-                    None
-                }
-            });
+            if let Some(excludes_end) = operator.range_excludes_end() {
+                let (mut current, end) =
+                    self.evaluate_range_bounds(left, right, excludes_end, range.span)?;
+                return self.run_for_loop(variable, index_variable, body, || {
+                    if current < end {
+                        let val = Value::Int(current);
+                        current += 1;
+                        Some(val)
+                    } else {
+                        None
+                    }
+                });
+            }
         }
 
         let iter_value = self.evaluate(iterable)?;

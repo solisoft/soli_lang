@@ -141,7 +141,7 @@ class DemosController < Controller
     bar_width = 240.0 / bar_count
     bars = []
     total = 0
-    for i in 0..bar_count
+    for i in 0...bar_count
       tick_unix = now.to_unix() - (bar_count - 1 - i) * 2
       wave = Math.sin(tick_unix * 0.35) * 25 + 55
       jitter = Math.random() * 20

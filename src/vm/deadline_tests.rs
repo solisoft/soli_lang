@@ -60,8 +60,8 @@ fn vm_block_iterators_stop_at_the_budget() {
         "total = 0\n200000.times { |i| total = i }\ntotal",
         "total = 0\n0.upto(200000) { |i| total = i }\ntotal",
         "total = 0\n200000.downto(0) { |i| total = i }\ntotal",
-        "total = 0\n(0..200000).each { |i| total = i }\ntotal",
-        "items = (0..200000)\ntotal = 0\nitems.each do |i|\n  total = i\nend\ntotal",
+        "total = 0\n(0...200000).each { |i| total = i }\ntotal",
+        "items = (0...200000)\ntotal = 0\nitems.each do |i|\n  total = i\nend\ntotal",
     ];
     for source in cases {
         let _budget = spent_budget();
@@ -93,8 +93,8 @@ fn vm_a_rescued_timeout_raises_again() {
 #[test]
 fn tree_walker_comprehensions_stop_at_the_budget() {
     let cases = [
-        "kept = [i for i in (0..200000) if i < 0]",
-        "squares = {i: i * i for i in (0..200000) if i < 0}",
+        "kept = [i for i in (0...200000) if i < 0]",
+        "squares = {i: i * i for i in (0...200000) if i < 0}",
     ];
     for source in cases {
         let _budget = spent_budget();
@@ -177,8 +177,8 @@ fn vm_a_timeout_in_a_block_loop_is_caught_by_the_method() {
 #[test]
 fn vm_a_lazy_range_comprehension_stops_at_the_budget() {
     let cases = [
-        "def kept(n)\n  [i for i in (0..n) if i < 0]\nend\nkept(200000000)",
-        "def squares(n)\n  {i: i * i for i in 0..n if i < 0}\nend\nsquares(200000000)",
+        "def kept(n)\n  [i for i in (0...n) if i < 0]\nend\nkept(200000000)",
+        "def squares(n)\n  {i: i * i for i in 0...n if i < 0}\nend\nsquares(200000000)",
     ];
     for source in cases {
         let _budget = spent_budget();

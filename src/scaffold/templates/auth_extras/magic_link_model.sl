@@ -97,7 +97,7 @@ class MagicLink < Model
     let head = halves[0].to_s.split(":").filter { |group| group.present? }
     let tail = halves.length > 1 ? halves[1].to_s.split(":").filter { |group| group.present? } : []
     let missing = halves.length > 1 ? 8 - head.length - tail.length : 0
-    let zeros = (0..missing).map { |i| "0" }
+    let zeros = (0...missing).map { |i| "0" }
     let groups = [...head, ...zeros, ...tail]
     # Not an address after all: counted as written, never folded into
     # someone else's network.

@@ -35,7 +35,7 @@ print(Duration.minutes(90).humanize())
 # subsecond, so this is a real measurement and not a whole number of seconds.
 let started = DateTime.now()
 let total   = 0
-for i in 1..200000 {
+for i in 1..199999 {
     total = total + i
 }
 let elapsed = Duration.between(started, DateTime.now())

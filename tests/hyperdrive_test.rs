@@ -195,7 +195,7 @@ check("delete", HdNote.count, 2)
 miss = HdNote.find("nope") rescue "raised"
 check("find miss raises", miss, "raised")
 
-created = HdNote.create_many((0..20).map { |i| {"title": "bulk #{i}", "views": i} })
+created = HdNote.create_many((0...20).map { |i| {"title": "bulk #{i}", "views": i} })
 check("create_many", created["created"], 20)
 check("count after bulk", HdNote.count, 22)
 

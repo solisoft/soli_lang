@@ -14,11 +14,11 @@ def week_day(day)
 end
 
 def month_names(pattern, locale)
-  (1..13).map { |month| mid_month(month).format(pattern, locale) }
+  (1..12).map { |month| mid_month(month).format(pattern, locale) }
 end
 
 def day_names(pattern, locale)
-  (1..8).map { |day| week_day(day).format(pattern, locale) }
+  (1..7).map { |day| week_day(day).format(pattern, locale) }
 end
 
 describe("format without a locale") do

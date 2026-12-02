@@ -5165,7 +5165,7 @@ end
             vm.execute(&module.main)?;
             Ok(vm.globals.get("x").cloned().unwrap_or(Value::Null))
         };
-        let loop_source = "let x = 0\nfor i in 0..1000\n  x = util_add(x, i)\nend\n\
+        let loop_source = "let x = 0\nfor i in 0...1000\n  x = util_add(x, i)\nend\n\
                            x = x + with_default(1) + with_default(1, 2) + fact(10)";
         let expected = Value::Int(499_500 + 11 + 3 + 3_628_800);
 

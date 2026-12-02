@@ -31,7 +31,7 @@ class PostsController < Controller
 
   # Not an action: the `_` keeps it out of the router.
   def _rows()
-    (1..51).map { |i| { "id": i, "title": "Post title #{i}", "views": i * 7 } }
+    (1..50).map { |i| { "id": i, "title": "Post title #{i}", "views": i * 7 } }
   end
 
   # ---- Ecritures : une operation par requete, sur `wposts` (800 000 docs) ----

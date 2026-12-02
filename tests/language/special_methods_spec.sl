@@ -122,9 +122,9 @@ describe("Ternary operator") do
     assert_eq(false ? "yes" : "no", "no")
   end
 
-  test("nil and 0 take the false branch") do
+  test("nil takes the false branch, 0 the true one") do
     assert_eq(nil ? "yes" : "no", "no")
-    assert_eq(0 ? "yes" : "no", "no")
+    assert_eq(0 ? "yes" : "no", "yes")
   end
 
   test("in an expression") do

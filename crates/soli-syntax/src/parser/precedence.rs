@@ -62,7 +62,8 @@ pub fn get_precedence(kind: &TokenKind) -> Precedence {
         TokenKind::Less | TokenKind::LessEqual | TokenKind::Greater | TokenKind::GreaterEqual => {
             Precedence::Comparison
         }
-        TokenKind::Range => Precedence::Comparison, // .. has same precedence as comparison
+        // `..` and `...` have the same precedence as a comparison.
+        TokenKind::Range | TokenKind::Spread => Precedence::Comparison,
         TokenKind::Pipeline => Precedence::Pipeline,
         TokenKind::Plus | TokenKind::Minus | TokenKind::LessLess => Precedence::Term,
         TokenKind::Star | TokenKind::Slash | TokenKind::Percent => Precedence::Factor,

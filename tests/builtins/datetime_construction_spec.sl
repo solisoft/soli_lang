@@ -151,7 +151,7 @@ describe("component accessors") do
   end
 
   test("weekday names each day of a known week") do
-    names = (1..8).map { |day| DateTime.parse("2024-01-0#{day}T12:00:00Z").utc.weekday }
+    names = (1..7).map { |day| DateTime.parse("2024-01-0#{day}T12:00:00Z").utc.weekday }
     assert_eq(names, ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"])
   end
 

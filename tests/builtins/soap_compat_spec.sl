@@ -21,8 +21,8 @@ end
 
 # `depth` elements <n0>..<n{depth-1}> around `inner`.
 def nested(depth, inner)
-  opens = (0..depth).map { |i| "<n#{i}>" }.join("")
-  closes = (0..depth).map { |i| "</n#{depth - 1 - i}>" }.join("")
+  opens = (0...depth).map { |i| "<n#{i}>" }.join("")
+  closes = (0...depth).map { |i| "</n#{depth - 1 - i}>" }.join("")
   opens + inner + closes
 end
 
@@ -297,12 +297,12 @@ describe("SOAP.parse compatibility") do
       assert_eq(soap_json("<xmlns:a>x</xmlns:a>"), "{\"xmlns:a\":\"x\"}")
     end
     test("300 declarations on one element") do
-      assert_eq(soap_json("<a " + (0..300).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + ">x</a>"), "{\"a\":\"x\"}")
+      assert_eq(soap_json("<a " + (0...300).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + ">x</a>"), "{\"a\":\"x\"}")
     end
     test("4097 declarations on one element") do
       # limit: at most 4096 namespace declarations on one element (max_ns_decls_per_element)
       # was: {"a":"x"}
-      assert_eq(soap_json("<a " + (0..4097).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + ">x</a>"), "ERR XML parsing error: more than 4096 namespace declarations on one element")
+      assert_eq(soap_json("<a " + (0...4097).map { |i| "xmlns:p#{i}=\"u#{i}\"" }.join(" ") + ">x</a>"), "ERR XML parsing error: more than 4096 namespace declarations on one element")
     end
   end
 
@@ -562,7 +562,7 @@ describe("SOAP.parse compatibility") do
       assert_eq(soap_json("<a x=\"1>v</a>"), "ERR XML parsing error: syntax error: attribute value not closed: `\"` not found before end of input")
     end
     test("2000 attributes") do
-      assert_eq(soap_json("<a " + (0..2000).map { |i| "x#{i}=\"#{i}\"" }.join(" ") + ">v</a>"), "{\"a\":\"v\"}")
+      assert_eq(soap_json("<a " + (0...2000).map { |i| "x#{i}=\"#{i}\"" }.join(" ") + ">v</a>"), "{\"a\":\"v\"}")
     end
   end
 

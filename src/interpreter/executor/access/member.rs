@@ -1008,12 +1008,12 @@ impl Interpreter {
                 let mut s = format!("<{}", inst_ref.class.name);
                 let mut first = true;
                 for (k, v) in inst_ref.fields.iter() {
-                    // Hide _errors when empty
+                    // A record with no error does not show `_errors`.
                     if k == "_errors" {
-                        if let Value::Array(arr) = v {
-                            if arr.borrow().is_empty() {
-                                continue;
-                            }
+                        match v {
+                            Value::Null => continue,
+                            Value::Array(errors) if errors.borrow().is_empty() => continue,
+                            _ => {}
                         }
                     }
                     if first {
