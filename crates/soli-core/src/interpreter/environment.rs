@@ -174,6 +174,24 @@ impl Environment {
         }
     }
 
+    /// Whether the global `name` of the root scope was bound at or after
+    /// `generation`: a `def` defined then makes a bare assignment to it a
+    /// local of its own.
+    pub fn global_born_since(&self, name: &str, generation: u64) -> bool {
+        match &self.enclosing {
+            Some(enclosing) => enclosing.borrow().global_born_since(name, generation),
+            None => !self.older_than(name, Some(generation)),
+        }
+    }
+
+    /// When the `def` whose call this scope is in was defined, if any.
+    pub fn enclosing_def_generation(&self) -> Option<u64> {
+        self.def_generation.or_else(|| {
+            let enclosing = self.enclosing.as_ref()?;
+            enclosing.borrow().enclosing_def_generation()
+        })
+    }
+
     /// Whether this is the root scope (the globals): a function closed over
     /// it captured no local.
     pub fn is_global(&self) -> bool {

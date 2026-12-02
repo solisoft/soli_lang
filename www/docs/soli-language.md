@@ -424,7 +424,9 @@ Outer.entry              # "the block" — the global is untouched
 
 Until 2.45.0 the tree-walker (`soli test`, `--dev`) let any top-level binding of
 the same name win, so once some code had left a top-level `current`, two methods
-that each assigned `current` shared it. The VM already behaved as above.
+that each assigned `current` shared it. The VM already behaved as above in a
+script, but until 2.46.0 included not in a served application, where it compiles
+a method once every global is known.
 
 ---
 

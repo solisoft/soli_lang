@@ -128,6 +128,14 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::BlockBreak => out.push_str("BLOCK_BREAK"),
         Op::Array(n) => out.push_str(&format!("ARRAY        {:>5}", n)),
         Op::ArrayPush => out.push_str("ARRAY_PUSH"),
+        Op::AssignConst(idx) => {
+            let name = constant_string(chunk, *idx);
+            out.push_str(&format!("ASSIGN_CONST      {:>5} ({})", idx, name));
+        }
+        Op::ShovelConst(idx) => {
+            let name = constant_string(chunk, *idx);
+            out.push_str(&format!("SHOVEL_CONST      {:>5} ({})", idx, name));
+        }
         Op::ShovelMember(idx) => {
             let name = constant_string(chunk, *idx);
             out.push_str(&format!("SHOVEL_MEMBER     {:>5} ({})", idx, name));

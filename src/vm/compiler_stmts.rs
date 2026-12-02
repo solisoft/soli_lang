@@ -91,7 +91,7 @@ impl Compiler {
                     }
                     self.declare_in_place(name, false);
                 } else {
-                    self.compile_let(name, initializer.as_ref(), false, line, stmt.span)?;
+                    self.compile_let(name, initializer.as_ref(), false, line)?;
                 }
             }
             StmtKind::Const {
@@ -103,7 +103,7 @@ impl Compiler {
                     self.compile_expr(initializer)?;
                     self.declare_in_place(name, true);
                 } else {
-                    self.compile_let(name, Some(initializer), true, line, stmt.span)?;
+                    self.compile_let(name, Some(initializer), true, line)?;
                 }
             }
             StmtKind::Block(stmts) => {
@@ -255,7 +255,6 @@ impl Compiler {
         initializer: Option<&crate::ast::Expr>,
         is_const: bool,
         line: usize,
-        span: crate::span::Span,
     ) -> CompileResult<()> {
         if let Some(init) = initializer {
             self.compile_expr(init)?;
@@ -265,7 +264,7 @@ impl Compiler {
 
         if self.scope_depth > 0 {
             // Local variable
-            match self.declare_variable(name, is_const, span)? {
+            match self.declare_variable(name, is_const) {
                 // Fresh local: the value is already on the stack at its slot.
                 super::compiler::DeclareOutcome::Declared => {}
                 // Re-`let` of a name already in this scope means assignment.
@@ -273,8 +272,15 @@ impl Compiler {
                     self.emit(Op::SetLocal(slot), line);
                     self.emit(Op::Pop, line);
                 }
+                // A `let` after a `const` of that name: the constant stays.
+                super::compiler::DeclareOutcome::Keeps => {
+                    self.emit(Op::Pop, line);
+                }
             }
+        } else if !is_const && self.is_const_here(name) {
+            self.emit(Op::Pop, line);
         } else if let Some(slot) = self.promoted_slot(name) {
+            self.locals[slot as usize].is_const = is_const;
             // A top-level variable the entry script keeps in a frame slot,
             // declared a second time: the new value replaces the slot's, as
             // `DefineGlobal` replaced the global's.
@@ -282,6 +288,9 @@ impl Compiler {
             self.emit(Op::Pop, line);
         } else {
             // Global variable
+            if is_const {
+                self.program_consts.borrow_mut().insert(name.to_string());
+            }
             self.known_globals.borrow_mut().insert(name.to_string());
             // …and record that *this program* declared it, which is what tells
             // a user's `next` from the builtin.

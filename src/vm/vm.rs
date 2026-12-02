@@ -3778,6 +3778,17 @@ impl Vm {
                         self.push(pushed);
                     }
                 }
+                Op::AssignConst(name_idx) => {
+                    return Err(self.constant_reassigned(name_idx));
+                }
+                Op::ShovelConst(name_idx) => {
+                    let (left, right) = self.pop2();
+                    if matches!(left, Value::String(_)) {
+                        return Err(self.constant_reassigned(name_idx));
+                    }
+                    let result = shovel_value(left, right, self.current_span())?;
+                    self.stack.push(result);
+                }
                 Op::ShovelMember(name_idx) => {
                     let name = self.read_string_constant(name_idx);
                     let (object, value) = self.pop2();
@@ -6057,6 +6068,15 @@ impl Vm {
             _ => "" as *const str,
         };
         (p1, p2)
+    }
+
+    #[cold]
+    fn constant_reassigned(&mut self, name_idx: u16) -> RuntimeError {
+        let name = self.read_string_constant_owned(name_idx);
+        RuntimeError::type_error(
+            format!("cannot reassign constant '{name}'"),
+            self.current_span(),
+        )
     }
 
     /// `a == b` for the general arms: [`values_equal`], with a `Future` or a

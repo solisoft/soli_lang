@@ -70,6 +70,51 @@ const CASES: &[(&str, &str)] = &[
         "a_method_parameter_default_reads_this",
         "class P\n  base: Int\n  new(base, double = base * 2)\n    @base = double\n  end\n  def m(x, y = @base + x)\n    print(x, y)\n  end\n  def mm(x, y = helper(x))\n    print(x, y)\n  end\n  def self_call\n    x = 1000\n    m(1)\n  end\n  def helper(x)\n    \"h#{x}\"\n  end\n  static def s(x, y = x + 1)\n    print(x, y)\n  end\nend\nclass Q < P\n  new(base, double = base * 3)\n    super(base, double)\n  end\n  def m(x, y = x - 1)\n    super.m(x)\n    super.m(x, y)\n  end\nend\nbase = 55\np = P.new(4)\np.m(1)\np.m(1, y: 8)\np.mm(3)\np.self_call\nP.s(1)\nP.s(x: 5)\nQ.new(1).m(1)\nnew P(base: 3).m(2)",
     ),
+    // --- #1168: constants, `defined` and `const_get` ---
+    (
+        "a_local_constant_is_not_reassigned",
+        "def f\n  const V = 42\n  V = 100\n  V\nend\ntry\n  print(f())\ncatch e\n  print(\"E\", e)\nend",
+    ),
+    (
+        "a_constant_is_not_reassigned_in_a_block",
+        "def f\n  const V = 42\n  [1].each { |x| V = 100 }\n  V\nend\ntry\n  print(f())\ncatch e\n  print(\"E\", e)\nend",
+    ),
+    (
+        "a_global_constant_is_not_reassigned_in_a_function",
+        "const G = 1\ndef f\n  G = 2\n  G\nend\ntry\n  print(f())\ncatch e\n  print(\"E\", e)\nend\nprint(G)",
+    ),
+    (
+        "a_global_constant_is_not_reassigned_at_top_level",
+        "const G = 1\ntry\n  G = 2\ncatch e\n  print(\"E\", e)\nend\ntry\n  G += 1\ncatch e\n  print(\"E\", e)\nend\nprint(G)",
+    ),
+    (
+        "a_constant_is_not_reassigned_by_an_operator",
+        "def f\n  const V = 42\n  V += 1\n  V\nend\ntry\n  print(f())\ncatch e\n  print(\"E\", e)\nend\ndef g\n  const L = [1]\n  L << 2\n  L\nend\ntry\n  print(g())\ncatch e\n  print(\"E\", e)\nend\ndef h\n  const S = \"a\"\n  S << \"b\"\n  S\nend\ntry\n  print(h())\ncatch e\n  print(\"E\", e)\nend\ndef k\n  const V = nil\n  V ||= 3\n  V\nend\ntry\n  print(k())\ncatch e\n  print(\"E\", e)\nend",
+    ),
+    (
+        "a_const_replaces_a_let_of_its_scope",
+        "def f\n  let v = 1\n  const v = 2\n  v\nend\nprint(f())",
+    ),
+    (
+        "a_let_does_not_replace_a_const_of_its_scope",
+        "def f\n  const v = 1\n  let v = 2\n  v\nend\nprint(f())",
+    ),
+    (
+        "a_const_replaces_a_const_of_its_scope",
+        "def f\n  const v = 1\n  const v = 2\n  v\nend\nprint(f())",
+    ),
+    (
+        "a_constant_shadowed_by_a_local",
+        "const G = 1\ndef f\n  [1].each { |x| G = 3 }\n  let G = 9\n  G\nend\ntry\n  print(f())\ncatch e\n  print(\"E\", e)\nend\nfor q in [1]\n  const IN = q\n  try\n    IN = 4\n  catch e\n    print(\"E\", e)\n  end\n  print(IN)\nend",
+    ),
+    (
+        "defined_and_const_get_of_a_local",
+        "def f(a)\n  x = 1\n  const C = 5\n  g = fn(z) { [defined(\"z\"), defined(\"x\"), defined(\"a\"), defined(\"nope\")] }\n  print(g(1), defined(\"x\"), defined(\"later\"), const_get(\"C\"), const_get(\"x\"))\n  later = 1\n  if true\n    inner = 1\n  end\n  print(defined(\"later\"))\nend\nf(1)\nprint(defined(\"\"), defined(\"nope\"))\ndef g\n  x = 1 unless defined(\"x\")\n  x\nend\nprint(g())",
+    ),
+    (
+        "const_get_of_a_captured_local",
+        "def f(a)\n  g = fn() { const_get(\"a\") }\n  print(g())\n  y = 3\n  print(const_get(\"y\"))\nend\nf(1)",
+    ),
     // --- #627: NaN sorts last, the same way on both engines ---
     (
         "sort_with_nan",

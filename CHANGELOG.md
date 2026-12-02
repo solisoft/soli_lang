@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- **`soli test --engine vm`** runs the specs on the bytecode VM, the engine production uses, instead of the tree-walker. Under `--strict`, an action that fails on the VM and is answered by the interpreter's re-run fails the spec that sent the request. **`--known-failures FILE`** lists the tests allowed to fail; a listed test that passes, or no longer exists, fails the run. Soli's own suite runs on both engines in CI: 252 of its 4,860 tests failed on the VM, 122 still do and are listed in `tests/vm-known-failures.txt`.
+- **`soli test --engine vm`** runs the specs on the bytecode VM, the engine production uses, instead of the tree-walker. Under `--strict`, an action that fails on the VM and is answered by the interpreter's re-run fails the spec that sent the request. **`--known-failures FILE`** lists the tests allowed to fail; a listed test that passes, or no longer exists, fails the run. Soli's own suite runs on both engines in CI: 252 of its 4,860 tests failed on the VM, 113 still do and are listed in `tests/vm-known-failures.txt`.
 
 ### Changed
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
@@ -18,6 +18,9 @@
   - `user.roles << role` on a relation failed;
   - a native that rescues its block's error (`assert_raises`, for one) left the dead block's frame behind;
   - a class declared in a function could not inherit from another, nor name itself.
+- **A constant cannot be reassigned on the VM.** `const LIMIT = 5` then `LIMIT = 9`, `LIMIT += 1` or `LIMIT ||= 9` was accepted there, in a function, in a block, at top level and in an action, and a served action left the new value to the requests that followed on its worker. It now raises `cannot reassign constant 'LIMIT'`, as on the tree-walker. `let` and `const` of one name in one scope compile, with the tree-walker's result.
+- **A served method no longer rebinds a global younger than itself (VM).** The rule 2.45.1 gave the tree-walker: two methods that assign `current` each have their own, though a file loaded after them binds a top-level `current`.
+- **`defined("x")` and `const_get("x")` see a local on the VM**; they answered `false` and `nil`. The name must be a literal.
 - **A parameter's default reads the call it belongs to (tree-walker).** It was evaluated among the caller's locals: `def c(x, y = x)`, called from a method whose own `x` was 100, gave `y` 100, and raised `Undefined variable 'x'` when the caller had none. A default now sees the parameters before it, `this`, and what the function closes over, as on the VM. A default is also filled in when a job or a mailer calls the method.
 - **`respond_to(req) do |format| … end`** works, as the parenthesised form with a function did; it answered 500 on both engines.
 - **A `grouped` block answers the record or nil** when its last expression is a read, not the pending read: `assert_null(grouped(fn() { Post.find_by(…) }))` failed with "expected nil, got null".

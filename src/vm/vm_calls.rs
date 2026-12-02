@@ -17,7 +17,7 @@ use super::chunk::{Constant, FunctionProto};
 
 /// A compiled method and the class that defines it (for `super`).
 type MethodWithClass = (Rc<VmClosure>, Rc<Class>);
-use super::compiler::Compiler;
+use super::compiler::{Compiler, DefScope};
 use super::upvalue::{Upvalue, VmClosure};
 use super::vm::{positional_supplied_mask, CallFrame, FrameReturn, Vm};
 
@@ -48,7 +48,8 @@ pub(crate) fn jit_compile_function<I: IntoIterator<Item = String>>(
         return Ok(proto);
     }
     jit_compile_function_by(func, |program, source_path| {
-        Compiler::compile_with_globals_from(program, globals, source_path)
+        let scope = DefScope::of(func);
+        Compiler::compile_function_with_globals(program, globals, source_path, scope)
     })
 }
 
@@ -63,7 +64,8 @@ pub(crate) fn jit_compile_function_with_base(
         return Ok(proto);
     }
     jit_compile_function_by(func, |program, source_path| {
-        Compiler::compile_with_base_globals_from(program, base, source_path)
+        let scope = DefScope::of(func);
+        Compiler::compile_function_with_base(program, base, source_path, scope)
     })
 }
 

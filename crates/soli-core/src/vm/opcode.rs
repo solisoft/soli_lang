@@ -131,6 +131,12 @@ pub enum Op {
     /// association when `name` is one of a model's, pushes onto the member
     /// otherwise. Operand is the constant index of the name.
     ShovelMember(u16),
+    /// An assignment to the constant named at this index: raises. The value
+    /// is on the stack, computed first as for any assignment.
+    AssignConst(u16),
+    /// `CONST << value`: pushes onto an array, raises on a string, which an
+    /// append would replace. Pops both, pushes the array.
+    ShovelConst(u16),
     /// `recv.push(x)`: [`Op::ArrayPush`] when `recv` is an array, and the
     /// ordinary method call `push` otherwise — a user class with a `push`
     /// method got "can only push to arrays" (#638). Stack: [..., recv, x] →

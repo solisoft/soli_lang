@@ -110,18 +110,9 @@ tests/language/metaprogramming_spec.sl :: instance_eval binds this, self and @ t
 tests/language/metaprogramming_spec.sl :: instance_eval can modify instance state
 tests/language/metaprogramming_spec.sl :: instance_eval reads a field default
 
-# Bonfire #1168 — Scope and constants
-tests/language/constants_spec.sl :: Constants reassigning a compound assignment raises too
-tests/language/constants_spec.sl :: Constants reassigning assignment raises and leaves the value
-tests/language/constants_spec.sl :: Constants visibility a const of the same name replaces a let binding
-tests/language/constants_spec.sl :: const_get resolves a const by name
-tests/language/constants_spec.sl :: const_get resolves a variable by name
-tests/language/scope_spec.sl :: Scope a global bound after a def does not capture the def's locals
-tests/language/scope_spec.sl :: Scope a global bound after a def is left as it was
+# Bonfire #1168 — a name first assigned in a block is readable after it on the VM
 tests/language/scope_spec.sl :: Scope branches a name first assigned in an if body is gone after it
 tests/language/scope_spec.sl :: Scope nested blocks a name first assigned inside is gone after the block
-tests/language/syntax_details_spec.sl :: defined(name) is true for a function parameter
-tests/language/syntax_details_spec.sl :: defined(name) is true for a variable of the test
 
 # Bonfire #1169 — Return types, and error messages that differ
 tests/language/at_sigil_spec.sl :: @ sigil outside any class it raises

@@ -49,6 +49,42 @@ pub struct Local {
     /// of a global ([`Compiler::compile_entry_script`]). Nothing but the
     /// script's top-level code may reach it.
     pub promoted: bool,
+    /// Declared at function entry by `hoist_locals`: nil until its first
+    /// assignment runs, which is when the tree-walker binds it.
+    pub hoisted: bool,
+}
+
+/// Where a function of the tree-walker the VM compiles was defined: which
+/// globals a bare assignment in it may rebind, and which are constants.
+#[derive(Clone)]
+pub struct DefScope {
+    closure: Rc<RefCell<crate::interpreter::environment::Environment>>,
+    /// When its `def` was defined; `None` for a lambda outside any.
+    generation: Option<u64>,
+}
+
+impl DefScope {
+    pub fn of(func: &crate::interpreter::value::Function) -> Self {
+        let generation = if func.name == "<lambda>" {
+            func.closure.borrow().enclosing_def_generation()
+        } else {
+            Some(func.defined_at)
+        };
+        Self {
+            closure: func.closure.clone(),
+            generation,
+        }
+    }
+
+    fn is_const(&self, name: &str) -> bool {
+        self.closure.borrow().is_const(name)
+    }
+
+    /// Whether the global `name` is younger than the `def`.
+    fn is_younger(&self, name: &str) -> bool {
+        self.generation
+            .is_some_and(|defined| self.closure.borrow().global_born_since(name, defined))
+    }
 }
 
 /// Tracks what kind of function is being compiled.
@@ -114,6 +150,11 @@ pub struct Compiler {
     /// the hundreds of handlers and methods it pre-compiles. Consult both
     /// through [`Compiler::is_known_global`].
     pub base_globals: Option<GlobalNames>,
+    /// The constants this program's top level declared so far, shared by its
+    /// functions.
+    pub program_consts: Rc<RefCell<HashSet<String>>>,
+    /// Set when compiling a function the tree-walker defined.
+    pub def_scope: Option<DefScope>,
     /// Tracked value-stack height (relative to the frame base) at the current
     /// emit point. Updated in `emit` by each op's `stack_effect`, reset to
     /// `locals.len()` at every statement boundary (and a few known-clean points
@@ -213,6 +254,8 @@ pub enum DeclareOutcome {
     /// The name already exists in this scope, so this `let` is an assignment —
     /// the value is on top of the stack and belongs in the given slot.
     Reassigns(u16),
+    /// A `let` of a name this scope holds as a constant: nothing changes.
+    Keeps,
 }
 
 #[derive(Debug, Clone)]
@@ -262,6 +305,8 @@ impl Compiler {
             class_namespace: Vec::new(),
             known_globals: Rc::new(RefCell::new(HashSet::new())),
             base_globals: None,
+            program_consts: Rc::new(RefCell::new(HashSet::new())),
+            def_scope: None,
             stack_height: 0,
             try_stack: Vec::new(),
             program_globals: Rc::new(RefCell::new(HashSet::new())),
@@ -290,6 +335,7 @@ impl Compiler {
             is_captured: false,
             is_const: false,
             promoted: false,
+            hoisted: false,
         });
 
         compiler
@@ -321,6 +367,19 @@ impl Compiler {
         source_path: Option<Arc<std::path::PathBuf>>,
     ) -> CompileResult<CompiledModule> {
         Self::compile_full(program, globals, source_path, None)
+    }
+
+    /// `compile_with_globals_from`, for one function of the tree-walker.
+    pub fn compile_function_with_globals<I: IntoIterator<Item = String>>(
+        program: &Program,
+        globals: I,
+        source_path: Option<Arc<std::path::PathBuf>>,
+        def_scope: DefScope,
+    ) -> CompileResult<CompiledModule> {
+        let mut compiler = Compiler::new(FunctionType::Script, String::new());
+        compiler.known_globals.borrow_mut().extend(globals);
+        compiler.def_scope = Some(def_scope);
+        Self::compile_script(compiler, program, source_path, None)
     }
 
     /// `compile_with_globals_from`, recording into `seen` every name the
@@ -430,15 +489,17 @@ impl Compiler {
         Self::compile_script(compiler, program, source_path, kernels)
     }
 
-    /// `compile_with_globals_from`, with the known globals given as a shared
-    /// set instead of an iterator copied into this compiler.
-    pub fn compile_with_base_globals_from(
+    /// `compile_function_with_globals`, with the known globals given as a
+    /// shared set instead of an iterator copied into this compiler.
+    pub fn compile_function_with_base(
         program: &Program,
         base: &GlobalNames,
         source_path: Option<Arc<std::path::PathBuf>>,
+        def_scope: DefScope,
     ) -> CompileResult<CompiledModule> {
         let mut compiler = Compiler::new(FunctionType::Script, String::new());
         compiler.base_globals = Some(base.clone());
+        compiler.def_scope = Some(def_scope);
         Self::compile_script(compiler, program, source_path, None)
     }
 
@@ -602,6 +663,7 @@ impl Compiler {
         mut compiler: Compiler,
         func: &crate::interpreter::value::Function,
     ) -> CompileResult<FunctionProto> {
+        compiler.def_scope = Some(DefScope::of(func));
         compiler.proto.namespace = namespace_of(func);
         compiler.proto.source_path = func
             .source_path
@@ -822,6 +884,7 @@ impl Compiler {
             is_captured: false,
             is_const,
             promoted: false,
+            hoisted: false,
         });
     }
 
@@ -873,6 +936,49 @@ impl Compiler {
                 .is_some_and(|base| base.contains(name))
     }
 
+    /// Whether a bare assignment to the global `name`, in a function, is made
+    /// to it: it exists, and is not younger than the `def` (the tree-walker's
+    /// rule, `Environment::assign`). A constant is assigned to raise.
+    fn assigns_global(&self, name: &str) -> bool {
+        if self.is_global_const(name) {
+            return true;
+        }
+        self.is_known_global(name)
+            && !self
+                .def_scope
+                .as_ref()
+                .is_some_and(|scope| scope.is_younger(name))
+    }
+
+    fn is_global_const(&self, name: &str) -> bool {
+        self.program_consts.borrow().contains(name)
+            || self
+                .def_scope
+                .as_ref()
+                .is_some_and(|scope| scope.is_const(name))
+    }
+
+    /// Whether `name` is a constant where the code being compiled reads it.
+    pub(crate) fn is_const_here(&self, name: &str) -> bool {
+        match self.visible_local(name) {
+            Some(local) => local.is_const,
+            None => self.is_global_const(name),
+        }
+    }
+
+    /// The local `name` is here: this function's, or one it would capture.
+    /// Resolves nothing: no upvalue is made, no pending declaration noted.
+    pub(crate) fn visible_local(&self, name: &str) -> Option<&Local> {
+        let mut current = Some(self);
+        while let Some(compiler) = current {
+            if let Some(slot) = compiler.resolve_local(name) {
+                return compiler.locals.get(slot as usize);
+            }
+            current = compiler.enclosing.as_deref();
+        }
+        None
+    }
+
     /// Declare the locals introduced by bare assignment (Soli's optional-`let`)
     /// in `body`, a function body about to be compiled. Must be called inside
     /// the body scope after parameters have been added. A candidate is skipped
@@ -898,7 +1004,7 @@ impl Compiler {
                 // `h()` for every later request (the tree-walker's
                 // `Environment::assign` makes the same choice).
                 self.resolve_local(name).is_none()
-                    && (!self.is_known_global(name)
+                    && (!self.assigns_global(name)
                         || crate::types::runtime_globals::is_shadowable_builtin(name))
                     && !self.enclosing_has_local(name)
             })
@@ -924,6 +1030,9 @@ impl Compiler {
         self.emit_nulls(hoisted.len(), line);
         for name in hoisted {
             self.add_local(name, false);
+            if let Some(local) = self.locals.last_mut() {
+                local.hoisted = true;
+            }
         }
     }
 
@@ -955,42 +1064,28 @@ impl Compiler {
         false
     }
 
-    pub fn declare_variable(
-        &mut self,
-        name: &str,
-        is_const: bool,
-        span: Span,
-    ) -> CompileResult<DeclareOutcome> {
+    pub fn declare_variable(&mut self, name: &str, is_const: bool) -> DeclareOutcome {
         if self.scope_depth == 0 {
-            return Ok(DeclareOutcome::Declared); // globals are handled differently
+            return DeclareOutcome::Declared; // globals are handled differently
         }
-        // Re-`let` of the same name in the same scope. The tree-walker allows
-        // it — `define_or_update` writes the existing binding — so refusing
-        // here demoted a whole handler for code that runs perfectly well, and
-        // two of this repo's own spec files do it.
-        //
-        // Only the unambiguous case is taken over: `let` on top of a
-        // non-`const` local, which means "assign". Anything involving `const`
-        // still refuses and falls back, because the tree-walker's behaviour
-        // there is not consistent enough to reproduce confidently — `const x =
-        // 1; let x = 2` keeps 1, while `const x = 1; const x = 2` gives 2. The
-        // engine that defines those semantics should keep defining them.
-        for (idx, local) in self.locals.iter().enumerate().rev() {
-            if local.depth != -1 && local.depth < self.scope_depth {
+        // The same name twice in one scope, as the tree-walker has it: a
+        // second `let` writes the binding, a `const` replaces it, and a `let`
+        // after a `const` changes nothing (the constant is read first).
+        let scope_depth = self.scope_depth;
+        for (idx, local) in self.locals.iter_mut().enumerate().rev() {
+            if local.depth != -1 && local.depth < scope_depth {
                 break;
             }
             if local.name == name {
-                if local.is_const || is_const {
-                    return Err(CompileError::new(
-                        format!("Variable '{}' already declared in this scope", name),
-                        span,
-                    ));
+                if local.is_const && !is_const {
+                    return DeclareOutcome::Keeps;
                 }
-                return Ok(DeclareOutcome::Reassigns(idx as u16));
+                local.is_const = is_const;
+                return DeclareOutcome::Reassigns(idx as u16);
             }
         }
         self.add_local(name.to_string(), is_const);
-        Ok(DeclareOutcome::Declared)
+        DeclareOutcome::Declared
     }
 
     pub fn resolve_local(&self, name: &str) -> Option<u16> {
@@ -1070,6 +1165,8 @@ impl Compiler {
         // the same local-vs-global decision for bare assignments.
         new_compiler.known_globals = self.known_globals.clone();
         new_compiler.base_globals = self.base_globals.clone();
+        new_compiler.program_consts = self.program_consts.clone();
+        new_compiler.def_scope = self.def_scope.clone();
         new_compiler.program_globals = self.program_globals.clone();
         new_compiler.program_variables = self.program_variables.clone();
         new_compiler.template_free_names = self.template_free_names.clone();
@@ -1517,7 +1614,7 @@ fn stack_effect(op: Op) -> i32 {
         // Reads push; stores leave the value in place (net 0).
         GetLocal(_) | GetGlobal(_) | GetUpvalue(_) => 1,
         // Pops `this` and pushes nil: a stub nothing emits.
-        SetLocal(_) | SetGlobal(_) | SetUpvalue(_) => 0,
+        SetLocal(_) | SetGlobal(_) | SetUpvalue(_) | AssignConst(_) => 0,
         DefineGlobal(_) | CloseUpvalue => -1,
         // Binary arithmetic / comparison: pop 2, push 1. Unary: pop 1, push 1.
         Add | Subtract | Multiply | Divide | Modulo => -1,
@@ -1560,7 +1657,7 @@ fn stack_effect(op: Op) -> i32 {
         // The array pushed; the argument replaced by the answer.
         LiteralArray(_) => 1,
         LiteralListIncludes(_, _) => 0,
-        ArrayPush | ShovelMember(_) | PushMethod | Spread | MatchLiteral => -1,
+        ArrayPush | ShovelMember(_) | ShovelConst(_) | PushMethod | Spread | MatchLiteral => -1,
         Range | GetIndex => -1,
         SetIndex => -2,
         // Objects.
@@ -4167,7 +4264,7 @@ mod stack_effect_tests {
     /// the frame: `Return`, `Loop`, `Throw`, `Rethrow`, `GetUpvalue`,
     /// `SetUpvalue`, `AppendUpvalue`, `AddAssignUpvalue`, `New`, `NewNamed`,
     /// `CallNamed`, `CallMethodById`, `CallSuperInit`, `CallSuperMethod`,
-    /// `GetSuper`, `ShovelMember`,
+    /// `GetSuper`, `ShovelMember`, `AssignConst`, `ShovelConst`,
     /// `Module`, `Inherit`, `Include`, `Extend`, `Method`, `StaticMethod`,
     /// `Field`, `StaticField`, `ConstField`, `StaticConstField`, `MarkPrivate`,
     /// `MarkProtected`, `EnumPayload`, `TemplateComponent`, `TemplatePartial`,

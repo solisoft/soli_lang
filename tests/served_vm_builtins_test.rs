@@ -1,4 +1,5 @@
-//! Builtins that call a block, in a served application, on the VM.
+//! What an action met on the VM alone, in a served application: builtins that
+//! call a block, `super.name`, constants, a global younger than the action.
 //!
 //! `respond_to` and `Factory` were known to the tree-walker alone: every
 //! action that used one failed on the VM, was re-run on the interpreter and
@@ -15,6 +16,8 @@ get("/formats", "probe#formats")
 get("/block", "probe#block")
 get("/listed", "probe#listed")
 get("/label", "probe#label")
+get("/fixed", "probe#fixed")
+get("/late", "probe#late")
 "#;
 
 const CONTROLLER: &str = r##"class BaseController < Controller
@@ -51,6 +54,24 @@ class ProbeController < BaseController
     render_json([row["x"] for row in rows])
   end
 
+  # GET /fixed
+  def fixed(req)
+    outcome = "reassigned"
+    try
+      PROBE_LIMIT = 9
+    catch e
+      outcome = "#{e}"
+    end
+    {"status": 200, "body": "#{PROBE_LIMIT} #{outcome.split(" at ").first}"}
+  end
+
+  # GET /late
+  def late(req)
+    probe_current = "entry"
+    Pages.render
+    {"status": 200, "body": probe_current}
+  end
+
   # GET /label
   def label(req)
     {"status": 200, "body": label_of}
@@ -58,6 +79,19 @@ class ProbeController < BaseController
 
   def label_of
     "probe+" + super.label_of
+  end
+end
+"##;
+
+/// Two functions that each assign `probe_current`, then a global of that name.
+const MODELS: &str = r##"const PROBE_LIMIT = 5
+
+class Pages
+  static def render
+    ["a"].map do |x|
+      probe_current = "set by Pages"
+      x
+    end
   end
 end
 "##;
@@ -116,13 +150,20 @@ fn get(server: &Server, path: &str, accept: &str) -> Result<String, Box<dyn Erro
 }
 
 #[test]
-fn builtins_that_call_a_block_run_on_the_vm() -> TestResult {
+fn actions_run_on_the_vm_as_on_the_tree_walker() -> TestResult {
     let dir = tempfile::tempdir()?;
     write(dir.path(), "config/routes.sl", ROUTES)?;
     write(
         dir.path(),
         "app/controllers/probe_controller.sl",
         CONTROLLER,
+    )?;
+    write(dir.path(), "app/models/pages.sl", MODELS)?;
+    // Loaded after the controllers: a global younger than their methods.
+    write(
+        dir.path(),
+        "config/routes.sl",
+        &format!("{ROUTES}\nprobe_current = \"a global\"\n"),
     )?;
     let server = serve(dir.path())?;
 
@@ -138,6 +179,11 @@ fn builtins_that_call_a_block_run_on_the_vm() -> TestResult {
         }
         assert_eq!(get(&server, "/listed", "application/json")?, "[1,2]");
         assert_eq!(get(&server, "/label", "text/html")?, "probe+base");
+        assert_eq!(
+            get(&server, "/fixed", "text/html")?,
+            "5 Type error: cannot reassign constant 'PROBE_LIMIT'"
+        );
+        assert_eq!(get(&server, "/late", "text/html")?, "entry");
     }
 
     let metrics = get(&server, "/_metrics", "text/plain")?;

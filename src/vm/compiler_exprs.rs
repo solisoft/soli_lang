@@ -577,6 +577,13 @@ impl Compiler {
         // variable is still read first, as for any binary operator.
         if op == BinaryOp::Shovel {
             if let ExprKind::Variable(name) = &left.kind {
+                if self.is_const_here(name) {
+                    self.compile_expr(left)?;
+                    self.compile_expr(right)?;
+                    let idx = self.add_string_constant(name);
+                    self.emit(Op::ShovelConst(idx), line);
+                    return Ok(());
+                }
                 let append = match self.resolve_variable(name) {
                     VariableAccess::Local(slot) => Op::AppendLocal(slot),
                     VariableAccess::Upvalue(idx) => Op::AppendUpvalue(idx),
@@ -628,6 +635,57 @@ impl Compiler {
             UnaryOp::Not => self.emit(Op::Not, line),
         };
         Ok(())
+    }
+
+    /// `defined("name")` and `const_get("name")` of a local: compiled, since
+    /// the natives see only the globals. A local declared at function entry
+    /// counts as defined once it holds something. Answers whether it compiled
+    /// the call.
+    fn compile_local_lookup(
+        &mut self,
+        callee: &Expr,
+        arguments: &[Argument],
+        line: usize,
+    ) -> CompileResult<bool> {
+        let (ExprKind::Variable(function), [Argument::Positional(argument)]) =
+            (&callee.kind, arguments)
+        else {
+            return Ok(false);
+        };
+        let ExprKind::StringLiteral(name) = &argument.kind else {
+            return Ok(false);
+        };
+        if self.template_mode || !matches!(function.as_str(), "defined" | "const_get") {
+            return Ok(false);
+        }
+        // Slots the compiler keeps for itself have no name, or one of these.
+        if name.is_empty() || name.starts_with("__") {
+            return Ok(false);
+        }
+        if self.visible_local(function).is_some()
+            || self.program_globals.borrow().contains(function)
+        {
+            return Ok(false);
+        }
+        let Some(local) = self.visible_local(name) else {
+            return Ok(false);
+        };
+        let hoisted = local.hoisted;
+        let defined = function == "defined";
+        if defined && !hoisted {
+            self.emit(Op::True, line);
+            return Ok(true);
+        }
+        match self.resolve_variable(name) {
+            VariableAccess::Local(slot) => self.emit(Op::GetLocal(slot), line),
+            VariableAccess::Upvalue(idx) => self.emit(Op::GetUpvalue(idx), line),
+            VariableAccess::Global(_) => return Ok(false),
+        };
+        if defined {
+            self.emit(Op::Null, line);
+            self.emit(Op::NotEqual, line);
+        }
+        Ok(true)
     }
 
     /// Write a view's output: `arg`, escaped or raw, to the page. The ops push
@@ -709,6 +767,10 @@ impl Compiler {
                 self.emit(Op::Null, line);
                 return Ok(());
             }
+        }
+
+        if self.compile_local_lookup(callee, arguments, line)? {
+            return Ok(());
         }
 
         // Special case: JSON.parse() and JSON.stringify()
@@ -1297,6 +1359,11 @@ impl Compiler {
             }
         }
         match &target.kind {
+            ExprKind::Variable(name) if self.is_const_here(name) => {
+                self.compile_expr(value)?;
+                let idx = self.add_string_constant(name);
+                self.emit(Op::AssignConst(idx), line);
+            }
             ExprKind::Variable(name) => {
                 // `name = name + <expr>` (and `name += <expr>`, desugared to
                 // it): one op reads, adds and stores, so a string grows in
