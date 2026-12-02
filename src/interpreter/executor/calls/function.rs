@@ -378,7 +378,9 @@ impl Interpreter {
         }
         while arguments.len() < full_arity {
             if let Some(default_expr) = method.param_default_value(arguments.len()) {
-                let default_value = self.evaluate(default_expr)?;
+                let this = Value::Instance(inst.clone());
+                let default_value =
+                    self.evaluate_param_default(method, default_expr, Some(this), &arguments)?;
                 arguments.push(default_value);
             } else {
                 return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));
@@ -2507,7 +2509,8 @@ impl Interpreter {
                     if let Some(named_val) = named_args.get(param_name) {
                         final_args.push(named_val.clone());
                     } else if let Some(default_expr) = func.param_default_value(i) {
-                        let default_value = self.evaluate(default_expr)?;
+                        let default_value =
+                            self.evaluate_param_default(&func, default_expr, None, &final_args)?;
                         final_args.push(default_value);
                     } else {
                         return Err(RuntimeError::wrong_arity(
@@ -2648,7 +2651,13 @@ impl Interpreter {
                                 if let Some(named_val) = named_args.get(param_name) {
                                     method_args.push(named_val.clone());
                                 } else if let Some(default_expr) = func.param_default_value(i) {
-                                    let default_value = self.evaluate(default_expr)?;
+                                    let this = Value::Instance(inst.clone());
+                                    let default_value = self.evaluate_param_default(
+                                        &func,
+                                        default_expr,
+                                        Some(this),
+                                        &method_args,
+                                    )?;
                                     method_args.push(default_value);
                                 } else {
                                     return Err(RuntimeError::wrong_arity(
@@ -2751,7 +2760,8 @@ impl Interpreter {
                     if block_index == Some(arguments.len()) {
                         arguments.push(Value::Null);
                     } else if let Some(default_expr) = func.param_default_value(arguments.len()) {
-                        let default_value = self.evaluate(default_expr)?;
+                        let default_value =
+                            self.evaluate_param_default(&func, default_expr, None, &arguments)?;
                         arguments.push(default_value);
                     } else {
                         return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));

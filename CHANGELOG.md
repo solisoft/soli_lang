@@ -18,6 +18,7 @@
   - `user.roles << role` on a relation failed;
   - a native that rescues its block's error (`assert_raises`, for one) left the dead block's frame behind;
   - a class declared in a function could not inherit from another, nor name itself.
+- **A parameter's default reads the call it belongs to (tree-walker).** It was evaluated among the caller's locals: `def c(x, y = x)`, called from a method whose own `x` was 100, gave `y` 100, and raised `Undefined variable 'x'` when the caller had none. A default now sees the parameters before it, `this`, and what the function closes over, as on the VM. A default is also filled in when a job or a mailer calls the method.
 - **`respond_to(req) do |format| … end`** works, as the parenthesised form with a function did; it answered 500 on both engines.
 - **A `grouped` block answers the record or nil** when its last expression is a read, not the pending read: `assert_null(grouped(fn() { Post.find_by(…) }))` failed with "expected nil, got null".
 

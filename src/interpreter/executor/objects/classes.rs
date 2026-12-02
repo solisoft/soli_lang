@@ -281,7 +281,7 @@ impl Interpreter {
     ) -> RuntimeResult<()> {
         if let Some(ctor) = class.find_constructor() {
             let ctor_args =
-                self.bind_constructor_args(&ctor, positional_args, &named_args, span)?;
+                self.bind_constructor_args(&ctor, instance, positional_args, &named_args, span)?;
             let mut ctor_env = Environment::for_call_of(&ctor);
             ctor_env.define("this".to_string(), Value::Instance(instance.clone()));
             for (param, value) in ctor.params.iter().zip(ctor_args) {
@@ -312,6 +312,7 @@ impl Interpreter {
     fn bind_constructor_args(
         &mut self,
         ctor: &crate::interpreter::value::Function,
+        instance: &Rc<RefCell<Instance>>,
         positional_args: Vec<Value>,
         named_args: &HashMap<String, Value>,
         span: Span,
@@ -346,7 +347,9 @@ impl Interpreter {
             if let Some(named_val) = named_args.get(*param_name) {
                 ctor_args.push(named_val.clone());
             } else if let Some(default_expr) = ctor.param_default_value(i) {
-                let default_value = self.evaluate(default_expr)?;
+                let this = Value::Instance(instance.clone());
+                let default_value =
+                    self.evaluate_param_default(ctor, default_expr, Some(this), &ctor_args)?;
                 ctor_args.push(default_value);
             } else {
                 return Err(RuntimeError::wrong_arity(

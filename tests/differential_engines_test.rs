@@ -62,6 +62,14 @@ const CASES: &[(&str, &str)] = &[
         "a_class_local_to_a_function_inherits_from_another",
         "def f\n  class Base\n    def hi\n      \"base\"\n    end\n    static def make\n      Base.new\n    end\n  end\n  class Derived < Base\n    def hi\n      \"derived \" + super.hi()\n    end\n  end\n  print(Derived.new.hi, Base.make.hi)\nend\nf()\nf()",
     ),
+    (
+        "a_parameter_default_reads_the_call_not_the_caller",
+        "def c(x, y = x)\n  print(x, y)\nend\ndef caller\n  x = 100\n  c(1)\n  c(2, 3)\nend\ncaller()\ndef a(xs, ys = [x * 2 for x in xs], zs = ys.map { |v| v + 1 })\n  print(xs, ys, zs)\nend\na([1, 2])\na([1], zs: 5)\ndef k(a, b = a + 1, c = b + 1)\n  print(a, b, c)\nend\nk(1)\nk(1, c: 9)\nk(b: 4, a: 2)\ndef outer\n  n = 10\n  def g(x, y = x + n)\n    x + y\n  end\n  print(g(1))\nend\nouter()\ndef blk(x, y = x, &b)\n  print(b(x, y))\nend\nblk(1) { |a, b| a + b }\ndef opt(h = {}, l = [])\n  h[\"n\"] = 1\n  l << 1\n  print(h, l)\nend\nopt()\nopt()\ndef boom(x, y = missing_name)\n  y\nend\nx = 5\nprint((boom(1) rescue \"raised\"), x)",
+    ),
+    (
+        "a_method_parameter_default_reads_this",
+        "class P\n  base: Int\n  new(base, double = base * 2)\n    @base = double\n  end\n  def m(x, y = @base + x)\n    print(x, y)\n  end\n  def mm(x, y = helper(x))\n    print(x, y)\n  end\n  def self_call\n    x = 1000\n    m(1)\n  end\n  def helper(x)\n    \"h#{x}\"\n  end\n  static def s(x, y = x + 1)\n    print(x, y)\n  end\nend\nclass Q < P\n  new(base, double = base * 3)\n    super(base, double)\n  end\n  def m(x, y = x - 1)\n    super.m(x)\n    super.m(x, y)\n  end\nend\nbase = 55\np = P.new(4)\np.m(1)\np.m(1, y: 8)\np.mm(3)\np.self_call\nP.s(1)\nP.s(x: 5)\nQ.new(1).m(1)\nnew P(base: 3).m(2)",
+    ),
     // --- #627: NaN sorts last, the same way on both engines ---
     (
         "sort_with_nan",

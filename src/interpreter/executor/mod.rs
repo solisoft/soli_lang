@@ -825,6 +825,46 @@ impl Interpreter {
         result
     }
 
+    /// The value of a parameter's default, for a call of `func` whose earlier
+    /// parameters are `bound`. Evaluated in a scope of the call, as the VM
+    /// does: it reads `this`, the parameters before it and what the function
+    /// closes over, not the caller's locals.
+    pub(crate) fn evaluate_param_default(
+        &mut self,
+        func: &Function,
+        default: &Expr,
+        this: Option<Value>,
+        bound: &[Value],
+    ) -> RuntimeResult<Value> {
+        if matches!(
+            default.kind,
+            ExprKind::IntLiteral(_)
+                | ExprKind::FloatLiteral(_)
+                | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_)
+                | ExprKind::Null
+        ) {
+            return self.evaluate(default);
+        }
+        let mut env = Environment::for_call_of(func);
+        if let Some(this) = this {
+            env.define("this".to_string(), this);
+        }
+        for (param, value) in func.params.iter().zip(bound) {
+            env.define(param.name.clone(), value.clone());
+        }
+        if let Some(ref superclass) = func.defining_superclass {
+            env.define(
+                "__defining_superclass__".to_string(),
+                Value::Class(superclass.clone()),
+            );
+        }
+        let caller = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(env)));
+        let value = self.evaluate(default);
+        self.environment = caller;
+        value
+    }
+
     /// Call a function with the given arguments and return the result.
     pub(crate) fn call_function(
         &mut self,
@@ -845,8 +885,18 @@ impl Interpreter {
         &mut self,
         func: &Function,
         this: Option<Value>,
-        arguments: Vec<Value>,
+        mut arguments: Vec<Value>,
     ) -> RuntimeResult<Value> {
+        // A caller that checked no arity (a job, a mailer, an event) leaves
+        // the defaults to fill.
+        while arguments.len() < func.params.len() {
+            let Some(default) = func.param_default_value(arguments.len()) else {
+                break;
+            };
+            let value = self.evaluate_param_default(func, default, this.clone(), &arguments)?;
+            arguments.push(value);
+        }
+
         // A native kernel answers first; when it declines (an overflow, an
         // argument of another type, …) the body below runs as if it had none,
         // and raises whatever it raises. Not under coverage: a line a kernel

@@ -1682,6 +1682,14 @@ print(greet("Alice"));              # "Hello, Alice!"
 print(greet("Bob", "Hi"));          # "Hi, Bob!"
 print(greet("Charlie", "Welcome")); # "Welcome, Charlie!"
 
+# A default is evaluated at each call that needs it, and can read the parameters
+# before it
+def area(width: Int, height: Int = width) -> Int
+  width * height
+end
+
+print(area(3));                     # 9
+
 # Optional parameters
 def create_user(name: String, email: String = null, role: String = "user") -> Hash
   user = {"name": name, "role": role};
