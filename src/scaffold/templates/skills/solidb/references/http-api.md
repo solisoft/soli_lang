@@ -690,6 +690,12 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
   "failed":0,"orphans":[{"foreign_key":"fk_customer","field":"customer",
   "references":"customers","count":2,"sample":[…]}]}`; nothing is taken
   back. Combines with `mode=upsert`.
+- Import timestamps: an import stamps `_created_at` / `_updated_at` with
+  the time of the import, whatever the documents carry — so through 3.3.0
+  a `solidb-restore` gave every document the restore's time. After 3.3.0
+  (card #1185, from the test suite) `…/import?timestamps=keep` keeps the
+  RFC 3339 times a document has (insert only; `mode=upsert` stamps now),
+  and `solidb-restore` sends it.
 - Both ends at once (build after 2.13.0): `POST …/foreign-keys/ends`
   `{"from":"people","to":"firms","on_delete":"cascade"}` → `201
   {"from":{…"fk_from"…},"to":{…"fk_to"…}}`; both or neither (checked by
