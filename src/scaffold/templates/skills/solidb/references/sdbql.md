@@ -168,7 +168,15 @@ FOR x IN 1..100 COLLECT AGGREGATE p = PERCENTILES(x, [50, 95, 99]), m = MEDIAN(x
 
 A float among DEC_* values fails the query as DEC_SUM does; `DEC_AVG(x, 40)`
 → `500 "DEC_AVG: the scale must be an integer from 0 to 28 …"`;
-`PERCENTILES(x, 95)` → `500 "PERCENTILES: the ranks are an array …"`. All
+`PERCENTILES(x, 95)` → `500 "PERCENTILES: the ranks are an array …"`.
+`APPROX_PERCENTILE(x, p)` / `APPROX_PERCENTILES(x, [p, …])` (card #1142,
+same build) are AGGREGATEs from a sketch: within 1 % of the value at rank
+`round(p/100·(n−1))`, bounded memory per group, mergeable (parallel, ROLLUP,
+shards). `FOR x IN 1..100 COLLECT AGGREGATE p = APPROX_PERCENTILE(x, 95), ps =
+APPROX_PERCENTILES(x, [50, 99]), exact = PERCENTILE(x, 95)` →
+`p 94.64…, ps [50.91…, 98.50…], exact 95.0`. Not faster than PERCENTILE
+(31 ms each over 1M rows); use it when the groups are many or large. The
+scalar `APPROX_PERCENTILE(array, p)` stays exact. All
 of them merge exactly (parallel scans, ROLLUP / CUBE); the DEC_ ones are
 also sent by shards.
 
@@ -347,6 +355,27 @@ FOR e IN emp SORT e._key
   RETURN {k: e._key, r: RANK() OVER (ORDER BY e.salary DESC), s: SUM(e.salary) OVER (PARTITION BY e.dept)}
 -- ann r1 s180.0, bob r2, cid r4 s130.0, dee r3
 ```
+
+Frames (after 3.2.0, observed 2026-12-02 on a build of `main`, card #1141): `ROWS | RANGE BETWEEN <bound> AND <bound>`,
+or `ROWS <bound>` for `… AND CURRENT ROW`; bounds `UNBOUNDED PRECEDING`,
+`n PRECEDING`, `CURRENT ROW`, `n FOLLOWING`, `UNBOUNDED FOLLOWING`. For SUM,
+AVG, COUNT, MIN, MAX, FIRST_VALUE, LAST_VALUE, NTH_VALUE. `RANGE` offsets are
+distances on the one ORDER BY key, a number or a date (`"2d"`, `"1h"`, or ms);
+null keys are peers of each other only. Without a frame nothing changed
+(from the partition start to the current row with ORDER BY).
+
+```sdbql
+FOR d IN [{at: "2026-12-01", v: 1}, {at: "2026-12-02", v: 2}, {at: "2026-12-04", v: 4}, {at: "2026-12-05", v: 8}]
+  SORT d.at
+  RETURN {v: d.v,
+          last2d: SUM(d.v) OVER (ORDER BY d.at RANGE BETWEEN "2d" PRECEDING AND CURRENT ROW),
+          avg3: AVG(d.v) OVER (ORDER BY d.at ROWS 2 PRECEDING),
+          around: MAX(d.v) OVER (ORDER BY d.at ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)}
+-- last2d 1, 3, 6, 12; avg3 1.0, 1.5, 2.33…, 4.67…; around 2, 4, 8, 8
+```
+`ROWS BETWEEN CURRENT ROW AND 1 PRECEDING` → `400 "A window frame must not
+start after it ends …"`; RANGE with an offset and two ORDER BY keys is a
+parse error too. Through 3.2.0 `ROWS`/`RANGE` in OVER were parse errors.
 
 ### QUALIFY, SAMPLE, EXPLAIN (3.1.0)
 

@@ -68,6 +68,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `DEC_SPLIT("10", 3)`, `DEC_SPLIT("100", [50, 30, 20])`, `DEC_SPLIT("0.05", 3)`, `DEC_SPLIT("-10", 3)` | `["3.33","3.33","3.34"]`, `["50.00","30.00","20.00"]`, `["0.01","0.02","0.02"]`, `["-3.33","-3.33","-3.34"]` (after 3.1.2, card #1139: parts of scale 2 by default that add up exactly; extra cents to the largest remainders, the last parts on a tie; `DEC_SPLIT("10.005", 3)` → `500 "… has more digits than the scale 2; round it first"`) |
 | `LET a = ["9.00", "100.00", "-12.50", null]` then `MAX(a)`, `DEC_MAX(a)`, `DEC_MIN(a)`, `DEC_AVG(a)`, `DEC_AVG(a, 2)`, `DEC_ABS("-12.50")`, `DEC_NEG("12.50")` | `"9.00"` (**text order**: "9" > "1"), `"100.00"`, `"-12.50"`, `"32.166666666666666666666666667"`, `"32.17"`, `"12.50"`, `"-12.50"` (after 3.2.0, observed 2026-12-02 on a build of `main`: DEC_MIN/DEC_MAX compare as decimals and return the value as given; `DEC_AVG(arr, scale?, mode?)` keeps at least the digits its values had (`["10.00","20.00"]` → `"15.00"`); a float → `500 "DEC_MAX: 1.5 is a float …"`) |
 | `DEC_FORMAT("12345.6")`, `DEC_FORMAT("1234567.125", 2, "fr")`, `DEC_FORMAT("2.665", 2, null, "half_up")`, `NUMBER_FORMAT("98765432109876543.21", 2)` | `"12,345.60"`, `"1 234 567,12"` (narrow no-break spaces; half_even by default), `"2.67"`, `"98,765,432,109,876,543.21"` (after 3.2.0, observed 2026-12-02 on a build of `main`: `DEC_FORMAT(x, decimals = 2, locale \| {decimal, thousands}, mode?)`; NUMBER_FORMAT now also takes a decimal as text and formats its digits, no float in between) |
+| `FOR a IN ["100.00", "9.00", "-1", "10.5"] SORT a RETURN a`, the same with `SORT DEC_KEY(a)` | `["-1","10.5","100.00","9.00"]` (text order), `["-1","9.00","10.5","100.00"]` (after 3.2.0, observed 2026-12-02 on a build of `main`, card #1143: a key that sorts as the decimal; "2.5" and "2.50" share it) |
 | `SUM([])`, `AVG([])`, `MAX([])` | `-0.0`, `null`, `null` (since 2.9.5 `SUM([])` → `0`) |
 | `SUM` of ten `0.1`, `AVG([0.1,0.2,0.3])` | `1.0`, `0.19999999999999998` after 2.7.3 (exact sum, rounded once; through 2.7.3 a running f64 sum: `0.9999999999999999`, `0.20000000000000004`). Also in `COLLECT … AGGREGATE`. `+` still rounds each step: `0.1 + 0.2` → `0.30000000000000004` |
 | `SUM(FOR … RETURN …)` over zero rows | `-0.0` (since 2.9.5: `0`) |
@@ -109,6 +110,7 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `SCAN([1,2,3,4], (acc, x) -> acc + x, 0)` | `[1,3,6,10]` (after 3.2.0, observed 2026-12-02 on a build of `main`: REDUCE keeping each step, the initial value not in it) |
 | `SUM_BY([{q:2,p:10},{q:1,p:5.5}], i -> i.q * i.p)` | `25.5` (after 3.2.0, observed 2026-12-02 on a build of `main`: SUM's exact arithmetic without the MAP array; a path string works too) |
 | `PARTITION([1,2,3,4], x -> x % 2 == 0)`, `[1,2,3] \|> PARTITION(x -> x > 1)` | `{pass:[2,4], fail:[1,3]}`, `{pass:[2,3], fail:[1]}` (after 3.2.0, observed 2026-12-02 on a build of `main`: one pass; `PARTITION BY` in `OVER` unchanged) |
+| `LET items = [{n:"a",s:3},{n:"b",s:9},{n:"c",s:9},{n:"d",s:1}]` then `TOP_K(items, 2, i -> i.s)[*].n`, `TOP_K(items, 2, "s", "asc")[*].n`, `TOP_K([5, 1, 4], 2)` | `["b","c"]`, `["d","a"]`, `[5,4]` (after 3.2.0, observed 2026-12-02 on a build of `main`, card #1144: largest first by default, ties in input order, O(n + k log k); measured 35 ms less than `TAKE(SORT_BY(…), 10)` on 200k) |
 | `FIND([5,6,7], x -> x > 5)` | `6` |
 | `EVERY([1,2], x -> x > 0)` / `ALL(…)` | `true` |
 | `SOME([1,2], x -> x > 1)` | `true` (`ANY(` is taken by the quantifier syntax — parse error) |
@@ -148,6 +150,10 @@ Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
 | `LET u = {nickname: "  ", name: "Ann", phone: null, tags: [1, null]}` then `COALESCE(u.nickname, u.name)`, `COALESCE_EMPTY(u.nickname, u.name)`, `BLANK_TO_NULL(u.nickname)`, `COMPACT(u)`, `COMPACT(u, true)` | `"  "`, `"Ann"`, `null`, `{nickname:"  ", name:"Ann", tags:[1,null]}`, `{…, tags:[1]}` (after 3.2.0, observed 2026-12-02 on a build of `main`: COALESCE_EMPTY skips null, blank text, `[]`, `{}`; COMPACT drops null array items / null-valued keys, deep with `true`) |
 | `FLATTEN_OBJECT({a: {b: 1, c: {d: [1]}}, e: {}})`, `UNFLATTEN_OBJECT({"a.b": 1, "a.c": 2})`, `FLATTEN_OBJECT({a: {b: 1}}, "_")` | `{"a.b":1, "a.c.d":[1], "e":{}}`, `{a:{b:1, c:2}}`, `{"a_b":1}` (after 3.2.0, observed 2026-12-02 on a build of `main`: arrays and empty objects are values, so they round-trip; `UNFLATTEN_OBJECT({"a": 1, "a.b": 2})` → `500 "… 'a' is both a value and an object"`) |
 | `IS_IP("10.1.2.3")`, `IS_IP("2001:db8::1", 4)`, `IS_IP("10.01.2.3")`, `IS_IPV6("::1")`, `CIDR_CONTAINS("10.0.0.0/8", "10.200.3.4")`, `CIDR_CONTAINS(["10.0.0.0/8", "172.16.0.0/12"], "172.20.1.1")`, `CIDR_CONTAINS("10.0.0.0/8", "::ffff:10.0.0.1")`, `CIDR_CONTAINS("10.0.0.0/8", "nope")` | `true`, `false`, `false` (no leading zeros), `true`, `true`, `true`, `true`, `false` (after 3.2.0, observed 2026-12-02 on a build of `main`: IPv4 and IPv6; a bad address is in no network, a bad network → `500 "CIDR_CONTAINS: '10.0.0.0/33' is not a network …"`) |
+| `NORMALIZE_PHONE("06 12 34 56 78", "FR")`, `NORMALIZE_PHONE("06 1234 5678", "IT")`, `NORMALIZE_PHONE("0612345678", "FR", "international")`, `NORMALIZE_PHONE("0612345678")`, `IS_PHONE("+44 20 7946 0958")`, `PHONE_COUNTRY("+44 20 7946 0958")` | `"+33612345678"`, `"+390612345678"` (Italy keeps its 0), `"+33 6 12 34 56 78"`, `null` (no + and no country), `true`, `"GB"` (after 3.2.0, observed 2026-12-02 on a build of `main`, card #1146: libphonenumber's plans; formats e164, international, national, rfc3966) |
+| `JSON_PATCH({a: 1, b: [1]}, [{op: "replace", path: "/a", value: 2}, {op: "add", path: "/b/-", value: 3}])`, `MERGE_PATCH({a: 1, b: {c: 2, d: 3}}, {b: {c: null}})`, `RENAME_KEYS({fname: "Ann", x: 1}, {fname: "first_name"})` | `{a:2, b:[1,3]}`, `{a:1, b:{d:3}}`, `{first_name:"Ann", x:1}` (after 3.2.0, observed 2026-12-02 on a build of `main`: RFC 6902 all or nothing — a failed `test` → `500 "JSON_PATCH: operation 0 (…): Test operation failed"`; RFC 7386 merge, null removes) |
+| `UUIDV7_TIMESTAMP("0190163d-8694-739b-aea5-966c26f8ad91")`, `ULID_TIMESTAMP("01ARZ3NDEKTSV4RRFFQ69G5FAV")`, `UUIDV7_TIMESTAMP(UUID_V4())` | `1718360049300`, `1469922850259`, `null` (after 3.2.0, observed 2026-12-02 on a build of `main`: ms since the epoch, from the id itself) |
+| `SEMVER_COMPARE("1.10.0", "1.9.0")`, `SEMVER_COMPARE("1.0.0-rc.1", "1.0.0")`, `SEMVER_SATISFIES("1.4.2", "^1.2.0")`, `SEMVER_SATISFIES("2.0.0", "^1.2.0 \|\| >=3")`, `SEMVER_SATISFIES("1.3.0-beta", "^1.2.0")` | `1`, `-1`, `true`, `false`, `false` (after 3.2.0, observed 2026-12-02 on a build of `main`: npm ranges `^ ~ >= < x * a - b \|\|`; a pre-release only where a comparator of that version has one; a version that does not parse → false / null, a bad range → error) |
 | `IF(1 > 0, "y", "n")` | `"y"` |
 
 ### Dates
@@ -171,6 +177,7 @@ string results are ISO 8601 with milliseconds and `Z`.
 | `DATE_BUSINESS_DAYS("2026-12-07", "2026-12-14")`, `DATE_BUSINESS_DAYS("2026-12-21", "2027-01-04", ["2026-12-25", "2027-01-01"])`, `DATE_BUSINESS_DAYS("2026-12-14", "2026-12-07")`, `DATE_ADD_BUSINESS_DAYS("2026-12-24T09:00:00Z", 2, ["2026-12-25"])`, `DATE_ADD_BUSINESS_DAYS("2026-12-14T08:00:00Z", -1)` | `5` (Mon → next Mon, `[start, end)` like DATE_DIFF, **not** Excel's inclusive NETWORKDAYS), `8`, `-5`, `"2026-12-29T09:00:00.000Z"`, `"2026-12-11T08:00:00.000Z"` (after 3.2.0, observed 2026-12-02 on a build of `main`: `(…, holidays?, timezone?, weekend?)`; weekend as DATE_DAYOFWEEK numbers, `[0, 6]` by default, `[5, 6]` for Fri–Sat; holidays as `"YYYY-MM-DD"`; the wall-clock time is kept) |
 | `DATE_AGE("1990-06-15", "2026-12-02")`, `DATE_AGE("2024-02-29", "2025-02-28")`, `DATE_AGE("2024-02-29", "2025-03-01")` | `{years:36, months:5, days:17}`, `{years:0, months:11, days:30}`, `{years:1, months:0, days:1}` (after 3.2.0, observed 2026-12-02 on a build of `main`: `DATE_AGE(start, at = now, timezone?)`; a month is complete on the same day of the month) |
 | `LET d = [100, 120, 90, 150, null, 130]` then `MOVING_AVG(d, 3)`, `MOVING_AVG(d, 3, 3)`, `EMA([10, 20, 30], 0.5)`, `EMA([10, 20, 30], 3)`, `PCT_CHANGE([100, 110, 99, 0, 5])`, `PCT_CHANGE([100, 50, 200, 100], 2)`, `CUMULATIVE_SUM([1, 2, null, 3])`, `CUMULATIVE_SUM(["100.00", "-30.10", "5.05"])` | `[100.0,110.0,103.33333333333333,120.0,120.0,140.0]` (nulls skipped in the window), `[null,null,103.33…,120.0,null,null]` (3 values at least), `[10.0,15.0,22.5]`, the same (span 3 = alpha 0.5), `[null,10.0,-10.0,-100.0,null]` (**percent**, null from 0), `[null,null,100.0,100.0]`, `[1,3,3,6]`, `["100.00","69.90","74.95"]` (exact, text) (after 3.2.0, observed 2026-12-02 on a build of `main`: as long as the input; `{t, v}` objects come back as the same objects in time order with `v` replaced; `MOVING_AVG(series, "7d")` windows by time, `t` in ms) |
+| `SESSIONIZE([{at: "2026-12-01T10:00:00Z"}, {at: "2026-12-01T10:10:00Z"}, {at: "2026-12-01T11:00:00Z"}], "30m", "at")[*].count` | `[2, 1]` (after 3.2.0, observed 2026-12-02 on a build of `main`, card #1145: `[{start, end, duration, count, events}]`; time at the path or t/ts/time/at, ms or a date) |
 
 ### Geo, vector, fulltext
 
@@ -187,6 +194,8 @@ inside `RETURN` or a `LET` (see sdbql.md). Not callable as plain functions.
 Written directly in a `FILTER` they drop every row and raise nothing
 (2.15.0 and after 3.0.0). Since 3.1.0 they are also numbered
 inside `QUALIFY`, on the pre-filter rows.
+After 3.2.0 they take frames (`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW`,
+`RANGE BETWEEN "7d" PRECEDING AND CURRENT ROW`): see sdbql.md.
 
 ### `GROUPING` (3.1.0; observed 2026-11-24 on a build of the working tree)
 
@@ -220,7 +229,7 @@ is confirmed.
   LEVENSHTEIN_MATCH SIMILARITY FUZZY_MATCH NGRAM_MATCH JACCARD SEMANTIC
 - **Math / aggregate:** ABS ACOS ASIN ATAN ATAN2 AVERAGE AVG CBRT CEIL CEILING
   CLAMP COS COUNT_DISTINCT COUNT_UNIQUE UNIQUE_COUNT DEG DEGREES EXP EXP2 FLOOR
-  DEC_ABS DEC_ADD DEC_AVG DEC_CMP DEC_DIV DEC_FORMAT DEC_MAX DEC_MIN DEC_MUL DEC_NEG DEC_ROUND DEC_SPLIT DEC_SUB DEC_SUM GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
+  DEC_ABS DEC_ADD DEC_AVG DEC_CMP DEC_DIV DEC_FORMAT DEC_KEY DEC_MAX DEC_MIN DEC_MUL DEC_NEG DEC_ROUND DEC_SPLIT DEC_SUB DEC_SUM GCD GREATEST HYPOT LCM LEAST LN LOG LOG10 LOG2 MAX MAXIMUM MEDIAN MIN MINIMUM MOD PERCENTILE
   PERCENTILES SAFE_DIV WIDTH_BUCKET HISTOGRAM QUANTILE PI POW POWER PRODUCT RAD RADIANS RAND RAND_INT RANDOM RANDOM_INT
   ROUND SIGN SIN SQRT STDDEV STDDEV_POP STDDEV_POPULATION STDDEV_SAMP
   STDDEV_SAMPLE SUM TAN TRUNC TRUNCATE VARIANCE VAR_POP VARIANCE_POPULATION
@@ -231,21 +240,23 @@ is confirmed.
   MINUS MODE NTH OUTERSECTION PAIRWISE POP POSITION PUSH RANGE REMOVE_NTH
   REMOVE_VALUE REMOVE_VALUES SHIFT SHUFFLE SKIP SLICE SORTED SORTED_DESC
   SORTED_UNIQUE SYMDIFF TAKE TRANSPOSE UNION UNION_DISTINCT UNIQUE UNSHIFT ZIP
-  ZIP_OBJECT SLIDING_WINDOW SUM_BY
+  ZIP_OBJECT SLIDING_WINDOW SUM_BY TOP_K
 - **Lambda:** MAP FILTER FLAT_MAP REDUCE FIND GROUP_BY SORT_BY KEY_BY DISTINCT_BY COUNT_BY
   MIN_BY MAX_BY WINDOW_BY EVERY ALL SOME NONE MAP_KEYS MAP_VALUES FILTER_KEYS
-  SCAN SUM_BY PARTITION
+  SCAN SUM_BY PARTITION TOP_K
 - **Object / misc:** ATTRIBUTES KEYS VALUES ENTRIES FROM_ENTRIES MERGE
   MERGE_RECURSIVE DEEP_MERGE DIFF GET HAS KEEP KEEP_RECURSIVE UNSET
   UNSET_RECURSIVE SET_PATH UNSET_PATH REDACT MATCHES VALUE PARSE_URL
   QUERY_STRING PARSE_IDENTIFIER PARSE_COLLECTION PARSE_KEY COALESCE NOT_NULL
   NULLIF IF ASSERT TRY APPLY CALL IN_RANGE EXISTS HASH CRC32 FNV64
   IPV4_FROM_NUMBER IPV4_TO_NUMBER COALESCE_EMPTY BLANK_TO_NULL COMPACT
-  FLATTEN_OBJECT UNFLATTEN_OBJECT CIDR_CONTAINS
+  FLATTEN_OBJECT UNFLATTEN_OBJECT CIDR_CONTAINS JSON_PATCH MERGE_PATCH
+  RENAME_KEYS UUIDV7_TIMESTAMP ULID_TIMESTAMP SEMVER_COMPARE SEMVER_SATISFIES
+  NORMALIZE_PHONE PHONE_COUNTRY
 - **Types / casts:** IS_ARRAY IS_LIST IS_BOOL IS_BOOLEAN IS_DATE IS_DATESTRING
   IS_DATETIME IS_DOCUMENT IS_EMPTY IS_INT IS_INTEGER IS_KEY IS_NULL IS_NUMBER
   IS_NUMERIC IS_OBJECT IS_STRING IS_SAME_COLLECTION IS_EMAIL IS_URL IS_UUID
-  IS_IPV4 IS_IP IS_IPV6 IS_IBAN IS_SIREN IS_SIRET LUHN TO_ARRAY TO_LIST TO_BOOL TO_BOOLEAN
+  IS_IPV4 IS_IP IS_IPV6 IS_PHONE IS_IBAN IS_SIREN IS_SIRET LUHN TO_ARRAY TO_LIST TO_BOOL TO_BOOLEAN
   TO_NUMBER TO_NUM TO_STRING TO_STR TYPEOF TYPE_OF TYPENAME
 - **JSON / encoding / crypto:** JSON_PARSE PARSE_JSON JSON_STRINGIFY
   JSON_STRINGIFY_PRETTY TO_JSON JSON_POINTER BASE64_ENCODE BASE64_DECODE
@@ -260,7 +271,7 @@ is confirmed.
   DATE_TIMESTAMP DATE_TRUNC DATE_WEEK DATE_YEAR DATE_TIMEZONE DATE_TIMEZONES
   DATE_LOCALTOUTC DATE_UTCTOLOCAL HUMAN_TIME TIME_BUCKET DELTA FILL RATE
   RESAMPLE DATE_OVERLAPS DATE_BUSINESS_DAYS DATE_ADD_BUSINESS_DAYS DATE_AGE
-  MOVING_AVG EMA PCT_CHANGE CUMULATIVE_SUM
+  MOVING_AVG EMA PCT_CHANGE CUMULATIVE_SUM SESSIONIZE
 - **Geo:** DISTANCE GEO_DISTANCE GEO_WITHIN GEO_CONTAINS GEO_INTERSECTS
   GEO_EQUALS GEO_IN_RANGE GEO_AREA GEO_POINT GEO_LINESTRING GEO_POLYGON
   GEO_MULTIPOINT GEO_MULTILINESTRING GEO_MULTIPOLYGON NEAR
@@ -270,6 +281,7 @@ is confirmed.
   VECTOR_INDEX_STATS NEIGHBORS GRAPH_RAG COMMUNITY_SEARCH PAGERANK
   DEGREE_CENTRALITY RERANK RAG_PIPELINE EMBED EXTRACT CITE GROUNDED
 - **Sketches / catalog / context:** APPROX_COUNT_DISTINCT APPROX_PERCENTILE
+  APPROX_PERCENTILES (aggregate only)
   APPROX_TOP_K SKETCH_MERGE MINHASH MINHASH_COUNT MINHASH_ERROR MATCH_SEQ
   DOCUMENT COLLECTION_COUNT CURRENT_DATABASE CURRENT_USER CURRENT_ROLES CAN
   ROW_POLICY DOC_AS_OF DOC_HISTORY SNAPSHOT_DIFF CREATE_GRAPH DROP_GRAPH
