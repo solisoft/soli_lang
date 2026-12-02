@@ -6,6 +6,8 @@
 //! Soli code: the SQL the edge build sends to D1 is SQL that actually ran.
 #![cfg(feature = "sqlite")]
 
+mod orm_matrix;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -240,6 +242,41 @@ check("transaction", refused, "refused")
         !seen.iter().any(|(_, sql)| sql.contains("BEGIN")),
         "{seen:?}"
     );
+}
+
+/// The ORM conformance cases (`orm_matrix_test.rs` runs them on the others).
+#[test]
+fn d1_conforms_to_the_orm_matrix() -> Result<(), String> {
+    let _lock = registry_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let report = dir.path().join("report.tsv");
+    let emit = format!(
+        "def emit(line)\n  File.append(\"{}\", line + \"\\n\")\nend\n",
+        report.display()
+    );
+    std::env::set_var(
+        "SOLI_ENCRYPTION_KEY",
+        "dHlwZWQtZmllbGRzLXRlc3Qta2V5LTMyLWJ5dGVzISE=",
+    );
+    // A method that forgets its adapter must not find a SoliDB to talk to.
+    std::env::set_var("SOLIDB_HOST", "http://127.0.0.1:9");
+    set_executor(Arc::new(SqliteAsD1::new()));
+    set_registry_for_tests(d1_registry("d1://MATRIX_DB"));
+    let result = run(&format!("{emit}{}", orm_matrix::CASES));
+    clear_registry_override();
+    result?;
+    let reported = std::fs::read_to_string(&report).map_err(|e| e.to_string())?;
+    let differences = orm_matrix::differences("d1", &reported)?;
+    if differences.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "d1: {} differences\n{}",
+        differences.len(),
+        differences.join("\n")
+    ))
 }
 
 #[test]

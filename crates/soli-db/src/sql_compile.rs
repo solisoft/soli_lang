@@ -203,10 +203,6 @@ impl Dialect {
         })
     }
 
-    pub(crate) fn json_eq(self, field: &str, ph: &str) -> String {
-        self.json_eq_on("doc", field, ph)
-    }
-
     pub(crate) fn json_eq_on(self, doc: &str, field: &str, ph: &str) -> String {
         match self {
             Dialect::Postgres => format!("({doc}->'{field}') = {ph}"),
@@ -215,6 +211,43 @@ impl Dialect {
             // compares like it does on the other two adapters — including a
             // JSON null, which `->>` would flatten to SQL NULL and never match.
             Dialect::Sqlite => format!("({doc} -> '$.{field}') = json({ph})"),
+        }
+    }
+
+    /// `field = value` for a number, a boolean or an object, pushing its bind.
+    /// SQLite's `->` compares JSON *text*, where `9` and `9.0` differ: a number
+    /// compares there as the number `->>` gives.
+    pub(crate) fn json_scalar_eq(
+        self,
+        table: Option<&str>,
+        field: &str,
+        value: &serde_json::Value,
+        ph: &str,
+        params: &mut Vec<SqlBind>,
+    ) -> String {
+        if let (Dialect::Sqlite, serde_json::Value::Number(n)) = (self, value) {
+            let bind = match (n.as_i64(), n.as_f64()) {
+                // (Past 2^53 a D1 bind, a JavaScript number, would round.)
+                (Some(i), _) if i.unsigned_abs() <= 1 << 53 => Some(SqlBind::I64(i)),
+                (None, Some(f)) => Some(SqlBind::F64(f)),
+                _ => None,
+            };
+            if let Some(bind) = bind {
+                params.push(bind);
+                let (extract, doc) = match table {
+                    Some(t) => (self.json_text_on(t, field), format!("{t}.doc")),
+                    None => (self.json_text(field), "doc".to_string()),
+                };
+                // `->>` reads `true` as 1.
+                return format!(
+                    "({extract} = {ph} AND json_type({doc}, '$.{field}') IN ('integer', 'real'))"
+                );
+            }
+        }
+        params.push(SqlBind::Json(value.clone()));
+        match table {
+            Some(t) => self.json_eq_on(&format!("{t}.doc"), field, ph),
+            None => self.json_eq_on("doc", field, ph),
         }
     }
 
@@ -238,20 +271,90 @@ impl Dialect {
         }
     }
 
-    fn soft_delete_null(self) -> &'static str {
+    /// The field is absent or holds a JSON `null`. `->>` gives SQL NULL for
+    /// both on Postgres and SQLite; MySQL's `JSON_UNQUOTE` makes the text
+    /// `'null'` of a stored null, so `{ "field": null }` skipped those rows.
+    pub(crate) fn json_is_null(self, doc: &str, field: &str) -> String {
         match self {
-            Dialect::Postgres => "(doc->>'deleted_at') IS NULL",
-            Dialect::Mysql => "JSON_EXTRACT(doc, '$.deleted_at') IS NULL",
-            Dialect::Sqlite => "(doc ->> '$.deleted_at') IS NULL",
+            Dialect::Postgres => format!("({doc}->>'{field}') IS NULL"),
+            Dialect::Mysql => format!(
+                "(JSON_EXTRACT({doc}, '$.{field}') IS NULL \
+                 OR JSON_TYPE(JSON_EXTRACT({doc}, '$.{field}')) = 'NULL')"
+            ),
+            Dialect::Sqlite => format!("({doc} ->> '$.{field}') IS NULL"),
         }
     }
 
-    fn soft_delete_not_null(self) -> &'static str {
+    /// The field holds something. (Spelled `IS NOT NULL` where it can be: a
+    /// planner does not use an index for `NOT (… IS NULL)`.)
+    pub(crate) fn json_is_set(self, doc: &str, field: &str) -> String {
         match self {
-            Dialect::Postgres => "(doc->>'deleted_at') IS NOT NULL",
-            Dialect::Mysql => "JSON_EXTRACT(doc, '$.deleted_at') IS NOT NULL",
-            Dialect::Sqlite => "(doc ->> '$.deleted_at') IS NOT NULL",
+            Dialect::Postgres => format!("({doc}->>'{field}') IS NOT NULL"),
+            Dialect::Mysql => format!(
+                "(JSON_EXTRACT({doc}, '$.{field}') IS NOT NULL \
+                 AND JSON_TYPE(JSON_EXTRACT({doc}, '$.{field}')) <> 'NULL')"
+            ),
+            Dialect::Sqlite => format!("({doc} ->> '$.{field}') IS NOT NULL"),
         }
+    }
+
+    /// The field can be added to: a number, nothing yet, or the text of a
+    /// number. `'one' + 1` is 1 on MySQL and SQLite, so an `increment` of the
+    /// wrong field wiped what it held.
+    pub(crate) fn json_is_countable(self, field: &str) -> String {
+        match self {
+            // Its `::numeric` cast already raises.
+            Dialect::Postgres => "TRUE".to_string(),
+            Dialect::Mysql => format!(
+                "(COALESCE(JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')), 'NULL') \
+                  IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL', 'NULL') \
+                  OR JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) \
+                     REGEXP '^[-+]?[0-9]+([.][0-9]+)?$')"
+            ),
+            Dialect::Sqlite => format!(
+                "(COALESCE(json_type(doc, '$.{field}'), 'null') IN ('integer', 'real', 'null') \
+                  OR ((doc ->> '$.{field}') GLOB '*[0-9]*' \
+                      AND (doc ->> '$.{field}') NOT GLOB '*[^0-9.+-]*'))"
+            ),
+        }
+    }
+
+    /// `MIN(…)` / `MAX(…)` of a JSON field inside a GROUP BY: of its numbers,
+    /// or of its text when it holds no number. A numeric cast made `0` (MySQL,
+    /// SQLite) or an error (Postgres) of a title or a date.
+    fn json_extreme(self, func: &str, field: &str) -> String {
+        match self {
+            Dialect::Postgres => format!(
+                "COALESCE(\
+                 to_jsonb({func}(CASE WHEN jsonb_typeof(doc->'{field}') = 'number' \
+                          THEN (doc->>'{field}')::float8 END)), \
+                 to_jsonb({func}(CASE WHEN jsonb_typeof(doc->'{field}') = 'string' \
+                          THEN doc->>'{field}' END)))"
+            ),
+            Dialect::Mysql => format!(
+                "COALESCE(\
+                 CAST({func}(CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) \
+                      IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') \
+                      THEN CAST(JSON_EXTRACT(doc, '$.{field}') AS DOUBLE) END) AS CHAR), \
+                 {func}(CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) = 'STRING' \
+                      THEN JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) END))"
+            ),
+            Dialect::Sqlite => format!(
+                "COALESCE(\
+                 {func}(CASE WHEN json_type(doc, '$.{field}') IN ('integer', 'real') \
+                      THEN doc ->> '$.{field}' END), \
+                 {func}(CASE WHEN json_type(doc, '$.{field}') = 'text' \
+                      THEN doc ->> '$.{field}' END))"
+            ),
+        }
+    }
+
+    fn soft_delete_null(self) -> String {
+        self.json_is_null("doc", "deleted_at")
+    }
+
+    fn soft_delete_not_null(self) -> String {
+        self.json_is_set("doc", "deleted_at")
     }
 
     fn count_expr(self) -> &'static str {
@@ -439,6 +542,56 @@ pub fn compile_aggregate_d(
         sql.push_str(" WHERE ");
         sql.push_str(&where_sql);
     }
+    Ok(CompiledSql { sql, params })
+}
+
+/// The smallest (`SqlAgg::Min`) or largest value of a field, as the JSON it is
+/// stored as, in a column named `doc`: the first row in the order `.order(field)`
+/// gives. Text and dates have a minimum too.
+pub fn compile_extreme_d(
+    d: Dialect,
+    q: &ListQuery,
+    func: SqlAgg,
+    field: &str,
+) -> Result<CompiledSql, String> {
+    if q.hash_filter.is_none() {
+        assert_portable_filter(q.filter_sdbql.as_deref(), &q.eq_filters)?;
+    }
+    validate_field(field)?;
+    let table = d.quote_ident(&q.table)?;
+    let dir = match func {
+        SqlAgg::Min => "ASC",
+        _ => "DESC",
+    };
+    let (value, order) = if field == "_key" || field == "id" {
+        let value = match d {
+            Dialect::Postgres => "to_jsonb(_key)",
+            Dialect::Mysql => "CAST(JSON_QUOTE(_key) AS JSON)",
+            Dialect::Sqlite => "json_quote(_key)",
+        };
+        (value.to_string(), format!("_key {dir}"))
+    } else {
+        let value = match d {
+            Dialect::Postgres => format!("doc->'{field}'"),
+            Dialect::Mysql => format!("JSON_EXTRACT(doc, '$.{field}')"),
+            Dialect::Sqlite => format!("doc -> '$.{field}'"),
+        };
+        (value, d.json_order(field, dir))
+    };
+    let (where_sql, params) = compile_where(d, q)?;
+    let mut conditions = vec![d.json_is_set("doc", field)];
+    if field == "_key" || field == "id" {
+        conditions.clear();
+    }
+    if !where_sql.is_empty() {
+        conditions.push(where_sql);
+    }
+    let mut sql = format!("SELECT {value} AS doc FROM {table}");
+    if !conditions.is_empty() {
+        sql.push_str(" WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+    }
+    sql.push_str(&format!(" ORDER BY {order} LIMIT 1"));
     Ok(CompiledSql { sql, params })
 }
 
@@ -636,11 +789,11 @@ pub fn compile_group_by_d(
                 }
                 SqlAgg::Min => {
                     validate_field(&a.field)?;
-                    format!("MIN({})", d.json_num(&a.field))
+                    d.json_extreme("MIN", &a.field)
                 }
                 SqlAgg::Max => {
                     validate_field(&a.field)?;
-                    format!("MAX({})", d.json_num(&a.field))
+                    d.json_extreme("MAX", &a.field)
                 }
             };
             select_parts.push(format!("{expr} AS {}", d.quote_ident(&a.alias)?));
@@ -804,15 +957,16 @@ fn compile_where_offset(
             // numeric equality (`10` matching a stored `10.0`) is preserved.
             params.push(SqlBind::Text(text.clone()));
             parts.push(format!("{} = {ph}", d.json_text(field)));
+        } else if value.is_null() {
+            parts.push(d.json_is_null("doc", field));
         } else {
-            params.push(SqlBind::Json(value.clone()));
-            parts.push(d.json_eq(field, &ph));
+            parts.push(d.json_scalar_eq(None, field, value, &ph, &mut params));
         }
     }
     if q.is_soft_delete_model {
         match q.soft_delete {
-            SoftDeleteMode::Default => parts.push(d.soft_delete_null().to_string()),
-            SoftDeleteMode::OnlyDeleted => parts.push(d.soft_delete_not_null().to_string()),
+            SoftDeleteMode::Default => parts.push(d.soft_delete_null()),
+            SoftDeleteMode::OnlyDeleted => parts.push(d.soft_delete_not_null()),
             SoftDeleteMode::WithDeleted => {}
         }
     }
@@ -1244,15 +1398,20 @@ mod tests {
         assert!(c.sql.contains("(doc->'age')"), "{}", c.sql);
         assert_eq!(c.params[0], SqlBind::Json(serde_json::json!(10)));
 
-        // A JSON null must still match through the JSON path: `->>` flattens it
-        // to SQL NULL, which never compares equal.
+        // A null matches a stored null and a missing field, as in `where`:
+        // nothing compares equal to SQL NULL, so there is no bind.
         let mut q = sample_list();
         q.eq_filters.clear();
         q.filter_sdbql = Some("doc.deleted_at == @deleted_at".into());
         q.eq_filters
             .insert("deleted_at".into(), serde_json::Value::Null);
         let c = compile_select_d(Dialect::Postgres, &q).unwrap();
-        assert!(c.sql.contains("(doc->'deleted_at')"), "{}", c.sql);
+        assert!(c.sql.contains("(doc->>'deleted_at') IS NULL"), "{}", c.sql);
+        assert!(
+            !c.params.iter().any(|p| matches!(p, SqlBind::Json(_))),
+            "{:?}",
+            c.params
+        );
     }
 
     #[test]

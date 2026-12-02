@@ -629,9 +629,10 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 let class_name = class.name.clone();
                 let collection = class_name_to_collection(&class_name);
 
-                // For the hash form the binds map IS the flat field==value
-                // matcher, so we can wake only rows that satisfy it. The string
-                // form is opaque SDBQL -> `None` (wake conservatively).
+                // A hash of equalities is matched against each written row, so
+                // only rows that satisfy it wake the view. The string form is
+                // opaque SDBQL -> `None` (wake conservatively).
+                let mut hash_filter = None;
                 let (filter, bind_vars, matcher): (
                     String,
                     StdHashMap<String, serde_json::Value>,
@@ -643,8 +644,13 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                                     the bind-vars hash is only valid with the string filter form"
                                     .to_string());
                             }
-                            let (filter, binds) = build_safe_filter_from_hash(hash, "live_where")?;
-                            let matcher = Some(binds.clone());
+                            let (pred, filter, binds) = parse_hash_filter(hash, "live_where")?;
+                            // Only equalities can be matched against a written
+                            // row; anything else wakes on every write.
+                            let matcher = pred.flat_equalities();
+                            if !pred.is_empty() {
+                                hash_filter = Some(pred);
+                            }
                             (filter, binds, matcher)
                         }
                         Some(Value::String(s)) => {
@@ -688,6 +694,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 crate::live::live_query::subscribe(&collection, matcher);
 
                 let mut qb = QueryBuilder::new_with_class(class_name, collection, class);
+                qb.hash_filter = hash_filter;
                 qb.set_filter(filter, bind_vars);
 
                 // One-shot: run the query and return the instances, like `.all()`.

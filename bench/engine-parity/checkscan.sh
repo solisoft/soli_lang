@@ -70,4 +70,9 @@ if [ "$lax" -gt 0 ]; then
   echo "runtime-lax (checker is right; the runtime silently ignores the extra argument):"
   printf "$lax_list" | sort -u | head -40
 fi
+# Run without its corpus on stdin, it checked nothing: that is not a pass.
+if [ "$total" -eq 0 ]; then
+  echo "nothing was read from stdin" >&2
+  exit 2
+fi
 [ "$checker" -eq 0 ]

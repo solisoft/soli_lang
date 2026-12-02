@@ -28,9 +28,9 @@ use super::registry::{active_connection_name, active_spec};
 use super::sql_columns_compile as cols;
 use super::sql_compile::{
     compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d, compile_select_d,
-    compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d, drop_table_sql_d,
-    migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
+    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -169,7 +169,12 @@ fn as_i64(value: &serde_json::Value) -> Option<i64> {
     value
         .as_i64()
         .or_else(|| value.as_f64().map(|f| f as i64))
-        .or_else(|| value.as_str().and_then(super::parse_counter))
+        .or_else(|| {
+            value
+                .as_str()
+                .and_then(super::parse_counter)
+                .and_then(|n| n.as_i64())
+        })
 }
 
 /// A cell as the text the native adapter reads numbers and timestamps as.
@@ -636,16 +641,16 @@ pub fn get(table: &str, key: &str) -> Result<Option<serde_json::Value>, String> 
     )
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
         table_exists,
-        || (),
+        || false,
         || {
             let table_q = PG.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = $1");
-            exec("delete", &sql, &[SqlBind::Text(key.to_string())]).map(|_| ())
+            exec("delete", &sql, &[SqlBind::Text(key.to_string())]).map(|rows| rows.changes > 0)
         },
     )
 }
@@ -764,6 +769,16 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
         table_exists,
         || serde_json::Value::Null,
         || {
+            if matches!(func, SqlAgg::Min | SqlAgg::Max) {
+                let compiled = compile_extreme_d(PG, q, func, field)?;
+                return Ok(docs(
+                    "aggregate",
+                    exec("aggregate", &compiled.sql, &compiled.params)?,
+                )?
+                .into_iter()
+                .next()
+                .unwrap_or(serde_json::Value::Null));
+            }
             let compiled = compile_aggregate_d(PG, q, func, field)?;
             let rows = exec("aggregate", &compiled.sql, &compiled.params)?;
             if matches!(func, SqlAgg::Count) {
@@ -814,7 +829,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
@@ -1153,9 +1168,9 @@ pub fn col_update(
     .ok_or_else(|| format!("no row in {:?} with {} = {}", schema.table, schema.pk, pk))
 }
 
-pub fn col_delete(schema: &Arc<TableSchema>, pk: &serde_json::Value) -> Result<(), String> {
+pub fn col_delete(schema: &Arc<TableSchema>, pk: &serde_json::Value) -> Result<bool, String> {
     let compiled = cols::compile_delete_cols(PG, schema, pk)?;
-    exec("column delete", &compiled.sql, &compiled.params).map(|_| ())
+    exec("column delete", &compiled.sql, &compiled.params).map(|rows| rows.changes > 0)
 }
 
 pub fn col_increment(
@@ -1163,7 +1178,7 @@ pub fn col_increment(
     pk: &serde_json::Value,
     column: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let (sql, params) = cols::compile_increment_col(PG, schema, pk, column, delta)?;
     let rows = exec("column increment", &sql, &params)?;
     Ok(first_cell(&rows)

@@ -449,6 +449,9 @@ mod tests {
     /// unreachable host shows it.
     #[test]
     fn session_writes_do_not_arm_the_durable_write_tripwire() {
+        // The store calls out through a hook the binary installs; without this
+        // the test only passed after one that had installed it.
+        crate::install_runtime_hooks();
         let store = SolidbSessionStore::new("127.0.0.1:1".to_string(), "test_db".to_string());
         crud::clear_durable_commit();
         let id = store.create_session();

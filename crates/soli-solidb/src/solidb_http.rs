@@ -311,7 +311,7 @@ impl SoliDBClient {
 
     pub fn create_database(&self, name: &str) -> Result<(), SoliDBError> {
         // `/_api/databases` (plural) is GET-only (list); creation is a POST to
-        // the singular `/_api/database`.
+        // the singular `/_api/database`, and deletion a DELETE under it.
         self.request(
             reqwest::Method::POST,
             "/_api/database",
@@ -323,7 +323,7 @@ impl SoliDBClient {
     pub fn delete_database(&self, name: &str) -> Result<(), SoliDBError> {
         self.request(
             reqwest::Method::DELETE,
-            &format!("/_api/databases/{}", seg(name)?),
+            &format!("/_api/database/{}", seg(name)?),
             None,
         )?;
         Ok(())

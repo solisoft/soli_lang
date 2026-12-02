@@ -6,9 +6,9 @@ use super::pool::{Manager, Pool, Pooled};
 use super::registry::{active_connection_name, active_spec};
 use super::sql_compile::{
     compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d, compile_select_d,
-    compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d, drop_table_sql_d,
-    migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
+    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
 use mysql::prelude::*;
 use mysql::{Opts, OptsBuilder, Value as MysqlValue};
@@ -723,12 +723,12 @@ fn update_existing(
     })
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
         table_exists,
-        || (),
+        || false,
         || {
             let table_q = Dialect::Mysql.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = ?");
@@ -736,7 +736,7 @@ pub fn delete(table: &str, key: &str) -> Result<(), String> {
             with_conn(|conn| {
                 conn.exec_drop(&sql, (key,))
                     .map_err(|e| my_error("mysql delete", &e))?;
-                Ok(())
+                Ok(conn.affected_rows() > 0)
             })
         },
     )
@@ -889,6 +889,14 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
         table_exists,
         || serde_json::Value::Null,
         || {
+            if matches!(func, SqlAgg::Min | SqlAgg::Max) {
+                let compiled = compile_extreme_d(Dialect::Mysql, q, func, field)?;
+                let _trace = super::trace::start(&compiled.sql, &compiled.params);
+                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(serde_json::Value::Null));
+            }
             let compiled = compile_aggregate_d(Dialect::Mysql, q, func, field)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
@@ -1059,7 +1067,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
@@ -1068,17 +1076,30 @@ pub fn increment_field(
         || {
             Dialect::Mysql.quote_ident(field)?;
             let table_q = Dialect::Mysql.quote_ident(table)?;
+            let countable = Dialect::Mysql.json_is_countable(field);
+            let null = Dialect::Mysql.json_is_null("doc", field);
+            // Adding to a JSON value gives a DOUBLE: a counter became `1.0`. A
+            // whole number (or nothing yet) is added to as one.
+            let whole = format!(
+                "COALESCE(JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')), 'NULL') \
+                 IN ('INTEGER', 'UNSIGNED INTEGER', 'NULL')"
+            );
             let update = format!(
                 "UPDATE {table_q} SET doc = JSON_SET(doc, '$.{field}', \
-                     COALESCE(JSON_EXTRACT(doc, '$.{field}'), 0) + ?) WHERE _key = ?"
+                     IF({whole}, \
+                        CAST(IF({null}, 0, CAST(JSON_EXTRACT(doc, '$.{field}') AS SIGNED)) \
+                             + ? AS JSON), \
+                        CAST(JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) + ? AS JSON))) \
+                 WHERE _key = ? AND {countable}"
             );
             // MySQL has no RETURNING, so the read-back rides the same connection —
             // still inside the statement's own atomicity for the write itself.
             let select = format!(
-                "SELECT JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) FROM {table_q} WHERE _key = ?"
+                "SELECT JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) FROM {table_q} \
+                 WHERE _key = ? AND {countable}"
             );
             with_conn(|conn| {
-                conn.exec_drop(&update, (delta, key))
+                conn.exec_drop(&update, (delta, delta, key))
                     .map_err(|e| my_error("mysql increment", &e))?;
                 let text: Option<Option<String>> = conn
                     .exec_first(&select, (key,))
@@ -1391,14 +1412,14 @@ pub fn col_update(
 pub fn col_delete(
     schema: &std::sync::Arc<TableSchema>,
     pk: &serde_json::Value,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let compiled = cols::compile_delete_cols(Dialect::Mysql, schema, pk)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
     with_conn(|conn| {
         let params = to_mysql_params(&compiled.params);
         conn.exec_drop(&compiled.sql, params)
             .map_err(|e| my_error("mysql column delete", &e))?;
-        Ok(())
+        Ok(conn.affected_rows() > 0)
     })
 }
 
@@ -1411,7 +1432,7 @@ pub fn col_increment(
     pk: &serde_json::Value,
     column: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let (sql, params) = cols::compile_increment_col(Dialect::Mysql, schema, pk, column, delta)?;
     // No RETURNING on MySQL: read back on the same connection.
     let read_back = cols::compile_read_column(Dialect::Mysql, schema, pk, column)?;

@@ -270,6 +270,36 @@ pub fn reset_counters(
         .and_then(|rel| rel.counter_cache)
         .unwrap_or_else(|| format!("{}_count", relation.collection));
 
+    let count = if super::crud::collection_is_sql(&relation.collection) {
+        count_children_sql(&relation, parent_key)?
+    } else {
+        count_children_solidb(&relation, parent_key)?
+    };
+
+    let mut patch = serde_json::Map::new();
+    patch.insert(
+        column,
+        serde_json::Value::Number(serde_json::Number::from(count)),
+    );
+    // The parent row must be there: an upsert would write a stub parent —
+    // a row holding nothing but a count — for one deleted meanwhile. Gone,
+    // there is no count to keep.
+    match super::crud::exec_update_row(
+        parent_collection_name,
+        parent_key,
+        serde_json::Value::Object(patch),
+        true,
+    ) {
+        Ok(_) => {}
+        Err(e) if super::crud::document_already_gone(&e) => {}
+        Err(e) => return Err(e),
+    }
+
+    Ok(count)
+}
+
+/// The rows of a has_many pointing at `parent_key`, minus soft-deleted ones.
+fn count_children_solidb(relation: &RelationDef, parent_key: &str) -> Result<i64, String> {
     let type_guard = match (
         &relation.polymorphic_type_field,
         &relation.polymorphic_type_value,
@@ -293,26 +323,38 @@ pub fn reset_counters(
     );
 
     let rows = super::crud::exec_with_auto_collection(query, Some(binds), &relation.collection)?;
-    let count = rows.first().and_then(|v| v.as_i64()).unwrap_or(0);
+    rows.first().and_then(|v| v.as_i64()).ok_or_else(|| {
+        format!(
+            "reset_counters: no count came back for {}",
+            relation.collection
+        )
+    })
+}
 
-    let mut patch = serde_json::Map::new();
-    patch.insert(
-        column,
-        serde_json::Value::Number(serde_json::Number::from(count)),
-    );
-    // The parent row must be there: an upsert would write a stub parent —
-    // a row holding nothing but a count — for one deleted meanwhile. Gone,
-    // there is no count to keep.
-    match super::crud::exec_update_row(
-        parent_collection_name,
-        parent_key,
-        serde_json::Value::Object(patch),
-        true,
+/// The same count through the query builder, on a SQL connection.
+fn count_children_sql(relation: &RelationDef, parent_key: &str) -> Result<i64, String> {
+    use crate::db::hash_filter::{CmpOp, HashFilter};
+    let equals = |field: &str, value: &str| HashFilter::Cmp {
+        field: field.to_string(),
+        op: CmpOp::Eq,
+        value: serde_json::Value::String(value.to_string()),
+    };
+    let mut filters = vec![equals(&relation.foreign_key, parent_key)];
+    if let (Some(field), Some(value)) = (
+        &relation.polymorphic_type_field,
+        &relation.polymorphic_type_value,
     ) {
-        Ok(_) => {}
-        Err(e) if super::crud::document_already_gone(&e) => {}
-        Err(e) => return Err(e),
+        filters.push(equals(field, value));
     }
-
-    Ok(count)
+    let mut query =
+        super::query::QueryBuilder::new(relation.class_name.clone(), relation.collection.clone());
+    query.hash_filter = Some(HashFilter::And(filters));
+    let counted = super::registry::run_on_collection_connection(&relation.collection, || {
+        super::query::execute_query_builder_count(&query)
+    })?;
+    // Forced: inside `grouped` on D1 the read comes back deferred.
+    match counted.force_checked()? {
+        crate::interpreter::value::Value::Int(n) => Ok(n),
+        other => Err(format!("reset_counters: not a count: {other}")),
+    }
 }

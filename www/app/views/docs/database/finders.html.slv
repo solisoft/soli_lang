@@ -135,14 +135,7 @@ min_score = User.min("score").first</code></pre>
 max_score = User.max("views").first</code></pre>
         </div>
 
-        <div class="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20">
-            <p class="text-amber-300 text-sm mb-2"><strong>Current limitation:</strong> <code>.sum</code>, <code>.avg</code>, <code>.min</code> and <code>.max</code> come back <code>nil</code> &mdash; SoliDB rejects the query they generate. Until that is fixed, compute them with <code>aggregate</code>, which works and returns all of them in one round-trip. <code>median</code>, <code>stddev</code>, <code>variance</code> and <code>count_distinct</code> are not affected.</p>
-            <pre><code class="language-soli text-sm">stats = User.where("age > @a", { "a": 18 })
-  .aggregate({ "total": ["sum", "balance"], "avg": ["avg", "score"],
-               "lo": ["min", "score"], "hi": ["max", "score"] })
-  .first
-stats["total"]   # the sum; stats["avg"], stats["lo"], stats["hi"]</code></pre>
-        </div>
+        <p class="text-gray-400 text-sm"><code>min</code> and <code>max</code> answer the stored value: the smallest number, title or date.</p>
 
         <div>
             <h3 class="text-lg font-semibold text-white mb-3 flex items-center gap-2">
@@ -245,6 +238,13 @@ q = User.where("role = @r", { "r": "admin" }).exists.to_query
 user.increment("view_count")       # +1
 user.increment("view_count", 5)    # +5
 user.decrement("stock")            # -1</code></pre>
+
+            <p class="text-gray-400 mt-4 mb-2">
+                Both add whole numbers: <code>increment("price", 0.5)</code> raises (assign the field
+                and save). The field keeps what it is: 4 becomes 5, 1.5 becomes 2.5, and a missing
+                field counts as 0. One that holds no number (<code>"one"</code>, an array) raises and
+                is left alone.
+            </p>
 
             <p class="text-gray-400 mt-4 mb-2">
                 Neither form is a plain read-modify-write on the in-memory instance. How atomicity

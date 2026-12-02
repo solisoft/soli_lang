@@ -28,9 +28,9 @@ use super::registry::active_spec;
 use super::sql_columns_compile as cols;
 use super::sql_compile::{
     compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d, compile_select_d,
-    compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d, drop_table_sql_d,
-    migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
+    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
 use std::sync::{Arc, RwLock};
 
@@ -620,16 +620,16 @@ pub fn get(table: &str, key: &str) -> Result<Option<serde_json::Value>, String> 
     )
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     super::ensured::read_with_table(
         table,
         false,
         table_exists,
-        || (),
+        || false,
         || {
             let table_q = Dialect::Sqlite.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = ?");
-            exec("delete", &sql, &[SqlBind::Text(key.to_string())]).map(|_| ())
+            exec("delete", &sql, &[SqlBind::Text(key.to_string())]).map(|rows| rows.changes > 0)
         },
     )
 }
@@ -741,6 +741,16 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
         table_exists,
         || serde_json::Value::Null,
         || {
+            if matches!(func, SqlAgg::Min | SqlAgg::Max) {
+                let compiled = compile_extreme_d(Dialect::Sqlite, q, func, field)?;
+                return Ok(docs(
+                    "aggregate",
+                    exec("aggregate", &compiled.sql, &compiled.params)?,
+                )?
+                .into_iter()
+                .next()
+                .unwrap_or(serde_json::Value::Null));
+            }
             let compiled = compile_aggregate_d(Dialect::Sqlite, q, func, field)?;
             let rows = exec("aggregate", &compiled.sql, &compiled.params)?;
             // COUNT of nothing is 0; SUM of nothing is null.
@@ -785,7 +795,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     super::ensured::read_with_table(
         table,
         false,
@@ -797,7 +807,8 @@ pub fn increment_field(
             let sql = format!(
                 "UPDATE {table_q} SET doc = json_set(doc, '$.{field}', \
                  COALESCE(doc ->> '$.{field}', 0) + ?1) \
-             WHERE _key = ?2 RETURNING CAST((doc ->> '$.{field}') AS TEXT)"
+             WHERE _key = ?2 AND {} RETURNING CAST((doc ->> '$.{field}') AS TEXT)",
+                Dialect::Sqlite.json_is_countable(field)
             );
             let rows = exec(
                 "increment",
@@ -978,7 +989,7 @@ pub fn col_update(
     Err(no_column_tables())
 }
 
-pub fn col_delete(_schema: &Arc<TableSchema>, _pk: &serde_json::Value) -> Result<(), String> {
+pub fn col_delete(_schema: &Arc<TableSchema>, _pk: &serde_json::Value) -> Result<bool, String> {
     Err(no_column_tables())
 }
 
@@ -987,7 +998,7 @@ pub fn col_increment(
     _pk: &serde_json::Value,
     _column: &str,
     _delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     Err(no_column_tables())
 }
 

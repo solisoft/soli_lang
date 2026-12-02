@@ -25,9 +25,9 @@ use super::pool::{Manager, Pool, Pooled};
 use super::registry::{active_connection_name, active_spec};
 use super::sql_compile::{
     compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d, compile_select_d,
-    compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d, drop_table_sql_d,
-    migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
+    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, OptionalExtension};
@@ -925,20 +925,20 @@ fn update_existing(
     })
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
         table_exists,
-        || (),
+        || false,
         || {
             let table_q = Dialect::Sqlite.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = ?");
             let _trace = super::trace::start_plain(&sql);
             with_conn(|conn| {
                 conn.execute(&sql, [key])
-                    .map_err(|e| lite_error("sqlite delete", &e))?;
-                Ok(())
+                    .map(|n| n > 0)
+                    .map_err(|e| lite_error("sqlite delete", &e))
             })
         },
     )
@@ -1075,6 +1075,14 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
         table_exists,
         || serde_json::Value::Null,
         || {
+            if matches!(func, SqlAgg::Min | SqlAgg::Max) {
+                let compiled = compile_extreme_d(Dialect::Sqlite, q, func, field)?;
+                let _trace = super::trace::start(&compiled.sql, &compiled.params);
+                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(serde_json::Value::Null));
+            }
             let compiled = compile_aggregate_d(Dialect::Sqlite, q, func, field)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
@@ -1284,7 +1292,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
@@ -1296,7 +1304,8 @@ pub fn increment_field(
             let sql = format!(
                 "UPDATE {table_q} SET doc = json_set(doc, '$.{field}', \
                      COALESCE(doc ->> '$.{field}', 0) + ?1) \
-                 WHERE _key = ?2 RETURNING CAST((doc ->> '$.{field}') AS TEXT)"
+                 WHERE _key = ?2 AND {} RETURNING CAST((doc ->> '$.{field}') AS TEXT)",
+                Dialect::Sqlite.json_is_countable(field)
             );
             let _trace = super::trace::start_plain(&sql);
             with_conn(|conn| {
@@ -1653,15 +1662,15 @@ pub fn col_update(
 pub fn col_delete(
     schema: &std::sync::Arc<TableSchema>,
     pk: &serde_json::Value,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let compiled = cols::compile_delete_cols(Dialect::Sqlite, schema, pk)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
     with_conn(|conn| {
         let params = to_sqlite_params(&compiled.params);
         conn.prepare_cached(&compiled.sql)
             .and_then(|mut stmt| stmt.execute(params_from_iter(params.iter())))
-            .map_err(|e| lite_error("sqlite column delete", &e))?;
-        Ok(())
+            .map(|n| n > 0)
+            .map_err(|e| lite_error("sqlite column delete", &e))
     })
 }
 
@@ -1674,7 +1683,7 @@ pub fn col_increment(
     pk: &serde_json::Value,
     column: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let (sql, params) = cols::compile_increment_col(Dialect::Sqlite, schema, pk, column, delta)?;
     with_conn(|conn| {
         let params = to_sqlite_params(&params);
@@ -2971,10 +2980,19 @@ mod tests {
             insert(table, Some("k"), serde_json::json!({ "name": "x" })).expect("seed");
 
             // A missing field starts at 0, so a parent needs no schema prep.
-            assert_eq!(increment_field(table, "k", "views", 1).unwrap(), Some(1));
-            assert_eq!(increment_field(table, "k", "views", 5).unwrap(), Some(6));
+            assert_eq!(
+                increment_field(table, "k", "views", 1).unwrap(),
+                Some(1.into())
+            );
+            assert_eq!(
+                increment_field(table, "k", "views", 5).unwrap(),
+                Some(6.into())
+            );
             // Decrement is the same call with a negative delta, and may go below 0.
-            assert_eq!(increment_field(table, "k", "views", -7).unwrap(), Some(-1));
+            assert_eq!(
+                increment_field(table, "k", "views", -7).unwrap(),
+                Some((-1).into())
+            );
             // The rest of the document is untouched.
             let doc = get(table, "k").unwrap().expect("row");
             assert_eq!(doc["name"], "x");
@@ -3020,7 +3038,7 @@ mod tests {
             // NULL counts as 0, so a fresh row needs no backfill.
             assert_eq!(
                 col_increment(&schema, &serde_json::json!(2), "hits", 3).unwrap(),
-                Some(3)
+                Some(3.into())
             );
             // A non-numeric column is refused by name, not by a driver error.
             let err = col_increment(&schema, &one, "label", 1).expect_err("text column");

@@ -217,6 +217,10 @@ impl Interpreter {
             | "to_array" => {
                 let materialized = crate::interpreter::builtins::model::query_rows(&qb)
                     .map_err(|message| RuntimeError::General { message, span })?;
+                // The rows themselves (arrays have no `to_a` to dispatch to).
+                if matches!(method_name, "to_a" | "to_array") && arguments.is_empty() {
+                    return Ok(materialized);
+                }
                 let method = Rc::new(crate::interpreter::value::ValueMethod {
                     receiver: Box::new(materialized),
                     method_name: method_name.to_string(),

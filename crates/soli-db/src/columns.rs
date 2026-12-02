@@ -145,7 +145,7 @@ pub fn update_row(
 }
 
 /// Delete a row by primary key.
-pub fn delete_row(schema: &Arc<TableSchema>, pk: &serde_json::Value) -> Result<(), String> {
+pub fn delete_row(schema: &Arc<TableSchema>, pk: &serde_json::Value) -> Result<bool, String> {
     let result = route_cols!(
         super::postgres::col_delete(schema, pk),
         super::mysql::col_delete(schema, pk),
@@ -207,7 +207,7 @@ pub fn increment_column(
     pk: &serde_json::Value,
     column: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let result = route_cols!(
         super::postgres::col_increment(schema, pk, column, delta),
         super::mysql::col_increment(schema, pk, column, delta),

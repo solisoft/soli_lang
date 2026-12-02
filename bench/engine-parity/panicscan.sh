@@ -30,4 +30,9 @@ while IFS= read -r expr; do
   done
 done
 echo "--- $found panics across $total expressions x2 engines ---"
+# Run without its corpus on stdin, it checked nothing: that is not a pass.
+if [ "$total" -eq 0 ]; then
+  echo "nothing was read from stdin" >&2
+  exit 2
+fi
 [ "$found" -eq 0 ]

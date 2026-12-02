@@ -11,6 +11,17 @@
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
 
 ### Fixed
+- **The ORM answers the same on every adapter.** One table of about 310 cases now runs on SQLite, Postgres, MySQL, D1 and SoliDB, on both engines (`tests/orm_matrix_test.rs`); a model method without a case fails the build. What it found, all silent:
+  - Postgres document tables: `gt` / `gte` / `lt` / `lte` with an integer compared against a number close to 0, in `where`, `count`, `exists`, `delete_all`, `update_all` and the relation filters. `{"price": {"lt": 25}}` matched nothing, `{"price": {"gt": 25}}` matched every row;
+  - an aggregate Postgres could not decode came back `nil`: it raises;
+  - `min` / `max` of text or dates answered `2026.0` (SQLite), `0.0` (MySQL) or an error (Postgres): they answer the stored value;
+  - SQLite, D1: `{"n": 9.0}` missed a stored `9` and the reverse, in lists too. MySQL: `{"z": nil}`, `find_by("z", nil)` and the soft-delete scope missed a stored null;
+  - `increment` / `decrement`: an amount of `0.5` was cut to 0, a text field was overwritten with a number, a fractional field lost its fraction (SoliDB) and a counter became `15.0` (MySQL). The first two raise;
+  - `Model.prune` on a SQL connection called the SoliDB of the environment, the local one by default: it raises;
+  - deleting a row that is not there answered a success on SQL and moved the counter caches again: it answers the error string, as SoliDB does. `record.delete` on SoliDB answered `nil`: it answers `{"_key": …}`, as SQL does;
+  - `includes_count` of a HABTM on SoliDB counted the join rows whose record is gone.
+- **`SoliDBClient::delete_database`** (Rust) asked for a path SoliDB does not have and failed with a 404.
+- **On SQL connections**, `Model.reset_counters`, a HABTM's `remove_<x>` and `Model.live_where` with a hash work; they raised. `to_a` / `to_array` work on a query.
 - **A query is indexed and iterated on the VM and in every template.** `user.posts[0]` and `for post in user.posts`, as documented, raised `Cannot index QueryBuilder` / `Cannot iterate over QueryBuilder` on the VM, the production engine; `<% for post in user.posts %>` raised in a view the tree-walker renders.
 - **Found by running the specs on the VM.** An action that met one of these was re-run on the interpreter, at that cost, or answered 500 when it had already written:
   - `respond_to` and `Cache.fetch` were unknown to the VM (and `Factory`, in a spec);

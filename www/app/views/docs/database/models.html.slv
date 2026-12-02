@@ -30,7 +30,7 @@
         <code>update(hash)</code>, <code>save(hash)</code> and <code>.update_all(hash)</code>
         <strong class="text-white">merge</strong> rather than replace, following
         <a href="https://www.rfc-editor.org/rfc/rfc7396" class="text-amber-400 hover:underline">RFC&nbsp;7396</a>
-        on every adapter:
+        on the SQL adapters:
     </p>
     <ul class="text-gray-400 mb-4 space-y-1 ml-4">
         <li>a key with an object value <strong class="text-white">merges recursively</strong>, keeping the stored object's other keys</li>
@@ -42,7 +42,13 @@
 record.update(&lbrace; "prefs": &lbrace; "theme": "light" &rbrace;, "note": null &rbrace;)
 # result: &lbrace; "prefs": &lbrace; "theme": "light", "lang": "fr" &rbrace; &rbrace;</code></pre>
     <p class="text-gray-400 mb-4 mt-4">
-        Earlier cuts diverged: Postgres used a shallow merge that stored a null, while SQLite and MySQL applied
+        <strong class="text-white">On SoliDB the merge is one level deep</strong>: an object value replaces the stored
+        object (above, <code>prefs</code> becomes <code>&lbrace; "theme": "light" &rbrace;</code> and <code>lang</code>
+        is gone), and a <code>null</code> is stored as <code>null</code>. Patch the whole nested object there. A model
+        that declares <code>optimistic_lock</code> is merged recursively by SoliDB too.
+    </p>
+    <p class="text-gray-400 mb-4">
+        Earlier cuts diverged on SQL as well: Postgres used a shallow merge that stored a null, while SQLite and MySQL applied
         RFC&nbsp;7396 &mdash; so the same call destroyed unrelated nested keys on one adapter and not the others.
         Removing a key rather than storing a null makes no difference to <code>record.field</code> (both read as
         <code>nil</code>) or to the soft-delete scope (both satisfy <code>IS NULL</code>). On Postgres,
@@ -426,7 +432,7 @@ user.delete</code></pre>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.increment(field, n?)</code></td>
-                    <td class="py-3 px-4 text-gray-400">Atomically add <code>n</code> (default 1) to a numeric field. Uses an <code>If-Match</code> CAS loop on <code>_rev</code> with bounded retry — concurrent increments cannot lose updates.</td>
+                    <td class="py-3 px-4 text-gray-400">Atomically add <code>n</code> (default 1) to a numeric field; a field that holds no number raises. Uses an <code>If-Match</code> CAS loop on <code>_rev</code> with bounded retry — concurrent increments cannot lose updates.</td>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.decrement(field, n?)</code></td>
@@ -1735,6 +1741,9 @@ deleted = Metric.prune("2026-06-01T00:00:00Z")   # explicit RFC3339 cutoff
 deleted = Metric.prune                           # uses the declared retention:</code></pre>
         </div>
     </div>
+    <p class="text-gray-400 mb-4">
+        On a SQL connection <code>prune</code> raises (there is no <code>timeseries</code> collection to prune): use <code>.where({ &hellip; }).delete_all</code>.
+    </p>
     <p class="text-gray-400 mb-4">
         There is no auto-prune scheduler. Register a recurring <a href="/docs/builtins/jobs" class="text-amber-400 hover:underline">cron job</a> whose handler calls <code>prune</code>:
     </p>

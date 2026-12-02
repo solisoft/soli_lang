@@ -210,6 +210,43 @@ pub fn habtm_remove(
         return Ok(Value::Int(0));
     }
 
+    if super::crud::collection_is_sql(join_table) {
+        use crate::db::hash_filter::{CmpOp, HashFilter};
+        let query = crate::db::ListQuery {
+            table: join_table.to_string(),
+            eq_filters: std::collections::BTreeMap::new(),
+            hash_filter: Some(HashFilter::And(vec![
+                HashFilter::Cmp {
+                    field: rel.foreign_key.clone(),
+                    op: CmpOp::Eq,
+                    value: serde_json::Value::String(owner_key.to_string()),
+                },
+                HashFilter::In {
+                    field: assoc_fk.to_string(),
+                    values: related_keys
+                        .into_iter()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                },
+            ])),
+            filter_sdbql: None,
+            having: None,
+            exists_filters: Vec::new(),
+            soft_delete: crate::db::SqlSoftDeleteMode::Default,
+            is_soft_delete_model: false,
+            order_field: None,
+            order_desc: false,
+            order_more: Vec::new(),
+            limit: None,
+            offset: None,
+        };
+        let removed = super::registry::run_on_collection_connection(join_table, || {
+            crate::db::sql::delete_all(&query)
+        })
+        .map_err(|e| format!("habtm remove failed: {}", e))?;
+        return Ok(Value::Int(removed as i64));
+    }
+
     let placeholders: Vec<String> = (0..related_keys.len())
         .map(|i| format!("@k{}", i))
         .collect();

@@ -358,6 +358,30 @@ impl HashFilter {
         }
     }
 
+    /// The filter as `field → value` when it is nothing but equalities, each
+    /// field named once; `None` for anything richer.
+    pub fn flat_equalities(&self) -> Option<std::collections::HashMap<String, serde_json::Value>> {
+        let parts = match self {
+            HashFilter::And(parts) => parts.as_slice(),
+            one => std::slice::from_ref(one),
+        };
+        let mut out = std::collections::HashMap::new();
+        for part in parts {
+            let HashFilter::Cmp {
+                field,
+                op: CmpOp::Eq,
+                value,
+            } = part
+            else {
+                return None;
+            };
+            if out.insert(field.clone(), value.clone()).is_some() {
+                return None;
+            }
+        }
+        Some(out)
+    }
+
     /// True when this tree has no predicate (an empty `where({})`).
     pub fn is_empty(&self) -> bool {
         match self {
@@ -541,26 +565,7 @@ pub fn compile_doc_pred_on(
                 }
                 let n = param_offset + params.len() + 1;
                 let ph = d.ph(n);
-                params.push(SqlBind::Json(value.clone()));
-                json_clauses.push(match table {
-                    // Qualified, for a correlated EXISTS: an unqualified `doc`
-                    // there would resolve to the outer row.
-                    Some(t) => {
-                        use super::sql_compile::Dialect;
-                        let (extract, bind) = match d {
-                            Dialect::Postgres => (format!("({t}.doc->'{field}')"), ph.clone()),
-                            Dialect::Mysql => (
-                                format!("JSON_EXTRACT({t}.doc, '$.{field}')"),
-                                format!("CAST({ph} AS JSON)"),
-                            ),
-                            Dialect::Sqlite => {
-                                (format!("({t}.doc -> '$.{field}')"), format!("json({ph})"))
-                            }
-                        };
-                        format!("{extract} = {bind}")
-                    }
-                    None => d.json_eq(field, &ph),
-                });
+                json_clauses.push(d.json_scalar_eq(table, field, value, &ph, params));
             }
             let mut clause = if phs.is_empty() {
                 String::new()
@@ -585,7 +590,7 @@ pub fn compile_doc_pred_on(
                 clause = format!("({clause})");
             }
             if has_null {
-                let null_sql = format!("{extract} IS NULL");
+                let null_sql = null_sql(d, table, field);
                 clause = if clause.is_empty() {
                     null_sql
                 } else {
@@ -602,8 +607,11 @@ pub fn compile_doc_pred_on(
             };
             if value.is_null() {
                 return Ok(match op {
-                    CmpOp::Eq => format!("{text} IS NULL"),
-                    CmpOp::Ne => format!("{text} IS NOT NULL"),
+                    CmpOp::Eq => null_sql(d, table, field),
+                    CmpOp::Ne => match table {
+                        Some(t) => d.json_is_set(&format!("{t}.doc"), field),
+                        None => d.json_is_set("doc", field),
+                    },
                     _ => {
                         return Err(format!(
                             "NULL only compares with equality, not {op:?} on {field:?}"
@@ -644,11 +652,7 @@ pub fn compile_doc_pred_on(
                         ));
                         Ok(format!("{text} {} {ph}", op.sql()))
                     } else {
-                        params.push(SqlBind::Json(value.clone()));
-                        let eq = match table {
-                            Some(t) => d.json_eq_on(&format!("{t}.doc"), field, &ph),
-                            None => d.json_eq(field, &ph),
-                        };
+                        let eq = d.json_scalar_eq(table, field, value, &ph, params);
                         if *op == CmpOp::Ne {
                             Ok(format!("NOT ({eq})"))
                         } else {
@@ -658,6 +662,14 @@ pub fn compile_doc_pred_on(
                 }
             }
         }
+    }
+}
+
+/// The document field is absent or null (on `table`, for a correlated EXISTS).
+fn null_sql(d: super::sql_compile::Dialect, table: Option<&str>, field: &str) -> String {
+    match table {
+        Some(t) => d.json_is_null(&format!("{t}.doc"), field),
+        None => d.json_is_null("doc", field),
     }
 }
 
@@ -820,6 +832,32 @@ mod tests {
     }
 
     #[test]
+    fn only_plain_equalities_are_flat() {
+        let flat = |raw| parse(raw).flat_equalities();
+        let both = flat(serde_json::json!({ "a": 1, "b": "x" })).unwrap_or_default();
+        assert_eq!(both.get("a"), Some(&serde_json::json!(1)));
+        assert_eq!(both.len(), 2);
+        assert_eq!(flat(serde_json::json!({ "a": { "gt": 1 } })), None);
+        assert_eq!(flat(serde_json::json!({ "a": [1, 2] })), None);
+        assert_eq!(flat(serde_json::json!({ "a": 1, "b": { "ne": 2 } })), None);
+    }
+
+    /// SQLite compares JSON text, where `9` and `9.0` differ; MySQL reads a
+    /// stored null as the text `null`.
+    #[test]
+    fn numbers_and_nulls_compile_per_dialect() {
+        use super::super::sql_compile::{Dialect, SqlBind};
+        let sql = |d: Dialect, raw| {
+            let mut params: Vec<SqlBind> = Vec::new();
+            compile_doc_pred_on(d, None, &parse(raw), &mut params, 0).unwrap_or_default()
+        };
+        let number = sql(Dialect::Sqlite, serde_json::json!({ "n": 9.0 }));
+        assert!(number.contains("->>"), "{number}");
+        let null = sql(Dialect::Mysql, serde_json::json!({ "n": null }));
+        assert!(null.contains("JSON_TYPE"), "{null}");
+    }
+
+    #[test]
     fn equality_and_in_and_comparison() {
         let f = parse(serde_json::json!({
             "status": "open",
@@ -931,7 +969,8 @@ mod tests {
             ]);
             let mut params = Vec::new();
             let sql = compile_doc_pred_on(dialect, None, &combined, &mut params, 0).unwrap();
-            let (before_and, _) = sql.split_once(" AND ").expect("an AND join: {sql}");
+            // (The last one: SQLite's number disjuncts hold an AND of their own.)
+            let (before_and, _) = sql.rsplit_once(" AND ").expect("an AND join: {sql}");
             assert!(
                 before_and.starts_with('(') && before_and.ends_with(')'),
                 "{dialect:?}: the OR chain must be grouped before the AND: {sql}"

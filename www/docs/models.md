@@ -45,8 +45,8 @@ minors. It now raises with the hash equivalent named in the message.
 ### Merge-patch semantics
 
 `update(hash)` / `save(hash)` / `.update_all(hash)` **merge** rather than
-replace, following [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) on every
-adapter:
+replace, following [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) on the SQL
+adapters:
 
 - a key with an object value **merges recursively**, keeping the stored
   object's other keys
@@ -60,7 +60,12 @@ record.update({ "prefs": { "theme": "light" }, "note": null })
 # result: { "prefs": { "theme": "light", "lang": "fr" } }
 ```
 
-Earlier cuts diverged here: Postgres used a shallow merge that stored a null,
+**On SoliDB the merge is one level deep**: an object value replaces the stored
+object (above, `prefs` becomes `{ "theme": "light" }` and `lang` is gone), and a
+`null` is stored as `null`. Patch the whole nested object there. A model that
+declares `optimistic_lock` is merged recursively by SoliDB too.
+
+Earlier cuts diverged on SQL as well: Postgres used a shallow merge that stored a null,
 while SQLite and MySQL applied RFC 7396 — so the same call destroyed unrelated
 nested keys on one adapter and not the others. Removing a key rather than storing
 a null makes no difference to `record.field` (both read as `nil`) or to the
@@ -352,10 +357,15 @@ Case sensitivity is where the backends genuinely differ:
 
 If case behaviour matters, use `ilike` and get the same answer everywhere.
 
-**Numbers compare differently per backend on document tables.** Postgres compares
-`jsonb` numerically, so `{ "v": 10 }` matches a stored `10.0`; MySQL and SQLite
-compare the JSON representation, where it does not. Store numbers consistently if
-you filter on them.
+**A number is compared as a number**, however it is written: `{ "v": 10 }` matches
+a stored `10` and a stored `10.0` on every backend. A number against *text* is
+where they differ on document tables: `{ "v": "10" }` matches the number 10 on
+Postgres and MySQL, not on SQLite, D1 or SoliDB; `gt` / `lt` between a number and
+text that is not one matches nothing on SQLite and MySQL, orders by type on
+SoliDB, and is an error on Postgres. Store a field as one type if you filter on it.
+
+**`ne` and a missing field.** `{ "v": { "ne": 10 } }` keeps the documents that have
+no `v` on SoliDB; on SQL they compare as `NULL` and are left out.
 
 **Index interaction.** String equality and string `IN` compile to the JSON *text*
 extract — the expression an `index` declaration creates — so they can use it.
@@ -2102,7 +2112,7 @@ users = User.includes("posts", "published = @p", { "p": true })
 
 ### Counting Relations (includes_count)
 
-When you only need the *count* of a relation (not the rows), `.includes_count()` adds a single `LET _rel_<name>_count = LENGTH(...)` subquery to the parent and exposes the result as a `<name>_count` field on each instance. Cheaper than `.includes()` when you only render counts:
+When you only need the *count* of a relation (not the rows), `.includes_count()` adds a single `LET _rel_<name>_count = LENGTH(...)` subquery to the parent and exposes the result as a `<name>_count` field on each instance. On a HABTM it counts the records, as `.includes` loads them: a join row whose record is gone is not one. Cheaper than `.includes()` when you only render counts:
 
 ```soli
 # Each Category gets a `products_count` integer field, in one round-trip
@@ -2183,7 +2193,7 @@ post.add_tag([tag1, tag2])     # …or an array
 post.add_tag(tag1, tag2)       # …or variadic args
 
 post.remove_tag(tag)
-post.remove_tag([tag1, tag2])
+post.remove_tag([tag1, tag2])  # returns how many join rows went
 ```
 
 **Shovel operator (`<<`)** — equivalent to `add_<singular>`, returns the (refreshed) relation:
@@ -2727,19 +2737,7 @@ by_country = User.group_by("country", "sum", "balance");
 # Returns: [{ group: "US", result: 1000 }, { group: "FR", result: 500 }, ...]
 ```
 
-> **Current limitation:** `.sum`, `.avg`, `.min` and `.max` come back `nil`
-> — SoliDB rejects the query they generate. Until that is fixed, compute them
-> with `aggregate`, which works and returns all of them in one round-trip:
->
-> ```soli
-> stats = User.where("age > @a", { "a": 18 })
->   .aggregate({ "total": ["sum", "balance"], "avg": ["avg", "score"],
->                "lo": ["min", "score"], "hi": ["max", "score"] })
->   .first
-> stats["total"]   # the sum; stats["avg"], stats["lo"], stats["hi"]
-> ```
->
-> `median`, `stddev`, `variance` and `count_distinct` are not affected.
+`min` and `max` answer the stored value: the smallest number, title or date.
 
 ### Rich grouped aggregation
 
@@ -2900,6 +2898,11 @@ Semantics worth knowing:
 - There are no dynamic per-attribute methods (`name_was`); use
   `attribute_was("name")`. A database column literally named `changed`
   shadows the method (field reads win), like any other field/method collision.
+
+Both add whole numbers: `increment("price", 0.5)` raises (assign the field and
+save). The field keeps what it is: 4 becomes 5, 1.5 becomes 2.5, and a missing
+field counts as 0. One that holds no number (`"one"`, an array) raises and is left
+alone.
 
 ### How `increment` / `decrement` stay atomic under concurrency
 
@@ -3126,6 +3129,9 @@ deleted = Metric.prune("30d")                    # duration cutoff (units: s/m/h
 deleted = Metric.prune("2026-06-01T00:00:00Z")   # explicit RFC3339 cutoff
 deleted = Metric.prune                           # uses the declared retention:
 ```
+
+On a SQL connection `prune` raises (there is no `timeseries` collection to
+prune): use `.where({ … }).delete_all`.
 
 There is no auto-prune scheduler. Register a recurring [cron job](jobs.md)
 whose handler calls `prune`:

@@ -1,0 +1,385 @@
+# What every adapter answers to each case of cases.soli:
+# name <TAB> adapters (* = all, sql = all but SoliDB, or a list) <TAB> result
+# (JSON, or !text an error must contain) <TAB> why adapters differ.
+Model.create	*	["four", null, 4]
+Model.create invalid	*	[1, 2]
+Model.find	*	"one"
+Model.find missing	*	!MxItem with id 'nope' not found
+Model.find_by	*	["i2", null]
+Model.first_by	*	["i3", null]
+Model.find_in	*	[1, 1]
+Model.find_or_create_by	*	["i1", 5, true, 4]
+Model.upsert	*	[11, "one", "nine", 4]
+Model.create_many	*	[2, 5]
+Model.update	*	12
+Model.update missing	*	true
+Model.delete	*	2
+Model.delete missing	*	true
+Model.delete_all	*	0
+Model.where hash	*	["one", "two"]
+Model.where operators	*	["three", "two"]
+Model.where or	*	["one", "three"]
+Model.where nil	*	[]
+Model.where string	solidb	["one", "two"]	SoliDB only
+Model.where string	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.all	*	["one", "three", "two"]
+Model.all_json	solidb	"hash"	SoliDB answers the whole cursor envelope (to decide)
+Model.all_json	sql	"array"	SoliDB answers the whole cursor envelope (to decide)
+Model.order	*	["i3", "i2", "i1"]
+Model.limit	*	2
+Model.offset	*	["i2"]
+Model.offset alone	*	["i2", "i3"]
+Model.timeout	*	3
+Model.paginate	*	[["i3"], {"page": 2, "per": 2, "total": 3, "total_pages": 2}]
+Model.count	*	3
+Model.pluck	*	["one", "two", "three"]
+Model.pluck many	*	[{"price": 10, "title": "one"}, {"price": 20, "title": "two"}, {"price": 30, "title": "three"}]
+Model.pluck static	*	["one", "three", "two"]
+Model.select	*	["one", null]
+Model.fields	*	["one", null]
+Model.join	*	["Ada", "Bob"]
+Model.join filter	solidb	["Bob"]	SoliDB only
+Model.join filter	sql	!`.join("mx_items", …)`	SoliDB only
+Model.includes	*	[2, 1]
+Model.includes belongs_to	*	["Ada", "Ada", "Bob"]
+Model.includes filter	solidb	2	SoliDB only
+Model.includes filter	sql	!`.includes("mx_items", "…")` 	SoliDB only
+Model.includes fields	*	[2, 1]
+Model.includes_count	*	[2, 1]
+Model.sum	solidb	60	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.sum	sql	60.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.avg	*	20.0
+Model.min	*	10
+Model.max	*	30
+Model.median	solidb	20.0	SoliDB only
+Model.median	sql	!Aggregate Median is SoliDB-only on SQL adapters.	SoliDB only
+Model.stddev	solidb	8.16496580927726	SoliDB only
+Model.stddev	sql	!Aggregate Stddev is SoliDB-only on SQL adapters.	SoliDB only
+Model.variance	solidb	66.66666666666667	SoliDB only
+Model.variance	sql	!Aggregate Variance is SoliDB-only on SQL adapters.	SoliDB only
+Model.count_distinct	solidb	2	SoliDB only
+Model.count_distinct	sql	!Aggregate CountDistinct is SoliDB-only on SQL adapters.	SoliDB only
+Model.group_by	*	[{"kind": "a", "n": 2}, {"kind": "b", "n": 1}]
+Model.group_by legacy	solidb	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.group_by legacy	sql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.aggregate	solidb	{"n": 3, "total": 60}	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.aggregate	sql	{"n": 3, "total": 60.0}	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.transaction commit	sqlite,postgres,mysql,solidb	4	D1 has no interactive transactions
+Model.transaction commit	d1	!Cloudflare D1 has no interactive transactions	D1 has no interactive transactions
+Model.transaction rollback	*	3
+Model.transaction query	solidb	0	SoliDB only
+Model.transaction query	sql	!Raw SDBQL queries are SoliDB-only.	SoliDB only
+Model.reset_counters	*	[1, 1]
+Model.with_deleted	*	[0, 1]
+Model.only_deleted	*	[2]
+Model.scope	*	["one", "two"]
+Model.across_tenants	*	3
+Model.find_each	*	["i1", "i2", "i3"]
+Model.in_batches	*	[2, 1]
+Model.find_in_batches	*	[2, 1]
+Model.find_by_sql	solidb	!Model.find_by_sql is only available on a SQL connection	SQL only
+Model.find_by_sql	sql	["i1"]	SQL only
+Model.where_translated	solidb	1	SoliDB only
+Model.where_translated	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.order_translated	solidb	["a", "b"]	SoliDB only
+Model.order_translated	sql	!order_translated() is SoliDB-only: the SQL adapters cannot sort by a translation	SoliDB only
+Model.sync_translated_columns	solidb	0	SoliDB only
+Model.sync_translated_columns	sql	!sync_translated_columns() is SoliDB-only	SoliDB only
+Model.missing_translations	solidb	1	SoliDB only
+Model.missing_translations	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.live_where	*	["one", "two"]
+Model.live_where string	solidb	2	SoliDB only
+Model.live_where string	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.broadcast	*	0
+Model.similar	solidb	0	SoliDB only
+Model.similar	sql	!Vector `.similar()` is SoliDB-only	SoliDB only
+Model.search	solidb	0	SoliDB only
+Model.search	sql	!Raw SDBQL queries are SoliDB-only.	SoliDB only
+Model.hybrid	solidb	!Vector Index 'idx_embedding' not found	SoliDB only; the cases declare no index
+Model.hybrid	sql	!This operation requires SoliDB	SoliDB only; the cases declare no index
+Model.graph_rag	solidb	!Vector Index 'idx_embedding' not found	SoliDB only; the cases declare no index
+Model.graph_rag	sql	!This operation requires SoliDB	SoliDB only; the cases declare no index
+Model.rag	*	!rag: embedding failed
+Model.near	solidb	!No geo index found on field 'place'	SoliDB only; the cases declare no index
+Model.near	sql	!This operation requires SoliDB	SoliDB only; the cases declare no index
+Model.within	solidb	!No geo index found on field 'place'	SoliDB only; the cases declare no index
+Model.within	sql	!This operation requires SoliDB	SoliDB only; the cases declare no index
+Model.time_bucket	solidb	1	SoliDB only
+Model.time_bucket	sql	!Raw SDBQL queries are SoliDB-only.	SoliDB only
+Model.prune	solidb	0	SoliDB only
+Model.prune	sql	!prune() is SoliDB-only: on a SQL connection delete the rows with `.where({ … }).delete_all`	SoliDB only
+Model.insert_rows	solidb	1	SoliDB only
+Model.insert_rows	sql	!This operation requires SoliDB	SoliDB only
+Model.query	solidb	true	SoliDB only
+Model.query	sql	!This operation requires SoliDB	SoliDB only
+Model.add_column_index	solidb	true	SoliDB only
+Model.add_column_index	sql	!This operation requires SoliDB	SoliDB only
+Model.column_indexes	solidb	"array"	SoliDB only
+Model.column_indexes	sql	!This operation requires SoliDB	SoliDB only
+Model.drop_column_index	solidb	true	SoliDB only
+Model.drop_column_index	sql	!This operation requires SoliDB	SoliDB only
+Model.columnar_stats	solidb	"hash"	SoliDB only
+Model.columnar_stats	sql	!This operation requires SoliDB	SoliDB only
+Model.human_name	*	["Mx item", "Title"]
+Model.encrypted	*	["abc"]
+Model.encrypted_attributes	*	["token"]
+Model.states	*	"Function"
+Model.events	*	"Function"
+Model.uniqueness	*	1
+Model.typed	solidb,sqlite,d1	[3, true, "9.90", 0]	a number and its text: equal on Postgres and MySQL documents (documented)
+Model.typed	postgres,mysql	[3, true, "9.90", 1]	a number and its text: equal on Postgres and MySQL documents (documented)
+Model.typed find_or_create_by	*	1
+Model.missing method	*	!Cannot access property 'no_such_method' on MxItem
+#to_h	*	{"kind": "a", "mx_owner_id": "ada", "price": 10, "title": "one"}
+#save	*	[true, 15]
+#save hash	*	[true, 16]
+#save new	*	[true, 4]
+#update	*	[17, "one"]
+#update merge	solidb	[3, null, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (to decide)
+#update merge	sql	[3, 2, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (to decide)
+#delete	*	2
+#delete gone	*	true
+#delete gone counter	*	1
+#update gone	*	false
+#save gone	*	false
+#destroy	*	!a model has no `destroy`: use `delete` (it runs the callbacks and the `dependent:` rules, and returns the deleted record)
+#restore	*	1
+#increment	*	[15, 1]
+#decrement	*	9
+#increment gone	solidb	!increment failed: HTTP 404 Not Found	the missing row is worded by the database
+#increment gone	sql	!increment failed: Document 'mx_items/i1' not found	the missing row is worded by the database
+#touch	*	true
+#touch gone	solidb	!touch failed: HTTP 404 Not Found	the missing row is worded by the database
+#touch gone	sql	!touch failed: document not found: mx_items/i1	the missing row is worded by the database
+#reload	*	99
+#reload gone	solidb	!reload failed: HTTP 404 Not Found	the missing row is worded by the database
+#reload gone	sql	!reload failed: Document 'mx_items/i1' not found	the missing row is worded by the database
+#errors	*	1
+#full_messages	*	1
+#valid?	*	[false, true]
+#invalid?	*	true
+#persisted?	*	!a model has no `persisted?`: a saved record has a key: `!record._key.nil?`
+#new_record?	*	!a model has no `new_record?`: a record not yet saved has no key: `record._key.nil?`
+#changed?	*	[false, true]
+#changed	*	["price"]
+#changes	*	{"price": [10, 1]}
+#previous_changes	*	[10, 1]
+#attribute_was	*	10
+#stale?	*	[false, true, 2]
+#translation	*	["a", "b", {"en": "a", "fr": "b"}]
+#traverse	solidb	0	SoliDB only
+#traverse	sql	!Graph / through queries are SoliDB-only.	SoliDB only
+#shortest_path	solidb	0	SoliDB only
+#shortest_path	sql	!Raw SDBQL queries are SoliDB-only.	SoliDB only
+edge create	*	null
+has_many all	*	["one", "two"]
+has_many where	*	["two"]
+has_many count	*	2
+has_many find	*	"one"
+has_many find other	*	!MxItem with id 'i3' not found
+has_many create	*	3
+belongs_to	*	"Bob"
+has_one	*	[5, null]
+habtm	*	[["x"], ["Ada"]]
+habtm remove	*	0
+habtm shovel	*	1
+habtm includes	*	[1, 0]
+habtm includes_count	*	[1, 0]
+habtm join	solidb	["Ada"]	HABTM joins are SoliDB only
+habtm join	sql	!`.join("mx_tags")`	HABTM joins are SoliDB only
+counter_cache	*	1
+where int eq	*	["f2"]
+where int as float eq	*	["f2"]
+where float eq	*	["f3"]
+where float as int eq	*	["f3"]
+where str eq	*	["f2"]
+where bool eq	*	["f1", "f3"]
+where bool false eq	*	["f2"]
+where nil eq	*	["f1", "f2", "f3"]
+where missing nil eq	*	["f1", "f2", "f3"]
+where ne int	*	["f1", "f3"]
+where ne str	*	["f1", "f3"]
+where ne missing	solidb	["f1", "f2", "f3"]	a missing field: `!= x` on SoliDB, unknown in SQL (to decide)
+where ne missing	sql	[]	a missing field: `!= x` on SoliDB, unknown in SQL (to decide)
+where ne nil	*	["f1", "f2"]
+where lt int	*	["f1", "f2"]
+where lte int	*	["f1", "f2"]
+where gt int	*	["f3"]
+where gte int	*	["f2", "f3"]
+where range int	*	["f2"]
+where gt int big	*	[]
+where lt neg	*	["f1", "f2", "f3"]
+where lt float	*	["f1", "f2"]
+where gt float on int	*	["f2", "f3"]
+where gt int on float	*	["f2", "f3"]
+where lt str	*	["f1", "f3"]
+where gte date	*	["f2", "f3"]
+where like	solidb,postgres,mysql	["f3"]	LIKE ignores case on SQLite (documented)
+where like	sqlite,d1	["f1", "f3"]	LIKE ignores case on SQLite (documented)
+where ilike	*	["f1", "f3"]
+where in ints	*	["f1", "f3"]
+where in strs	*	["f2"]
+where in empty	*	[]
+where in mixed	solidb,sqlite,d1	["f1"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where in mixed	postgres,mysql	["f1", "f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where or	*	["f1", "f3"]
+where gt missing field	*	[]
+where gt number on text	solidb	["f1", "f2", "f3"]	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
+where gt number on text	sqlite,d1,mysql	[]	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
+where gt number on text	postgres	!postgres query: invalid input syntax for type double precision: "Ab"	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
+where gt text on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)
+where gt text on number	postgres,mysql	["f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where str on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)
+where str on number	postgres,mysql	["f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where number on str	*	[]
+where int on bool	*	[]
+where bool on int	*	[]
+where ne int on bool	*	["f1", "f2", "f3"]
+where key	*	[["f2"], ["f1", "f3"]]
+where hash eq	*	!where() eq on "m" expects a scalar
+where dotted	*	!where(): invalid field name for SQL: "m.a"
+where decimal	*	!where() gt on "f" expects a scalar
+where decimal eq	*	!where() operator hash for "f" is empty. Use gt/gte/lt/lte/ne/like/ilike/in.
+count gt	*	2
+exists gt	*	[true, false]
+delete_all gt	*	1
+update_all gt	*	["f2", "f3"]
+sum gt	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+sum gt	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+group gt	*	2
+having count	*	[{"kind": "a", "n": 2}]
+order ints	*	["f3", "f2", "f1"]
+order strings	*	["f1", "f2", "f3"]
+order missing last	*	3
+order two	*	["f2", "f3", "f1"]
+min string	*	"2026-01-01"
+max string	*	"2026-10-01"
+max bool	*	true
+sum strings	solidb	0	text in a sum: skipped, 0.0, or a cast error on Postgres
+sum strings	sqlite,d1,mysql	0.0	text in a sum: skipped, 0.0, or a cast error on Postgres
+sum strings	postgres	!postgres aggregate: invalid input syntax for type double precision: "Ab"	text in a sum: skipped, 0.0, or a cast error on Postgres
+avg missing	*	null
+sum some missing	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+sum some missing	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+max group string	*	[{"kind": "a", "m": "two"}, {"kind": "b", "m": "three"}]
+group by number	solidb,sqlite,d1	[{"n": 1, "price": 10}, {"n": 1, "price": 20}, {"n": 1, "price": 30}]	group keys of documents are text on Postgres and MySQL (to decide)
+group by number	postgres,mysql	[{"n": 1, "price": "10"}, {"n": 1, "price": "20"}, {"n": 1, "price": "30"}]	group keys of documents are text on Postgres and MySQL (to decide)
+group by missing	*	[{"n": 3, "nope": null}]
+join hash	*	["Bob"]
+join hash gt	*	["Bob"]
+includes hash	*	[2, 1]
+includes hash gt	*	[2, 1]
+round trip types	*	[1, 1.0, 9007199254740993, "é 'q'", false, null, [1, "x", null], {"k": [1]}]
+update float	*	1.25
+increment float	*	2.5
+increment text	solidb,sqlite,d1,mysql	!increment failed: "title" of mx_items/i1 is not a number	Postgres words it itself; nothing is written anywhere
+increment text	postgres	!increment failed: postgres increment: invalid input syntax for type numeric: "one"	Postgres words it itself; nothing is written anywhere
+increment text kept	*	"one"
+increment half	*	!increment() adds whole numbers, got 0.5: assign the field and save
+increment nil	*	1
+find_by nil	*	[false, "i1"]
+save nil	*	[null, 1]
+key special	*	"q"
+create same key	*	[false, "one", 3]
+create_many keys	*	{"created": 0}
+delete returns	*	"i1"
+QB.find	*	"one"
+QB.find missing	*	!MxItem with id 'i3' not found
+QB.find_by	*	["i2", null]
+QB.create	*	!create() is only available on a has_many relation accessor of a persisted record (e.g. user.posts.create({...})) — use Model.create for plain inserts
+QB.where chain	*	["two"]
+QB.where mixed	solidb	["two"]	SoliDB only
+QB.where mixed	sql	!String/raw SDBQL `.where("…")` cannot be combined with a hash `.where({ … })`	SoliDB only
+QB.all	*	["one", "two"]
+QB.limit	*	["i1"]
+QB.offset	*	["i2"]
+QB.fields	*	[["one", null], ["two", null]]
+QB.find_in_batches	*	[2]
+QB.reorder	*	["i3", "i2", "i1"]
+QB.first	*	["i1", null]
+QB.first n	*	["i1", "i2"]
+QB.count	*	2
+QB.delete_all	*	1
+QB.update_all	*	[1, 1, 30]
+QB.update_all nested	solidb,sqlite,d1,mysql	{"x": 1}	Postgres refuses a nested patch (documented)
+QB.update_all nested	postgres	!`update_all` with a nested object in the patch is not supported on Postgres: merging into a stored object requires per-row recursion, and `jsonb ||` would replace the object and drop its other keys. Patch the nested field with a flat value, or iterate the records and `save` each.	Postgres refuses a nested patch (documented)
+QB.exists	*	[true, false]
+QB.sum	solidb	30	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+QB.sum	sql	30.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+QB.sum none	solidb	0	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
+QB.sum none	sql	null	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
+QB.avg	*	15.0
+QB.avg none	*	null
+QB.min	*	10
+QB.max	*	20
+QB.median	solidb	15.0	SoliDB only
+QB.median	sql	!Aggregate Median is SoliDB-only on SQL adapters.	SoliDB only
+QB.stddev	solidb	5.0	SoliDB only
+QB.stddev	sql	!Aggregate Stddev is SoliDB-only on SQL adapters.	SoliDB only
+QB.variance	solidb	25.0	SoliDB only
+QB.variance	sql	!Aggregate Variance is SoliDB-only on SQL adapters.	SoliDB only
+QB.count_distinct	solidb	2	SoliDB only
+QB.count_distinct	sql	!Aggregate CountDistinct is SoliDB-only on SQL adapters.	SoliDB only
+QB.having	*	[]
+QB.group_by many	*	[{"kind": "a", "n": 2, "top": 20}, {"kind": "b", "n": 1, "top": 30}]
+QB.aggregate median	solidb	[{"kind": "a", "m": 15.0}, {"kind": "b", "m": 30.0}]	SoliDB only
+QB.aggregate median	sql	!aggregate Median is SoliDB-only on SQL adapters.	SoliDB only
+QB.similar	solidb	0	SoliDB only
+QB.similar	sql	!Vector `.similar()` is SoliDB-only	SoliDB only
+QB.time_bucket	solidb	1	SoliDB only
+QB.time_bucket	sql	!Raw SDBQL queries are SoliDB-only.	SoliDB only
+QB.to_query	*	"string"
+QB.timeout	*	2
+QB.pluck	*	[10, 20]
+QB.select	*	[["one", null], ["two", null]]
+QB.includes	*	["Bob"]
+QB.includes_count	*	[2]
+QB.join	*	1
+QB.paginate	*	{"page": 1, "per": 1, "total": 2, "total_pages": 2}
+QB.find_each	*	["i1", "i2"]
+QB.in_batches	*	[2]
+QB.where_translated	solidb	1	SoliDB only
+QB.where_translated	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+QB.order_translated	solidb	1	SoliDB only
+QB.order_translated	sql	!Type error: order_translated() is SoliDB-only: the SQL adapters cannot sort by a translation	SoliDB only
+QB array length	*	2
+QB array len	*	2
+QB array size	*	2
+QB array any?	*	true
+QB array empty?	*	false
+QB array reverse	*	["i2", "i1"]
+QB array map	*	["i1", "i2"]
+QB array filter	*	1
+QB array reduce	*	30
+QB array find	*	"two"
+QB array all?	*	true
+QB array sort	*	[10, 20]
+QB array sort_by	*	2
+QB array uniq	*	2
+QB array compact	*	2
+QB array compact_blank	*	2
+QB array flatten	*	2
+QB array last	*	"i2"
+QB array includes?	*	false
+QB array contains	*	false
+QB array contains?	*	false
+QB array sample	*	"a"
+QB array shuffle	*	2
+QB array take	*	1
+QB array drop	*	1
+QB array zip	*	2
+QB array to_json	*	true
+QB array to_a	*	2
+QB array to_array	*	2
+QB array is_a?	*	false
+QB array to_string	*	true
+QB array each	*	["i1", "i2"]
+QB.missing method	*	!Cannot access property 'no_such_method' on QueryBuilder
+QB.order missing field	*	3
+callbacks create	*	["before_save", "before_create", "after_create", "after_save"]
+callbacks update	*	["before_save", "before_update", "after_update", "after_save"]
+callbacks save	*	["before_save", "before_update", "after_update", "after_save"]
+callbacks delete	*	["before_delete", "after_delete"]
+callbacks delete_all	*	[]
+attr_accessible create	*	["a", null]
+#record_event	*	!record_event expects a DomainEvent (`class X < DomainEvent`), got string

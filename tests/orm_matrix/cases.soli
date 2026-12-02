@@ -1,0 +1,506 @@
+# The ORM conformance cases (tests/orm_matrix_test.rs, tests/d1_test.rs): one
+# `check` per public method of Model, of a record and of a query builder, plus
+# the filters, with values of every kind. Each reports `name<TAB>result`, or
+# `name<TAB>!message` when it raises, through the harness's `emit`;
+# `expected.tsv` says what every adapter must answer. A new ORM method needs a
+# case here: the harness fails on one that has none.
+def check(name, action)
+  try
+    seed
+    value = action()
+    emit("#{name}\t" + json_stringify(value))
+  catch e
+    emit("#{name}\t!" + str(e).replace("\n", " "))
+  end
+end
+
+# The in-band answer for a row that is not there (its text is the database's).
+def in_band(value)
+  type(value) == "string" && value.starts_with?("Error: ")
+end
+
+TRACE = []
+
+class MxOwner < Model
+  has_many("mx_items")
+  has_one("mx_card")
+  has_and_belongs_to_many("mx_tags")
+  validates("name", {"presence": true})
+end
+class MxItem < Model
+  belongs_to("mx_owner")
+  scope("cheap", fn() { this.where({"price": {"lt": 25}}) })
+end
+class MxCard < Model
+  belongs_to("mx_owner")
+end
+class MxTag < Model
+  has_and_belongs_to_many("mx_owners")
+end
+class MxSoft < Model
+  soft_delete
+end
+class MxLocked < Model
+  optimistic_lock
+end
+class MxCounter < Model
+  has_many("mx_parts")
+end
+class MxPart < Model
+  belongs_to("mx_counter", {"counter_cache": true})
+end
+class MxSecret < Model
+  encrypts("token")
+end
+class MxUniq < Model
+  validates("email", {"uniqueness": true})
+end
+class MxText < Model
+  translate("title")
+end
+class MxEdge < Model
+  edge from: "mx_owners", to: "mx_owners"
+end
+class MxPoint < Model
+  timeseries retention: "30d"
+end
+class MxColumn < Model
+  columnar
+  column "name", "string"
+  column "n", "int"
+end
+class MxFound < Model
+  fulltext_index("body")
+  geo_index("place")
+  vector_index "embedding", dimension: 3, metric: "cosine"
+end
+class MxTenant < Model
+  tenant_owned("customer_id")
+end
+class MxHook < Model
+  attr_accessible("name")
+  before_create("_trace_create")
+  after_create("_trace_created")
+  before_update("_trace_update")
+  after_update("_trace_updated")
+  before_save("_trace_save")
+  after_save("_trace_saved")
+  before_delete("_trace_delete")
+  after_delete("_trace_deleted")
+  def _trace_create
+    TRACE.push("before_create")
+  end
+  def _trace_created
+    TRACE.push("after_create")
+  end
+  def _trace_update
+    TRACE.push("before_update")
+  end
+  def _trace_updated
+    TRACE.push("after_update")
+  end
+  def _trace_save
+    TRACE.push("before_save")
+  end
+  def _trace_saved
+    TRACE.push("after_save")
+  end
+  def _trace_delete
+    TRACE.push("before_delete")
+  end
+  def _trace_deleted
+    TRACE.push("after_delete")
+  end
+end
+class MxTyped < Model
+  views: Int = 0
+  published: Bool = false
+  price: Decimal
+end
+
+def seed
+  for m in [MxOwner, MxItem, MxCard, MxTag, MxLocked, MxCounter, MxPart, MxSecret, MxUniq, MxText, MxTyped, MxHook]
+    m.delete_all
+  end
+  TRACE.clear
+  MxEdge.delete_all
+  MxTenant.across_tenants("seed").delete_all
+  MxSoft.with_deleted.delete_all
+  MxOwner.create({"name": "Ada"}, {"key": "ada"})
+  MxOwner.create({"name": "Bob"}, {"key": "bob"})
+  MxItem.create({"title": "one", "price": 10, "kind": "a", "mx_owner_id": "ada"}, {"key": "i1"})
+  MxItem.create({"title": "two", "price": 20, "kind": "a", "mx_owner_id": "ada"}, {"key": "i2"})
+  MxItem.create({"title": "three", "price": 30, "kind": "b", "mx_owner_id": "bob"}, {"key": "i3"})
+end
+
+def titles(rows)
+  rows.map { |r| r.title }.sort
+end
+
+# --- class methods ---------------------------------------------------------
+check("Model.create", fn() { r = MxItem.create({"title": "four"}); [r.title, r._errors, MxItem.count] })
+check("Model.create invalid", fn() { r = MxOwner.create({}); [r._errors.length, MxOwner.count] })
+check("Model.find", fn() { MxItem.find("i1").title })
+check("Model.find missing", fn() { MxItem.find("nope") })
+check("Model.find_by", fn() { [MxItem.find_by("title", "two")._key, MxItem.find_by("title", "x")] })
+check("Model.first_by", fn() { [MxItem.first_by("kind", "b")._key, MxItem.first_by("kind", "x")] })
+check("Model.find_in", fn() { MxTenant.create({"customer_id": "c1", "n": 1}); r = MxTenant.where({"customer_id": "c1"}).first; [MxTenant.find_in("c1", r._key).n, MxTenant.where({"customer_id": "c1"}).count] })
+check("Model.find_or_create_by", fn() {
+  a = MxItem.find_or_create_by("title", "one")
+  b = MxItem.find_or_create_by("title", "new", {"price": 5})
+  c = MxItem.find_or_create_by("title", "new", {"price": 6})
+  [a._key, b.price, c._key == b._key, MxItem.count]
+})
+check("Model.upsert", fn() {
+  MxItem.upsert("i1", {"price": 11})
+  MxItem.upsert("i9", {"title": "nine"})
+  [MxItem.find("i1").price, MxItem.find("i1").title, MxItem.find("i9").title, MxItem.count]
+})
+check("Model.create_many", fn() { r = MxItem.create_many([{"title": "x"}, {"title": "y"}]); [r["created"], MxItem.count] })
+check("Model.update", fn() { MxItem.update("i1", {"price": 12}); MxItem.find("i1").price })
+check("Model.update missing", fn() { in_band(MxItem.update("nope", {"price": 12})) })
+check("Model.delete", fn() { MxItem.delete("i1"); MxItem.count })
+check("Model.delete missing", fn() { in_band(MxItem.delete("nope")) })
+check("Model.delete_all", fn() { MxItem.delete_all; MxItem.count })
+check("Model.where hash", fn() { titles(MxItem.where({"kind": "a"}).all) })
+check("Model.where operators", fn() { titles(MxItem.where({"price": {"gte": 20}, "kind": ["a", "b"]}).all) })
+check("Model.where or", fn() { titles(MxItem.where({"or": [{"price": 10}, {"kind": "b"}]}).all) })
+check("Model.where nil", fn() { titles(MxItem.where({"mx_owner_id": nil}).all) })
+check("Model.where string", fn() { titles(MxItem.where("doc.kind == @k", {"k": "a"}).all) })
+check("Model.all", fn() { titles(MxItem.all) })
+check("Model.all_json", fn() { type(JSON.parse(MxItem.all_json)) })
+check("Model.order", fn() { MxItem.order("price", "desc").all.map { |r| r._key } })
+check("Model.limit", fn() { MxItem.limit(2).all.length })
+check("Model.offset", fn() { MxItem.order("price").offset(1).limit(1).all.map { |r| r._key } })
+check("Model.offset alone", fn() { MxItem.order("price").offset(1).all.map { |r| r._key } })
+check("Model.timeout", fn() { MxItem.timeout(5).count })
+check("Model.paginate", fn() { p = MxItem.order("price").paginate({"page": 2, "per": 2}); [p["records"].map { |r| r._key }, p["pagination"]] })
+check("Model.count", fn() { MxItem.count })
+check("Model.pluck", fn() { MxItem.order("price").pluck("title").all })
+check("Model.pluck many", fn() { MxItem.order("price").pluck("title", "price").all })
+check("Model.pluck static", fn() { MxItem.pluck("title").all.sort })
+check("Model.select", fn() { r = MxItem.select("title").order("price").all[0]; [r.title, r.price] })
+check("Model.fields", fn() { r = MxItem.fields("title").order("price").all[0]; [r.title, r.price] })
+check("Model.join", fn() { MxOwner.join("mx_items").order("name").all.map { |r| r.name } })
+check("Model.join filter", fn() { MxOwner.join("mx_items", "kind = @k", {"k": "b"}).all.map { |r| r.name } })
+check("Model.includes", fn() { MxOwner.includes("mx_items").order("name").all.map { |o| o.mx_items.length } })
+check("Model.includes belongs_to", fn() { MxItem.includes("mx_owner").order("price").all.map { |i| i.mx_owner.name } })
+check("Model.includes filter", fn() { MxOwner.includes("mx_items", "kind = @k", {"k": "b"}).order("name").all.length })
+check("Model.includes fields", fn() { MxOwner.includes({"mx_items": ["title"]}).order("name").all.map { |o| o.mx_items.length } })
+check("Model.includes_count", fn() { MxOwner.includes_count("mx_items").order("name").all.map { |o| o.mx_items_count } })
+check("Model.sum", fn() { MxItem.sum("price").first })
+check("Model.avg", fn() { MxItem.avg("price").first })
+check("Model.min", fn() { MxItem.min("price").first })
+check("Model.max", fn() { MxItem.max("price").first })
+check("Model.median", fn() { MxItem.median("price").first })
+check("Model.stddev", fn() { MxItem.stddev("price").first })
+check("Model.variance", fn() { MxItem.variance("price").first })
+check("Model.count_distinct", fn() { MxItem.count_distinct("kind").first })
+check("Model.group_by", fn() { MxItem.group_by("kind").order("kind").all })
+check("Model.group_by legacy", fn() { MxItem.group_by("kind", "sum", "price").all.sort_by { |r| r["group"] } })
+check("Model.aggregate", fn() { MxItem.aggregate({"total": ["sum", "price"], "n": ["count"]}).first })
+check("Model.transaction commit", fn() { MxItem.transaction do MxItem.create({"title": "t"}) end; MxItem.count })
+check("Model.transaction rollback", fn() {
+  try
+    MxItem.transaction do
+      MxItem.create({"title": "t"})
+      throw "no"
+    end
+  catch e
+    nil
+  end
+  MxItem.count
+})
+check("Model.transaction query", fn() { MxItem.transaction("FOR d IN mx_items REMOVE d IN mx_items"); MxItem.count })
+check("Model.reset_counters", fn() {
+  c = MxCounter.create({"name": "c"})
+  MxPart.create({"mx_counter_id": c._key})
+  MxCounter.update(c._key, {"mx_parts_count": 9})
+  [MxCounter.reset_counters(c._key, "mx_parts"), MxCounter.find(c._key).mx_parts_count]
+})
+check("Model.with_deleted", fn() { s = MxSoft.create({"n": 1}); s.delete; [MxSoft.count, MxSoft.with_deleted.count] })
+check("Model.only_deleted", fn() { MxSoft.create({"n": 1}); s = MxSoft.create({"n": 2}); s.delete; MxSoft.only_deleted.all.map { |r| r.n } })
+check("Model.scope", fn() { titles(MxItem.cheap.all) })
+check("Model.across_tenants", fn() { MxItem.across_tenants("report").count })
+check("Model.find_each", fn() { n = []; MxItem.find_each(fn(r) { n.push(r._key) }, {"batch_size": 2}); n.sort })
+check("Model.in_batches", fn() { n = []; MxItem.in_batches(fn(b) { n.push(b.length) }, {"batch_size": 2}); n })
+check("Model.find_in_batches", fn() { n = []; MxItem.find_in_batches(fn(b) { n.push(b.length) }, {"batch_size": 2}); n })
+check("Model.find_by_sql", fn() { MxItem.find_by_sql("SELECT * FROM mx_items WHERE _key = 'i1'").map { |r| r._key } })
+check("Model.where_translated", fn() { MxText.create({"title": "bonjour"}); MxText.where_translated({"title": "bonjour"}).count })
+check("Model.order_translated", fn() { MxText.create({"title": "b"}); MxText.create({"title": "a"}); MxText.order_translated("title").all.map { |r| r.title } })
+check("Model.sync_translated_columns", fn() { MxText.sync_translated_columns })
+check("Model.missing_translations", fn() { MxText.create({"title": "a"}); MxText.missing_translations("title", "fr").all.length })
+check("Model.live_where", fn() { titles(MxItem.live_where({"kind": "a"})) })
+check("Model.live_where string", fn() { MxItem.live_where("doc.kind == @k", {"k": "a"}).length })
+check("Model.broadcast", fn() { MxItem.broadcast({"a": 1}) })
+check("Model.similar", fn() { MxItem.similar([0.1, 0.2, 0.3], "embedding", 2).all.length })
+check("Model.search", fn() { MxFound.search("word").length })
+check("Model.hybrid", fn() { MxFound.hybrid("word", {"vector": [0.1, 0.2, 0.3]}).length })
+check("Model.graph_rag", fn() { MxFound.graph_rag("word", {"vector": [0.1, 0.2, 0.3], "via": MxEdge}).length })
+check("Model.rag", fn() { MxFound.rag("word") })
+check("Model.near", fn() { MxFound.near(48.8, 2.3).length })
+check("Model.within", fn() { MxFound.within(48.8, 2.3, 1000.0).length })
+check("Model.time_bucket", fn() { MxPoint.create({"v": 1}); MxPoint.time_bucket("1d").all.length })
+check("Model.prune", fn() { MxPoint.prune("30d") })
+check("Model.insert_rows", fn() { MxColumn.insert_rows([{"name": "a", "n": 1}])["inserted"] })
+check("Model.query", fn() { MxColumn.insert_rows([{"name": "a", "n": 1}]); MxColumn.query({"columns": ["name"]}).length > 0 })
+check("Model.add_column_index", fn() { MxColumn.add_column_index("n"); true })
+check("Model.column_indexes", fn() { type(MxColumn.column_indexes) })
+check("Model.drop_column_index", fn() { (MxColumn.add_column_index("n") rescue nil); MxColumn.drop_column_index("n"); true })
+check("Model.columnar_stats", fn() { type(MxColumn.columnar_stats) })
+check("Model.human_name", fn() { [MxItem.human_name, MxItem.human_attribute_name("title")] })
+check("Model.encrypted", fn() { s = MxSecret.create({"token": "abc"}); [MxSecret.find(s._key).token] })
+check("Model.encrypted_attributes", fn() { MxSecret.encrypted_attributes })
+check("Model.states", fn() { type(MxItem.states) })
+check("Model.events", fn() { type(MxItem.events) })
+check("Model.uniqueness", fn() { MxUniq.create({"email": "a"}); MxUniq.create({"email": "a"})._errors.length })
+check("Model.typed", fn() { t = MxTyped.create({"views": "3", "published": "true", "price": "9.90"}); t = MxTyped.find(t._key); [t.views, t.published, str(t.price), MxTyped.where({"views": "3"}).count] })
+check("Model.typed find_or_create_by", fn() { MxTyped.find_or_create_by("views", "7"); MxTyped.find_or_create_by("views", 7); MxTyped.count })
+check("Model.missing method", fn() { MxItem.no_such_method })
+
+# --- instance methods ------------------------------------------------------
+check("#to_h", fn() { MxItem.find("i1").to_h })
+check("#save", fn() { r = MxItem.find("i1"); r.price = 15; [r.save, MxItem.find("i1").price] })
+check("#save hash", fn() { r = MxItem.find("i1"); [r.save({"price": 16}), MxItem.find("i1").price] })
+check("#save new", fn() { r = MxItem.new({"title": "n"}); [r.save, MxItem.count] })
+check("#update", fn() { r = MxItem.find("i1"); r.update({"price": 17}); [MxItem.find("i1").price, MxItem.find("i1").title] })
+check("#update merge", fn() { MxItem.update("i1", {"m": {"a": 1, "b": 2}}); MxItem.find("i1").update({"m": {"a": 3}, "kind": nil}); r = MxItem.find("i1"); [r.m["a"], r.m["b"], r.kind] })
+check("#delete", fn() { MxItem.find("i1").delete; MxItem.count })
+check("#delete gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); in_band(r.delete) })
+check("#delete gone counter", fn() { c = MxCounter.create({"name": "c"}); MxPart.create({"mx_counter_id": c._key}); p = MxPart.create({"mx_counter_id": c._key}); p.delete; p.delete; MxCounter.find(c._key).mx_parts_count })
+check("#update gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); r.update({"price": 1}) })
+check("#save gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); r.price = 2; r.save })
+check("#destroy", fn() { MxItem.find("i1").destroy; MxItem.count })
+check("#restore", fn() { s = MxSoft.create({"n": 1}); s.delete; s.restore; MxSoft.count })
+check("#increment", fn() { r = MxItem.find("i1"); r.increment("price", 5); r.increment("hits"); r = MxItem.find("i1"); [r.price, r.hits] })
+check("#decrement", fn() { MxItem.find("i1").decrement("price"); MxItem.find("i1").price })
+check("#increment gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); r.increment("price") })
+check("#touch", fn() { r = MxItem.find("i1"); was = r._updated_at; sleep(0.01); r.touch; MxItem.find("i1")._updated_at != was })
+check("#touch gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); r.touch })
+check("#reload", fn() { r = MxItem.find("i1"); MxItem.update("i1", {"price": 99}); r.reload; r.price })
+check("#reload gone", fn() { r = MxItem.find("i1"); MxItem.delete("i1"); r.reload })
+check("#errors", fn() { MxOwner.create({}).errors.length })
+check("#full_messages", fn() { MxOwner.create({}).full_messages.length })
+check("#valid?", fn() { [MxOwner.new({}).valid?, MxOwner.new({"name": "x"}).valid?] })
+check("#invalid?", fn() { MxOwner.new({}).invalid? })
+check("#persisted?", fn() { [MxItem.find("i1").persisted?, MxItem.new({}).persisted?] })
+check("#new_record?", fn() { MxItem.find("i1").new_record? })
+check("#changed?", fn() { r = MxItem.find("i1"); a = r.changed?; r.price = 1; [a, r.changed?] })
+check("#changed", fn() { r = MxItem.find("i1"); r.price = 1; r.changed })
+check("#changes", fn() { r = MxItem.find("i1"); r.price = 1; r.changes })
+check("#previous_changes", fn() { r = MxItem.find("i1"); r.price = 1; r.save; r.previous_changes["price"] })
+check("#attribute_was", fn() { r = MxItem.find("i1"); r.price = 1; r.attribute_was("price") })
+check("#stale?", fn() {
+  a = MxLocked.create({"n": 1})
+  b = MxLocked.find(a._key)
+  a.n = 2
+  a.save
+  b.n = 3
+  [b.save, b.stale?, MxLocked.find(a._key).n]
+})
+check("#translation", fn() { r = MxText.create({"title": "a"}); r.set_translation("title", "fr", "b"); r.save; r = MxText.find(r._key); [r.title, r.translation("title", "fr"), r.translations("title")] })
+check("#traverse", fn() { MxOwner.find("ada").traverse(MxEdge).all.length })
+check("#shortest_path", fn() { MxOwner.find("ada").shortest_path(MxOwner.find("bob"), via: MxEdge).length })
+check("edge create", fn() { MxEdge.create(from: MxOwner.find("ada"), to: MxOwner.find("bob"))._errors })
+
+# --- relations -------------------------------------------------------------
+check("has_many all", fn() { titles(MxOwner.find("ada").mx_items) })
+check("has_many where", fn() { titles(MxOwner.find("ada").mx_items.where({"price": 20}).all) })
+check("has_many count", fn() { MxOwner.find("ada").mx_items.count })
+check("has_many find", fn() { MxOwner.find("ada").mx_items.find("i1").title })
+check("has_many find other", fn() { MxOwner.find("ada").mx_items.find("i3") })
+check("has_many create", fn() { MxOwner.find("ada").mx_items.create({"title": "z"}); MxOwner.find("ada").mx_items.count })
+check("belongs_to", fn() { MxItem.find("i3").mx_owner.name })
+check("has_one", fn() { MxCard.create({"mx_owner_id": "ada", "no": 5}); [MxOwner.find("ada").mx_card.no, MxOwner.find("bob").mx_card] })
+check("habtm", fn() { t = MxTag.create({"name": "x"}); a = MxOwner.find("ada"); a.add_mx_tag(t); [a.mx_tags.map { |r| r.name }, t.mx_owners.map { |r| r.name }] })
+check("habtm remove", fn() { t = MxTag.create({"name": "x"}); a = MxOwner.find("ada"); a.add_mx_tag(t); a.remove_mx_tag(t); a = MxOwner.find("ada"); a.mx_tags.length })
+check("habtm shovel", fn() { t = MxTag.create({"name": "x"}); a = MxOwner.find("ada"); a.mx_tags << t; MxOwner.find("ada").mx_tags.length })
+check("habtm includes", fn() { t = MxTag.create({"name": "x"}); MxOwner.find("ada").add_mx_tag(t); MxOwner.includes("mx_tags").order("name").all.map { |o| o.mx_tags.length } })
+check("habtm includes_count", fn() { t = MxTag.create({"name": "x"}); MxOwner.find("ada").add_mx_tag(t); MxOwner.includes_count("mx_tags").order("name").all.map { |o| o.mx_tags_count } })
+check("habtm join", fn() { t = MxTag.create({"name": "x"}); MxOwner.find("ada").add_mx_tag(t); MxOwner.join("mx_tags").all.map { |o| o.name } })
+check("counter_cache", fn() { c = MxCounter.create({"name": "c"}); p = MxPart.create({"mx_counter_id": c._key}); MxPart.create({"mx_counter_id": c._key}); p.delete; MxCounter.find(c._key).mx_parts_count })
+
+
+# --- filters: values of every kind, compared by the database ----------------
+def filter_rows
+  MxItem.delete_all
+  MxItem.create({"n": 1, "f": 1.5, "s": "Ab", "b": true, "d": "2026-01-01", "m": {"a": 1}, "t": ["x"]}, {"key": "f1"})
+  MxItem.create({"n": 9, "f": 9.5, "s": "b", "b": false, "d": "2026-02-01", "m": {"a": 2}, "t": ["y"]}, {"key": "f2"})
+  MxItem.create({"n": 10, "f": 10.0, "s": "abc", "b": true, "d": "2026-10-01", "z": nil}, {"key": "f3"})
+end
+def keys(q)
+  q.all.map { |r| r._key }.sort
+end
+check("where int eq", fn() { filter_rows; keys(MxItem.where({"n": 9})) })
+check("where int as float eq", fn() { filter_rows; keys(MxItem.where({"n": 9.0})) })
+check("where float eq", fn() { filter_rows; keys(MxItem.where({"f": 10.0})) })
+check("where float as int eq", fn() { filter_rows; keys(MxItem.where({"f": 10})) })
+check("where str eq", fn() { filter_rows; keys(MxItem.where({"s": "b"})) })
+check("where bool eq", fn() { filter_rows; keys(MxItem.where({"b": true})) })
+check("where bool false eq", fn() { filter_rows; keys(MxItem.where({"b": false})) })
+check("where nil eq", fn() { filter_rows; keys(MxItem.where({"z": nil})) })
+check("where missing nil eq", fn() { filter_rows; keys(MxItem.where({"nope": nil})) })
+check("where ne int", fn() { filter_rows; keys(MxItem.where({"n": {"ne": 9}})) })
+check("where ne str", fn() { filter_rows; keys(MxItem.where({"s": {"ne": "b"}})) })
+check("where ne missing", fn() { filter_rows; keys(MxItem.where({"nope": {"ne": 1}})) })
+check("where ne nil", fn() { filter_rows; keys(MxItem.where({"m": {"ne": nil}})) })
+check("where lt int", fn() { filter_rows; keys(MxItem.where({"n": {"lt": 10}})) })
+check("where lte int", fn() { filter_rows; keys(MxItem.where({"n": {"lte": 9}})) })
+check("where gt int", fn() { filter_rows; keys(MxItem.where({"n": {"gt": 9}})) })
+check("where gte int", fn() { filter_rows; keys(MxItem.where({"n": {"gte": 9}})) })
+check("where range int", fn() { filter_rows; keys(MxItem.where({"n": {"gte": 2, "lt": 10}})) })
+check("where gt int big", fn() { filter_rows; keys(MxItem.where({"n": {"gt": 5000000000}})) })
+check("where lt neg", fn() { filter_rows; keys(MxItem.where({"n": {"gt": -1}})) })
+check("where lt float", fn() { filter_rows; keys(MxItem.where({"f": {"lt": 9.6}})) })
+check("where gt float on int", fn() { filter_rows; keys(MxItem.where({"n": {"gt": 8.5}})) })
+check("where gt int on float", fn() { filter_rows; keys(MxItem.where({"f": {"gt": 9}})) })
+check("where lt str", fn() { filter_rows; keys(MxItem.where({"s": {"lt": "b"}})) })
+check("where gte date", fn() { filter_rows; keys(MxItem.where({"d": {"gte": "2026-02-01"}})) })
+check("where like", fn() { filter_rows; keys(MxItem.where({"s": {"like": "ab%"}})) })
+check("where ilike", fn() { filter_rows; keys(MxItem.where({"s": {"ilike": "ab%"}})) })
+check("where in ints", fn() { filter_rows; keys(MxItem.where({"n": [1, 10]})) })
+check("where in strs", fn() { filter_rows; keys(MxItem.where({"s": ["b", "zz"]})) })
+check("where in empty", fn() { filter_rows; keys(MxItem.where({"n": []})) })
+check("where in mixed", fn() { filter_rows; keys(MxItem.where({"n": [1, "9"]})) })
+check("where or", fn() { filter_rows; keys(MxItem.where({"or": [{"n": 1}, {"n": {"gt": 9}}]})) })
+check("where gt missing field", fn() { filter_rows; keys(MxItem.where({"nope": {"gt": 1}})) })
+check("where gt number on text", fn() { filter_rows; keys(MxItem.where({"s": {"gt": 1}})) })
+check("where gt text on number", fn() { filter_rows; keys(MxItem.where({"n": {"gt": "5"}})) })
+check("where str on number", fn() { filter_rows; keys(MxItem.where({"n": "9"})) })
+check("where number on str", fn() { filter_rows; keys(MxItem.where({"s": 1})) })
+check("where int on bool", fn() { filter_rows; keys(MxItem.where({"b": 1})) })
+check("where bool on int", fn() { filter_rows; keys(MxItem.where({"n": true})) })
+check("where ne int on bool", fn() { filter_rows; keys(MxItem.where({"b": {"ne": 1}})) })
+check("where key", fn() { filter_rows; [keys(MxItem.where({"_key": "f2"})), keys(MxItem.where({"_key": ["f1", "f3"]}))] })
+check("where hash eq", fn() { filter_rows; keys(MxItem.where({"m": {"eq": {"a": 1}}})) })
+check("where dotted", fn() { filter_rows; keys(MxItem.where({"m.a": 1})) })
+check("where decimal", fn() { filter_rows; keys(MxItem.where({"f": {"gt": Decimal("9.6")}})) })
+check("where decimal eq", fn() { filter_rows; keys(MxItem.where({"f": Decimal("1.5")})) })
+check("count gt", fn() { filter_rows; MxItem.where({"n": {"gt": 8}}).count })
+check("exists gt", fn() { filter_rows; [MxItem.where({"n": {"gt": 9}}).exists.first, MxItem.where({"n": {"gt": 10}}).exists.first] })
+check("delete_all gt", fn() { filter_rows; MxItem.where({"n": {"gt": 8}}).delete_all; MxItem.count })
+check("update_all gt", fn() { filter_rows; MxItem.where({"n": {"gt": 8}}).update_all({"s": "u"}); keys(MxItem.where({"s": "u"})) })
+check("sum gt", fn() { filter_rows; MxItem.where({"n": {"gt": 8}}).sum("n").first })
+check("group gt", fn() { filter_rows; MxItem.where({"n": {"gt": 8}}).group_by("b").order("b").all.length })
+check("having count", fn() { MxItem.group_by("kind").having("n > 1").all })
+check("order ints", fn() { filter_rows; MxItem.order("n", "desc").all.map { |r| r._key } })
+check("order strings", fn() { filter_rows; MxItem.order("d").all.map { |r| r._key } })
+check("order missing last", fn() { filter_rows; MxItem.order("m").all.length })
+check("order two", fn() { filter_rows; MxItem.order("b").order("n", "desc").all.map { |r| r._key } })
+check("min string", fn() { filter_rows; MxItem.min("d").first })
+check("max string", fn() { filter_rows; MxItem.max("d").first })
+check("max bool", fn() { filter_rows; MxItem.max("b").first })
+check("sum strings", fn() { filter_rows; MxItem.sum("s").first })
+check("avg missing", fn() { filter_rows; MxItem.avg("nope").first })
+check("sum some missing", fn() { filter_rows; MxItem.update("f1", {"n": nil}); MxItem.sum("n").first })
+check("max group string", fn() { MxItem.group_by("kind").aggregate({"m": ["max", "title"]}).order("kind").all })
+check("group by number", fn() { MxItem.group_by("price").order("price").all })
+check("group by missing", fn() { MxItem.group_by("nope").all })
+check("join hash", fn() { MxOwner.join("mx_items", {"kind": "b"}).all.map { |r| r.name } })
+check("join hash gt", fn() { MxOwner.join("mx_items", {"price": {"gt": 25}}).all.map { |r| r.name } })
+check("includes hash", fn() { MxOwner.includes("mx_items", {"kind": "b"}).order("name").all.map { |o| o.mx_items.length } })
+check("includes hash gt", fn() { MxOwner.includes("mx_items", {"price": {"gt": 15}}).order("name").all.map { |o| o.mx_items.length } })
+check("round trip types", fn() { r = MxItem.create({"i": 1, "f": 1.0, "big": 9007199254740993, "s": "é 'q'", "b": false, "a": [1, "x", nil], "h": {"k": [1]}}); r = MxItem.find(r._key); [r.i, r.f, r.big, r.s, r.b, r.n, r.a, r.h] })
+check("update float", fn() { MxItem.update("i1", {"price": 1.25}); MxItem.find("i1").price })
+check("increment float", fn() { MxItem.update("i1", {"price": 1.5}); MxItem.find("i1").increment("price"); MxItem.find("i1").price })
+check("increment text", fn() { MxItem.find("i1").increment("title") })
+check("increment text kept", fn() { (MxItem.find("i1").increment("title") rescue nil); MxItem.find("i1").title })
+check("increment half", fn() { MxItem.find("i1").increment("price", 0.5) })
+check("increment nil", fn() { MxItem.update("i1", {"price": nil}); MxItem.find("i1").increment("price"); MxItem.find("i1").price })
+check("find_by nil", fn() { [MxItem.find_by("nope", nil).nil?, MxItem.find_by("price", 10.0)._key] })
+check("save nil", fn() { r = MxItem.find("i1"); r.kind = nil; r.save; [MxItem.find("i1").kind, MxItem.where({"kind": nil}).count] })
+check("key special", fn() { MxItem.create({"title": "q"}, {"key": "a-b_c:1"}); MxItem.find("a-b_c:1").title })
+check("create same key", fn() { r = MxItem.create({"title": "dup"}, {"key": "i1"}); [r._errors.nil?, MxItem.find("i1").title, MxItem.count] })
+check("create_many keys", fn() { MxItem.create_many([]) })
+check("delete returns", fn() { MxItem.find("i1").delete._key })
+
+# --- query builder ---------------------------------------------------------
+check("QB.find", fn() { MxItem.where({"kind": "a"}).find("i1").title })
+check("QB.find missing", fn() { MxItem.where({"kind": "a"}).find("i3") })
+check("QB.find_by", fn() { [MxItem.where({"kind": "a"}).find_by("price", 20)._key, MxItem.where({"kind": "a"}).find_by("price", 30)] })
+check("QB.create", fn() { MxItem.where({"kind": "a"}).create({"title": "q"}).title })
+check("QB.where chain", fn() { titles(MxItem.where({"kind": "a"}).where({"price": 20}).all) })
+check("QB.where mixed", fn() { titles(MxItem.where({"kind": "a"}).where("doc.price > 15").all) })
+check("QB.all", fn() { titles(MxItem.where({"kind": "a"}).all) })
+check("QB.limit", fn() { MxItem.where({"kind": "a"}).order("price").limit(1).all.map { |r| r._key } })
+check("QB.offset", fn() { MxItem.where({"kind": "a"}).order("price").limit(5).offset(1).all.map { |r| r._key } })
+check("QB.fields", fn() { MxItem.where({"kind": "a"}).fields("title").order("price").all.map { |r| [r.title, r.price] } })
+check("QB.find_in_batches", fn() { n = []; MxItem.where({"kind": "a"}).find_in_batches(fn(b) { n.push(b.length) }); n })
+check("QB.reorder", fn() { MxItem.order("price").reorder("price", "desc").all.map { |r| r._key } })
+check("QB.first", fn() { [MxItem.order("price").first._key, MxItem.where({"kind": "z"}).first] })
+check("QB.first n", fn() { MxItem.order("price").first(2).map { |r| r._key } })
+check("QB.count", fn() { MxItem.where({"kind": "a"}).count })
+check("QB.delete_all", fn() { MxItem.where({"kind": "a"}).delete_all; MxItem.count })
+check("QB.update_all", fn() { MxItem.where({"kind": "a"}).update_all({"price": 1}); MxItem.order("_key").pluck("price").all })
+check("QB.update_all nested", fn() { MxItem.where({"kind": "a"}).update_all({"m": {"x": 1}}); MxItem.find("i1").m })
+check("QB.exists", fn() { [MxItem.where({"kind": "a"}).exists.first, MxItem.where({"kind": "z"}).exists.first] })
+check("QB.sum", fn() { MxItem.where({"kind": "a"}).sum("price").first })
+check("QB.sum none", fn() { MxItem.where({"kind": "z"}).sum("price").first })
+check("QB.avg", fn() { MxItem.where({"kind": "a"}).avg("price").first })
+check("QB.avg none", fn() { MxItem.where({"kind": "z"}).avg("price").first })
+check("QB.min", fn() { MxItem.where({"kind": "a"}).min("price").first })
+check("QB.max", fn() { MxItem.where({"kind": "a"}).max("price").first })
+check("QB.median", fn() { MxItem.where({"kind": "a"}).median("price").first })
+check("QB.stddev", fn() { MxItem.where({"kind": "a"}).stddev("price").first })
+check("QB.variance", fn() { MxItem.where({"kind": "a"}).variance("price").first })
+check("QB.count_distinct", fn() { MxItem.where({"kind": "a"}).count_distinct("price").first })
+check("QB.having", fn() { MxItem.group_by("kind").aggregate({"total": ["sum", "price"]}).having("total > 35").order("kind").all })
+check("QB.group_by many", fn() { MxItem.group_by(["kind"]).aggregate({"top": ["max", "price"], "n": ["count"]}).order("kind").all })
+check("QB.aggregate median", fn() { MxItem.group_by("kind").aggregate({"m": ["median", "price"]}).order("kind").all })
+check("QB.similar", fn() { MxItem.where({"kind": "a"}).similar([0.1, 0.2, 0.3], "embedding", 2).all.length })
+check("QB.time_bucket", fn() { MxItem.where({"kind": "a"}).time_bucket("1d").all.length })
+check("QB.to_query", fn() { type(MxItem.where({"kind": "a"}).to_query) })
+check("QB.timeout", fn() { MxItem.where({"kind": "a"}).timeout(5).count })
+check("QB.pluck", fn() { MxItem.where({"kind": "a"}).order("price").pluck("price").all })
+check("QB.select", fn() { MxItem.where({"kind": "a"}).select("title").order("price").all.map { |r| [r.title, r.price] } })
+check("QB.includes", fn() { MxItem.where({"kind": "b"}).includes("mx_owner").all.map { |r| r.mx_owner.name } })
+check("QB.includes_count", fn() { MxOwner.where({"name": "Ada"}).includes_count("mx_items").all.map { |r| r.mx_items_count } })
+check("QB.join", fn() { MxOwner.where({"name": "Bob"}).join("mx_items").count })
+check("QB.paginate", fn() { MxItem.where({"kind": "a"}).paginate({"page": 1, "per": 1})["pagination"] })
+check("QB.find_each", fn() { n = []; MxItem.where({"kind": "a"}).find_each(fn(r) { n.push(r._key) }); n.sort })
+check("QB.in_batches", fn() { n = []; MxItem.where({"kind": "a"}).in_batches(fn(b) { n.push(b.length) }); n })
+check("QB.where_translated", fn() { MxText.create({"title": "x"}); MxText.limit(5).where_translated({"title": "x"}).count })
+check("QB.order_translated", fn() { MxText.create({"title": "x"}); MxText.limit(5).order_translated("title").all.length })
+check("QB array length", fn() { MxItem.where({"kind": "a"}).order("price").length })
+check("QB array len", fn() { MxItem.where({"kind": "a"}).order("price").len })
+check("QB array size", fn() { MxItem.where({"kind": "a"}).order("price").size })
+check("QB array any?", fn() { MxItem.where({"kind": "a"}).any? { |r| r.price > 15 } })
+check("QB array empty?", fn() { MxItem.where({"kind": "a"}).order("price").empty? })
+check("QB array reverse", fn() { MxItem.where({"kind": "a"}).order("price").reverse.map { |r| r._key } })
+check("QB array map", fn() { MxItem.where({"kind": "a"}).order("price").map { |r| r._key } })
+check("QB array filter", fn() { MxItem.where({"kind": "a"}).order("price").filter { |r| r.price > 15 }.length })
+check("QB array reduce", fn() { MxItem.where({"kind": "a"}).order("price").reduce(fn(a, r) { a + r.price }, 0) })
+check("QB array find", fn() { MxItem.where({"kind": "a"}).order("price").find { |r| r.price > 15 }.title })
+check("QB array all?", fn() { MxItem.where({"kind": "a"}).order("price").all? { |r| r.price > 5 } })
+check("QB array sort", fn() { MxItem.where({"kind": "a"}).order("price").pluck("price").sort })
+check("QB array sort_by", fn() { MxItem.where({"kind": "a"}).order("price").sort_by { |r| r.price }.length })
+check("QB array uniq", fn() { MxItem.where({"kind": "a"}).order("price").uniq.length })
+check("QB array compact", fn() { MxItem.where({"kind": "a"}).order("price").compact.length })
+check("QB array compact_blank", fn() { MxItem.where({"kind": "a"}).order("price").compact_blank.length })
+check("QB array flatten", fn() { MxItem.where({"kind": "a"}).order("price").flatten.length })
+check("QB array last", fn() { MxItem.where({"kind": "a"}).order("price").last._key })
+check("QB array includes?", fn() { MxItem.where({"kind": "a"}).order("price").includes?(1) })
+check("QB array contains", fn() { MxItem.where({"kind": "a"}).order("price").contains(1) })
+check("QB array contains?", fn() { MxItem.where({"kind": "a"}).order("price").contains?(1) })
+check("QB array sample", fn() { MxItem.where({"kind": "a"}).order("price").sample.kind })
+check("QB array shuffle", fn() { MxItem.where({"kind": "a"}).order("price").shuffle.length })
+check("QB array take", fn() { MxItem.where({"kind": "a"}).order("price").take(1).length })
+check("QB array drop", fn() { MxItem.where({"kind": "a"}).order("price").drop(1).length })
+check("QB array zip", fn() { MxItem.where({"kind": "a"}).order("price").zip([1, 2]).length })
+check("QB array to_json", fn() { MxItem.where({"kind": "a"}).order("price").to_json.length > 10 })
+check("QB array to_a", fn() { MxItem.where({"kind": "a"}).order("price").to_a.length })
+check("QB array to_array", fn() { MxItem.where({"kind": "a"}).order("price").to_array.length })
+check("QB array is_a?", fn() { MxItem.where({"kind": "a"}).order("price").is_a?("Array") })
+check("QB array to_string", fn() { MxItem.where({"kind": "a"}).order("price").to_string.length > 3 })
+check("QB array each", fn() { n = []; MxItem.where({"kind": "a"}).order("price").each { |r| n.push(r._key) }; n })
+check("QB.missing method", fn() { MxItem.where({"kind": "a"}).no_such_method })
+check("QB.order missing field", fn() { MxItem.order("nothing").all.length })
+
+# --- callbacks, mass assignment, events --------------------------------------
+check("callbacks create", fn() { MxHook.create({"name": "a"}); TRACE })
+check("callbacks update", fn() { r = MxHook.create({"name": "a"}); TRACE.clear; r.name = "b"; r.update; TRACE })
+check("callbacks save", fn() { r = MxHook.create({"name": "a"}); TRACE.clear; r.name = "b"; r.save; TRACE })
+check("callbacks delete", fn() { r = MxHook.create({"name": "a"}); TRACE.clear; r.delete; TRACE })
+check("callbacks delete_all", fn() { MxHook.create({"name": "a"}); TRACE.clear; MxHook.delete_all; TRACE })
+check("attr_accessible create", fn() { r = MxHook.create({"name": "a", "admin": true}); r = MxHook.find(r._key); [r.name, r.admin] })
+check("#record_event", fn() { r = MxItem.find("i1"); r.record_event("not an event") })

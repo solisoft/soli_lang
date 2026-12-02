@@ -346,7 +346,8 @@ pub fn replace_if_version(
     result
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+/// Delete the row under `key`; whether there was one.
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     let result = route_sql!(
         super::postgres::delete(table, key),
         super::mysql::delete(table, key),
@@ -597,7 +598,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let result = route_sql!(
         super::postgres::increment_field(table, key, field, delta),
         super::mysql::increment_field(table, key, field, delta),

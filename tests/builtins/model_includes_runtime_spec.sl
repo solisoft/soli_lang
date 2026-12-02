@@ -44,11 +44,12 @@ describe("includes_count - query structure") do
       "RETURN MERGE(doc, {inc_rt_books_count: _rel_inc_rt_books_count})")
   end
 
-  test("habtm counts rows of the join table") do
+  test("habtm counts the records behind the join table") do
     assert_eq(IncRtAuthor.includes_count("inc_rt_tags").to_query,
       "FOR doc IN inc_rt_authors " +
       "LET _rel_inc_rt_tags_count = LENGTH(" +
-      "FOR jt IN inc_rt_authors_inc_rt_tags FILTER jt.inc_rt_author_id == doc._key RETURN 1) " +
+      "FOR jt IN inc_rt_authors_inc_rt_tags FILTER jt.inc_rt_author_id == doc._key " +
+      "FOR rel IN inc_rt_tags FILTER rel._key == jt.inc_rt_tag_id RETURN 1) " +
       "RETURN MERGE(doc, {inc_rt_tags_count: _rel_inc_rt_tags_count})")
   end
 

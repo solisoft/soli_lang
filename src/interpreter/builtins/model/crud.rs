@@ -1541,6 +1541,15 @@ pub fn exec_db_api_request(
 /// number of deleted documents. A missing collection prunes to 0 rather than
 /// erroring — nothing to delete is a success for retention.
 pub fn exec_prune(collection: &str, older_than_iso: &str) -> Result<i64, String> {
+    // A SQL-bound model would prune the same-named collection of whatever
+    // SoliDB the environment points at — by default the local one.
+    if collection_is_sql(collection) {
+        return Err(
+            "prune() is SoliDB-only: on a SQL connection delete the rows with \
+                    `.where({ … }).delete_all`"
+                .to_string(),
+        );
+    }
     mark_durable_write();
     let (scheme, host) = solidb_scheme_host();
     let database = get_database_name();
@@ -2431,16 +2440,41 @@ pub fn is_rev_mismatch_error(err: &str) -> bool {
     err.contains("HTTP 409") && err.contains("has been modified")
 }
 
+/// Why an `increment` of a field that holds no number is refused: it was
+/// counted from 0, and the text it held was lost.
+fn not_a_number(collection: &str, key: &str, field: &str) -> String {
+    format!("\"{field}\" of {collection}/{key} is not a number")
+}
+
+/// What a stored field becomes when `delta` is added: nothing yet counts as 0,
+/// a whole number stays whole, `1.5 + 1` is `2.5`, the text of a number counts
+/// as that number. `None` for anything else.
+fn add_to_stored(stored: Option<&serde_json::Value>, delta: i64) -> Option<serde_json::Number> {
+    use serde_json::{Number, Value};
+    match stored {
+        None | Some(Value::Null) => Some(delta.into()),
+        Some(Value::Number(n)) => match n.as_i64().map(|n| n.checked_add(delta)) {
+            Some(sum) => sum.map(Number::from),
+            None => Number::from_f64(n.as_f64()? + delta as f64),
+        },
+        Some(Value::String(text)) => match text.trim().parse::<i64>() {
+            Ok(n) => n.checked_add(delta).map(Number::from),
+            Err(_) => Number::from_f64(text.trim().parse::<f64>().ok()? + delta as f64),
+        },
+        Some(_) => None,
+    }
+}
+
 /// Atomically apply `delta` to a numeric `field` on document `key` in
 /// `collection`, using a fetch + If-Match CAS retry loop. Returns the new
-/// integer value and the resulting `_rev` so the caller can refresh the
+/// value and the resulting `_rev` so the caller can refresh the
 /// in-memory instance.
 pub fn cas_field_delta(
     collection: &str,
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<(i64, String), String> {
+) -> Result<(serde_json::Number, String), String> {
     // SQL has no `_rev` / If-Match, so atomicity comes from doing the
     // arithmetic inside one statement rather than from a CAS loop: a
     // read-modify-write here let two concurrent bumps both read 5 and both
@@ -2452,8 +2486,12 @@ pub fn cas_field_delta(
                 .ok_or_else(|| format!("no row in {:?} with key {key}", schema.table))?;
             return Ok((value, String::new()));
         }
-        let value = crate::db::sql::increment_field(collection, key, field, delta)?
-            .ok_or_else(|| format!("Document '{collection}/{key}' not found"))?;
+        let Some(value) = crate::db::sql::increment_field(collection, key, field, delta)? else {
+            return Err(match crate::db::sql::get(collection, key)? {
+                Some(_) => not_a_number(collection, key, field),
+                None => format!("Document '{collection}/{key}' not found"),
+            });
+        };
         return Ok((value, String::new()));
     }
 
@@ -2466,16 +2504,13 @@ pub fn cas_field_delta(
             .and_then(|v| v.as_str())
             .ok_or_else(|| format!("Document '{}/{}' has no _rev field", collection, key))?
             .to_string();
-        let current_value = current_doc
-            .get(field)
-            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-            .unwrap_or(0);
-        let new_value = current_value + delta;
+        let new_value = add_to_stored(current_doc.get(field), delta)
+            .ok_or_else(|| not_a_number(collection, key, field))?;
 
         let mut body = serde_json::Map::new();
         body.insert(
             field.to_string(),
-            serde_json::Value::Number(serde_json::Number::from(new_value)),
+            serde_json::Value::Number(new_value.clone()),
         );
 
         match exec_update_if_match(collection, key, serde_json::Value::Object(body), &rev) {
@@ -2517,10 +2552,17 @@ fn exec_delete_inner(collection: &str, key: &str) -> Result<serde_json::Value, S
         return super::registry::run_on_collection_connection(collection, || {
             if let Some(schema) = super::column_mode::require_schema(collection)? {
                 let pk = super::column_mode::pk_value(&schema, key)?;
-                crate::db::columns::delete_row(&schema, &pk)?;
+                if !crate::db::columns::delete_row(&schema, &pk)? {
+                    return Err(format!("no row in {:?} with pk = {key}", schema.table));
+                }
                 return Ok(serde_json::json!({ "_key": key }));
             }
-            crate::db::sql::delete(collection, key).map(|_| serde_json::json!({ "_key": key }))
+            // Nothing deleted is not a delete: a second `record.delete` counted
+            // as one, down to the counter caches.
+            if !crate::db::sql::delete(collection, key)? {
+                return Err(format!("document not found: {collection}/{key}"));
+            }
+            Ok(serde_json::json!({ "_key": key }))
         });
     }
     // Route the delete through the active transaction when one is open.
@@ -2551,7 +2593,15 @@ fn exec_delete_inner(collection: &str, key: &str) -> Result<serde_json::Value, S
     if result.is_ok() {
         crate::live::live_query::notify_change(collection, None);
     }
-    result
+    result.map(|deleted| deleted_document(deleted, key))
+}
+
+/// SoliDB answers a delete with no body: say what went, as on SQL.
+fn deleted_document(answer: serde_json::Value, key: &str) -> serde_json::Value {
+    match answer {
+        serde_json::Value::Null => serde_json::json!({ "_key": key }),
+        deleted => deleted,
+    }
 }
 
 /// Execute a query with automatic collection creation.
@@ -2671,7 +2721,7 @@ pub fn exec_delete_tx(collection: &str, key: &str) -> Result<serde_json::Value, 
         if result.is_ok() {
             record_tx_write(collection);
         }
-        result
+        result.map(|deleted| deleted_document(deleted, key))
     } else {
         exec_delete(collection, key)
     }
@@ -2714,6 +2764,24 @@ pub fn document_already_gone(error: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stored_value_is_added_to_as_what_it_is() {
+        use serde_json::json;
+        let add = |stored: serde_json::Value, delta| {
+            add_to_stored(Some(&stored), delta).map(serde_json::Value::Number)
+        };
+        assert_eq!(add(json!(4), 2), Some(json!(6)));
+        assert_eq!(add(json!(1.5), 1), Some(json!(2.5)));
+        assert_eq!(add(json!("10"), 1), Some(json!(11)));
+        assert_eq!(add(json!("2.5"), -1), Some(json!(1.5)));
+        assert_eq!(add(json!(null), 3), Some(json!(3)));
+        assert_eq!(add_to_stored(None, 3), Some(3.into()));
+        // Not numbers, and a sum past the range: refused, not wrapped.
+        for refused in [json!("one"), json!(true), json!([1]), json!(i64::MAX)] {
+            assert_eq!(add(refused, 1), None);
+        }
+    }
+
     #[test]
     fn an_existing_index_is_not_a_failure() {
         let body = r#"{"code":400,"error":"Index 'idx__jobs_state' already exists","type":"InvalidDocument"}"#;

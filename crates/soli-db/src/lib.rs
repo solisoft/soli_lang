@@ -103,14 +103,19 @@ pub fn raw_cell(text: Option<String>) -> serde_json::Value {
 
 /// Read a counter value the database rendered as text.
 ///
-/// A JSON number can come back as `7`, `7.0`, or (on an exact-numeric cast)
-/// `7.000`; a counter is an integer either way.
-pub fn parse_counter(raw: &str) -> Option<i64> {
+/// A whole number can come back as `7`, `7.0`, or (on an exact-numeric cast)
+/// `7.000`: it is an integer either way. `2.5` stays `2.5` — it was rounded,
+/// and the record in memory disagreed with its row.
+pub fn parse_counter(raw: &str) -> Option<serde_json::Number> {
     let trimmed = raw.trim();
     if let Ok(n) = trimmed.parse::<i64>() {
-        return Some(n);
+        return Some(n.into());
     }
-    trimmed.parse::<f64>().ok().map(|f| f.round() as i64)
+    let f = trimmed.parse::<f64>().ok()?;
+    if f.fract() == 0.0 && f.abs() < 9.0e15 {
+        return Some((f as i64).into());
+    }
+    serde_json::Number::from_f64(f)
 }
 
 /// Whether this binary was built with the given SQL adapter's client code.
@@ -246,6 +251,15 @@ pub fn adapter_label() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_counter_is_not_rounded() {
+        assert_eq!(parse_counter("7"), Some(7.into()));
+        assert_eq!(parse_counter(" 7.000 "), Some(7.into()));
+        assert_eq!(parse_counter("2.5"), serde_json::Number::from_f64(2.5));
+        assert_eq!(parse_counter("one"), None);
+    }
+
     use registry::{
         clear_registry_override, set_registry_for_tests, ConnectionRegistry, ConnectionSpec,
     };

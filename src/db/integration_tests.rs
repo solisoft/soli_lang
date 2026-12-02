@@ -275,7 +275,7 @@ fn every_facade_write_arms_the_durable_write_tripwire() {
         });
         wrote("increment_field", &|| {
             let hits = crate::db::sql::increment_field(table, "c", "hits", 1).expect("bump");
-            assert_eq!(hits, Some(1));
+            assert_eq!(hits, Some(1.into()));
         });
         wrote("update", &|| {
             crate::db::sql::update(table, "c", serde_json::json!({ "hits": 5 }), true)

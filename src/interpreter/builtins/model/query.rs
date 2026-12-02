@@ -836,10 +836,15 @@ impl QueryBuilder {
         if rel.relation_type == RelationType::HasAndBelongsToMany {
             let join_table = rel.join_table.as_deref().unwrap_or("");
             return format!(
-                " LET {var} = LENGTH(FOR jt IN {jt} FILTER jt.{owner_fk} == doc._key RETURN 1)",
+                // Through the target, as `.includes` reads: a join row whose
+                // record is gone is not one of them.
+                " LET {var} = LENGTH(FOR jt IN {jt} FILTER jt.{owner_fk} == doc._key \
+                 FOR rel IN {coll} FILTER rel._key == jt.{assoc_fk} RETURN 1)",
                 var = var_name,
                 jt = join_table,
                 owner_fk = rel.foreign_key,
+                coll = rel.collection,
+                assoc_fk = rel.association_foreign_key.as_deref().unwrap_or(""),
             );
         }
 

@@ -2099,9 +2099,7 @@ mod tests {
         admin
             .create_database(&database)
             .expect("create test database");
-        // `SoliDBClient::delete_database` targets the plural `/_api/databases/`
-        // path, which SoliDB answers 404; the test runner drops through the
-        // singular one, and so does this guard — on a failed assertion too.
+        // Dropped on a failed assertion too.
         struct DropDatabase(String, String);
         impl Drop for DropDatabase {
             fn drop(&mut self) {

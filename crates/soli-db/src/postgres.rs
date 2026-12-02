@@ -7,9 +7,9 @@ use super::pool::{Manager, Pool, Pooled};
 use super::registry::{active_connection_name, active_spec};
 use super::sql_compile::{
     compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d, compile_select_d,
-    compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d, drop_table_sql_d,
-    migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
+    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
 use super::tls::MaybeTls;
 use postgres::types::{ToSql, Type};
@@ -895,12 +895,12 @@ fn update_existing(
     })
 }
 
-pub fn delete(table: &str, key: &str) -> Result<(), String> {
+pub fn delete(table: &str, key: &str) -> Result<bool, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
         table_exists,
-        || (),
+        || false,
         || {
             let table_q = Dialect::Postgres.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = $1");
@@ -908,8 +908,8 @@ pub fn delete(table: &str, key: &str) -> Result<(), String> {
             with_conn(|client| {
                 client
                     .execute(&sql, &[&key])
-                    .map_err(|e| pg_error("postgres delete", &e))?;
-                Ok(())
+                    .map(|n| n > 0)
+                    .map_err(|e| pg_error("postgres delete", &e))
             })
         },
     )
@@ -995,6 +995,9 @@ fn pg_cell_to_json(row: &postgres::Row, i: usize) -> serde_json::Value {
             None => serde_json::Value::Null,
         };
     }
+    if let Ok(v) = row.try_get::<_, Option<serde_json::Value>>(i) {
+        return v.unwrap_or_default();
+    }
     if let Ok(v) = row.try_get::<_, Option<bool>>(i) {
         return match v {
             Some(b) => serde_json::json!(b),
@@ -1054,6 +1057,14 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
         table_exists,
         || serde_json::Value::Null,
         || {
+            if matches!(func, SqlAgg::Min | SqlAgg::Max) {
+                let compiled = compile_extreme_d(Dialect::Postgres, q, func, field)?;
+                let _trace = super::trace::start(&compiled.sql, &compiled.params);
+                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                    .into_iter()
+                    .next()
+                    .unwrap_or(serde_json::Value::Null));
+            }
             let compiled = compile_aggregate_d(Dialect::Postgres, q, func, field)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|client| {
@@ -1067,7 +1078,9 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
                     let n: i64 = row.get(0);
                     return Ok(serde_json::json!(n));
                 }
-                let v: Option<f64> = row.try_get(0).ok();
+                let v: Option<f64> = row
+                    .try_get(0)
+                    .map_err(|e| pg_error("postgres aggregate", &e))?;
                 Ok(v.map(|f| serde_json::json!(f))
                     .unwrap_or(serde_json::Value::Null))
             })
@@ -1279,7 +1292,7 @@ pub fn increment_field(
     key: &str,
     field: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     super::ensured::read_with_table(
         table,
         has_active_tx(),
@@ -1559,7 +1572,7 @@ pub fn col_update(
 pub fn col_delete(
     schema: &std::sync::Arc<TableSchema>,
     pk: &serde_json::Value,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let compiled = cols::compile_delete_cols(Dialect::Postgres, schema, pk)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
     with_conn(|client| {
@@ -1567,8 +1580,8 @@ pub fn col_delete(
         let refs = bind_refs(&owned);
         client
             .execute(&compiled.sql, &refs)
-            .map_err(|e| pg_error("postgres column delete", &e))?;
-        Ok(())
+            .map(|n| n > 0)
+            .map_err(|e| pg_error("postgres column delete", &e))
     })
 }
 
@@ -1581,7 +1594,7 @@ pub fn col_increment(
     pk: &serde_json::Value,
     column: &str,
     delta: i64,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<serde_json::Number>, String> {
     let (sql, params) = cols::compile_increment_col(Dialect::Postgres, schema, pk, column, delta)?;
     with_conn(|client| {
         let owned = bind_owned(&params);
@@ -1907,18 +1920,154 @@ enum OwnedParam {
     Json(serde_json::Value),
 }
 
+impl OwnedParam {
+    /// The whole number this value is, for an integer placeholder.
+    fn as_int(&self) -> Option<i64> {
+        let whole = |f: f64| (f.fract() == 0.0 && f.abs() < 9.0e15).then_some(f as i64);
+        match self {
+            OwnedParam::I64(n) => Some(*n),
+            OwnedParam::F64(f) => whole(*f),
+            OwnedParam::Bool(_) => None,
+            OwnedParam::Text(s) => s.trim().parse().ok(),
+            OwnedParam::Json(j) => j.as_i64().or_else(|| j.as_f64().and_then(whole)),
+        }
+    }
+
+    /// The number this value is, for a floating-point placeholder.
+    fn as_float(&self) -> Option<f64> {
+        match self {
+            OwnedParam::I64(n) => Some(*n as f64),
+            OwnedParam::F64(f) => Some(*f),
+            OwnedParam::Bool(_) => None,
+            OwnedParam::Text(s) => s.trim().parse().ok(),
+            OwnedParam::Json(j) => j.as_f64(),
+        }
+    }
+
+    /// The error for a value the placeholder's type cannot hold.
+    fn refused(&self, ty: &Type) -> String {
+        let value = match self {
+            OwnedParam::I64(n) => n.to_string(),
+            OwnedParam::F64(f) => f.to_string(),
+            OwnedParam::Bool(b) => b.to_string(),
+            OwnedParam::Text(s) => format!("{s:?}"),
+            OwnedParam::Json(j) => j.to_string(),
+        };
+        format!("{value} is not a {ty} value")
+    }
+}
+
+/// Write a plain decimal (`-12`, `3.50`) in the wire format of `numeric`:
+/// base-10000 digits, the weight of the first, sign and display scale. `None`
+/// when `text` is not a plain decimal.
+fn write_numeric(text: &str, out: &mut bytes::BytesMut) -> Option<()> {
+    use bytes::BufMut;
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    if !whole
+        .bytes()
+        .chain(fraction.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let scale = i16::try_from(fraction.len()).ok()?;
+    // Pad both sides to groups of four decimal digits around the point.
+    let mut digits = "0".repeat((4 - whole.len() % 4) % 4);
+    digits.push_str(whole);
+    let mut weight = (digits.len() / 4) as i64 - 1;
+    digits.push_str(fraction);
+    digits.push_str(&"0".repeat((4 - fraction.len() % 4) % 4));
+    let mut groups: Vec<i16> = Vec::with_capacity(digits.len() / 4);
+    for group in digits.as_bytes().chunks(4) {
+        groups.push(
+            group
+                .iter()
+                .fold(0i16, |n, b| n * 10 + i16::from(*b - b'0')),
+        );
+    }
+    while groups.last() == Some(&0) {
+        groups.pop();
+    }
+    let leading = groups.iter().take_while(|g| **g == 0).count();
+    groups.drain(..leading);
+    weight -= leading as i64;
+    if groups.is_empty() {
+        weight = 0;
+    }
+    let negative = negative && !groups.is_empty();
+    out.put_i16(i16::try_from(groups.len()).ok()?);
+    out.put_i16(i16::try_from(weight).ok()?);
+    out.put_u16(if negative { 0x4000 } else { 0x0000 });
+    out.put_i16(scale);
+    for group in groups {
+        out.put_i16(group);
+    }
+    Some(())
+}
+
 impl ToSql for OwnedParam {
     fn to_sql(
         &self,
         ty: &Type,
         out: &mut bytes::BytesMut,
     ) -> Result<postgres::types::IsNull, Box<dyn std::error::Error + Sync + Send>> {
-        match self {
-            OwnedParam::I64(n) => (*n).to_sql(ty, out),
-            OwnedParam::F64(f) => (*f).to_sql(ty, out),
-            OwnedParam::Bool(b) => (*b).to_sql(ty, out),
-            OwnedParam::Text(s) => s.to_sql(ty, out),
-            OwnedParam::Json(j) => j.to_sql(ty, out),
+        // The server chooses `ty` from the SQL around the placeholder, and reads
+        // the bytes as that type: a value is written as what is asked for, or
+        // refused. An `i64` written as eight bytes into a `float8` placeholder
+        // was read as 7.4e-323, and `{ "price": { "gte": 15 } }` matched every row.
+        match *ty {
+            Type::JSON | Type::JSONB => match self {
+                OwnedParam::I64(n) => serde_json::json!(n).to_sql(ty, out),
+                OwnedParam::F64(f) => serde_json::json!(f).to_sql(ty, out),
+                OwnedParam::Bool(b) => serde_json::json!(b).to_sql(ty, out),
+                OwnedParam::Text(s) => s.to_sql(ty, out),
+                OwnedParam::Json(j) => j.to_sql(ty, out),
+            },
+            Type::INT2 | Type::INT4 | Type::INT8 => {
+                let n = self.as_int().ok_or_else(|| self.refused(ty))?;
+                match *ty {
+                    Type::INT2 => i16::try_from(n)?.to_sql(ty, out),
+                    Type::INT4 => i32::try_from(n)?.to_sql(ty, out),
+                    _ => n.to_sql(ty, out),
+                }
+            }
+            Type::FLOAT4 | Type::FLOAT8 => {
+                let f = self.as_float().ok_or_else(|| self.refused(ty))?;
+                match *ty {
+                    Type::FLOAT4 => (f as f32).to_sql(ty, out),
+                    _ => f.to_sql(ty, out),
+                }
+            }
+            Type::NUMERIC => {
+                let text = match self {
+                    OwnedParam::I64(n) => n.to_string(),
+                    OwnedParam::F64(f) if f.is_finite() => f.to_string(),
+                    OwnedParam::Text(s) => s.trim().to_string(),
+                    OwnedParam::Json(serde_json::Value::Number(n)) => n.to_string(),
+                    _ => return Err(self.refused(ty).into()),
+                };
+                write_numeric(&text, out).ok_or_else(|| self.refused(ty))?;
+                Ok(postgres::types::IsNull::No)
+            }
+            Type::BOOL => match self {
+                OwnedParam::Bool(b) => b.to_sql(ty, out),
+                OwnedParam::Json(serde_json::Value::Bool(b)) => b.to_sql(ty, out),
+                _ => Err(self.refused(ty).into()),
+            },
+            _ => match self {
+                OwnedParam::I64(n) => n.to_string().to_sql(ty, out),
+                OwnedParam::F64(f) => f.to_string().to_sql(ty, out),
+                OwnedParam::Bool(b) => b.to_string().to_sql(ty, out),
+                OwnedParam::Text(s) => s.to_sql(ty, out),
+                OwnedParam::Json(j) => j.to_string().to_sql(ty, out),
+            },
         }
     }
 
@@ -2084,10 +2233,13 @@ mod integration_tests {
             assert_eq!(doc["views"].as_i64().unwrap(), THREADS * PER_THREAD);
 
             // A missing field starts at 0; a decrement is a negative delta.
-            assert_eq!(increment_field(table, "hits", "other", 2).unwrap(), Some(2));
+            assert_eq!(
+                increment_field(table, "hits", "other", 2).unwrap(),
+                Some(2.into())
+            );
             assert_eq!(
                 increment_field(table, "hits", "other", -5).unwrap(),
-                Some(-3)
+                Some((-3).into())
             );
             assert_eq!(increment_field(table, "nope", "views", 1).unwrap(), None);
             let _ = drop_table(table);
@@ -3122,5 +3274,36 @@ mod replica_integration_tests {
         sql::rollback_transaction().expect("rollback");
         assert_eq!(in_tx, "primary");
         assert_eq!(answered(), "replica");
+    }
+}
+
+#[cfg(test)]
+mod numeric_tests {
+    use super::write_numeric;
+
+    /// The binary NUMERIC: group count, weight, sign, scale, base-10000 groups.
+    fn words(text: &str) -> Option<Vec<i16>> {
+        let mut out = bytes::BytesMut::new();
+        write_numeric(text, &mut out)?;
+        Some(
+            out.chunks(2)
+                .map(|w| i16::from_be_bytes([w[0], w[1]]))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_decimal_is_written_as_numeric() {
+        assert_eq!(words("0"), Some(vec![0, 0, 0, 0]));
+        assert_eq!(words("9"), Some(vec![1, 0, 0, 0, 9]));
+        assert_eq!(
+            words("-12345.678"),
+            Some(vec![3, 1, 0x4000, 3, 1, 2345, 6780])
+        );
+        assert_eq!(words("0.0001"), Some(vec![1, -1, 0, 4, 1]));
+        assert_eq!(words("10000"), Some(vec![1, 1, 0, 0, 1]));
+        for not in ["", ".", "1e5", "ten", "1.2.3"] {
+            assert_eq!(words(not), None, "{not}");
+        }
     }
 }

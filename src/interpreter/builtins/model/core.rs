@@ -2488,6 +2488,14 @@ fn guard_aggregate_writes(
         .collect()
 }
 
+/// A stored number as the value a record holds.
+fn number_to_value(n: serde_json::Number) -> Value {
+    match n.as_i64() {
+        Some(i) => Value::Int(i),
+        None => Value::Float(n.as_f64().unwrap_or_default()),
+    }
+}
+
 /// Shared body for `Model#increment` / `Model#decrement`. Resolves the
 /// instance + field + amount from `args`, then drives a fetch + If-Match
 /// CAS retry loop via `crud::cas_field_delta`. On success, refreshes the
@@ -2515,7 +2523,13 @@ pub(super) fn apply_field_delta(args: &[Value], sign: i64, op_name: &str) -> Res
     };
     let amount = match args.get(2) {
         Some(Value::Int(n)) => *n,
-        Some(Value::Float(n)) => *n as i64,
+        Some(Value::Float(n)) if n.fract() == 0.0 && n.abs() < 9.0e15 => *n as i64,
+        // `increment("price", 0.5)` added 0.
+        Some(Value::Float(n)) => {
+            return Err(format!(
+                "{op_name}() adds whole numbers, got {n}: assign the field and save"
+            ))
+        }
         None => 1,
         _ => return Err(format!("{}() amount must be a number", op_name)),
     };
@@ -2547,11 +2561,11 @@ pub(super) fn apply_field_delta(args: &[Value], sign: i64, op_name: &str) -> Res
         None
     };
     let mut inst_mut = instance.borrow_mut();
-    inst_mut.set(field.to_string(), Value::Int(new_value));
+    inst_mut.set(field.to_string(), number_to_value(new_value));
     inst_mut.set("_rev", Value::String(new_rev.into()));
     super::dirty::sync_snapshot_field(&mut inst_mut, &field);
     if let Some(version) = bumped_version {
-        inst_mut.set("lock_version", Value::Int(version));
+        inst_mut.set("lock_version", number_to_value(version));
         super::dirty::sync_snapshot_field(&mut inst_mut, "lock_version");
     }
     drop(inst_mut);
