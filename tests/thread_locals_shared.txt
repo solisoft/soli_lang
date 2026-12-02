@@ -96,7 +96,7 @@ crates/soli-template-parser/src/parser.rs BLOCK_DEPTH
 crates/soli-db/src/mysql.rs LAST_POOL
 crates/soli-db/src/postgres.rs LAST_POOL
 crates/soli-db/src/sqlite.rs LAST_POOL
-src/interpreter/builtins/controller/registry.rs HANDLER_PROGRAM_CACHE
+src/interpreter/builtins/controller/registry.rs PARSED_HOOKS
 src/interpreter/builtins/s3_client.rs FALLBACK
 crates/soli-core/src/interpreter/value_stringify.rs SCRATCH
 src/serve/edge.rs APP

@@ -615,6 +615,83 @@ end
     assert!(!log.contains("demoted to the interpreter"), "{log}");
 }
 
+/// A hook keeps to its own variables, as an action does: `current = …` in one
+/// rebound the `current` of a file loaded after its controller, so a request's
+/// value stayed for the next one. It also left `req`, `__handler` and
+/// `__result` among the globals (card #1195).
+fn a_hook_keeps_off_the_globals_younger_than_its_controller(dev: bool) {
+    let app = tempfile::tempdir().expect("temp app dir");
+    let files = [
+        (
+            "config/routes.sl",
+            "get(\"/ping\", \"home#ping\")\nget(\"/a\", \"a_hooked#index\")\n",
+        ),
+        (
+            "app/controllers/home_controller.sl",
+            HOME_CONTROLLER_WITH_PING,
+        ),
+        (
+            "app/controllers/a_hooked_controller.sl",
+            "shared_count = 0
+
+class AHookedController < Controller
+  static {
+    this.before_action = fn(req) {
+      current = params[\"v\"]
+      shared_count = shared_count + 1
+      @seen = current
+      req
+    }
+    this.after_action = fn(req, response) {
+      current = \"after\"
+      response
+    }
+  }
+
+  # GET /a
+  def index(req)
+    leaked = defined(\"__result\") || defined(\"__handler\")
+    {\"status\": 200, \"body\": \"#{@seen} #{current_of_the_app()} #{shared_count} #{leaked}\"}
+  end
+end
+",
+        ),
+        (
+            "app/controllers/zz_controller.sl",
+            "current = \"global\"
+
+def current_of_the_app
+  current
+end
+",
+        ),
+    ];
+    let args: &[&str] = if dev { &["--dev"] } else { &[] };
+    let env = [("SOLI_FAIL_ON_VM_DEMOTION", "1")];
+    let server = serve_app_with_args(app.path(), &files, &env, args);
+    let get = |path: &str| {
+        body_string(
+            ureq::get(&server.url(path))
+                .timeout(Duration::from_secs(10))
+                .call()
+                .expect("answers"),
+        )
+    };
+    // A global older than the controller is still the hook's to count in.
+    assert_eq!(get("/a?v=one"), "one global 1 false");
+    assert_eq!(get("/a?v=two"), "two global 2 false");
+}
+
+#[test]
+fn a_hook_keeps_off_the_younger_globals_on_the_vm() {
+    a_hook_keeps_off_the_globals_younger_than_its_controller(false);
+}
+
+#[test]
+fn a_hook_keeps_off_the_younger_globals_on_the_tree_walker() {
+    a_hook_keeps_off_the_globals_younger_than_its_controller(true);
+}
+
 /// A failure the tree-walker does not reproduce is the VM's — a gap, or a
 /// transient error the re-run did not hit — and still moves the handler off
 /// the VM. Here an action and its `before_action` fail on their first run

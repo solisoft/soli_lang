@@ -401,6 +401,7 @@ assignment rebinds a top-level variable only if that variable was bound before
 the function was defined (the outermost one, when they are nested). A top-level
 variable bound later (further down the file, in another file, by a spec) does not
 capture the function's locals: the assignment defines a local, on both engines.
+A `before_action` or `after_action` block is as old as its controller.
 
 ```soli
 count = 0

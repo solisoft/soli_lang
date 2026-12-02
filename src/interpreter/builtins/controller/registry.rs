@@ -35,15 +35,15 @@ crate::request_local! {
     static CURRENT_VIEW_DIR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
-// Thread-local cache for pre-compiled handler programs.
-// Key: handler source string, Value: parsed Program
+// Hooks as functions, parsed once (see `parsed_hook`).
+// Key: the line and the source.
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
-    static HANDLER_PROGRAM_CACHE: RefCell<HashMap<String, crate::ast::Program>> = RefCell::new(HashMap::new());
+    static PARSED_HOOKS: RefCell<HashMap<(usize, String), Rc<Function>>> = RefCell::new(HashMap::new());
 }
 
-/// Most parsed hook programs a thread keeps (see `get_or_compile_handler`).
-const HANDLER_PROGRAM_CACHE_MAX: usize = 256;
+/// Most parsed hooks a thread keeps (see `parsed_hook`).
+const PARSED_HOOKS_MAX: usize = 256;
 
 // Thread-local cache of hooks in the form the VM runs (see `hook_function`),
 // keyed by the hook's file line, then its source: two hooks may share a source.
@@ -943,48 +943,17 @@ pub fn current_controller_namespace() -> Option<String> {
     }
 }
 
-/// Run a hook `program` with `namespace` bound, in an environment enclosed
-/// by the interpreter's, so the names it reads unqualified resolve in its
-/// bounded context; `__result` is read back from that environment. Without a
-/// namespace the program runs in the interpreter's own environment, as before.
-fn interpret_hook(
-    interpreter: &mut Interpreter,
-    program: &crate::ast::Program,
-    namespace: Option<String>,
-    failure: &str,
-) -> Result<Value, String> {
-    let Some(namespace) = namespace else {
-        interpreter
-            .interpret(program)
-            .map_err(|e| format!("{failure}: {e}"))?;
-        return interpreter
-            .environment
-            .borrow()
-            .get("__result")
-            .ok_or_else(|| "Handler did not return a value".to_string());
-    };
-    let outer = interpreter.environment.clone();
-    let mut scoped = crate::interpreter::environment::Environment::with_enclosing(outer.clone());
-    scoped.define(
-        crate::interpreter::domain::NAMESPACE_BINDING.to_string(),
-        Value::String(namespace.into()),
-    );
-    scoped.define("__result".to_string(), Value::Null);
-    let scoped = Rc::new(RefCell::new(scoped));
-    interpreter.environment = scoped.clone();
-    let ran = interpreter.interpret(program);
-    interpreter.environment = outer;
-    ran.map_err(|e| format!("{failure}: {e}"))?;
-    let result = scoped.borrow().get("__result");
-    result.ok_or_else(|| "Handler did not return a value".to_string())
-}
-
-/// The same hook text in two namespaces compiles to two functions.
+/// The same hook text in two classes (of two namespaces, or of two apps served
+/// by one thread) compiles to two functions.
 fn hook_cache_key(handler_source: &str, namespace: Option<&str>) -> String {
-    match namespace {
-        Some(namespace) => format!("{namespace}\0{handler_source}"),
-        None => handler_source.to_string(),
-    }
+    let class = match get_current_controller() {
+        Some(Value::Instance(instance)) => Rc::as_ptr(&instance.borrow().class) as usize,
+        _ => 0,
+    };
+    format!(
+        "{}\0{class}\0{handler_source}",
+        namespace.unwrap_or_default()
+    )
 }
 
 /// Clear the current controller.
@@ -995,39 +964,6 @@ pub fn clear_current_controller() {
     });
 }
 
-/// Get or compile a handler program from cache.
-fn get_or_compile_handler(wrapped_source: &str) -> Result<crate::ast::Program, String> {
-    HANDLER_PROGRAM_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-
-        // Check if already cached
-        if let Some(program) = cache.get(wrapped_source) {
-            return Ok(program.clone());
-        }
-
-        // Compile and cache
-        let tokens = crate::lexer::Scanner::new(wrapped_source)
-            .scan_tokens()
-            .map_err(|e| format!("Lexer error in handler: {}", e))?;
-
-        let program = crate::parser::Parser::new(tokens)
-            .parse()
-            .map_err(|e| format!("Parser error in handler: {}", e))?;
-
-        // Keyed by source, so every edit of a hook under hot reload adds an
-        // entry and the old ones are never looked up again. An app has a
-        // handful of hooks: past the cap, start over rather than keep them all.
-        if cache.len() >= HANDLER_PROGRAM_CACHE_MAX {
-            cache.clear();
-        }
-        cache.insert(wrapped_source.to_string(), program.clone());
-        Ok(program)
-    })
-}
-
-/// Compile and execute a before/after action handler source code.
-/// Returns the result of executing the handler.
-/// Uses thread-local cache to avoid re-parsing on every request.
 /// Work around a parser quirk where `fn(x) { }; <next_stmt>` fails to parse
 /// when the body is empty. If the body between the first `{` after `fn(...)`
 /// and the matching closing `}` is only whitespace, substitute `{ null }`.
@@ -1058,6 +994,9 @@ fn normalize_empty_handler_body(src: &str) -> String {
 /// writes to it, as in an action. Parsed once per worker thread; `None` when
 /// the source is not one lambda, or the hook was demoted to the interpreter
 /// (`demote_hook_function`).
+///
+/// It is as old as its controller's methods: like them it rebinds the globals
+/// bound before the class, not any.
 pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Function>> {
     let namespace = current_controller_namespace();
     let cache_key = hook_cache_key(handler_source, namespace.as_deref());
@@ -1069,19 +1008,28 @@ pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Func
         {
             return known.clone();
         }
-        let built = build_hook_function(handler_source, source_line).map(|mut hook| {
-            // The VM compiler reads a function's namespace from its closure
-            // (`vm::compiler::namespace_of`), as for a method of a nested class.
-            if let Some(namespace) = &namespace {
-                let mut env = crate::interpreter::environment::Environment::new();
-                env.define(
-                    crate::interpreter::domain::NAMESPACE_BINDING.to_string(),
-                    Value::String(namespace.clone().into()),
-                );
+        let built = build_hook_function(handler_source, source_line)
+            .ok()
+            .map(|mut hook| {
+                // The VM compiler reads a function's namespace from its closure
+                // (`vm::compiler::namespace_of`), as for a method of a nested
+                // class, and the age of the globals it assigns from the root.
+                let mut env = match controller_method() {
+                    Some(method) => crate::interpreter::environment::Environment::with_enclosing(
+                        method.closure.clone(),
+                    ),
+                    None => crate::interpreter::environment::Environment::new(),
+                };
+                if let Some(namespace) = &namespace {
+                    env.define(
+                        crate::interpreter::domain::NAMESPACE_BINDING.to_string(),
+                        Value::String(namespace.clone().into()),
+                    );
+                }
                 hook.closure = Rc::new(RefCell::new(env));
-            }
-            Rc::new(hook)
-        });
+                hook.defined_at = hook_generation();
+                Rc::new(hook)
+            });
         cache
             .borrow_mut()
             .entry(source_line)
@@ -1089,6 +1037,34 @@ pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Func
             .insert(cache_key, built.clone());
         built
     })
+}
+
+/// The youngest method of the current controller's class, or of its nearest
+/// ancestor with one: a hook is as old, and sees the globals it sees.
+fn controller_method() -> Option<Rc<Function>> {
+    let Value::Instance(instance) = get_current_controller()? else {
+        return None;
+    };
+    let mut class = Some(instance.borrow().class.clone());
+    while let Some(current) = class {
+        let youngest = current
+            .methods
+            .borrow()
+            .values()
+            .chain(current.static_methods.values())
+            .max_by_key(|method| method.defined_at)
+            .cloned();
+        if youngest.is_some() {
+            return youngest;
+        }
+        class = current.superclass.clone();
+    }
+    None
+}
+
+/// The `defined_at` of a hook of the current controller.
+fn hook_generation() -> u64 {
+    controller_method().map_or(Function::ANY_GLOBAL, |method| method.defined_at)
 }
 
 /// Keep a hook on the interpreter for the rest of this thread's life.
@@ -1103,7 +1079,7 @@ pub fn demote_hook_function(handler_source: &str, source_line: usize) {
     });
 }
 
-fn build_hook_function(handler_source: &str, source_line: usize) -> Option<Function> {
+fn build_hook_function(handler_source: &str, source_line: usize) -> Result<Function, String> {
     // Padded like `execute_handler_source`, so spans carry the file's lines.
     let wrapped_source = format!(
         "{}let __handler = {};",
@@ -1112,17 +1088,19 @@ fn build_hook_function(handler_source: &str, source_line: usize) -> Option<Funct
     );
     let tokens = crate::lexer::Scanner::new(&wrapped_source)
         .scan_tokens()
-        .ok()?;
-    let program = crate::parser::Parser::new(tokens).parse().ok()?;
+        .map_err(|e| format!("Lexer error in handler: {e}"))?;
+    let program = crate::parser::Parser::new(tokens)
+        .parse()
+        .map_err(|e| format!("Parser error in handler: {e}"))?;
     let [stmt] = program.statements.as_slice() else {
-        return None;
+        return Err("a hook is one fn(req) { … }".to_string());
     };
     let crate::ast::StmtKind::Let {
         initializer: Some(lambda),
         ..
     } = &stmt.kind
     else {
-        return None;
+        return Err("a hook is one fn(req) { … }".to_string());
     };
     let crate::ast::ExprKind::Lambda {
         params,
@@ -1130,71 +1108,34 @@ fn build_hook_function(handler_source: &str, source_line: usize) -> Option<Funct
         body,
     } = &lambda.kind
     else {
-        return None;
+        return Err("a hook is one fn(req) { … }".to_string());
     };
-    Some(Function {
+    Ok(Function {
         name: "hook".to_string(),
         params: params.clone().into(),
         body: Rc::new(body.clone()),
         is_method: true,
         span: Some(lambda.span),
         return_type: return_type.as_deref().cloned(),
-        // Built at the first request: when it was written is lost (#1195).
-        defined_at: Function::ANY_GLOBAL,
         ..Function::default()
     })
 }
 
+/// Run a before_action hook on the interpreter; answers what it returned.
 pub fn execute_handler_source(
     handler_source: &str,
     source_line: usize,
     interpreter: &mut Interpreter,
     req: Value,
 ) -> Result<Value, String> {
-    // Pad the wrapped source with `source_line - 1` newlines so that the
-    // `fn(req) { ... }` body lands on the same line numbers it occupied in
-    // the original controller file. Without padding, parsed spans start at
-    // line 1 and get recorded against the controller's path by coverage —
-    // polluting the controller's hit map with phantom hits on comment/blank
-    // lines.
-    let padding = "\n".repeat(source_line.saturating_sub(1));
-    let wrapped_source = format!(
-        "{}let __handler = {}; let __result = __handler(req);",
-        padding,
-        normalize_empty_handler_body(handler_source)
-    );
-
-    {
-        let mut env = interpreter.environment.borrow_mut();
-        env.define("req".to_string(), req);
-        // Bind `this` to the current controller instance so `@foo = ...` inside
-        // the hook writes to the controller (and then reaches the view via the
-        // render-time auto-injection). Without this bind, the free `fn(req)`
-        // closure has no `this` in scope and `@foo = x` would fail at runtime.
-        if let Some(ctrl) = get_current_controller() {
-            env.define("this".to_string(), ctrl);
-        }
-        // Clear any prior `__result` so a hook that errors mid-flight doesn't
-        // silently return the previous request's result on this worker thread.
-        env.define("__result".to_string(), Value::Null);
-    }
-
-    // Get cached or compile the handler program
-    let program = get_or_compile_handler(&wrapped_source)?;
-
-    // Execute — surface errors so a broken hook 500s instead of falling through
-    // to the action with a stale/Null `__result` (which `check_for_response`
-    // can't recognize as a short-circuit).
-    interpret_hook(
-        interpreter,
-        &program,
-        current_controller_namespace(),
-        "Handler execution error",
-    )
+    // Surface errors so a broken hook 500s instead of falling through to the
+    // action.
+    run_hook(handler_source, source_line, interpreter, &[req])
+        .map_err(|e| format!("Handler execution error: {e}"))
 }
 
-/// Compile and execute an after action handler with both req and response.
-/// Uses thread-local cache to avoid re-parsing on every request.
+/// Run an after_action hook on the interpreter, with the request and the
+/// response.
 pub fn execute_after_handler_source(
     handler_source: &str,
     source_line: usize,
@@ -1202,38 +1143,67 @@ pub fn execute_after_handler_source(
     req: Value,
     response: Value,
 ) -> Result<Value, String> {
-    // See `execute_handler_source` for why we pad with leading newlines.
-    let padding = "\n".repeat(source_line.saturating_sub(1));
-    let wrapped_source = format!(
-        "{}let __handler = {}; let __result = __handler(req, response);",
-        padding,
-        normalize_empty_handler_body(handler_source)
-    );
+    run_hook(handler_source, source_line, interpreter, &[req, response])
+        .map_err(|e| format!("After handler execution error: {e}"))
+}
 
-    {
-        let mut env = interpreter.environment.borrow_mut();
-        env.define("req".to_string(), req);
-        env.define("response".to_string(), response);
-        // Bind `this` to the current controller instance — same reasoning as
-        // `execute_handler_source`: fields set via `@foo = ...` in the hook should
-        // reach the view and be readable as `this.foo` in subsequent code.
-        if let Some(ctrl) = get_current_controller() {
-            env.define("this".to_string(), ctrl);
-        }
-        env.define("__result".to_string(), Value::Null);
+/// Call the hook as a method of the current controller: `this` is the
+/// controller (so `@foo = …` reaches the view), its locals are its own, and it
+/// rebinds only the globals an action may.
+fn run_hook(
+    handler_source: &str,
+    source_line: usize,
+    interpreter: &mut Interpreter,
+    args: &[Value],
+) -> Result<Value, String> {
+    let hook = parsed_hook(handler_source, source_line)?;
+    let mut env =
+        crate::interpreter::environment::Environment::for_call(interpreter.environment.clone());
+    if let Some(namespace) = current_controller_namespace() {
+        env.define(
+            crate::interpreter::domain::NAMESPACE_BINDING.to_string(),
+            Value::String(namespace.into()),
+        );
     }
+    if let Some(controller) = get_current_controller() {
+        env.define("this".to_string(), controller);
+    }
+    let span = hook.span.unwrap_or_default();
+    let args = args[..args.len().min(hook.params.len())].to_vec();
+    let bound = Function {
+        name: hook.name.clone(),
+        params: hook.params.clone(),
+        body: hook.body.clone(),
+        closure: Rc::new(RefCell::new(env)),
+        is_method: true,
+        span: hook.span,
+        return_type: hook.return_type.clone(),
+        defined_at: hook_generation(),
+        ..Function::default()
+    };
+    interpreter
+        .call_value(Value::Function(Rc::new(bound)), args, span)
+        .map_err(|e| e.to_string())
+}
 
-    // Get cached or compile the handler program
-    let program = get_or_compile_handler(&wrapped_source)?;
-
-    // Execute — surface errors rather than swallow them so a broken hook
-    // returns a proper 500 instead of silently leaving the response unchanged.
-    interpret_hook(
-        interpreter,
-        &program,
-        current_controller_namespace(),
-        "After handler execution error",
-    )
+/// The hook's function, parsed once per worker thread.
+fn parsed_hook(handler_source: &str, source_line: usize) -> Result<Rc<Function>, String> {
+    PARSED_HOOKS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        let key = (source_line, handler_source.to_string());
+        if let Some(hook) = cache.get(&key) {
+            return Ok(hook.clone());
+        }
+        let hook = Rc::new(build_hook_function(handler_source, source_line)?);
+        // Keyed by source, so every edit of a hook under hot reload adds an
+        // entry and the old ones are never looked up again. An app has a
+        // handful of hooks: past the cap, start over rather than keep them all.
+        if cache.len() >= PARSED_HOOKS_MAX {
+            cache.clear();
+        }
+        cache.insert(key, hook.clone());
+        Ok(hook)
+    })
 }
 
 /// Create a new controller instance for the given class name.
@@ -1368,7 +1338,7 @@ mod tests {
             "its body is the `null` it is normalized to"
         );
 
-        assert!(build_hook_function("fn(req) { req ", 1).is_none());
+        assert!(build_hook_function("fn(req) { req ", 1).is_err());
     }
 
     // A demoted hook stays on the interpreter: the cache answers `None` for it

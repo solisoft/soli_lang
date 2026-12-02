@@ -13,6 +13,7 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **A `before_action` or `after_action` written as a block is as old as its controller, on both engines.** It rebound any global of the worker, one a later file bound included, so `current = …` in a hook stayed for the next request; run by the interpreter, it also left `req`, `response`, `this`, `__handler` and `__result` among the globals.
 - **A counter cache whose parent is on another connection** was written on the child's: the count never moved. One that cannot be written is logged (`counter cache: posts/1.comments_count is off by 1`); it was dropped.
 - **`soli db:migrate` names what it skips.** A file of `db/migrations` that is not `<version>_<name>.sl` was skipped without a word, and one that cannot be read ran on the default connection; it stops the run. `_name.sl` was a migration of version "".
 - **A coverage report that cannot be written fails `soli test`;** it exited 0, saying where the report was.
