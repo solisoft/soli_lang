@@ -1,5 +1,10 @@
 <!-- Hero -->
 <section class="hero">
+  <div class="hero-bg" aria-hidden="true" data-soli-hero-bg>
+    <div class="hero-bg-aurora"></div>
+    <canvas class="hero-canvas" data-soli-hero-canvas></canvas>
+    <div class="hero-bg-vignette"></div>
+  </div>
   <div class="container">
     <div class="pill">
       <span class="pill-dot" aria-hidden="true"></span>
@@ -708,6 +713,19 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
         var panel = document.getElementById('tab-' + btn.dataset.tab);
         if (panel) panel.classList.add('active');
         if (filenameEl) filenameEl.textContent = btn.dataset.file;
+        if (window.__soliHero) window.__soliHero.setMode(btn.dataset.tab);
+      });
+      btn.addEventListener('pointerenter', function () {
+        if (window.__soliHero) window.__soliHero.previewMode(btn.dataset.tab);
+      });
+      btn.addEventListener('pointerleave', function () {
+        if (window.__soliHero) window.__soliHero.previewMode(null);
+      });
+      btn.addEventListener('focus', function () {
+        if (window.__soliHero) window.__soliHero.previewMode(btn.dataset.tab);
+      });
+      btn.addEventListener('blur', function () {
+        if (window.__soliHero) window.__soliHero.previewMode(null);
       });
     });
 
@@ -716,6 +734,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
       var cmdEl = document.getElementById('install-cmd');
       if (!cmdEl || !navigator.clipboard) return;
       navigator.clipboard.writeText(cmdEl.textContent).then(function () {
+        if (window.__soliHero) window.__soliHero.pulse('emerald');
         var old = btn.textContent;
         btn.textContent = 'Copied!';
         btn.style.color = '#34d399';
@@ -809,3 +828,4 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
     }
   })();
 </script>
+<script src="<%= public_path("js/hero-engine.js") %>"></script>
