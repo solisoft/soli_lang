@@ -15,6 +15,8 @@ pub mod job;
 pub mod jspi;
 pub mod lock;
 pub mod process;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod test_skip;
 
 /// Seconds since the Unix epoch by the wall clock (0 for a clock set before
 /// it). Not the frozen test clock: token expiries and cookie lifetimes are

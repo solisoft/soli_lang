@@ -55,11 +55,7 @@ fn free_port() -> u16 {
 
 fn start() -> Option<Broker> {
     let Some(bin) = broker_bin() else {
-        assert!(
-            std::env::var_os("SOLI_REQUIRE_ES").is_none(),
-            "SOLI_REQUIRE_ES is set and no es-broker was found (ES_BROKER_BIN or PATH)"
-        );
-        eprintln!("skipped: no es-broker (set ES_BROKER_BIN)");
+        solilang::platform::test_skip::skip("es", "no es-broker in ES_BROKER_BIN or PATH");
         return None;
     };
     let data = tempfile::tempdir().expect("tempdir");

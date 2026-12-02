@@ -60,10 +60,7 @@ fn databases() -> Option<(String, String)> {
 }
 
 fn skip(reason: &str) {
-    if std::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-        panic!("SOLI_REQUIRE_DB=1 but this test would have been skipped: {reason}");
-    }
-    eprintln!("skip: {reason}");
+    solilang::platform::test_skip::skip("postgres", reason);
 }
 
 /// `k1` says "primary" on the primary and "replica" on the replica.

@@ -584,13 +584,8 @@ fn the_edge_live_socket_refuses_another_sites_origin() {
         "/tests/edge/live_socket_origin.mjs"
     );
     let Ok(output) = std::process::Command::new("node").arg(script).output() else {
-        // Skipped where there is no Node (the build server); CI has it, and
-        // there a missing Node must not let this pass unrun.
-        assert!(
-            std::env::var("CI").is_err(),
-            "node is required to run this test in CI"
-        );
-        eprintln!("node is not installed: skipping");
+        // Skipped where there is no Node (the build server); CI requires it.
+        solilang::platform::test_skip::skip("node", "node is not installed");
         return;
     };
     let text = String::from_utf8_lossy(&output.stdout).to_string();

@@ -108,11 +108,7 @@ fn the_staged_copy_leaves_the_developers_tree_alone() {
 #[test]
 fn the_plain_shell_compiles_when_an_sdk_is_present() {
     if std::env::var_os("ANDROID_HOME").is_none() {
-        assert!(
-            std::env::var("SOLI_REQUIRE_ANDROID").as_deref() != Ok("1"),
-            "SOLI_REQUIRE_ANDROID=1 but ANDROID_HOME is not set"
-        );
-        eprintln!("skipped: no ANDROID_HOME");
+        solilang::platform::test_skip::skip("android", "ANDROID_HOME is not set");
         return;
     }
     let app = tempfile::tempdir().unwrap();

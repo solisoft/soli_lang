@@ -2086,7 +2086,7 @@ mod tests {
             .ok()
             .filter(|h| !h.is_empty())
         else {
-            eprintln!("skip: SOLIDB_DRIVER_TEST_HOST unset (no SoliDB to stream from)");
+            crate::platform::test_skip::skip("solidb", "SOLIDB_DRIVER_TEST_HOST is unset");
             return;
         };
         let user = crate::platform::env::var("SOLIDB_USERNAME").unwrap_or_else(|_| "admin".into());

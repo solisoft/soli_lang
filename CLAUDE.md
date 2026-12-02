@@ -36,7 +36,8 @@ Workspace-wide commands need `--workspace` (clippy, `test --lib`) or `--all`
 |---|---|---|
 | build | `cargo build --release` | `rbuild lang` → `target/remote/release/soli`, linked first on PATH |
 | fmt + clippy + unwrap ratchet | `cargo fmt --all --check && cargo clippy --workspace --exclude soli-pdf --exclude printpdf --all-targets -- -D warnings && scripts/lint_unwraps.sh` | `rbuild check lang` |
-| Rust tests | `cargo test` | `rbuild test lang --profile ci [--test name \| --lib -- filter]` |
+| Rust tests (everything CI runs) | `cargo test --workspace --exclude printpdf --no-fail-fast` | `rbuild test lang --profile ci --workspace --exclude printpdf --no-fail-fast` |
+| some Rust tests | `cargo test --test name` | `rbuild test lang --profile ci [--test name \| --lib -- filter]` |
 | Soli specs | `soli test tests/` | `rbuild soli lang test [path]` |
 | audit | `cargo audit --deny warnings` | `rbuild audit lang` |
 | docs site specs | `cd www && soli test` | `rbuild soli lang/www test` |
@@ -56,12 +57,20 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh`.
   ORM/query path → run the specs against a live SoliDB
   (`SOLI_TEST_SOLIDB_HOST=http://127.0.0.1:PORT SOLIDB_USERNAME=… SOLIDB_PASSWORD=…`)
   and say in the commit how they ran. A test database kept between runs keeps its
-  indexes: specs must not assume a fresh one.
+  indexes: specs must not assume a fresh one. CI runs `soli test --strict --max-pending N`:
+  lower N when a pending spec is fixed.
 - **`rbuild check` does not cover**: the wasm32 edge build (code under `src/` that names
   a `#[cfg(not(target_arch = "wasm32"))]` module breaks CI `edge` and the cf deploy —
   `cargo check --target wasm32-unknown-unknown --manifest-path edge/Cargo.toml`);
   `cargo audit` (new advisories turn `main` red overnight); CI's newer stable clippy;
   Windows (`windows-check`: compare normalised paths, not Unix literals).
+- **`rbuild test lang` alone tests the root package**: the crates' unit tests need
+  `--workspace` (a red `soli-core` test reached `main` on 2026-12-02 that way).
+- **A Rust test that needs a service** skips through `platform::test_skip::skip`, never a
+  bare `return`: CI sets `SOLI_REQUIRE=all,-es`, so a missing service fails.
+  `SOLI_SKIP_REPORT=<file>` lists what was skipped.
+- **The runner itself** is checked by `tests/test_runner_canaries_test.rs` (specs that must
+  fail). A new way for a spec to fail gets its canary there.
 - **Served-app tests**: a port from binding `:0` can be handed to the next test before
   the first server binds it; use a helper that never returns a port twice.
 - **Two engines.** A change in the tree-walker, the VM, or a builtin must behave the same

@@ -5,10 +5,7 @@
 //! failed instead under `SOLI_REQUIRE_DB=1`.
 
 fn skip(reason: &str) {
-    if std::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-        panic!("SOLI_REQUIRE_DB=1 but this test would have been skipped: {reason}");
-    }
-    eprintln!("skip: {reason}");
+    solilang::platform::test_skip::skip("db", reason);
 }
 
 const SCRIPT: &str = r##"

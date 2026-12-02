@@ -9,6 +9,9 @@ pub use soli_platform::{
 #[cfg(target_arch = "wasm32")]
 pub use soli_platform::jspi;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use soli_platform::test_skip;
+
 pub mod fs {
     use std::path::Path;
     use std::sync::Arc;

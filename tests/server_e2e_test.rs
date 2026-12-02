@@ -2450,10 +2450,7 @@ fn solidb_test_host() -> Option<String> {
     match std::env::var("SOLIDB_DRIVER_TEST_HOST") {
         Ok(host) if !host.is_empty() => Some(host),
         _ => {
-            if std::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-                panic!("SOLI_REQUIRE_DB=1 but SOLIDB_DRIVER_TEST_HOST is unset");
-            }
-            eprintln!("skip: SOLIDB_DRIVER_TEST_HOST unset (no SoliDB for the realtime bus)");
+            solilang::platform::test_skip::skip("solidb", "SOLIDB_DRIVER_TEST_HOST is unset");
             None
         }
     }
@@ -2499,7 +2496,7 @@ fn solikv_test_host() -> Option<(String, String)> {
             Some((name.to_string(), port.to_string()))
         }
         _ => {
-            eprintln!("skip: SOLIKV_TEST_HOST unset (no SoliKV for the realtime bus)");
+            solilang::platform::test_skip::skip("solikv", "SOLIKV_TEST_HOST is unset");
             None
         }
     }

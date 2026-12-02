@@ -2107,13 +2107,11 @@ mod integration_tests {
             }
             let table = "soli_pg_constraint_test";
             let _ = execute_ddl(&format!("DROP TABLE IF EXISTS {table}"));
-            if execute_ddl(&format!(
+            if let Err(e) = execute_ddl(&format!(
                 "CREATE TABLE {table} (id BIGSERIAL PRIMARY KEY, code TEXT UNIQUE, \
                  ref BIGINT REFERENCES {table}(id), needed TEXT NOT NULL)"
-            ))
-            .is_err()
-            {
-                return;
+            )) {
+                panic!("create {table}: {e}");
             }
             let raw = introspect_table(table).expect("introspect");
             let schema = std::sync::Arc::new(

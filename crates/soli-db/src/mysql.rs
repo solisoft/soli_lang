@@ -1963,6 +1963,7 @@ mod integration_tests {
             return;
         };
         if !url.starts_with("mysql") {
+            crate::skip_unless_required("DATABASE_URL names another adapter");
             return;
         }
         // Reachability first: a refused connection is a skip, not a TLS verdict.

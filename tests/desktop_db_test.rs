@@ -48,7 +48,10 @@ fn scratch(name: &str) -> PathBuf {
 #[test]
 fn starts_a_private_database_and_stops_it() {
     let Some(binary) = find_solidb() else {
-        eprintln!("skipping: no solidb binary found (set SOLI_TEST_SOLIDB to override)");
+        solilang::platform::test_skip::skip(
+            "solidb-binary",
+            "none found (SOLI_TEST_SOLIDB names one)",
+        );
         return;
     };
 
@@ -93,7 +96,10 @@ fn starts_a_private_database_and_stops_it() {
 #[test]
 fn credentials_survive_a_restart() {
     let Some(binary) = find_solidb() else {
-        eprintln!("skipping: no solidb binary found");
+        solilang::platform::test_skip::skip(
+            "solidb-binary",
+            "none found (SOLI_TEST_SOLIDB names one)",
+        );
         return;
     };
 
@@ -134,7 +140,10 @@ fn credentials_survive_a_restart() {
 #[ignore]
 fn orphan_helper_holds_a_database_open() {
     let Some(binary) = find_solidb() else {
-        eprintln!("skipping: no solidb binary found");
+        solilang::platform::test_skip::skip(
+            "solidb-binary",
+            "none found (SOLI_TEST_SOLIDB names one)",
+        );
         return;
     };
     let root = scratch("orphan");

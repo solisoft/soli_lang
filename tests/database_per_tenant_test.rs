@@ -435,10 +435,7 @@ fn solidb_server() -> Option<String> {
     match std::env::var("SOLIDB_DRIVER_TEST_HOST") {
         Ok(host) if !host.is_empty() => Some(host),
         _ => {
-            if std::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-                panic!("SOLI_REQUIRE_DB=1 but SOLIDB_DRIVER_TEST_HOST is unset");
-            }
-            eprintln!("skip: SOLIDB_DRIVER_TEST_HOST unset (no SoliDB for the tenant test)");
+            solilang::platform::test_skip::skip("solidb", "SOLIDB_DRIVER_TEST_HOST is unset");
             None
         }
     }

@@ -76,21 +76,11 @@ pub use sql_compile::{
 };
 
 /// Skip a test that needs a live SQL server — or fail, when the environment
-/// says one must be there.
-///
-/// A test that returns early still reports `ok`, and `cargo test` swallows the
-/// message for a passing test, so a run with no Postgres or MySQL looked
-/// *exactly* like a run that exercised both adapters. `SOLI_REQUIRE_DB=1` turns
-/// that silence into a failure: CI sets it alongside its service containers, so
-/// a broken or missing server breaks the build instead of quietly halving the
-/// suite. It covers the SQL adapters here; the native SoliDB driver test
-/// (`tests/solidb_driver_test.rs`) applies the same rule against CI's SoliDB
-/// service.
+/// says one must be there (`SOLI_REQUIRE_DB=1`, which CI sets next to its
+/// service containers). See `soli_platform::test_skip`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn skip_unless_required(reason: &str) {
-    if crate::platform::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-        panic!("SOLI_REQUIRE_DB=1 but this test would have been skipped: {reason}");
-    }
-    eprintln!("skip: {reason}");
+    crate::platform::test_skip::skip("db", reason);
 }
 
 /// One cell of a raw query result, read as text and re-parsed.

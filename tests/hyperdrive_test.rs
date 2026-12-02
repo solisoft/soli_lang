@@ -24,10 +24,7 @@ fn server_url(var: &str) -> Option<String> {
     match std::env::var(var) {
         Ok(url) if !url.is_empty() => Some(url),
         _ => {
-            if std::env::var("SOLI_REQUIRE_DB").is_ok_and(|flag| flag == "1") {
-                panic!("SOLI_REQUIRE_DB=1 but {var} is not set");
-            }
-            eprintln!("skip: {var} is not set");
+            solilang::platform::test_skip::skip("db", &format!("{var} is not set"));
             None
         }
     }

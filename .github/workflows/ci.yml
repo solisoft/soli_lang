@@ -173,7 +173,22 @@ jobs:
       - name: Run tests
         # printpdf (pdf/vendor) is a member through its path, but its unit
         # tests read upstream example fonts the vendored copy does not carry.
-        run: cargo test --workspace --exclude printpdf --locked
+        #
+        # --no-fail-fast: cargo stops at the first red binary, and the ones
+        # after it never ran — one failure hid any other until the next push.
+        # SOLI_REQUIRE: a test that would skip for want of a service fails
+        # (crates/soli-platform/src/test_skip.rs). es-broker is the one service
+        # this job does not have.
+        env:
+          SOLI_REQUIRE: "all,-es"
+          SOLI_SKIP_REPORT: /tmp/skipped-tests.tsv
+          SOLIKV_TEST_HOST: 127.0.0.1:6380
+          SOLI_TEST_SOLIDB: /tmp/solidb/solidb
+        run: cargo test --workspace --exclude printpdf --locked --no-fail-fast
+
+      - name: Rust tests that did not run
+        if: always()
+        run: sort -u /tmp/skipped-tests.tsv 2>/dev/null || echo "every test ran"
 
       # The specs run against the SoliDB started above (16745) and SoliKV. A
       # spec that needs one calls `requires_solidb()` / `requires_solikv()` in
@@ -192,9 +207,10 @@ jobs:
           # set; the SoliKV started above is disposable, so let the specs
           # exercise them rather than skip.
           SOLI_KV_ALLOW_ADMIN: "1"
-        # --require-assertions: a spec that passes without asserting anything
-        # fails. Every spec in tests/ asserts; keep it that way.
-        run: cargo run --locked -- test --require-assertions
+        # --strict: a spec that passes without checking anything fails.
+        # --max-pending: the number of specs that do not run only goes down;
+        # the summary names each reason.
+        run: cargo run --locked -- test --strict --max-pending 132
 
       # The docs site's specs (www/tests): its controller, middleware, routes,
       # validation helpers and the search index (every routed docs page must
@@ -202,7 +218,7 @@ jobs:
       # because the runner requires the file.
       - name: Run the docs site's specs
         working-directory: www
-        run: cargo run --locked --manifest-path ../Cargo.toml -- test --require-assertions --no-coverage
+        run: cargo run --locked --manifest-path ../Cargo.toml -- test --strict --no-coverage
 
       # The auth scaffold's single-use values — the first account, a reset
       # link, a passkey challenge, an authorization code, a refresh token, a

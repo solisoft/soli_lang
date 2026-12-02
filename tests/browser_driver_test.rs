@@ -21,7 +21,7 @@ const FIXTURE: &str = "data:text/html,\
 
 fn browser() -> Option<Browser> {
     if solilang::platform::browser::find_chrome().is_none() {
-        eprintln!("skipping: no Chrome or Chromium on this machine");
+        solilang::platform::test_skip::skip("chrome", "no Chrome or Chromium on this machine");
         return None;
     }
     Some(Browser::launch(false).expect("the browser must launch"))
