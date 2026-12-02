@@ -59,11 +59,13 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh`.
   and say in the commit how they ran. A test database kept between runs keeps its
   indexes: specs must not assume a fresh one. CI runs `soli test --strict --max-pending N`:
   lower N when a pending spec is fixed.
-- **`rbuild check` does not cover**: the wasm32 edge build (code under `src/` that names
-  a `#[cfg(not(target_arch = "wasm32"))]` module breaks CI `edge` and the cf deploy —
-  `cargo check --target wasm32-unknown-unknown --manifest-path edge/Cargo.toml`);
-  `cargo audit` (new advisories turn `main` red overnight); CI's newer stable clippy;
-  Windows (`windows-check`: compare normalised paths, not Unix literals).
+- **`rbuild check` does not cover**: `cargo audit` (new advisories turn `main` red
+  overnight); CI's newer stable clippy; Windows (`windows-check`: compare normalised paths,
+  not Unix literals). It does run the wasm32 check of `edge/` (code under `src/` that names
+  a `#[cfg(not(target_arch = "wasm32"))]` module breaks CI `edge` and the cf deploy).
+- **Test counts have floors** (`tests/floors.txt`, read by CI through
+  `scripts/test_floor.sh`): raise one when adding tests; lower it only in the commit that
+  removes them.
 - **`rbuild test lang` alone tests the root package**: the crates' unit tests need
   `--workspace` (a red `soli-core` test reached `main` on 2026-12-02 that way).
 - **A Rust test that needs a service** skips through `platform::test_skip::skip`, never a

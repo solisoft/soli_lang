@@ -407,7 +407,8 @@ end
 - `solidb_available?()` / `solikv_available?()` return the same answer as a Bool.
 - Under `SOLI_REQUIRE_DB=1` — what CI should set — the skip becomes a failure
   (`SOLI_REQUIRE_DB=1 but this test needs SoliKV: …`), so a misconfigured CI cannot
-  pass by skipping.
+  pass by skipping. A test database the runner cannot reset or empty fails the run
+  there too.
 
 This replaces probing with `Model.create` in a top-level `try` and `return`-ing early
 from each test, which made tests pass while testing nothing.
@@ -571,8 +572,7 @@ soli test --coverage                 # Generate coverage
 soli test --coverage=html            # HTML report
 soli test --coverage=json            # JSON for CI
 soli test --coverage=xml              # Cobertura XML
-soli test --coverage-min=90          # Exit 1 below 90% (without it the report
-                                     # marks < 80% with ❌ but exits 0)
+soli test --coverage-min=90          # Exit 1 below 90% (without it, no verdict)
 ```
 
 ### Coverage Features

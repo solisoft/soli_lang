@@ -184,7 +184,10 @@ jobs:
           SOLI_SKIP_REPORT: /tmp/skipped-tests.tsv
           SOLIKV_TEST_HOST: 127.0.0.1:6380
           SOLI_TEST_SOLIDB: /tmp/solidb/solidb
-        run: cargo test --workspace --exclude printpdf --locked --no-fail-fast
+        run: |
+          set -o pipefail
+          cargo test --workspace --exclude printpdf --locked --no-fail-fast 2>&1 | tee /tmp/rust-tests.log
+          scripts/test_floor.sh rust /tmp/rust-tests.log
 
       - name: Rust tests that did not run
         if: always()
@@ -210,7 +213,11 @@ jobs:
         # --strict: a spec that passes without checking anything fails.
         # --max-pending: the number of specs that do not run only goes down;
         # the summary names each reason.
-        run: cargo run --locked -- test --strict --max-pending 131
+        # test_floor: the number of tests that ran only goes up (tests/floors.txt).
+        run: |
+          set -o pipefail
+          cargo run --locked -- test --strict --max-pending 131 2>&1 | tee /tmp/specs.log
+          scripts/test_floor.sh specs /tmp/specs.log
 
       # The same specs on the bytecode VM, which is what production runs. The
       # list of known differences only shrinks: a listed spec that passes
@@ -221,7 +228,10 @@ jobs:
           SOLIDB_USERNAME: admin
           SOLIDB_PASSWORD: admin
           SOLI_KV_ALLOW_ADMIN: "1"
-        run: cargo run --locked -- test --strict --no-coverage --engine vm --known-failures tests/vm-known-failures.txt
+        run: |
+          set -o pipefail
+          cargo run --locked -- test --strict --no-coverage --engine vm --known-failures tests/vm-known-failures.txt 2>&1 | tee /tmp/specs-vm.log
+          scripts/test_floor.sh specs-vm /tmp/specs-vm.log
 
       # The docs site's specs (www/tests): its controller, middleware, routes,
       # validation helpers and the search index (every routed docs page must
@@ -229,7 +239,14 @@ jobs:
       # because the runner requires the file.
       - name: Run the docs site's specs
         working-directory: www
-        run: cargo run --locked --manifest-path ../Cargo.toml -- test --strict --no-coverage
+        env:
+          # No database answers here, and none is needed: the runner cannot
+          # reset the one .env.test names, which SOLI_REQUIRE_DB makes a failure.
+          SOLI_REQUIRE_DB: "0"
+        run: |
+          set -o pipefail
+          cargo run --locked --manifest-path ../Cargo.toml -- test --strict --no-coverage 2>&1 | tee /tmp/www-specs.log
+          ../scripts/test_floor.sh www /tmp/www-specs.log
 
       # The auth scaffold's single-use values — the first account, a reset
       # link, a passkey challenge, an authorization code, a refresh token, a

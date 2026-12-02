@@ -208,6 +208,19 @@ res_forbidden(response)    # 403
 res_unprocessable(response) # 422
 ```
 
+#### Uncaught errors under `--strict`
+
+With `soli test --strict`, a request that makes the application raise fails the test even
+when it only reads the body. A test that expects the error calls `allow_server_errors()`
+first (it holds until the end of the test), or wraps the request in `assert_raises`:
+
+```soli
+test("a broken import answers 500") do
+  allow_server_errors()
+  assert_eq(res_status(get("/import")), 500)
+end
+```
+
 ### Response Body
 
 **res_body(response)** returns the raw response body as a string:

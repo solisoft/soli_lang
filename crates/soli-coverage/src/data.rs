@@ -217,7 +217,7 @@ impl CoverageConfig {
             enabled: true,
             output_dir: PathBuf::from("coverage"),
             formats: vec![OutputFormat::Console, OutputFormat::Html],
-            threshold: Some(80.0),
+            threshold: None,
             exclude_patterns: Vec::new(),
             exclude_lines: Vec::new(),
             show_uncovered: true,
@@ -417,7 +417,7 @@ mod tests {
         assert!(cfg.enabled);
         assert!(cfg.formats.contains(&OutputFormat::Console));
         assert!(cfg.formats.contains(&OutputFormat::Html));
-        assert_eq!(cfg.threshold, Some(80.0));
+        assert_eq!(cfg.threshold, None);
         assert!(cfg.show_uncovered);
         assert!(!cfg.per_test);
     }

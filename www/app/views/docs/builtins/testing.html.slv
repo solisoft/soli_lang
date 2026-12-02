@@ -501,6 +501,10 @@ expect(user).to_not_be_null();</code></pre>
                 <code class="font-mono text-amber-400">unfreeze_time()</code>
                 <p class="text-gray-400 text-sm mt-1">Restore wall-clock time</p>
             </section>
+            <section id="def-allow-server-errors" class="scroll-mt-20">
+                <code class="font-mono text-amber-400">allow_server_errors()</code>
+                <p class="text-gray-400 text-sm mt-1">Until the end of the test, a request the application answers with an uncaught error is allowed under <code>soli test --strict</code>, which otherwise fails the test that sent it</p>
+            </section>
             <section id="def-requires-solidb" class="scroll-mt-20">
                 <code class="font-mono text-amber-400">requires_solidb()</code>
                 <p class="text-gray-400 text-sm mt-1">Call in a <code>before_each</code>: skips the test (<code>needs SoliDB: &hellip;</code>) when the models' <code>SOLIDB_HOST</code> fails its health check. Under <code>SOLI_REQUIRE_DB=1</code> the skip becomes a failure</p>

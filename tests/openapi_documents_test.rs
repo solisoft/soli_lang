@@ -178,6 +178,59 @@ fn with_the_endpoints_on_every_document_is_served_and_the_rest_left_out() {
     assert_eq!(server.status("/openapi/nope.json"), 404);
 }
 
+/// What `permit` lists comes with the type the model declares for it.
+#[test]
+fn a_body_has_the_types_of_the_typed_model() {
+    let dir = tempfile::tempdir().unwrap();
+    write_app(
+        dir.path(),
+        "post(\"/posts\", \"posts#create\")\npost(\"/drafts\", \"drafts#create\")\n",
+    );
+    let controller = |name: &str| {
+        format!("class {name}Controller < Controller\n  # POST /\n  def create\n    permit(params, {{\"title\": true, \"views\": true, \"ratio\": true, \"live\": true, \"price\": true, \"at\": true, \"tags\": [], \"free\": true}})\n  end\nend\n")
+    };
+    for (file, name) in [("posts", "Posts"), ("drafts", "Drafts")] {
+        std::fs::write(
+            dir.path()
+                .join(format!("app/controllers/{file}_controller.sl")),
+            controller(name),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        dir.path().join("app/models/post.sl"),
+        "class Post < Model\n  title: String\n  views: Int\n  ratio: Float\n  live: Bool\n  price: Decimal\n  at: DateTime\n  tags: String\nend\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app/models/draft.sl"),
+        "class Draft < Model\nend\n",
+    )
+    .unwrap();
+    let server = Server::start(dir.path(), Some("1"));
+    let spec = server.json("/openapi.json");
+    let properties = |path: &str| {
+        spec["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"]
+            ["properties"]
+            .clone()
+    };
+    assert_eq!(
+        properties("/posts"),
+        serde_json::json!({
+            "title": { "type": "string" },
+            "views": { "type": "integer" },
+            "ratio": { "type": "number" },
+            "live": { "type": "boolean" },
+            "price": { "type": "string", "format": "decimal" },
+            "at": { "type": "string", "format": "date-time" },
+            // The shape `permit` gives says more than the field's type.
+            "tags": { "type": "array", "items": {} },
+            "free": {},
+        })
+    );
+    assert_eq!(properties("/drafts")["views"], serde_json::json!({}));
+}
+
 #[test]
 fn an_app_without_documents_keeps_every_route() {
     let dir = tempfile::tempdir().unwrap();

@@ -65,15 +65,17 @@ impl CoverageReporter {
         let total_lines = coverage.total_lines();
         let covered_lines = coverage.covered_lines();
 
-        let status = if total_percent >= self.config.threshold.unwrap_or(0.0) {
-            "✓"
-        } else {
-            "❌"
+        // A verdict only where a minimum was given: "❌ below threshold" over an
+        // exit code of 0 read as a failure nobody acted on.
+        let status = match self.config.threshold {
+            Some(threshold) if total_percent < threshold => " ❌",
+            Some(_) => " ✓",
+            None => "",
         };
 
         let total_color = ansi_coverage_color(total_percent);
         output.push_str(&format!(
-            "\nCoverage: {}{:.1}%\x1b[0m ({}/{}{}) {}\n",
+            "\nCoverage: {}{:.1}%\x1b[0m ({}/{}{}){}\n",
             total_color,
             total_percent,
             covered_lines,

@@ -1061,7 +1061,7 @@ end</code></pre>
     assert_eq(PriceCache.fetch("SKU-1"), 1200)
   end
 end</code></pre>
-        <p class="text-gray-400 mb-4">With <code class="text-amber-400">SOLI_REQUIRE_DB=1</code> &mdash; what CI should set &mdash; the skip becomes a failure (<code>SOLI_REQUIRE_DB=1 but this test needs SoliKV: &hellip;</code>), so a misconfigured CI cannot pass by skipping. This replaces probing with <code>Model.create</code> in a top-level <code>try</code> and <code>return</code>-ing early from each test, which made tests pass while testing nothing.</p>
+        <p class="text-gray-400 mb-4">With <code class="text-amber-400">SOLI_REQUIRE_DB=1</code> &mdash; what CI should set &mdash; the skip becomes a failure (<code>SOLI_REQUIRE_DB=1 but this test needs SoliKV: &hellip;</code>), so a misconfigured CI cannot pass by skipping. A test database the runner cannot reset or empty fails the run there too. This replaces probing with <code>Model.create</code> in a top-level <code>try</code> and <code>return</code>-ing early from each test, which made tests pass while testing nothing.</p>
 
         <h3 class="text-xl font-semibold text-white mb-4">Time Travel</h3>
         <p class="text-gray-400 mb-4">Pin <code>datetime_now()</code> for cron, TTL, and expiration specs. Cleared automatically before each test.</p>

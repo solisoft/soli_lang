@@ -9,8 +9,11 @@
 
 ### Changed
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
+- **`soli test` draws no coverage verdict without `--coverage-min`.** It printed `❌ … below threshold 80%` and exited 0.
+- **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **A recursion without end in a spec fails its test.** The stack of the runner's threads was too small for the call-depth limit: the process aborted, and the rest of the suite with it.
 - **The ORM answers the same on every adapter.** One table of about 310 cases now runs on SQLite, Postgres, MySQL, D1 and SoliDB, on both engines (`tests/orm_matrix_test.rs`); a model method without a case fails the build. What it found, all silent:
   - Postgres document tables: `gt` / `gte` / `lt` / `lte` with an integer compared against a number close to 0, in `where`, `count`, `exists`, `delete_all`, `update_all` and the relation filters. `{"price": {"lt": 25}}` matched nothing, `{"price": {"gt": 25}}` matched every row;
   - an aggregate Postgres could not decode came back `nil`: it raises;

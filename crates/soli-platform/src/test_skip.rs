@@ -21,7 +21,7 @@ const DATABASES: [&str; 4] = ["db", "postgres", "mysql", "solidb"];
 /// The running test needs `service`, which is missing for `reason`. Returns
 /// when the test may skip; panics when the environment says it may not.
 pub fn skip(service: &str, reason: &str) {
-    if required(service, |name| env::var(name).ok()) {
+    if is_required(service) {
         panic!("this test needs {service}, which the environment requires: {reason}");
     }
     eprintln!("skip: {service}: {reason}");
@@ -42,6 +42,11 @@ pub fn skip(service: &str, reason: &str) {
     if let Err(error) = written {
         panic!("SOLI_SKIP_REPORT={report} cannot be written: {error}");
     }
+}
+
+/// Whether the environment says `service` must be there.
+pub fn is_required(service: &str) -> bool {
+    required(service, |name| env::var(name).ok())
 }
 
 fn required(service: &str, var: impl Fn(&str) -> Option<String>) -> bool {

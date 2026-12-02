@@ -1014,7 +1014,7 @@ pub fn print_usage() {
     eprintln!("  --jobs N        Number of parallel test workers (default: 3 for apps with app/controllers/, 1 otherwise)");
     eprintln!("  --coverage           Generate coverage report (console)");
     eprintln!("  --coverage=FORMAT    Also generate FORMAT reports: html, json, xml (comma-sep)");
-    eprintln!("  --coverage-min N     Fail if coverage is below N% (default: 80)");
+    eprintln!("  --coverage-min N     Fail if coverage is below N% (default: no minimum)");
     eprintln!("  --show-uncovered     List every uncovered line in the console report");
     eprintln!("  --no-coverage        Skip coverage collection");
     eprintln!("  --browser            Run browser specs in a real headless Chrome");

@@ -881,7 +881,7 @@ pub fn run_test(
     // leaves `{stem}_w{N}` databases nothing will ever reuse. The post-suite
     // drop cannot catch those — it only knows the names of the run it ends.
     sweep_orphaned_worker_databases(&worker_databases);
-    ensure_test_databases(&worker_databases, &app_dir);
+    let mut database_errors = ensure_test_databases(&worker_databases, &app_dir);
 
     #[derive(Clone)]
     struct WorkerEnv {
@@ -1268,7 +1268,11 @@ pub fn run_test(
             let slots = worker_slots.clone();
             let test_dir = test_dir.clone();
 
-            handles.push(s.spawn(move || {
+            // The stack a served request has: on the default one, a recursion in
+            // a spec aborted the whole run before the call-depth limit was met.
+            let thread = std::thread::Builder::new()
+                .stack_size(solilang::serve::server_constants::worker_stack_bytes());
+            let run_files = move || {
                 // Under `soli dap` (one worker), this is the thread the
                 // debugger stops.
                 if solilang::debug::session::attached() {
@@ -1415,7 +1419,12 @@ pub fn run_test(
                 // leaving it to thread teardown, so the browsers are gone
                 // before the suite prints its summary instead of during it.
                 solilang::interpreter::builtins::browser::close_browser();
-            }));
+            };
+            handles.push(
+                thread
+                    .spawn_scoped(s, run_files)
+                    .expect("Failed to spawn a test worker"),
+            );
         }
 
         for handle in handles {
@@ -1778,7 +1787,7 @@ pub fn run_test(
                     enabled: true,
                     output_dir: PathBuf::from("coverage"),
                     formats: output_formats.clone(),
-                    threshold: coverage_min.or(Some(80.0)),
+                    threshold: coverage_min,
                     exclude_patterns: Vec::new(),
                     exclude_lines: Vec::new(),
                     show_uncovered,
@@ -1830,9 +1839,9 @@ pub fn run_test(
     // still swept at start-up. `SOLI_TEST_DROP_DB=1` drops them instead, for
     // a machine where the leftover empty databases matter more than the loop.
     if std::env::var("SOLI_TEST_DROP_DB").as_deref() == Ok("1") {
-        drop_test_databases(&worker_databases);
+        database_errors.extend(drop_test_databases(&worker_databases));
     } else {
-        truncate_test_databases(&worker_databases);
+        database_errors.extend(truncate_test_databases(&worker_databases));
     }
 
     println!();
@@ -1843,6 +1852,14 @@ pub fn run_test(
     super::finish_profile();
 
     let mut gate_failed = failed > 0;
+    // Where a database is required (CI), one that cannot be reset is a failure:
+    // the specs ran on rows they did not write, or on none.
+    if solilang::platform::test_skip::is_required("solidb") {
+        for error in &database_errors {
+            eprintln!("❌ {error}");
+        }
+        gate_failed |= !database_errors.is_empty();
+    }
     if let Some(max) = max_pending.filter(|max| live.tests_pending > *max) {
         eprintln!(
             "❌ {} {} did not run; --max-pending allows {}.",
@@ -2118,10 +2135,13 @@ fn test_db_auth_header() -> Option<String> {
     }
 }
 
-fn ensure_test_databases(db_names: &[String], app_dir: &Path) {
+/// Returns what went wrong, one line per database: specs against one that was
+/// not reset read another run's rows.
+fn ensure_test_databases(db_names: &[String], app_dir: &Path) -> Vec<String> {
+    let mut errors: Vec<String> = Vec::new();
     let databases: Vec<&String> = db_names.iter().filter(|name| *name != "default").collect();
     if databases.is_empty() {
-        return;
+        return errors;
     }
 
     let host = test_db_host();
@@ -2144,6 +2164,7 @@ fn ensure_test_databases(db_names: &[String], app_dir: &Path) {
     let base_started = web_time::Instant::now();
     let base_outcome = prepare_test_database(&host, &auth_header, base_database, &[]);
     print_reset_outcome(base_database, base_started.elapsed(), &base_outcome);
+    errors.extend(reset_error(base_database, &base_outcome));
     if let Ok((detail, _)) = &base_outcome {
         let freshly_created = detail == "created" || detail.starts_with("recreated");
         migrate_test_base_database(app_dir, &host, &auth_header, base_database, freshly_created);
@@ -2186,6 +2207,7 @@ fn ensure_test_databases(db_names: &[String], app_dir: &Path) {
             for handle in handles {
                 let (database, elapsed, outcome) = handle.join().unwrap();
                 print_reset_outcome(database, elapsed, &outcome);
+                errors.extend(reset_error(database, &outcome));
                 if let Ok((_, missing)) = outcome {
                     if !missing.is_empty() {
                         pending_creates.push((database.clone(), missing));
@@ -2244,6 +2266,7 @@ fn ensure_test_databases(db_names: &[String], app_dir: &Path) {
         &template_collections,
     );
     println!();
+    errors
 }
 
 /// Give every sibling worker DB the counter fields the base DB has.
@@ -2530,6 +2553,17 @@ fn is_missing_credentials(err: &str) -> bool {
 /// `(name, type)` collections still to create through the sequential queue.
 type PrepareOutcome = Result<(String, Vec<(String, String)>), String>;
 
+/// The failure of a reset. Missing credentials are none: a project that does
+/// not use SoliDB has none to give.
+fn reset_error(database: &str, outcome: &PrepareOutcome) -> Option<String> {
+    match outcome {
+        Err(err) if !is_missing_credentials(err) => {
+            Some(format!("{database} was not reset: {err}"))
+        }
+        _ => None,
+    }
+}
+
 fn print_reset_outcome(database: &str, elapsed: std::time::Duration, outcome: &PrepareOutcome) {
     match outcome {
         Ok((detail, missing)) if missing.is_empty() => {
@@ -2717,7 +2751,7 @@ fn truncate_collections(
 /// still serialises them, so the tail grows with the number of worker DBs and
 /// with each one's collection count — and the next run replays every
 /// migration. The default is [`truncate_test_databases`].
-fn drop_test_databases(db_names: &[String]) {
+fn drop_test_databases(db_names: &[String]) -> Vec<String> {
     // `worker_database_names` only ever produces `_test` / `_spec` names, but
     // this is an irreversible delete against whatever `SOLIDB_HOST` points at
     // — so the suffix is re-checked here rather than trusted.
@@ -2726,13 +2760,13 @@ fn drop_test_databases(db_names: &[String]) {
         .filter(|name| *name != "default" && (name.ends_with("_test") || name.ends_with("_spec")))
         .collect();
     if databases.is_empty() {
-        return;
+        return Vec::new();
     }
     let host = test_db_host();
     let auth_header = test_db_auth_header();
     let started = web_time::Instant::now();
 
-    let errors: Vec<String> = std::thread::scope(|s| {
+    let mut errors: Vec<String> = std::thread::scope(|s| {
         let handles: Vec<_> = databases
             .iter()
             .map(|database| {
@@ -2767,6 +2801,8 @@ fn drop_test_databases(db_names: &[String]) {
             started.elapsed().as_millis()
         );
     }
+    errors.retain(|err| !is_missing_credentials(err));
+    errors
 }
 
 /// This app's worker databases that no run will reuse, out of `all` — every
@@ -2876,16 +2912,16 @@ fn drop_database(host: &str, auth_header: &Option<String>, database: &str) -> Re
 /// leaving them row-free for the next run and for any manual DB inspection
 /// in between. Unlike a drop (~500ms/DB serialised on the server), truncate
 /// is a cheap parallel range tombstone, so the post-suite tail stays small.
-fn truncate_test_databases(db_names: &[String]) {
+fn truncate_test_databases(db_names: &[String]) -> Vec<String> {
     let databases: Vec<&String> = db_names.iter().filter(|name| *name != "default").collect();
     if databases.is_empty() {
-        return;
+        return Vec::new();
     }
     let host = test_db_host();
     let auth_header = test_db_auth_header();
     let started = web_time::Instant::now();
 
-    let errors: Vec<String> = std::thread::scope(|s| {
+    let mut errors: Vec<String> = std::thread::scope(|s| {
         let handles: Vec<_> = databases
             .iter()
             .map(|database| {
@@ -2933,6 +2969,8 @@ fn truncate_test_databases(db_names: &[String]) {
             started.elapsed().as_millis()
         );
     }
+    errors.retain(|err| !is_missing_credentials(err));
+    errors
 }
 
 /// List a database's collections as `(name, type)` pairs — type is

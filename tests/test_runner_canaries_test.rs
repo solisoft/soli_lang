@@ -80,12 +80,22 @@ fn add_controller(root: &Path, action: &str) -> TestResult {
 }
 
 fn soli_test(root: &Path, args: &[&str]) -> Result<(i32, String), Box<dyn Error>> {
+    soli_test_with(root, args, &[])
+}
+
+fn soli_test_with(
+    root: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<(i32, String), Box<dyn Error>> {
     let output = Command::new(env!("CARGO_BIN_EXE_soli"))
         .args(["test", "tests", "--no-coverage"])
         .args(args)
         .current_dir(root)
         .env_remove("SOLI_TEST_STRICT")
         .env_remove("SOLI_REQUIRE_DB")
+        .env_remove("SOLI_REQUIRE")
+        .envs(envs.iter().copied())
         .env_remove("SOLI_TEST_SOLIDB_HOST")
         .output()?;
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -522,5 +532,73 @@ fn a_server_that_does_not_start_says_why() -> TestResult {
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("The end of its log"), "{text}");
     assert!(text.contains("home_controller.sl"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_recursion_without_end_fails_its_test_alone() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(
+        dir.path(),
+        "def again(n)\n  again(n + 1)\nend\n\ndescribe(\"x\") do\n  test(\"endless\") do\n    again(1)\n  end\n  test(\"sound\") do\n    assert_eq(1, 1)\n  end\nend\n",
+    )?;
+    for engine in ["tree", "vm"] {
+        let (code, text) = soli_test(dir.path(), &["--engine", engine])?;
+        assert_eq!(code, 1, "{engine}: {text}");
+        assert!(text.contains("call stack too deep"), "{engine}: {text}");
+        assert!(text.contains("2 tests, 1 failed"), "{engine}: {text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_server_that_dies_during_the_run_fails_the_test() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    add_controller(
+        dir.path(),
+        "    out = System.shell(\"kill -9 $PPID\")\n    render_text(out.stdout)",
+    )?;
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("1 test, 1 failed"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_required_database_that_cannot_be_reset_fails_the_run() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    for required in [("SOLI_REQUIRE_DB", "1"), ("SOLI_REQUIRE", "all,-es")] {
+        let (code, text) = soli_test_with(dir.path(), &[], &[required])?;
+        assert_eq!(code, 1, "{required:?}: {text}");
+        assert!(text.contains("canary_test was not reset"), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_coverage_verdict_needs_a_minimum() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    add_controller(dir.path(), "    render_text(\"never called\")")?;
+    let coverage = |args: &[&str]| -> Result<(i32, String), Box<dyn Error>> {
+        let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+            .args(["test", "tests", "--coverage"])
+            .args(args)
+            .current_dir(dir.path())
+            .env_remove("SOLI_REQUIRE")
+            .env_remove("SOLI_REQUIRE_DB")
+            .env_remove("SOLI_TEST_SOLIDB_HOST")
+            .output()?;
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        Ok((output.status.code().unwrap_or(-1), text))
+    };
+    let (code, text) = coverage(&[])?;
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Coverage:") && !text.contains('❌'), "{text}");
+    let (code, text) = coverage(&["--coverage-min=99"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("below threshold 99%"), "{text}");
     Ok(())
 }

@@ -42,6 +42,9 @@
         <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli test --engine vm</code></strong> runs the specs on the bytecode VM, the engine production uses. Under <code class="text-cyan-400">--strict</code>, an action the VM fails and the interpreter answers fails the spec. <code class="text-cyan-400">--known-failures FILE</code> lists the tests allowed to fail; a listed test that passes fails the run. See <a href="/docs/core-concepts/testing#engine" class="text-cyan-400 hover:underline">Choosing the Engine</a>.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">soli test</code> draws no coverage verdict without <code class="text-cyan-400">--coverage-min</code>.</strong> It printed &ldquo;below threshold 80%&rdquo; and exited 0.</li>
+            <li><strong class="text-white">A test database that cannot be reset or emptied fails the run</strong> where one is required (<code class="text-cyan-400">SOLI_REQUIRE_DB=1</code>); it was a printed line.</li>
+            <li><strong class="text-white">A recursion without end in a spec fails its test.</strong> The stack of the runner&rsquo;s threads was too small for the call-depth limit: the process aborted, and the rest of the suite with it.</li>
         </ul>
         <h3 id="unreleased-pdf" class="text-xl font-semibold text-white mb-4 scroll-mt-24">PDF</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">

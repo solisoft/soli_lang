@@ -5325,6 +5325,18 @@ is not a failure: the file still passes, and the summary counts it apart
 
 Stops the current test and counts it as pending, like `pending()`.
 
+#### allow_server_errors()
+
+Until the end of the test, a request the application answers with an uncaught error is
+allowed under `soli test --strict`, which otherwise fails the test that sent it. Test-only.
+
+```soli
+test("a broken import answers 500") do
+  allow_server_errors()
+  assert_eq(res_status(get("/import")), 500)
+end
+```
+
 #### requires_solidb() / requires_solikv()
 
 Call from a `before_each`: skips the test (`needs SoliDB: …`) when the service does not
