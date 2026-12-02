@@ -555,6 +555,16 @@ From 2.10.4 (observed on servers built from its code, 2026-11-14):
   Results are the same either way; only timings differ between a first and
   a later run.
 
+`SHORTEST_PATH` (also `ALL_SHORTEST_PATHS`, `K_SHORTEST_PATHS`, `K_PATHS`)
+gives **one row per path**, not one per vertex as in AQL: `v` is the target,
+`p` is `{vertices: [ids], edges: [edge docs], weight}`. The direction goes
+after the target (`SHORTEST_PATH "a/1" TO "a/9" OUTBOUND e`), or, after 3.3.0,
+before the keyword as in AQL (`OUTBOUND SHORTEST_PATH "a/1" TO "a/9" e`):
+```sdbql
+FOR v, e, p IN OUTBOUND SHORTEST_PATH "users/alice" TO "users/charlie" follows
+  RETURN DOCUMENT(p.vertices)[*].name      -- [["alice","bob","charlie"]]
+```
+
 ## Operators and semantics
 
 | Operator | Verified behavior |
