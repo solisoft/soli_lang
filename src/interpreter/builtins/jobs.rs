@@ -738,7 +738,7 @@ fn register_job_class(env: &mut Environment) {
     );
     statics.insert(
         "list".to_string(),
-        Rc::new(NativeFunction::checked(
+        Rc::new(NativeFunction::checked_auto_invocable(
             "Job.list",
             CallShape::up_to(1),
             job_list,
@@ -789,7 +789,7 @@ fn register_webhook_class(env: &mut Environment) {
     );
     statics.insert(
         "list".to_string(),
-        Rc::new(NativeFunction::checked(
+        Rc::new(NativeFunction::checked_auto_invocable(
             "Webhook.list",
             CallShape::up_to(1),
             job_list,

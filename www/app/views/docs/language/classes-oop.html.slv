@@ -168,6 +168,11 @@ end</code></pre>
             </table>
         </div>
 
+        <section id="private-static-fields" class="scroll-mt-20 mb-6">
+            <h3 class="text-lg font-semibold text-white mb-3">Private static fields</h3>
+            <p class="text-gray-400 mb-3">A <code>private static</code> field is read and written from the class&rsquo;s own code only &mdash; its methods, static or not, their blocks and its nested classes &mdash; or through <code>this</code>. From anywhere else, a subclass included, it raises <code>Counter.value is a private static field: only code in Counter can read or write it</code>. <code>private</code> does not restrict a <code>static def</code>.</p>
+        </section>
+
         <section id="private-methods" class="scroll-mt-20 mb-6">
             <h3 class="text-lg font-semibold text-white mb-3">Private methods</h3>
             <p class="text-gray-400 mb-3">A private method can only be called on <code>self</code>. Called on any other receiver &mdash; from outside, or on another instance of the same class &mdash; it raises <code>private method 'valid_amount?' called for an instance of BankAccount</code>.</p>

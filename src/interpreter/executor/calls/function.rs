@@ -944,6 +944,21 @@ impl Interpreter {
         self.call_value_with_named(callee_val, arg_values, named_args, block_arg, span)
     }
 
+    /// The arguments of `str`, `print`, `puts` and `println`, as text.
+    fn native_text_args(
+        &mut self,
+        native: &crate::interpreter::value::NativeFunction,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> RuntimeResult<Vec<Value>> {
+        if native.vm_special != crate::interpreter::value::NativeSpecial::Text
+            || !arguments.iter().any(Value::has_user_to_s)
+        {
+            return Ok(arguments);
+        }
+        self.items_as_text(&arguments, span)
+    }
+
     /// A call's positional, named and block arguments, after the `arg_values`
     /// that are already there (the left side of a pipe).
     pub(crate) fn evaluate_arguments(
@@ -1022,7 +1037,7 @@ impl Interpreter {
     }
 
     /// `receiver.name(arguments)` with the arguments read from variables.
-    fn call_member(
+    pub(crate) fn call_member(
         &mut self,
         receiver: Value,
         name: &str,
@@ -2085,7 +2100,8 @@ impl Interpreter {
             return Ok(None);
         }
         if crate::interpreter::builtins::model::crud::has_active_tx() {
-            crate::interpreter::events::queue_after_commit(block);
+            crate::interpreter::events::queue_after_commit(block)
+                .map_err(|message| RuntimeError::new(message, span))?;
         } else {
             self.call_value(block, Vec::new(), span)?;
         }
@@ -2689,6 +2705,7 @@ impl Interpreter {
                 // Otherwise no-op so cheap builtins (`len`, `str`, …) don't
                 // flood the chart from inside iteration loops.
                 let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
+                let all_args = self.native_text_args(&native, all_args, span)?;
                 let result =
                     (native.func)(&all_args).map_err(|msg| RuntimeError::from_native(msg, span))?;
                 drop(_native_span);
@@ -2887,6 +2904,7 @@ impl Interpreter {
                 );
                 // See call_value_with_named above — same whitelist gating.
                 let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
+                let arguments = self.native_text_args(&native, arguments, span)?;
                 let result = (native.func)(&arguments)
                     .map_err(|msg| RuntimeError::from_native(msg, span))?;
                 drop(_native_span);

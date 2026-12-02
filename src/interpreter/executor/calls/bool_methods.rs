@@ -30,7 +30,7 @@ pub(crate) fn call_bool_method_impl(
     span: Span,
 ) -> RuntimeResult<Value> {
     match method_name {
-        "is_a?" => bool_is_a(arguments, span),
+        "is_a?" => is_a(arguments, "bool", span),
         _ => Err(RuntimeError::no_such_property(
             "bool".to_string(),
             method_name.to_string(),
@@ -39,7 +39,23 @@ pub(crate) fn call_bool_method_impl(
     }
 }
 
-fn bool_is_a(arguments: &[Value], span: Span) -> RuntimeResult<Value> {
+/// `:name.is_a?("symbol")`, on both engines.
+pub(crate) fn call_symbol_method_impl(
+    method_name: &str,
+    arguments: &[Value],
+    span: Span,
+) -> RuntimeResult<Value> {
+    match method_name {
+        "is_a?" => is_a(arguments, "symbol", span),
+        _ => Err(RuntimeError::no_such_property(
+            "symbol".to_string(),
+            method_name.to_string(),
+            span,
+        )),
+    }
+}
+
+fn is_a(arguments: &[Value], type_name: &str, span: Span) -> RuntimeResult<Value> {
     if arguments.len() != 1 {
         return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
     }
@@ -52,5 +68,7 @@ fn bool_is_a(arguments: &[Value], span: Span) -> RuntimeResult<Value> {
             ))
         }
     };
-    Ok(Value::Bool(class_name == "bool" || class_name == "object"))
+    Ok(Value::Bool(
+        class_name == type_name || class_name == "object",
+    ))
 }

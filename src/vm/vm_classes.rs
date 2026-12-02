@@ -779,8 +779,19 @@ impl Vm {
                     || class.find_method(name).is_some()
                     || class.find_native_method(name).is_some()
             }
-            _ => false,
+            module => Self::has_module_function(module, name),
         }
+    }
+
+    /// Whether `module`, the `this` of a module's function called on the
+    /// module itself, has another function of that `name`.
+    pub(crate) fn has_module_function(module: &Value, name: &str) -> bool {
+        let Value::Class(module) = module else {
+            return false;
+        };
+        module.is_module
+            && (module.vm_static_methods.borrow().contains_key(name)
+                || module.find_static_method(name).is_some())
     }
 
     /// The `this` of the method running now: the receiver slot of the nearest
@@ -844,6 +855,16 @@ impl Vm {
     ) -> Result<(), RuntimeError> {
         if !crate::interpreter::value::restricted_methods_declared() {
             return Ok(());
+        }
+        if let Value::Class(class) = receiver {
+            return crate::interpreter::domain::check_static_access(class, name, || {
+                let frame = self.frames.last()?;
+                frame.closure.proto.namespace.as_deref().map(str::to_string)
+            })
+            .or_else(|message| match self.current_this() {
+                Some(Value::Class(this)) if Rc::ptr_eq(this, class) => Ok(()),
+                _ => Err(RuntimeError::type_error(message, self.current_span())),
+            });
         }
         let Value::Instance(inst) = receiver else {
             return Ok(());

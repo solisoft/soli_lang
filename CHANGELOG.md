@@ -18,6 +18,9 @@
   - A model call refuses an argument too many. `Model.delete_all({"stale": true})` dropped the filter and deleted every row; `count`, `all`, `sum`, `find_by` and `paginate` dropped theirs too. Filter with `where`.
   - `render_json(data, "404")`, `render_text` and `render_jsonp` refuse a status that is not an integer: they answered 200. `set_hsts(age, "yes")` and `V.array("int")` raise.
   - `get(path, options)` in a spec reads its options as the second argument too; they were ignored there.
+- **A `private static` field is refused outside its class,** read or written, on both engines: `private` was ignored there. Only the code of the class reaches it (its methods, their blocks, its nested classes), or `this`. A `static def` is not restricted.
+- **`"#{x}"`, `str(x)`, `print`, `"…" + x`, `join` and `<%= x %>` write an instance by its class's own `to_s`,** on both engines; they wrote the form that shows its fields. Inside an array or a hash it keeps that form.
+- **`log.push 5`, `@log.push entry`:** a method call takes positional arguments without parentheses, as a function call does. It was a parse error.
 - **A lambda kept in a variable is a value, on the tree-walker too.** `g = fn() { 42 }` then `x = g` called it under `soli test`, `--dev` and in the scripts that ran there; production handed over the function. Write `g()`. A `def` read bare is still called.
 - **`alias_method` of a method that does not exist raises** on an instance, as on a class; it answered the message.
 - **A bare `obj.name` calls `method_missing`,** and the stub of a double; it answered a bound method.
@@ -25,6 +28,13 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **`Model.transaction()` opens a transaction and answers its handle;** it answered a class, whose `create`, `get`, `update`, `delete`, `commit` and `rollback` were out of reach. One left open by a request or a job is rolled back with a warning, and fails the test that leaves it.
+- **`shortest_path` answers every vertex of the path,** start first; it answered the last one only.
+- **A state machine's `initial` is written to the field** of a new record; it read `nil`, and the row was stored without it.
+- **A module's `const` and fields reach the class that includes it;** they were dropped. A module's function reaches its siblings by their bare name when it is called on the module, and reads `this` as the module on the tree-walker too.
+- **A `-> Void` function discards its last value;** one that ended on an assignment raised "expected to return Void, got int".
+- **`["a", "b"].join`, `[1, 2].avg`, `[1, 1].tally`, `Duration#humanize`, `NanoID.generate`, `Crypto.random_token`, `Job.list` and `Webhook.list` run without parentheses;** they answered the function. `join` takes no separator.
+- **Two `Duration`s of the same length are equal,** and `:name.is_a?("symbol")` answers; it raised.
 - **Stubs and spies work on the VM,** and are reached by a bare read, `send` and the pipe; a spied call keeps its named arguments.
 - **Reflection, `method_missing`, batches and state-machine hooks run on the VM.** `send`, `define_method`, `alias_method`, `instance_eval`, `class_eval`, `methods`, `find_each` and the transition hooks made the VM hand the whole action, or the whole script, to the tree-walker.
 - **A value thrown under `method_missing`, `send`, `instance_eval` or `class_eval` reaches the `catch` as it was thrown;** the tree-walker turned it into text ("Exception in method_missing: …"), so a `DomainError` was a 500.

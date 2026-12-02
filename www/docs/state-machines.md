@@ -63,7 +63,7 @@ end
 
 ### `initial EnumType.Variant`
 
-The starting state of a freshly built record. **Required** — omitting it raises a clear error when the model loads.
+The starting state of a freshly built record: `Order.new` and `Order.create` set the field to it unless they are given another. **Required** — omitting it raises a clear error when the model loads.
 
 ```soli
 initial OrderState.Pending

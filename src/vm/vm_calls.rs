@@ -599,6 +599,10 @@ impl Vm {
             if native.vm_special == NativeSpecial::None {
                 return self.call_plain_native_at(callee_idx, argc, span);
             }
+            if native.vm_special == NativeSpecial::Text {
+                self.slots_as_text(callee_idx + 1)?;
+                return self.call_plain_native_at(callee_idx, argc, span);
+            }
         }
 
         // Slow path: clone and dispatch other types
@@ -1396,6 +1400,10 @@ impl Vm {
         if native.vm_special == NativeSpecial::None {
             return self.call_plain_native_at(callee_idx, argc, span);
         }
+        if native.vm_special == NativeSpecial::Text {
+            self.slots_as_text(callee_idx + 1)?;
+            return self.call_plain_native_at(callee_idx, argc, span);
+        }
 
         // Check arity
         if let Some(expected) = native.arity {
@@ -1549,7 +1557,10 @@ impl Vm {
         let Value::NativeFunction(native) = &self.stack[callee_idx] else {
             unreachable!("call_plain_native_at: callee is not a native");
         };
-        debug_assert_eq!(native.vm_special, NativeSpecial::None);
+        debug_assert!(matches!(
+            native.vm_special,
+            NativeSpecial::None | NativeSpecial::Text
+        ));
         debug_assert_eq!(self.stack.len(), callee_idx + 1 + argc);
         if let Some(expected) = native.arity {
             if argc != expected {
@@ -1764,7 +1775,8 @@ impl Vm {
             return Err(RuntimeError::new("after_commit expects a block", span));
         };
         if crate::interpreter::builtins::model::crud::has_active_tx() {
-            crate::interpreter::events::queue_after_commit(block);
+            crate::interpreter::events::queue_after_commit(block)
+                .map_err(|message| RuntimeError::new(message, span))?;
         } else {
             self.invoke_callable(block, &[], span)?;
         }
@@ -2833,12 +2845,15 @@ impl Vm {
         if let Some(superclass) = &class.superclass {
             self.init_fields_class_by_class(superclass, instance, span)?;
         }
-        let Some(init) = self.field_init_of(class, span)? else {
-            return Ok(());
-        };
-        init.start(&mut instance.borrow_mut());
-        if let Some(computed) = &init.computed {
-            self.run_field_defaults(computed, class.clone(), instance, span)?;
+        let modules = class.included_modules.borrow().clone();
+        for level in modules.iter().chain(std::iter::once(class)) {
+            let Some(init) = self.field_init_of(level, span)? else {
+                continue;
+            };
+            init.start(&mut instance.borrow_mut());
+            if let Some(computed) = &init.computed {
+                self.run_field_defaults(computed, level.clone(), instance, span)?;
+            }
         }
         Ok(())
     }
@@ -2854,7 +2869,10 @@ impl Vm {
         let mut level = Some(class.clone());
         while let Some(current) = level {
             level = current.superclass.clone();
+            let modules = current.included_modules.borrow().clone();
             chain.push(current);
+            // A class's modules start their fields before its own.
+            chain.extend(modules.into_iter().rev());
         }
         chain.reverse();
         let mut plan = ConstructPlan::default();
@@ -3868,6 +3886,7 @@ impl Vm {
             | Value::Bool(_)
             | Value::Null
             | Value::Decimal(_)
+            | Value::Symbol(_)
             | Value::DateTime(_, _) => {
                 self.vm_call_primitive_method(&receiver, method_name, &args, span)?
             }

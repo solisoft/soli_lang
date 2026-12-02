@@ -1942,6 +1942,18 @@ fn execute_test_suites_in(
                 }
             }
 
+            // Nothing the next test does may join it.
+            if crate::interpreter::builtins::model::crud::roll_back_unfinished()
+                && failure.is_none()
+                && not_run.is_none()
+            {
+                failure = Some(
+                    "left a transaction open (rolled back): end a Model.transaction() handle \
+with commit or rollback"
+                        .to_string(),
+                );
+            }
+
             if let Some(reason) = not_run {
                 test_progress::record_not_run(&reason, 1);
                 continue;

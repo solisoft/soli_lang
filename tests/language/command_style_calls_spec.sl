@@ -34,6 +34,33 @@ def sum3(a, b, c)
   a + b + c
 end
 
+class Recorder
+  new
+    @entries = []
+    @log = @entries
+  end
+
+  def entries
+    @entries
+  end
+
+  def note(a, b)
+    @entries.push([a, b])
+  end
+
+  def through_field(x)
+    @log.push entry(x)
+  end
+
+  def entry(x)
+    [x, "field"]
+  end
+
+  def sum(x, &blk)
+    blk(x)
+  end
+end
+
 def record_twice(log, x)
   log.push(x)
   log.push(x * 2)
@@ -211,9 +238,35 @@ end
 
 describe("Command-style method calls with positional arguments") do
   test("a method with one positional argument") do
-    pending("bug #1196: `log.push 5` parses as `log.push` then a separate `5`, silently pushing nothing")
     log = []
     log.push 5
     assert_eq(log, [5])
+  end
+
+  test("several arguments, a field receiver, a safe navigation and a trailing block") do
+    recorder = new Recorder()
+    recorder.note 1, "two"
+    recorder.through_field 3
+    assert_eq(recorder.entries, [[1, "two"], [3, "field"]])
+    absent = nil
+    result = absent&.note 4, 5
+    assert_null(result)
+    total = recorder.sum 10 { |x| x + 1 }
+    assert_eq(total, 11)
+  end
+
+  test("an argument on the next line is not one") do
+    log = [1]
+    size = log.length
+    "unrelated"
+    assert_eq(size, 1)
+  end
+
+  test("an operator, a ternary and a modifier after a member are not arguments") do
+    log = [1, 2]
+    assert_eq(log.length - 1, 1)
+    assert_eq(log.empty? ? "none" : "some", "some")
+    log.push 3 if log.any?
+    assert_eq(log.length, 3)
   end
 end

@@ -294,7 +294,6 @@ describe("graphs (DB)") do
 
   describe("shortest_path()") do
     test("returns the vertices along the path, start first") do
-      pending("bug #1196 (SoliDB): SHORTEST_PATH returns only the destination vertex, not every hop")
       users = seed_chain()
 
       assert_eq(names(users["ga"].shortest_path(users["gc"], via: GraphFollow)), ["ga", "gb", "gc"])

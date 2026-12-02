@@ -103,13 +103,7 @@ pub(super) fn forget_unfinished_request() {
     set_current_action("");
     super::forget_possible_divergence();
 
-    if model::crud::has_active_tx() {
-        // Rolled back rather than dropped, so a SQL connection goes back to its
-        // pool clean; cleared either way, as a failed rollback leaves it set
-        // (ignored: the connection is discarded, and the database rolls back).
-        let _ = model::crud::rollback_transaction();
-        model::crud::clear_current_tx();
-    }
+    model::crud::roll_back_unfinished();
     model::batch::discard_stale();
 }
 

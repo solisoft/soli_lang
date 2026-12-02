@@ -617,13 +617,55 @@ describe("Private and protected visibility") do
   end
 
   test("a private static field is refused from outside") do
-    pending("bug #1196: `private static` fields are readable and writable from outside the class")
     class HiddenCounter
       private static counter: Int = 0
     end
 
-    assert_raises("private") do
+    assert_raises("HiddenCounter.counter is a private static field") do
       HiddenCounter.counter
+    end
+    assert_raises("HiddenCounter.counter is a private static field") do
+      HiddenCounter::counter
+    end
+    assert_raises("HiddenCounter.counter is a private static field") do
+      HiddenCounter.counter = 3
+    end
+    assert_raises("HiddenCounter.counter is a private static field") do
+      HiddenCounter.counter += 3
+    end
+  end
+
+  test("a private static field is refused in a subclass's code, but not through this") do
+    class VaultBase
+      private static stock: Int = 1
+      static shown: Int = 2
+
+      def stock
+        "instance"
+      end
+
+      static def through_this
+        this.stock += 1
+        this.stock
+      end
+
+      static def in_a_block
+        [1, 2].map { |x| x + VaultBase.stock }
+      end
+    end
+
+    class VaultSub < VaultBase
+      static def peek
+        VaultBase.stock
+      end
+    end
+
+    assert_eq(VaultBase.through_this, 2)
+    assert_eq(VaultBase.in_a_block, [3, 4])
+    assert_eq(VaultBase.shown, 2)
+    assert_eq(new VaultBase().stock, "instance")
+    assert_raises("VaultBase.stock is a private static field") do
+      VaultSub.peek
     end
   end
 end

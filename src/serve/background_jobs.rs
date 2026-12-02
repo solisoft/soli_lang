@@ -369,6 +369,7 @@ fn run_one(job: &BackgroundJob, interpreter: &mut Interpreter, runner: &Value) -
     // without the mark the next job on this thread would run inside the dead
     // job's innermost scope, a few frames deeper each time.
     let engine_mark = interpreter.engine_mark();
+    let _transaction = crate::interpreter::builtins::model::crud::UnfinishedTransactionGuard;
     let result = catch_unwind(AssertUnwindSafe(|| {
         interpreter.call_value(runner.clone(), call_args, Span::default())
     }));

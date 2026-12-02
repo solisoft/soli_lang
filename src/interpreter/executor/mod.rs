@@ -34,7 +34,7 @@ use crate::coverage::CoverageTracker;
 use crate::error::RuntimeError;
 use crate::interpreter::builtins::register_builtins;
 use crate::interpreter::environment::{break_self_cycle, Environment};
-use crate::interpreter::value::{value_matches_type, Function, HashKey, Value};
+use crate::interpreter::value::{returns_void, value_matches_type, Function, HashKey, Value};
 use crate::span::Span;
 
 pub(crate) type RuntimeResult<T> = Result<T, RuntimeError>;
@@ -969,6 +969,11 @@ impl Interpreter {
         // cloning the inner Environment (which would allocate 2 fresh HashMaps
         // per call only to throw them away).
         let result = match self.execute_block_in(&func.body, call_env_rc) {
+            // A `-> Void` body's last value is nobody's answer; an explicit
+            // `return x` is.
+            Ok(ControlFlow::Normal(_)) if returns_void(func.return_type.as_ref()) => {
+                Ok(Value::Null)
+            }
             Ok(ControlFlow::Normal(v)) => Ok(v),
             Ok(ControlFlow::Return(return_value)) => Ok(return_value),
             // A stray `break` outside a loop stops the body. In a block (a

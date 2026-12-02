@@ -108,7 +108,11 @@ pub fn register_nanoid_builtins(env: &mut Environment) {
     let mut static_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
     static_methods.insert(
         "generate".to_string(),
-        Rc::new(NativeFunction::new("NanoID.generate", None, make_nanoid)),
+        Rc::new(NativeFunction::new_auto_invocable(
+            "NanoID.generate",
+            None,
+            make_nanoid,
+        )),
     );
     static_methods.insert(
         "new".to_string(),

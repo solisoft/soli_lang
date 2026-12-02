@@ -244,7 +244,6 @@ describe("NanoID generation") do
   end
 
   test("NanoID.generate without parentheses generates an id") do
-    pending("bug #1196: a variadic native static (NanoID.generate, Crypto.random_token) is not called without ()")
     assert_eq(NanoID.generate.length, 21)
   end
 

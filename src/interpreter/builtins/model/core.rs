@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{Class, Function, NativeFunction, SoliStr, Value};
+use crate::interpreter::value::{Class, Instance, NativeFunction, SoliStr, Value};
 
 pub use super::db_config::{
     db_host, db_scheme_and_host, db_url, force_refresh_jwt_token, get_api_key, get_basic_auth,
@@ -29,155 +29,108 @@ use super::relations::{
 use super::uploaders::{default_collection, get_uploader, register_uploader, UploaderConfig};
 use super::validation::{parse_validates_options, register_validation_with_conditions};
 
-/// Get a Transaction class for a specific model.
-/// Creates a new class each time (not cached due to Class not being Sync).
-pub fn get_or_create_transaction_class(model_name: &str) -> Rc<Class> {
-    let _model_name_owned = model_name.to_string();
-    let collection = class_name_to_collection(model_name);
+/// `Model.transaction()`: a transaction begun on the model's connection, with
+/// the methods that end it. Everything the thread writes until then joins it,
+/// as in the block form; a request that ends first rolls it back
+/// (`serve::request_scope`).
+pub fn begin_transaction_handle(model_name: &str) -> Result<Value, String> {
+    use super::crud;
+    if crud::has_active_tx() {
+        return Err(format!(
+            "{model_name}.transaction(): a transaction is already open"
+        ));
+    }
+    super::registry::run_on_model_connection(model_name, || crud::begin_transaction(None))
+        .map_err(|e| format!("transaction: failed to begin: {e}"))?;
+    crud::enter_transaction_handle();
 
-    let methods: std::collections::HashMap<String, Rc<Function>> = std::collections::HashMap::new();
-    let mut native_methods: std::collections::HashMap<String, Rc<NativeFunction>> =
-        std::collections::HashMap::new();
-
-    native_methods.insert(
-        "get".to_string(),
-        Rc::new(NativeFunction::new("Transaction#get", Some(2), {
-            let collection = collection.clone();
-            move |args| {
-                let key = match args.get(1) {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(other) => {
-                        return Err(format!(
-                            "tx.get() expects string key, got {}",
-                            other.type_name()
-                        ))
-                    }
-                    None => return Err("tx.get() requires key argument".to_string()),
-                };
-                use super::crud::{exec_get_tx, json_to_value};
-                match exec_get_tx(&collection, &key) {
-                    Ok(result) => Ok(json_to_value(&result)),
-                    Err(e) => in_band_if_no_row(e),
-                }
+    let model: Rc<str> = model_name.into();
+    let collection: Rc<str> = class_name_to_collection(model_name).into();
+    let open = Rc::new(std::cell::Cell::new(true));
+    // Every method refuses a handle already committed or rolled back, and
+    // runs on the model's connection.
+    let method = |name: &'static str, arity: usize, run: TransactionOp| {
+        let (model, collection, open) = (model.clone(), collection.clone(), open.clone());
+        let native = NativeFunction::new(format!("Transaction#{name}"), Some(arity), move |args| {
+            if !open.get() {
+                return Err(format!(
+                    "tx.{name}(): the transaction was already committed or rolled back"
+                ));
             }
-        })),
-    );
-
-    native_methods.insert(
-        "create".to_string(),
-        Rc::new(NativeFunction::new("Transaction#create", Some(2), {
-            let collection = collection.clone();
-            move |args| {
-                let doc = match args.get(1) {
-                    Some(v) => crate::interpreter::value::value_to_json(v)
-                        .map_err(|e| format!("Failed to convert document: {}", e))?,
-                    None => return Err("tx.create() requires document argument".to_string()),
-                };
-                use super::crud::{exec_insert_tx, json_to_value};
-                match exec_insert_tx(&collection, None, doc) {
-                    Ok(result) => Ok(json_to_value(&result)),
-                    Err(e) => Err(e.to_string()),
-                }
+            if name == "commit" || name == "rollback" {
+                open.set(false);
             }
-        })),
-    );
-
-    native_methods.insert(
-        "update".to_string(),
-        Rc::new(NativeFunction::new("Transaction#update", Some(3), {
-            let collection = collection.clone();
-            move |args| {
-                let key = match args.get(1) {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(other) => {
-                        return Err(format!(
-                            "tx.update() expects string key, got {}",
-                            other.type_name()
-                        ))
-                    }
-                    None => return Err("tx.update() requires key argument".to_string()),
-                };
-                let doc = match args.get(2) {
-                    Some(v) => crate::interpreter::value::value_to_json(v)
-                        .map_err(|e| format!("Failed to convert document: {}", e))?,
-                    None => return Err("tx.update() requires document argument".to_string()),
-                };
-                use super::crud::{exec_update_tx, json_to_value};
-                match exec_update_tx(&collection, &key, doc) {
-                    Ok(result) => Ok(json_to_value(&result)),
-                    Err(e) => in_band_if_gone(e),
-                }
+            super::registry::run_on_model_connection(&model, || run(&collection, &args[1..]))
+        });
+        (name.to_string(), Rc::new(native))
+    };
+    let native_methods = HashMap::from([
+        method("get", 1, |collection, args| {
+            match crud::exec_get_tx(collection, transaction_key("get", &args[0])?) {
+                Ok(result) => Ok(crud::json_to_value(&result)),
+                Err(e) => in_band_if_no_row(e),
             }
-        })),
-    );
-
-    native_methods.insert(
-        "delete".to_string(),
-        Rc::new(NativeFunction::new("Transaction#delete", Some(2), {
-            let collection = collection.clone();
-            move |args| {
-                let key = match args.get(1) {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(other) => {
-                        return Err(format!(
-                            "tx.delete() expects string key, got {}",
-                            other.type_name()
-                        ))
-                    }
-                    None => return Err("tx.delete() requires key argument".to_string()),
-                };
-                use super::crud::{exec_delete_tx, json_to_value};
-                match exec_delete_tx(&collection, &key) {
-                    Ok(result) => Ok(json_to_value(&result)),
-                    Err(e) => in_band_if_no_row(e),
-                }
+        }),
+        method("create", 1, |collection, args| {
+            let document = transaction_document(&args[0])?;
+            let created = crud::exec_insert_tx(collection, None, document)?;
+            Ok(crud::json_to_value(&created))
+        }),
+        method("update", 2, |collection, args| {
+            let key = transaction_key("update", &args[0])?;
+            match crud::exec_update_tx(collection, key, transaction_document(&args[1])?) {
+                Ok(result) => Ok(crud::json_to_value(&result)),
+                Err(e) => in_band_if_gone(e),
             }
-        })),
-    );
-
-    native_methods.insert(
-        "commit".to_string(),
-        Rc::new(NativeFunction::new(
-            "Transaction#commit",
-            Some(1),
-            |_args| {
-                use super::crud::commit_transaction;
-                match commit_transaction() {
-                    Ok(()) => Ok(Value::Bool(true)),
-                    Err(e) => Err(e.to_string()),
-                }
-            },
-        )),
-    );
-
-    native_methods.insert(
-        "rollback".to_string(),
-        Rc::new(NativeFunction::new(
-            "Transaction#rollback",
-            Some(1),
-            |_args| {
-                use super::crud::rollback_transaction;
-                match rollback_transaction() {
-                    Ok(()) => Ok(Value::Bool(true)),
-                    Err(e) => Err(e.to_string()),
-                }
-            },
-        )),
-    );
-
-    Rc::new(Class {
-        name: format!("{}Transaction", model_name),
-        superclass: None,
-        methods: Rc::new(RefCell::new(methods)),
-        static_methods: std::collections::HashMap::new(),
-        native_static_methods: std::collections::HashMap::new(),
+        }),
+        method("delete", 1, |collection, args| {
+            match crud::exec_delete_tx(collection, transaction_key("delete", &args[0])?) {
+                Ok(result) => Ok(crud::json_to_value(&result)),
+                Err(e) => in_band_if_no_row(e),
+            }
+        }),
+        method("commit", 0, |_, _| commit_transaction_handle()),
+        method("rollback", 0, |_, _| {
+            let rolled_back = crud::rollback_transaction();
+            crud::clear_current_tx();
+            rolled_back.map(|()| Value::Bool(true))
+        }),
+    ]);
+    let class = Class {
+        name: format!("{model_name}Transaction"),
         native_methods,
-        static_fields: Rc::new(RefCell::new(std::collections::HashMap::new())),
-        fields: std::collections::HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(std::collections::HashMap::new())),
         ..Default::default()
-    })
+    };
+    Ok(Value::Instance(Rc::new(RefCell::new(Instance::new(
+        Rc::new(class),
+    )))))
+}
+
+type TransactionOp = fn(&str, &[Value]) -> Result<Value, String>;
+
+/// Commit, then the block handlers of the events published inside.
+fn commit_transaction_handle() -> Result<Value, String> {
+    if let Err(e) = super::crud::commit_transaction() {
+        super::crud::clear_current_tx();
+        return Err(format!("transaction: commit failed: {e}"));
+    }
+    crate::interpreter::events::after_outermost_commit().map_err(|e| e.to_string())?;
+    Ok(Value::Bool(true))
+}
+
+fn transaction_key<'a>(method: &str, key: &'a Value) -> Result<&'a str, String> {
+    match key {
+        Value::String(key) => Ok(key.as_ref()),
+        other => Err(format!(
+            "tx.{method}() expects string key, got {}",
+            other.type_name()
+        )),
+    }
+}
+
+fn transaction_document(document: &Value) -> Result<serde_json::Value, String> {
+    crate::interpreter::value::value_to_json(document)
+        .map_err(|e| format!("Failed to convert document: {e}"))
 }
 
 /// Convert PascalCase class name to snake_case collection name with pluralization.

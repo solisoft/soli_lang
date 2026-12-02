@@ -496,8 +496,7 @@ impl Vm {
     /// the general arm: a nested class (its `check_nested_access`), a
     /// callable (`op_get_property_member` auto-invokes a zero-arity one), a
     /// `grouped {}` placeholder or a future, and a model class's scope of the
-    /// same name, which outranks the field. The privacy check is no concern:
-    /// it only ever refuses an instance receiver.
+    /// same name, which outranks the field, and a `private static` field.
     #[inline]
     fn fast_static_read(class: &crate::interpreter::value::Class, name: &str) -> Option<Value> {
         if crate::interpreter::builtins::mock::stubs_active() {
@@ -517,6 +516,11 @@ impl Vm {
             | Value::DateTime(_, _)) => clone_scalar_fast(value),
             _ => return None,
         };
+        if crate::interpreter::value::restricted_methods_declared()
+            && crate::interpreter::domain::declares_private_static(class, name)
+        {
+            return None;
+        }
         if Self::is_model_class_scope(class, name) {
             return None;
         }
@@ -858,8 +862,38 @@ impl Vm {
         })
     }
 
+    /// `value` as text is written from it: an instance by its class's own
+    /// `to_s`, anything else as it is.
+    pub(crate) fn text_of(&mut self, value: Value) -> Result<Value, RuntimeError> {
+        if !value.has_user_to_s() {
+            return Ok(value);
+        }
+        self.run_to_completion(|vm| {
+            let receiver_idx = vm.stack.len();
+            vm.push(value);
+            vm.call_method_past_stubs(receiver_idx, 0, "to_s")
+        })
+    }
+
+    pub(crate) fn items_as_text(&mut self, items: &[Value]) -> Result<Vec<Value>, RuntimeError> {
+        items
+            .iter()
+            .map(|item| self.text_of(item.clone()))
+            .collect()
+    }
+
+    /// [`Self::text_of`] each stack slot from `start`.
+    pub(crate) fn slots_as_text(&mut self, start: usize) -> Result<(), RuntimeError> {
+        for slot in start..self.stack.len() {
+            if self.stack[slot].has_user_to_s() {
+                self.stack[slot] = self.text_of(self.stack[slot].clone())?;
+            }
+        }
+        Ok(())
+    }
+
     /// `a + b` by [`Op::Add`]'s rules, for the fused add-assign ops.
-    fn add_values(&self, a: Value, b: Value) -> Result<Value, RuntimeError> {
+    fn add_values(&mut self, a: Value, b: Value) -> Result<Value, RuntimeError> {
         match (&a, &b) {
             (Value::Int(x), Value::Int(y)) => match x.checked_add(*y) {
                 Some(sum) => Ok(Value::Int(sum)),
@@ -1560,6 +1594,7 @@ impl Vm {
                                 | Value::NativeFunction(_)
                                 | Value::VmClosure(_)
                                 | Value::Method(_)
+                                | Value::Instance(_)
                         )
                     ) {
                         break Some(op);
@@ -2863,6 +2898,10 @@ impl Vm {
                                     None => None,
                                 }
                             }
+                            // A module's function called on the module.
+                            Some(module) if Self::has_module_function(module, name) => {
+                                Some(Value::Bool(true))
+                            }
                             _ => None,
                         };
                         let Some(marker) = found else {
@@ -3964,6 +4003,7 @@ impl Vm {
                     if n == 1 && matches!(self.stack[start], Value::String(_)) {
                         continue;
                     }
+                    self.slots_as_text(start)?;
                     let result = build_interpolated(&self.stack[start..]);
                     self.stack.truncate(start);
                     self.stack.push(Value::String(result));
@@ -4129,7 +4169,9 @@ impl Vm {
                     // a restricted member; only an instance holds one, so a
                     // hash write goes on without the check.
                     if crate::interpreter::value::restricted_methods_declared() {
-                        if let Some(object @ Value::Instance(_)) = self.stack.last() {
+                        if let Some(object @ (Value::Instance(_) | Value::Class(_))) =
+                            self.stack.last()
+                        {
                             self.check_private_value(object, self.string_constant(idx))?;
                         }
                     }
@@ -4657,6 +4699,7 @@ impl Vm {
                     // life, and a copy of every printed line was a leak.
                     use std::fmt::Write as _;
                     let start = self.stack.len() - n as usize;
+                    self.slots_as_text(start)?;
                     let mut line = String::new();
                     let mut failed = None;
                     for (i, value) in self.stack.drain(start..).enumerate() {
@@ -5766,6 +5809,7 @@ impl Vm {
                             self.current_span(),
                         ));
                     }
+                    let value = self.text_of(value)?;
                     crate::template::renderer::write_value_to_output(
                         &value,
                         escaped,
@@ -6057,8 +6101,13 @@ impl Vm {
         Ok((a, b))
     }
 
-    fn op_add(&self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
-        let (a, b) = Self::forced_operands(a, b, span)?;
+    fn op_add(&mut self, a: Value, b: Value, span: Span) -> Result<Value, RuntimeError> {
+        let (a, b) = match Self::forced_operands(a, b, span)? {
+            // An instance added to a string is its text.
+            (a @ Value::String(_), b) if b.has_user_to_s() => (a, self.text_of(b)?),
+            (a, b @ Value::String(_)) if a.has_user_to_s() => (self.text_of(a)?, b),
+            pair => pair,
+        };
         crate::interpreter::Interpreter::eval_add(&a, &b, span)
     }
 

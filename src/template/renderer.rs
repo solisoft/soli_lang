@@ -526,6 +526,9 @@ pub(crate) fn render_walker(
                     };
                     // Auto-call methods/functions with no args (parentheses optional in templates)
                     let value = auto_call_if_callable(interpreter, value)?;
+                    let value = interpreter
+                        .text_of(value, expr.span)
+                        .map_err(|e| format!("Evaluation error: {e}"))?;
                     write_value_to_output(&value, *escaped, output);
                 }
             }

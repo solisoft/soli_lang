@@ -199,9 +199,24 @@ impl NativeFunction {
     where
         F: Fn(&[Value]) -> Result<Value, String> + 'static,
     {
+        Self::checked_with_auto(name, shape, false, func)
+    }
+
+    /// As [`Self::checked`], called by a bare read: every argument is optional.
+    pub fn checked_auto_invocable<F>(name: impl Into<String>, shape: CallShape, func: F) -> Self
+    where
+        F: Fn(&[Value]) -> Result<Value, String> + 'static,
+    {
+        Self::checked_with_auto(name, shape, true, func)
+    }
+
+    fn checked_with_auto<F>(name: impl Into<String>, shape: CallShape, auto: bool, func: F) -> Self
+    where
+        F: Fn(&[Value]) -> Result<Value, String> + 'static,
+    {
         let name = name.into();
         let shown: Rc<str> = name.as_str().into();
-        Self::new(name, None, move |args: &[Value]| {
+        Self::new_with_auto(name, None, auto, move |args: &[Value]| {
             shape.check(&shown, args)?;
             func(args)
         })

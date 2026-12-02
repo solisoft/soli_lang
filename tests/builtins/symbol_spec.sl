@@ -42,7 +42,6 @@ describe("symbol literals") do
   end
 
   test("is_a? names the symbol type") do
-    pending("bug #1196: Symbol#is_a? is in the method registry but raises \"symbol does not support methods\"")
     assert(:name.is_a?("symbol"))
   end
 end

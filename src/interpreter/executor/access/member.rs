@@ -591,6 +591,12 @@ impl Interpreter {
         if matches!(object.kind, crate::ast::ExprKind::This) {
             return Ok(());
         }
+        if let Value::Class(class) = obj_val {
+            return crate::interpreter::domain::check_static_access(class, name, || {
+                self.current_namespace()
+            })
+            .map_err(|message| RuntimeError::type_error(message, span));
+        }
         if let Value::Instance(inst) = obj_val {
             let inst = inst.borrow();
             if let Some((access, defining)) = inst.class.restricted_method(name) {
@@ -2838,7 +2844,7 @@ impl Interpreter {
         }
     }
 
-    fn symbol_member_access(s: &str, name: &str, span: Span) -> RuntimeResult<Value> {
+    pub(crate) fn symbol_member_access(s: &str, name: &str, span: Span) -> RuntimeResult<Value> {
         use crate::interpreter::executor::calls::user_methods::{
             has_user_methods, lookup_user_method, PrimType,
         };
@@ -3240,6 +3246,17 @@ pub(crate) fn start_literal_defaults(
     if let Some(superclass) = &class.superclass {
         start_literal_defaults(superclass, instance);
     }
+    for module in class.included_modules.borrow().iter() {
+        start_own_literal_defaults(module, instance);
+    }
+    start_own_literal_defaults(class, instance);
+    crate::interpreter::builtins::model::state_machine::start_initial_states(class, instance);
+}
+
+fn start_own_literal_defaults(
+    class: &crate::interpreter::value::Class,
+    instance: &mut crate::interpreter::value::Instance,
+) {
     if class.fields.is_empty() {
         // A model the VM compiled keeps its starts in `field_init`, where a
         // field without a literal default starts as `nil`.
@@ -3325,6 +3342,16 @@ pub(crate) fn start_declared_fields(
     if let Some(superclass) = &class.superclass {
         start_declared_fields(superclass, instance);
     }
+    for module in class.included_modules.borrow().iter() {
+        start_own_declared_fields(module, instance);
+    }
+    start_own_declared_fields(class, instance);
+}
+
+fn start_own_declared_fields(
+    class: &crate::interpreter::value::Class,
+    instance: &mut crate::interpreter::value::Instance,
+) {
     // A class the VM compiled keeps its literal defaults here.
     if let Some(init) = class.field_init.borrow().as_ref() {
         init.start(instance);

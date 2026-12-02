@@ -181,6 +181,20 @@ where
 // Thread-local transaction state for managing database transactions.
 crate::request_local! {
     static CURRENT_TX: RefCell<Option<TransactionState>> = const { RefCell::new(None) };
+    /// The open transaction is a `Model.transaction()` handle's. Read through
+    /// [`in_transaction_handle`], as nothing clears it when that one ends.
+    static HANDLE_TX: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The transaction just begun is a `Model.transaction()` handle's.
+pub fn enter_transaction_handle() {
+    HANDLE_TX.with(|handle| handle.set(true));
+}
+
+/// Whether the open transaction is a `Model.transaction()` handle's, not a
+/// block's.
+pub fn in_transaction_handle() -> bool {
+    has_active_tx() && HANDLE_TX.with(Cell::get)
 }
 
 // Thread-local mock storage for testing.
@@ -399,8 +413,37 @@ pub fn clear_current_tx() {
     crate::interpreter::events::discard_pending();
 }
 
+/// Roll back a transaction its code never ended (`Model.transaction()` with
+/// no `commit`): its locks and its SQL connection go now, and nothing that
+/// runs next on this thread joins it. `true` when there was one.
+pub fn roll_back_unfinished() -> bool {
+    if !has_active_tx() {
+        return false;
+    }
+    // Cleared either way, as a failed rollback leaves it set.
+    // ignored: the connection is discarded, and the database rolls back
+    let _ = rollback_transaction();
+    clear_current_tx();
+    true
+}
+
+/// [`roll_back_unfinished`] at the end of a request, a socket event or a job.
+pub struct UnfinishedTransactionGuard;
+
+impl Drop for UnfinishedTransactionGuard {
+    fn drop(&mut self) {
+        if roll_back_unfinished() {
+            eprintln!(
+                "[transaction] left open by Model.transaction() and rolled back: end it with \
+                 commit or rollback"
+            );
+        }
+    }
+}
+
 /// Begin a new transaction on the **active** connection (SoliDB HTTP or SQL).
 pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String> {
+    HANDLE_TX.with(|handle| handle.set(false));
     if crate::db::is_sql() {
         return crate::db::sql::begin_transaction(isolation_level);
     }

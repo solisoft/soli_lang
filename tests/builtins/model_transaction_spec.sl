@@ -165,13 +165,16 @@ describe("Model.transaction") do
       assert_eq(found_balance, 4)
     end
 
-    test("a block held in a variable is refused with a hint to inline it") do
-      pending("bug #1196: Model.transaction(variable) fails with 'got int' instead of the inline-block hint")
-      block = fn() { 1 }
+    test("a block held in a variable runs in a transaction") do
+      block = fn() {
+        TxAccount.create({"name": "held", "balance": 1})
+        throw "held boom"
+      }
 
-      assert_raises("inline function literal") do
+      assert_raises("held boom") do
         TxAccount.transaction(block)
       end
+      assert_eq(TxAccount.where({"name": "held"}).count, 0)
     end
   end
 
@@ -289,7 +292,6 @@ describe("Model.transaction") do
 
   describe("transaction handle") do
     test("commit persists the handle's writes") do
-      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       handle = TxAccount.transaction()
       handle.create({"name": "manual", "balance": 1})
       assert_eq(handle.commit(), true)
@@ -298,7 +300,6 @@ describe("Model.transaction") do
     end
 
     test("rollback discards the handle's writes") do
-      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       handle = TxAccount.transaction()
       handle.create({"name": "manual", "balance": 1})
       assert_eq(handle.rollback(), true)
@@ -307,7 +308,6 @@ describe("Model.transaction") do
     end
 
     test("get, update and delete go through the handle") do
-      pending("bug #1196: Model.transaction() returns a Class; tx.create/get/commit are unreachable")
       key = TxAccount.find_by("name", "existing")._key
       handle = TxAccount.transaction()
       assert_eq(handle.get(key)["balance"], 10)
@@ -319,6 +319,55 @@ describe("Model.transaction") do
       second.delete(key)
       second.commit()
       assert_null(TxAccount.find_by("_key", key))
+    end
+
+    test("the model's own writes join an open handle") do
+      handle = TxAccount.transaction()
+      TxAccount.create({"name": "joined", "balance": 1})
+      handle.rollback()
+
+      assert_eq(account_names(), ["existing"])
+    end
+
+    test("a handle ends once") do
+      handle = TxAccount.transaction()
+      handle.commit()
+
+      assert_raises("already committed or rolled back") do
+        handle.create({"name": "late"})
+      end
+      assert_raises("already committed or rolled back") do
+        handle.commit()
+      end
+      assert_eq(account_names(), ["existing"])
+    end
+
+    test("a second handle is refused while one is open") do
+      handle = TxAccount.transaction()
+
+      assert_raises("a transaction is already open") do
+        TxAccount.transaction()
+      end
+      handle.rollback()
+    end
+
+    test("after_commit is refused under a handle, which cannot run it") do
+      handle = TxAccount.transaction()
+      assert_raises("after_commit needs the block form of a transaction") do
+        after_commit do
+          nil
+        end
+      end
+      handle.rollback()
+
+      # A block transaction after it takes after_commit again.
+      ran = []
+      TxAccount.transaction do
+        after_commit do
+          ran.push("yes")
+        end
+      end
+      assert_eq(ran, ["yes"])
     end
   end
 end

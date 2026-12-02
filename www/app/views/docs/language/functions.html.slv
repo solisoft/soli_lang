@@ -498,6 +498,7 @@ puts "Hello world";</code></pre>
         <ul class="list-disc list-inside text-gray-400 space-y-2 mb-6">
             <li>Method calls on objects with named arguments: <code class="text-amber-400">obj.method arg: value</code></li>
             <li>Method calls on objects without arguments: <code class="text-amber-400">obj.method</code></li>
+            <li>Method calls on objects with positional arguments on the same line: <code class="text-amber-400">log.push 5</code> &mdash; an argument starts with a literal, a name, <code class="text-amber-400">nil</code>, <code class="text-amber-400">this</code>, a symbol or <code class="text-amber-400">fn</code></li>
             <li>Standalone function calls with named arguments: <code class="text-amber-400">fn_name arg: value</code></li>
         </ul>
 
@@ -567,6 +568,8 @@ end
 print(nothing())  # null</code></pre>
             </div>
         </div>
+
+        <p class="text-gray-400 mb-4">A function declared <code class="text-amber-400">-> Void</code> answers <code class="text-amber-400">nil</code> whatever its last line is; an explicit <code class="text-amber-400">return x</code> in it raises.</p>
 
         <div class="my-6 p-5 rounded-xl bg-amber-500/10 border border-amber-500/20">
             <h4 class="text-base font-semibold text-amber-400 mb-2">When to use explicit <code>return</code></h4>

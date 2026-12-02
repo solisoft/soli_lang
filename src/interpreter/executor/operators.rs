@@ -143,6 +143,9 @@ impl Interpreter {
             .resolve()
             .map_err(|e| RuntimeError::new(e, span))?;
 
+        if op == BinaryOp::Add {
+            return self.add_operands(left_val, right_val, span);
+        }
         self.evaluate_binary_values(&left_val, op, &right_val, span)
     }
 

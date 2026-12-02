@@ -517,18 +517,26 @@ impl Vm {
                     .map_err(|e| RuntimeError::type_error(e, span))
             }
             "join" => {
-                if args.len() != 1 {
+                if args.len() > 1 {
                     return Err(RuntimeError::wrong_arity(1, args.len(), span));
                 }
-                let sep = match &args[0] {
-                    Value::String(s) => s.as_ref(),
-                    _ => {
+                let sep = match args.first() {
+                    None => "",
+                    Some(Value::String(s)) => s.as_ref(),
+                    Some(_) => {
                         return Err(RuntimeError::type_error(
                             "join expects a string delimiter",
                             span,
                         ))
                     }
                 };
+                if arr.borrow().iter().any(Value::has_user_to_s) {
+                    let items = self.items_as_text(&arr.borrow().clone())?;
+                    return Ok(Value::String(
+                        crate::interpreter::executor::calls::array_ops::join_values(&items, sep)
+                            .into(),
+                    ));
+                }
                 let items = arr.borrow();
                 Ok(Value::String(
                     crate::interpreter::executor::calls::array_ops::join_values(&items, sep).into(),

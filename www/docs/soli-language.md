@@ -676,6 +676,9 @@ first_item = "First: #{items[0]}";       # "First: Alice"
 version = "v#{"#{a}.#{b}"}";             # "v2.3"
 person = {"name": "Charlie"};
 person_name = "Name: #{person["name"]}"; # "Name: Charlie"
+# An instance is written by its class's own to_s, if it defines one: here, by
+# str, print, "…" + x, join and a template's <%= x %>
+price = "#{Price.new(5)}"                # "5 €", from Price#to_s
 ```
 
 ### Type Coercion
@@ -1501,8 +1504,9 @@ def add(a: Int, b: Int) -> Int
   a + b
 end
 
-# Void function (explicit)
-def log_message(msg: String)
+# Void function: the last value is nobody's answer, an explicit `return x`
+# raises
+def log_message(msg: String) -> Void
   print("[LOG] " + msg);
 end
 
@@ -1809,6 +1813,9 @@ puts "Hello world";
 This works for:
 - Method calls on objects with named arguments: `obj.method arg: value`
 - Method calls on objects without arguments: `obj.method`
+- Method calls on objects with positional arguments on the same line:
+  `log.push 5`, `@log.push entry, 1` — an argument starts with a literal, a
+  name, `nil`, `this`, a symbol or `fn`
 - Standalone function calls with named arguments: `fn_name arg: value`
 
 #### Rules
@@ -2813,6 +2820,10 @@ Admin::User.new().role  # "admin"
 
 - `include` / `extend` accept one or more names: `include A, B`.
 - A class's own methods win over included ones.
+- A module's `const` and fields start on each instance of the including class,
+  before its own; the const stays one.
+- A module's function called on the module reaches its siblings by their bare
+  name (`area(2)` in `Geometry.double`), and `this` is the module.
 - `ModuleName.new()` (like `new ModuleName()`) raises — modules are not instantiated.
 - This is separate from file `import` / `export` (see [Modules](#modules) below).
 
@@ -3179,6 +3190,18 @@ end
 ```
 
 The full `implements` keyword still works; pick whichever matches the style of the surrounding code.
+
+### Private static fields
+
+A `private static` field is read and written from the class's own code only —
+its methods, static or not, their blocks and its nested classes — or through
+`this`. From anywhere else, a subclass included, it raises:
+
+```
+Counter.value is a private static field: only code in Counter can read or write it
+```
+
+`private` does not restrict a `static def`.
 
 ### Private Methods
 

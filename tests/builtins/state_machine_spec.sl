@@ -119,9 +119,18 @@ describe("state machine") do
     end
 
     test("a freshly built record has the initial state in its field") do
-      pending("bug #1196: `initial` is not written to the field: SmOrder.new().status is nil")
-
       assert_eq(SmOrder.new().status, OrderState.Pending)
+    end
+
+    test("a created record is stored in the initial state, or in the one it is given") do
+      requires_solidb()
+
+      stored = SmOrder.create({"total": 1})
+      assert_eq(SmOrder.find(stored._key).status, OrderState.Pending)
+
+      paid = SmOrder.create({"total": 1, "status": OrderState.Paid})
+      assert_eq(SmOrder.find(paid._key).status, OrderState.Paid)
+      assert_eq(SmOrder.new({"status": OrderState.Paid}).status, OrderState.Paid)
     end
   end
 

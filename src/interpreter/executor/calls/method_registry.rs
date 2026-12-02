@@ -247,6 +247,8 @@ pub const ARRAY_METHODS: &[MethodDef] = &[
     // `arr.all` (no parens) returns the array itself — convenience for
     // controllers that treat a preloaded has_many accessor like a Rails
     // Relation and call `.all` at the end of a chain.
+    md("avg", true, ""),
+    md("tally", true, "hash"),
     md("all", true, "array"),
     md("all?", false, "bool"),
     md("any?", false, "bool"),
@@ -280,7 +282,7 @@ pub const ARRAY_METHODS: &[MethodDef] = &[
     md("inspect", true, "string"),
     md("intersection", false, "array"),
     md("is_a?", false, "bool"),
-    md("join", false, "string"),
+    md("join", true, "string"),
     md("last", true, ""),
     md("len", true, "int"),
     md("length", true, "int"),

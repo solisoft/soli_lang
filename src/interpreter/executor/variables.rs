@@ -137,6 +137,10 @@ impl Interpreter {
                 inst.class.find_method(name).is_some()
                     || inst.class.find_native_method(name).is_some()
             }
+            // A module's function called on the module: its siblings.
+            Some(Value::Class(module)) => {
+                module.is_module && module.find_static_method(name).is_some()
+            }
             _ => false,
         }
     }

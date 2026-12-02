@@ -368,6 +368,9 @@ impl Interpreter {
             Value::Float(n) => self.call_float_method(n, &method.method_name, arguments, span),
             Value::Bool(b) => self.call_bool_method(b, &method.method_name, arguments, span),
             Value::Null => self.call_null_method(&method.method_name, arguments, span),
+            Value::Symbol(_) => {
+                super::bool_methods::call_symbol_method_impl(&method.method_name, &arguments, span)
+            }
             Value::Decimal(ref d) => {
                 self.call_decimal_method(d.clone(), &method.method_name, arguments, span)
             }
@@ -577,12 +580,17 @@ impl Interpreter {
                 Some(Ok(Value::String(result.into())))
             }
             "join" => {
-                if arguments.len() != 1 {
+                // The general path writes an instance by its own `to_s`.
+                if items.iter().any(Value::has_user_to_s) {
+                    return None;
+                }
+                if arguments.len() > 1 {
                     return Some(Err(RuntimeError::wrong_arity(1, arguments.len(), span)));
                 }
-                let delim = match &arguments[0] {
-                    Value::String(d) => d.as_ref(),
-                    _ => {
+                let delim = match arguments.first() {
+                    None => "",
+                    Some(Value::String(d)) => d.as_ref(),
+                    Some(_) => {
                         return Some(Err(RuntimeError::type_error(
                             "join expects a string delimiter",
                             span,
@@ -1989,12 +1997,14 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
+        if arguments.len() > 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
-        let delim = match &arguments[0] {
-            Value::String(d) => d.as_ref(),
-            _ => {
+        let items = &self.items_as_text(items, span)?[..];
+        let delim = match arguments.first() {
+            None => "",
+            Some(Value::String(d)) => d.as_ref(),
+            Some(_) => {
                 return Err(RuntimeError::type_error(
                     "join expects a string delimiter",
                     span,

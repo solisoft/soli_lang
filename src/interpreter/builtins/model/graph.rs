@@ -492,7 +492,8 @@ pub fn build_traverse_qb_from_seed(
     Ok(qb)
 }
 
-/// Build the SHORTEST_PATH query. Start/end travel as bind vars; direction
+/// Build the SHORTEST_PATH query, whose one row per path holds the path's
+/// vertices: the documents, start first. Start/end travel as bind vars; direction
 /// and edge collection are validated literals.
 pub fn shortest_path_query(
     edge_collection: &str,
@@ -501,7 +502,8 @@ pub fn shortest_path_query(
     end_id: &str,
 ) -> (String, HashMap<String, serde_json::Value>) {
     let query = format!(
-        "FOR doc IN SHORTEST_PATH @__soli_sp_start TO @__soli_sp_end {} {} RETURN doc",
+        "FOR __v, __e, __path IN SHORTEST_PATH @__soli_sp_start TO @__soli_sp_end {} {} \
+         FOR __id IN __path.vertices LET doc = DOCUMENT(__id) FILTER doc != null RETURN doc",
         direction.sdbql(),
         edge_collection
     );
@@ -611,7 +613,8 @@ mod tests {
             shortest_path_query("follows", TraversalDirection::Any, "users/a", "users/b");
         assert_eq!(
             q,
-            "FOR doc IN SHORTEST_PATH @__soli_sp_start TO @__soli_sp_end ANY follows RETURN doc"
+            "FOR __v, __e, __path IN SHORTEST_PATH @__soli_sp_start TO @__soli_sp_end ANY follows \
+             FOR __id IN __path.vertices LET doc = DOCUMENT(__id) FILTER doc != null RETURN doc"
         );
         assert_eq!(binds["__soli_sp_start"], "users/a");
         assert_eq!(binds["__soli_sp_end"], "users/b");

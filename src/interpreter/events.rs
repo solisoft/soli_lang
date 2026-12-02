@@ -389,8 +389,19 @@ pub fn after_outermost_commit() -> Result<(), RuntimeError> {
 }
 
 /// Queue an `after_commit` block (inside a transaction).
-pub fn queue_after_commit(block: Value) {
+///
+/// Refused under a `Model.transaction()` handle: its `commit` is a native,
+/// which has no engine to run the block on.
+pub fn queue_after_commit(block: Value) -> Result<(), String> {
+    if crate::interpreter::builtins::model::crud::in_transaction_handle() {
+        return Err(
+            "after_commit needs the block form of a transaction (Model.transaction do … end): a \
+             Model.transaction() handle cannot run it"
+                .to_string(),
+        );
+    }
     AFTER_COMMIT.with(|a| a.borrow_mut().push(block));
+    Ok(())
 }
 
 /// The `after_commit` blocks of the transaction that just committed, for the

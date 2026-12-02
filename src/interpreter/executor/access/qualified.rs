@@ -32,6 +32,7 @@ impl Interpreter {
 
                 // Also check static fields (nested classes might be stored there)
                 if let Some(value) = class.static_fields.borrow().get(name).cloned() {
+                    self.check_private_access(qualifier, &Value::Class(class.clone()), name, span)?;
                     return Ok(value);
                 }
 

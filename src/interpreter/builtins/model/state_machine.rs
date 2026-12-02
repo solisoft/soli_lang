@@ -413,6 +413,19 @@ pub fn build_state_value(class_name: &str, field: &str, tag: &str) -> Option<Val
     ))
 }
 
+/// Set the state machines' fields a new record of `class` starts with: each
+/// machine's `initial` state.
+pub fn start_initial_states(class: &Class, instance: &mut Instance) {
+    for machine in get_state_machines(&class.name) {
+        let Some(initial) = &machine.initial else {
+            continue;
+        };
+        if let Some(state) = build_state_value(&class.name, &machine.field, initial) {
+            instance.set(machine.field, state);
+        }
+    }
+}
+
 /// Pop the active builder, validate it against the backing `enum_field` enum,
 /// and register it in the global registry plus the closure thread-locals.
 /// Returns a clear error (raised by the caller) on any structural problem.

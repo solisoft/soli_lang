@@ -433,8 +433,7 @@ impl Interpreter {
         } else {
             before
         };
-        let result =
-            self.evaluate_binary_values(&left_val, crate::ast::BinaryOp::Add, &rhs, target.span)?;
+        let result = self.add_operands(left_val, rhs, target.span)?;
         self.store_variable(name, result, target.span).map(Some)
     }
 
@@ -492,8 +491,7 @@ impl Interpreter {
                 } else {
                     before
                 };
-                let result =
-                    self.evaluate_binary_values(&current, crate::ast::BinaryOp::Add, &rhs, span)?;
+                let result = self.add_operands(current, rhs, span)?;
                 return self.store_variable(name, result, span);
             }
         }
@@ -597,9 +595,7 @@ impl Interpreter {
 
         let rhs = self.evaluate(value)?;
         let result = match op {
-            CompoundOp::Add => {
-                self.evaluate_binary_values(&current, crate::ast::BinaryOp::Add, &rhs, span)?
-            }
+            CompoundOp::Add => self.add_operands(current, rhs, span)?,
             CompoundOp::Subtract => {
                 self.evaluate_binary_values(&current, crate::ast::BinaryOp::Subtract, &rhs, span)?
             }

@@ -45,6 +45,28 @@ module Geometry
   end
 end
 
+module Siblings
+  def zero
+    41
+  end
+
+  def bare
+    zero + 1
+  end
+
+  def plus(n)
+    zero + n
+  end
+
+  def mapped
+    [1, 2].map { |x| plus(x) }
+  end
+
+  def me
+    this
+  end
+end
+
 module Empty
 end
 
@@ -128,6 +150,25 @@ class Tile
   include Sided
 end
 
+module Sized
+  size: Int = 1
+end
+
+module Coloured
+  include Sized
+  color: String = "red"
+  tags = [1]
+end
+
+class Painted
+  include Coloured
+  own: Int = 2
+end
+
+class Repainted < Painted
+  color: String = "blue"
+end
+
 describe("Module definition") do
   test("a module's methods are callable on the module") do
     assert_eq(Geometry.area(2), 12)
@@ -138,8 +179,14 @@ describe("Module definition") do
   end
 
   test("a module method reaches a sibling by its bare name") do
-    pending("bug #1196: a bare sibling call in a module method invoked on the module raises \"Undefined variable 'area'\"")
     assert_eq(Geometry.sibling_area(1), 6)
+    assert_eq(new Disc().sibling_area(1), 6)
+  end
+
+  test("a sibling is reached from a block, and without arguments") do
+    assert_eq(Siblings.mapped, [42, 43])
+    assert_eq(Siblings.bare, 42)
+    assert_eq(Siblings.me, Siblings)
   end
 
   test("static def defines a function on the module") do
@@ -180,8 +227,20 @@ describe("Constants in modules") do
   end
 
   test("an instance const reaches the including class") do
-    pending("bug #1196: tree engine: a module's `const` field is not copied into the includer")
     assert_eq(new Tile().sides, 4)
+    assert_raises("cannot reassign const field 'SIDES'") do
+      new Tile().SIDES = 5
+    end
+  end
+
+  test("a module's fields start on each instance, before the class's own") do
+    first = new Painted()
+    first.tags.push(2)
+    assert_eq(first.tags, [1, 2])
+    assert_eq(new Painted().tags, [1])
+    assert_eq(first.color, "red")
+    assert_eq(new Repainted().color, "blue")
+    assert_eq(new Repainted().size, 1)
   end
 end
 

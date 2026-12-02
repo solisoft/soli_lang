@@ -44,6 +44,7 @@ impl Interpreter {
                 // `"#{s}"` of a string is the string itself — share it.
                 InterpolatedPart::Expression(expr) => match self.evaluate(expr)? {
                     string @ Value::String(_) => string,
+                    other if other.has_user_to_s() => self.text_of(other, expr.span)?,
                     other => Value::String(build_interpolated(std::slice::from_ref(&other))),
                 },
             });
@@ -62,10 +63,49 @@ impl Interpreter {
         for part in parts {
             match part {
                 InterpolatedPart::Literal(s) => buf.push_str(s),
-                InterpolatedPart::Expression(expr) => self.evaluate(expr)?.append_to(&mut buf),
+                InterpolatedPart::Expression(expr) => {
+                    let value = self.evaluate(expr)?;
+                    self.text_of(value, expr.span)?.append_to(&mut buf);
+                }
             }
         }
         Ok(Value::String(buf.as_str().into()))
+    }
+
+    /// `value` as text is written from it: an instance by its class's own
+    /// `to_s`, anything else as it is.
+    pub(crate) fn text_of(&mut self, value: Value, span: Span) -> RuntimeResult<Value> {
+        if !value.has_user_to_s() {
+            return Ok(value);
+        }
+        self.call_member(value, "to_s", &[], span)
+    }
+
+    /// [`Self::text_of`] each of `items`.
+    pub(crate) fn items_as_text(
+        &mut self,
+        items: &[Value],
+        span: Span,
+    ) -> RuntimeResult<Vec<Value>> {
+        items
+            .iter()
+            .map(|item| self.text_of(item.clone(), span))
+            .collect()
+    }
+
+    /// `left + right`: an instance added to a string is its text.
+    pub(crate) fn add_operands(
+        &mut self,
+        left: Value,
+        right: Value,
+        span: Span,
+    ) -> RuntimeResult<Value> {
+        let (left, right) = match (left, right) {
+            (left @ Value::String(_), right) => (left, self.text_of(right, span)?),
+            (left, right @ Value::String(_)) => (self.text_of(left, span)?, right),
+            pair => pair,
+        };
+        Self::eval_add(&left, &right, span)
     }
 
     /// Evaluate a literal value from an expression kind.

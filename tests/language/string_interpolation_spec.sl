@@ -75,8 +75,22 @@ describe("String interpolation") do
     end
 
     test("an instance renders through its to_s") do
-      pending("bug #1196: interpolation and str() ignore a user-defined to_s and print the inspect form")
       assert_eq("p=#{new Point(1, 2)}", "p=(1, 2)")
+    end
+
+    test("str, a concatenation and join write an instance by its to_s too") do
+      point = new Point(1, 2)
+      assert_eq(str(point), "(1, 2)")
+      assert_eq("p=" + point, "p=(1, 2)")
+      assert_eq(point + "=p", "(1, 2)=p")
+      text = "p="
+      text += point
+      assert_eq(text, "p=(1, 2)")
+      assert_eq([point, 3].join("-"), "(1, 2)-3")
+    end
+
+    test("an instance inside an array keeps the form that shows its fields") do
+      assert_match("#{[new Point(1, 2)]}", "<Point ")
     end
   end
 

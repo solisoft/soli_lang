@@ -695,7 +695,7 @@ impl Compiler {
                 compiler.compile_stmt(stmt)?;
             }
         } else {
-            compiler.compile_function_body(&func.body)?;
+            compiler.compile_function_body(&func.body, func.return_type.as_ref())?;
         }
         compiler.end_scope(line);
 

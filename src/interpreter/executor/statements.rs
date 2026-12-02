@@ -694,7 +694,9 @@ impl Interpreter {
         // top-level class or module reads its nested classes unqualified
         // (`Inner.new(...)` in a method of `Outer`); a nested one already
         // reads them through the namespace its declaration bound.
-        let binds_namespace = !decl.nested_classes.is_empty() && self.current_namespace().is_none();
+        let binds_namespace = (!decl.nested_classes.is_empty()
+            && self.current_namespace().is_none())
+            || crate::interpreter::domain::has_private_statics(decl);
         let method_env = if binds_namespace || superclass.is_some() {
             let mut env = Environment::with_enclosing(self.environment.clone());
             if binds_namespace {
@@ -746,7 +748,8 @@ impl Interpreter {
                 // Modules also expose instance methods as module functions
                 // so `MyModule.hello()` works (Ruby `extend self`).
                 if decl.is_module {
-                    static_methods.insert(method_decl.name.clone(), func.clone());
+                    let own = module_function(&func, &method_decl.body, decl);
+                    static_methods.insert(method_decl.name.clone(), own);
                 }
                 methods.insert(method_decl.name.clone(), func);
             }
@@ -815,6 +818,10 @@ impl Interpreter {
         let mut static_const_fields = HashSet::new();
         for field in &decl.fields {
             if field.is_static {
+                if crate::interpreter::domain::is_private_static(field) {
+                    private_members
+                        .insert(crate::interpreter::domain::private_static_key(&field.name));
+                }
                 static_field_initializers.insert(field.name.clone(), field.initializer.clone());
                 if field.is_const {
                     static_const_fields.insert(field.name.clone());
@@ -1347,12 +1354,17 @@ impl Interpreter {
                     .borrow_mut()
                     .insert(method_decl.name.clone(), func);
             } else {
+                module.mixin_static_methods.borrow_mut().insert(
+                    method_decl.name.clone(),
+                    module_function(&func, &method_decl.body, decl),
+                );
                 module
                     .methods
                     .borrow_mut()
                     .insert(method_decl.name.clone(), func);
             }
         }
+        crate::interpreter::value::note_static_methods_changed();
         module.invalidate_method_cache();
         self.execute_nested_classes(&decl.nested_classes, module)
     }
@@ -1462,6 +1474,29 @@ impl Drop for NamespaceGuard {
 /// Asked once per `static def` when its class is defined: the serialized
 /// AST names the `This` node — a string literal spelling it errs toward
 /// binding, which is harmless.
+/// A module's `def` as called on the module itself (`Geometry.area(2)`):
+/// `this` is the module when the body reads it, by name or through a bare
+/// call to another of the module's methods.
+fn module_function(
+    func: &Rc<Function>,
+    body: &[crate::ast::Stmt],
+    decl: &ClassDecl,
+) -> Rc<Function> {
+    let body = serde_json::to_string(body).unwrap_or_default();
+    let reads_module = body.contains("\"This\"")
+        || !decl.includes.is_empty()
+        || decl
+            .methods
+            .iter()
+            .any(|method| body.contains(&format!("{{\"Variable\":\"{}\"}}", method.name)));
+    if !reads_module {
+        return func.clone();
+    }
+    let mut bound = Function::clone(func);
+    bound.binds_this = true;
+    Rc::new(bound)
+}
+
 fn reads_this(body: &[crate::ast::Stmt]) -> bool {
     serde_json::to_string(body).map_or(true, |json| json.contains("\"This\""))
 }

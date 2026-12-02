@@ -370,7 +370,6 @@ describe("Duration.humanize") do
   end
 
   test("is called without parentheses like any zero-argument method") do
-    pending("bug #1196: a native method with optional arguments is not called without parens (.humanize gives a Function)")
     assert_eq(Duration.of_seconds(7200).humanize, "2 hours")
   end
 end

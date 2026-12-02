@@ -210,13 +210,14 @@ impl Parser {
                         ));
                     }
                     let this_expr = Expr::new(ExprKind::This, start_span);
-                    return Ok(Expr::new(
+                    let member = Expr::new(
                         ExprKind::Member {
                             object: Box::new(this_expr),
                             name: rest.to_string(),
                         },
                         start_span,
-                    ));
+                    );
+                    return self.command_call_of(member, start_span, start_span.line);
                 }
 
                 // A block-only builtin called bare: `after_commit do … end`,
@@ -1161,13 +1162,14 @@ impl Parser {
                             span,
                         ))
                     } else {
-                        Ok(Expr::new(
+                        let member = Expr::new(
                             ExprKind::Member {
                                 object: Box::new(left),
                                 name,
                             },
                             member_span,
-                        ))
+                        );
+                        self.command_call_of(member, start_span, name_span.line)
                     }
                 // Check for trailing do block: obj.method do body end
                 } else if !self.no_trailing_do && self.check(&TokenKind::Do) {
@@ -1188,27 +1190,30 @@ impl Parser {
                         span,
                     ))
                 } else {
-                    Ok(Expr::new(
+                    let member = Expr::new(
                         ExprKind::Member {
                             object: Box::new(left),
                             name,
                         },
                         member_span,
-                    ))
+                    );
+                    self.command_call_of(member, start_span, name_span.line)
                 }
             }
 
             // Safe navigation: obj&.field
             TokenKind::SafeNavigation => {
                 let name = self.expect_identifier()?;
+                let name_line = self.previous_span().line;
                 let span = start_span.merge(&self.previous_span());
-                Ok(Expr::new(
+                let member = Expr::new(
                     ExprKind::SafeMember {
                         object: Box::new(left),
                         name,
                     },
                     span,
-                ))
+                );
+                self.command_call_of(member, start_span, name_line)
             }
 
             // Qualified name access (e.g., Outer::Inner)
@@ -2113,6 +2118,32 @@ impl Parser {
                 self.tokens.get(self.current + 1).map(|t| &t.kind),
                 Some(TokenKind::Colon)
             )
+    }
+
+    /// `log.push 5`: arguments on the line of the member's name make it a call.
+    fn command_call_of(
+        &mut self,
+        member: Expr,
+        start_span: crate::span::Span,
+        name_line: u32,
+    ) -> ParseResult<Expr> {
+        if self.peek().span.line != name_line || !self.at_command_arg_start() {
+            return Ok(member);
+        }
+        let mut arguments = self.parse_command_arguments()?;
+        if !self.no_trailing_do && self.check(&TokenKind::Do) {
+            arguments.push(Argument::Block(self.parse_trailing_do_block()?));
+        } else if self.trailing_brace_block_ahead() {
+            arguments.push(Argument::Block(self.parse_trailing_brace_block()?));
+        }
+        let span = start_span.merge(&self.previous_span());
+        Ok(Expr::new(
+            ExprKind::Call {
+                callee: Box::new(member),
+                arguments,
+            },
+            span,
+        ))
     }
 
     /// Parse arguments for command-style calls (without parentheses).

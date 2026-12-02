@@ -569,6 +569,68 @@ fn nested_class(class: &Class, name: &str) -> Option<Rc<Class>> {
     }
 }
 
+/// What `private_members` holds for a `private static` field: no identifier,
+/// so it restricts no instance member of the same name.
+pub fn private_static_key(name: &str) -> String {
+    format!("static {name}")
+}
+
+/// Whether `class` itself declares `private static name`.
+pub fn declares_private_static(class: &Class, name: &str) -> bool {
+    class
+        .private_members
+        .borrow()
+        .iter()
+        .any(|member| member.strip_prefix("static ") == Some(name))
+}
+
+/// `class.name` from code in `namespace`, where `name` is a `private static`
+/// field of `class` or an ancestor: refused outside that class's body.
+pub fn check_static_access(
+    class: &Class,
+    name: &str,
+    namespace: impl FnOnce() -> Option<String>,
+) -> Result<(), String> {
+    if !crate::interpreter::value::restricted_methods_declared() {
+        return Ok(());
+    }
+    let mut level = Some(class);
+    while let Some(owner) = level {
+        if declares_private_static(owner, name) {
+            if inside_class(owner, namespace().as_deref()) {
+                return Ok(());
+            }
+            return Err(format!(
+                "{}.{name} is a private static field: only code in {} can read or write it",
+                owner.name, owner.name
+            ));
+        }
+        level = owner.superclass.as_deref();
+    }
+    Ok(())
+}
+
+/// Whether code in `namespace` is written in `class`, or in a class nested in
+/// it.
+fn inside_class(class: &Class, namespace: Option<&str>) -> bool {
+    namespace.is_some_and(|ns| {
+        ns == class.name
+            || ns
+                .strip_prefix(class.name.as_str())
+                .is_some_and(|rest| rest.starts_with("::"))
+    })
+}
+
+/// Whether `decl` has a `private static` field, whose reads its methods'
+/// namespace decides ([`check_static_access`]).
+pub fn has_private_statics(decl: &crate::ast::stmt::ClassDecl) -> bool {
+    decl.fields.iter().any(is_private_static)
+}
+
+pub fn is_private_static(field: &crate::ast::stmt::FieldDecl) -> bool {
+    field.is_static && matches!(field.visibility, crate::ast::stmt::Visibility::Private)
+}
+
 /// `name`, a class nested in `parent`, read from code in `namespace`: refused
 /// when it is a `private class` of `parent` and the code is not inside
 /// `parent` — a bounded context's private classes stay inside it.
@@ -580,13 +642,7 @@ pub fn check_nested_access(
     if !parent.private_members.borrow().contains(name) {
         return Ok(());
     }
-    let inside = namespace.is_some_and(|ns| {
-        ns == parent.name
-            || ns
-                .strip_prefix(parent.name.as_str())
-                .is_some_and(|rest| rest.starts_with("::"))
-    });
-    if inside {
+    if inside_class(parent, namespace) {
         return Ok(());
     }
     Err(format!(

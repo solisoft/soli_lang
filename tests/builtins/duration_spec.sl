@@ -181,7 +181,6 @@ end
 
 describe("Duration equality") do
   test("two Durations of the same length are equal") do
-    pending("bug #1196: == compares Durations by identity, so Duration.seconds(120) != Duration.seconds(120)")
     assert(Duration.seconds(120) == Duration.of_seconds(120))
   end
 end

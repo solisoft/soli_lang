@@ -248,6 +248,23 @@ text[100] rescue "none"  # "none" — Index out of bounds: 100 (length 13)</code
                 </div>
             </section>
 
+            <section id="own-to-s" class="scroll-mt-20 mb-6">
+                <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                    <p class="text-gray-400 mb-3">An instance is written by its class&rsquo;s own <code>to_s</code>, if it defines one: in an interpolation, by <code>str</code>, <code>print</code>, <code>"…" + x</code>, <code>join</code> and a template&rsquo;s output tag. Inside an array or a hash it keeps the form that shows its fields.</p>
+<pre data-filename="Example"><code class="language-soli text-sm">class Price
+  new(amount)
+    @amount = amount
+  end
+
+  def to_s
+    "#{@amount} €"
+  end
+end
+
+print("total: #{Price.new(5)}")  # "total: 5 €"</code></pre>
+                </div>
+            </section>
+
             <section id="immutability" class="scroll-mt-20 mb-6">
                 <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                     <a href="#immutability" class="group flex items-center gap-2 mb-3">

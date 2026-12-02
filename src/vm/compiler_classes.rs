@@ -61,7 +61,10 @@ impl Compiler {
         // Its methods read names in its namespace (`Billing::PayInvoice`
         // reads `Invoice` as `Billing::Invoice`) — when it has one.
         let prev_namespace = self.proto.namespace.clone();
-        if qualified.contains("::") || !decl.nested_classes.is_empty() {
+        if qualified.contains("::")
+            || !decl.nested_classes.is_empty()
+            || crate::interpreter::domain::has_private_statics(decl)
+        {
             self.proto.namespace = Some(std::sync::Arc::from(qualified.as_str()));
         }
 
@@ -312,6 +315,11 @@ impl Compiler {
             (false, true) => self.emit(Op::ConstField(name_idx), line),
             (false, false) => self.emit(Op::Field(name_idx), line),
         };
+        if crate::interpreter::domain::is_private_static(field) {
+            let key = crate::interpreter::domain::private_static_key(&field.name);
+            let key = self.add_string_constant(&key);
+            self.emit(Op::MarkPrivate(key), line);
+        }
         if !field.is_static {
             match field.visibility {
                 crate::ast::stmt::Visibility::Private => {
@@ -369,7 +377,11 @@ impl Compiler {
             for stmt in init {
                 self.compile_stmt(stmt)?;
             }
-            self.compile_tail_stmt(last)?;
+            if crate::interpreter::value::returns_void(method.return_type.as_ref()) {
+                self.compile_stmt(last)?;
+            } else {
+                self.compile_tail_stmt(last)?;
+            }
         }
         self.end_scope(line);
 

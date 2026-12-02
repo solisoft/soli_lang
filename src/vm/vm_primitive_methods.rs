@@ -10,8 +10,10 @@
 
 use crate::error::RuntimeError;
 use crate::interpreter::executor::calls::{
-    bool_methods::call_bool_method_impl, decimal_methods::call_decimal_method_impl,
-    float_methods::call_float_method_impl, null_methods::call_null_method_impl,
+    bool_methods::{call_bool_method_impl, call_symbol_method_impl},
+    decimal_methods::call_decimal_method_impl,
+    float_methods::call_float_method_impl,
+    null_methods::call_null_method_impl,
 };
 use crate::interpreter::executor::Interpreter;
 use crate::interpreter::value::Value;
@@ -83,6 +85,7 @@ impl Vm {
                 Value::Bool(b) => Interpreter::bool_member_access(*b, name, span)?,
                 Value::Null => Interpreter::null_member_access(name, span)?,
                 Value::Decimal(d) => Interpreter::decimal_member_access(d, name, span)?,
+                Value::Symbol(s) => Interpreter::symbol_member_access(s, name, span)?,
                 _ => {
                     return Err(RuntimeError::no_such_property(
                         receiver.type_name(),
@@ -100,6 +103,7 @@ impl Vm {
             Value::Float(n) => call_float_method_impl(*n, name, args, span),
             Value::Bool(b) => call_bool_method_impl(*b, name, args, span),
             Value::Null => call_null_method_impl(name, args, span),
+            Value::Symbol(_) => call_symbol_method_impl(name, args, span),
             Value::Decimal(d) => call_decimal_method_impl(d, name, args, span),
             _ => Err(RuntimeError::no_such_property(
                 receiver.type_name(),

@@ -1630,7 +1630,7 @@ impl Compiler {
 
         self.begin_scope();
         self.emit_param_defaults(params)?;
-        self.compile_function_body(body)?;
+        self.compile_function_body(body, return_type)?;
         self.end_scope(line);
 
         let mut proto = self.finish_function(line);

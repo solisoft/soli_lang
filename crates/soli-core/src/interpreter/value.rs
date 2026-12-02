@@ -1233,7 +1233,32 @@ impl PartialEq for Value {
     }
 }
 
+/// The length of a builtin `Duration`, which is equal to another by it.
+fn builtin_duration_seconds(inst: &Rc<RefCell<Instance>>) -> Option<f64> {
+    let inst = inst.try_borrow().ok()?;
+    if inst.class.name != "Duration" || !inst.class.native_methods.contains_key("total_seconds") {
+        return None;
+    }
+    match inst.fields.get("seconds")? {
+        Value::Int(n) => Some(*n as f64),
+        Value::Float(n) => Some(*n),
+        _ => None,
+    }
+}
+
 impl Value {
+    /// An instance whose class defines `to_s`: what `"#{x}"`, `str(x)`,
+    /// `print`, `join`, a template and `"…" + x` write for it.
+    #[inline]
+    pub fn has_user_to_s(&self) -> bool {
+        match self {
+            Value::Instance(inst) => inst
+                .try_borrow()
+                .is_ok_and(|inst| inst.class.find_instance_method_level("to_s").is_some()),
+            _ => false,
+        }
+    }
+
     fn eq_inner(&self, other: &Self) -> bool {
         match (self, other) {
             // By instant, so two DateTimes built from the same moment compare
@@ -1285,6 +1310,11 @@ impl Value {
                 // All other instances fall back to pointer identity.
                 if let (Some(ts_a), Some(ts_b)) = (self.datetime_ts(), other.datetime_ts()) {
                     return ts_a == ts_b;
+                }
+                if let (Some(a), Some(b)) =
+                    (builtin_duration_seconds(a), builtin_duration_seconds(b))
+                {
+                    return a == b;
                 }
                 // Two handles on the same XML node are equal (identity, not
                 // structure).
@@ -1824,6 +1854,9 @@ pub enum NativeSpecial {
     /// `Xml.build` / `Xml.each` / `node.add` with a block
     /// (`builtins::xml::block::takes_block`).
     XmlBlock,
+    /// `str`, `print`, `puts`, `println`: an instance is written by its
+    /// class's own `to_s` ([`Value::has_user_to_s`]).
+    Text,
 }
 
 impl NativeSpecial {
@@ -1844,6 +1877,7 @@ impl NativeSpecial {
             }
             "defined" => Self::Defined,
             "const_get" => Self::ConstGet,
+            "str" | "print" | "puts" | "println" => Self::Text,
             _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,
             _ => Self::None,
         }
@@ -3160,6 +3194,10 @@ impl Class {
                 }
             }
         }
+        // Its constants are the includer's.
+        self.const_fields
+            .borrow_mut()
+            .extend(module.const_fields.borrow().iter().cloned());
         // Transitive includes, after the module's own methods (see above).
         for inner in module.included_modules.borrow().iter() {
             self.include_module(inner)?;
@@ -4206,6 +4244,15 @@ fn class_answers_to(class: &Class, name: &str) -> bool {
             .superclass
             .as_ref()
             .is_some_and(|superclass| class_answers_to(superclass, name))
+}
+
+/// Whether a declared return type is `Void`.
+pub fn returns_void(return_type: Option<&TypeAnnotation>) -> bool {
+    return_type.is_some_and(|annotation| match &annotation.kind {
+        TypeKind::Void => true,
+        TypeKind::Named(name) => name.eq_ignore_ascii_case("void"),
+        _ => false,
+    })
 }
 
 pub fn value_matches_type(value: &Value, expected: &TypeAnnotation) -> bool {

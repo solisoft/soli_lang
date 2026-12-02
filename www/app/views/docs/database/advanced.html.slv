@@ -159,7 +159,7 @@ tx.commit()
 
     <div class="my-4 p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-8">
         <p class="text-amber-300 text-sm">
-            <strong>Transaction handle methods:</strong> <code>tx.create(doc)</code>, <code>tx.get(key)</code>, <code>tx.update(key, doc)</code>, <code>tx.delete(key)</code>, <code>tx.commit()</code>, <code>tx.rollback()</code>. All operations are buffered until <code>commit()</code> is called.
+            <strong>Transaction handle methods:</strong> <code>tx.create(doc)</code>, <code>tx.get(key)</code>, <code>tx.update(key, doc)</code>, <code>tx.delete(key)</code>, <code>tx.commit()</code>, <code>tx.rollback()</code>. <code>Model.transaction()</code> opens the transaction at once: what the thread&rsquo;s models write until <code>commit</code> or <code>rollback</code> joins it. The handle&rsquo;s own <code>create</code> and <code>update</code> write the document as given, without validations or callbacks. A handle ends once, a second one is refused while one is open, and one that a request or a job leaves open is rolled back with a warning (in a spec, the test fails). <code>after_commit</code> needs the block form.
         </p>
     </div>
 

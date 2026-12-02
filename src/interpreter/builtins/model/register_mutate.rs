@@ -437,7 +437,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 }
                 None => {
                     let class_name = get_class_name_from_class(args)?;
-                    Ok(Value::Class(get_or_create_transaction_class(&class_name)))
+                    begin_transaction_handle(&class_name)
                 }
                 Some(other) => Err(format!(
                     "Model.transaction() expects SDBQL string or no arguments, got {}",

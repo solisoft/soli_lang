@@ -729,7 +729,7 @@ impl Compiler {
 
         self.begin_scope();
         self.emit_param_defaults(&decl.params)?;
-        self.compile_function_body(&decl.body)?;
+        self.compile_function_body(&decl.body, decl.return_type.as_ref())?;
         self.end_scope(line);
 
         let mut proto = self.finish_function(line);
@@ -754,7 +754,11 @@ impl Compiler {
     /// Compile a function body with implicit return support.
     /// If the last statement is an expression, its value is kept on the stack
     /// (not popped) and returned implicitly, matching tree-walking interpreter behavior.
-    pub fn compile_function_body(&mut self, body: &[Stmt]) -> CompileResult<()> {
+    pub fn compile_function_body(
+        &mut self,
+        body: &[Stmt],
+        return_type: Option<&crate::ast::TypeAnnotation>,
+    ) -> CompileResult<()> {
         if body.is_empty() {
             return Ok(());
         }
@@ -765,6 +769,9 @@ impl Compiler {
         let (last, init) = body.split_last().expect("body is not empty");
         for stmt in init {
             self.compile_stmt(stmt)?;
+        }
+        if crate::interpreter::value::returns_void(return_type) {
+            return self.compile_stmt(last);
         }
         self.compile_tail_stmt(last)
     }

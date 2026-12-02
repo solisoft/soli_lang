@@ -385,6 +385,17 @@ impl Interpreter {
         if let Some(ref superclass) = class.superclass {
             self.initialize_instance_fields(superclass, instance)?;
         }
+        for module in class.included_modules.borrow().clone() {
+            self.initialize_own_fields(&module, instance)?;
+        }
+        self.initialize_own_fields(class, instance)
+    }
+
+    fn initialize_own_fields(
+        &mut self,
+        class: &crate::interpreter::value::Class,
+        instance: &Rc<RefCell<Instance>>,
+    ) -> RuntimeResult<()> {
         // A class the VM compiled keeps its starts in `field_init`; its
         // other defaults are bytecode, which only the VM runs.
         if class.fields.is_empty() {

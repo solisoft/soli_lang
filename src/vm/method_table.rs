@@ -391,9 +391,12 @@ pub fn array_method_one_arg(
             let Value::String(sep) = arg else {
                 return None;
             };
+            let items = arr.borrow();
+            if items.iter().any(Value::has_user_to_s) {
+                return None;
+            }
             Some(Value::String(
-                crate::interpreter::executor::calls::array_ops::join_values(&arr.borrow(), sep)
-                    .into(),
+                crate::interpreter::executor::calls::array_ops::join_values(&items, sep).into(),
             ))
         }
         // get: a negative index counts from the end; out of range is null.

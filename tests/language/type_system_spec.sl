@@ -45,6 +45,10 @@ def optional_int -> Int?
   nil
 end
 
+def void_explicit_value -> Void
+  return 3
+end
+
 describe("Void return type") do
   test("a body ending in a let statement returns nil") do
     assert_null(void_ending_in_let())
@@ -55,15 +59,19 @@ describe("Void return type") do
   end
 
   test("a body ending in an assignment returns nil") do
-    pending("bug #1196: a -> Void function whose last line is an assignment raises 'expected to return Void, got int'")
     assert_null(void_ending_in_assignment())
   end
 
   test("a method ending in an instance-variable assignment returns nil") do
-    pending("bug #1196: a -> Void method whose last line is `@count = @count + 1` raises 'expected to return Void, got int'")
     counter = new VoidCounter()
     assert_null(counter.bump)
     assert_eq(counter.count, 1)
+  end
+
+  test("an explicit return of a value raises") do
+    assert_raises("expected to return Void, got int") do
+      void_explicit_value()
+    end
   end
 end
 

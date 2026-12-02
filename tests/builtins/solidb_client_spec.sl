@@ -190,10 +190,13 @@ describe("Solidb client against a server") do
       assert_eq(solidb_query(client, "RETURN 2"), [2])
     end
 
-    test("the address-first one-shot globals work as documented") do
-      pending("bug #1196: the instance-first solidb_auth/solidb_query/solidb_ping globals shadow the address-first forms")
-      assert_eq(solidb_auth(solidb_host(), db_name(), spec_username(), spec_password()), "Authenticated")
-      assert_eq(solidb_query(solidb_host(), db_name(), "RETURN @n", {"n": 3}), [3])
+    test("an address in place of the instance is refused") do
+      assert_raises("solidb_query() must be called on a Solidb instance") do
+        solidb_query(solidb_host(), "RETURN 1")
+      end
+      assert_raises("solidb_ping() must be called on a Solidb instance") do
+        solidb_ping(solidb_host())
+      end
     end
 
     test("solidb_connect pings the server") do

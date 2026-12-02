@@ -2572,8 +2572,8 @@ n = alice.traverse(Follow).count
 ### Shortest Path
 
 `shortest_path` executes immediately (no `.all`) and returns the vertices
-along the shortest path between two records — `[]` when they are not
-connected. Direction defaults to `"any"`:
+along the shortest path between two records, both ends included — `[]` when
+they are not connected. Direction defaults to `"any"`:
 
 ```soli
 path = alice.shortest_path(bob, via: Follow)
@@ -3761,7 +3761,15 @@ tx.create({ name: "Alice" });
 tx.create({ name: "Bob" });
 tx.commit();
 # Or tx.rollback() to undo all changes
+# Also: tx.get(key), tx.update(key, doc), tx.delete(key)
 ```
+
+`Model.transaction()` opens the transaction at once: what the thread's models
+write until `commit` or `rollback` joins it. The handle's own `create` and
+`update` write the document as given, without validations or callbacks. A
+handle ends once, a second one is refused while one is open, and one that a
+request or a job leaves open is rolled back with a warning (in a spec, the test
+fails). `after_commit` needs the block form.
 
 All operations within the transaction either all succeed or all fail together.
 

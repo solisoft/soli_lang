@@ -89,7 +89,6 @@ describe("Auto-invoke on Array methods") do
   end
 
   test("join with its separator omitted") do
-    pending("bug #1196: arr.join without parens returns a bound Method instead of calling join()")
     assert_eq(["a", "b"].join, "ab")
   end
 

@@ -6829,6 +6829,7 @@ fn handle_request(
     // And the tenant this request chose ends with it, so whatever this worker
     // runs next — a socket event, a job handed inline — starts with none.
     let _tenant_guard = crate::db::tenancy::ClearOnDrop;
+    let _transaction_guard = crate::interpreter::builtins::model::crud::UnfinishedTransactionGuard;
 
     // Per-form CSRF token verification. The hyper layer's Origin/Referer
     // gate ran before the body was read; this second gate runs where the

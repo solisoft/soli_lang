@@ -1164,16 +1164,20 @@ pub fn register_crypto_builtins(env: &mut Environment) {
     // `nonce` and PKCE verifiers. 32 bytes -> 43 chars -> 256 bits.
     crypto_static_methods.insert(
         "random_token".to_string(),
-        Rc::new(NativeFunction::new("Crypto.random_token", None, |args| {
-            let n = args.first().cloned().unwrap_or(Value::Int(32));
-            let bytes = do_random_bytes(&n, "Crypto.random_token")?;
+        Rc::new(NativeFunction::new_auto_invocable(
+            "Crypto.random_token",
+            None,
+            |args| {
+                let n = args.first().cloned().unwrap_or(Value::Int(32));
+                let bytes = do_random_bytes(&n, "Crypto.random_token")?;
 
-            Ok(Value::String(
-                base64::engine::general_purpose::URL_SAFE_NO_PAD
-                    .encode(&bytes)
-                    .into(),
-            ))
-        })),
+                Ok(Value::String(
+                    base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .encode(&bytes)
+                        .into(),
+                ))
+            },
+        )),
     );
 
     // Crypto.argon2_hash(password) -> String
