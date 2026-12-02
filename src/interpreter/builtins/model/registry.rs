@@ -561,6 +561,41 @@ pub fn get_edge_spec(class_name: &str) -> Option<EdgeSpec> {
     MODEL_REGISTRY.read(|registry| registry.get(class_name).and_then(|m| m.edge.clone()))
 }
 
+/// `edge`, `timeseries` and `columnar` are SoliDB's: on a SQL connection such
+/// a model's rows are ordinary ones (no retention, no traversal). Said once per
+/// class, at its first `create`.
+pub fn warn_ordinary_rows(class_name: &str) {
+    static SAID: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let Some(feature) = MODEL_REGISTRY.read(|registry| {
+        let model = registry.get(class_name)?;
+        if model.edge.is_some() {
+            Some("edge")
+        } else if model.timeseries.is_some() {
+            Some("timeseries")
+        } else if model.columnar.is_some() {
+            Some("columnar")
+        } else {
+            None
+        }
+    }) else {
+        return;
+    };
+    if !run_on_model_connection(class_name, crate::db::is_sql) {
+        return;
+    }
+    let first = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(class_name.to_string());
+    if first {
+        eprintln!(
+            "[model] {class_name}: `{feature}` is SoliDB-only, its rows on this SQL connection \
+             are ordinary ones"
+        );
+    }
+}
+
 pub fn is_edge_model(class_name: &str) -> bool {
     MODEL_REGISTRY.read(|registry| {
         registry

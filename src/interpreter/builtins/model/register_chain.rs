@@ -113,6 +113,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     None
                 };
 
+                if let Some(options) = arguments.last() {
+                    super::core::refuse_ordered_decimal(&rel.class_name, options, "includes")?;
+                }
                 let options_hash = match arguments.last() {
                     Some(Value::Hash(h)) => h.borrow(),
                     _ => unreachable!(),
@@ -262,6 +265,9 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             crate::interpreter::domain::check_relation_target(&class_name, &rel.class_name)?;
             super::relations::reject_polymorphic_relation("join", &rel)?;
 
+            if let Some(filter) = args.get(2) {
+                super::core::refuse_ordered_decimal(&rel.class_name, filter, "join")?;
+            }
             let (filter, bind_vars, hash_filter) =
                 parse_join_filter_args(args.get(2), args.get(3), 0)?;
 

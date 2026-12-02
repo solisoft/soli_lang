@@ -83,6 +83,13 @@ fn conforms(adapter: &str, env: &[(&str, &str)]) -> Result<(), String> {
             }
             return Err(format!("{adapter} {engine}: {stdout}{stderr}"));
         }
+        // An edge is an ordinary row on SQL: said once, and only there.
+        let warned = stderr.matches("MxEdge: `edge` is SoliDB-only").count();
+        if warned != usize::from(adapter != "solidb") {
+            return Err(format!(
+                "{adapter} {engine}: {warned} edge warnings\n{stderr}"
+            ));
+        }
         let differences = orm_matrix::differences(adapter, &stdout)?;
         if !differences.is_empty() {
             return Err(format!(

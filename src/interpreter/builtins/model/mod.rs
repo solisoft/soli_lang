@@ -312,10 +312,10 @@ pub use core::{
     duration_to_cutoff_rfc3339, ensure_scalar_bind_value, ensure_string_form_bind_value,
     get_model_engine_context, get_or_create_metadata, get_translated_fields, init_db_config,
     init_jwt_token, is_translated_field, order_criteria_from_args, parse_hash_filter,
-    parse_hash_filter_avoiding, parse_join_filter_args, register_model_builtins,
-    register_translation, set_model_engine_context, timeseries_insert_only_error, update_metadata,
-    validate_field_name, validate_order_direction, validate_retention_duration, EngineContextGuard,
-    Model, ModelMetadata, MODEL_REGISTRY,
+    parse_hash_filter_avoiding, parse_join_filter_args, refuse_ordered_decimal,
+    register_model_builtins, register_translation, set_model_engine_context,
+    timeseries_insert_only_error, update_metadata, validate_field_name, validate_order_direction,
+    validate_retention_duration, EngineContextGuard, Model, ModelMetadata, MODEL_REGISTRY,
 };
 pub use core::{in_band_if_gone, in_band_if_no_row};
 pub use crud::{

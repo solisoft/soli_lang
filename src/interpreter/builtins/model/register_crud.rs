@@ -93,6 +93,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
             let class = get_class_rc_from_args(args)?;
             let class_name = class.name.clone();
             let collection = class_name_to_collection(&class_name);
+            super::registry::warn_ordinary_rows(&class_name);
 
             let raw_data = args
                 .get(1)
@@ -426,6 +427,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                                     the bind-vars hash is only valid with the string filter form"
                                 .to_string());
                         }
+                        refuse_ordered_decimal(&class_name, &Value::Hash(hash.clone()), "where")?;
                         let (pred, filter, binds) = parse_hash_filter(hash, "where")?;
                         let mut qb = QueryBuilder::new_with_class(
                             class_name.clone(),

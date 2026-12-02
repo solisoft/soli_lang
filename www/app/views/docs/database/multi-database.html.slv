@@ -318,6 +318,30 @@ end</code></pre>
         </table>
     </div>
 
+    <h3 id="differences" class="text-lg font-semibold text-white mb-4 scroll-mt-24">Where the adapters answer differently</h3>
+    <p class="text-gray-400 mb-4">Decided and tested (about 310 cases run on every adapter); an app that changes adapter reads these:</p>
+    <div class="overflow-x-auto mb-4">
+        <table class="w-full text-sm text-left text-gray-400">
+            <thead class="text-white">
+                <tr><th class="py-3 px-4"></th><th class="py-3 px-4">SoliDB</th><th class="py-3 px-4">SQL document tables</th></tr>
+            </thead>
+            <tbody>
+                <tr><td class="py-3 px-4"><code>sum</code>, and the sums of <code>group_by</code> / <code>aggregate</code></td><td class="py-3 px-4"><code>60</code>: whole sums stay whole</td><td class="py-3 px-4"><code>60.0</code>: floats</td></tr>
+                <tr><td class="py-3 px-4"><code>group_by</code> on a number</td><td class="py-3 px-4"><code>10</code></td><td class="py-3 px-4"><code>10</code> on SQLite and D1, <code>"10"</code> on Postgres and MySQL</td></tr>
+                <tr><td class="py-3 px-4"><code>&lbrace; "v": &lbrace; "ne": x } }</code></td><td class="py-3 px-4">keeps the rows without <code>v</code></td><td class="py-3 px-4">leaves them out</td></tr>
+                <tr><td class="py-3 px-4"><code>update</code> / <code>save(hash)</code> with a nested object or <code>nil</code></td><td class="py-3 px-4">merges one level, stores the <code>nil</code></td><td class="py-3 px-4">merges recursively, removes the key</td></tr>
+                <tr><td class="py-3 px-4"><code>Model.all_json</code></td><td class="py-3 px-4">the cursor&rsquo;s envelope: <code>&lbrace;"result": [&hellip;], "has_more": &hellip;}</code></td><td class="py-3 px-4">the array</td></tr>
+                <tr><td class="py-3 px-4"><code>create</code> on an <code>edge</code>, <code>timeseries</code> or <code>columnar</code> model</td><td class="py-3 px-4">what it says</td><td class="py-3 px-4">an ordinary row, with a warning at the first <code>create</code></td></tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="text-gray-400 mb-12">
+        Documents store a <code class="text-cyan-400">Decimal</code> as text on every adapter, so
+        <code class="text-cyan-400">&lbrace; "total": 9.5D }</code> matches a stored Decimal (on Postgres and MySQL the number 9.5 too), and
+        <code class="text-cyan-400">gt</code> / <code class="text-cyan-400">gte</code> / <code class="text-cyan-400">lt</code> / <code class="text-cyan-400">lte</code> with a Decimal raise.
+        Store cents, or use a column-aware model, whose columns compare as numbers.
+    </p>
+
     <h3 class="text-lg font-semibold text-white mb-4">Import SoliDB &rarr; SQL</h3>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
         <div class="p-4 overflow-x-auto">

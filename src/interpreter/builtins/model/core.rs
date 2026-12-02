@@ -764,6 +764,51 @@ pub fn build_safe_filter_from_hash(
     Ok((sdbql, binds))
 }
 
+/// Refuse `{"total": {"gt": 9.5D}}` on a document: a Decimal is stored, and
+/// bound, as text, so it compared as text (`"9.5" > "10"`) with the Decimals
+/// and matched no number. A column-aware model compares its columns.
+pub fn refuse_ordered_decimal(
+    class_name: &str,
+    filter: &Value,
+    method: &str,
+) -> Result<(), String> {
+    use crate::interpreter::value::HashKey;
+    let mut pending = vec![filter.clone()];
+    let mut found = None;
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Hash(hash) => {
+                for (key, value) in hash.borrow().iter() {
+                    match (key, value) {
+                        (HashKey::String(op), Value::Decimal(_))
+                            if matches!(
+                                op.as_str(),
+                                "gt" | "gte" | "lt" | "lte" | ">" | ">=" | "<" | "<="
+                            ) =>
+                        {
+                            found = Some(op.to_string());
+                        }
+                        (_, nested @ (Value::Hash(_) | Value::Array(_))) => {
+                            pending.push(nested.clone())
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Value::Array(items) => pending.extend(items.borrow().iter().cloned()),
+            _ => {}
+        }
+    }
+    let Some(op) = found else { return Ok(()) };
+    if super::column_mode::is_column_mode(&class_name_to_collection(class_name)) {
+        return Ok(());
+    }
+    Err(format!(
+        "{method}(): {op:?} cannot compare a Decimal: a document stores it as text. Store an \
+         integer (cents), or use a column-aware model (`table \"…\"`)"
+    ))
+}
+
 /// Parse a hash `.where` into the structured IR plus the SDBQL string SoliDB
 /// still executes. SQL compilers use the IR so a `gt` cannot become `==`.
 pub fn parse_hash_filter(

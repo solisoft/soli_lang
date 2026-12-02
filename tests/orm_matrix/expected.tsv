@@ -23,8 +23,8 @@ Model.where nil	*	[]
 Model.where string	solidb	["one", "two"]	SoliDB only
 Model.where string	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
 Model.all	*	["one", "three", "two"]
-Model.all_json	solidb	"hash"	SoliDB answers the whole cursor envelope (to decide)
-Model.all_json	sql	"array"	SoliDB answers the whole cursor envelope (to decide)
+Model.all_json	solidb	"hash"	SoliDB answers the whole cursor envelope (decided: kept, documented)
+Model.all_json	sql	"array"	SoliDB answers the whole cursor envelope (decided: kept, documented)
 Model.order	*	["i3", "i2", "i1"]
 Model.limit	*	2
 Model.offset	*	["i2"]
@@ -46,8 +46,8 @@ Model.includes filter	solidb	2	SoliDB only
 Model.includes filter	sql	!`.includes("mx_items", "…")` 	SoliDB only
 Model.includes fields	*	[2, 1]
 Model.includes_count	*	[2, 1]
-Model.sum	solidb	60	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-Model.sum	sql	60.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.sum	solidb	60	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.sum	sql	60.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
 Model.avg	*	20.0
 Model.min	*	10
 Model.max	*	30
@@ -60,10 +60,10 @@ Model.variance	sql	!Aggregate Variance is SoliDB-only on SQL adapters.	SoliDB on
 Model.count_distinct	solidb	2	SoliDB only
 Model.count_distinct	sql	!Aggregate CountDistinct is SoliDB-only on SQL adapters.	SoliDB only
 Model.group_by	*	[{"kind": "a", "n": 2}, {"kind": "b", "n": 1}]
-Model.group_by legacy	solidb	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-Model.group_by legacy	sql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-Model.aggregate	solidb	{"n": 3, "total": 60}	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-Model.aggregate	sql	{"n": 3, "total": 60.0}	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+Model.group_by legacy	solidb	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.group_by legacy	sql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.aggregate	solidb	{"n": 3, "total": 60}	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.aggregate	sql	{"n": 3, "total": 60.0}	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
 Model.transaction commit	sqlite,postgres,mysql,solidb	4	D1 has no interactive transactions
 Model.transaction commit	d1	!Cloudflare D1 has no interactive transactions	D1 has no interactive transactions
 Model.transaction rollback	*	3
@@ -135,8 +135,8 @@ Model.missing method	*	!Cannot access property 'no_such_method' on MxItem
 #save hash	*	[true, 16]
 #save new	*	[true, 4]
 #update	*	[17, "one"]
-#update merge	solidb	[3, null, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (to decide)
-#update merge	sql	[3, 2, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (to decide)
+#update merge	solidb	[3, null, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (decided: kept, documented)
+#update merge	sql	[3, 2, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (decided: kept, documented)
 #delete	*	2
 #delete gone	*	true
 #delete gone counter	*	1
@@ -199,8 +199,8 @@ where nil eq	*	["f1", "f2", "f3"]
 where missing nil eq	*	["f1", "f2", "f3"]
 where ne int	*	["f1", "f3"]
 where ne str	*	["f1", "f3"]
-where ne missing	solidb	["f1", "f2", "f3"]	a missing field: `!= x` on SoliDB, unknown in SQL (to decide)
-where ne missing	sql	[]	a missing field: `!= x` on SoliDB, unknown in SQL (to decide)
+where ne missing	solidb	["f1", "f2", "f3"]	a missing field: `!= x` on SoliDB, unknown in SQL (decided: kept, documented)
+where ne missing	sql	[]	a missing field: `!= x` on SoliDB, unknown in SQL (decided: kept, documented)
 where ne nil	*	["f1", "f2"]
 where lt int	*	["f1", "f2"]
 where lte int	*	["f1", "f2"]
@@ -238,14 +238,15 @@ where ne int on bool	*	["f1", "f2", "f3"]
 where key	*	[["f2"], ["f1", "f3"]]
 where hash eq	*	!where() eq on "m" expects a scalar
 where dotted	*	!where(): invalid field name for SQL: "m.a"
-where decimal	*	[]	stored and bound as text (to decide)
-where decimal eq	*	[]	stored and bound as text (to decide)
+where decimal	*	!cannot compare a Decimal
+where decimal eq	solidb,sqlite,d1	[]	a Decimal is bound as text, which Postgres and MySQL compare with a number (decided: kept, documented)
+where decimal eq	postgres,mysql	["f1"]	a Decimal is bound as text, which Postgres and MySQL compare with a number (decided: kept, documented)
 count gt	*	2
 exists gt	*	[true, false]
 delete_all gt	*	1
 update_all gt	*	["f2", "f3"]
-sum gt	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-sum gt	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+sum gt	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+sum gt	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
 group gt	*	2
 having count	*	[{"kind": "a", "n": 2}]
 order ints	*	["f3", "f2", "f1"]
@@ -259,11 +260,11 @@ sum strings	solidb	0	text in a sum: skipped, 0.0, or a cast error on Postgres
 sum strings	sqlite,d1,mysql	0.0	text in a sum: skipped, 0.0, or a cast error on Postgres
 sum strings	postgres	!postgres aggregate: invalid input syntax for type double precision: "Ab"	text in a sum: skipped, 0.0, or a cast error on Postgres
 avg missing	*	null
-sum some missing	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-sum some missing	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+sum some missing	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+sum some missing	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
 max group string	*	[{"kind": "a", "m": "two"}, {"kind": "b", "m": "three"}]
-group by number	solidb,sqlite,d1	[{"n": 1, "price": 10}, {"n": 1, "price": 20}, {"n": 1, "price": 30}]	group keys of documents are text on Postgres and MySQL (to decide)
-group by number	postgres,mysql	[{"n": 1, "price": "10"}, {"n": 1, "price": "20"}, {"n": 1, "price": "30"}]	group keys of documents are text on Postgres and MySQL (to decide)
+group by number	solidb,sqlite,d1	[{"n": 1, "price": 10}, {"n": 1, "price": 20}, {"n": 1, "price": 30}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
+group by number	postgres,mysql	[{"n": 1, "price": "10"}, {"n": 1, "price": "20"}, {"n": 1, "price": "30"}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
 group by missing	*	[{"n": 3, "nope": null}]
 join hash	*	["Bob"]
 join hash gt	*	["Bob"]
@@ -304,8 +305,8 @@ QB.update_all	*	[1, 1, 30]
 QB.update_all nested	solidb,sqlite,d1,mysql	{"x": 1}	Postgres refuses a nested patch (documented)
 QB.update_all nested	postgres	!`update_all` with a nested object in the patch is not supported on Postgres: merging into a stored object requires per-row recursion, and `jsonb ||` would replace the object and drop its other keys. Patch the nested field with a flat value, or iterate the records and `save` each.	Postgres refuses a nested patch (documented)
 QB.exists	*	[true, false]
-QB.sum	solidb	30	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
-QB.sum	sql	30.0	SQL aggregates are floats, SoliDB keeps whole sums whole (to decide)
+QB.sum	solidb	30	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+QB.sum	sql	30.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
 QB.sum none	solidb	0	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.sum none	sql	null	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.avg	*	15.0

@@ -178,6 +178,24 @@ Portable surface (hash filters, not raw SDBQL):
 
 Tables are auto-created on first write. Migrations can use `create_table` / `drop_table` on SQL connections (version table `_migrations`).
 
+### Where the adapters answer differently
+
+Decided and tested (`tests/orm_matrix/expected.tsv` runs about 310 cases on every
+adapter); an app that changes adapter reads these:
+
+| | SoliDB | SQL document tables |
+|---|---|---|
+| `sum`, and the sums of `group_by` / `aggregate` | `60`: whole sums stay whole | `60.0`: floats |
+| `group_by` on a number | `10` | `10` on SQLite and D1, `"10"` on Postgres and MySQL |
+| `{ "v": { "ne": x } }` | keeps the rows without `v` | leaves them out |
+| `update` / `save(hash)` with a nested object or `nil` | merges one level, stores the `nil` | merges recursively, removes the key |
+| `Model.all_json` | the cursor's envelope: `{"result": […], "has_more": …}` | the array |
+| `create` on an `edge`, `timeseries` or `columnar` model | what it says | an ordinary row, with a warning at the first `create` |
+
+Documents store a `Decimal` as text on every adapter, so `{ "total": 9.5D }` matches a
+stored Decimal (on Postgres and MySQL the number `9.5` too), and `gt` / `gte` / `lt` / `lte` with a Decimal raise. Store cents,
+or use a column-aware model, whose columns compare as numbers.
+
 ### Import SoliDB → SQL
 
 ```bash

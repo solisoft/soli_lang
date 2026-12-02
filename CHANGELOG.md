@@ -26,6 +26,8 @@
 - **A bare `obj.name` calls `method_missing`,** and the stub of a double; it answered a bound method.
 - **`soli test` draws no coverage verdict without `--coverage-min`.** It printed `❌ … below threshold 80%` and exited 0.
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
+- **`where({"total": {"gt": 9.5D}})` raises on a document model:** a Decimal is stored as text, so it compared as text with other Decimals and matched no number. A column-aware model compares its columns.
+- **`create` on an `edge`, `timeseries` or `columnar` model over SQL warns** once per class: its rows are ordinary ones there.
 
 ### Fixed
 - **`Model.transaction()` opens a transaction and answers its handle;** it answered a class, whose `create`, `get`, `update`, `delete`, `commit` and `rollback` were out of reach. One left open by a request or a job is rolled back with a warning, and fails the test that leaves it.

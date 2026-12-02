@@ -442,6 +442,17 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                         existing.bind_vars.keys().cloned().collect();
                     names
                 };
+                let class_name = crate::interpreter::symbol::symbol_string(
+                    qb.borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .class_name,
+                )
+                .unwrap_or_default();
+                crate::interpreter::builtins::model::refuse_ordered_decimal(
+                    class_name,
+                    &Value::Hash(hash.clone()),
+                    "where",
+                )
+                .map_err(|e| RuntimeError::General { message: e, span })?;
                 let (pred, filter, binds) =
                     crate::interpreter::builtins::model::parse_hash_filter_avoiding(
                         hash,
@@ -796,6 +807,14 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 None
             };
 
+            if let Some(options) = arguments.last() {
+                crate::interpreter::builtins::model::refuse_ordered_decimal(
+                    &rel.class_name,
+                    options,
+                    "includes",
+                )
+                .map_err(|message| RuntimeError::General { message, span })?;
+            }
             let options_hash = match arguments.last() {
                 Some(Value::Hash(h)) => h.borrow(),
                 _ => unreachable!(),
@@ -985,6 +1004,14 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         crate::interpreter::builtins::model::relations::reject_polymorphic_relation("join", &rel)
             .map_err(|message| RuntimeError::General { message, span })?;
 
+        if let Some(filter) = arguments.get(1) {
+            crate::interpreter::builtins::model::refuse_ordered_decimal(
+                &rel.class_name,
+                filter,
+                "join",
+            )
+            .map_err(|message| RuntimeError::General { message, span })?;
+        }
         let (filter, bind_vars, hash_filter) =
             crate::interpreter::builtins::model::parse_join_filter_args(
                 arguments.get(1),

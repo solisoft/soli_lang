@@ -367,6 +367,10 @@ SoliDB, and is an error on Postgres. Store a field as one type if you filter on 
 **`ne` and a missing field.** `{ "v": { "ne": 10 } }` keeps the documents that have
 no `v` on SoliDB; on SQL they compare as `NULL` and are left out.
 
+**A `Decimal`** is stored by a document as text: equality matches stored Decimals,
+and `gt` / `gte` / `lt` / `lte` raise. Everything else the adapters answer
+differently is in [one table](multi-database.md#where-the-adapters-answer-differently).
+
 **Index interaction.** String equality and string `IN` compile to the JSON *text*
 extract — the expression an `index` declaration creates — so they can use it.
 Numeric comparisons use a numeric cast, which an expression index on the text
