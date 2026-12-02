@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2.46.0] - 2026-12-02
+
 ### Added
 - **Typed model fields cast what they are assigned.** A field declared `published: Bool = false`, `views: Int`, `price: Decimal`, `starts_at: DateTime` (also `String`, `Float`, and `T?`) holds that type whatever assigned it: `create`, `new`, `update`, `save(hash)`, `record.field = …`, `create_many`, `find_or_create_by`, `update_all`, and a row read back. `"true"` is `true`, blank text is `nil` (except for `String`), and a value that does not cast is kept and refused by validation (`wrong_type`). A form's values were stored as the text they came as, so `where({"published": true})` found nothing. A field that is also `encrypts` stays a string; values given to a query are not cast.
 - **`record.valid?` and `record.invalid?`** run the validations without saving and fill `errors`.

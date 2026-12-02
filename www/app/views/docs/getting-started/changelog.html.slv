@@ -20,8 +20,12 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.45.1.</p>
-        <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.46.0.</p>
+    </section>
+
+    <section id="v2-46-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v2.46.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-02</span></h2>
+        <h3 id="v2-46-0-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">Typed model fields cast what they are assigned.</strong> A field declared <code class="text-cyan-400">published: Bool = false</code>, <code class="text-cyan-400">views: Int</code>, <code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">starts_at: DateTime</code> (also <code class="text-cyan-400">String</code>, <code class="text-cyan-400">Float</code>, and <code class="text-cyan-400">T?</code>) holds that type whatever assigned it: <code class="text-cyan-400">create</code>, <code class="text-cyan-400">new</code>, <code class="text-cyan-400">update</code>, <code class="text-cyan-400">save(hash)</code>, <code class="text-cyan-400">record.field = &hellip;</code>, <code class="text-cyan-400">create_many</code>, <code class="text-cyan-400">find_or_create_by</code>, <code class="text-cyan-400">update_all</code>, and a row read back. <code class="text-cyan-400">"true"</code> is <code class="text-cyan-400">true</code>, blank text is <code class="text-cyan-400">nil</code> (except for <code class="text-cyan-400">String</code>), and a value that does not cast is kept and refused by validation (<code class="text-cyan-400">wrong_type</code>). A form&rsquo;s values were stored as the text they came as, so <code class="text-cyan-400">where(&lbrace;"published": true&rbrace;)</code> found nothing. A field that is also <code class="text-cyan-400">encrypts</code> stays a string; values given to a query are not cast.</li>
             <li><strong class="text-white"><code class="text-cyan-400">record.valid?</code> and <code class="text-cyan-400">record.invalid?</code></strong> run the validations without saving and fill <code class="text-cyan-400">errors</code>.</li>
@@ -30,34 +34,36 @@
             <li><strong class="text-white"><code class="text-cyan-400">find_or_create_by</code> finds on the SQL adapters.</strong> Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.</li>
             <li><strong class="text-white"><code class="text-cyan-400">reload</code> reads a record as <code class="text-cyan-400">find</code> does.</strong> It left <code class="text-cyan-400">encrypts</code> fields as ciphertext, and did not rebuild enums and value fields.</li>
         </ul>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <h3 id="v2-46-0-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">Decimal</code> is accepted as a type annotation</strong> (<code class="text-cyan-400">price: Decimal</code>, <code class="text-cyan-400">-&gt; Decimal</code>); it was a syntax error.</li>
             <li><strong class="text-white">Two decimals of one value are equal whatever their digits:</strong> <code class="text-cyan-400">19.90</code> read from a row and <code class="text-cyan-400">19.9D</code> compared different, and as hash keys too.</li>
         </ul>
-        <h3 id="unreleased-tooling" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Tooling</h3>
+        <h3 id="v2-46-0-tooling" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Tooling</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli test --strict</code></strong> (or <code class="text-cyan-400">[test] strict = true</code> in <code class="text-cyan-400">soli.toml</code>, which <code class="text-cyan-400">soli new</code> writes) fails a run that passes without checking anything: no test ran, a test asserts nothing, <code class="text-cyan-400">expect(x)</code> has no matcher after it, <code class="text-cyan-400">assert_raises</code> caught a typo, the application raised while answering a request. See <a href="/docs/core-concepts/testing#strict-mode" class="text-cyan-400 hover:underline">Strict Mode</a>.</li>
             <li><strong class="text-white"><code class="text-cyan-400">soli test --max-pending N</code></strong> fails when more than N tests did not run; the summary groups them by reason. A failing request spec says what the application raised.</li>
             <li><strong class="text-white">Three <code class="text-cyan-400">soli lint</code> rules for habits from other languages:</strong> <code class="text-cyan-400">smell/zero-is-falsy</code> (<code class="text-cyan-400">limit || 10</code> replaces 0), <code class="text-cyan-400">smell/range-end</code> (<code class="text-cyan-400">0..xs.length - 1</code>, <code class="text-cyan-400">1..pages</code>), <code class="text-cyan-400">smell/create-is-truthy</code> (<code class="text-cyan-400">if post</code> after <code class="text-cyan-400">post = Post.create(&hellip;)</code>).</li>
         </ul>
-        <h3 id="unreleased-scaffold" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Scaffold</h3>
+        <h3 id="v2-46-0-scaffold" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Scaffold</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli generate scaffold</code></strong> declares typed fields on the model, gives <code class="text-cyan-400">text</code> a textarea, paginates the index (25 a page), and writes a spec that submits the form as a browser does.</li>
         </ul>
-        <h3 id="unreleased-forms" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Forms</h3>
+        <h3 id="v2-46-0-forms" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Forms</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">f.check_box</code> of a field the model types <code class="text-cyan-400">Bool</code></strong> writes a hidden <code class="text-cyan-400">false</code> input first, so unchecking a box is saved. <code class="text-cyan-400">&lbrace;"include_hidden": false&rbrace;</code> leaves it out; untyped fields are unchanged.</li>
         </ul>
-        <h3 id="unreleased-openapi" class="text-xl font-semibold text-white mb-4 scroll-mt-24">OpenAPI</h3>
+        <h3 id="v2-46-0-openapi" class="text-xl font-semibold text-white mb-4 scroll-mt-24">OpenAPI</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">A <code class="text-cyan-400">permit()</code> body documents the types of the model&rsquo;s fields.</strong></li>
         </ul>
-        <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <h3 id="v2-46-0-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli test</code> reports memory.</strong> The summary gives the runner&rsquo;s peak memory and, when a spec file held 256&nbsp;MB or more while it ran, the heaviest files; a test-client response of 10&nbsp;MB or more is listed under its file. One app&rsquo;s suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner&rsquo;s row, and the rows came from the spec files run before it: 1.2&nbsp;GB of HTML halfway through the suite, 47&nbsp;KB alone.</li>
             <li><strong class="text-white"><code class="text-cyan-400">SOLI_TEST_TRUNCATE_EACH_FILE=1</code></strong> empties a worker&rsquo;s test database after each spec file (the collections holding rows, <code class="text-cyan-400">_migrations</code> excepted), so every file starts from an empty schema. On that suite: runner peak 1.0&nbsp;GB &rarr; 376&nbsp;MB, test servers 1.7&nbsp;GB &rarr; 428&nbsp;MB, time 117&nbsp;s &rarr; 147&nbsp;s.</li>
             <li><strong class="text-white">The spec client copies a response body once.</strong> A 1.2&nbsp;GB page held 3.7&nbsp;GB in the runner; it now holds about twice the body while reading it.</li>
+            <li><strong class="text-white">A failing request spec says what the application raised</strong>, and a test server that does not start prints the end of its log.</li>
+            <li><strong class="text-white">Two <code class="text-cyan-400">soli test</code> runs at the same time no longer write their test servers&rsquo; logs to the same file.</strong> Each run names its own, and removes it when everything passed.</li>
         </ul>
     </section>
 
