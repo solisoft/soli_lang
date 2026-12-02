@@ -598,6 +598,9 @@ REPLACE "c1" WITH {n: 1} IN counters RETURN NEW                       -- other f
 REMOVE "c2" IN counters RETURN OLD.n
 REMOVE {_key: "c1"} IN counters
 FOR c IN counters REMOVE c IN counters RETURN OLD._key
+FOR c IN counters SORT c.n LIMIT 2 REMOVE c IN counters RETURN OLD._key   -- after 3.3.0: the 2 lowest, in order
+-- through 3.3.0 a mutation after SORT/LIMIT did not parse; use
+-- FOR c IN (FOR x IN counters SORT x.n LIMIT 2 RETURN x) REMOVE c IN counters
 UPDATE "nope" WITH {n: 1} IN counters                        -- error "nope" (DocumentNotFound)
 UPDATE "nope" WITH {n: 1} IN counters OPTIONS {ignoreErrors: true}   -- [] no error
 ```
