@@ -533,6 +533,8 @@ pub fn run_test(
     filter: Option<&str>,
     fail_fast: bool,
     require_assertions: bool,
+    strict: Option<bool>,
+    max_pending: Option<usize>,
 ) {
     let test_paths: Vec<PathBuf> = if paths.is_empty() {
         vec![std::env::current_dir()
@@ -606,6 +608,8 @@ pub fn run_test(
         }
     }
     let app_dir = resolve_app_dir(&test_path, test_path.is_file());
+    let strict = strict.unwrap_or_else(|| strict_by_default(&app_dir));
+    solilang::interpreter::builtins::test_progress::set_strict(strict);
 
     if let Err(msg) = solilang::module::enforce_min_soli_version(&app_dir) {
         eprintln!("{}", msg);
@@ -678,6 +682,10 @@ pub fn run_test(
             );
         } else {
             println!("No test files found.");
+        }
+        if strict {
+            eprintln!("❌ No test ran (--strict).");
+            solilang::debug::session::exit(1);
         }
         return;
     }
@@ -956,7 +964,7 @@ pub fn run_test(
             // `--workers 1` because each test server only serves a single
             // runner worker — extra hyper threads were dead weight that
             // contended for cores during the suite.
-            let log_path = format!("/tmp/soli_test_server_w{}.log", i);
+            let log_path = test_server_log(i);
             // Production mode, deliberately. A test server used to run with
             // `--dev`, which meant a suite never once exercised the bytecode
             // VM — `serve` only builds one when `!dev_mode`, so every spec
@@ -1085,6 +1093,9 @@ pub fn run_test(
         });
         if let Some(port) = failed_port {
             eprintln!("Error: Test server failed to start on port {}", port);
+            if let Some(worker) = worker_envs.iter().position(|env| env.port == Some(port)) {
+                print_server_log_tail(&test_server_log(worker));
+            }
             drop(test_server_children);
             solilang::debug::session::exit(1);
         }
@@ -1597,6 +1608,7 @@ pub fn run_test(
         );
     }
     println!("  {} assertions", total_assertions_val);
+    print_not_run_reasons();
     let empty_tests = solilang::interpreter::builtins::test_progress::empty_tests();
     if empty_tests > 0 {
         println!(
@@ -1804,8 +1816,95 @@ pub fn run_test(
     // `--profile`: written before the exit below, which skips everything after.
     super::finish_profile();
 
-    if failed > 0 {
+    let mut gate_failed = failed > 0;
+    if let Some(max) = max_pending.filter(|max| live.tests_pending > *max) {
+        eprintln!(
+            "❌ {} {} did not run; --max-pending allows {}.",
+            live.tests_pending,
+            plural(live.tests_pending, "test", "tests"),
+            max
+        );
+        gate_failed = true;
+    }
+    if tests_run == 0 && failed == 0 {
+        if strict {
+            eprintln!("❌ No test ran (--strict).");
+            gate_failed = true;
+        } else {
+            eprintln!("⚠ No test ran (--strict fails this).");
+        }
+    }
+    if needs_test_server {
+        for log in (0..num_workers).map(test_server_log) {
+            if gate_failed {
+                println!("Test server log: {log}");
+            } else if let Err(error) = fs::remove_file(&log) {
+                eprintln!("⚠ could not remove {log}: {error}");
+            }
+        }
+    }
+    if gate_failed {
         solilang::debug::session::exit(1);
+    }
+}
+
+/// `[test] strict` in the project's `soli.toml`, then `SOLI_TEST_STRICT=1`.
+fn strict_by_default(app_dir: &Path) -> bool {
+    let configured = fs::read_to_string(app_dir.join("soli.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Value>().ok())
+        .and_then(|toml| toml.get("test")?.get("strict")?.as_bool());
+    configured.unwrap_or_else(|| {
+        matches!(
+            std::env::var("SOLI_TEST_STRICT").as_deref(),
+            Ok("1" | "true" | "yes")
+        )
+    })
+}
+
+/// Where the test server of worker `index` writes. Named after this process:
+/// two suites running at once wrote to the same file, and the log one of them
+/// reported could be the other's.
+fn test_server_log(index: usize) -> String {
+    std::env::temp_dir()
+        .join(format!(
+            "soli_test_server_{}_w{}.log",
+            std::process::id(),
+            index
+        ))
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The end of a test server's log: why it did not start.
+fn print_server_log_tail(path: &str) {
+    const LINES: usize = 20;
+    let Ok(log) = fs::read_to_string(path) else {
+        return;
+    };
+    let lines: Vec<&str> = log.lines().filter(|l| !l.trim().is_empty()).collect();
+    if lines.is_empty() {
+        return;
+    }
+    eprintln!("The end of its log ({path}):");
+    for line in &lines[lines.len().saturating_sub(LINES)..] {
+        eprintln!("  │ {line}");
+    }
+}
+
+/// Why tests did not run, under the count: a skip nobody reads is a test
+/// nobody runs.
+fn print_not_run_reasons() {
+    const SHOWN: usize = 10;
+    let reasons = solilang::interpreter::builtins::test_progress::not_run_reasons();
+    for (reason, count) in reasons.iter().take(SHOWN) {
+        let line = reason.lines().next().unwrap_or_default();
+        let shown: String = line.chars().take(100).collect();
+        let cut = if shown.len() < line.len() { "…" } else { "" };
+        println!("  {:>6} {}{}", count, shown, cut);
+    }
+    if reasons.len() > SHOWN {
+        println!("         and {} other reasons", reasons.len() - SHOWN);
     }
 }
 

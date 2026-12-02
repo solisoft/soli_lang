@@ -8,6 +8,9 @@
 - **`Decimal` is accepted as a type annotation** (`price: Decimal`, `-> Decimal`); it was a syntax error.
 - **Three `soli lint` rules for habits from other languages:** `smell/zero-is-falsy` (`limit || 10` replaces 0), `smell/range-end` (`0..xs.length - 1`, `1..pages`), `smell/create-is-truthy` (`if post` after `post = Post.create(…)`).
 - **`soli test` reports memory.** The summary gives the runner's peak memory and, when a spec file held 256 MB or more while it ran, the heaviest files; a test-client response of 10 MB or more is listed under its file (`⚠ GET /owners?council=no answered 388.2 MB`). One app's suite ran its runner at gigabytes because a directory page rendered a selector of every building in each owner's row, and the rows came from the spec files run before it: 1.2 GB of HTML halfway through the suite, 47 KB alone.
+- **`soli test --strict`** (or `[test] strict = true` in `soli.toml`, which `soli new` writes) fails a run that passes without checking anything: no test ran, a spec file declares none, a test asserts nothing, `expect(x)` has no matcher after it, `assert_raises() do` caught an unknown name or member, or the application raised while answering a request. `allow_server_errors()` in a test says it expects that error. `--no-strict` and `SOLI_TEST_STRICT` override. Off by default for existing applications.
+- **`soli test --max-pending N`** fails when more than N tests did not run, and the summary groups those tests by reason.
+- **A failing request spec says what the application raised**, and a test server that does not start prints the end of its log.
 - **`SOLI_TEST_TRUNCATE_EACH_FILE=1`** empties a worker's test database after each spec file (the collections holding rows, `_migrations` excepted), so every file starts from an empty schema instead of the rows of the files its worker ran before. On that suite: runner peak 1.0 GB → 376 MB, test servers 1.7 GB → 428 MB, time 117 s → 147 s.
 
 ### Changed
@@ -21,6 +24,7 @@
 - **`find_or_create_by` finds on the SQL adapters.** Its lookup failed there, the error was dropped, and every call inserted another row. A lookup that fails now raises on every adapter.
 - **`reload` reads a record as `find` does.** It left `encrypts` fields as ciphertext, and did not rebuild enums and value fields.
 - **Two decimals of one value are equal whatever their digits:** `19.90` read from a row and `19.9D` compared different, and as hash keys too.
+- **Two `soli test` runs at the same time no longer write their test servers' logs to the same file.** Each run names its own, and removes it when everything passed.
 - **The spec client copies a response body once.** It read the body into a doubling buffer, then copied it three times on its way to `res_body`: a 1.2 GB page held 3.7 GB in the runner. It now holds about twice the body while reading it.
 
 ## [2.45.1] - 2026-12-01

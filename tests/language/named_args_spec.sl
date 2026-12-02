@@ -56,7 +56,7 @@ describe("Named arguments (paren form)") do
   end
 
   test("an unknown argument name raises") do
-    assert_raises() do
+    assert_raises("'c'") do
       add(a: 1, c: 2)
     end
   end

@@ -197,6 +197,11 @@ pub enum Command {
         fail_fast: bool,
         /// `--require-assertions`: a test that asserts nothing fails.
         require_assertions: bool,
+        /// `--strict` / `--no-strict`: `None` follows `[test] strict` in the
+        /// project's `soli.toml`, then `SOLI_TEST_STRICT`.
+        strict: Option<bool>,
+        /// `--max-pending N`: fail when more than N tests did not run.
+        max_pending: Option<usize>,
         /// `--watch`: rerun the suite whenever a `.sl`/`.slv` file changes.
         watch: bool,
     },
@@ -815,7 +820,7 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--fail-fast] [--require-assertions] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli check [--level off|loose|standard|strict] [--no-views] [paths...]");
     eprintln!("       soli lsp");
@@ -1050,6 +1055,8 @@ pub fn print_usage() {
     );
     eprintln!("  soli test --fail-fast         Stop after the first failing test");
     eprintln!("  soli test --require-assertions  Fail any test that makes no assertion");
+    eprintln!("  soli test --strict            Fail a run that passes without checking anything");
+    eprintln!("  soli test --max-pending N     Fail when more than N tests did not run");
     eprintln!("  soli test --watch             Rerun the suite whenever a .sl/.slv file changes");
     eprintln!("  soli test --browser           Also run browser specs (needs Chrome)");
     eprintln!("  soli test --profile           Profile the specs; hottest functions on stderr");
@@ -3114,6 +3121,8 @@ pub fn parse_args() -> Options {
                 let mut filter: Option<String> = None;
                 let mut fail_fast = false;
                 let mut require_assertions = false;
+                let mut strict: Option<bool> = None;
+                let mut max_pending: Option<usize> = None;
                 let mut watch = false;
                 while i < args.len() {
                     if args[i].starts_with("--profile") {
@@ -3153,6 +3162,14 @@ pub fn parse_args() -> Options {
                         if let Some(rest) = args[i].strip_prefix("--jobs=") {
                             jobs = Some(rest.parse().unwrap_or_else(|_| {
                                 eprintln!("Invalid jobs number: {}", rest);
+                                process::exit(64);
+                            }));
+                            i += 1;
+                            continue;
+                        }
+                        if let Some(rest) = args[i].strip_prefix("--max-pending=") {
+                            max_pending = Some(rest.parse().unwrap_or_else(|_| {
+                                eprintln!("Invalid --max-pending number: {}", rest);
                                 process::exit(64);
                             }));
                             i += 1;
@@ -3198,6 +3215,24 @@ pub fn parse_args() -> Options {
                             }
                             "--require-assertions" => {
                                 require_assertions = true;
+                            }
+                            "--strict" => {
+                                strict = Some(true);
+                            }
+                            "--no-strict" => {
+                                strict = Some(false);
+                            }
+                            "--max-pending" => {
+                                i += 1;
+                                let Some(value) = args.get(i) else {
+                                    eprintln!("--max-pending requires a number");
+                                    print_usage();
+                                    process::exit(64);
+                                };
+                                max_pending = Some(value.parse().unwrap_or_else(|_| {
+                                    eprintln!("Invalid --max-pending number: {}", value);
+                                    process::exit(64);
+                                }));
                             }
                             "--watch" | "-w" => {
                                 watch = true;
@@ -3261,6 +3296,8 @@ pub fn parse_args() -> Options {
                     filter,
                     fail_fast,
                     require_assertions,
+                    strict,
+                    max_pending,
                     watch,
                 };
                 return options;

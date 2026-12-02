@@ -39,6 +39,10 @@ pub(super) fn log_production_error(
     env_json: Option<&str>,
     error_type: Option<&str>,
 ) {
+    crate::interpreter::builtins::test_server::note_server_error(|| match stack_trace.first() {
+        Some(frame) => format!("{error_msg}\n{}", frame.trim()),
+        None => error_msg.to_string(),
+    });
     // Grouped for `/__soli/errors`; queued, so it costs the request nothing.
     super::error_tracker::record(request_id, request_data, error_msg, stack_trace, env_json);
 

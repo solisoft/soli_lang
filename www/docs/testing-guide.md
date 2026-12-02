@@ -875,10 +875,10 @@ end
 
 The test framework outputs results in a format compatible with most CI systems. Failed tests cause the test runner to exit with a non-zero status code, which CI systems interpret as a build failure.
 
-For CI environments, run tests with a coverage gate, fail tests that assert nothing,
-and set `SOLI_REQUIRE_DB=1` so a spec guarded by `requires_solidb()` /
+For CI environments, run tests with a coverage gate, fail a run that checks nothing
+(`--strict`), and set `SOLI_REQUIRE_DB=1` so a spec guarded by `requires_solidb()` /
 `requires_solikv()` fails instead of skipping when the service is missing:
 
 ```bash
-SOLI_REQUIRE_DB=1 soli test --coverage-min 80.0 --require-assertions
+SOLI_REQUIRE_DB=1 soli test --coverage-min 80.0 --strict
 ```

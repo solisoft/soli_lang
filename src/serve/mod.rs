@@ -5095,6 +5095,9 @@ where
             // even masked, since a path can carry a token no mask recognises.
             let subject = usage::current_route_label()
                 .unwrap_or_else(|| format!("{method} (route not recorded)"));
+            crate::interpreter::builtins::test_server::note_server_error(|| {
+                "the handler panicked (see the test server's log)".to_string()
+            });
             engine_events::record(engine_events::EngineKind::Panic, &subject, "");
             crate::interpreter::builtins::streaming::clear_pending_stream();
             blob_stream::clear_pending();
@@ -5192,6 +5195,14 @@ fn dispatch_http_request(
         &method,
         &path,
     );
+    if let Some(error) = crate::interpreter::builtins::test_server::take_server_error() {
+        if resp_data.status >= 500 {
+            resp_data.headers.push((
+                crate::interpreter::builtins::test_server::SERVER_ERROR_HEADER.to_string(),
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, error),
+            ));
+        }
+    }
     let usage_slot = usage::finish_request(usage_started, &path, resp_data.status);
     usage::tag_cacheable(&mut resp_data.headers, usage_slot);
     slow_queries::end_unit();

@@ -35,6 +35,23 @@ crate::request_local! {
     /// received, as `GET /path answered 12.0 MB`, for `soli test` to print
     /// under the file's row.
     static LARGE_RESPONSES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// What the application failed to answer during the running test, as
+    /// `GET /posts: <error>`.
+    static SERVER_ERRORS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    /// `allow_server_errors()`: the running test expects the application to
+    /// raise, so a 500 is an answer like another.
+    static SERVER_ERRORS_ALLOWED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A test begins: no server error seen, none allowed.
+pub fn start_test_requests() {
+    SERVER_ERRORS.with(|cell| cell.borrow_mut().clear());
+    SERVER_ERRORS_ALLOWED.with(|cell| cell.set(false));
+}
+
+/// What the application failed to answer since [`start_test_requests`].
+pub fn take_server_errors() -> Vec<String> {
+    SERVER_ERRORS.with(|cell| std::mem::take(&mut *cell.borrow_mut()))
 }
 
 /// A test-client response at least this large is reported under its spec
@@ -53,6 +70,18 @@ pub fn register_request_helpers(env: &mut Environment) {
     // options hash (with a "headers" sub-hash) — scaffolded tests use
     // `get(path, null, { "headers": { ... } })` and
     // `post(path, body, { "headers": { ... } })`.
+    env.define(
+        "allow_server_errors".to_string(),
+        Value::NativeFunction(NativeFunction::new(
+            "allow_server_errors",
+            Some(0),
+            |_args| {
+                SERVER_ERRORS_ALLOWED.with(|cell| cell.set(true));
+                Ok(Value::Null)
+            },
+        )),
+    );
+
     env.define(
         "get".to_string(),
         Value::NativeFunction(NativeFunction::new("get", None, |args| {
@@ -363,6 +392,8 @@ fn http_request(
         }
     }
 
+    let mut server_error: Option<String> = None;
+
     // E2E render introspection: the test server ships the rendered view path
     // and locals (base64-encoded JSON) back as `x-soli-test-*` headers. Decode
     // them into the assigns()/view_path()/render_template() thread-locals and
@@ -392,6 +423,15 @@ fn http_request(
             )
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok());
+            continue;
+        }
+        if name.eq_ignore_ascii_case(super::test_server::SERVER_ERROR_HEADER) {
+            server_error = base64::Engine::decode(
+                &base64::engine::general_purpose::STANDARD,
+                value.as_bytes(),
+            )
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
             continue;
         }
         if name.eq_ignore_ascii_case("x-soli-test-assigns-partial") {
@@ -481,6 +521,21 @@ fn http_request(
     }
 
     let response = Value::Hash(Rc::new(RefCell::new(response_hash)));
+
+    // The application raised and nothing in it answered for the error. Under
+    // `--strict` that fails the test here, at the request, unless it called
+    // `allow_server_errors()`: a spec that only reads the body, or that a
+    // response came back, passed over it.
+    if let Some(error) = server_error {
+        let error = format!("{method} {path}: {error}");
+        if super::test_progress::strict() && !SERVER_ERRORS_ALLOWED.with(|cell| cell.get()) {
+            return Err(format!(
+                "the application answered 500 to {error}\n(--strict: call allow_server_errors() \
+first when the test expects it)"
+            ));
+        }
+        SERVER_ERRORS.with(|cell| cell.borrow_mut().push(error));
+    }
 
     // `--fail-on-n1`: fail the spec here if this request triggered an N+1,
     // reusing the exact detection + message behind `assert_no_n_plus_one`. An

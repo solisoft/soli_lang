@@ -15,6 +15,7 @@
 //! and a display that is a few assertions behind for a few microseconds is
 //! indistinguishable from one that is not.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -24,6 +25,9 @@ static TESTS_FAILED: AtomicUsize = AtomicUsize::new(0);
 static TESTS_PENDING: AtomicUsize = AtomicUsize::new(0);
 static TESTS_EMPTY: AtomicUsize = AtomicUsize::new(0);
 static REQUIRE_ASSERTIONS: AtomicBool = AtomicBool::new(false);
+static STRICT: AtomicBool = AtomicBool::new(false);
+/// How many tests each `pending()` / `skip()` reason stopped.
+static NOT_RUN_REASONS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
 static FAIL_FAST: AtomicBool = AtomicBool::new(false);
 static FAIL_FAST_TRIPPED: AtomicBool = AtomicBool::new(false);
 static NAME_FILTER: Mutex<Option<String>> = Mutex::new(None);
@@ -62,6 +66,23 @@ pub fn set_require_assertions(enabled: bool) {
 
 pub fn require_assertions() -> bool {
     REQUIRE_ASSERTIONS.load(Ordering::Relaxed)
+}
+
+/// `soli test --strict` (or `[test] strict = true` in `soli.toml`): whatever
+/// lets a run pass without having checked anything fails it instead. Implies
+/// [`require_assertions`]; the rest is read here by the code that judges it —
+/// `expect` without a matcher, `assert_raises` without a message over a
+/// programming error, a request the application failed to answer, a spec file
+/// that declares no test.
+pub fn set_strict(enabled: bool) {
+    STRICT.store(enabled, Ordering::Relaxed);
+    if enabled {
+        set_require_assertions(true);
+    }
+}
+
+pub fn strict() -> bool {
+    STRICT.load(Ordering::Relaxed)
 }
 
 /// Count one test that finished without a failure and without asserting
@@ -112,9 +133,22 @@ pub fn record_test(passed: bool) {
     }
 }
 
-/// Count one test that `pending()` or `skip()` stopped.
-pub fn record_not_run() {
-    TESTS_PENDING.fetch_add(1, Ordering::Relaxed);
+/// Count `count` tests that `pending()` or `skip()` stopped, for `reason`.
+pub fn record_not_run(reason: &str, count: usize) {
+    TESTS_PENDING.fetch_add(count, Ordering::Relaxed);
+    if let Ok(mut reasons) = NOT_RUN_REASONS.lock() {
+        *reasons.entry(reason.to_string()).or_default() += count;
+    }
+}
+
+/// Why tests did not run, the commonest reason first.
+pub fn not_run_reasons() -> Vec<(String, usize)> {
+    let mut reasons: Vec<(String, usize)> = NOT_RUN_REASONS
+        .lock()
+        .map(|reasons| reasons.iter().map(|(r, n)| (r.clone(), *n)).collect())
+        .unwrap_or_default();
+    reasons.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    reasons
 }
 
 pub fn snapshot() -> LiveCounts {
@@ -134,6 +168,9 @@ pub fn reset() {
     TESTS_FAILED.store(0, Ordering::Relaxed);
     TESTS_PENDING.store(0, Ordering::Relaxed);
     TESTS_EMPTY.store(0, Ordering::Relaxed);
+    if let Ok(mut reasons) = NOT_RUN_REASONS.lock() {
+        reasons.clear();
+    }
 }
 
 #[cfg(test)]
@@ -159,7 +196,19 @@ mod tests {
         assert_eq!(counts.tests_failed, 1);
         assert_eq!(counts.tests_run(), 3);
 
+        record_not_run("skipped: no KV", 1);
+        record_not_run("pending", 2);
+        assert_eq!(snapshot().tests_pending, 3);
+        assert_eq!(
+            not_run_reasons(),
+            vec![
+                ("pending".to_string(), 2),
+                ("skipped: no KV".to_string(), 1)
+            ]
+        );
+
         reset();
         assert_eq!(snapshot(), LiveCounts::default());
+        assert!(not_run_reasons().is_empty());
     }
 }

@@ -1391,6 +1391,8 @@ pub fn run_dap() {
             filter,
             false,
             false,
+            Some(false),
+            None,
         );
     });
     std::process::exit(solilang::dap::run());
@@ -2300,6 +2302,8 @@ pub fn run_test(
     filter: Option<&str>,
     fail_fast: bool,
     require_assertions: bool,
+    strict: Option<bool>,
+    max_pending: Option<usize>,
     watch: bool,
 ) {
     if watch {
@@ -2323,6 +2327,8 @@ pub fn run_test(
         filter,
         fail_fast,
         require_assertions,
+        strict,
+        max_pending,
     );
 }
 

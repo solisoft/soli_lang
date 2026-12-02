@@ -43,6 +43,10 @@ crate::request_local! {
     /// side, test-runner only). Reset at request start, taken at response
     /// finalization to emit the `x-soli-test-*` headers.
     static CAPTURED_RENDER: RefCell<Option<CapturedRender>> = const { RefCell::new(None) };
+
+    /// What the current request failed on (test servers only), taken when its
+    /// response leaves the worker.
+    static SERVER_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Install a per-thread test-server port. `get_test_server_port()` on this
@@ -157,6 +161,22 @@ fn is_test_server_running() -> bool {
 /// Soli code can't forge an authenticated session in the live store.
 pub fn is_test_runner_process() -> bool {
     crate::interpreter::builtins::http_class::ssrf_test_mode()
+}
+
+/// Response header on which a test server ships what the application raised,
+/// base64-encoded, when nothing in it answered for the error.
+pub const SERVER_ERROR_HEADER: &str = "x-soli-test-error";
+
+/// Note what the request this worker is running failed on. Test servers only.
+pub fn note_server_error(message: impl FnOnce() -> String) {
+    if is_test_runner_process() {
+        SERVER_ERROR.with(|cell| *cell.borrow_mut() = Some(message()));
+    }
+}
+
+/// The note [`note_server_error`] left, cleared.
+pub fn take_server_error() -> Option<String> {
+    SERVER_ERROR.with(|cell| cell.borrow_mut().take())
 }
 
 /// The per-run token `soli test` hands its test servers as

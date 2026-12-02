@@ -1288,10 +1288,33 @@ soli test --jobs=1           # Sequential (debug)</code></pre>
 soli test -n checkout                 # short form; matches describe names too
 soli test --fail-fast                 # stop scheduling tests after the first failure
 soli test --require-assertions        # fail any test that makes no assertion
+soli test --strict                    # fail a run that passes without checking anything
+soli test --max-pending 3             # fail when more than 3 tests did not run
 soli test --watch                     # rerun the suite whenever a .sl / .slv file changes
 soli test --profile                   # sample the specs; hottest functions on stderr</code></pre>
         <p class="text-gray-400 mb-4"><code class="text-emerald-300">--filter</code> matches case-insensitively against the full description: the enclosing <code class="text-emerald-300">describe</code> names followed by the test name, space-joined (<code class="text-emerald-300">Posts creates a post</code>). With <code class="text-emerald-300">--fail-fast</code> the remaining tests and files are skipped once one test fails. <code class="text-emerald-300">--require-assertions</code> fails a test that passes without asserting anything. All of them compose with <code class="text-emerald-300">--jobs</code>, <code class="text-emerald-300">--coverage</code> and the rest.</p>
         <p class="text-gray-400 mb-4"><code class="text-emerald-300">--profile</code> samples the run and prints the hottest functions when it ends, each spec file's top level as its own <code class="text-emerald-300">&lt;main&gt; (file)</code> root, and writes <code class="text-emerald-300">soli-profile.folded</code> (or <code class="text-emerald-300">--profile-out FILE</code>; a <code>.json</code> name gives speedscope) &mdash; see <a href="/docs/development-tools/debugging#profiling" class="text-emerald-400 hover:underline">Debugging</a>. It cannot be combined with <code class="text-emerald-300">--watch</code>, and a request spec's controllers run in the test server, which is not profiled.</p>
+
+        <h2 id="strict-mode" class="text-2xl font-bold text-white mb-6">Strict Mode</h2>
+        <p class="text-gray-400 mb-4">A green run should prove something. <code class="text-emerald-300">soli test --strict</code> fails a run that passes without having checked anything:</p>
+        <ul class="list-disc list-inside text-gray-400 space-y-2 mb-4">
+            <li>no test ran: no spec file, <code class="text-emerald-300">--filter</code> matching nothing, every test skipped;</li>
+            <li>a <code class="text-emerald-300">*_spec.sl</code> / <code class="text-emerald-300">*_test.sl</code> file declares no test;</li>
+            <li>a test makes no assertion (as <code class="text-emerald-300">--require-assertions</code>);</li>
+            <li><code class="text-emerald-300">expect(total == 3)</code> has no matcher after it;</li>
+            <li><code class="text-emerald-300">assert_raises() do &hellip; end</code> is satisfied by an unknown name or member, a typo most often: name the error, <code class="text-emerald-300">assert_raises("part of the message") do &hellip; end</code>;</li>
+            <li>the application raised while answering a request and nothing rescued the error: the request raises in the spec, with the application's error.</li>
+        </ul>
+        <p class="text-gray-400 mb-4"><code class="text-emerald-300">soli new</code> turns it on in <code class="text-emerald-300">soli.toml</code>; an older application adds it. <code class="text-emerald-300">--strict</code> and <code class="text-emerald-300">--no-strict</code> win over the file, and <code class="text-emerald-300">SOLI_TEST_STRICT=1</code> applies when the file says nothing.</p>
+        <pre data-filename="soli.toml"><code class="language-toml text-sm">[test]
+strict = true</code></pre>
+        <p class="text-gray-400 mb-4">A spec that expects the application to raise says so first. The permission holds until the end of the test. A 500 the application renders itself is an answer like another.</p>
+        <pre data-filename="Example"><code class="language-soli text-sm">test("a broken import answers 500") do
+  allow_server_errors()
+  response = get("/import")
+  assert_eq(res_status(response), 500)
+end</code></pre>
+        <p class="text-gray-400 mb-8">Strict or not, a test that fails lists what the application raised while it ran, the summary groups the tests that did not run by reason, and <code class="text-emerald-300">--max-pending N</code> fails a run where more than N did not run.</p>
 
         <h2 class="text-2xl font-bold text-white mb-6">Live Progress</h2>
         <p class="text-gray-400 mb-4">While the suite runs, each worker gets a row and the aggregate bar at the bottom carries the running totals. A row names its spec by its path under the tested directory, and a narrow terminal shortens the folders before the filename:</p>

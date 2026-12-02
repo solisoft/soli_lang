@@ -1353,6 +1353,22 @@ fn run_with_path_and_coverage_inner(
             span: span::Span::new(0, 0, 1, 1),
         })?;
 
+    // Any `.sl` under `tests/` runs, a spec's own helpers and fixtures too:
+    // only a file named as a spec has to hold one.
+    let named_as_spec = source_path
+        .and_then(|path| path.file_stem()?.to_str())
+        .is_some_and(|stem| stem.ends_with("_spec") || stem.ends_with("_test"));
+    if interpreter::builtins::test_progress::strict()
+        && named_as_spec
+        && !test_suites.iter().any(suite_declares_a_test)
+    {
+        return Err(SolilangError::Runtime(error::RuntimeError::General {
+            message: "this spec file declares no test (--strict): write one, or delete the file"
+                .to_string(),
+            span: span::Span::new(0, 0, 1, 1),
+        }));
+    }
+
     if let Some(path) = source_file_path {
         interpreter.set_source_path(path.to_path_buf());
     }
@@ -1807,6 +1823,11 @@ fn call_spec_block(
     interpreter.call_value(rebound, Vec::new(), span::Span::new(0, 0, 1, 1))
 }
 
+/// Whether a suite holds a test, whatever `--filter` lets through.
+fn suite_declares_a_test(suite: &interpreter::builtins::test_dsl::TestSuite) -> bool {
+    !suite.tests.is_empty() || suite.nested_suites.iter().any(suite_declares_a_test)
+}
+
 /// How many tests a suite holds, nested suites included, among those the
 /// `--filter` lets through.
 fn count_selected_tests(suite: &interpreter::builtins::test_dsl::TestSuite, prefix: &str) -> usize {
@@ -1838,7 +1859,7 @@ fn execute_test_suites_in(
     outer_before_each: &[Value],
     outer_after_each: &[Value],
 ) -> Result<(i64, Vec<String>), error::RuntimeError> {
-    use crate::interpreter::builtins::{assertions, test_dsl, test_progress};
+    use crate::interpreter::builtins::{assertions, request_helpers, test_dsl, test_progress};
     let mut failed_count = 0i64;
     let mut failed_tests = Vec::new();
 
@@ -1856,8 +1877,8 @@ fn execute_test_suites_in(
             test_dsl::clear_not_run();
             if let Err(error) = call_spec_block(interpreter, before_all) {
                 let skipped = count_selected_tests(suite, prefix);
-                if test_dsl::take_not_run().is_some() {
-                    (0..skipped).for_each(|_| test_progress::record_not_run());
+                if let Some(reason) = test_dsl::take_not_run() {
+                    test_progress::record_not_run(&reason, skipped);
                 } else {
                     test_progress::record_test(false);
                     failed_count += 1;
@@ -1895,30 +1916,30 @@ fn execute_test_suites_in(
 
             let assertions_before = assertions::assertion_count();
             let mut failure: Option<String> = None;
-            let mut not_run = false;
+            let mut not_run: Option<String> = None;
 
             test_dsl::clear_not_run();
+            test_dsl::clear_open_expectations();
+            request_helpers::start_test_requests();
             for hook in &before_each {
                 if let Err(error) = call_spec_block(interpreter, hook) {
-                    if test_dsl::take_not_run().is_some() {
-                        not_run = true;
-                    } else {
+                    not_run = test_dsl::take_not_run();
+                    if not_run.is_none() {
                         failure = Some(format!("before_each: {}", error));
                     }
                     break;
                 }
             }
 
-            if failure.is_none() && !not_run {
+            if failure.is_none() && not_run.is_none() {
                 // Rebound to the interpreter's environment so top-level `def`
                 // functions (e.g. register_test_user) are reachable.
                 test_dsl::clear_not_run();
                 let result = call_spec_block(interpreter, &test.body);
                 // `pending()` / `skip()` unwind the body with an error, but the
                 // test is not a failure: it is counted apart and the file passes.
-                if test_dsl::take_not_run().is_some() {
-                    not_run = true;
-                } else if let Err(error) = result {
+                not_run = test_dsl::take_not_run();
+                if let (None, Err(error)) = (&not_run, result) {
                     failure = Some(note_test_failure_frame(&test.name, error));
                 }
             }
@@ -1930,15 +1951,27 @@ fn execute_test_suites_in(
             for hook in after_each.iter() {
                 if let Err(error) = call_spec_block(interpreter, hook) {
                     let hook_skipped = test_dsl::take_not_run().is_some();
-                    if failure.is_none() && !not_run && !hook_skipped {
+                    if failure.is_none() && not_run.is_none() && !hook_skipped {
                         failure = Some(format!("after_each: {}", error));
                     }
                 }
             }
 
-            if not_run {
-                test_progress::record_not_run();
+            if let Some(reason) = not_run {
+                test_progress::record_not_run(&reason, 1);
                 continue;
+            }
+            if let Some((value, count)) = test_dsl::take_open_expectation() {
+                if failure.is_none() && test_progress::strict() {
+                    let others = match count {
+                        1 => String::new(),
+                        n => format!(" ({} like it)", n),
+                    };
+                    failure = Some(format!(
+                        "expect({value}) has no matcher after it, so it checks nothing{others} \
+(--strict): add one, such as .to_equal(...)"
+                    ));
+                }
             }
             if failure.is_none() && assertions::assertion_count() == assertions_before {
                 test_progress::record_empty_test();
@@ -1955,8 +1988,18 @@ skip(\"why\") / pending(\"why\")"
             // report how many files ran and how many assertions fired, but
             // never how many tests.
             test_progress::record_test(failure.is_none());
-            if let Some(failure) = failure {
+            let server_errors = request_helpers::take_server_errors();
+            if let Some(mut failure) = failure {
                 failed_count += 1;
+                // What the application raised while this test ran: the test
+                // fails on a status or a missing element, and the reason is in
+                // another process's log.
+                for error in &server_errors {
+                    if !failure.contains(error.as_str()) {
+                        failure.push_str("\n  the application answered 500: ");
+                        failure.push_str(&error.replace('\n', "\n    "));
+                    }
+                }
                 failed_tests.push(format!("{}: {}", test.name, failure));
             }
         }

@@ -124,4 +124,7 @@ soli test tests/builtins --no-coverage
 
 # Fail any test that makes no assertion
 soli test --require-assertions
+
+# Fail a run that passes without checking anything
+soli test --strict
 ```

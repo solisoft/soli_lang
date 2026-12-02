@@ -17,6 +17,8 @@ thread_local! {
     /// assertion inside its block — which must fail the test — from the error
     /// the block was expected to raise.
     static ASSERTION_FAILED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many expectations were open when the running `assert_raises` began.
+    static OPEN_BEFORE_BLOCK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Build the error an assertion fails with, and mark the failure.
@@ -28,6 +30,8 @@ pub(crate) fn assertion_failure(message: impl Into<String>) -> String {
 /// Forget an earlier failure mark; `assert_raises` calls it before its block.
 pub(crate) fn clear_assertion_failed() {
     ASSERTION_FAILED.with(|failed| failed.set(false));
+    OPEN_BEFORE_BLOCK
+        .with(|open| open.set(crate::interpreter::builtins::test_dsl::open_expectations()));
 }
 
 /// Whether an assertion failed since the last [`clear_assertion_failed`].
@@ -471,6 +475,12 @@ pub(crate) fn assert_raises_args(mut args: Vec<Value>) -> Option<(Option<String>
     }
 }
 
+/// An unknown name or member, or a call that cannot be made: what a misspelt
+/// spec raises, seldom what it is about.
+fn is_programming_error(error: &RuntimeError) -> bool {
+    matches!(error.code(), Some("E0301" | "E0304" | "E0402" | "E0403"))
+}
+
 /// Judge what an `assert_raises` block did.
 ///
 /// The error it was expected to raise passes (and is returned as its message,
@@ -511,14 +521,29 @@ pub(crate) fn judge_raised(
         RuntimeError::Thrown { value, .. } => crate::error::render_thrown(value),
         other => other.catchable_message(),
     };
-    if let Some(fragment) = fragment {
-        if !message.contains(fragment) {
+    match fragment {
+        Some(fragment) if !message.contains(fragment) => {
             return Err(failure(format!(
                 "expected an error containing {:?}, got {:?}",
                 fragment, message
             )));
         }
+        // Without a message any error will do, so a typo in the block passes
+        // for the error the spec is about.
+        None if crate::interpreter::builtins::test_progress::strict()
+            && is_programming_error(&error) =>
+        {
+            return Err(failure(format!(
+                "the block raised {:?}, which looks like a mistake in the spec rather than the \
+error it expects (--strict): name the error, assert_raises(\"part of the message\") do ... end",
+                message
+            )));
+        }
+        _ => {}
     }
+    crate::interpreter::builtins::test_dsl::truncate_open_expectations(
+        OPEN_BEFORE_BLOCK.with(|open| open.get()),
+    );
     increment_assertion_count();
     Ok(Value::String(message.into()))
 }

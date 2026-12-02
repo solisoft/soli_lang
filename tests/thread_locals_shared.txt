@@ -49,6 +49,7 @@ src/lib.rs TEST_FAILURE_FRAMES
 crates/soli-coverage/src/tracker.rs CURRENT_COVERAGE
 src/interpreter/builtins/assertions.rs ASSERTION_COUNT
 src/interpreter/builtins/assertions.rs ASSERTION_FAILED
+src/interpreter/builtins/assertions.rs OPEN_BEFORE_BLOCK
 src/interpreter/builtins/browser.rs BROWSER
 src/interpreter/builtins/browser.rs ACTIVE_VIEWPORT
 src/interpreter/builtins/browser.rs VIRTUAL_AUTHENTICATORS
@@ -64,6 +65,7 @@ src/interpreter/builtins/session_helpers.rs TEST_USER
 src/interpreter/builtins/test_dsl.rs TEST_SUITES
 src/interpreter/builtins/test_dsl.rs EXPECTATION_CLASS
 src/interpreter/builtins/test_dsl.rs NOT_RUN
+src/interpreter/builtins/test_dsl.rs OPEN_EXPECTATIONS
 src/interpreter/builtins/test_helpers.rs SOLIDB_PROBE
 src/interpreter/builtins/test_helpers.rs SOLIKV_PROBE
 src/interpreter/builtins/test_server.rs THREAD_TEST_SERVER_PORT

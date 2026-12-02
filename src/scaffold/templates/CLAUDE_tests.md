@@ -552,6 +552,8 @@ soli test --jobs 4                        # parallelism (see below)
 soli test --filter "creates a post"       # -n: tests whose describe + test name contain the text
 soli test --fail-fast                     # stop after the first failing test
 soli test --require-assertions            # fail any test that asserts nothing
+soli test --strict                        # on by default here: soli.toml, [test] strict
+soli test --max-pending 0                 # fail when a test did not run
 ```
 
 `--filter` matches case-insensitively against the enclosing `describe` names
@@ -561,6 +563,13 @@ disable a single test (or a whole suite, from its `before_each`).
 A test that passes without asserting anything proves nothing: the summary
 counts them (`N tests made no assertions`), and `--require-assertions` fails
 them. A mock's `assert_received` counts as an assertion.
+
+`[test] strict = true` in `soli.toml` (what `soli new` writes) goes further. The
+run fails when no test ran, when `expect(x)` has no matcher after it, when
+`assert_raises() do` without a message caught an unknown name (a typo), and when
+the application raised while answering a request. A test that expects that error
+calls `allow_server_errors()` first, or wraps the request in
+`assert_raises("part of the message") do … end`.
 
 ## Parallelism
 
@@ -593,7 +602,7 @@ Before reporting a feature done:
 soli fmt <files-you-changed>              # 1. canonical layout — specs included
 soli lint <files-you-changed>             # 2. style/smell rules
 soli test tests/<relevant_spec>.sl        # 3. narrow, fast feedback
-soli test --coverage-min 90.0 --require-assertions  # 4. full sweep + gates
+soli test --coverage-min 90.0 --strict    # 4. full sweep + gates
 ```
 
 Specs are `.sl` files, so `soli fmt` formats them like any other code — run it

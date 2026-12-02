@@ -94,6 +94,7 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "travel_to",
     "unfreeze_time",
     // Test HTTP helpers
+    "allow_server_errors",
     "get",
     "post",
     "put",

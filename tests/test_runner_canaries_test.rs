@@ -1,0 +1,427 @@
+//! Specs that must fail, run through `soli test`: the runner has to say so.
+//!
+//! A runner that passes over a problem makes every suite behind it worthless,
+//! and no suite can notice. Each canary is a small application whose spec has
+//! one thing wrong; the table says what `soli test` answers by default and
+//! under `--strict`, and a word of the reason it must print — so a canary
+//! cannot "fail" for some other cause.
+
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// What a run is expected to do.
+#[derive(Clone, Copy)]
+enum Expected {
+    Passes,
+    /// Exit code 1, with this text in the output.
+    Fails(&'static str),
+}
+use Expected::{Fails, Passes};
+
+struct Canary {
+    name: &'static str,
+    spec: &'static str,
+    args: &'static [&'static str],
+    default: Expected,
+    strict: Expected,
+}
+
+const fn canary(
+    name: &'static str,
+    spec: &'static str,
+    default: Expected,
+    strict: Expected,
+) -> Canary {
+    Canary {
+        name,
+        spec,
+        args: &[],
+        default,
+        strict,
+    }
+}
+
+/// Write the application: no database answers at its address, and it needs
+/// none.
+fn write_app(root: &Path, spec: &str) -> TestResult {
+    fs::create_dir_all(root.join("tests"))?;
+    fs::write(
+        root.join(".env.test"),
+        "SOLIDB_HOST=http://127.0.0.1:1\nSOLIDB_DATABASE=canary_test\n",
+    )?;
+    fs::write(
+        root.join("soli.toml"),
+        "[package]\nname = \"canary\"\nversion = \"0.1.0\"\n",
+    )?;
+    fs::write(root.join("tests/canary_spec.sl"), spec)?;
+    Ok(())
+}
+
+/// Give the application one controller, so the runner starts a server.
+fn add_controller(root: &Path, action: &str) -> TestResult {
+    fs::create_dir_all(root.join("app/controllers"))?;
+    fs::create_dir_all(root.join("app/views"))?;
+    fs::create_dir_all(root.join("config"))?;
+    fs::write(
+        root.join("config/routes.sl"),
+        "get(\"/\", \"home#index\")\n",
+    )?;
+    fs::write(
+        root.join("app/controllers/home_controller.sl"),
+        format!(
+            "class HomeController < Controller\n  # GET /\n  def index\n{action}\n  end\nend\n"
+        ),
+    )?;
+    Ok(())
+}
+
+fn soli_test(root: &Path, args: &[&str]) -> Result<(i32, String), Box<dyn Error>> {
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .args(["test", "tests", "--no-coverage"])
+        .args(args)
+        .current_dir(root)
+        .env_remove("SOLI_TEST_STRICT")
+        .env_remove("SOLI_REQUIRE_DB")
+        .env_remove("SOLI_TEST_SOLIDB_HOST")
+        .output()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok((output.status.code().unwrap_or(-1), text))
+}
+
+fn judge(
+    name: &str,
+    mode: &str,
+    expected: Expected,
+    (code, text): (i32, String),
+) -> Option<String> {
+    let wrong = match expected {
+        Passes => code != 0,
+        Fails(reason) => code != 1 || !text.contains(reason),
+    };
+    wrong.then(|| {
+        let wanted = match expected {
+            Passes => "to pass".to_string(),
+            Fails(reason) => format!("to fail with {reason:?}"),
+        };
+        format!("{name} ({mode}): expected {wanted}, got exit {code}\n{text}")
+    })
+}
+
+fn run_all(canaries: &[Canary]) -> TestResult {
+    let mut wrong = Vec::new();
+    for canary in canaries {
+        let dir = tempfile::tempdir()?;
+        write_app(dir.path(), canary.spec)?;
+        for (mode, flag, expected) in [
+            ("default", "--no-strict", canary.default),
+            ("--strict", "--strict", canary.strict),
+        ] {
+            let mut args = vec![flag];
+            args.extend(canary.args);
+            let outcome = soli_test(dir.path(), &args)?;
+            wrong.extend(judge(canary.name, mode, expected, outcome));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    Ok(())
+}
+
+const GOOD: &str = "describe(\"x\") do\n  test(\"adds\") do\n    assert_eq(1 + 1, 2)\n    expect(2).to_equal(2)\n  end\nend\n";
+
+#[test]
+fn a_sound_spec_passes_in_both_modes() -> TestResult {
+    run_all(&[
+        canary("sound", GOOD, Passes, Passes),
+        canary(
+            "assert_raises with a message",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises(\"nope\") do\n      nope\n    end\n  end\nend\n",
+            Passes,
+            Passes,
+        ),
+        canary(
+            "assert_raises over a thrown error",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises() do\n      throw \"late\"\n    end\n  end\nend\n",
+            Passes,
+            Passes,
+        ),
+        canary(
+            "a matcher expected to raise",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises(\"Wrong number\") do\n      expect(1).to_equal(1, 2)\n    end\n  end\nend\n",
+            Passes,
+            Passes,
+        ),
+        canary(
+            "one matcher per expect, kept in a variable",
+            "describe(\"x\") do\n  test(\"t\") do\n    kept = expect(3)\n    expect(4).to_be_greater_than(3)\n    kept.to_equal(3)\n  end\nend\n",
+            Passes,
+            Passes,
+        ),
+    ])
+}
+
+#[test]
+fn a_run_that_executes_nothing_fails_under_strict() -> TestResult {
+    run_all(&[
+        canary("empty file", "", Passes, Fails("declares no test")),
+        canary(
+            "empty describe",
+            "describe(\"x\") do\nend\n",
+            Passes,
+            Fails("declares no test"),
+        ),
+        Canary {
+            args: &["--filter", "zzzz"],
+            ..canary(
+                "filter matching nothing",
+                GOOD,
+                Passes,
+                Fails("No test ran"),
+            )
+        },
+        canary(
+            "every test skipped",
+            "describe(\"x\") do\n  test(\"t\") do\n    skip(\"later\")\n  end\nend\n",
+            Passes,
+            Fails("No test ran"),
+        ),
+    ])
+}
+
+#[test]
+fn a_folder_without_a_spec_fails_under_strict() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    fs::remove_file(dir.path().join("tests/canary_spec.sl"))?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 1, "{text}");
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_helper_file_next_to_the_specs_needs_no_test() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    fs::write(
+        dir.path().join("tests/support.sl"),
+        "def twice(n)\n  n * 2\nend\n",
+    )?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}
+
+#[test]
+fn an_assertion_that_checks_nothing_fails_under_strict() -> TestResult {
+    run_all(&[
+        canary(
+            "no assertion",
+            "describe(\"x\") do\n  test(\"t\") do\n    x = 1\n  end\nend\n",
+            Passes,
+            Fails("made no assertions"),
+        ),
+        canary(
+            "assertion swallowed by rescue",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_eq(1, 2) rescue nil\n  end\nend\n",
+            Passes,
+            Fails("made no assertions"),
+        ),
+        canary(
+            "block never called",
+            "describe(\"x\") do\n  test(\"t\") do\n    [].each { |n| assert_eq(n, 2) }\n  end\nend\n",
+            Passes,
+            Fails("made no assertions"),
+        ),
+        canary(
+            "expect without a matcher",
+            "describe(\"x\") do\n  test(\"t\") do\n    expect(1 == 2)\n    assert(true)\n  end\nend\n",
+            Passes,
+            Fails("has no matcher after it"),
+        ),
+        canary(
+            "assert_raises over a misspelt name",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises() do\n      undefined_thing_typo()\n    end\n  end\nend\n",
+            Passes,
+            Fails("a mistake in the spec"),
+        ),
+        canary(
+            "assert_raises over a misspelt member",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises() do\n      5.no_such_method_here(1)\n    end\n  end\nend\n",
+            Passes,
+            Fails("a mistake in the spec"),
+        ),
+    ])
+}
+
+#[test]
+fn a_spec_that_raises_fails_in_both_modes() -> TestResult {
+    let both = |name, spec, reason| canary(name, spec, Fails(reason), Fails(reason));
+    run_all(&[
+        both(
+            "false assertion",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_eq(1, 2)\n  end\nend\n",
+            "expected",
+        ),
+        both(
+            "assert on a value that is no Bool",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert(1)\n  end\nend\n",
+            "Bool",
+        ),
+        both(
+            "before_each raises",
+            "describe(\"x\") do\n  before_each() do\n    throw \"hook down\"\n  end\n  test(\"t\") do\n    assert(true)\n  end\nend\n",
+            "hook down",
+        ),
+        both(
+            "before_all raises",
+            "describe(\"x\") do\n  before_all() do\n    throw \"hook down\"\n  end\n  test(\"t\") do\n    assert(true)\n  end\nend\n",
+            "hook down",
+        ),
+        both(
+            "after_each raises",
+            "describe(\"x\") do\n  after_each() do\n    throw \"hook down\"\n  end\n  test(\"t\") do\n    assert(true)\n  end\nend\n",
+            "hook down",
+        ),
+        both(
+            "after_all raises",
+            "describe(\"x\") do\n  after_all() do\n    throw \"hook down\"\n  end\n  test(\"t\") do\n    assert(true)\n  end\nend\n",
+            "hook down",
+        ),
+        both(
+            "misspelt hook",
+            "describe(\"x\") do\n  befor_each() do\n    throw \"hook down\"\n  end\n  test(\"t\") do\n    assert(true)\n  end\nend\n",
+            "never runs",
+        ),
+        both(
+            "misspelt matcher",
+            "describe(\"x\") do\n  test(\"t\") do\n    expect(1).to_equall(1)\n  end\nend\n",
+            "to_equall",
+        ),
+        both(
+            "computed test name",
+            "describe(\"x\") do\n  test(\"t #{1}\") do\n    assert(true)\n  end\nend\n",
+            "string literal name",
+        ),
+        both(
+            "suite inside a false condition",
+            "if false\n  describe(\"x\") do\n    test(\"t\") do\n      assert(true)\n    end\n  end\nend\n",
+            "inside an `if`",
+        ),
+        both(
+            "syntax error",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert(true\n  end\nend\n",
+            "✗",
+        ),
+        both(
+            "failed assertion inside assert_raises",
+            "describe(\"x\") do\n  test(\"t\") do\n    assert_raises() do\n      assert_eq(1, 2)\n    end\n  end\nend\n",
+            "expected",
+        ),
+    ])
+}
+
+#[test]
+fn skipped_tests_are_listed_and_bounded() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(
+        dir.path(),
+        "describe(\"x\") do\n  test(\"a\") do\n    assert(true)\n  end\n  test(\"b\") do\n    skip(\"no printer\")\n  end\n  test(\"c\") do\n    skip(\"no printer\")\n  end\nend\n",
+    )?;
+    let (code, text) = soli_test(dir.path(), &["--strict", "--max-pending", "2"])?;
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("2 skipped: no printer"), "{text}");
+    let (code, text) = soli_test(dir.path(), &["--max-pending=1"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("--max-pending allows 1"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn strict_is_read_from_soli_toml_and_the_flag_wins() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), "describe(\"x\") do\nend\n")?;
+    let manifest = "[package]\nname = \"canary\"\nversion = \"0.1.0\"\n\n[test]\nstrict = true\n";
+    fs::write(dir.path().join("soli.toml"), manifest)?;
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 1, "{text}");
+    let (code, text) = soli_test(dir.path(), &["--no-strict"])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}
+
+const READS_ONLY_THE_RESPONSE: &str = "describe(\"x\") do\n  test(\"t\") do\n    response = get(\"/\")\n    assert_not_null(response)\n  end\nend\n";
+
+#[test]
+fn an_error_in_the_application_fails_the_test_under_strict() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    add_controller(dir.path(), "    throw \"boom in the action\"")?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("GET /: "), "{text}");
+    assert!(text.contains("boom in the action"), "{text}");
+
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 0, "{text}");
+
+    // By default too, a test that fails says what the application raised.
+    let wants_200 = "describe(\"x\") do\n  test(\"t\") do\n    assert_eq(res_status(get(\"/\")), 200)\n  end\nend\n";
+    fs::write(dir.path().join("tests/canary_spec.sl"), wants_200)?;
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("boom in the action"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_test_may_expect_the_application_to_raise() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(
+        dir.path(),
+        "describe(\"x\") do\n  test(\"allowed\") do\n    allow_server_errors()\n    assert_eq(res_status(get(\"/\")), 500)\n  end\n  test(\"raised\") do\n    assert_raises(\"boom in the action\") do\n      get(\"/\")\n    end\n  end\nend\n",
+    )?;
+    add_controller(dir.path(), "    throw \"boom in the action\"")?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 0, "{text}");
+
+    // The permission ends with the test that asked for it.
+    fs::write(
+        dir.path().join("tests/canary_spec.sl"),
+        "describe(\"x\") do\n  test(\"allowed\") do\n    allow_server_errors()\n    assert_eq(res_status(get(\"/\")), 500)\n  end\n  test(\"not allowed\") do\n    assert_not_null(get(\"/\"))\n  end\nend\n",
+    )?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("not allowed"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_500_the_application_chose_is_an_answer() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    add_controller(
+        dir.path(),
+        "    {\"status\": 500, \"headers\": {}, \"body\": \"maintenance\"}",
+    )?;
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_server_that_does_not_start_says_why() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    add_controller(dir.path(), "    render(")?;
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("The end of its log"), "{text}");
+    assert!(text.contains("home_controller.sl"), "{text}");
+    Ok(())
+}

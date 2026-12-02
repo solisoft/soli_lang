@@ -229,7 +229,9 @@ end
 
 describe("expect") do
   test("holds the value under test") do
-    assert_eq(expect(42).actual, 42)
+    expectation = expect(42)
+    assert_eq(expectation.actual, 42)
+    expectation.to_be(42)
   end
 
   test("to_have_key checks a hash's keys") do

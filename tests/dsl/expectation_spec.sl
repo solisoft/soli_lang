@@ -25,13 +25,17 @@ end
 
 describe("expect()") do
   test("holds the value under test in .actual") do
-    assert_eq(expect(42).actual, 42)
-    assert_eq(expect("hello").actual, "hello")
-    assert_null(expect(nil).actual)
+    for value in [42, "hello", nil]
+      expectation = expect(value)
+      assert_eq(expectation.actual, value)
+      expectation.to_be(value)
+    end
   end
 
   test("builds an Expectation") do
-    assert_eq(type(expect(42)), "Expectation")
+    expectation = expect(42)
+    assert_eq(type(expectation), "Expectation")
+    expectation.to_be(42)
   end
 
   test("a passing matcher returns true and counts as an assertion") do
@@ -39,7 +43,9 @@ describe("expect()") do
   end
 
   test("a matcher takes no message argument") do
-    assert_eq(failure_of(fn() { expect(1).to_be(1, "why") }), "Wrong number of arguments: expected 1, got 2")
+    assert_raises("Wrong number of arguments: expected 1, got 2") do
+      expect(1).to_be(1, "why")
+    end
   end
 end
 

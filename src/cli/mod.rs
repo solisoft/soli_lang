@@ -313,6 +313,8 @@ pub fn run() {
             filter,
             fail_fast,
             require_assertions,
+            strict,
+            max_pending,
             watch,
         } => commands::run_test(
             paths,
@@ -327,6 +329,8 @@ pub fn run() {
             filter.as_deref(),
             *fail_fast,
             *require_assertions,
+            *strict,
+            *max_pending,
             *watch,
         ),
         Command::Engine { action } => commands::run_engine(action),

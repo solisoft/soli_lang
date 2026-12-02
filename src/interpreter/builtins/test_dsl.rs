@@ -43,6 +43,37 @@ thread_local! {
     static NOT_RUN: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+thread_local! {
+    /// The `expect(...)` values no matcher has judged yet. Held strongly, so an
+    /// address is never reused by a later expectation.
+    static OPEN_EXPECTATIONS: RefCell<Vec<Rc<RefCell<crate::interpreter::value::Instance>>>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+/// Forget the expectations of a previous test. The runner calls it before each.
+pub fn clear_open_expectations() {
+    OPEN_EXPECTATIONS.with(|open| open.borrow_mut().clear());
+}
+
+/// How many expectations no matcher has judged yet.
+pub(crate) fn open_expectations() -> usize {
+    OPEN_EXPECTATIONS.with(|open| open.borrow().len())
+}
+
+/// Forget the expectations opened after there were `len`: their matcher raised,
+/// and `assert_raises` expected it to.
+pub(crate) fn truncate_open_expectations(len: usize) {
+    OPEN_EXPECTATIONS.with(|open| open.borrow_mut().truncate(len));
+}
+
+/// The first value given to `expect` since [`clear_open_expectations`] that no
+/// matcher judged, and how many there are.
+pub fn take_open_expectation() -> Option<(String, usize)> {
+    let open = OPEN_EXPECTATIONS.with(|open| std::mem::take(&mut *open.borrow_mut()));
+    let first = open.first()?.borrow().get("actual").unwrap_or(Value::Null);
+    Some((fmt_value(&first), open.len()))
+}
+
 fn mark_not_run(kind: &str, args: &[Value]) -> Result<Value, String> {
     let note = match args.first() {
         Some(Value::String(reason)) if !reason.is_empty() => format!("{kind}: {reason}"),
@@ -117,6 +148,7 @@ fn get_actual(args: &[Value]) -> Result<Value, String> {
     let this = &args[0];
 
     if let Value::Instance(inst) = this {
+        OPEN_EXPECTATIONS.with(|open| open.borrow_mut().retain(|e| !Rc::ptr_eq(e, inst)));
         if let Some(actual) = inst.borrow().get("actual") {
             return Ok(actual.clone());
         }
@@ -692,9 +724,10 @@ pub fn register_test_builtins(env: &mut Environment) {
                 let mut instance = crate::interpreter::value::Instance::new(class_rc.clone());
 
                 instance.set("actual", actual);
-                let result = Value::Instance(Rc::new(RefCell::new(instance)));
+                let expectation = Rc::new(RefCell::new(instance));
+                OPEN_EXPECTATIONS.with(|open| open.borrow_mut().push(expectation.clone()));
 
-                return Ok(result);
+                return Ok(Value::Instance(expectation));
             }
 
             Err("Expectation class not initialized".to_string())

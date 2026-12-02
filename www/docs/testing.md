@@ -470,6 +470,8 @@ soli test --filter "creates a post"   # only tests whose full name contains the 
 soli test -n checkout                 # short form; matches describe names too
 soli test --fail-fast                 # stop scheduling tests after the first failure
 soli test --require-assertions        # fail any test that makes no assertion
+soli test --strict                    # fail a run that passes without checking anything
+soli test --max-pending 3             # fail when more than 3 tests did not run
 soli test --watch                     # rerun the suite whenever a .sl / .slv file changes
 soli test --profile                   # sample the specs; hottest functions on stderr
 ```
@@ -488,6 +490,45 @@ writes `soli-profile.folded` (or `--profile-out FILE`; a `.json` name gives spee
 see [Debugging](debugging.md#profiling-scripts-and-tests). It cannot be combined with
 `--watch`, and a request spec's controllers run in the test server, which is not profiled. `--watch` (`-w`) runs the suite, then polls `app/`, `config/`, `lib/`, `db/`, `tests/` and any path you passed, and reruns it in a fresh process on every change; the other flags are passed through. Both compose with `--jobs`, `--coverage`
 and the rest.
+
+## Strict Mode
+
+A green run should prove something. `soli test --strict` fails a run that passes without
+having checked anything:
+
+| Passes by default | Under `--strict` |
+|---|---|
+| No test ran: no spec file, `--filter` matching nothing, every test skipped | the run fails (`No test ran`) |
+| A `*_spec.sl` / `*_test.sl` file that declares no test | the file fails |
+| A test that makes no assertion (as `--require-assertions`) | the test fails |
+| `expect(total == 3)` with no matcher after it | the test fails |
+| `assert_raises() do … end` satisfied by an unknown name or member, a typo most often | the test fails: name the error, `assert_raises("part of the message") do … end` |
+| A request the application failed to answer (an error nothing rescued) | the request raises, with the application's error |
+
+`soli new` turns it on in `soli.toml`; an older application adds it:
+
+```toml
+[test]
+strict = true
+```
+
+`--strict` and `--no-strict` win over the file; `SOLI_TEST_STRICT=1` applies when the file
+says nothing. A spec that expects the application to raise says so first:
+
+```soli
+test("a broken import answers 500") do
+  allow_server_errors()
+  response = get("/import")
+  assert_eq(res_status(response), 500)
+end
+```
+
+`allow_server_errors()` holds until the end of the test (call it in a `before_each` for a
+suite). A 500 the application renders itself is an answer like another, and raises nothing.
+
+Strict or not, a test that fails lists what the application raised while it ran, the summary
+groups the tests that did not run by reason, and `--max-pending N` fails a run where more than
+N did not run.
 
 ## Coverage Reporting
 

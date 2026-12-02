@@ -102,6 +102,8 @@ it — and **returns the error message** so you can assert more on it. Fails whe
 raises nothing (`expected the block to raise, but it raised nothing`) or a different
 error (`expected an error containing "timeout", got "boom"`). A failed assertion or a
 `skip` / `pending` inside the block is not taken for the expected error: it propagates.
+Under [`--strict`](testing.md#strict-mode) the block without a fragment also refuses an unknown
+name or member, which a typo raises.
 
 Keep the parentheses: a bare `assert_raises do … end` does not parse. It replaces the
 hand-rolled pattern:
@@ -383,6 +385,7 @@ soli test --fail-on-n1          # fail any request spec that triggers an N+1
 soli test --filter "lists posts" # only tests whose describe/test names match
 soli test --fail-fast           # stop after the first failing test
 soli test --require-assertions  # fail a test that makes no assertion
+soli test --strict              # fail a run that passes without checking anything
 soli test --browser             # also run browser specs
 ```
 

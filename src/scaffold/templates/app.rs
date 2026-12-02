@@ -66,6 +66,11 @@ version = "0.1.0"
 main = "app.sl"
 # soli_version = "{version}"    # minimum soli version required to run this project
 # soli_version = "={version}"   # or pin exactly: soli fetches and runs this version here
+
+# `soli test --strict`: a run that checks nothing fails (no test ran, a test
+# without an assertion, `expect` without a matcher, an unexpected 500).
+[test]
+strict = true
 "#,
         name = name,
         version = env!("CARGO_PKG_VERSION")
