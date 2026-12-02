@@ -275,7 +275,7 @@ impl SolidbSessionStore {
         session.touch();
         let result = change(&mut session);
         if let Err(e) = self.save_session(&session) {
-            eprintln!("Failed to save session: {}", e);
+            lifetime::failed("save", e);
         }
         Some(result)
     }
@@ -301,7 +301,7 @@ impl SessionStore for SolidbSessionStore {
         let session = SessionDocument::new(new_id.clone());
         match self.insert_session(&session) {
             Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-            Err(e) => eprintln!("Failed to create session: {}", e),
+            Err(e) => lifetime::failed("create", e),
         }
         new_id
     }
@@ -317,7 +317,7 @@ impl SessionStore for SolidbSessionStore {
         let session = SessionDocument::new(session_id.clone());
         match self.insert_session(&session) {
             Ok(()) => request_cache::remember(self.memo_id(), &session_id, Some(session)),
-            Err(e) => eprintln!("Failed to create session: {}", e),
+            Err(e) => lifetime::failed("create", e),
         }
         session_id
     }
@@ -371,12 +371,11 @@ impl SessionStore for SolidbSessionStore {
     fn destroy(&self, session_id: &str) {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        if let Ok(client) = self.create_client() {
-            if let Err(e) =
-                crud::without_durable_mark(|| client.delete(&self.collection, session_id))
-            {
-                eprintln!("Failed to destroy session: {}", e);
-            }
+        let deleted = self.create_client().and_then(|client| {
+            crud::without_durable_mark(|| client.delete(&self.collection, session_id))
+        });
+        if let Err(e) = deleted {
+            lifetime::failed("destroy", e);
         }
     }
 
@@ -385,6 +384,9 @@ impl SessionStore for SolidbSessionStore {
             let _guard = id_lock(old_id);
             lifetime::read_or_log(self.load_session(old_id)).flatten()
         };
+        if lifetime::failure().is_some() {
+            return old_id.to_string();
+        }
         let new_id = Uuid::new_v4().to_string();
 
         if let Some(mut session) = old_session {
@@ -394,17 +396,20 @@ impl SessionStore for SolidbSessionStore {
             session.touch();
             match self.insert_session(&session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-                Err(e) => eprintln!("Failed to create new session during regenerate: {}", e),
+                Err(e) => lifetime::failed("create", e),
             }
         } else {
             let session = SessionDocument::new(new_id.clone());
             match self.insert_session(&session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-                Err(e) => eprintln!("Failed to create session during regenerate: {}", e),
+                Err(e) => lifetime::failed("create", e),
             }
         }
 
-        self.destroy(old_id);
+        // The old session stays until the new one is written.
+        if lifetime::failure().is_none() {
+            self.destroy(old_id);
+        }
         new_id
     }
 

@@ -1154,9 +1154,11 @@ pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
             return Err(format_query_http_failure(status, &body));
         }
 
-        crate::interpreter::builtins::http_class::read_capped_text_async(resp)
+        let text = crate::interpreter::builtins::http_class::read_capped_text_async(resp)
             .await
-            .map_err(|e| format!("Read error: {}", e))
+            .map_err(|e| format!("Read error: {}", e))?;
+        whole_json_object(&text)?;
+        Ok(text)
     })
     .map(|text| Value::String(text.into()));
 
@@ -1480,6 +1482,25 @@ fn solidb_scheme_host() -> &'static (String, String) {
     })
 }
 
+/// The JSON of a successful answer. Only a 204 may be empty: an empty 200 is
+/// not SoliDB's, and read as "done" it answered `true` for a write nobody made.
+fn answered_json(status: reqwest::StatusCode, text: &str) -> Result<serde_json::Value, String> {
+    if text.is_empty() && status == reqwest::StatusCode::NO_CONTENT {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(text).map_err(|e| format!("JSON error: {}", e))
+}
+
+/// The text of an answer handed on without being parsed, checked at both ends:
+/// a proxy's page, or a listing that stops in the middle, is not one.
+fn whole_json_object(text: &str) -> Result<(), String> {
+    let text = text.trim();
+    if text.starts_with('{') && text.ends_with('}') {
+        return Ok(());
+    }
+    Err("JSON error: the answer is not a JSON object".to_string())
+}
+
 /// Generic JSON request against a database-scoped API path (used by the
 /// columnar/vector/geo model layers). `path_suffix` is appended to
 /// `/_api/database/{db}` (so pass e.g. "/columnar/page_views/insert").
@@ -1524,16 +1545,11 @@ pub fn exec_db_api_request(
         .map_err(|e| format!("HTTP error: {}", e))?;
 
         let status = resp.status();
-        let text = crate::interpreter::builtins::http_class::read_capped_text_async(resp)
-            .await
-            .unwrap_or_default();
+        let text = crate::interpreter::builtins::http_class::read_capped_text_async(resp).await;
         if !status.is_success() {
-            return Err(format!("{} - {}", status, text));
+            return Err(format!("{} - {}", status, text.unwrap_or_default()));
         }
-        if text.is_empty() {
-            return Ok(serde_json::Value::Null);
-        }
-        serde_json::from_str(&text).map_err(|e| format!("invalid JSON response: {}", e))
+        answered_json(status, &text?)
     })
 }
 
@@ -1884,11 +1900,7 @@ fn exec_document_request_with_headers(
             .text()
             .await
             .map_err(|e| format!("Read error: {}", e))?;
-        if text.is_empty() {
-            Ok(serde_json::Value::Null)
-        } else {
-            serde_json::from_str(&text).map_err(|e| format!("JSON error: {}", e))
-        }
+        answered_json(status, &text)
     })
 }
 

@@ -22,15 +22,40 @@
 //!   sessions piled up for good, and any public page that writes the session
 //!   let an anonymous client fill the disk or the collection.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-/// What a store read, or `None` when the store did not answer: the request goes
-/// on as an anonymous one, and the log says why.
+crate::request_local! {
+    /// What the session store failed to do in this request, if anything.
+    static FAILURE: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// The store could not `action` a session: say it in the log, and to the call
+/// that asked ([`failure`]).
+pub(crate) fn failed(action: &str, error: impl std::fmt::Display) {
+    let message = format!("Failed to {action} a session: {error}");
+    eprintln!("{message}");
+    FAILURE.with(|f| {
+        f.borrow_mut().get_or_insert(message);
+    });
+}
+
+/// The failure recorded since the last [`clear_failure`]. A store that failed
+/// once in a request is not asked again in it: a store that hangs would cost
+/// its timeout at each call.
+pub(crate) fn failure() -> Option<String> {
+    FAILURE.with(|f| f.borrow().clone())
+}
+
+pub(crate) fn clear_failure() {
+    FAILURE.with(|f| f.borrow_mut().take());
+}
+
+/// What a store read, or `None` when the store did not answer. The failure is
+/// recorded: no session and no answer are not the same thing to the caller.
 pub(crate) fn read_or_log<T>(outcome: Result<T, String>) -> Option<T> {
-    outcome
-        .inspect_err(|e| eprintln!("Failed to read a session: {e}"))
-        .ok()
+    outcome.inspect_err(|e| failed("read", e)).ok()
 }
 
 const LOCK_STRIPES: usize = 256;

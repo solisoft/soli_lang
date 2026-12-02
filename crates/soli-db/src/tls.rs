@@ -256,21 +256,17 @@ mod pg {
 
     type Inner = MakeRustlsConnect;
 
-    /// The connector handed to every Postgres connection.
+    /// The connector handed to every Postgres connection, so the pool, the
+    /// maintenance connection and `db.execute` share a single `PgPool` type.
     ///
-    /// One type covers both worlds so the pool, the maintenance connection and
-    /// `db.execute` all share a single `PgPool` type. The `None` arm is only
-    /// reachable in `sslmode=disable`, where `tokio_postgres` returns the raw
-    /// stream without ever asking the connector for anything.
+    /// `sslmode=disable` has one too: `tokio_postgres` makes it before it looks
+    /// at the mode, then returns the raw stream without using it.
     #[derive(Clone)]
-    pub struct MaybeTls(Option<Inner>);
+    pub struct MaybeTls(Inner);
 
     impl std::fmt::Debug for MaybeTls {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(match self.0 {
-                Some(_) => "MaybeTls(rustls)",
-                None => "MaybeTls(disabled)",
-            })
+            f.write_str("MaybeTls")
         }
     }
 
@@ -280,25 +276,19 @@ mod pg {
         type Error = String;
 
         fn make_tls_connect(&mut self, domain: &str) -> Result<Self::TlsConnect, Self::Error> {
-            match self.0.as_mut() {
-                // Spelled out so the delegate resolves against `Socket` rather
-                // than an inferred stream type.
-                Some(inner) => <Inner as MakeTlsConnect<Socket>>::make_tls_connect(inner, domain)
-                    .map_err(|never| match never {}),
-                None => Err("TLS is disabled for this connection (sslmode=disable)".to_string()),
-            }
+            // Spelled out so the delegate resolves against `Socket` rather
+            // than an inferred stream type.
+            <Inner as MakeTlsConnect<Socket>>::make_tls_connect(&mut self.0, domain)
+                .map_err(|never| match never {})
         }
     }
 
     /// Build the connector for `config`.
     pub fn connector(config: &SslConfig) -> Result<MaybeTls, String> {
-        if !config.mode().encrypts() {
-            return Ok(MaybeTls(None));
+        if config.mode().encrypts() {
+            check_root_cert(config)?;
         }
-        check_root_cert(config)?;
-        Ok(MaybeTls(Some(MakeRustlsConnect::new(client_config(
-            config,
-        )?))))
+        Ok(MaybeTls(MakeRustlsConnect::new(client_config(config)?)))
     }
 
     /// The rustls client config for a mode: which verifier, and which roots.
@@ -494,19 +484,13 @@ mod pg {
         }
 
         #[test]
-        fn disable_builds_a_connector_that_refuses_to_be_used() {
-            let mut tls = connector(&cfg(SslMode::Disable)).expect("connector");
-            // Unreachable in Disable mode (tokio-postgres short-circuits), but
-            // if it ever were reached it must fail loudly, never silently.
-            let Err(err) = tls.make_tls_connect("example.com") else {
-                panic!("a disabled connector must not hand out a TLS connect");
-            };
-            assert!(err.contains("sslmode=disable"), "{err}");
-        }
-
-        #[test]
-        fn every_encrypting_mode_builds_a_usable_connector() {
-            for mode in [SslMode::Prefer, SslMode::Require, SslMode::VerifyFull] {
+        fn every_mode_builds_a_usable_connector() {
+            for mode in [
+                SslMode::Disable,
+                SslMode::Prefer,
+                SslMode::Require,
+                SslMode::VerifyFull,
+            ] {
                 let mut tls = connector(&cfg(mode)).unwrap_or_else(|e| panic!("{mode:?}: {e}"));
                 assert!(
                     tls.make_tls_connect("example.com").is_ok(),

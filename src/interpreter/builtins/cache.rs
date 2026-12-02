@@ -47,12 +47,17 @@ pub(crate) fn cache_set_impl(key: &str, value: &Value, ttl: Option<u64>) -> Resu
 }
 
 pub(crate) fn cache_get_impl(key: &str) -> Result<Value, String> {
-    let pkey = prefixed_key(key);
-    match solikv_get(&pkey)? {
-        None => Ok(Value::Null),
-        Some(s) => crate::interpreter::value::parse_json(&s)
-            .map_err(|e| format!("Cache deserialization error: {}", e)),
-    }
+    Ok(cached_value(key)?.unwrap_or(Value::Null))
+}
+
+/// What the key holds, `None` when there is no such key.
+fn cached_value(key: &str) -> Result<Option<Value>, String> {
+    solikv_get(&prefixed_key(key))?
+        .map(|s| {
+            crate::interpreter::value::parse_json(&s)
+                .map_err(|e| format!("Cache deserialization error: {}", e))
+        })
+        .transpose()
 }
 
 fn cache_has_impl(key: &str) -> Result<Value, String> {
@@ -166,14 +171,22 @@ pub fn fetch(
     let mut block = None;
     for arg in &arguments[1..] {
         match arg {
-            Value::Int(seconds) => ttl = Some(*seconds as u64),
+            Value::Int(seconds) if *seconds > 0 => ttl = Some(*seconds as u64),
             Value::Function(_) | Value::VmClosure(_) => block = Some(arg.clone()),
-            _ => {}
+            other => {
+                return Err(RuntimeError::type_error(
+                    format!(
+                        "Cache.fetch() expects a positive Int TTL in seconds, then a block, got {}",
+                        other.type_name()
+                    ),
+                    span,
+                ))
+            }
         }
     }
 
-    let cached = cache_get_impl(key).map_err(general)?;
-    if !matches!(cached, Value::Null) {
+    // A key that holds `nil` is a hit.
+    if let Some(cached) = cached_value(key).map_err(general)? {
         return Ok(cached);
     }
     let Some(block) = block else {

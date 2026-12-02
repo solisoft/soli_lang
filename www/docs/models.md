@@ -730,7 +730,7 @@ field or an aggregate alias).
 
 ## Query timeouts
 
-Every read reaches SoliDB over HTTP, and that client gives a request **10 seconds**.
+A request to SoliDB, over HTTP or its driver, has **10 seconds**.
 The limit is deliberately tight — it is the backstop that keeps a stalled
 connection from pinning a worker — but a genuine long-running query outgrows it:
 a report over a large collection, a multi-aggregate `group_by`, a `db:import`-sized
@@ -758,6 +758,8 @@ let rows = Order
 - **Scoped to the one query.** The override is installed for that request and
   reverted as soon as it finishes, including on error — it never leaks into the
   next query.
+- **SoliDB only.** A SQL connection runs the query without a limit of Soli's: set
+  one on the server (Postgres `statement_timeout`, MySQL `max_execution_time`).
 - **Lower it too.** Nothing stops `.timeout(2)` on a query you would rather see
   fail fast than have a user wait on.
 

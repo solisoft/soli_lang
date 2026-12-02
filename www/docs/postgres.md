@@ -198,6 +198,7 @@ Introspection uses `information_schema`. Generated keys (`BIGSERIAL`,
 
 ## Honest limits
 
+- **Opening a connection takes at most 10 seconds**, greeting and TLS included (`connect_timeout` in the URL changes the TCP part), and a server that is gone without a word is noticed within a minute, under a query too (TCP keepalives). A query itself has no limit: `.timeout(secs)` is SoliDB's, set `statement_timeout` on the server.
 - **No graph, vector, fulltext, geo, columnar, timeseries, or raw SDBQL.** Those
   stay on SoliDB. Use `Model.find_by_sql` for SQL the portable surface cannot
   express.

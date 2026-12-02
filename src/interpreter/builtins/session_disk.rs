@@ -11,10 +11,9 @@ use uuid::Uuid;
 use super::session::SessionStore;
 use super::session_lifetime::{self as lifetime, id_lock};
 
-/// The store answers no error: the write is lost, and the log says why.
 fn report(action: &str, outcome: std::io::Result<()>) {
     if let Err(e) = outcome {
-        eprintln!("Failed to {action} a session file: {e}");
+        lifetime::failed(action, e);
     }
 }
 
@@ -124,9 +123,16 @@ impl DiskSessionStore {
 
     fn load_session(&self, session_id: &str) -> Option<SessionFile> {
         let path = self.session_path(session_id)?;
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|content| serde_json::from_str(&content).ok())
+        match fs::read_to_string(&path) {
+            Ok(content) => serde_json::from_str(&content)
+                .inspect_err(|e| eprintln!("Session file {}: {e}", path.display()))
+                .ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                lifetime::failed("read", e);
+                None
+            }
+        }
     }
 
     fn save_session(&self, session_id: &str, session: &SessionFile) -> std::io::Result<()> {
@@ -279,6 +285,9 @@ impl SessionStore for DiskSessionStore {
     fn regenerate(&self, old_id: &str) -> String {
         let _guard = id_lock(old_id);
         let old_session = self.load_session(old_id);
+        if lifetime::failure().is_some() {
+            return old_id.to_string();
+        }
         let new_id = Uuid::new_v4().to_string();
 
         if let Some(mut session) = old_session {
@@ -292,7 +301,10 @@ impl SessionStore for DiskSessionStore {
             report("save", self.save_session(&new_id, &session));
         }
 
-        report("delete", self.delete_session_file(old_id));
+        // The old session stays until the new one is written.
+        if lifetime::failure().is_none() {
+            report("delete", self.delete_session_file(old_id));
+        }
         new_id
     }
 
@@ -302,7 +314,9 @@ impl SessionStore for DiskSessionStore {
                 if let Some(session) = self.load_session(&id) {
                     if !self.is_live(&session) {
                         let _guard = id_lock(&id);
-                        report("delete", self.delete_session_file(&id));
+                        if let Err(e) = self.delete_session_file(&id) {
+                            eprintln!("Session cleanup failed: {e}");
+                        }
                     }
                 }
             }

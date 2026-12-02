@@ -40,11 +40,13 @@
 //! Queries need that server fix; see `query_enabled()`.
 
 use std::cell::RefCell;
+use std::future::Future;
+use std::time::Duration;
 
 use serde_json::Value;
 use solidb_client::{DriverError, SoliDBClient};
 
-use crate::hooks::{block_on_db, db_scheme_and_host, get_database_name};
+use crate::hooks::{block_on_db, current_db_timeout, db_scheme_and_host, get_database_name};
 
 /// Connections per worker: one. A worker runs one request at a time and every
 /// call blocks on `block_on_db`, so it never has two commands in flight; the
@@ -191,6 +193,9 @@ pub enum DriverFailure {
     /// The connection failed. The worker's client is dropped so the next call
     /// connects again.
     Connection(String),
+    /// No answer within the time allowed. Whether a write was applied is not
+    /// known. The client is dropped: the answer may still come on its socket.
+    Timeout(Duration),
 }
 
 impl DriverFailure {
@@ -204,6 +209,7 @@ impl DriverFailure {
                 serde_json::json!({ "error": message })
             ),
             DriverFailure::Connection(message) => format!("HTTP error: {message}"),
+            DriverFailure::Timeout(limit) => timed_out(*limit),
         }
     }
 
@@ -216,8 +222,16 @@ impl DriverFailure {
                 serde_json::json!({ "error": message })
             ),
             DriverFailure::Connection(message) => format!("HTTP error: {message}"),
+            DriverFailure::Timeout(limit) => timed_out(*limit),
         }
     }
+}
+
+fn timed_out(limit: Duration) -> String {
+    format!(
+        "HTTP error: SoliDB did not answer within {} s: operation timed out",
+        limit.as_secs_f64()
+    )
 }
 
 fn classify(error: DriverError) -> DriverFailure {
@@ -297,7 +311,7 @@ fn with_client<T>(
     let mut client = match taken {
         Some(client) => client,
         None => {
-            let connected = block_on_db(async {
+            let connect = async {
                 let addr = driver_addr()?;
                 let mut client = SoliDBClient::connect_with_pool(&addr, POOL_SIZE)
                     .await
@@ -309,6 +323,17 @@ fn with_client<T>(
                     .await
                     .map_err(DriverUnavailable::Failed)?;
                 Ok::<_, DriverUnavailable>(client)
+            };
+            let limit = current_db_timeout().map_or(CONNECT_TIMEOUT, |t| t.min(CONNECT_TIMEOUT));
+            let connected = block_on_db(async move {
+                tokio::time::timeout(limit, connect)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(DriverUnavailable::Failed(format!(
+                            "no driver connection within {} s",
+                            limit.as_secs_f64()
+                        )))
+                    })
             });
             match connected {
                 Ok(client) => client,
@@ -327,7 +352,10 @@ fn with_client<T>(
     let outcome = f(&mut client);
     // A call whose connection failed drops the client: the next one connects
     // afresh. Otherwise it goes back with the idle ones.
-    if !matches!(outcome, Err(DriverFailure::Connection(_))) {
+    if !matches!(
+        outcome,
+        Err(DriverFailure::Connection(_) | DriverFailure::Timeout(_))
+    ) {
         CLIENT.with(|cell| {
             let mut slot = cell.borrow_mut();
             match slot.as_mut() {
@@ -340,7 +368,27 @@ fn with_client<T>(
     Some(outcome)
 }
 
-/// A read whose connection failed is asked again over HTTP. A write is not:
+/// How long one command may take: the query's `.timeout(secs)`, or the 10 s of
+/// the HTTP client. Without one, a SoliDB that accepted the connection and did
+/// not answer held the worker for good.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long connecting and authenticating may take, as for the HTTP client.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Run one command within its time.
+fn run<T>(command: impl Future<Output = Result<T, DriverError>>) -> Result<T, DriverFailure> {
+    let limit = current_db_timeout().unwrap_or(COMMAND_TIMEOUT);
+    block_on_db(async move {
+        match tokio::time::timeout(limit, command).await {
+            Ok(outcome) => outcome.map_err(classify),
+            Err(_) => Err(DriverFailure::Timeout(limit)),
+        }
+    })
+}
+
+/// A read whose connection failed is asked again over HTTP. One that ran out
+/// of time is not: it would wait as long again. A write is not:
 /// the server may have applied it before the socket went, and HTTP reports a
 /// dropped connection as an error too.
 fn read_or_http<T>(outcome: Option<Result<T, DriverFailure>>) -> Option<Result<T, DriverFailure>> {
@@ -363,14 +411,7 @@ pub fn try_bulk_insert(
 ) -> Option<Result<usize, DriverFailure>> {
     let coll = collection.to_string();
     let db = get_database_name();
-    with_client(move |client| {
-        block_on_db(async move {
-            client
-                .bulk_insert(&db, &coll, documents)
-                .await
-                .map_err(classify)
-        })
-    })
+    with_client(move |client| run(async move { client.bulk_insert(&db, &coll, documents).await }))
 }
 
 /// Insert one document. `None` means "not handled — use HTTP".
@@ -386,12 +427,7 @@ pub fn try_insert(
     );
     let db = get_database_name();
     with_client(move |client| {
-        block_on_db(async move {
-            client
-                .insert(&db, &coll, key.as_deref(), doc)
-                .await
-                .map_err(classify)
-        })
+        run(async move { client.insert(&db, &coll, key.as_deref(), doc).await })
     })
 }
 
@@ -403,7 +439,7 @@ pub fn try_update(
     let (coll, k, doc) = (collection.to_string(), document_key(key), document.clone());
     let db = get_database_name();
     with_client(move |client| {
-        block_on_db(async move {
+        run(async move {
             // `merge` is passed false to mirror the HTTP path's PUT, but the two
             // agree either way: SoliDB merges on both. Verified directly —
             // `PUT /document/wposts/k` with `{"views":42}` leaves the row's other
@@ -414,10 +450,7 @@ pub fn try_update(
             // `document` to `live_query::notify_change` on that basis. If PUT
             // merges, a partial update hands live-query matching a partial row.
             // Pre-existing on the HTTP path; this transport does not change it.
-            client
-                .update(&db, &coll, &k, doc, false)
-                .await
-                .map_err(classify)
+            client.update(&db, &coll, &k, doc, false).await
         })
     })
 }
@@ -426,13 +459,7 @@ pub fn try_delete(collection: &str, key: &str) -> Option<Result<Value, DriverFai
     let (coll, k) = (collection.to_string(), document_key(key));
     let db = get_database_name();
     with_client(move |client| {
-        block_on_db(async move {
-            client
-                .delete(&db, &coll, &k)
-                .await
-                .map(|()| Value::Null)
-                .map_err(classify)
-        })
+        run(async move { client.delete(&db, &coll, &k).await.map(|()| Value::Null) })
     })
 }
 
@@ -440,7 +467,7 @@ pub fn try_get(collection: &str, key: &str) -> Option<Result<Value, DriverFailur
     let (coll, k) = (collection.to_string(), document_key(key));
     let db = get_database_name();
     read_or_http(with_client(move |client| {
-        block_on_db(async move { client.get(&db, &coll, &k).await.map_err(classify) })
+        run(async move { client.get(&db, &coll, &k).await })
     }))
 }
 
@@ -469,12 +496,7 @@ pub fn try_query(
     // cursor payload does — otherwise the diagnostic only uncached one arm.
     let cache = !no_query_cache();
     read_or_http(with_client(move |client| {
-        block_on_db(async move {
-            client
-                .query_with_cache(&db, &q, bind_vars, cache)
-                .await
-                .map_err(classify)
-        })
+        run(async move { client.query_with_cache(&db, &q, bind_vars, cache).await })
     }))
 }
 
@@ -493,11 +515,10 @@ pub fn try_query_values(
     let db = get_database_name();
     let cache = !no_query_cache();
     read_or_http(with_client(move |client| {
-        block_on_db(async move {
+        run(async move {
             client
                 .query_as::<crate::interpreter::value::Value>(&db, &q, bind_vars, cache)
                 .await
-                .map_err(classify)
         })
     }))
 }
@@ -556,7 +577,9 @@ mod tests {
         for (message, expected) in cases {
             match server(message) {
                 DriverFailure::Server { status, .. } => assert_eq!(status, expected, "{message}"),
-                DriverFailure::Connection(_) => panic!("{message} read as a connection failure"),
+                DriverFailure::Connection(_) | DriverFailure::Timeout(_) => {
+                    panic!("{message} read as a connection failure")
+                }
             }
         }
     }

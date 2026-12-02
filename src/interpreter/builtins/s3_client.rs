@@ -159,6 +159,7 @@ impl S3Client {
         let body = self
             .send_text("GET", "", "", &[], &[], Payload::Empty)
             .await?;
+        whole_listing(&body, "ListAllMyBucketsResult")?;
         Ok(xml_texts(&body, "Name"))
     }
 
@@ -284,6 +285,7 @@ impl S3Client {
         let body = self
             .send_text("GET", bucket, "", &query, &[], Payload::Empty)
             .await?;
+        whole_listing(&body, "ListBucketResult")?;
         let truncated = xml_texts(&body, "IsTruncated").first().map(String::as_str) == Some("true");
         let next_token = xml_texts(&body, "NextContinuationToken")
             .into_iter()
@@ -796,6 +798,37 @@ fn signature(
 // ---------------------------------------------------------------------------
 // XML
 // ---------------------------------------------------------------------------
+
+/// Refuse an answer that is not a whole `<root>` document: a proxy's page, or
+/// a listing that stops in the middle, read as an empty or a shorter bucket.
+fn whole_listing(xml: &str, root: &str) -> Result<(), String> {
+    let mut reader = Reader::from_str(xml);
+    let mut depth = 0usize;
+    let mut seen = false;
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                if depth == 0 && e.local_name().as_ref() != root.as_bytes() {
+                    break;
+                }
+                depth += 1;
+                seen = true;
+            }
+            Ok(Event::Empty(e)) if depth == 0 => {
+                if e.local_name().as_ref() != root.as_bytes() {
+                    break;
+                }
+                seen = true;
+            }
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) if seen && depth == 0 => return Ok(()),
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(format!("S3 answered something else than a {root}: {e}")),
+            Ok(_) => {}
+        }
+    }
+    Err(format!("S3 answered something else than a {root}"))
+}
 
 /// The text of every element named `tag`, in document order. Entities are
 /// resolved; an unknown entity is dropped (there is no DTD to define one).

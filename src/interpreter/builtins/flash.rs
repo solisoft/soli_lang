@@ -31,7 +31,7 @@ use std::cell::RefCell;
 use serde_json::{json, Value as JsonValue};
 
 use crate::interpreter::builtins::session::{
-    get_current_session_id, get_current_store, write_session_value,
+    get_current_session_id, on_store, write_session_value,
 };
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{NativeFunction, Value};
@@ -69,29 +69,29 @@ fn message(name: &str, args: &[Value]) -> Result<JsonValue, String> {
     Ok(json!({ "type": kind, "message": value_to_json(&args[1])? }))
 }
 
-fn queued() -> Vec<JsonValue> {
+fn queued() -> Result<Vec<JsonValue>, String> {
     let Some(id) = get_current_session_id() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    match get_current_store().get(&id, SESSION_KEY) {
+    Ok(match on_store(|store| store.get(&id, SESSION_KEY))? {
         Some(JsonValue::Array(list)) => list,
         _ => Vec::new(),
-    }
+    })
 }
 
 /// Take the session's queue on the first call, then answer from the request.
-fn take_queue() -> Vec<JsonValue> {
+fn take_queue() -> Result<Vec<JsonValue>, String> {
     if let Some(taken) = TAKEN.with(|t| t.borrow().clone()) {
-        return taken;
+        return Ok(taken);
     }
-    let taken = queued();
+    let taken = queued()?;
     if let Some(id) = get_current_session_id() {
         if !taken.is_empty() {
-            get_current_store().delete(&id, SESSION_KEY);
+            on_store(|store| store.delete(&id, SESSION_KEY))?;
         }
     }
     TAKEN.with(|t| *t.borrow_mut() = Some(taken.clone()));
-    taken
+    Ok(taken)
 }
 
 pub fn register_flash_builtins(env: &mut Environment) {
@@ -100,9 +100,9 @@ pub fn register_flash_builtins(env: &mut Environment) {
         "flash".to_string(),
         Value::NativeFunction(NativeFunction::new("flash", Some(2), |args| {
             let entry = message("flash", args)?;
-            let mut list = queued();
+            let mut list = queued()?;
             list.push(entry);
-            write_session_value(SESSION_KEY, JsonValue::Array(list));
+            write_session_value(SESSION_KEY, JsonValue::Array(list))?;
             crate::template::response_cache::mark_response_dirty();
             Ok(Value::Null)
         })),
@@ -126,7 +126,7 @@ pub fn register_flash_builtins(env: &mut Environment) {
     env.define(
         "flashes".to_string(),
         Value::NativeFunction(NativeFunction::new("flashes", Some(0), |_args| {
-            let mut list = take_queue();
+            let mut list = take_queue()?;
             NOW.with(|n| list.extend(n.borrow().iter().cloned()));
             Ok(json_to_value(&JsonValue::Array(list)))
         })),

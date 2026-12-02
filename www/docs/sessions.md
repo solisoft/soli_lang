@@ -285,6 +285,7 @@ use a server-side driver (`solidb`, `solikv`, `disk`) instead.
 - **Session files are private.** The `disk` driver writes each session to a
   temporary file and renames it (`0600`, in a `0700` directory), so a reader
   never sees half a file and other local users read nothing.
+- **A store that does not answer is an error.** A request that uses its session raises (a 500, in the log): `session_get`, `session_set`, `session_destroy`, `session_regenerate`, the flash, `csrf_token()` and the check of a CSRF token. A page that does not use the session is served. Through 2.46.0 the visitor was served as signed out, and what was written was lost. `session_regenerate` keeps the old session until the new one is written.
 
 ## Readiness and zero-downtime deploys
 

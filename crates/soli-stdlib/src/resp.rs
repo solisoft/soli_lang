@@ -5,6 +5,9 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// The largest value read, SoliKV's own limit: a length out of a broken answer
+/// is not allocated.
+const MAX_BULK: i64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum RespValue {
@@ -60,16 +63,18 @@ fn read_line(reader: &mut BufReader<&TcpStream>) -> Result<String, String> {
     reader
         .read_line(&mut line)
         .map_err(|e| format!("RESP read error: {}", e))?;
-    if line.ends_with("\r\n") {
-        line.truncate(line.len() - 2);
+    // The connection closed inside the line: `:12` is not the answer `:1234`.
+    if !line.is_empty() && !line.ends_with("\r\n") {
+        return Err("SoliKV closed the connection inside its answer".to_string());
     }
+    line.truncate(line.len().saturating_sub(2));
     Ok(line)
 }
 
 fn read_resp(reader: &mut BufReader<&TcpStream>) -> Result<RespValue, String> {
     let line = read_line(reader)?;
     if line.is_empty() {
-        return Err("RESP: empty response".to_string());
+        return Err("SoliKV closed the connection without an answer".to_string());
     }
 
     let (prefix, payload) = line.split_at(1);
@@ -89,12 +94,18 @@ fn read_resp(reader: &mut BufReader<&TcpStream>) -> Result<RespValue, String> {
             if len < 0 {
                 return Ok(RespValue::Null);
             }
+            if len > MAX_BULK {
+                return Err(format!("RESP: a {len} byte value is over the limit"));
+            }
             let len = len as usize;
             let mut buf = vec![0u8; len + 2]; // +2 for \r\n
             reader
                 .read_exact(&mut buf)
                 .map_err(|e| format!("RESP bulk read error: {}", e))?;
-            buf.truncate(len); // drop trailing \r\n
+            if buf[len..] != *b"\r\n" {
+                return Err("RESP: a value of another length than announced".to_string());
+            }
+            buf.truncate(len);
             let s = String::from_utf8(buf).map_err(|e| format!("RESP UTF-8 error: {}", e))?;
             Ok(RespValue::BulkString(s))
         }
@@ -105,7 +116,8 @@ fn read_resp(reader: &mut BufReader<&TcpStream>) -> Result<RespValue, String> {
             if count < 0 {
                 return Ok(RespValue::Null);
             }
-            let mut items = Vec::with_capacity(count as usize);
+            // The count is the server's word, not a size to allocate.
+            let mut items = Vec::with_capacity(count.min(1024) as usize);
             for _ in 0..count {
                 items.push(read_resp(reader)?);
             }
@@ -113,6 +125,21 @@ fn read_resp(reader: &mut BufReader<&TcpStream>) -> Result<RespValue, String> {
         }
         _ => Err(format!("RESP: unknown type byte '{}'", prefix)),
     }
+}
+
+/// Whether an idle connection can carry a command. One the server closed (a
+/// restart, an idle limit) accepts the write and fails at the read, when
+/// nobody can tell whether the command ran; one with bytes to read holds the
+/// answer of another command.
+fn still_open(conn: &TcpStream) -> bool {
+    if conn.set_nonblocking(true).is_err() {
+        return false;
+    }
+    let idle = matches!(
+        conn.peek(&mut [0u8; 1]),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    );
+    idle && conn.set_nonblocking(false).is_ok()
 }
 
 pub struct RespPool {
@@ -135,13 +162,20 @@ impl RespPool {
     fn create_connection(&self) -> Result<TcpStream, String> {
         use std::net::ToSocketAddrs;
         let addr_str = format!("{}:{}", self.host, self.port);
-        let sock_addr = addr_str
+        // Each address in turn: `localhost` is often ::1 first, and a SoliKV
+        // bound to 127.0.0.1 refuses there.
+        let mut stream = Err(format!("SoliKV: no addresses for '{}'", addr_str));
+        for sock_addr in addr_str
             .to_socket_addrs()
             .map_err(|e| format!("SoliKV resolve error '{}': {}", addr_str, e))?
-            .next()
-            .ok_or_else(|| format!("SoliKV: no addresses for '{}'", addr_str))?;
-        let stream = TcpStream::connect_timeout(&sock_addr, CONNECT_TIMEOUT)
-            .map_err(|e| format!("SoliKV connect error ({}): {}", addr_str, e))?;
+        {
+            stream = TcpStream::connect_timeout(&sock_addr, CONNECT_TIMEOUT)
+                .map_err(|e| format!("SoliKV connect error ({}): {}", addr_str, e));
+            if stream.is_ok() {
+                break;
+            }
+        }
+        let stream = stream?;
 
         stream
             .set_read_timeout(Some(IO_TIMEOUT))
@@ -171,8 +205,10 @@ impl RespPool {
 
     fn get(&self) -> Result<TcpStream, String> {
         if let Ok(mut pool) = self.connections.lock() {
-            if let Some(conn) = pool.pop() {
-                return Ok(conn);
+            while let Some(conn) = pool.pop() {
+                if still_open(&conn) {
+                    return Ok(conn);
+                }
             }
         }
         self.create_connection()

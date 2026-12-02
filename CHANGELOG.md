@@ -8,6 +8,7 @@
 - **`soli test --engine vm`** runs the specs on the bytecode VM, the engine production uses, instead of the tree-walker. Under `--strict`, an action that fails on the VM and is answered by the interpreter's re-run fails the spec that sent the request. **`--known-failures FILE`** lists the tests allowed to fail; a listed test that passes, or no longer exists, fails the run. Soli's own suite runs on both engines in CI: 252 of its 4,860 tests failed on the VM, 113 still do and are listed in `tests/vm-known-failures.txt`.
 
 ### Changed
+- **A session store that does not answer raises.** A request that reads or writes its session (the flash and the CSRF token included) is a 500; the visitor was served as signed out, and the writes were lost. A page that does not use the session is served. `session_regenerate` deleted the old session even when the new one could not be written.
 - **A database that fails raises from every model call.** `create`, `save`, `update` and `create_many` put a connection error, refused credentials, a 5xx or a transaction's conflict in `_errors` (or `errors`), as if the user had typed something wrong: they now raise. `_errors` keeps what the database refused of the data: a constraint, a value the column cannot hold. `Model.all`, `all_json`, `live_where` and `shortest_path` answered an `"Error: …"` string; `.similar` and `graph_rag` answered an empty or partial list, `.where(…).paginate` a `total` of 0, and `create_many` in a transaction or on a column table dropped the rows that failed. All raise. `@sdbql{}` still answers its documented `"Error: …"` string. `db_query_raw` and `db_query_hardcoded` raise too.
 - **A call refuses what it does not read, on both engines.** It was accepted and ignored.
   - A class without a constructor raises for positional arguments: `Ledger.new(3)` built an empty one, as did a class whose constructor was written `def initialize`.
@@ -21,13 +22,19 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **`S3.list_objects` and `S3.list_buckets` raise for an answer that is not a listing;** a proxy's page or half a listing answered `[]`.
+- **`Cache.fetch` takes a cached `nil` for a hit;** it ran the block again. A TTL that is not a positive Int raises: `"60"` was ignored, `-1` was a TTL without end.
+- **SoliKV.** An answer cut in the middle was read as a whole one (`:12` of `:1234`); a length out of a broken answer was allocated; after a restart of SoliKV, up to 32 calls failed on its closed connections; `localhost` was tried on its first address only.
+- **Opening a Postgres or MySQL connection takes at most 10 s,** greeting included, and a dead server is noticed under a query: nothing ended either.
+- **`sslmode=disable` on Postgres** made every connection fail ("TLS is disabled for this connection").
+- **An empty or cut answer in place of SoliDB's is an error.** An empty 200 made `create` and `save` answer `true`; `all_json` and `db_query_raw` handed a proxy's HTML page, or half a listing, to the client.
+- **A SoliDB that takes the connection and does not answer gives the worker back,** after 10 s or the query's `.timeout`. The driver had no limit: the worker was held for good. The login it falls back on took 30 s, with the other workers waiting behind it: 5 s.
 - **`send` checks the arity and fills the defaults, on the tree-walker too.** An argument too many was dropped, one missing left its parameter unbound, and a static method called through it had no `this`.
 - **A missing argument reports how many are required on the VM,** as on the tree-walker: `def f(a, b = 2)` called with none said "expected 2".
 - **A `before_action` or `after_action` written as a block is as old as its controller, on both engines.** It rebound any global of the worker, one a later file bound included, so `current = …` in a hook stayed for the next request; run by the interpreter, it also left `req`, `response`, `this`, `__handler` and `__result` among the globals.
 - **A counter cache whose parent is on another connection** was written on the child's: the count never moved. One that cannot be written is logged (`counter cache: posts/1.comments_count is off by 1`); it was dropped.
 - **`soli db:migrate` names what it skips.** A file of `db/migrations` that is not `<version>_<name>.sl` was skipped without a word, and one that cannot be read ran on the default connection; it stops the run. `_name.sl` was a migration of version "".
 - **A coverage report that cannot be written fails `soli test`;** it exited 0, saying where the report was.
-- **A session store that does not answer, or a session file that cannot be written or deleted, is logged** (the SoliKV and SoliDB reads, the disk driver): the visitor was signed out, or stayed signed in after a logout, without a trace.
 - **`attachments` on disk: a file that cannot be deleted** answers `false` and is logged; it answered `true`.
 - **`Model.new(hash)` goes through `attr_accessible`.** It wrote every key it was given, the ones `create` and `update` drop included: `User.new({"role": "admin"})` then `save` stored the role.
 - **The `Solidb` client.** `db.get` of a missing key answers `nil` and `db.upsert` inserts it, as documented (both raised a 404); `db.list` works (it asked for a route SoliDB does not have); `create_index` and `create_vector_index` take their options as optional; `create_collection(name, "columnar")` raises instead of making a collection that cannot be queried.

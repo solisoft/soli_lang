@@ -393,7 +393,7 @@ pub(crate) fn verify_csrf_token(
         });
 
     match supplied {
-        Some(token) => match crate::interpreter::builtins::session::current_csrf_token() {
+        Some(token) => match crate::interpreter::builtins::session::current_csrf_token()? {
             Some(expected)
                 if crate::interpreter::builtins::crypto::do_secure_compare(&expected, &token) =>
             {

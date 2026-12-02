@@ -200,6 +200,7 @@ Migrations emit foreign keys at **table** level: MySQL parses an inline
 
 ## Honest limits
 
+- **Opening a connection takes at most 10 seconds**, greeting and TLS included, and a server that is gone without a word is noticed by the TCP keepalives. A query itself has no limit: `.timeout(secs)` is SoliDB's, set `max_execution_time` on the server.
 - **No timezone-aware timestamp.** `datetime` / `timestamp` values are UTC.
 - **A Unix socket is never encrypted.** `ssl-mode=REQUIRED` and up therefore
   force TCP; a socket-only server is reachable in cleartext modes only.

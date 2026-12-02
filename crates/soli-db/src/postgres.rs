@@ -267,6 +267,18 @@ fn config_and_tls(url: &str, name: &str) -> Result<(postgres::Config, MaybeTls),
     let mut config = cleaned
         .parse::<postgres::Config>()
         .map_err(|e| format!("invalid DATABASE_URL ({name}): {e}"))?;
+    if config.get_connect_timeout().is_none() {
+        config.connect_timeout(super::pool::OPEN_TIMEOUT);
+    }
+    // A server that is gone without a word (a cut network, a failed host) is
+    // noticed within a minute, under a query too; the system waits two hours.
+    config
+        .keepalives_idle(Duration::from_secs(30))
+        .keepalives_interval(Duration::from_secs(10))
+        .keepalives_retries(3);
+    if config.get_tcp_user_timeout().is_none() {
+        config.tcp_user_timeout(Duration::from_secs(60));
+    }
     if ssl.mode.is_some() {
         config.ssl_mode(super::tls::postgres_driver_ssl_mode(ssl.mode()));
     }
@@ -289,7 +301,10 @@ fn connect_direct(
     on_error: impl Fn(&postgres::Error) -> String,
 ) -> Result<postgres::Client, String> {
     let (config, tls) = config_and_tls(url, "postgres")?;
-    config.connect(tls).map_err(|e| on_error(&e))
+    match super::pool::within_open_timeout(move || config.connect(tls))? {
+        Ok(client) => Ok(client),
+        Err(e) => Err(on_error(&e)),
+    }
 }
 
 fn pools() -> &'static Mutex<HashMap<String, PgPool>> {

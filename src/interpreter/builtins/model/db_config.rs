@@ -352,23 +352,28 @@ fn login_for_token() -> Option<CachedJwt> {
     // consistency with the rest of the HTTP layer. SOLIDB_HOST is
     // operator-configured (not user input) so this is hardening, not
     // closing an exploit.
-    let resp = match crate::interpreter::builtins::http_class::ureq_agent()
+    // A login is one password check. Other workers wait for the first one
+    // behind the lock: a SoliDB that does not answer held them all for the
+    // agent's 30 s.
+    let limit = super::crud::current_db_timeout()
+        .map_or(JWT_LOGIN_TIMEOUT, |query| query.min(JWT_LOGIN_TIMEOUT));
+    let answer = crate::interpreter::builtins::http_class::ureq_agent()
         .post(&login_url)
+        .timeout(limit)
         .set("Content-Type", "application/json")
         .send_string(&payload.to_string())
-    {
-        Ok(r) => {
-            note_login(Ok(()));
-            r
-        }
-        Err(e) => {
-            note_login(Err(&e.to_string()));
-            return None;
-        }
-    };
-    let body = crate::interpreter::builtins::http_class::read_capped_text_sync(resp).ok()?;
-    token_from_login_body(&body)
+        .map_err(|e| e.to_string())
+        .and_then(crate::interpreter::builtins::http_class::read_capped_text_sync)
+        .and_then(|body| {
+            token_from_login_body(&body)
+                .ok_or_else(|| format!("{login_url}: no token in the answer"))
+        });
+    note_login(answer.as_ref().map(|_| ()).map_err(String::as_str));
+    answer.ok()
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+const JWT_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The edge build has no `ureq`: the login is a `fetch` like any query, and
 /// suspends the same way (`block_on_db`).

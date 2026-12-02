@@ -42,6 +42,7 @@ pub struct RequestSessionCache {
 impl RequestSessionCache {
     pub fn begin() -> Self {
         CACHE.with(|cache| *cache.borrow_mut() = Some(HashMap::new()));
+        super::session_lifetime::clear_failure();
         RequestSessionCache { _private: () }
     }
 }
@@ -50,6 +51,11 @@ impl Drop for RequestSessionCache {
     fn drop(&mut self) {
         CACHE.with(|cache| *cache.borrow_mut() = None);
     }
+}
+
+/// Whether a request is being served, hence the memo on.
+pub(crate) fn in_request() -> bool {
+    CACHE.with(|cache| cache.borrow().is_some())
 }
 
 /// Look the session up in the memo. `None`: the memo is off or has not seen

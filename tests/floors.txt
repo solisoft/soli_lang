@@ -2,7 +2,7 @@
 # is no longer collected, a feature that is no longer built or a suite that stops
 # early fails instead of being a shorter green. Raise a floor when tests are
 # added; lower one only in the commit that removes the tests, saying so.
-rust 6274
+rust 6295
 specs 5071
 specs-vm 4955
 www 98

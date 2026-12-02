@@ -7854,6 +7854,7 @@ dependencies = [
  "soli-core",
  "soli-platform",
  "solidb-client",
+ "tokio",
  "urlencoding",
  "web-time",
 ]

@@ -3059,9 +3059,13 @@ fn resolve_request_locale(
     // session — `get_current_session_id` is already resolved by here, and is
     // `None` for a visitor who has never stored anything.
     if let Some(id) = crate::interpreter::builtins::session::get_current_session_id() {
-        if let Some(stored) = crate::interpreter::builtins::session::get_current_store()
-            .get(&id, "locale")
-            .and_then(|json| json.as_str().map(str::to_owned))
+        // ignored: the store's failure is logged, and the request's own use of
+        // its session raises it
+        if let Some(stored) =
+            crate::interpreter::builtins::session::on_store(|store| store.get(&id, "locale"))
+                .ok()
+                .flatten()
+                .and_then(|json| json.as_str().map(str::to_owned))
         {
             if !stored.is_empty() {
                 return Some(stored);
@@ -8369,7 +8373,7 @@ end
         assert!(verify_csrf_token(&data, "POST", "/posts").is_err());
 
         // Matching session token passes — header and form-body variants.
-        let token = ensure_csrf_token();
+        let token = ensure_csrf_token().unwrap_or_default();
         let data = make_request_data(&[("x-csrf-token", token.as_str())], "", None);
         assert!(verify_csrf_token(&data, "POST", "/posts").is_ok());
         let body = format!("_csrf_token={}&title=hi", token);

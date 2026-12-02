@@ -498,7 +498,7 @@ grouped(fn() {
     </p>
 
     <h2 id="timeout" class="text-2xl font-bold text-white mb-6">Query timeouts (<code>timeout</code>)</h2>
-    <p class="text-gray-400 mb-6">Every read reaches SoliDB over HTTP, and that client gives a request <strong class="text-white">10 seconds</strong>. The limit is deliberately tight &mdash; it is the backstop that stops a stalled connection from pinning a worker &mdash; but a genuine long-running query outgrows it: a report over a large collection, a multi-aggregate <code>group_by</code>, an import-sized scan. Such a query raises <code>HTTP error: error sending request for url &hellip;</code> after ten seconds no matter how healthy the database is.</p>
+    <p class="text-gray-400 mb-6">A request to SoliDB, over HTTP or its driver, has <strong class="text-white">10 seconds</strong>. The limit is deliberately tight &mdash; it is the backstop that stops a stalled connection from pinning a worker &mdash; but a genuine long-running query outgrows it: a report over a large collection, a multi-aggregate <code>group_by</code>, an import-sized scan. Such a query raises <code>HTTP error: error sending request for url &hellip;</code> after ten seconds no matter how healthy the database is.</p>
     <p class="text-gray-400 mb-6"><code>.timeout(secs)</code> raises the limit for one query:</p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
@@ -518,6 +518,7 @@ Order.timeout(120).all()</code></pre>
     </div>
 
     <ul class="list-disc list-inside text-gray-400 space-y-2 mb-6">
+        <li><strong class="text-white">SoliDB only.</strong> A SQL connection runs the query without a limit of Soli&rsquo;s: set one on the server (Postgres <code>statement_timeout</code>, MySQL <code>max_execution_time</code>).</li>
         <li><strong class="text-white">Seconds, <code>Int</code> or <code>Float</code></strong> &mdash; <code>.timeout(0.5)</code> is a valid half-second budget. A zero, negative, or non-numeric value <strong class="text-white">raises</strong> rather than being ignored, so a typo cannot silently leave the 10s default in place.</li>
         <li><strong class="text-white">Chainable and position-independent</strong>, like <code>.limit</code>.</li>
         <li><strong class="text-white">Scoped to the one query.</strong> The override is installed for that request and reverted the moment it finishes, error included &mdash; it never leaks into the next query.</li>

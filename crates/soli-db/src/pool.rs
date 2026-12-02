@@ -23,6 +23,32 @@ use web_time::{Duration, Instant};
 /// HikariCP's figure: a connection used this recently is still there.
 pub const PING_AFTER: Duration = Duration::from_millis(500);
 
+/// How long opening a connection, or pinging an idle one, may take. The
+/// drivers' own limits stop at the TCP connection: a server that accepted it
+/// and never said a word held the thread for good.
+pub const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Run `task` on its own thread, for at most [`OPEN_TIMEOUT`]. A thread whose
+/// server never answers stays behind until the system closes its socket.
+pub fn within_open_timeout<T: Send + 'static>(
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("db-open".to_string())
+        .spawn(move || {
+            // ignored: nobody waits for an answer that came too late
+            let _ = done.send(task());
+        })
+        .map_err(|e| format!("could not start a thread: {e}"))?;
+    result.recv_timeout(OPEN_TIMEOUT).map_err(|e| {
+        format!(
+            "the database did not answer within {}s ({e})",
+            OPEN_TIMEOUT.as_secs()
+        )
+    })
+}
+
 /// How a pool opens and checks the connections of one driver.
 pub trait Manager: Send + Sync + 'static {
     type Conn: Send + 'static;
@@ -112,10 +138,13 @@ impl<M: Manager> Pool<M> {
                     return Ok(self.wrap(conn));
                 }
                 drop(state);
-                if shared.manager.ping(&mut conn) {
+                let pinger = Arc::clone(shared);
+                let answer =
+                    within_open_timeout(move || pinger.manager.ping(&mut conn).then_some(conn));
+                // One that did not answer is dropped with the thread.
+                if let Ok(Some(conn)) = answer {
                     return Ok(self.wrap(conn));
                 }
-                drop(conn);
                 state = shared.lock();
                 state.open -= 1;
                 continue;
@@ -125,7 +154,13 @@ impl<M: Manager> Pool<M> {
                 drop(state);
                 // Connect outside the lock: a slow handshake must not stall
                 // the threads returning connections.
-                return match shared.manager.connect() {
+                let opened = if shared.ping_after.is_some() {
+                    let opener = Arc::clone(shared);
+                    within_open_timeout(move || opener.manager.connect()).and_then(|conn| conn)
+                } else {
+                    shared.manager.connect()
+                };
+                return match opened {
                     Ok(conn) => Ok(self.wrap(conn)),
                     Err(e) => {
                         shared.forget_one();

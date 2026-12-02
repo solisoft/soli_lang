@@ -128,14 +128,14 @@ impl SolikvSessionStore {
         let ttl_str = self.ttl.to_string();
         self.pool
             .execute(&["SET", &key, &value, "EX", &ttl_str])
-            .map_err(|e| format!("Failed to save session: {}", e))?;
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
     fn delete_session(&self, session_id: &str) {
         let key = self.session_key(session_id);
         if let Err(e) = self.pool.execute(&["DEL", &key]) {
-            eprintln!("Failed to destroy session: {e}");
+            lifetime::failed("destroy", e);
         }
     }
 }
@@ -152,7 +152,7 @@ impl SolikvSessionStore {
         let result = change(&mut session);
         match self.save_session(session_id, &session) {
             Ok(()) => request_cache::remember(self.memo_id(), session_id, Some(session)),
-            Err(e) => eprintln!("Failed to save session: {}", e),
+            Err(e) => lifetime::failed("save", e),
         }
         Some(result)
     }
@@ -176,7 +176,7 @@ impl SessionStore for SolikvSessionStore {
         let session = SessionData::new();
         match self.save_session(&new_id, &session) {
             Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-            Err(e) => eprintln!("Failed to create session: {}", e),
+            Err(e) => lifetime::failed("create", e),
         }
         new_id
     }
@@ -186,7 +186,7 @@ impl SessionStore for SolikvSessionStore {
         let session = SessionData::new();
         match self.save_session(&session_id, &session) {
             Ok(()) => request_cache::remember(self.memo_id(), &session_id, Some(session)),
-            Err(e) => eprintln!("Failed to create session: {}", e),
+            Err(e) => lifetime::failed("create", e),
         }
         session_id
     }
@@ -242,6 +242,9 @@ impl SessionStore for SolikvSessionStore {
     fn regenerate(&self, old_id: &str) -> String {
         let _guard = id_lock(old_id);
         let old_session = self.load_session(old_id);
+        if lifetime::failure().is_some() {
+            return old_id.to_string();
+        }
         let new_id = Uuid::new_v4().to_string();
 
         if let Some(mut session) = old_session {
@@ -250,17 +253,20 @@ impl SessionStore for SolikvSessionStore {
             session.touch();
             match self.save_session(&new_id, &session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-                Err(e) => eprintln!("Failed to create new session during regenerate: {}", e),
+                Err(e) => lifetime::failed("create", e),
             }
         } else {
             let session = SessionData::new();
             match self.save_session(&new_id, &session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
-                Err(e) => eprintln!("Failed to create session during regenerate: {}", e),
+                Err(e) => lifetime::failed("create", e),
             }
         }
 
-        self.delete_session(old_id);
+        // The old session stays until the new one is written.
+        if lifetime::failure().is_none() {
+            self.delete_session(old_id);
+        }
         new_id
     }
 

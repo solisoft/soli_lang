@@ -122,7 +122,11 @@ fn opts_for(url: &str, name: &str) -> Result<(OptsBuilder, super::tls::SslMode),
         Opts::from_url(&cleaned).map_err(|e| format!("invalid DATABASE_URL ({name}): {e}"))?;
     let ssl_opts =
         super::tls::mysql_ssl_opts(&ssl).map_err(|e| format!("connection {name:?}: {e}"))?;
-    let mut builder = OptsBuilder::from_opts(opts).ssl_opts(ssl_opts);
+    // As for Postgres: a server that is gone is noticed, under a query too.
+    let mut builder = OptsBuilder::from_opts(opts)
+        .tcp_connect_timeout(Some(super::pool::OPEN_TIMEOUT))
+        .tcp_keepalive_time_ms(Some(30_000))
+        .ssl_opts(ssl_opts);
     let mode = ssl.mode();
     if mode.encrypts() && !mode.may_fall_back() {
         // The driver prefers a Unix socket for a localhost URL and then skips
@@ -133,6 +137,11 @@ fn opts_for(url: &str, name: &str) -> Result<(OptsBuilder, super::tls::SslMode),
         builder = builder.prefer_socket(false);
     }
     Ok((builder, mode))
+}
+
+/// A connection outside the pool, within the pool's time.
+fn open(builder: OptsBuilder) -> Result<mysql::Conn, String> {
+    super::pool::within_open_timeout(move || mysql::Conn::new(builder).map_err(|e| e.to_string()))?
 }
 
 /// Pool options, with the TLS mode resolved up front.
@@ -149,7 +158,7 @@ fn pool_opts_for(url: &str, name: &str) -> Result<OptsBuilder, String> {
         return Ok(builder);
     }
     if mode.may_fall_back() {
-        return Ok(match mysql::Conn::new(builder.clone()) {
+        return Ok(match open(builder.clone()) {
             Ok(_) => builder,
             Err(_) => builder.ssl_opts(None),
         });
@@ -157,7 +166,7 @@ fn pool_opts_for(url: &str, name: &str) -> Result<OptsBuilder, String> {
     // A mandatory mode is worth one probe connection: it fails the pool's
     // creation with the mode named beside the certificate error, instead of
     // leaving a bare driver error to the first query.
-    mysql::Conn::new(builder.clone()).map_err(|e| {
+    open(builder.clone()).map_err(|e| {
         format!(
             "connection {name:?} asked for ssl-mode={}: {e}",
             mode.as_str()

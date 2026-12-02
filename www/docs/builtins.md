@@ -5958,7 +5958,7 @@ Programmatically configure the SoliKV connection.
 
 ### Cache.fetch(key, ttl?) do...end
 
-Cache-aside pattern: returns cached value on hit, or executes the block on miss, caches and returns the result.
+Cache-aside pattern: returns cached value on hit, or executes the block on miss, caches and returns the result. A key that holds `nil` is a hit. A TTL that is not a positive Int raises.
 
 **Parameters:**
 - `key` (String) - Cache key

@@ -111,7 +111,7 @@ end</code></pre>
                     <code class="text-lg font-mono text-amber-400">Cache.fetch(key, ttl?) do ... end</code>
                     <span class="text-xs px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30">cache-aside</span>
                 </a>
-                <p class="text-gray-400 mb-3">Returns the cached value on hit. On miss, runs the block, caches the result, and returns it. Without a block it behaves like <code class="text-amber-400">Cache.get</code>.</p>
+                <p class="text-gray-400 mb-3">Returns the cached value on hit. On miss, runs the block, caches the result, and returns it. A key that holds <code class="text-amber-400">nil</code> is a hit. A TTL that is not a positive Int raises. Without a block it behaves like <code class="text-amber-400">Cache.get</code>.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">user = Cache.fetch("user:" + str(user_id), 300) do
   User.find(user_id)
 end</code></pre>

@@ -1170,9 +1170,39 @@ pub fn resolve_existing_session(cookie_session_id: Option<&str>) -> Option<Strin
     if !is_valid_session_id(cookie_session_id) {
         return None;
     }
-    store
-        .exists(cookie_session_id)
+    // A store that does not answer leaves the id as it is: a request that uses
+    // its session raises, it does not run as a visitor who signed out.
+    on_store(|store| store.exists(cookie_session_id))
+        .unwrap_or(true)
         .then(|| cookie_session_id.to_string())
+}
+
+/// Run one call of the session store, and raise what it could not do: a
+/// session read from a store that is down is not an empty session.
+pub fn on_store<T>(call: impl FnOnce(&dyn SessionStore) -> T) -> Result<T, String> {
+    use super::{session_lifetime as lifetime, session_request_cache as memo};
+    if memo::in_request() {
+        if let Some(failure) = lifetime::failure() {
+            return Err(failure);
+        }
+    } else {
+        lifetime::clear_failure();
+    }
+    let answer = call(&*get_current_store());
+    match lifetime::failure() {
+        Some(failure) => Err(failure),
+        None => Ok(answer),
+    }
+}
+
+/// The id of the session to write to, created when there is none.
+fn id_to_write() -> Result<String, String> {
+    if let Some(id) = get_current_session_id() {
+        return Ok(id);
+    }
+    let id = on_store(|store| store.create_session())?;
+    set_current_session_id(Some(id.clone()));
+    Ok(id)
 }
 
 /// The stable id of the live session a request's `Cookie` header names, or
@@ -1296,16 +1326,9 @@ pub(crate) static SESSION_STORE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mut
 /// Store `value` under `key` in the current session, creating the session on
 /// first write so a first-time visitor (no Cookie header) still gets a
 /// persisted session and a Set-Cookie. What `session_set` and `flash` share.
-pub fn write_session_value(key: &str, value: JsonValue) {
-    let id = match get_current_session_id() {
-        Some(id) => id,
-        None => {
-            let id = get_current_store().create_session();
-            set_current_session_id(Some(id.clone()));
-            id
-        }
-    };
-    get_current_store().set(&id, key, value);
+pub fn write_session_value(key: &str, value: JsonValue) -> Result<(), String> {
+    let id = id_to_write()?;
+    on_store(|store| store.set(&id, key, value))
 }
 
 /// Register session builtins in the given environment.
@@ -1326,8 +1349,7 @@ pub fn register_session_builtins(env: &mut Environment) {
 
             let session_id = get_current_session_id();
             match session_id {
-                Some(id) => Ok(get_current_store()
-                    .get(&id, &key)
+                Some(id) => Ok(on_store(|store| store.get(&id, &key))?
                     .map(|json| json_to_value(&json))
                     .unwrap_or(Value::Null)),
                 None => Ok(Value::Null),
@@ -1351,7 +1373,7 @@ pub fn register_session_builtins(env: &mut Environment) {
 
             let value = &args[1];
             let json_value = value_to_json(value)?;
-            write_session_value(&key, json_value);
+            write_session_value(&key, json_value)?;
 
             Ok(Value::Null)
         })),
@@ -1372,8 +1394,7 @@ pub fn register_session_builtins(env: &mut Environment) {
             };
 
             if let Some(id) = get_current_session_id() {
-                return Ok(get_current_store()
-                    .delete(&id, &key)
+                return Ok(on_store(|store| store.delete(&id, &key))?
                     .map(|json| json_to_value(&json))
                     .unwrap_or(Value::Null));
             }
@@ -1387,8 +1408,10 @@ pub fn register_session_builtins(env: &mut Environment) {
         "session_destroy".to_string(),
         Value::NativeFunction(NativeFunction::new("session_destroy", Some(0), |_args| {
             if let Some(id) = get_current_session_id() {
-                let store = get_current_store();
-                store.destroy(&id);
+                let driver = on_store(|store| {
+                    store.destroy(&id);
+                    store.driver_name()
+                })?;
                 // An empty session takes its place, as Rails' `reset_session`
                 // does. The request went on with the dead id, so a
                 // `session_set` or `flash` after the destroy was written
@@ -1396,8 +1419,8 @@ pub fn register_session_builtins(env: &mut Environment) {
                 // The new id differs from the cookie, so the end of the
                 // request sends one. (The cookie driver replaces its own
                 // state in `destroy` and keeps the id it resolved.)
-                if store.driver_name() != "cookie" {
-                    set_current_session_id(Some(store.create_session()));
+                if driver != "cookie" {
+                    set_current_session_id(Some(on_store(|store| store.create_session())?));
                 }
             }
             Ok(Value::Null)
@@ -1422,8 +1445,8 @@ pub fn register_session_builtins(env: &mut Environment) {
             Some(0),
             |_args| {
                 let new_id = match get_current_session_id() {
-                    Some(old_id) => get_current_store().regenerate(&old_id),
-                    None => get_current_store().create_session(),
+                    Some(old_id) => on_store(|store| store.regenerate(&old_id))?,
+                    None => on_store(|store| store.create_session())?,
                 };
                 set_current_session_id(Some(new_id.clone()));
                 Ok(Value::String(new_id.into()))
@@ -1446,7 +1469,9 @@ pub fn register_session_builtins(env: &mut Environment) {
             };
 
             if let Some(id) = get_current_session_id() {
-                return Ok(Value::Bool(get_current_store().get(&id, &key).is_some()));
+                return Ok(Value::Bool(
+                    on_store(|store| store.get(&id, &key))?.is_some(),
+                ));
             }
 
             Ok(Value::Bool(false))
@@ -1645,7 +1670,7 @@ pub fn register_session_builtins(env: &mut Environment) {
     env.define(
         "csrf_token".to_string(),
         Value::NativeFunction(NativeFunction::new("csrf_token", Some(0), |_args| {
-            Ok(Value::String(ensure_csrf_token().into()))
+            Ok(Value::String(ensure_csrf_token()?.into()))
         })),
     );
 }
@@ -1656,34 +1681,28 @@ pub const CSRF_SESSION_KEY: &str = "_csrf_token";
 /// Read the current session's CSRF token without creating one. Used by the
 /// server's verification path: a request that never embedded a token has
 /// nothing to verify against.
-pub fn current_csrf_token() -> Option<String> {
-    let id = get_current_session_id()?;
-    get_current_store()
-        .get(&id, CSRF_SESSION_KEY)
-        .and_then(|json| json.as_str().map(str::to_string))
+pub fn current_csrf_token() -> Result<Option<String>, String> {
+    let Some(id) = get_current_session_id() else {
+        return Ok(None);
+    };
+    Ok(on_store(|store| store.get(&id, CSRF_SESSION_KEY))?
+        .and_then(|json| json.as_str().map(str::to_string)))
 }
 
 /// Get-or-create the current session's CSRF token (lazily creating the
 /// session itself, like `session_set`, so a first-time visitor's form still
 /// round-trips).
-pub fn ensure_csrf_token() -> String {
+pub fn ensure_csrf_token() -> Result<String, String> {
     // The token makes the rendered page per-session: never serve it from the
     // static-response cache.
     crate::template::response_cache::mark_response_dirty();
-    if let Some(existing) = current_csrf_token() {
-        return existing;
+    if let Some(existing) = current_csrf_token()? {
+        return Ok(existing);
     }
     let token = Uuid::new_v4().simple().to_string();
-    let id = match get_current_session_id() {
-        Some(id) => id,
-        None => {
-            let id = get_current_store().create_session();
-            set_current_session_id(Some(id.clone()));
-            id
-        }
-    };
-    get_current_store().set(&id, CSRF_SESSION_KEY, JsonValue::String(token.clone()));
-    token
+    let id = id_to_write()?;
+    on_store(|store| store.set(&id, CSRF_SESSION_KEY, JsonValue::String(token.clone())))?;
+    Ok(token)
 }
 
 /// Register cookie-related builtins (set_cookie) that are available in all
