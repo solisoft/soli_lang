@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use web_time::{Duration, SystemTime, UNIX_EPOCH};
+use web_time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -39,10 +39,7 @@ struct SessionFile {
 
 impl SessionFile {
     fn new() -> Self {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
+        let now = lifetime::now_secs();
         Self {
             data: HashMap::new(),
             created_at: now,
@@ -51,18 +48,7 @@ impl SessionFile {
     }
 
     fn touch(&mut self) {
-        self.last_accessed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-    }
-
-    fn is_expired(&self, max_age_secs: u64) -> bool {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        now.saturating_sub(self.last_accessed) > max_age_secs
+        self.last_accessed = lifetime::now_secs();
     }
 }
 
@@ -103,8 +89,14 @@ impl DiskSessionStore {
 
     /// Live: not idle past the TTL, and not past the absolute lifetime.
     fn is_live(&self, session: &SessionFile) -> bool {
-        !session.is_expired(self.max_age.as_secs())
-            && !lifetime::outlived(session.created_at, lifetime::now_secs(), self.max_lifetime)
+        let now = lifetime::now_secs();
+        !lifetime::idle_out(session.last_accessed, now, self.max_age.as_secs())
+            && !lifetime::outlived(session.created_at, now, self.max_lifetime)
+    }
+
+    fn load_live(&self, session_id: &str) -> Option<SessionFile> {
+        self.load_session(session_id)
+            .filter(|session| self.is_live(session))
     }
 
     /// SEC-038: thread `SOLI_SESSION_TTL` into the disk store so files
@@ -167,7 +159,7 @@ impl DiskSessionStore {
     /// destroyed or regenerated meanwhile stays gone.
     fn update<R>(&self, session_id: &str, change: impl FnOnce(&mut SessionFile) -> R) -> Option<R> {
         let _guard = id_lock(session_id);
-        let mut session = self.load_session(session_id)?;
+        let mut session = self.load_live(session_id)?;
         session.touch();
         let result = change(&mut session);
         report("save", self.save_session(session_id, &session));
@@ -217,10 +209,8 @@ impl SessionStore for DiskSessionStore {
             self.cleanup();
         }
 
-        if let Some(session) = self.load_session(session_id) {
-            if self.is_live(&session) {
-                return session_id.to_string();
-            }
+        if self.load_live(session_id).is_some() {
+            return session_id.to_string();
         }
 
         let new_id = Uuid::new_v4().to_string();
@@ -238,7 +228,7 @@ impl SessionStore for DiskSessionStore {
     }
 
     fn get(&self, session_id: &str, key: &str) -> Option<JsonValue> {
-        self.load_session(session_id)
+        self.load_live(session_id)
             .and_then(|s| s.data.get(key).cloned())
     }
 
@@ -248,12 +238,9 @@ impl SessionStore for DiskSessionStore {
     /// refuses to mint a session for an unknown cookie) dropped every login
     /// on the next request.
     fn exists(&self, session_id: &str) -> bool {
-        let Some(session) = self.load_session(session_id) else {
+        let Some(session) = self.load_live(session_id) else {
             return false;
         };
-        if !self.is_live(&session) {
-            return false;
-        }
         // A read keeps the session alive too, refreshed once a quarter of the
         // TTL has passed rather than rewritten on every request.
         if lifetime::needs_refresh(
@@ -284,7 +271,7 @@ impl SessionStore for DiskSessionStore {
 
     fn regenerate(&self, old_id: &str) -> String {
         let _guard = id_lock(old_id);
-        let old_session = self.load_session(old_id);
+        let old_session = self.load_live(old_id);
         if lifetime::failure().is_some() {
             return old_id.to_string();
         }
@@ -311,9 +298,9 @@ impl SessionStore for DiskSessionStore {
     fn cleanup(&self) {
         if let Ok(ids) = self.list_sessions() {
             for id in ids {
+                let _guard = id_lock(&id);
                 if let Some(session) = self.load_session(&id) {
                     if !self.is_live(&session) {
-                        let _guard = id_lock(&id);
                         if let Err(e) = self.delete_session_file(&id) {
                             eprintln!("Session cleanup failed: {e}");
                         }
@@ -673,6 +660,118 @@ mod tests {
             refreshed.last_accessed + 5 >= lifetime::now_secs(),
             "read did not refresh"
         );
+    }
+
+    fn store_in(dir: &tempfile::TempDir) -> std::io::Result<DiskSessionStore> {
+        DiskSessionStore::new(dir.path().to_path_buf())
+    }
+
+    /// A WebSocket frame holds its id to its format only: the store itself
+    /// refuses an expired session, read, written, regenerated or asked for.
+    #[test]
+    fn an_expired_session_is_not_brought_back() -> std::io::Result<()> {
+        let dir = tempdir()?;
+        let store = store_in(&dir)?.with_max_age(Duration::from_secs(100));
+        let expired = || -> std::io::Result<String> {
+            let id = Uuid::new_v4().to_string();
+            let mut session = SessionFile::new();
+            session.data.insert("user_id".into(), JsonValue::from(7));
+            session.last_accessed = lifetime::now_secs() - 101;
+            store.save_session(&id, &session)?;
+            Ok(id)
+        };
+        let id = expired()?;
+        assert_eq!(store.get(&id, "user_id"), None);
+        store.set(&id, "seen", JsonValue::from(1));
+        assert_eq!(store.delete(&id, "user_id"), None);
+        assert!(!store.exists(&id));
+        assert_ne!(store.get_or_create(&id), id);
+        let moved = store.regenerate(&expired()?);
+        assert_eq!(store.get(&moved, "user_id"), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_write_keeps_the_session_alive_and_a_fresh_read_rewrites_nothing() -> std::io::Result<()> {
+        let dir = tempdir()?;
+        let store = store_in(&dir)?.with_max_age(Duration::from_secs(1_000));
+        let id = store.create_session();
+        let used_at = lifetime::now_secs() - 200;
+        let mut session = SessionFile::new();
+        session.last_accessed = used_at;
+        store.save_session(&id, &session)?;
+        let stamp = || store.load_session(&id).map(|session| session.last_accessed);
+        assert!(store.exists(&id));
+        assert_eq!(stamp(), Some(used_at), "a quarter has not passed");
+        store.set(&id, "seen", JsonValue::from(1));
+        assert!(stamp() > Some(used_at + 100));
+        assert_eq!(store.delete(&id, "seen"), Some(JsonValue::from(1)));
+        assert_eq!(store.delete(&id, "seen"), None);
+        assert_eq!(store.driver_name(), "disk");
+        Ok(())
+    }
+
+    #[test]
+    fn an_id_is_held_to_128_letters_digits_dashes_and_underscores() {
+        assert!(is_safe_session_id("aZ09-_"));
+        assert!(is_safe_session_id(&"a".repeat(128)));
+        assert!(!is_safe_session_id(&"a".repeat(129)));
+        for id in ["", "a.b", "a/b", "é", "a b"] {
+            assert!(!is_safe_session_id(id), "{id:?}");
+        }
+    }
+
+    /// What the disk refuses is said (`lifetime::failure`), and a session that
+    /// is not there is not a failure.
+    #[test]
+    fn a_disk_that_refuses_is_heard() -> std::io::Result<()> {
+        let dir = tempdir()?;
+        let store = store_in(&dir)?;
+        lifetime::clear_failure();
+        assert_eq!(store.get(&Uuid::new_v4().to_string(), "k"), None);
+        assert_eq!(lifetime::failure(), None);
+
+        // A directory where the session's file should be: unreadable.
+        let unreadable = Uuid::new_v4().to_string();
+        fs::create_dir(dir.path().join(format!("{unreadable}.json")))?;
+        assert_eq!(store.get(&unreadable, "k"), None);
+        let said = lifetime::failure().unwrap_or_default();
+        assert!(said.starts_with("Failed to read a session: "), "{said}");
+        assert_eq!(store.regenerate(&unreadable), unreadable);
+
+        lifetime::clear_failure();
+        store.destroy(&unreadable);
+        let said = lifetime::failure().unwrap_or_default();
+        assert!(said.starts_with("Failed to delete a session: "), "{said}");
+
+        lifetime::clear_failure();
+        fs::remove_dir_all(dir.path())?;
+        store.create_session();
+        let said = lifetime::failure().unwrap_or_default();
+        assert!(said.starts_with("Failed to save a session: "), "{said}");
+        lifetime::clear_failure();
+        Ok(())
+    }
+
+    #[test]
+    fn a_sweep_removes_the_expired_sessions_and_nothing_else() -> std::io::Result<()> {
+        let dir = tempdir()?;
+        let store = store_in(&dir)?.with_max_age(Duration::from_secs(100));
+        let live = store.create_session();
+        let stale = Uuid::new_v4().to_string();
+        let mut session = SessionFile::new();
+        session.last_accessed = lifetime::now_secs() - 101;
+        store.save_session(&stale, &session)?;
+        // Not a session, though it reads as an expired one.
+        fs::copy(
+            dir.path().join(format!("{stale}.json")),
+            dir.path().join("notes.txt"),
+        )?;
+        store.cleanup();
+        assert!(!dir.path().join(format!("{stale}.json")).exists());
+        assert!(dir.path().join(format!("{live}.json")).exists());
+        assert!(dir.path().join("notes.txt").exists());
+        Ok(())
     }
 
     #[test]

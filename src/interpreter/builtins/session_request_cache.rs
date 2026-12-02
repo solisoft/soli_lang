@@ -104,6 +104,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_request_starts_without_the_failure_of_the_last_one() {
+        crate::interpreter::builtins::session_lifetime::failed("read", "it hung up");
+        assert!(!in_request());
+        {
+            let _scope = RequestSessionCache::begin();
+            assert!(in_request());
+            assert_eq!(
+                crate::interpreter::builtins::session_lifetime::failure(),
+                None
+            );
+        }
+        assert!(!in_request());
+    }
+
+    #[test]
     fn remembers_only_inside_a_request() {
         remember(1, "a", Some(5_i32));
         assert!(with_cached::<i32, _>(1, "a", |doc| doc.copied()).is_none());

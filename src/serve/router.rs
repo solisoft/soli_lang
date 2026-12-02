@@ -154,16 +154,6 @@ fn derive_route(base_path: &str, func_name: &str) -> Option<ControllerRoute> {
             function_name: func_name.to_string(),
         }),
 
-        "new" => Some(ControllerRoute {
-            method: "GET".to_string(),
-            path: if is_home {
-                "/new".to_string()
-            } else {
-                format!("{}/new", base_path)
-            },
-            function_name: func_name.to_string(),
-        }),
-
         "edit" => Some(ControllerRoute {
             method: "GET".to_string(),
             path: if is_home {
@@ -174,7 +164,7 @@ fn derive_route(base_path: &str, func_name: &str) -> Option<ControllerRoute> {
             function_name: func_name.to_string(),
         }),
 
-        // Custom actions - map to GET /{base}/{action}
+        // `new` and custom actions - map to GET /{base}/{action}
         _ => {
             // Skip private/helper functions (starting with _)
             if func_name.starts_with('_') {

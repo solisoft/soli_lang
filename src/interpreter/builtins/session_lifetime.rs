@@ -13,6 +13,10 @@
 //!   `SOLI_SESSION_MAX_LIFETIME` (seconds, default 30 days, `0` = none) caps
 //!   it counted from creation; `session_regenerate()` starts a new session.
 //!   The cookie driver already had it.
+//! - **An expired session is not read, written nor carried over** by any
+//!   store, whether or not the request asked `exists` first: a WebSocket
+//!   frame holds its session's id to its format only, and a write there
+//!   brought an expired session back for a whole TTL.
 //! - **Reads keep a session alive too** ([`needs_refresh`]): the TTL moved
 //!   only on writes, so a user who only read pages was signed out mid-visit.
 //!   A read refreshes the stamp once a quarter of the TTL has passed, not on
@@ -67,17 +71,20 @@ static ID_LOCKS: LazyLock<Vec<Mutex<()>>> =
 /// delete. Two ids may share a stripe; nothing holds two at once, so that
 /// costs some waiting and never a deadlock.
 pub(crate) fn id_lock(session_id: &str) -> MutexGuard<'static, ()> {
+    // A panic while holding the lock leaves nothing half-done in the lock
+    // itself (it guards no data), so a poisoned one is still usable.
+    ID_LOCKS[stripe_of(session_id)]
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn stripe_of(session_id: &str) -> usize {
     let hash = session_id
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |acc, byte| {
             (acc ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    let stripe = &ID_LOCKS[(hash as usize) % LOCK_STRIPES];
-    // A panic while holding the lock leaves nothing half-done in the lock
-    // itself (it guards no data), so a poisoned one is still usable.
-    stripe
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    (hash as usize) % LOCK_STRIPES
 }
 
 /// `SOLI_SESSION_MAX_LIFETIME` in seconds (`0` = no absolute lifetime), the
@@ -97,6 +104,11 @@ pub(crate) fn max_lifetime_secs() -> u64 {
 /// lifetime at `now_secs`.
 pub(crate) fn outlived(created_secs: u64, now_secs: u64, max_lifetime: u64) -> bool {
     max_lifetime > 0 && now_secs > created_secs.saturating_add(max_lifetime)
+}
+
+/// True when a session last used at `last_secs` has been idle past its TTL.
+pub(crate) fn idle_out(last_secs: u64, now_secs: u64, ttl_secs: u64) -> bool {
+    now_secs.saturating_sub(last_secs) > ttl_secs
 }
 
 /// True when a read should refresh the session's stamp: a quarter of the TTL
@@ -135,6 +147,46 @@ mod tests {
         assert!(!outlived(1_000, 1_000 + 3_600, 3_600));
         assert!(outlived(1_000, 1_000 + 3_601, 3_600));
         assert!(!outlived(0, u64::MAX, 0));
+    }
+
+    #[test]
+    fn idle_for_its_ttl_is_still_live() {
+        assert!(!idle_out(1_000, 1_100, 100));
+        assert!(idle_out(1_000, 1_101, 100));
+        // A clock that went back ends nothing.
+        assert!(!idle_out(1_000, 900, 0));
+    }
+
+    /// FNV-1a: ids spread over the stripes.
+    #[test]
+    fn an_id_has_its_stripe() {
+        assert_eq!(stripe_of(""), 0x25);
+        assert_eq!(stripe_of("a"), 0x8c);
+        assert_eq!(stripe_of("foobar"), 0xe8);
+    }
+
+    #[test]
+    fn a_failure_is_kept_until_it_is_cleared() {
+        clear_failure();
+        assert_eq!(failure(), None);
+        assert_eq!(read_or_log(Ok(5)), Some(5));
+        assert_eq!(failure(), None);
+        assert_eq!(read_or_log::<i32>(Err("it hung up".to_string())), None);
+        let first = Some("Failed to read a session: it hung up".to_string());
+        assert_eq!(failure(), first);
+        failed("save", "again");
+        assert_eq!(failure(), first, "the first one is the one told");
+        clear_failure();
+        assert_eq!(failure(), None);
+    }
+
+    /// Unset in a test run: the 30-day default.
+    #[test]
+    fn the_lifetime_and_the_clock_are_the_real_ones() {
+        if std::env::var_os("SOLI_SESSION_MAX_LIFETIME").is_none() {
+            assert_eq!(max_lifetime_secs(), 2_592_000);
+        }
+        assert!(now_secs() > 1_700_000_000);
     }
 
     #[test]

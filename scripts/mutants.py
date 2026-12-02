@@ -11,7 +11,7 @@ number: `file: what changed`, and after a tab the reason it changes nothing. A
 survivor that is not listed fails the run. One that is seen now is reported, and
 leaves the list with `--update` (on a whole run, no shard).
 
-A STRICT group (authentication, CSRF, encryption) lists no survivor without a
+A STRICT group (encryption, CSRF, sessions) lists no survivor without a
 reason: `--update` adds none to it.
 
 Building a mutant takes a few seconds in a crate, a minute in the root package:
@@ -28,6 +28,13 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LISTS = ROOT / "tests/mutants"
 MODEL = "src/interpreter/builtins/model/**"
+SESSION = "src/interpreter/builtins/session"
+SESSIONS = [
+    arg
+    for name in ("", "_cookie", "_disk", "_lifetime", "_request_cache")
+    for arg in ("-f", f"{SESSION}{name}.rs")
+]
+SESSION_STORES = [arg for name in ("solidb", "solikv", "helpers") for arg in ("-f", f"{SESSION}_{name}.rs")]
 # What to mutate, and after `--` what runs against each mutant.
 GROUPS = {
     "soli-crypto": ["-p", "soli-crypto", "--features", "paseto"],
@@ -35,12 +42,14 @@ GROUPS = {
     "soli-types": ["-p", "soli-types"],
     "soli-db": ["-p", "soli-db"],
     "csrf": ["-f", "src/serve/csrf.rs", "--", "--lib"],
-    "sessions": ["-f", "src/interpreter/builtins/session*.rs", "--", "--lib"],
+    "sessions": [*SESSIONS, "--", "--lib", "session"],
+    # They answer from a server, or sign a spec in: served tests and specs see them.
+    "session-stores": [*SESSION_STORES, "--", "--lib", "session"],
     "router": ["-f", "src/serve/router.rs", "--", "--lib"],
     # A sample: the whole directory takes a day, and its specs are in Soli.
     "model": ["-f", MODEL, "--sharding", "round-robin", "--shard", "0/12", "--", "--lib", "model"],
 }
-STRICT = {"soli-crypto", "csrf"}
+STRICT = {"soli-crypto", "csrf", "sessions"}
 POSITION = re.compile(r":\d+:\d+: ")
 
 

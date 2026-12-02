@@ -159,12 +159,9 @@ pub trait SessionStore: Send + Sync {
 /// Disable with `SOLI_SESSION_KEEP_WARM=0`. Logs only on state transitions
 /// (ok→fail, fail→ok) so an unreachable store doesn't spam one line per tick.
 pub fn spawn_session_keep_warm(runtime: tokio::runtime::Handle) {
-    if crate::platform::env::var("SOLI_SESSION_KEEP_WARM").as_deref() == Ok("0") {
-        return;
-    }
+    let setting = crate::platform::env::var("SOLI_SESSION_KEEP_WARM").ok();
     let store = get_current_store();
-    // Only network-backed stores hold a connection that can go cold.
-    if !matches!(store.driver_name(), "solidb" | "solikv") {
+    if !keeps_warm(store.driver_name(), setting.as_deref()) {
         return;
     }
     // The SoliDB session store reuses the shared HTTP client, so the same
@@ -187,33 +184,36 @@ pub fn spawn_session_keep_warm(runtime: tokio::runtime::Handle) {
             let mut was_ok = true;
             loop {
                 std::thread::sleep(std::time::Duration::from_secs(interval_secs));
-                match store.warm_ping() {
-                    Ok(()) => {
-                        if !was_ok {
-                            eprintln!(
-                                "{} Session keep-warm ({}): connection recovered",
-                                crate::serve::log_timestamp(),
-                                driver
-                            );
-                        }
-                        was_ok = true;
-                    }
-                    Err(e) => {
-                        if was_ok {
-                            eprintln!(
-                                "{} Session keep-warm ({}): ping failed ({}); retrying every {}s silently",
-                                crate::serve::log_timestamp(),
-                                driver,
-                                e,
-                                interval_secs
-                            );
-                        }
-                        was_ok = false;
-                    }
+                let outcome = store.warm_ping();
+                if let Some(change) = keep_warm_change(was_ok, &outcome) {
+                    eprintln!(
+                        "{} Session keep-warm ({}): {}",
+                        crate::serve::log_timestamp(),
+                        driver,
+                        change
+                    );
                 }
+                was_ok = outcome.is_ok();
             }
         })
         .ok();
+}
+
+/// Only network-backed stores hold a connection that can go cold.
+fn over_the_network(driver: &str) -> bool {
+    matches!(driver, "solidb" | "solikv")
+}
+
+fn keeps_warm(driver: &str, setting: Option<&str>) -> bool {
+    over_the_network(driver) && setting != Some("0")
+}
+
+/// What to log after a ping: the first failure, and the recovery.
+fn keep_warm_change(was_ok: bool, outcome: &Result<(), String>) -> Option<String> {
+    match outcome {
+        Ok(()) => (!was_ok).then(|| "connection recovered".to_string()),
+        Err(e) => was_ok.then(|| format!("ping failed ({e}); retrying silently")),
+    }
 }
 
 /// Whether the session store's backing connection has been warmed (an initial
@@ -252,7 +252,7 @@ pub fn mark_session_store_ready() {
 pub fn spawn_session_readiness_probe(runtime: tokio::runtime::Handle) {
     let store = get_current_store();
     // Non-network stores are always immediately ready.
-    if !matches!(store.driver_name(), "solidb" | "solikv") {
+    if !over_the_network(store.driver_name()) {
         mark_session_store_ready();
         return;
     }
@@ -271,47 +271,45 @@ pub fn spawn_session_readiness_probe(runtime: tokio::runtime::Handle) {
             // client used across runtimes stalls its first request to the full
             // ~10s timeout before recovering — the boot delay seen at `/up`.
             crate::serve::set_tokio_handle(runtime);
-            eprintln!(
-                "{} Session store warmup ({}): starting…",
-                crate::serve::log_timestamp(),
-                driver
-            );
-            let started = Instant::now();
-            let mut delay = Duration::from_millis(200);
-            let max_delay = Duration::from_secs(2);
-            let mut attempt: u32 = 0;
-            let mut logged_failure = false;
-            loop {
-                attempt += 1;
-                match store.warm_ping() {
-                    Ok(()) => {
-                        mark_session_store_ready();
-                        eprintln!(
-                            "{} Session store warmup ({}): ready ({:.1}ms, {} attempt(s))",
-                            crate::serve::log_timestamp(),
-                            driver,
-                            started.elapsed().as_secs_f64() * 1000.0,
-                            attempt
-                        );
-                        return;
-                    }
-                    Err(e) => {
-                        if !logged_failure {
-                            eprintln!(
-                                "{} Session store warmup ({}): not ready yet ({}); retrying silently until reachable",
-                                crate::serve::log_timestamp(),
-                                driver,
-                                e
-                            );
-                            logged_failure = true;
-                        }
-                        std::thread::sleep(delay);
-                        delay = (delay * 2).min(max_delay);
-                    }
-                }
-            }
+            let say = |line: String| {
+                eprintln!(
+                    "{} Session store warmup ({}): {}",
+                    crate::serve::log_timestamp(),
+                    driver,
+                    line
+                );
+            };
+            say("starting…".to_string());
+            warm_until_ready(&*store, std::thread::sleep, say);
+            mark_session_store_ready();
         })
         .ok();
+}
+
+/// Ping `store` until it answers, waiting longer between two tries (up to 2 s)
+/// and logging the first failure only.
+fn warm_until_ready(
+    store: &dyn SessionStore,
+    mut sleep: impl FnMut(Duration),
+    mut say: impl FnMut(String),
+) {
+    let started = Instant::now();
+    let mut delay = Duration::from_millis(200);
+    let mut attempts: u32 = 1;
+    while let Err(e) = store.warm_ping() {
+        if attempts == 1 {
+            say(format!(
+                "not ready yet ({e}); retrying silently until reachable"
+            ));
+        }
+        attempts += 1;
+        sleep(delay);
+        delay = (delay * 2).min(Duration::from_secs(2));
+    }
+    say(format!(
+        "ready ({:.1}ms, {attempts} attempt(s))",
+        started.elapsed().as_secs_f64() * 1000.0
+    ));
 }
 
 // SEC-038a: the previous `SessionStoreManager` cached one Arc<dyn SessionStore>
@@ -423,6 +421,11 @@ impl Default for SessionConfig {
 }
 
 impl SessionConfig {
+    fn has_solidb_auth(&self) -> bool {
+        self.solidb_api_key.is_some()
+            || (self.solidb_username.is_some() && self.solidb_password.is_some())
+    }
+
     pub fn create_store(&self) -> Result<Arc<dyn SessionStore>, String> {
         // SEC-038: every store honors `SOLI_SESSION_TTL`. Previously
         // each backend hardcoded 24h, so operators who set
@@ -458,25 +461,8 @@ impl SessionConfig {
                 // and require auth. Sessions hold authenticated `user_id`s,
                 // so anyone on the network path between the app and SoliDB
                 // could otherwise read or forge user identity.
-                let in_test = crate::interpreter::builtins::http_class::ssrf_test_mode();
-                let allow_insecure = session_allow_insecure_http();
-                let is_https = host.starts_with("https://");
-                let is_loopback = is_loopback_session_host(&host);
-                if !in_test && !is_https && !is_loopback && !allow_insecure {
-                    return Err(format!(
-                        "SoliDB session storage refuses plaintext HTTP for non-loopback host '{}'. \
-                         Use https:// or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1 (only when the network path is trusted).",
-                        host
-                    ));
-                }
-                let has_auth = self.solidb_api_key.is_some()
-                    || (self.solidb_username.is_some() && self.solidb_password.is_some());
-                if !in_test && !is_loopback && !has_auth && !allow_insecure {
-                    return Err(format!(
-                        "SoliDB session storage requires authentication for non-loopback host '{}'. \
-                         Set SOLI_SOLIDB_API_KEY or SOLI_SOLIDB_USERNAME / SOLI_SOLIDB_PASSWORD, or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1.",
-                        host
-                    ));
+                if !insecure_session_store_allowed() {
+                    check_solidb_host(&host, self.has_solidb_auth())?;
                 }
 
                 let mut store =
@@ -508,14 +494,8 @@ impl SessionConfig {
                 // is no rustls path on `RespPool`; refuse non-loopback
                 // hosts unless the operator explicitly opts in (same
                 // `SOLI_SESSION_ALLOW_INSECURE_HTTP` knob as SEC-025).
-                let in_test = crate::interpreter::builtins::http_class::ssrf_test_mode();
-                let allow_insecure = session_allow_insecure_http();
-                if !in_test && !is_loopback_session_host(&host) && !allow_insecure {
-                    return Err(format!(
-                        "SoliKV session storage is plaintext TCP and refuses non-loopback host '{}'. \
-                         Move SoliKV to loopback or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1 (only when the network path is trusted).",
-                        host
-                    ));
+                if !insecure_session_store_allowed() {
+                    check_solikv_host(&host)?;
                 }
 
                 let store = crate::interpreter::builtins::session_solikv::SolikvSessionStore::new(
@@ -545,13 +525,52 @@ impl SessionConfig {
     }
 }
 
-/// SEC-025: returns true when the operator has explicitly opted into
-/// plaintext / no-auth session storage via `SOLI_SESSION_ALLOW_INSECURE_HTTP=1`.
-/// Use sparingly — this disables the same-VPC TLS/auth requirement.
-fn session_allow_insecure_http() -> bool {
-    crate::platform::env::var("SOLI_SESSION_ALLOW_INSECURE_HTTP")
-        .map(|v| matches!(v.as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false)
+fn check_solidb_host(host: &str, has_auth: bool) -> Result<(), String> {
+    if is_loopback_session_host(host) {
+        return Ok(());
+    }
+    if !host.starts_with("https://") {
+        return Err(format!(
+            "SoliDB session storage refuses plaintext HTTP for non-loopback host '{}'. \
+             Use https:// or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1 (only when the network path is trusted).",
+            host
+        ));
+    }
+    if !has_auth {
+        return Err(format!(
+            "SoliDB session storage requires authentication for non-loopback host '{}'. \
+             Set SOLI_SOLIDB_API_KEY or SOLI_SOLIDB_USERNAME / SOLI_SOLIDB_PASSWORD, or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1.",
+            host
+        ));
+    }
+    Ok(())
+}
+
+fn check_solikv_host(host: &str) -> Result<(), String> {
+    if is_loopback_session_host(host) {
+        return Ok(());
+    }
+    Err(format!(
+        "SoliKV session storage is plaintext TCP and refuses non-loopback host '{}'. \
+         Move SoliKV to loopback or set SOLI_SESSION_ALLOW_INSECURE_HTTP=1 (only when the network path is trusted).",
+        host
+    ))
+}
+
+/// SEC-025: true when the operator has explicitly opted into plaintext /
+/// no-auth session storage via `SOLI_SESSION_ALLOW_INSECURE_HTTP=1`, or in a
+/// test run. Use sparingly — this disables the same-VPC TLS/auth requirement.
+fn insecure_session_store_allowed() -> bool {
+    crate::interpreter::builtins::http_class::ssrf_test_mode()
+        || opts_into_insecure_store(
+            crate::platform::env::var("SOLI_SESSION_ALLOW_INSECURE_HTTP")
+                .ok()
+                .as_deref(),
+        )
+}
+
+fn opts_into_insecure_store(setting: Option<&str>) -> bool {
+    matches!(setting, Some("1" | "true" | "yes"))
 }
 
 /// Session settings for the application on this thread.
@@ -632,10 +651,27 @@ impl Session {
 
     /// Idle past `max_age`, or past the absolute lifetime.
     fn is_expired(&self, max_age: Duration) -> bool {
-        let max_lifetime = super::session_lifetime::max_lifetime_secs();
-        self.last_accessed.elapsed() > max_age
-            || (max_lifetime > 0 && self.created.elapsed() > Duration::from_secs(max_lifetime))
+        ended(
+            self.last_accessed.elapsed(),
+            max_age,
+            self.created.elapsed(),
+            super::session_lifetime::max_lifetime_secs(),
+        )
     }
+
+    /// A quarter of the TTL has passed since the last refresh.
+    fn wants_refresh(&self, max_age: Duration) -> bool {
+        past_quarter(self.last_accessed.elapsed(), max_age)
+    }
+}
+
+fn ended(idle: Duration, max_age: Duration, age: Duration, max_lifetime_secs: u64) -> bool {
+    let outlived = max_lifetime_secs > 0 && age > Duration::from_secs(max_lifetime_secs);
+    idle > max_age || outlived
+}
+
+fn past_quarter(idle: Duration, max_age: Duration) -> bool {
+    idle > max_age / 4
 }
 
 /// Thread-safe in-memory session store.
@@ -678,8 +714,15 @@ const IN_MEMORY_SESSION_SHARDS: usize = 16;
 const DEFAULT_MAX_IN_MEMORY_SESSIONS: usize = 100_000;
 
 fn max_in_memory_sessions_from_env() -> usize {
-    crate::platform::env::var("SOLI_SESSION_MAX_IN_MEMORY")
-        .ok()
+    max_in_memory_sessions(
+        crate::platform::env::var("SOLI_SESSION_MAX_IN_MEMORY")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn max_in_memory_sessions(setting: Option<&str>) -> usize {
+    setting
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(DEFAULT_MAX_IN_MEMORY_SESSIONS)
 }
@@ -749,6 +792,12 @@ impl InMemorySessionStore {
         self.write_shard_at(self.shard_index(session_id))
     }
 
+    fn live_mut<'a>(&self, shard: &'a mut SessionShard, id: &str) -> Option<&'a mut Session> {
+        shard
+            .get_mut(id)
+            .filter(|session| !session.is_expired(self.max_age))
+    }
+
     fn now_ms(&self) -> u64 {
         self.epoch.elapsed().as_millis() as u64
     }
@@ -797,13 +846,11 @@ impl InMemorySessionStore {
                     .iter()
                     .map(|(id, session)| (session.last_accessed, id.clone()))
                     .collect();
-                if batch < by_age.len() {
-                    by_age.select_nth_unstable_by_key(batch - 1, |(accessed, _)| *accessed);
-                }
-                for (_, id) in by_age.iter().take(batch) {
-                    if shard.remove(id).is_some() {
-                        removed += 1;
-                    }
+                by_age.sort_unstable_by_key(|(accessed, _)| *accessed);
+                by_age.truncate(batch);
+                removed = by_age.len();
+                for (_, id) in by_age {
+                    shard.remove(&id);
                 }
             }
 
@@ -840,7 +887,7 @@ impl SessionStore for InMemorySessionStore {
             Some(session) if !session.is_expired(self.max_age) => {
                 // A read keeps the session alive too (the TTL moved only on
                 // writes), refreshed once a quarter of the TTL has passed.
-                session.last_accessed.elapsed() > (self.max_age / 4)
+                session.wants_refresh(self.max_age)
             }
             _ => return false,
         };
@@ -853,7 +900,7 @@ impl SessionStore for InMemorySessionStore {
     }
 
     fn get_or_create(&self, session_id: &str) -> String {
-        if self.read_shard(session_id).contains_key(session_id) {
+        if self.exists(session_id) {
             return session_id.to_string();
         }
         let new_id = Uuid::new_v4().to_string();
@@ -880,7 +927,7 @@ impl SessionStore for InMemorySessionStore {
 
     fn set(&self, session_id: &str, key: &str, value: JsonValue) {
         let mut shard = self.write_shard(session_id);
-        if let Some(session) = shard.get_mut(session_id) {
+        if let Some(session) = self.live_mut(&mut shard, session_id) {
             session.touch();
             session.data.insert(key.to_string(), value);
         }
@@ -888,11 +935,9 @@ impl SessionStore for InMemorySessionStore {
 
     fn delete(&self, session_id: &str, key: &str) -> Option<JsonValue> {
         let mut shard = self.write_shard(session_id);
-        if let Some(session) = shard.get_mut(session_id) {
-            session.touch();
-            return session.data.remove(key);
-        }
-        None
+        let session = self.live_mut(&mut shard, session_id)?;
+        session.touch();
+        session.data.remove(key)
     }
 
     fn destroy(&self, session_id: &str) {
@@ -901,7 +946,10 @@ impl SessionStore for InMemorySessionStore {
 
     fn regenerate(&self, old_id: &str) -> String {
         let new_id = Uuid::new_v4().to_string();
-        let mut session = self.remove(old_id).unwrap_or_else(Session::new);
+        let mut session = self
+            .remove(old_id)
+            .filter(|session| !session.is_expired(self.max_age))
+            .unwrap_or_else(Session::new);
         // A new session: its absolute lifetime starts again.
         session.created = Instant::now();
         session.touch();
@@ -924,10 +972,7 @@ impl SessionStore for InMemorySessionStore {
             let mut shard = self.write_shard_at(index);
             let before = shard.len();
             shard.retain(|_, session| !session.is_expired(self.max_age));
-            let removed = before - shard.len();
-            if removed > 0 {
-                self.len.fetch_sub(removed, Ordering::Relaxed);
-            }
+            self.len.fetch_sub(before - shard.len(), Ordering::Relaxed);
         }
         self.sweeping.store(false, Ordering::Release);
     }
@@ -977,7 +1022,7 @@ fn validate_cookie_pair(name: &str, value: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err("set_cookie() name must not be empty".to_string());
     }
-    if has_ctl_or_semi(name) || name.bytes().any(|b| b == b'=' || b == b' ' || b == b'\t') {
+    if has_ctl_or_semi(name) || name.bytes().any(|b| b == b'=' || b == b' ') {
         return Err(
             "set_cookie() name contains a forbidden character (control char, ';', '=', or space)"
                 .to_string(),
@@ -2714,6 +2759,10 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod more_tests;
 
 #[cfg(test)]
 mod unknown_cookie_tests {

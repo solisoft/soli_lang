@@ -72,17 +72,9 @@ struct SealedPayload {
     data: HashMap<String, JsonValue>,
 }
 
-/// `SOLI_SESSION_MAX_LIFETIME`: seconds a cookie session may live in total,
-/// however active it stays. `0` disables the cap; unset or unparsable means
-/// the 30-day default.
-fn max_lifetime_from_env() -> u64 {
-    parse_max_lifetime(
-        crate::platform::env::var("SOLI_SESSION_MAX_LIFETIME")
-            .ok()
-            .as_deref(),
-    )
-}
-
+/// `SOLI_SESSION_MAX_LIFETIME`: seconds a session may live in total, however
+/// active it stays. `0` disables the cap; unset or unparsable means the 30-day
+/// default.
 pub(crate) fn parse_max_lifetime(raw: Option<&str>) -> u64 {
     raw.and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_MAX_LIFETIME_SECS)
@@ -162,7 +154,7 @@ impl CookieSessionStore {
         Ok(Self {
             key,
             ttl,
-            max_lifetime: max_lifetime_from_env(),
+            max_lifetime: super::session_lifetime::max_lifetime_secs(),
         })
     }
 
@@ -198,6 +190,10 @@ impl CookieSessionStore {
     }
 
     fn open(&self, sealed: &str) -> Result<CookieSessionState, String> {
+        self.open_at(sealed, now_unix_secs())
+    }
+
+    fn open_at(&self, sealed: &str, now: u64) -> Result<CookieSessionState, String> {
         let encoded = sealed
             .strip_prefix(FORMAT_PREFIX)
             .ok_or_else(|| "unknown session cookie format".to_string())?;
@@ -207,12 +203,11 @@ impl CookieSessionStore {
         let plaintext = aes_decrypt_bytes(&raw, &self.key)?;
         let payload: SealedPayload = serde_json::from_slice(&plaintext)
             .map_err(|e| format!("invalid session payload: {}", e))?;
-        let now = now_unix_secs();
-        if now > payload.iat.saturating_add(self.ttl) {
+        if super::session_lifetime::idle_out(payload.iat, now, self.ttl) {
             return Err("session expired".to_string());
         }
         let created = payload.created.unwrap_or(payload.iat);
-        if self.max_lifetime > 0 && now > created.saturating_add(self.max_lifetime) {
+        if super::session_lifetime::outlived(created, now, self.max_lifetime) {
             return Err("session exceeded its maximum lifetime".to_string());
         }
         Ok(CookieSessionState {
@@ -525,6 +520,67 @@ mod tests {
         );
         let state = store.open(&sealed).expect("legacy cookie opens");
         assert_eq!(state.id, "legacy");
+    }
+
+    /// Idle for its TTL is still live, one second more is not; same for the
+    /// absolute lifetime, which counts from the creation.
+    #[test]
+    fn a_session_ends_one_second_after_its_ttl() -> Result<(), String> {
+        let store = store().with_max_lifetime(5_000);
+        let mut state = fresh_state(false);
+        let sealed = store.seal(&state)?;
+        let sealed_at = now_unix_secs();
+        assert!(store.open_at(&sealed, sealed_at + 3_600 - 2).is_ok());
+        assert!(store.open_at(&sealed, sealed_at + 3_601).is_err());
+
+        state.created = sealed_at - 4_000;
+        let old = store.seal(&state)?;
+        assert!(store.open_at(&old, sealed_at + 1_000).is_ok());
+        assert!(store.open_at(&old, sealed_at + 1_001).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_id_is_read_from_a_live_cookie_only_and_installs_nothing() -> Result<(), String> {
+        clear_request_state();
+        let store = store();
+        let state = fresh_state(false);
+        let sealed = store.seal(&state)?;
+        assert_eq!(store.existing_id(&sealed), Some(state.id));
+        assert_eq!(store.existing_id("v1.nothing"), None);
+        assert_eq!(store.existing_id("v1.not plausible"), None);
+        assert!(STATE.with(|s| s.borrow().is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_session_is_dropped_between_two_requests() {
+        clear_request_state();
+        let store = store();
+        let id = store.create_session();
+        store.set(&id, "user_id", serde_json::json!(1));
+        clear_request_state();
+        assert_eq!(store.get(&id, "user_id"), None);
+        assert!(store.outgoing_cookie_value().is_none());
+    }
+
+    #[test]
+    fn deleting_a_key_answers_it_and_only_then_sends_a_cookie() -> Result<(), String> {
+        clear_request_state();
+        let store = store();
+        let mut state = fresh_state(false);
+        state
+            .data
+            .insert("user_id".to_string(), serde_json::json!(7));
+        let sealed = store.seal(&state)?;
+        let id = store.get_or_create(&sealed);
+        assert_eq!(store.delete(&id, "missing"), None);
+        assert!(store.outgoing_cookie_value().is_none());
+        assert_eq!(store.delete(&id, "user_id"), Some(serde_json::json!(7)));
+        assert!(store.outgoing_cookie_value().is_some());
+        assert_eq!(store.get(&id, "user_id"), None);
+        assert_eq!(store.driver_name(), "cookie");
+        Ok(())
     }
 
     #[test]

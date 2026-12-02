@@ -76,8 +76,10 @@ impl SolikvSessionStore {
         format!("{}{}", self.prefix, session_id)
     }
 
-    fn load_session(&self, session_id: &str) -> Option<SessionData> {
-        lifetime::read_or_log(self.fetch_session(session_id)).flatten()
+    fn load_live(&self, session_id: &str) -> Option<SessionData> {
+        lifetime::read_or_log(self.fetch_session(session_id))
+            .flatten()
+            .filter(|session| session.is_live(self.ttl))
     }
 
     /// `load_session`, keeping a transport error apart from "no session" so
@@ -147,7 +149,7 @@ impl SolikvSessionStore {
     fn update<R>(&self, session_id: &str, change: impl FnOnce(&mut SessionData) -> R) -> Option<R> {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let mut session = self.load_session(session_id)?;
+        let mut session = self.load_live(session_id)?;
         session.touch();
         let result = change(&mut session);
         match self.save_session(session_id, &session) {
@@ -193,7 +195,9 @@ impl SessionStore for SolikvSessionStore {
 
     fn get(&self, session_id: &str, key: &str) -> Option<JsonValue> {
         self.read_session(session_id, |session| {
-            session.and_then(|s| s.data.get(key).cloned())
+            session
+                .filter(|session| session.is_live(self.ttl))
+                .and_then(|s| s.data.get(key).cloned())
         })
     }
 
@@ -241,7 +245,7 @@ impl SessionStore for SolikvSessionStore {
 
     fn regenerate(&self, old_id: &str) -> String {
         let _guard = id_lock(old_id);
-        let old_session = self.load_session(old_id);
+        let old_session = self.load_live(old_id);
         if lifetime::failure().is_some() {
             return old_id.to_string();
         }

@@ -205,6 +205,12 @@ impl SolidbSessionStore {
         }
     }
 
+    fn load_live(&self, session_id: &str) -> Option<SessionDocument> {
+        lifetime::read_or_log(self.load_session(session_id))
+            .flatten()
+            .filter(|session| session.is_live(self.max_age))
+    }
+
     /// This store's key in the per-request session memo.
     fn memo_id(&self) -> usize {
         self as *const Self as usize
@@ -271,7 +277,7 @@ impl SolidbSessionStore {
     ) -> Option<R> {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let mut session = lifetime::read_or_log(self.load_session(session_id)).flatten()?;
+        let mut session = self.load_live(session_id)?;
         session.touch();
         let result = change(&mut session);
         if let Err(e) = self.save_session(&session) {
@@ -324,7 +330,9 @@ impl SessionStore for SolidbSessionStore {
 
     fn get(&self, session_id: &str, key: &str) -> Option<JsonValue> {
         self.read_session(session_id, |session| {
-            session.and_then(|s| s.data.get(key).cloned())
+            session
+                .filter(|session| session.is_live(self.max_age))
+                .and_then(|s| s.data.get(key).cloned())
         })
         .flatten()
     }
@@ -382,7 +390,7 @@ impl SessionStore for SolidbSessionStore {
     fn regenerate(&self, old_id: &str) -> String {
         let old_session = {
             let _guard = id_lock(old_id);
-            lifetime::read_or_log(self.load_session(old_id)).flatten()
+            self.load_live(old_id)
         };
         if lifetime::failure().is_some() {
             return old_id.to_string();
