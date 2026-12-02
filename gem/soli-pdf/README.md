@@ -25,12 +25,13 @@ Soli::PDF.render_to_file('invoice.pdf', template: template, data: data, title: '
 ```
 
 Options: `title`, `author`, `subject`, `password`, `owner_password`, `stationery:` (letterhead PDF path),
-`attachments:` (paths), `fonts:` (extra font directories), `images: false` (do not fetch remote images),
+`attachments:` (paths), `fonts:` (extra font directories), `image_dirs:` (directories local images may be
+read from, besides the working directory), `images: false` (do not fetch remote images),
 `xml:` (Factur-X CII XML, with `profile:`), or `invoice:` instead of `data:` for a typed invoice.
 Failures raise `Soli::PDF::RenderError` (with `stderr`); `Soli::PDF.last_warnings` lists skipped images and missing glyphs.
 
-Images: `data:` URIs, files under the working directory, and `http(s)` URLs on public addresses
-(`render_pdf` 2.9.1 and later; 2.9.0 drew `data:` URIs only).
+Images: `data:` URIs, files under the working directory or an `image_dirs:` entry, and `http(s)` URLs
+on public addresses.
 
 Template reference: <https://soli-lang.org/docs/builtins/pdf>.
 

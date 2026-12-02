@@ -30,11 +30,13 @@ class RendererTest < Minitest::Test
   def test_builds_flags
     with_fake_binary('echo "$@" >&2; exit 3') do
       error = assert_raises(Soli::PDF::RenderError) do
-        Soli::PDF.render(template: {}, data: {}, title: 'T', images: false, fonts: ['/f'])
+        Soli::PDF.render(template: {}, data: {}, title: 'T', images: false, fonts: ['/f'],
+                               image_dirs: ['/img'])
       end
       assert_match(/--title T/, error.message)
       assert_match(/--no-images/, error.message)
       assert_match(%r{--font-dir /f}, error.message)
+      assert_match(%r{--image-dir /img}, error.message)
       assert_match(/-o -/, error.message)
     end
   end

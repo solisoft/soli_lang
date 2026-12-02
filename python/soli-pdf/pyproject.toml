@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "soli-pdf"
+version = "0.1.0"
+description = "Generate PDFs from JSON with the Soli renderer."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Olivier Bonnaure" }]
+requires-python = ">=3.9"
+dependencies = []
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: Graphics Conversion",
+    "Topic :: Office/Business :: Financial :: Accounting",
+]
+
+[project.urls]
+Homepage = "https://github.com/solisoft/soli_lang"
+Source = "https://github.com/solisoft/soli_lang/tree/main/python/soli-pdf"
+Changelog = "https://github.com/solisoft/soli_lang/blob/main/python/soli-pdf/CHANGELOG.md"
+Documentation = "https://soli-lang.org/docs/builtins/pdf#section-python"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+soli_pdf = ["py.typed"]

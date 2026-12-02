@@ -1000,9 +1000,24 @@ java -jar Mustang-CLI.jar --action validate --source invoice.pdf</code></pre>
 
 pdf = Soli::PDF.render(template: template_hash, data: { "invoice" => { "number" => "F-42" } })
 File.binwrite("invoice.pdf", pdf)</code></pre>
-        <p class="text-gray-400 mt-3">Options: <code>title</code>, <code>author</code>, <code>subject</code>, <code>password</code>, <code>owner_password</code>, <code>stationery:</code>, <code>attachments:</code>, <code>fonts:</code>, <code>images: false</code>, and <code>xml:</code> / <code>invoice:</code> for Factur-X. A failed render raises <code>Soli::PDF::RenderError</code> with the renderer's message. On first use the gem downloads <code>render-pdf-&lt;os&gt;-&lt;arch&gt;.tar.gz</code> from the Soli release (the binary plus the bundled fonts), verifies its SHA-256 and caches it under <code>~/.cache/soli-pdf/</code>; set <code>SOLI_PDF_BIN</code> to use your own build.</p>
+        <p class="text-gray-400 mt-3">Options: <code>title</code>, <code>author</code>, <code>subject</code>, <code>password</code>, <code>owner_password</code>, <code>stationery:</code>, <code>attachments:</code>, <code>fonts:</code>, <code>image_dirs:</code>, <code>images: false</code>, and <code>xml:</code> / <code>invoice:</code> for Factur-X. A failed render raises <code>Soli::PDF::RenderError</code> with the renderer's message. On first use the gem downloads <code>render-pdf-&lt;os&gt;-&lt;arch&gt;.tar.gz</code> from the Soli release (the binary plus the bundled fonts), verifies its SHA-256 and caches it under <code>~/.cache/soli-pdf/</code>; set <code>SOLI_PDF_BIN</code> to use your own build.</p>
         <p class="text-gray-400 mt-3">The binary itself reads JSON from stdin and writes the PDF to stdout: <code>render_pdf --template t.json --data - -o - &lt; data.json &gt; out.pdf</code> (<code>-</code> may stand for one input only).</p>
         <p class="text-gray-400 mt-3"><strong class="text-white">Image sources.</strong> <code>data:</code> URIs always load. A local path (<code>file://&hellip;</code> or bare) is read only if it resolves, symlinks included, inside the working directory or a directory passed with <code>--image-dir</code> (repeatable); anything else is skipped with a warning, so a template carrying user data cannot embed <code>/etc/passwd</code>. An <code>http(s)</code> URL is fetched only if its host resolves to public addresses &mdash; loopback, private, link-local and similar ranges are refused, the connection is pinned to the checked address and each redirect is re-checked &mdash; and never with <code>--no-images</code>. From the gem, local images resolve against your process's working directory (the app root under Rails).</p>
+    </section>
+
+    <!-- From Python -->
+    <section id="section-python" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4">From Python <span class="text-xs font-normal text-teal-300 align-middle">&middot; <code>soli-pdf</code> package</span></h2>
+        <p class="text-gray-400 mb-4">The <code>soli-pdf</code> Python package does the same for Python 3.9+, with no dependency beyond the standard library. It is not on PyPI: install it from the Soli repository.</p>
+        <pre data-filename="Shell"><code class="language-bash text-sm">pip install "soli-pdf @ git+https://github.com/solisoft/soli_lang#subdirectory=python/soli-pdf"</code></pre>
+        <pre data-filename="Python"><code class="language-python text-sm">import soli_pdf
+
+pdf = soli_pdf.render(template=template_dict, data={"invoice": {"number": "F-42"}})
+open("invoice.pdf", "wb").write(pdf)
+
+rendered = soli_pdf.render_with_warnings(template=template_dict, data=data)
+rendered.pdf, rendered.warnings</code></pre>
+        <p class="text-gray-400 mt-3">It takes the gem's options as keyword arguments (<code>title</code>, <code>author</code>, <code>subject</code>, <code>password</code>, <code>owner_password</code>, <code>stationery</code>, <code>attachments</code>, <code>fonts</code>, <code>image_dirs</code>, <code>images=False</code>, <code>xml</code> / <code>invoice</code>), plus <code>timeout</code>. <code>template</code>, <code>data</code> and <code>invoice</code> take a dict, a list or JSON text, and <code>Decimal</code> and <code>date</code> values travel as strings. A failed render raises <code>soli_pdf.RenderError</code>. On first use the package downloads <code>render_pdf</code> from the Soli release, verifies its SHA-256 and caches it under <code>~/.cache/soli-pdf/</code>; set <code>SOLI_PDF_BIN</code> to use your own build. Local images resolve against the process's working directory.</p>
     </section>
 
     <!-- Performance -->

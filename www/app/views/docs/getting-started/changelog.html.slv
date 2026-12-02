@@ -40,6 +40,11 @@
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white"><code class="text-cyan-400">soli test --engine vm</code></strong> runs the specs on the bytecode VM, the engine production uses. Under <code class="text-cyan-400">--strict</code>, an action the VM fails and the interpreter answers fails the spec. <code class="text-cyan-400">--known-failures FILE</code> lists the tests allowed to fail; a listed test that passes fails the run. See <a href="/docs/core-concepts/testing#engine" class="text-cyan-400 hover:underline">Choosing the Engine</a>.</li>
         </ul>
+        <h3 id="unreleased-pdf" class="text-xl font-semibold text-white mb-4 scroll-mt-24">PDF</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
+            <li><strong class="text-white">A Python package, <code class="text-cyan-400">soli-pdf</code>.</strong> The Python counterpart of the Ruby gem: <code class="text-cyan-400">soli_pdf.render(template=…, data=…)</code> takes dicts or JSON text and returns the PDF bytes, with the gem's options plus <code class="text-cyan-400">timeout</code>; <code class="text-cyan-400">render_with_warnings</code> also returns what the renderer skipped. It downloads <code class="text-cyan-400">render_pdf</code> 2.46.0 and its fonts on first use, checks the SHA-256 and caches it. Standard library only, Python 3.9+, installed from the repository with pip. <a href="/docs/builtins/pdf#section-python" class="text-cyan-400 hover:underline">From Python</a></li>
+            <li><strong class="text-white">The Ruby gem downloads <code class="text-cyan-400">render_pdf</code> 2.46.0</strong> (it fetched 2.9.1) and takes <code class="text-cyan-400">image_dirs:</code>, the directories besides the working directory that local images may be read from. <a href="/docs/builtins/pdf#section-ruby" class="text-cyan-400 hover:underline">From Ruby</a></li>
+        </ul>
     </section>
 
     <section id="v2-46-0" class="mb-16 scroll-mt-24">

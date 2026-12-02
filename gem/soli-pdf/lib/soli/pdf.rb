@@ -18,7 +18,8 @@ module Soli
       # data:     - data document (Hash/Array/String); or invoice: - a typed invoice
       # xml:      - Factur-X CII XML to embed (with data:)
       # options:  title, author, subject, profile, password, owner_password, stationery (path),
-      #           attachments (paths), fonts (extra font dirs), images: false
+      #           attachments (paths), fonts (extra font dirs), image_dirs (dirs local images may
+      #           be read from), images: false
       def render(template:, data: nil, invoice: nil, xml: nil, **options)
         renderer = Renderer.new(template: template, data: data, invoice: invoice, xml: xml, **options)
         renderer.call.tap { @last_warnings = renderer.warnings }

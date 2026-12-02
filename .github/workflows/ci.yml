@@ -348,6 +348,27 @@ jobs:
       - name: Check formatting (edge runtime)
         run: cargo fmt --check --manifest-path edge/Cargo.toml
 
+  # The soli-pdf wrappers around the released render_pdf: the Python package
+  # and the Ruby gem. Both run against a fake binary; the Python suite also
+  # downloads the release its BINARY_VERSION names and renders a sample, so a
+  # pinned version whose assets are missing or misnamed fails here. The
+  # runner's own Python and Ruby are enough: no action to pin.
+  pdf-clients:
+    if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Python package
+        working-directory: python/soli-pdf
+        env:
+          SOLI_PDF_DOWNLOAD: '1'
+        run: python3 -m unittest discover -s tests -v
+      - name: Ruby gem
+        working-directory: gem/soli-pdf
+        run: |
+          gem install --user-install --no-document minitest -v '~> 5.0'
+          ruby -Ilib -Itest test/renderer_test.rb
+
   # The edge (Cloudflare Workers) build compiles the library for wasm32, where
   # sockets, threads and the disk do not exist. Native code that reaches for one
   # outside a `cfg(not(target_arch = "wasm32"))` breaks it — and nothing else in

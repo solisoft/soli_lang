@@ -1127,11 +1127,31 @@ pdf = Soli::PDF.render(template: template_hash, data: { "invoice" => { "number" 
 File.binwrite("invoice.pdf", pdf)
 ```
 
-Options: `title`, `author`, `subject`, `password`, `owner_password`, `stationery:`, `attachments:`, `fonts:`, `images: false`, and `xml:` / `invoice:` for Factur-X. A failed render raises `Soli::PDF::RenderError` with the renderer's message. On first use the gem downloads `render-pdf-<os>-<arch>.tar.gz` from the Soli release (the binary plus the bundled fonts), verifies its SHA-256 and caches it under `~/.cache/soli-pdf/`; set `SOLI_PDF_BIN` to use your own build.
+Options: `title`, `author`, `subject`, `password`, `owner_password`, `stationery:`, `attachments:`, `fonts:`, `image_dirs:`, `images: false`, and `xml:` / `invoice:` for Factur-X. A failed render raises `Soli::PDF::RenderError` with the renderer's message. On first use the gem downloads `render-pdf-<os>-<arch>.tar.gz` from the Soli release (the binary plus the bundled fonts), verifies its SHA-256 and caches it under `~/.cache/soli-pdf/`; set `SOLI_PDF_BIN` to use your own build.
 
 The binary itself reads JSON from stdin and writes the PDF to stdout: `render_pdf --template t.json --data - -o - < data.json > out.pdf` (`-` may stand for one input only).
 
 **Image sources.** `data:` URIs always load. A local path (`file://…` or bare) is read only if it resolves, symlinks included, inside the working directory or a directory passed with `--image-dir` (repeatable); anything else is skipped with a warning, so a template carrying user data cannot embed `/etc/passwd`. An `http(s)` URL is fetched only if its host resolves to public addresses — loopback, private, link-local and similar ranges are refused, the connection is pinned to the checked address and each redirect is re-checked — and never with `--no-images`. From the gem, local images resolve against your process's working directory (the app root under Rails).
+
+## From Python (`soli-pdf` package)
+
+The `soli-pdf` Python package does the same for Python 3.9+, with no dependency beyond the standard library. It is not on PyPI: install it from the Soli repository.
+
+```bash
+pip install "soli-pdf @ git+https://github.com/solisoft/soli_lang#subdirectory=python/soli-pdf"
+```
+
+```python
+import soli_pdf
+
+pdf = soli_pdf.render(template=template_dict, data={"invoice": {"number": "F-42"}})
+open("invoice.pdf", "wb").write(pdf)
+
+rendered = soli_pdf.render_with_warnings(template=template_dict, data=data)
+rendered.pdf, rendered.warnings
+```
+
+It takes the gem's options as keyword arguments (`title`, `author`, `subject`, `password`, `owner_password`, `stationery`, `attachments`, `fonts`, `image_dirs`, `images=False`, `xml` / `invoice`), plus `timeout`. `template`, `data` and `invoice` take a dict, a list or JSON text, and `Decimal` and `date` values travel as strings. A failed render raises `soli_pdf.RenderError`. On first use the package downloads `render_pdf` from the Soli release, verifies its SHA-256 and caches it under `~/.cache/soli-pdf/`; set `SOLI_PDF_BIN` to use your own build. Local images resolve against the process's working directory.
 
 ---
 

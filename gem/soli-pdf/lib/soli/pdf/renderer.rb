@@ -24,7 +24,7 @@ module Soli
         @invoice = invoice
         @xml = xml
         @options = options
-        unknown = options.keys - VALUE_FLAGS.keys - %i[fonts images stationery attachments]
+        unknown = options.keys - VALUE_FLAGS.keys - %i[fonts image_dirs images stationery attachments]
         raise ArgumentError, "unknown option(s): #{unknown.join(', ')}" unless unknown.empty?
       end
 
@@ -67,6 +67,7 @@ module Soli
           files << file
           argv.push('--xml', file.path)
         end
+        Array(@options[:image_dirs]).each { |dir| argv.push('--image-dir', dir.to_s) }
         fonts = Array(@options[:fonts])
         fonts += [Binary.fonts_dir] if Binary.fonts_dir
         fonts.each { |dir| argv.push('--font-dir', dir.to_s) }
