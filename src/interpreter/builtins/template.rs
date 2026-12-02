@@ -2112,11 +2112,13 @@ fn render_component_call(
                 if !crate::template::response_cache::is_data_dirty()
                     && !crate::template::response_cache::is_response_dirty()
                 {
-                    let _ = crate::interpreter::builtins::cache::cache_set_impl(
+                    if let Err(e) = crate::interpreter::builtins::cache::cache_set_impl(
                         key,
                         &Value::String(s.as_str().into()),
                         cache_ttl,
-                    );
+                    ) {
+                        eprintln!("component('{name}'): not cached: {e}");
+                    }
                 }
             }
             Ok(crate::template::renderer::page_into_value(s))

@@ -130,6 +130,9 @@ comments, never `//`.
 - `--dev` only: `X-Soli-Route` / `X-Soli-Request-Id` / `X-Soli-Render-Us` headers, the
   request snapshots in `serve::dev_store` behind `/__solidev/request/:id`. Nothing of it
   may cost anything in production.
+- Errors dropped outside tests (`let _ = f()`, `.ok();`, `Err(_) => None`…) are
+  ratcheted per directory (`scripts/lint_swallowed.py`, `--list DIR`): handle it, or
+  say why on the line or the one above: `// ignored: the peer is gone`.
 - `unwrap`/`expect` are ratcheted per directory (`scripts/unwrap_baseline.txt`), tests
   included: write test helpers that return `Result` and use `?`.
 - Don't `pkill -f` from a tool shell (it matches its own command line); kill by PID.

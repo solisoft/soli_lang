@@ -2350,7 +2350,7 @@ Semantics:
   `restore` (+1), so counters track default-scope-visible children.
 - **Bulk writes never bump** (`delete_all`, `update_all`, `upsert`, `import`,
   `prune`) and bumps are **best-effort**: a failing bump never fails the
-  already-committed primary write. Counters are eventually consistent under
+  already-committed primary write; it is logged. Counters are eventually consistent under
   failures — `Model.reset_counters(id, relation)` is the repair tool (it
   recounts minus soft-deleted children and returns the fresh count).
 

@@ -237,7 +237,7 @@ pub fn token_expires_at(token: &str) -> u64 {
 }
 
 pub fn init_jwt_token() {
-    let _ = get_jwt_token();
+    let _ = get_jwt_token(); // ignored: it logs its failure, and is tried again on use
 }
 
 /// Extract the `exp` claim (epoch seconds) from a JWT without verifying its
@@ -737,7 +737,7 @@ pub fn spawn_db_keep_warm(handle: &tokio::runtime::Handle) {
                     let status = resp.status();
                     // Drain the body so the connection returns cleanly to
                     // the pool — the whole point of the exercise.
-                    let _ = resp.bytes().await;
+                    let _ = resp.bytes().await; // ignored: the status decides
                     if status.is_success() {
                         Ok(())
                     } else {

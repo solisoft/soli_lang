@@ -159,6 +159,7 @@ pub fn with_grouped_block<E>(
             .and_then(|()| value.force_checked())
             .map_err(on_flush_err),
         Err(err) => {
+            // ignored: the block's own error is raised
             let _ = end();
             Err(err)
         }
@@ -299,7 +300,7 @@ pub fn defer_on_d1(
 pub fn force(cell: &Rc<RefCell<DeferredCell>>) -> Result<Value, String> {
     if cell.borrow().resolved.is_none() && cell.borrow().failed.is_none() {
         // What failed is written on the cells it failed for: this reader
-        // answers for its own.
+        // answers for its own (ignored: read on the next line).
         let _ = flush_inner();
     }
     let failed = cell.borrow().failed.clone();
@@ -345,7 +346,7 @@ pub fn flush() -> Result<(), String> {
 /// [`force`], which surfaces them.
 pub fn flush_current() {
     // A failure is written on the cells it failed for, and stays
-    // undelivered: [`end`] raises it.
+    // undelivered (ignored: [`end`] raises it).
     let _ = flush_inner();
 }
 

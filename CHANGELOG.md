@@ -13,6 +13,11 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 
 ### Fixed
+- **A counter cache whose parent is on another connection** was written on the child's: the count never moved. One that cannot be written is logged (`counter cache: posts/1.comments_count is off by 1`); it was dropped.
+- **`soli db:migrate` names what it skips.** A file of `db/migrations` that is not `<version>_<name>.sl` was skipped without a word, and one that cannot be read ran on the default connection; it stops the run. `_name.sl` was a migration of version "".
+- **A coverage report that cannot be written fails `soli test`;** it exited 0, saying where the report was.
+- **A session store that does not answer, or a session file that cannot be written or deleted, is logged** (the SoliKV and SoliDB reads, the disk driver): the visitor was signed out, or stayed signed in after a logout, without a trace.
+- **`attachments` on disk: a file that cannot be deleted** answers `false` and is logged; it answered `true`.
 - **`Model.new(hash)` goes through `attr_accessible`.** It wrote every key it was given, the ones `create` and `update` drop included: `User.new({"role": "admin"})` then `save` stored the role.
 - **The `Solidb` client.** `db.get` of a missing key answers `nil` and `db.upsert` inserts it, as documented (both raised a 404); `db.list` works (it asked for a route SoliDB does not have); `create_index` and `create_vector_index` take their options as optional; `create_collection(name, "columnar")` raises instead of making a collection that cannot be queried.
 - **`Cron.schedule` again with another expression** moves the next run; it kept the time of the old expression.

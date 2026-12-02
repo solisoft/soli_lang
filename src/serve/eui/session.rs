@@ -1020,7 +1020,7 @@ fn finish(
     let Some(mut up) = uploads.remove(&id) else {
         return serde_json::json!({"upload": id, "error": "no such upload"});
     };
-    let _ = up.file.flush();
+    let _ = up.file.flush(); // ignored: a File buffers nothing
     drop(up.file);
     if let Some(why) = why {
         // 01 §6: everything already received is discarded. A half-written

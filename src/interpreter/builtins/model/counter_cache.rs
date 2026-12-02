@@ -76,9 +76,14 @@ fn bump_parent(rel: &RelationDef, collection: &str, parent_key: &str, delta: i64
         Some(column) => column,
         None => return,
     };
-    // Swallow failures: the primary write is already committed, and
-    // reset_counters is the documented repair tool.
-    let _ = super::crud::cas_field_delta(collection, parent_key, column, delta);
+    // The primary write is already committed: a failure is reported, not
+    // raised, and reset_counters is the documented repair tool.
+    if let Err(e) = super::crud::cas_field_delta(collection, parent_key, column, delta) {
+        eprintln!(
+            "counter cache: {collection}/{parent_key}.{column} is off by {delta} ({e}); \
+             reset_counters repairs it"
+        );
+    }
 }
 
 /// The (collection, key) parent identity a relation points at on an instance.

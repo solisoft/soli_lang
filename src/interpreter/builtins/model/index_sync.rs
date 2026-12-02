@@ -218,6 +218,7 @@ fn create(path: &str, body: serde_json::Value, collection: &str, name: &str, kin
             if let Some(ctype) = super::registry::get_collection_type(collection) {
                 coll_body["type"] = serde_json::Value::String(ctype);
             }
+            // ignored: the index's own request, right after, says what is wrong
             let _ = exec_db_api_request(reqwest::Method::POST, "/collection", Some(coll_body));
             exec_db_api_request(reqwest::Method::POST, path, Some(body))
         }

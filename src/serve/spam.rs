@@ -92,7 +92,7 @@ fn process_secret() -> &'static [u8; 32] {
 fn derive_key(secret: &[u8], info: &[u8]) -> [u8; 32] {
     let hk = Hkdf::<Sha256>::new(None, secret);
     let mut key = [0u8; 32];
-    // 32 bytes is far below HKDF-SHA256's 8160-byte limit: this cannot fail.
+    // ignored: 32 bytes is far below HKDF-SHA256's 8160-byte limit: this cannot fail.
     let _ = hk.expand(info, &mut key);
     key
 }

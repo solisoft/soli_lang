@@ -363,6 +363,7 @@ pub fn with_model_transaction<T, E>(
             }
         },
         Err(err) => {
+            // ignored: the block's own error is raised
             let _ = rollback_transaction();
             clear_current_tx();
             Err(err)
@@ -2469,7 +2470,21 @@ fn add_to_stored(stored: Option<&serde_json::Value>, delta: i64) -> Option<serde
 /// `collection`, using a fetch + If-Match CAS retry loop. Returns the new
 /// value and the resulting `_rev` so the caller can refresh the
 /// in-memory instance.
+///
+/// On the collection's own connection, which is not always the caller's: a
+/// counter cache bumps a parent that may live in another database.
 pub fn cas_field_delta(
+    collection: &str,
+    key: &str,
+    field: &str,
+    delta: i64,
+) -> Result<(serde_json::Number, String), String> {
+    super::registry::run_on_collection_connection(collection, || {
+        cas_field_delta_here(collection, key, field, delta)
+    })
+}
+
+fn cas_field_delta_here(
     collection: &str,
     key: &str,
     field: &str,

@@ -15,6 +15,7 @@ fn escape_html(s: &str) -> String {
 }
 use std::collections::HashMap;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION", "0.2.0");
@@ -28,7 +29,8 @@ impl CoverageReporter {
         Self { config }
     }
 
-    pub fn generate_reports(&self, coverage: &AggregatedCoverage) -> Vec<String> {
+    /// What each report is and where it is, or why one could not be written.
+    pub fn generate_reports(&self, coverage: &AggregatedCoverage) -> io::Result<Vec<String>> {
         let mut reports = Vec::new();
 
         for format in &self.config.formats {
@@ -41,21 +43,21 @@ impl CoverageReporter {
                     reports.push("console".to_string());
                 }
                 OutputFormat::Html => {
-                    self.generate_html_report(coverage);
+                    self.generate_html_report(coverage)?;
                     reports.push("HTML report: coverage/index.html".to_string());
                 }
                 OutputFormat::Json => {
-                    self.generate_json_report(coverage);
+                    self.generate_json_report(coverage)?;
                     reports.push("JSON report: coverage/coverage.json".to_string());
                 }
                 OutputFormat::Xml => {
-                    self.generate_xml_report(coverage);
+                    self.generate_xml_report(coverage)?;
                     reports.push("XML report: coverage/cobertura.xml".to_string());
                 }
             }
         }
 
-        reports
+        Ok(reports)
     }
 
     pub fn generate_console_report(&self, coverage: &AggregatedCoverage) -> String {
@@ -196,19 +198,19 @@ impl CoverageReporter {
         bar
     }
 
-    pub fn generate_html_report(&self, coverage: &AggregatedCoverage) {
+    pub fn generate_html_report(&self, coverage: &AggregatedCoverage) -> io::Result<()> {
         let output_dir = &self.config.output_dir;
-        let _ = fs::create_dir_all(output_dir);
+        fs::create_dir_all(output_dir)?;
 
         let html = self.html_dashboard(coverage);
-        let _ = fs::write(output_dir.join("index.html"), html);
+        fs::write(output_dir.join("index.html"), html)?;
 
         let assets_dir = output_dir.join("assets");
-        let _ = fs::create_dir_all(&assets_dir);
+        fs::create_dir_all(&assets_dir)?;
 
-        self.write_html_assets(&assets_dir);
-        self.write_html_source_files(coverage, output_dir);
-        self.write_html_breakdown_json(coverage, output_dir);
+        self.write_html_assets(&assets_dir)?;
+        self.write_html_source_files(coverage, output_dir)?;
+        self.write_html_breakdown_json(coverage, output_dir)
     }
 
     fn html_dashboard(&self, coverage: &AggregatedCoverage) -> String {
@@ -318,7 +320,7 @@ impl CoverageReporter {
         }
     }
 
-    fn write_html_assets(&self, assets_dir: &Path) {
+    fn write_html_assets(&self, assets_dir: &Path) -> io::Result<()> {
         let style = r#"* { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f8fafc; color: #1e293b; }
 .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
@@ -368,7 +370,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
 .tok-comment { color: #64748b; font-style: italic; }
 "#;
 
-        let _ = fs::write(assets_dir.join("style.css"), style);
+        fs::write(assets_dir.join("style.css"), style)?;
 
         let app_js = r#"document.addEventListener('DOMContentLoaded', function() {
     document.querySelectorAll('.clickable-row').forEach(function(row) {
@@ -379,22 +381,27 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
     });
 });"#;
 
-        let _ = fs::write(assets_dir.join("app.js"), app_js);
+        fs::write(assets_dir.join("app.js"), app_js)
     }
 
-    fn write_html_source_files(&self, coverage: &AggregatedCoverage, output_dir: &Path) {
+    fn write_html_source_files(
+        &self,
+        coverage: &AggregatedCoverage,
+        output_dir: &Path,
+    ) -> io::Result<()> {
         let src_dir = output_dir.join("src");
-        let _ = fs::create_dir_all(&src_dir);
+        fs::create_dir_all(&src_dir)?;
 
         for (path, file_cov) in &coverage.file_coverages {
             let source_html = self.html_source_file(path, file_cov);
             if let Some(file_name) = path.file_name() {
-                let _ = fs::write(
+                fs::write(
                     src_dir.join(format!("{}.html", file_name.to_string_lossy())),
                     source_html,
-                );
+                )?;
             }
         }
+        Ok(())
     }
 
     fn html_source_file(&self, path: &PathBuf, file_cov: &FileCoverage) -> String {
@@ -468,15 +475,19 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
         )
     }
 
-    fn write_html_breakdown_json(&self, coverage: &AggregatedCoverage, output_dir: &Path) {
+    fn write_html_breakdown_json(
+        &self,
+        coverage: &AggregatedCoverage,
+        output_dir: &Path,
+    ) -> io::Result<()> {
         let breakdown = self.generate_json_output(coverage);
-        let _ = fs::write(output_dir.join("breakdown.json"), breakdown);
+        fs::write(output_dir.join("breakdown.json"), breakdown)
     }
 
-    pub fn generate_json_report(&self, coverage: &AggregatedCoverage) {
+    pub fn generate_json_report(&self, coverage: &AggregatedCoverage) -> io::Result<()> {
         let json = self.generate_json_output(coverage);
-        let _ = fs::create_dir_all(&self.config.output_dir);
-        let _ = fs::write(self.config.output_dir.join("coverage.json"), json);
+        fs::create_dir_all(&self.config.output_dir)?;
+        fs::write(self.config.output_dir.join("coverage.json"), json)
     }
 
     fn generate_json_output(&self, coverage: &AggregatedCoverage) -> String {
@@ -520,10 +531,10 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
         serde_json::to_string_pretty(&json).unwrap_or_default()
     }
 
-    pub fn generate_xml_report(&self, coverage: &AggregatedCoverage) {
+    pub fn generate_xml_report(&self, coverage: &AggregatedCoverage) -> io::Result<()> {
         let xml = self.generate_xml_output(coverage);
-        let _ = fs::create_dir_all(&self.config.output_dir);
-        let _ = fs::write(self.config.output_dir.join("cobertura.xml"), xml);
+        fs::create_dir_all(&self.config.output_dir)?;
+        fs::write(self.config.output_dir.join("cobertura.xml"), xml)
     }
 
     fn generate_xml_output(&self, coverage: &AggregatedCoverage) -> String {

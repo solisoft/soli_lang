@@ -158,7 +158,7 @@ fn store_disk_from_path(
     // A rename is free on one filesystem; across two it falls back to a copy.
     if fs::rename(source, &data_path).is_err() {
         fs::copy(source, &data_path).map_err(|e| format!("attachment disk copy: {e}"))?;
-        let _ = fs::remove_file(source);
+        let _ = fs::remove_file(source); // ignored: a temporary file, copied
     }
     let meta = BlobMeta {
         filename: filename.to_string(),
@@ -328,10 +328,16 @@ const STREAM_URL_SECONDS: u64 = 300;
 
 fn delete_disk(collection: &str, id: &str) -> Result<(), String> {
     let (data_path, meta_path) = disk_paths(collection, id);
-    let _ = fs::remove_file(data_path);
-    let _ = fs::remove_file(&meta_path);
+    for path in [&data_path, &meta_path] {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("attachment disk delete: {e}"));
+            }
+            _ => {}
+        }
+    }
     if let Some(dir) = meta_path.parent() {
-        let _ = fs::remove_dir(dir);
+        let _ = fs::remove_dir(dir); // ignored: the directory holds other files
     }
     Ok(())
 }
@@ -1008,7 +1014,13 @@ pub fn register_attachment_builtins(env: &mut Environment) {
                 "s3" => false,
                 #[cfg(not(any(feature = "cloud", target_arch = "wasm32")))]
                 "r2" => false,
-                "disk" => delete_disk(&collection, &id).is_ok(),
+                "disk" => match delete_disk(&collection, &id) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!("[attachments] {collection}/{id}: {e}");
+                        false
+                    }
+                },
                 _ => false,
             };
             Ok(Value::Bool(ok))

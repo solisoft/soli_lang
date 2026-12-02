@@ -182,7 +182,7 @@ impl Migration {
         let name = parts[1].to_string();
 
         // Validate version is numeric
-        if !version.chars().all(|c| c.is_ascii_digit()) {
+        if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit()) {
             return None;
         }
 
@@ -193,7 +193,7 @@ impl Migration {
                 Ok(name) => (name, None),
                 Err(e) => (None, Some(e)),
             },
-            Err(_) => (None, None),
+            Err(e) => (None, Some(format!("cannot be read: {e}"))),
         };
 
         Some(Self {
@@ -455,14 +455,15 @@ impl MigrationRunner {
         for entry in fs::read_dir(&self.migrations_path)
             .map_err(|e| format!("Failed to read migrations directory: {}", e))?
         {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
+            let entry = entry.map_err(|e| format!("Failed to read migrations directory: {}", e))?;
             if entry.path().extension().and_then(|e| e.to_str()) != Some("sl") {
                 continue;
             }
             let Some(migration) = Migration::from_path(&entry.path()) else {
+                eprintln!(
+                    "{}: skipped, a migration is named <version>_<name>.sl",
+                    entry.path().display()
+                );
                 continue;
             };
             if let Some(err) = &migration.connection_error {

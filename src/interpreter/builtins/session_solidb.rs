@@ -217,16 +217,16 @@ impl SolidbSessionStore {
         &self,
         session_id: &str,
         f: impl Fn(Option<&SessionDocument>) -> R,
-    ) -> Result<R, String> {
+    ) -> Option<R> {
         if let Some(hit) =
             request_cache::with_cached::<SessionDocument, _>(self.memo_id(), session_id, &f)
         {
-            return Ok(hit);
+            return Some(hit);
         }
-        let loaded = self.load_session(session_id)?;
+        let loaded = lifetime::read_or_log(self.load_session(session_id))?;
         let answer = f(loaded.as_ref());
         request_cache::remember(self.memo_id(), session_id, loaded);
-        Ok(answer)
+        Some(answer)
     }
 
     // The session's own writes do not arm the durable-write tripwire
@@ -271,7 +271,7 @@ impl SolidbSessionStore {
     ) -> Option<R> {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let mut session = self.load_session(session_id).ok().flatten()?;
+        let mut session = lifetime::read_or_log(self.load_session(session_id)).flatten()?;
         session.touch();
         let result = change(&mut session);
         if let Err(e) = self.save_session(&session) {
@@ -326,7 +326,6 @@ impl SessionStore for SolidbSessionStore {
         self.read_session(session_id, |session| {
             session.and_then(|s| s.data.get(key).cloned())
         })
-        .ok()
         .flatten()
     }
 
@@ -339,7 +338,6 @@ impl SessionStore for SolidbSessionStore {
                     .filter(|session| session.is_live(self.max_age))
                     .map(|session| session.last_accessed)
             })
-            .ok()
             .flatten();
         let Some(last_accessed) = stamp else {
             return false;
@@ -385,7 +383,7 @@ impl SessionStore for SolidbSessionStore {
     fn regenerate(&self, old_id: &str) -> String {
         let old_session = {
             let _guard = id_lock(old_id);
-            self.load_session(old_id).ok().flatten()
+            lifetime::read_or_log(self.load_session(old_id)).flatten()
         };
         let new_id = Uuid::new_v4().to_string();
 

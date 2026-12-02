@@ -739,6 +739,7 @@ pub(crate) fn compile_tailwind_css_once(folder: &Path) -> bool {
     let major = detect_tailwind_major(folder, &css_sources);
 
     let output_dir = folder.join("public/css");
+    // ignored: the compiler then says it cannot write there
     let _ = std::fs::create_dir_all(&output_dir);
 
     println!("Compiling Tailwind CSS (v{} toolchain)...", major);

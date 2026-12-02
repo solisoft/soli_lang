@@ -376,6 +376,9 @@ jobs:
       - name: Ignored tests name their card
         run: scripts/lint_ignored_tests.sh
 
+      - name: Dropped errors ratchet
+        run: scripts/lint_swallowed.py
+
   fmt:
     if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
     runs-on: ubuntu-latest

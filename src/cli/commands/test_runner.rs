@@ -1795,7 +1795,11 @@ pub fn run_test(
                     root_dir: Some(app_dir.clone()),
                 };
                 let reporter = CoverageReporter::new(config);
-                reporter.generate_reports(&app_coverage);
+                if let Err(e) = reporter.generate_reports(&app_coverage) {
+                    super::finish_profile();
+                    eprintln!("\n❌ Coverage report not written: {e}");
+                    solilang::debug::session::exit(1);
+                }
                 for fmt in &output_formats {
                     match fmt {
                         OutputFormat::Html => {

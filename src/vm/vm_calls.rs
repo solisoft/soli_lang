@@ -1666,6 +1666,7 @@ impl Vm {
                 Ok(())
             }
             Err(err) => {
+                // ignored: the block's own error is raised
                 let _ = rollback_transaction();
                 clear_current_tx();
                 Err(err)

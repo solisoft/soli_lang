@@ -77,7 +77,7 @@ impl SolikvSessionStore {
     }
 
     fn load_session(&self, session_id: &str) -> Option<SessionData> {
-        self.fetch_session(session_id).ok().flatten()
+        lifetime::read_or_log(self.fetch_session(session_id)).flatten()
     }
 
     /// `load_session`, keeping a transport error apart from "no session" so
@@ -113,7 +113,10 @@ impl SolikvSessionStore {
                 request_cache::remember(self.memo_id(), session_id, loaded);
                 answer
             }
-            Err(_) => f(None),
+            Err(e) => {
+                lifetime::read_or_log::<()>(Err(e));
+                f(None)
+            }
         }
     }
 
@@ -131,7 +134,9 @@ impl SolikvSessionStore {
 
     fn delete_session(&self, session_id: &str) {
         let key = self.session_key(session_id);
-        let _ = self.pool.execute(&["DEL", &key]);
+        if let Err(e) = self.pool.execute(&["DEL", &key]) {
+            eprintln!("Failed to destroy session: {e}");
+        }
     }
 }
 

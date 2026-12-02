@@ -25,6 +25,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
+/// What a store read, or `None` when the store did not answer: the request goes
+/// on as an anonymous one, and the log says why.
+pub(crate) fn read_or_log<T>(outcome: Result<T, String>) -> Option<T> {
+    outcome
+        .inspect_err(|e| eprintln!("Failed to read a session: {e}"))
+        .ok()
+}
+
 const LOCK_STRIPES: usize = 256;
 
 static ID_LOCKS: LazyLock<Vec<Mutex<()>>> =

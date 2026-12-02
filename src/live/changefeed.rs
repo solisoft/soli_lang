@@ -149,12 +149,13 @@ async fn subscribe_and_pump(feed: &Feed) -> Result<(), String> {
     loop {
         tokio::select! {
             _ = &mut deadline => {
-                let _ = socket.close(None).await;
+                let _ = socket.close(None).await; // ignored: reconnecting anyway
                 return Ok(());
             }
             _ = prune.tick() => {
                 let collection = feed.collection;
                 let after = feed.prune_after_secs;
+                // ignored: the task reports its own failure
                 let _ = blocking_for_tenant(move || prune_rows(collection, after)).await;
             }
             frame = socket.next() => {
@@ -201,10 +202,12 @@ pub fn prune_query(collection: &str, after_secs: i64, now: i64) -> String {
     format!("FOR d IN {collection} FILTER d.at < {cutoff} REMOVE d IN {collection}")
 }
 
-/// Drop rows older than `after_secs`. Best effort.
+/// Drop rows older than `after_secs`. A failure is logged: the next tick tries again.
 pub fn prune_rows(collection: &'static str, after_secs: i64) {
     let query = prune_query(collection, after_secs, crate::jobs::unix_now());
-    let _ = crate::interpreter::builtins::model::crud::exec_query(collection, query);
+    if let Err(e) = crate::interpreter::builtins::model::crud::exec_query(collection, query) {
+        eprintln!("{collection}: old rows not pruned: {e}");
+    }
 }
 
 /// The `data` of a changefeed `insert` frame, or `None` for control frames,

@@ -11,6 +11,13 @@ use uuid::Uuid;
 use super::session::SessionStore;
 use super::session_lifetime::{self as lifetime, id_lock};
 
+/// The store answers no error: the write is lost, and the log says why.
+fn report(action: &str, outcome: std::io::Result<()>) {
+    if let Err(e) = outcome {
+        eprintln!("Failed to {action} a session file: {e}");
+    }
+}
+
 /// Reject session IDs that could escape the session directory or contain
 /// unexpected bytes. UUIDs (the only IDs we generate) consist of hex digits and
 /// dashes, so this allowlist passes them through while blocking `/`, `\`, `..`,
@@ -145,6 +152,7 @@ impl DiskSessionStore {
             file.write_all(content.as_bytes())?;
         }
         fs::rename(&temporary, &path).inspect_err(|_| {
+            // ignored: the error of the rename is the one raised
             let _ = fs::remove_file(&temporary);
         })
     }
@@ -156,7 +164,7 @@ impl DiskSessionStore {
         let mut session = self.load_session(session_id)?;
         session.touch();
         let result = change(&mut session);
-        let _ = self.save_session(session_id, &session);
+        report("save", self.save_session(session_id, &session));
         Some(result)
     }
 
@@ -211,7 +219,7 @@ impl SessionStore for DiskSessionStore {
 
         let new_id = Uuid::new_v4().to_string();
         let session = SessionFile::new();
-        let _ = self.save_session(&new_id, &session);
+        report("save", self.save_session(&new_id, &session));
         new_id
     }
 
@@ -219,7 +227,7 @@ impl SessionStore for DiskSessionStore {
         self.maybe_cleanup();
         let session_id = Uuid::new_v4().to_string();
         let session = SessionFile::new();
-        let _ = self.save_session(&session_id, &session);
+        report("save", self.save_session(&session_id, &session));
         session_id
     }
 
@@ -265,7 +273,7 @@ impl SessionStore for DiskSessionStore {
 
     fn destroy(&self, session_id: &str) {
         let _guard = id_lock(session_id);
-        let _ = self.delete_session_file(session_id);
+        report("delete", self.delete_session_file(session_id));
     }
 
     fn regenerate(&self, old_id: &str) -> String {
@@ -278,13 +286,13 @@ impl SessionStore for DiskSessionStore {
             // lifetime starts again.
             session.created_at = lifetime::now_secs();
             session.touch();
-            let _ = self.save_session(&new_id, &session);
+            report("save", self.save_session(&new_id, &session));
         } else {
             let session = SessionFile::new();
-            let _ = self.save_session(&new_id, &session);
+            report("save", self.save_session(&new_id, &session));
         }
 
-        let _ = self.delete_session_file(old_id);
+        report("delete", self.delete_session_file(old_id));
         new_id
     }
 
@@ -294,7 +302,7 @@ impl SessionStore for DiskSessionStore {
                 if let Some(session) = self.load_session(&id) {
                     if !self.is_live(&session) {
                         let _guard = id_lock(&id);
-                        let _ = self.delete_session_file(&id);
+                        report("delete", self.delete_session_file(&id));
                     }
                 }
             }
