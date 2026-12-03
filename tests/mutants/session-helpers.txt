@@ -1,0 +1,2 @@
+src/interpreter/builtins/session_helpers.rs: replace match guard !id.is_empty() with true in write_session_fields
+src/interpreter/builtins/session_helpers.rs: replace perform_login -> Result<Value, String> with Ok(Default::default())

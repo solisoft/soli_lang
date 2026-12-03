@@ -2765,6 +2765,10 @@ mod tests {
 mod more_tests;
 
 #[cfg(test)]
+#[path = "session_store_tests.rs"]
+pub(crate) mod store_tests;
+
+#[cfg(test)]
 mod unknown_cookie_tests {
     use super::*;
 

@@ -31,10 +31,12 @@ jobs:
           - { group: soli-db, shard: 1/2 }
           - { group: csrf, shard: 0/1 }
           - { group: router, shard: 0/1 }
-          - { group: sessions, shard: 0/3 }
-          - { group: sessions, shard: 1/3 }
-          - { group: sessions, shard: 2/3 }
-          - { group: session-stores, shard: 0/1 }
+          - { group: sessions, shard: 0/5 }
+          - { group: sessions, shard: 1/5 }
+          - { group: sessions, shard: 2/5 }
+          - { group: sessions, shard: 3/5 }
+          - { group: sessions, shard: 4/5 }
+          - { group: session-helpers, shard: 0/1 }
           - { group: model, shard: "" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

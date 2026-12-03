@@ -22,7 +22,7 @@ struct SessionData {
 
 impl SessionData {
     fn new() -> Self {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = lifetime::now_ms();
         Self {
             data: HashMap::new(),
             created_at: now,
@@ -31,19 +31,18 @@ impl SessionData {
     }
 
     fn touch(&mut self) {
-        self.last_accessed = chrono::Utc::now().timestamp_millis();
+        self.last_accessed = lifetime::now_ms();
     }
 
     /// Not idle past `ttl` seconds, and not past the absolute lifetime.
     fn is_live(&self, ttl: u64) -> bool {
-        let now = chrono::Utc::now().timestamp_millis();
-        let age_ms = (now - self.last_accessed).max(0) as u64;
-        Duration::from_millis(age_ms) < Duration::from_secs(ttl)
-            && !lifetime::outlived(
-                (self.created_at.max(0) / 1000) as u64,
-                (now.max(0) / 1000) as u64,
-                lifetime::max_lifetime_secs(),
-            )
+        lifetime::live(
+            self.last_accessed,
+            self.created_at,
+            lifetime::now_ms(),
+            Duration::from_secs(ttl),
+            lifetime::max_lifetime_secs(),
+        )
     }
 }
 
@@ -215,7 +214,7 @@ impl SessionStore for SolikvSessionStore {
         // A read keeps the session (and its key's TTL) alive too, refreshed
         // once a quarter of the TTL has passed.
         if lifetime::needs_refresh(
-            (last_accessed.max(0) / 1000) as u64,
+            lifetime::secs(last_accessed),
             lifetime::now_secs(),
             self.ttl,
         ) {
@@ -253,7 +252,7 @@ impl SessionStore for SolikvSessionStore {
 
         if let Some(mut session) = old_session {
             // A new session: its absolute lifetime starts again.
-            session.created_at = chrono::Utc::now().timestamp_millis();
+            session.created_at = lifetime::now_ms();
             session.touch();
             match self.save_session(&new_id, &session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
@@ -288,16 +287,5 @@ impl SessionStore for SolikvSessionStore {
     /// between requests. See `session::spawn_session_keep_warm`.
     fn warm_ping(&self) -> Result<(), String> {
         self.pool.execute(&["PING"]).map(|_| ())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_solikv_store_creation() {
-        let store = SolikvSessionStore::new("localhost".to_string(), 6380, None);
-        assert_eq!(store.driver_name(), "solikv");
     }
 }

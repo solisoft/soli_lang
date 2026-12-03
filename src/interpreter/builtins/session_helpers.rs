@@ -418,7 +418,7 @@ fn get_current_user_value() -> Result<Value, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn perform_login(email: &str, password: &str) -> Result<Value, String> {
-    let login_data = format!(r#"{{"email":"{}","password":"{}"}}"#, email, password);
+    let login_data = serde_json::json!({"email": email, "password": password}).to_string();
 
     let port = super::test_server::get_test_server_port().ok_or("Test server is not running")?;
     let url = format!("http://127.0.0.1:{}/login", port);
@@ -798,8 +798,11 @@ mod tests {
     #[test]
     fn sign_in_rejects_wrong_arity() {
         let env = fresh_env();
-        let err = call_fn(&env, "sign_in", &[]).unwrap_err();
-        assert!(err.contains("1 or 2 arguments"), "got: {err}");
+        let user = Value::String("user".into());
+        for args in [vec![], vec![user, Value::Int(1), Value::Int(2)]] {
+            let err = call_fn(&env, "sign_in", &args).unwrap_err();
+            assert!(err.contains("1 or 2 arguments"), "got: {err}");
+        }
     }
 
     #[test]
@@ -838,5 +841,145 @@ mod tests {
         assert_eq!(pascalize("blog_post"), "BlogPost");
         assert_eq!(pascalize("user_profile"), "UserProfile");
         assert_eq!(pascalize(""), "");
+    }
+
+    fn answer(env: &Environment, name: &str, args: &[Value]) -> Result<Value, String> {
+        call_fn(env, name, args)
+    }
+
+    fn says(env: &Environment, name: &str) -> Result<bool, String> {
+        match answer(env, name, &[])? {
+            Value::Bool(said) => Ok(said),
+            other => Err(format!("{name} answered {other:?}")),
+        }
+    }
+
+    fn signed_in(env: &Environment) -> Result<bool, String> {
+        let signed = says(env, "signed_in?")?;
+        assert_eq!(says(env, "signed_in")?, signed);
+        assert_eq!(says(env, "signed_out?")?, !signed);
+        assert_eq!(says(env, "signed_out")?, !signed);
+        Ok(signed)
+    }
+
+    /// A session cookie that holds something, or the user a helper signed in.
+    #[test]
+    fn a_spec_is_signed_in_by_its_cookie_or_its_user() -> Result<(), String> {
+        let env = fresh_env();
+        assert!(!signed_in(&env)?);
+        set_cookie_inner("theme".into(), "dark".into());
+        assert!(!signed_in(&env)?, "another cookie");
+        assert_eq!(session_id_from_cookies(), None);
+        set_cookie_inner("session_id".into(), "".into());
+        assert!(!signed_in(&env)?, "an empty one");
+        set_cookie_inner("Session_Id".into(), "abc".into());
+        assert!(signed_in(&env)?);
+
+        answer(&env, "as_guest", &[])?;
+        assert!(!signed_in(&env)?);
+        answer(&env, "as_user", &[Value::Int(7)])?;
+        clear_cookies_inner();
+        assert!(signed_in(&env)?, "the user alone");
+        clear_test_user_public();
+        assert!(!signed_in(&env)?);
+        assert!(matches!(answer(&env, "current_user", &[])?, Value::Null));
+
+        answer(&env, "as_admin", &[])?;
+        assert!(signed_in(&env)?);
+        answer(&env, "logout", &[])?;
+        assert!(!signed_in(&env)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_spec_makes_and_ends_a_session() -> Result<(), String> {
+        let env = fresh_env();
+        let made = answer(&env, "create_session", &[Value::Int(5)])?;
+        assert!(matches!(&made, Value::String(id) if id.as_str() == "session_test_5"));
+        assert_eq!(session_id_from_cookies().as_deref(), Some("session_test_5"));
+        assert!(signed_in(&env)?);
+        answer(&env, "create_session", &[Value::String("k1".into())])?;
+        assert_eq!(
+            session_id_from_cookies().as_deref(),
+            Some("session_test_k1")
+        );
+        let id = match answer(&env, "current_user", &[])? {
+            Value::Hash(user) => user.borrow().get(&HashKey::String("id".into())).cloned(),
+            other => return Err(format!("{other:?}")),
+        };
+        assert!(matches!(id, Some(Value::String(id)) if id.as_str() == "k1"));
+        answer(&env, "destroy_session", &[])?;
+        assert!(!signed_in(&env)?);
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_signs_in_by_a_key_that_holds_something() {
+        let env = fresh_env();
+        let empty = make_hash(vec![("_key", Value::String("".into()))]);
+        let refused = call_fn(&env, "as_user", &[empty]).err().unwrap_or_default();
+        assert!(refused.contains("no `_key` or `id`"), "{refused}");
+        let unsaved = make_hash(vec![("_key", Value::Null), ("id", Value::Int(3))]);
+        assert!(call_fn(&env, "as_user", &[unsaved]).is_ok());
+    }
+
+    /// A server for one request: its answer's head, and the body it was sent.
+    fn one_answer(head: &'static str) -> Result<std::thread::JoinHandle<String>, String> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        super::super::test_server::set_thread_test_server_port(port);
+        Ok(std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return "no request".to_string();
+            };
+            let mut sent = String::new();
+            let mut buffer = [0; 4096];
+            while !sent.ends_with('}') {
+                match stream.read(&mut buffer) {
+                    Ok(n) if n > 0 => sent.push_str(&String::from_utf8_lossy(&buffer[..n])),
+                    _ => break,
+                }
+            }
+            let answer =
+                format!("HTTP/1.1 {head}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            if let Err(e) = stream.write_all(answer.as_bytes()) {
+                return e.to_string();
+            }
+            let body = sent.rsplit("\r\n\r\n").next().unwrap_or_default();
+            body.to_string()
+        }))
+    }
+
+    /// A redirect signs in, with its cookies; the form rendered again does not.
+    #[test]
+    fn a_session_begins_with_the_redirect_of_a_login() -> Result<(), String> {
+        let env = fresh_env();
+        let typed = [
+            Value::String("a@b.c".into()),
+            Value::String("p\"w\\".into()),
+        ];
+        let server = one_answer("200 OK\r\nSet-Cookie: session_id=guest; Path=/")?;
+        let again = answer(&env, "login", &typed)?;
+        let status = |answered: Value| match answered {
+            Value::Hash(h) => h.borrow().get(&HashKey::String("status".into())).cloned(),
+            _ => None,
+        };
+        assert!(matches!(status(again), Some(Value::Int(200))));
+        assert!(!signed_in(&env)?);
+        let body = server.join().map_err(|_| "the server panicked")?;
+        let body: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        assert_eq!(body, json!({"email": "a@b.c", "password": "p\"w\\"}));
+
+        let server = one_answer("302 Found\r\nLocation: /\r\nSet-Cookie: session_id=s1; Path=/")?;
+        assert!(matches!(
+            status(answer(&env, "login", &typed)?),
+            Some(Value::Int(302))
+        ));
+        server.join().map_err(|_| "the server panicked")?;
+        assert_eq!(session_id_from_cookies().as_deref(), Some("s1"));
+        clear_cookies_inner();
+        assert!(signed_in(&env)?);
+        Ok(())
     }
 }

@@ -24,7 +24,7 @@ struct SessionDocument {
 
 impl SessionDocument {
     fn new(key: String) -> Self {
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = lifetime::now_ms();
         Self {
             key,
             data: HashMap::new(),
@@ -34,19 +34,18 @@ impl SessionDocument {
     }
 
     fn touch(&mut self) {
-        self.last_accessed = chrono::Utc::now().timestamp_millis();
+        self.last_accessed = lifetime::now_ms();
     }
 
     /// Not idle past `max_age`, and not past the absolute lifetime.
     fn is_live(&self, max_age: Duration) -> bool {
-        let now = chrono::Utc::now().timestamp_millis();
-        let age = (now - self.last_accessed).max(0) as u64;
-        Duration::from_millis(age) < max_age
-            && !lifetime::outlived(
-                (self.created_at.max(0) / 1000) as u64,
-                (now.max(0) / 1000) as u64,
-                lifetime::max_lifetime_secs(),
-            )
+        lifetime::live(
+            self.last_accessed,
+            self.created_at,
+            lifetime::now_ms(),
+            max_age,
+            lifetime::max_lifetime_secs(),
+        )
     }
 }
 
@@ -145,15 +144,11 @@ impl SolidbSessionStore {
     /// HTTP DELETE per expired key. The collection name is operator-set
     /// (never user input), so interpolating it is safe and matches how the
     /// model layer builds SDBQL; the cutoff is a bind var.
-    fn purge_expired(client: &SoliDBClient, collection: &str, cutoff_ms: i64) {
-        // Idle past the TTL, or created before the absolute lifetime allows
-        // (`born` is 0 when there is none, which no session is older than).
-        let max_lifetime_ms = lifetime::max_lifetime_secs().saturating_mul(1000) as i64;
-        let born_ms = if max_lifetime_ms > 0 {
-            chrono::Utc::now().timestamp_millis() - max_lifetime_ms
-        } else {
-            0
-        };
+    fn purge_expired(client: &SoliDBClient, collection: &str, max_age: Duration) {
+        // Idle past the TTL, or created before the absolute lifetime allows.
+        let now = lifetime::now_ms();
+        let cutoff_ms = lifetime::used_since(now, max_age);
+        let born_ms = lifetime::born_since(now, lifetime::max_lifetime_secs());
         let sdbql = format!(
             "FOR doc IN {collection} FILTER doc.last_accessed < @cutoff OR doc.created_at < @born \
              REMOVE doc IN {collection}"
@@ -179,11 +174,11 @@ impl SolidbSessionStore {
         let api_key = self.api_key.clone();
         let username = self.username.clone();
         let password = self.password.clone();
-        let cutoff_ms = chrono::Utc::now().timestamp_millis() - self.max_age.as_millis() as i64;
+        let max_age = self.max_age;
 
         std::thread::spawn(move || {
             match Self::build_client(&host, &database, &api_key, &username, &password) {
-                Ok(client) => Self::purge_expired(&client, &collection, cutoff_ms),
+                Ok(client) => Self::purge_expired(&client, &collection, max_age),
                 Err(e) => eprintln!("Session cleanup: failed to connect to SoliDB: {}", e),
             }
         });
@@ -353,7 +348,7 @@ impl SessionStore for SolidbSessionStore {
         // A read keeps the session alive too, refreshed once a quarter of the
         // TTL has passed.
         if lifetime::needs_refresh(
-            (last_accessed.max(0) / 1000) as u64,
+            lifetime::secs(last_accessed),
             lifetime::now_secs(),
             self.max_age.as_secs(),
         ) {
@@ -400,7 +395,7 @@ impl SessionStore for SolidbSessionStore {
         if let Some(mut session) = old_session {
             session.key = new_id.clone();
             // A new session: its absolute lifetime starts again.
-            session.created_at = chrono::Utc::now().timestamp_millis();
+            session.created_at = lifetime::now_ms();
             session.touch();
             match self.insert_session(&session) {
                 Ok(()) => request_cache::remember(self.memo_id(), &new_id, Some(session)),
@@ -423,9 +418,8 @@ impl SessionStore for SolidbSessionStore {
 
     fn cleanup(&self) {
         if let Ok(client) = self.create_client() {
-            let cutoff_ms = chrono::Utc::now().timestamp_millis() - self.max_age.as_millis() as i64;
             crud::without_durable_mark(|| {
-                Self::purge_expired(&client, &self.collection, cutoff_ms)
+                Self::purge_expired(&client, &self.collection, self.max_age)
             });
         }
     }
@@ -472,9 +466,19 @@ mod tests {
         assert!(!crud::had_durable_commit());
     }
 
+    /// Creating a session sweeps once the last sweep is a minute old.
     #[test]
-    fn test_solidb_store_creation() {
-        let store = SolidbSessionStore::new("localhost:8080".to_string(), "test_db".to_string());
-        assert_eq!(store.driver_name(), "solidb");
+    fn creating_a_session_sweeps_at_most_once_a_minute() -> Result<(), String> {
+        let fake = super::super::session::store_tests::Fake::solidb()?;
+        let store = fake.solidb_store();
+        store.create_session();
+        assert_eq!(fake.queries(), 0);
+        store.last_cleanup.store(0, Ordering::Relaxed);
+        store.create_session();
+        fake.swept().ok_or("no sweep")?;
+        store.create_session();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(fake.queries(), 1);
+        Ok(())
     }
 }

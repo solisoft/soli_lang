@@ -34,6 +34,7 @@
 
 ### Fixed
 - **An expired session is never read, written or regenerated,** whichever store keeps it. A WebSocket or LiveView frame holds its session's id to its format only: there a read answered the data of a session past its TTL (disk, SoliDB, SoliKV), and a write or `session_regenerate()` brought it back, `user_id` included, for a whole TTL (every server-side store).
+- **`login(email, password)` in a spec** sends a password that holds a quote or a backslash; its JSON was cut there.
 - **`Crypto.ed25519_keypair` answers the public key of its private key.** The seed was used as the scalar without being hashed (RFC 8032): no other implementation accepted the pair. A pair made before this version is not an Ed25519 one; make it again.
 - **`Crypto.totp_uri` refuses a period that is not positive,** and `totp_generate` / `totp_verify` a negative time, which wrapped. A Base32 secret refuses a character outside its alphabet: `Ł` was read as `A`.
 - **`f.fields_for("items", 0)` prefills from the element of a list;** the index named the fields only, so a record that held a list raised.

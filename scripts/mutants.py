@@ -31,10 +31,9 @@ MODEL = "src/interpreter/builtins/model/**"
 SESSION = "src/interpreter/builtins/session"
 SESSIONS = [
     arg
-    for name in ("", "_cookie", "_disk", "_lifetime", "_request_cache")
+    for name in ("", "_cookie", "_disk", "_lifetime", "_request_cache", "_solidb", "_solikv")
     for arg in ("-f", f"{SESSION}{name}.rs")
 ]
-SESSION_STORES = [arg for name in ("solidb", "solikv", "helpers") for arg in ("-f", f"{SESSION}_{name}.rs")]
 # What to mutate, and after `--` what runs against each mutant.
 GROUPS = {
     "soli-crypto": ["-p", "soli-crypto", "--features", "paseto"],
@@ -43,8 +42,8 @@ GROUPS = {
     "soli-db": ["-p", "soli-db", "--features", "sql"],
     "csrf": ["-f", "src/serve/csrf.rs", "--", "--lib"],
     "sessions": [*SESSIONS, "--", "--lib", "session"],
-    # They answer from a server, or sign a spec in: served tests and specs see them.
-    "session-stores": [*SESSION_STORES, "--", "--lib", "session"],
+    # They sign a spec in: the specs see the rest.
+    "session-helpers": ["-f", f"{SESSION}_helpers.rs", "--", "--lib", "session"],
     "router": ["-f", "src/serve/router.rs", "--", "--lib"],
     # A sample: the whole directory takes a day, and its specs are in Soli.
     "model": ["-f", MODEL, "--sharding", "round-robin", "--shard", "0/12", "--", "--lib", "model"],

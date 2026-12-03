@@ -29,6 +29,7 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 
 crate::request_local! {
     /// What the session store failed to do in this request, if anything.
@@ -109,6 +110,43 @@ pub(crate) fn outlived(created_secs: u64, now_secs: u64, max_lifetime: u64) -> b
 /// True when a session last used at `last_secs` has been idle past its TTL.
 pub(crate) fn idle_out(last_secs: u64, now_secs: u64, ttl_secs: u64) -> bool {
     now_secs.saturating_sub(last_secs) > ttl_secs
+}
+
+/// True when a session last used at `last_ms` and created at `created_ms` can
+/// still be used: not idle for `max_age`, and not past the absolute lifetime.
+pub(crate) fn live(
+    last_ms: i64,
+    created_ms: i64,
+    now_ms: i64,
+    max_age: Duration,
+    max_lifetime: u64,
+) -> bool {
+    let idle = Duration::from_millis(now_ms.saturating_sub(last_ms).max(0) as u64);
+    idle < max_age && !outlived(secs(created_ms), secs(now_ms), max_lifetime)
+}
+
+/// Milliseconds of a stored stamp, in whole seconds.
+pub(crate) fn secs(ms: i64) -> u64 {
+    (ms.max(0) / 1000) as u64
+}
+
+/// A session last used before this one (in milliseconds) is idle for `max_age`.
+pub(crate) fn used_since(now_ms: i64, max_age: Duration) -> i64 {
+    now_ms - max_age.as_millis() as i64
+}
+
+/// A session created before this one (in milliseconds) is past the absolute
+/// lifetime: `0` when there is none, which no session is older than.
+pub(crate) fn born_since(now_ms: i64, max_lifetime: u64) -> i64 {
+    if max_lifetime == 0 {
+        return 0;
+    }
+
+    used_since(now_ms, Duration::from_secs(max_lifetime))
+}
+
+pub(crate) fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 /// True when a read should refresh the session's stamp: a quarter of the TTL
@@ -195,6 +233,32 @@ mod tests {
         assert!(needs_refresh(1_000, 1_000 + 26, 100));
         // A clock that went back never asks for a refresh.
         assert!(!needs_refresh(1_000, 900, 100));
+    }
+
+    #[test]
+    fn a_session_lives_until_it_is_idle_or_too_old() {
+        const NOW: i64 = 10_000_000;
+        let max_age = Duration::from_secs(100);
+        let used = |last| live(last, NOW, NOW, max_age, 0);
+        assert!(used(NOW) && used(NOW - 99_999));
+        assert!(!used(NOW - 100_000) && !used(NOW - 100_001));
+        assert!(used(NOW + 5_000), "a clock that went back ends nothing");
+
+        let born = |created, lifetime| live(NOW, created, NOW, max_age, lifetime);
+        assert!(born(NOW - 3_600_000, 3_600));
+        assert!(!born(NOW - 3_601_000, 3_600));
+        assert!(born(0, 0), "no absolute lifetime");
+        assert!(!live(NOW - 100_000, NOW - 3_601_000, NOW, max_age, 3_600));
+    }
+
+    #[test]
+    fn stamps_are_compared_in_seconds() {
+        assert_eq!(secs(12_999), 12);
+        assert_eq!(secs(-1), 0);
+        assert_eq!(used_since(10_000, Duration::from_secs(3)), 7_000);
+        assert_eq!(born_since(10_000, 3), 7_000);
+        assert_eq!(born_since(10_000, 0), 0);
+        assert!(now_ms() > 1_700_000_000_000);
     }
 
     #[test]
