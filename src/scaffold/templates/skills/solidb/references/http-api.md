@@ -221,9 +221,13 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 - A database that does not exist is not an error for a query that touches no
   collection (`RETURN 1` works on `/_api/database/nodb/cursor`).
 
-Errors: `400 ParseError`, `500 ExecutionError` (unknown function, missing bind
-var, arity), `404 CollectionNotFound`, `409 ConflictError`,
-`400 InvalidDocument` (unique-index violation).
+Errors: `400 ParseError`, `400 ExecutionError` (unknown function, missing bind
+var, arity, a wrong argument type, a range or row bound passed: the query's
+own mistake; 3.3.0 and earlier answer these 500), `404 CollectionNotFound`,
+`409 ConflictError`, `400 InvalidDocument` (unique-index violation). A 500 is
+now the server failing (`InternalError`), and an LLM provider failing behind
+`NL`/embeddings answers 503. Observed on a build of main, 2026-12-03 (card
+#1225).
 
 ### Explain
 
