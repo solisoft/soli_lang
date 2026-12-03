@@ -1,0 +1,1 @@
+src/interpreter/builtins/session_cookie.rs: replace > with >= in CookieSessionStore::seal	a sealed value is never exactly 4000 long: 3997 characters after the prefix would be 1 modulo 4, which unpadded base64 cannot be
