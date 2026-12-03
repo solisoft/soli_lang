@@ -1,5 +1,10 @@
 //! Standard library builtins for SoliLang.
 
+// Std's go nowhere in a Worker.
+#[cfg(target_arch = "wasm32")]
+#[macro_use(eprintln)]
+extern crate soli_platform;
+
 pub mod app_links;
 pub mod assigns_helpers;
 pub mod body_limit;

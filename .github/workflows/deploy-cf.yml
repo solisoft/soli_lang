@@ -18,6 +18,7 @@ on:
     paths:
       - 'examples/cloudflare-worker/**'
       - 'edge/**'
+      - 'crates/soli-platform/src/log.rs'
       - 'src/edge_build.rs'
       - 'src/serve/edge.rs'
       - 'scripts/build-edge.sh'
@@ -164,6 +165,50 @@ jobs:
             tail -60 /tmp/wrangler.log >&2
             exit 1
           fi
+
+      # What Soli prints reaches the Worker's console (wasm's own stderr goes
+      # nowhere): a copy of the app, with a page that raises and one that prints.
+      - name: The Worker's log says what failed
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/log-app && cp -r "$APP" /tmp/log-app && rm -rf /tmp/log-app/dist
+          printf 'get("/log/boom", "log#boom")\nget("/log/say", "log#say")\n' >> /tmp/log-app/config/routes.sl
+          cat > /tmp/log-app/app/controllers/log_controller.sl <<'SOLI'
+          class LogController < Controller
+            # GET /log/boom
+            def boom
+              throw "the action is broken"
+            end
+
+            # GET /log/say
+            def say
+              print("printed by the app")
+              Logger.warn("warned by the app")
+              render_text("ok")
+            end
+          end
+          SOLI
+          target/ci/soli edge build /tmp/log-app --runtime target/edge --pdf --out /tmp/log-worker
+          cd /tmp/log-worker
+          npx --yes "$WRANGLER" dev --local --ip 127.0.0.1 --port 8788 > /tmp/wrangler-log.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 60); do
+            curl -fs -m 5 -o /dev/null http://127.0.0.1:8788/api/info && break
+            kill -0 $pid 2>/dev/null || break
+            sleep 1
+          done
+          curl -s -m 10 -o /dev/null http://127.0.0.1:8788/log/boom || true
+          curl -s -m 10 -o /dev/null http://127.0.0.1:8788/log/say || true
+          sleep 2
+          kill $pid 2>/dev/null || true
+          wait $pid 2>/dev/null || true
+          status=0
+          for line in "GET /log/boom - Unhandled exception: the action is broken" \
+            "LogController#boom at /app/app/controllers/log_controller.sl:" \
+            "printed by the app" "warned by the app"; do
+            grep -qF "$line" /tmp/wrangler-log.log || { echo "not in the log: $line" >&2; status=1; }
+          done
+          [ "$status" = 0 ] || { tail -80 /tmp/wrangler-log.log >&2; exit 1; }
 
       - name: Is deployment configured?
         id: cfg

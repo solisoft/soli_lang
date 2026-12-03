@@ -14,6 +14,8 @@ pub mod job;
 #[cfg(target_arch = "wasm32")]
 pub mod jspi;
 pub mod lock;
+#[cfg(target_arch = "wasm32")]
+pub mod log;
 pub mod process;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod test_skip;

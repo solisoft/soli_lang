@@ -653,6 +653,18 @@ end
 A builtin that needs what a Worker lacks returns an error naming the edge
 build ("… is not available on the edge (Cloudflare Workers) build").
 
+## Logs
+
+What Soli writes to its terminal goes to the Worker's console: `npx wrangler
+tail`, `wrangler dev`, or Workers Logs.
+
+| In the app | In the console |
+|---|---|
+| an error in a handler: message, stack, request (`SOLI_LOG_FORMAT=json` for one object a line) | `console.error` |
+| `Logger.error` / `Logger.warn` / the others | `error` / `warn` / `log` |
+| a warning of the framework (`[WARN] …`, a 404) | `console.warn` |
+| `print(…)` | `console.log`, a line at a time |
+
 ## Limits worth knowing
 
 - **One request at a time per isolate.** A request suspended on a query keeps
@@ -667,9 +679,9 @@ build ("… is not available on the edge (Cloudflare Workers) build").
   the app again — tens of milliseconds.
 - **No error tracker, slow-query log or query stats** (`/__soli/errors` and
   friends): they write from a thread of their own, which a Worker does not
-  have. `npx wrangler tail` shows each request and its status; Soli's own
-  error log (the message and stack it prints under `soli serve`) does not
-  reach the Worker's console yet.
+  have. The error itself is in the Worker's console, with the message, the
+  stack and the request, as under `soli serve`: see
+  [Logs](#logs).
 - **Size.** About 10.3 MB uncompressed (3.4 MB gzipped), 16.9 MB with
   [PDF](#pdf), against Workers'
   64 MiB limit on the uncompressed bundle, the same on the free and paid

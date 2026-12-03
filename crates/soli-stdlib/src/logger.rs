@@ -200,6 +200,16 @@ fn emit(level: Level, message: &str, fields: Option<&HashPairs>) {
         line
     };
 
+    #[cfg(target_arch = "wasm32")]
+    soli_platform::log::line(
+        match level {
+            Level::Error => soli_platform::log::Level::Error,
+            Level::Warn => soli_platform::log::Level::Warn,
+            _ => soli_platform::log::Level::Info,
+        },
+        &line,
+    );
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = writeln!(std::io::stderr(), "{line}");
 
     drop(cfg);

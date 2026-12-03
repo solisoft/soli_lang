@@ -12,6 +12,15 @@ export function setHost(wasm, env) {
   host = { wasm, env };
 }
 
+// A line of Soli's log (solilang::platform::log): stderr, a warning, stdout.
+// Terminal colours mean nothing to `wrangler tail`.
+const consoleOf = [console.error, console.warn, console.log];
+export function soli_log(level, ptr, len) {
+  const bytes = new Uint8Array(host.wasm.memory.buffer, ptr, len);
+  const text = new TextDecoder().decode(bytes).replace(/\x1b\[[0-9;]*m/g, "");
+  consoleOf[level].call(console, text);
+}
+
 // Called while a future is pending: yield a macrotask, so the fetch that
 // future waits on can settle; the stack resumes and polls again.
 export const soli_yield = new WebAssembly.Suspending(

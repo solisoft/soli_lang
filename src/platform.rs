@@ -7,7 +7,7 @@ pub use soli_platform::{
 };
 
 #[cfg(target_arch = "wasm32")]
-pub use soli_platform::jspi;
+pub use soli_platform::{jspi, log};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use soli_platform::test_skip;

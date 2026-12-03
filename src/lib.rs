@@ -14,6 +14,11 @@
     allow(dead_code, unused_imports, unused_variables, unused_mut)
 )]
 
+// Std's go nowhere in a Worker.
+#[cfg(target_arch = "wasm32")]
+#[macro_use(println, eprintln)]
+extern crate soli_platform;
+
 pub use soli_lint::app_layout;
 pub use soli_syntax::ast;
 pub mod bundle;

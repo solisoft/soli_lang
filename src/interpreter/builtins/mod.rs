@@ -396,9 +396,14 @@ pub(crate) fn write_captured_or_stdout(s: &str) {
         }
     });
     if !captured {
-        let stdout = io::stdout();
-        let mut handle = stdout.lock();
-        let _ = handle.write_all(s.as_bytes());
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::log::stdout(s);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let stdout = io::stdout();
+            let mut handle = stdout.lock();
+            let _ = handle.write_all(s.as_bytes());
+        }
     }
 }
 

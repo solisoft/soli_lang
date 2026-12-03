@@ -15,6 +15,11 @@
 //!
 //! Design: `docs/sql-adapter-design.md`.
 
+// Std's go nowhere in a Worker.
+#[cfg(target_arch = "wasm32")]
+#[macro_use(eprintln)]
+extern crate soli_platform;
+
 pub(crate) use soli_ctx::request_local;
 pub(crate) use soli_platform as platform;
 
