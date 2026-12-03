@@ -40,7 +40,7 @@ GROUPS = {
     "soli-crypto": ["-p", "soli-crypto", "--features", "paseto"],
     "soli-lint": ["-p", "soli-lint"],
     "soli-types": ["-p", "soli-types"],
-    "soli-db": ["-p", "soli-db"],
+    "soli-db": ["-p", "soli-db", "--features", "sql"],
     "csrf": ["-f", "src/serve/csrf.rs", "--", "--lib"],
     "sessions": [*SESSIONS, "--", "--lib", "session"],
     # They answer from a server, or sign a spec in: served tests and specs see them.

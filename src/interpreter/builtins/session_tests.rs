@@ -290,30 +290,30 @@ fn a_store_away_from_this_machine_is_encrypted_and_authenticated() {
 
 #[test]
 fn the_configured_store_is_checked() {
-    let _restored = restored();
-    // `SSRF_TEST_MODE` stands for a test run; in one, nothing is refused.
-    if insecure_session_store_allowed() {
-        return;
-    }
     let config = |driver| SessionConfig {
         driver,
         solidb_host: Some("http://db.example.com".to_string()),
         solikv_host: Some("kv.example.com".to_string()),
-        ..get_session_config()
+        ..SessionConfig::default()
     };
-    let refused = error_of(config(SessionDriver::Solidb).create_store().map(|_| ()));
-    assert!(refused.contains("refuses plaintext HTTP"), "{refused}");
-    let refused = error_of(config(SessionDriver::Solikv).create_store().map(|_| ()));
-    assert!(refused.contains("plaintext TCP"), "{refused}");
+    let refused = |driver| error_of(config(driver).create_store_where(false).map(|_| ()));
+    let solidb = refused(SessionDriver::Solidb);
+    assert!(solidb.contains("refuses plaintext HTTP"), "{solidb}");
+    let solikv = refused(SessionDriver::Solikv);
+    assert!(solikv.contains("plaintext TCP"), "{solikv}");
+    for driver in [SessionDriver::Solidb, SessionDriver::Solikv] {
+        assert!(config(driver).create_store_where(true).is_ok());
+    }
 }
 
 #[test]
-fn an_insecure_store_is_opted_into_by_name() {
+fn an_insecure_store_is_opted_into_by_name_or_by_a_test_run() {
     for yes in ["1", "true", "yes"] {
-        assert!(opts_into_insecure_store(Some(yes)));
+        assert!(insecure_session_store_allowed(false, Some(yes)));
     }
     for no in [None, Some("0"), Some("")] {
-        assert!(!opts_into_insecure_store(no));
+        assert!(!insecure_session_store_allowed(false, no));
+        assert!(insecure_session_store_allowed(true, no));
     }
 }
 

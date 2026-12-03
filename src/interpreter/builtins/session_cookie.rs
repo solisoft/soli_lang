@@ -449,6 +449,10 @@ mod tests {
         let new_id = store.regenerate(&id);
         assert_ne!(new_id, id);
         assert_eq!(store.get(&new_id, "user_id"), Some(serde_json::json!(3)));
+        // The id answered is the one the cookie carries.
+        let sealed = store.outgoing_cookie_value().unwrap_or_default();
+        clear_request_state();
+        assert_eq!(store.get_or_create(&sealed), new_id);
     }
 
     #[test]

@@ -428,6 +428,14 @@ impl SessionConfig {
     }
 
     pub fn create_store(&self) -> Result<Arc<dyn SessionStore>, String> {
+        let setting = crate::platform::env::var("SOLI_SESSION_ALLOW_INSECURE_HTTP").ok();
+        self.create_store_where(insecure_session_store_allowed(
+            crate::interpreter::builtins::http_class::ssrf_test_mode(),
+            setting.as_deref(),
+        ))
+    }
+
+    fn create_store_where(&self, insecure: bool) -> Result<Arc<dyn SessionStore>, String> {
         // SEC-038: every store honors `SOLI_SESSION_TTL`. Previously
         // each backend hardcoded 24h, so operators who set
         // SOLI_SESSION_TTL=300 silently got 24h sessions.
@@ -462,7 +470,7 @@ impl SessionConfig {
                 // and require auth. Sessions hold authenticated `user_id`s,
                 // so anyone on the network path between the app and SoliDB
                 // could otherwise read or forge user identity.
-                if !insecure_session_store_allowed() {
+                if !insecure {
                     check_solidb_host(&host, self.has_solidb_auth())?;
                 }
 
@@ -495,7 +503,7 @@ impl SessionConfig {
                 // is no rustls path on `RespPool`; refuse non-loopback
                 // hosts unless the operator explicitly opts in (same
                 // `SOLI_SESSION_ALLOW_INSECURE_HTTP` knob as SEC-025).
-                if !insecure_session_store_allowed() {
+                if !insecure {
                     check_solikv_host(&host)?;
                 }
 
@@ -561,17 +569,8 @@ fn check_solikv_host(host: &str) -> Result<(), String> {
 /// SEC-025: true when the operator has explicitly opted into plaintext /
 /// no-auth session storage via `SOLI_SESSION_ALLOW_INSECURE_HTTP=1`, or in a
 /// test run. Use sparingly — this disables the same-VPC TLS/auth requirement.
-fn insecure_session_store_allowed() -> bool {
-    crate::interpreter::builtins::http_class::ssrf_test_mode()
-        || opts_into_insecure_store(
-            crate::platform::env::var("SOLI_SESSION_ALLOW_INSECURE_HTTP")
-                .ok()
-                .as_deref(),
-        )
-}
-
-fn opts_into_insecure_store(setting: Option<&str>) -> bool {
-    matches!(setting, Some("1" | "true" | "yes"))
+fn insecure_session_store_allowed(test_run: bool, setting: Option<&str>) -> bool {
+    test_run || matches!(setting, Some("1" | "true" | "yes"))
 }
 
 /// Session settings for the application on this thread.
