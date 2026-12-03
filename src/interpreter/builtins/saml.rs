@@ -41,7 +41,6 @@
 //! is refused unless `allow_sha1: true`. Requests are not signed, and there
 //! is no single logout.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
@@ -399,6 +398,14 @@ fn unix_now() -> i64 {
 /// The smallest RSA modulus a signing certificate may carry, in bits.
 const MIN_RSA_BITS: usize = 2048;
 
+/// How many bits a big-endian number has, its leading zeros aside.
+fn bit_length(n: &[u8]) -> usize {
+    match n.iter().position(|byte| *byte != 0) {
+        Some(first) => (n.len() - first) * 8 - n[first].leading_zeros() as usize,
+        None => 0,
+    }
+}
+
 fn certificate_key(text: &str) -> Result<IdpKey, String> {
     let der = super::x509::to_der(&Value::String(text.into()))?;
     let cert = super::x509::parse_certificate(&der)?;
@@ -410,11 +417,7 @@ fn certificate_key(text: &str) -> Result<IdpKey, String> {
             format!("the certificate's RSA key is malformed: {}", reason)
         }
     })?;
-    let bits = n
-        .iter()
-        .position(|byte| *byte != 0)
-        .map(|first| (n.len() - first) * 8 - n[first].leading_zeros() as usize)
-        .unwrap_or(0);
+    let bits = bit_length(&n);
     if bits < MIN_RSA_BITS {
         return Err(format!(
             "the certificate's RSA key is {} bits; at least {} are required",
@@ -1213,6 +1216,11 @@ fn signature_for(
          <ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"/>\
          <ds:DigestValue>{digest_value}</ds:DigestValue></ds:Reference></ds:SignedInfo>"
     );
+    sign_info(&signed_info, key)
+}
+
+/// `<ds:Signature>` of a `<ds:SignedInfo>`.
+fn sign_info(signed_info: &str, key: &super::rsa_key::RsaSigningKey) -> Result<String, String> {
     let wrapper = format!("<ds:Signature xmlns:ds=\"{DSIG_NS}\">{signed_info}</ds:Signature>");
     let parsed = parse_document(&wrapper)?;
     let canonical = Scoped::root(&parsed)
@@ -1422,36 +1430,32 @@ pub fn register_saml_builtins(env: &mut Environment) {
 
     let class = Class {
         name: "Saml".to_string(),
-        superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: statics,
-        native_methods: HashMap::new(),
-        static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
-        nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
     env.define("Saml".to_string(), Value::Class(Rc::new(class)));
 }
 
 #[cfg(test)]
+#[path = "saml_tests.rs"]
+mod checks;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    const IDP_KEY: &str = include_str!("../../../tests/fixtures/saml/idp.key");
-    const IDP_CERT: &str = include_str!("../../../tests/fixtures/saml/idp.crt");
+    pub(super) const IDP_KEY: &str = include_str!("../../../tests/fixtures/saml/idp.key");
+    pub(super) const IDP_CERT: &str = include_str!("../../../tests/fixtures/saml/idp.crt");
     const OTHER_KEY: &str = include_str!("../../../tests/fixtures/saml/other.key");
     const OTHER_CERT: &str = include_str!("../../../tests/fixtures/saml/other.crt");
 
-    const ACS: &str = "https://app.test/saml/acs";
-    const SP: &str = "https://app.test/saml/metadata";
-    const IDP: &str = "https://idp.test/metadata";
-    const NOW: i64 = 1_800_000_000;
+    pub(super) const ACS: &str = "https://app.test/saml/acs";
+    pub(super) const SP: &str = "https://app.test/saml/metadata";
+    pub(super) const IDP: &str = "https://idp.test/metadata";
+    pub(super) const NOW: i64 = 1_800_000_000;
 
     /// What the identity provider is told to sign, with overrides.
-    fn issue(overrides: Json) -> String {
+    pub(super) fn issue(overrides: Json) -> String {
         let mut opts = json!({
             "private_key": IDP_KEY, "issuer": IDP, "acs_url": ACS, "audience": SP,
             "name_id": "ada@example.com", "request_id": "_req1", "now": NOW,
@@ -1464,7 +1468,7 @@ mod tests {
         test_response(&opts).unwrap().as_str().unwrap().to_string()
     }
 
-    fn expected(overrides: Json) -> Result<Expected, String> {
+    pub(super) fn expected(overrides: Json) -> Result<Expected, String> {
         let mut opts = json!({
             "certificate": IDP_CERT, "audience": SP, "acs_url": ACS,
             "request_id": "_req1", "idp_entity_id": IDP, "now": NOW + 10,
@@ -1475,7 +1479,7 @@ mod tests {
         Expected::from_json(&opts)
     }
 
-    fn verify(response: &str) -> Result<Json, String> {
+    pub(super) fn verify(response: &str) -> Result<Json, String> {
         verify_response(response, &expected(json!({}))?)
     }
 
@@ -1485,7 +1489,7 @@ mod tests {
         STANDARD.encode(edit(xml))
     }
 
-    fn refused(result: Result<Json, String>, why: &str) {
+    pub(super) fn refused(result: Result<Json, String>, why: &str) {
         match result {
             Ok(value) => panic!("accepted, expected '{why}': {value}"),
             Err(error) => assert!(error.contains(why), "expected '{why}', got: {error}"),
@@ -1884,7 +1888,7 @@ mod tests {
 
     /// Sign the assertion of an unsigned response `xml`, as `test_response`
     /// does, after the test has edited it.
-    fn sign_assertion(xml: &str) -> String {
+    pub(super) fn sign_assertion(xml: &str) -> String {
         let key = private_key(IDP_KEY).unwrap();
         let signature = signature_for(xml, "_a1", &key).unwrap();
         let issuer = format!("<saml:Issuer>{IDP}</saml:Issuer>");
@@ -1892,7 +1896,7 @@ mod tests {
         STANDARD.encode(format!("{}{}{}", &xml[..at], signature, &xml[at..]))
     }
 
-    fn unsigned_xml() -> String {
+    pub(super) fn unsigned_xml() -> String {
         String::from_utf8(STANDARD.decode(issue(json!({"sign": "none"}))).unwrap()).unwrap()
     }
 

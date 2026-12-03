@@ -80,7 +80,7 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a pr
 - **A test that passes may see nothing.** `scripts/mutants.py GROUP` (cargo-mutants) and
   `scripts/mutate_sl.py` change the code one place at a time; what no test notices is in
   `tests/mutants/*.txt` and `tests/mutants_sl.txt`, a ratchet run weekly
-  (`.github/workflows/mutants.yml`). The encryption, CSRF and session groups list no
+  (`.github/workflows/mutants.yml`). The encryption, CSRF, session and sign-in groups list no
   survivor without a reason. `scripts/mutants.py diff` runs what a change touched, on a
   build machine only: each mutant is a build.
 - **Served-app tests**: a port from binding `:0` can be handed to the next test before

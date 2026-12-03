@@ -337,9 +337,8 @@ pub fn encrypt_document_fields(
     collection: &str,
     document: &mut serde_json::Value,
 ) -> Result<(), String> {
-    let fields = match ENCRYPTED_COLLECTIONS.read(|cols| cols.get(collection).cloned()) {
-        Some(f) if !f.is_empty() => f,
-        _ => return Ok(()),
+    let Some(fields) = ENCRYPTED_COLLECTIONS.read(|cols| cols.get(collection).cloned()) else {
+        return Ok(());
     };
     if let Some(obj) = document.as_object_mut() {
         for field in &fields {
@@ -909,6 +908,28 @@ mod encryption_tests {
 
         let decrypted = crate::interpreter::builtins::crypto::decrypt_field(stored).unwrap();
         assert_eq!(decrypted, "123-45-6789", "decrypts back to plaintext");
+    }
+
+    /// A model is declared again at each reload, and by a subclass: a field
+    /// encrypted twice is not what `decrypt` gives back.
+    #[test]
+    fn a_field_declared_again_is_encrypted_once() -> Result<(), String> {
+        use crate::interpreter::builtins::crypto::decrypt_field;
+        std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
+        for field in ["ssn", "iban", "ssn", "iban"] {
+            register_encryption("EncTestTwice", "enc_test_twice", field);
+        }
+        assert_eq!(get_encrypted_fields("EncTestTwice"), ["ssn", "iban"]);
+
+        let mut doc = serde_json::json!({ "ssn": "123", "iban": "FR76", "age": 4 });
+        encrypt_document_fields("enc_test_twice", &mut doc)?;
+        for (field, plain) in [("ssn", "123"), ("iban", "FR76")] {
+            let stored = doc[field].as_str().ok_or("not a string")?;
+            assert_ne!(stored, plain);
+            assert_eq!(decrypt_field(stored)?, plain);
+        }
+        assert_eq!(doc["age"], 4);
+        Ok(())
     }
 
     #[test]

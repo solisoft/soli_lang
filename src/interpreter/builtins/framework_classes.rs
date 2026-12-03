@@ -166,30 +166,38 @@ fn warn_on_seal_flag(
         native.is_auto_invocable,
         move |args| {
             if let Some(Value::Hash(options)) = args.get(options_at) {
-                let flag = ["signed", "encrypted"].into_iter().find(|flag| {
-                    options.borrow().iter().any(|(key, value)| {
-                        matches!(key, HashKey::String(name) if name.as_ref() == *flag)
-                            && matches!(value, Value::Bool(true))
-                    })
-                });
-                if let Some(flag) = flag {
-                    let (old, new) = if method == "set" {
-                        ("name, value, options", "name, value, options?")
-                    } else {
-                        ("name, options", "name")
-                    };
+                if let Some(flag) = seal_flag(&options.borrow()) {
                     super::warn_once(
                         &format!("Cookie.{method}:{flag}"),
-                        &format!(
-                            "warning: Cookie.{method}({old}) with {{\"{flag}\": true}} is deprecated; \
-                             use Cookie.{flag}({new}) instead"
-                        ),
+                        &seal_flag_warning(method, flag),
                     );
                 }
             }
             func(args)
         },
     ))
+}
+
+/// The flag a hash of options turns on, if it does.
+fn seal_flag(options: &HashPairs) -> Option<&'static str> {
+    ["signed", "encrypted"].into_iter().find(|flag| {
+        options.iter().any(|(key, value)| {
+            matches!(key, HashKey::String(name) if name.as_ref() == *flag)
+                && matches!(value, Value::Bool(true))
+        })
+    })
+}
+
+fn seal_flag_warning(method: &str, flag: &str) -> String {
+    let (old, new) = if method == "set" {
+        ("name, value, options", "name, value, options?")
+    } else {
+        ("name, options", "name")
+    };
+    format!(
+        "warning: Cookie.{method}({old}) with {{\"{flag}\": true}} is deprecated; \
+         use Cookie.{flag}({new}) instead"
+    )
 }
 
 /// `Cookie.signed(name)` reads. `Cookie.signed(name, value, options?)` writes.
@@ -375,6 +383,117 @@ mod tests {
         let err = (signed.func)(&[Value::String("uid".into()), options]).unwrap_err();
         assert!(err.contains("looks like cookie options"), "{err}");
         assert!(err.starts_with("Cookie.signed()"), "{err}");
+    }
+
+    /// `Cookie.signed` over a jar that says what it was asked.
+    fn sealed_call(args: &[Value]) -> Result<String, String> {
+        fn said(verb: &'static str) -> NativeFn {
+            Rc::new(move |args| {
+                let told: Vec<String> = args.iter().map(ToString::to_string).collect();
+                Ok(Value::String(format!("{verb} {}", told.join(" ")).into()))
+            })
+        }
+        let made = (seal_method(said("write"), said("read"), "signed").func)(args)?;
+        match made {
+            Value::String(text) => Ok(text.to_string()),
+            other => Err(format!("a {} came back", other.type_name())),
+        }
+    }
+
+    fn hash(key: &str, value: Value) -> Value {
+        crate::interpreter::value::hash_from_pairs([(key, value)])
+    }
+
+    #[test]
+    fn framework_class_cookie_seal_reads_with_one_argument_and_writes_with_more(
+    ) -> Result<(), String> {
+        let name = || Value::String("uid".into());
+        let path = || hash("path", Value::String("/x".into()));
+        for wrong in [vec![], vec![name(), Value::Int(1), path(), Value::Null]] {
+            let err = sealed_call(&wrong).err().ok_or("it was called")?;
+            let count = format!("got {} argument(s)", wrong.len());
+            assert!(err.starts_with("Cookie.signed() takes"), "{err}");
+            assert!(err.ends_with(&count), "{err}");
+        }
+        for (args, verb, with) in [
+            (vec![name()], "read uid {", ""),
+            (vec![name(), Value::Int(7)], "write uid 7 {", ""),
+            (
+                vec![name(), hash("a", Value::Int(1))],
+                "write uid {a => 1} {",
+                "",
+            ),
+            (
+                vec![name(), Value::Int(7), path()],
+                "write uid 7 {",
+                "path => ",
+            ),
+            // Options as the value, since others follow.
+            (
+                vec![name(), path(), hash("a", Value::Int(1))],
+                "write uid {path => ",
+                "{a => 1",
+            ),
+        ] {
+            let said = sealed_call(&args)?;
+            assert!(said.starts_with(verb) && said.contains(with), "{said}");
+            assert!(said.contains("signed => true"), "{said}");
+        }
+        let err = sealed_call(&[name(), path()]).err().ok_or("it wrote")?;
+        assert!(err.contains("looks like cookie options"), "{err}");
+        Ok(())
+    }
+
+    #[test]
+    fn framework_class_cookie_seal_errors_name_the_call() {
+        for (from, to) in [
+            ("read_cookie() no", "Cookie.signed() no"),
+            ("set_cookie() no", "Cookie.signed() no"),
+            (
+                "no secret: call session_configure(x)",
+                "no secret: call Session.configure(x)",
+            ),
+            ("another", "another"),
+        ] {
+            assert_eq!(rewrite_seal_error(from.to_string(), "Cookie.signed"), to);
+        }
+    }
+
+    #[test]
+    fn framework_class_cookie_flags_are_told_apart() {
+        let flag_of = |key: &str, value: Value| {
+            let mut options = HashPairs::default();
+            options.insert(HashKey::String("path".into()), Value::Bool(true));
+            options.insert(HashKey::String(key.into()), value);
+            seal_flag(&options)
+        };
+        assert_eq!(flag_of("signed", Value::Bool(true)), Some("signed"));
+        assert_eq!(flag_of("encrypted", Value::Bool(true)), Some("encrypted"));
+        assert_eq!(flag_of("signed", Value::Bool(false)), None);
+        assert_eq!(flag_of("encrypted", Value::Int(1)), None);
+        assert_eq!(flag_of("secure", Value::Bool(true)), None);
+
+        let set = seal_flag_warning("set", "signed");
+        assert!(
+            set.contains("Cookie.set(name, value, options) with"),
+            "{set}"
+        );
+        assert!(
+            set.contains("use Cookie.signed(name, value, options?)"),
+            "{set}"
+        );
+        let read = seal_flag_warning("read", "encrypted");
+        assert!(read.contains("Cookie.read(name, options) with"), "{read}");
+        assert!(read.contains("use Cookie.encrypted(name) "), "{read}");
+    }
+
+    #[test]
+    fn framework_class_component_says_its_name() {
+        let mut env = Environment::new();
+        crate::interpreter::builtins::register_builtins(&mut env, false);
+        assert!(
+            matches!(env.get("Component"), Some(Value::Class(class)) if class.name == "Component")
+        );
     }
 
     #[test]

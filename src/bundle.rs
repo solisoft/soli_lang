@@ -61,7 +61,7 @@ pub fn is_encrypted_bundle(data: &[u8]) -> bool {
 pub fn encrypt_bundle(plain: &[u8], key_material: &str) -> Result<Vec<u8>, String> {
     use crate::interpreter::builtins::crypto::{aes_encrypt_bytes, bundle_salt, derive_bundle_key};
 
-    if plain.len() < 4 || &plain[..4] != BUNDLE_MAGIC {
+    if !plain.starts_with(BUNDLE_MAGIC) {
         return Err("encrypt_bundle: input is not a SOLB bundle".to_string());
     }
     let salt = bundle_salt();
@@ -110,7 +110,7 @@ pub fn decrypt_bundle(data: &[u8], key_material: &str) -> Result<Vec<u8>, String
     let plain = aes_decrypt_bytes(sealed, &key).map_err(|_| {
         "bundle decryption failed: wrong or rotated key, or corrupted file".to_string()
     })?;
-    if plain.len() < 4 || &plain[..4] != BUNDLE_MAGIC {
+    if !plain.starts_with(BUNDLE_MAGIC) {
         return Err(
             "bundle decrypted but the payload is not a SOLB bundle — corrupted build?".to_string(),
         );
@@ -894,6 +894,54 @@ mod tests {
         cut.extend_from_slice(&[0u8; 35]); // 40 bytes: past the old minimum, short of this one
         let err = decrypt_bundle(&cut, "key").unwrap_err();
         assert!(err.contains("truncated"), "{err}");
+    }
+
+    /// The shortest container of each version is read, and refused for its tag.
+    #[test]
+    fn the_shortest_container_is_not_a_truncated_one() -> Result<(), String> {
+        for (version, rest) in [
+            (ENCRYPTED_BUNDLE_LEGACY_VERSION, 12 + 16),
+            (
+                ENCRYPTED_BUNDLE_VERSION,
+                ENCRYPTED_BUNDLE_SALT_LEN + 12 + 16,
+            ),
+        ] {
+            for (len, said) in [(rest - 1, "truncated"), (rest, "decryption failed")] {
+                let mut container = ENCRYPTED_BUNDLE_MAGIC.to_vec();
+                container.push(version);
+                container.resize(5 + len, 0);
+                let err = decrypt_bundle(&container, "key")
+                    .err()
+                    .ok_or("zeros were opened")?;
+                assert!(err.contains(said), "version {version}, {len} bytes: {err}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_bundle_is_encrypted_and_only_a_bundle_comes_out() -> Result<(), String> {
+        use crate::interpreter::builtins::crypto::{aes_encrypt_bytes, derive_aes_key};
+        for not_one in [&b""[..], b"SOL", b"SOLX and more", b" SOLB"] {
+            let err = encrypt_bundle(not_one, "key")
+                .err()
+                .ok_or_else(|| format!("{not_one:?} was encrypted"))?;
+            assert!(err.contains("not a SOLB bundle"), "{err}");
+
+            let mut container = ENCRYPTED_BUNDLE_MAGIC.to_vec();
+            container.push(ENCRYPTED_BUNDLE_LEGACY_VERSION);
+            container.extend(aes_encrypt_bytes(not_one, &derive_aes_key(b"key"))?);
+            let err = decrypt_bundle(&container, "key")
+                .err()
+                .ok_or_else(|| format!("{not_one:?} came out"))?;
+            assert!(err.contains("not a SOLB bundle"), "{err}");
+        }
+        // Its magic alone is enough for this layer.
+        assert_eq!(
+            decrypt_bundle(&encrypt_bundle(b"SOLB", "key")?, "key")?,
+            b"SOLB"
+        );
+        Ok(())
     }
 
     #[test]

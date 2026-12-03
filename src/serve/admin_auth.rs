@@ -30,6 +30,12 @@ pub(super) struct Credentials {
     pub tokens: Vec<String>,
 }
 
+impl Credentials {
+    fn is_empty(&self) -> bool {
+        self.basic.is_empty() && self.tokens.is_empty()
+    }
+}
+
 fn env_nonempty(name: &str) -> Option<String> {
     crate::platform::env::var(name)
         .ok()
@@ -71,8 +77,7 @@ fn parse_bearer(headers: &HeaderMap) -> Option<String> {
 
 /// Is any credential set for the page (its own or the shared `SOLI_ADMIN_*`)?
 pub(super) fn is_configured(prefix: &str) -> bool {
-    let creds = configured(prefix);
-    !creds.basic.is_empty() || !creds.tokens.is_empty()
+    !configured(prefix).is_empty()
 }
 
 /// Decide a request to the page whose variables are `SOLI_<prefix>_*`.
@@ -95,7 +100,7 @@ pub(super) fn authorize(
     // Guessing is bounded per address: past the limit, that address is
     // answered as if nothing matched until the window passes.
     if !dev_local && failures::locked_out(peer_ip) {
-        return if creds.basic.is_empty() && creds.tokens.is_empty() {
+        return if creds.is_empty() {
             DashAuth::Hidden
         } else {
             DashAuth::NeedAuth
@@ -120,50 +125,70 @@ pub(super) fn authorize(
 mod failures {
     use std::collections::HashMap;
     use std::net::IpAddr;
-    use std::sync::Mutex;
+    use std::sync::{LazyLock, Mutex, MutexGuard};
     use web_time::{Duration, Instant};
 
     const LIMIT: u32 = 20;
     const WINDOW: Duration = Duration::from_secs(300);
     const MAX_TRACKED: usize = 10_000;
 
-    static SEEN: Mutex<Option<HashMap<IpAddr, (u32, Instant)>>> = Mutex::new(None);
-
-    fn with<T>(body: impl FnOnce(&mut HashMap<IpAddr, (u32, Instant)>) -> T) -> T {
-        let mut guard = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-        body(guard.get_or_insert_with(HashMap::new))
-    }
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Mutex::default);
 
     pub(super) fn locked_out(peer: IpAddr) -> bool {
-        with(|seen| match seen.get(&peer) {
-            Some((count, since)) if since.elapsed() < WINDOW => *count >= LIMIT,
-            Some(_) => {
-                seen.remove(&peer);
-                false
-            }
-            None => false,
-        })
+        seen().locked_out(peer, Instant::now())
     }
 
     pub(super) fn record(peer: IpAddr) {
-        with(|seen| {
-            if seen.len() >= MAX_TRACKED {
-                seen.retain(|_, (_, since)| since.elapsed() < WINDOW);
-                if seen.len() >= MAX_TRACKED {
-                    seen.clear();
+        seen().record(peer, Instant::now());
+    }
+
+    fn seen() -> MutexGuard<'static, Seen> {
+        SEEN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Per address: how many, and when the first of them was.
+    #[derive(Default)]
+    struct Seen(HashMap<IpAddr, (u32, Instant)>);
+
+    impl Seen {
+        fn locked_out(&mut self, peer: IpAddr, now: Instant) -> bool {
+            match self.0.get(&peer) {
+                Some((count, since)) if is_open(*since, now) => *count >= LIMIT,
+                Some(_) => {
+                    self.0.remove(&peer);
+                    false
+                }
+                None => false,
+            }
+        }
+
+        fn record(&mut self, peer: IpAddr, now: Instant) {
+            if self.0.len() >= MAX_TRACKED {
+                self.0.retain(|_, (_, since)| is_open(*since, now));
+                if self.0.len() >= MAX_TRACKED {
+                    self.0.clear();
                 }
             }
-            let entry = seen.entry(peer).or_insert((0, Instant::now()));
-            if entry.1.elapsed() >= WINDOW {
-                *entry = (0, Instant::now());
+            let entry = self.0.entry(peer).or_insert((0, now));
+            if !is_open(entry.1, now) {
+                *entry = (0, now);
             }
             entry.0 += 1;
-        });
+        }
+    }
+
+    /// Does the window that began at `since` still run?
+    fn is_open(since: Instant, now: Instant) -> bool {
+        now.duration_since(since) < WINDOW
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        fn address(n: usize) -> IpAddr {
+            IpAddr::from(std::net::Ipv4Addr::from(0x0a00_0000 + n as u32))
+        }
 
         #[test]
         fn an_address_is_closed_after_the_limit_and_others_are_not() {
@@ -177,6 +202,54 @@ mod failures {
             assert!(locked_out(guesser));
             assert!(!locked_out(operator));
         }
+
+        #[test]
+        fn an_address_is_closed_until_the_end_of_its_window() {
+            let (start, mut seen) = (Instant::now(), Seen::default());
+            for _ in 0..LIMIT {
+                seen.record(address(1), start);
+            }
+            let last = start + WINDOW - Duration::from_nanos(1);
+            assert!(seen.locked_out(address(1), last));
+            assert!(!seen.locked_out(address(1), start + WINDOW));
+            // Opened, it was forgotten.
+            assert!(seen.0.is_empty());
+        }
+
+        #[test]
+        fn guesses_of_a_past_window_do_not_count() {
+            let (start, mut seen) = (Instant::now(), Seen::default());
+            for _ in 0..(LIMIT - 1) {
+                seen.record(address(1), start);
+            }
+            seen.record(address(1), start + WINDOW);
+            assert!(!seen.locked_out(address(1), start + WINDOW));
+            for _ in 0..(LIMIT - 1) {
+                seen.record(address(1), start + WINDOW);
+            }
+            assert!(seen.locked_out(address(1), start + WINDOW));
+        }
+
+        #[test]
+        fn a_full_table_forgets_the_past_windows_first() {
+            let (start, mut seen) = (Instant::now(), Seen::default());
+            for n in 0..MAX_TRACKED {
+                let at = if n % 2 == 0 { start } else { start + WINDOW };
+                seen.record(address(n), at);
+                assert_eq!(seen.0.len(), n + 1);
+            }
+            seen.record(address(MAX_TRACKED), start + WINDOW);
+            assert_eq!(seen.0.len(), MAX_TRACKED / 2 + 1);
+        }
+
+        #[test]
+        fn a_table_full_of_open_windows_begins_again() {
+            let (start, mut seen) = (Instant::now(), Seen::default());
+            for n in 0..=MAX_TRACKED {
+                seen.record(address(n), start);
+            }
+            assert_eq!(seen.0.len(), 1);
+        }
     }
 }
 
@@ -188,7 +261,7 @@ pub(super) fn authorize_with(
     if dev_local {
         return DashAuth::Allow;
     }
-    if creds.basic.is_empty() && creds.tokens.is_empty() {
+    if creds.is_empty() {
         return DashAuth::Hidden;
     }
     if let Some((got_user, got_pass)) = parse_basic(headers) {
@@ -358,6 +431,125 @@ mod tests {
             authorize_with(&headers_with(&format!("Basic {crossed}")), false, &creds),
             DashAuth::NeedAuth
         );
+    }
+
+    /// The variables of a page are its own: tests share the environment.
+    fn with_token<T>(page: &str, body: impl FnOnce() -> T) -> T {
+        let name = format!("SOLI_{page}_TOKEN");
+        unsafe { std::env::set_var(&name, "page-token") };
+        let made = body();
+        unsafe { std::env::remove_var(&name) };
+        made
+    }
+
+    const LAN: [u8; 4] = [192, 168, 1, 30];
+    const LOOPBACK: [u8; 4] = [127, 0, 0, 1];
+
+    fn asked(dev_mode: bool, peer: [u8; 4], host: &str, token: &str, page: &str) -> DashAuth {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            (hyper::header::HOST, host),
+            (hyper::header::AUTHORIZATION, token),
+        ] {
+            if let (false, Ok(value)) = (value.is_empty(), value.parse()) {
+                headers.insert(name, value);
+            }
+        }
+        authorize(&headers, dev_mode, peer.into(), page)
+    }
+
+    #[test]
+    fn only_dev_from_this_machine_under_a_local_name_needs_no_credentials() {
+        let page = "AUTHTESTNONE";
+        let asks = |dev, peer, host| asked(dev, peer, host, "", page);
+        assert_eq!(asks(true, LOOPBACK, "localhost:5011"), DashAuth::Allow);
+        assert_eq!(asks(true, LAN, "localhost:5011"), DashAuth::Hidden);
+        assert_eq!(asks(true, LOOPBACK, "rebind.test"), DashAuth::Hidden);
+        assert_eq!(asks(true, LAN, "rebind.test"), DashAuth::Hidden);
+        assert_eq!(asks(false, LOOPBACK, "localhost:5011"), DashAuth::Hidden);
+        assert_eq!(asks(false, LAN, "rebind.test"), DashAuth::Hidden);
+    }
+
+    #[test]
+    fn a_page_is_configured_by_its_own_variables() {
+        assert!(!is_configured("AUTHTESTNONE"));
+        assert!(with_token("AUTHTESTSET", || is_configured("AUTHTESTSET")));
+        assert!(Credentials::default().is_empty());
+        assert!(!token("t").is_empty());
+        assert!(!basic("u", "p").is_empty());
+    }
+
+    #[test]
+    fn wrong_credentials_close_the_page_to_their_address() {
+        let page = "AUTHTESTLOCK";
+        // Nobody else in the tests has this address.
+        let peer = [203, 0, 113, 90];
+        let good = "Bearer page-token";
+        with_token(page, || {
+            for _ in 0..30 {
+                // No credentials at all, or the right ones, is not a guess.
+                assert_eq!(asked(false, peer, "", "", page), DashAuth::NeedAuth);
+                assert_eq!(asked(false, peer, "", good, page), DashAuth::Allow);
+            }
+            for _ in 0..20 {
+                assert_eq!(
+                    asked(false, peer, "", "Bearer no", page),
+                    DashAuth::NeedAuth
+                );
+            }
+            assert_eq!(asked(false, peer, "", good, page), DashAuth::NeedAuth);
+            // Another address still gets in.
+            assert_eq!(asked(false, LAN, "", good, page), DashAuth::Allow);
+        });
+        // A page nothing opens does not say that it exists.
+        assert_eq!(
+            asked(false, peer, "", good, "AUTHTESTNONE"),
+            DashAuth::Hidden
+        );
+    }
+
+    #[test]
+    fn this_machine_is_never_locked_out_in_dev() {
+        let page = "AUTHTESTDEV";
+        let peer = [127, 0, 0, 90];
+        with_token(page, || {
+            for _ in 0..30 {
+                assert_eq!(
+                    asked(false, peer, "", "Bearer no", page),
+                    DashAuth::NeedAuth
+                );
+            }
+        });
+        assert_eq!(asked(true, peer, "localhost", "", page), DashAuth::Allow);
+    }
+
+    #[test]
+    fn a_guess_at_a_page_nothing_opens_is_not_counted() {
+        let page = "AUTHTESTUNSET";
+        let peer = [203, 0, 113, 91];
+        for _ in 0..30 {
+            assert_eq!(asked(false, peer, "", "Bearer no", page), DashAuth::Hidden);
+        }
+        with_token(page, || {
+            assert_eq!(
+                asked(false, peer, "", "Bearer page-token", page),
+                DashAuth::Allow
+            );
+        });
+    }
+
+    #[test]
+    fn a_refusal_says_what_to_send_or_that_there_is_nothing() -> Result<(), &'static str> {
+        assert!(refusal(DashAuth::Allow, "Jobs").is_none());
+
+        let asks = refusal(DashAuth::NeedAuth, "Jobs").ok_or("the request went on")?;
+        assert_eq!(asks.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(asks.headers()["WWW-Authenticate"], "Basic realm=\"Jobs\"");
+
+        let hidden = refusal(DashAuth::Hidden, "Jobs").ok_or("the request went on")?;
+        assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+        assert!(hidden.headers().get("WWW-Authenticate").is_none());
+        Ok(())
     }
 
     #[test]

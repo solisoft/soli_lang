@@ -71,7 +71,7 @@ pub fn register_vapid_builtins(env: &mut Environment) {
     env.define(
         "vapid_sign".to_string(),
         Value::NativeFunction(NativeFunction::new("vapid_sign", None, |args| {
-            if args.len() < 3 || args.len() > 4 {
+            if !(3..=4).contains(&args.len()) {
                 return Err(format!(
                     "vapid_sign() expects 3 or 4 arguments (private_key, audience, subject, expiry_seconds?), got {}",
                     args.len()
@@ -139,11 +139,6 @@ pub fn register_vapid_builtins(env: &mut Environment) {
             let private_key = arg_string(&args[2], "vapid_send", "private_key")?;
             let public_key = arg_string(&args[3], "vapid_send", "public_key")?;
             let subject = arg_string(&args[4], "vapid_send", "subject")?;
-            let options = if args.len() == 6 {
-                Some(&args[5])
-            } else {
-                None
-            };
             send_push(
                 &endpoint,
                 &sub_keys.p256dh,
@@ -152,7 +147,7 @@ pub fn register_vapid_builtins(env: &mut Environment) {
                 &private_key,
                 &public_key,
                 &subject,
-                options,
+                args.get(5),
             )
         })),
     );
@@ -246,10 +241,10 @@ fn sign_jwt(
     // crate — they're tiny, fixed-shape JSON objects.
     let header_b64 = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
     let claims = format!(
-        r#"{{"aud":"{}","exp":{},"sub":"{}"}}"#,
-        json_escape(audience),
+        r#"{{"aud":{},"exp":{},"sub":{}}}"#,
+        serde_json::Value::from(audience),
         exp,
-        json_escape(subject),
+        serde_json::Value::from(subject),
     );
     let claims_b64 = URL_SAFE_NO_PAD.encode(claims.as_bytes());
 
@@ -394,6 +389,41 @@ fn encrypt_payload(
     })
 }
 
+/// What a push says of its delivery. An option of another type, or an expiry
+/// that is not positive, leaves the default.
+#[derive(Debug, PartialEq)]
+struct PushOptions {
+    ttl: i64,
+    urgency: Option<String>,
+    topic: Option<String>,
+    exp_seconds: u64,
+}
+
+impl PushOptions {
+    fn read(options: Option<&Value>) -> Self {
+        let get = |name: &str| match options {
+            Some(Value::Hash(given)) => given.borrow().get(&HashKey::String(name.into())).cloned(),
+            _ => None,
+        };
+        let text = |name| match get(name) {
+            Some(Value::String(s)) => Some(s.to_string()),
+            _ => None,
+        };
+        Self {
+            ttl: match get("ttl") {
+                Some(Value::Int(n)) => n,
+                _ => DEFAULT_TTL_SECONDS,
+            },
+            urgency: text("urgency"),
+            topic: text("topic"),
+            exp_seconds: match get("expiry_seconds") {
+                Some(Value::Int(n)) if n > 0 => n as u64,
+                _ => DEFAULT_EXP_SECONDS,
+            },
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send_push(
     endpoint: &str,
@@ -405,41 +435,12 @@ fn send_push(
     subject: &str,
     options: Option<&Value>,
 ) -> Result<Value, String> {
-    let mut ttl = DEFAULT_TTL_SECONDS;
-    let mut urgency: Option<String> = None;
-    let mut topic: Option<String> = None;
-    let mut exp_seconds = DEFAULT_EXP_SECONDS;
-    if let Some(Value::Hash(opts)) = options {
-        for (k, v) in opts.borrow().iter() {
-            if let HashKey::String(key) = k {
-                match key.as_ref() {
-                    "ttl" => {
-                        if let Value::Int(n) = v {
-                            ttl = *n;
-                        }
-                    }
-                    "urgency" => {
-                        if let Value::String(s) = v {
-                            urgency = Some(s.clone().to_string());
-                        }
-                    }
-                    "topic" => {
-                        if let Value::String(s) = v {
-                            topic = Some(s.clone().to_string());
-                        }
-                    }
-                    "expiry_seconds" => {
-                        if let Value::Int(n) = v {
-                            if *n > 0 {
-                                exp_seconds = *n as u64;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
+    let PushOptions {
+        ttl,
+        urgency,
+        topic,
+        exp_seconds,
+    } = PushOptions::read(options);
 
     let audience = origin_of(endpoint).ok_or_else(|| {
         format!(
@@ -540,21 +541,13 @@ struct SubscriptionKeys {
 
 fn arg_subscription_endpoint(value: &Value, fn_name: &str) -> Result<String, String> {
     match value {
-        Value::Hash(hash) => {
-            for (k, v) in hash.borrow().iter() {
-                if let HashKey::String(key) = k {
-                    if **key == *"endpoint" {
-                        if let Value::String(s) = v {
-                            return Ok(s.clone().to_string());
-                        }
-                    }
-                }
-            }
-            Err(format!(
+        Value::Hash(hash) => match hash.borrow().get(&HashKey::String("endpoint".into())) {
+            Some(Value::String(s)) => Ok(s.to_string()),
+            _ => Err(format!(
                 "{}(): subscription is missing string 'endpoint'",
                 fn_name
-            ))
-        }
+            )),
+        },
         other => Err(format!(
             "{}(): expects subscription hash, got {}",
             fn_name,
@@ -653,26 +646,6 @@ fn origin_of(url: &str) -> Option<String> {
     } else {
         Some(format!("{}://{}", scheme, host))
     }
-}
-
-/// Minimal JSON string escaper for the JWT claims we control. We never
-/// pass attacker-controlled content into `aud`, `sub`, or `exp`, but
-/// escape `"` and `\\` defensively so a mailto/URL with an embedded quote
-/// can't break the JSON envelope.
-fn json_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -774,6 +747,24 @@ mod tests {
         assert!(err.contains("audience"), "got: {err}");
     }
 
+    /// A record holds its payload, the marker and the tag.
+    #[test]
+    fn a_push_fills_its_record_and_no_more() -> Result<(), String> {
+        let subscriber = SecretKey::generate();
+        let p256dh = URL_SAFE_NO_PAD.encode(subscriber.public_key().to_sec1_bytes());
+        let auth = URL_SAFE_NO_PAD.encode([7u8; 16]);
+        let most = RECORD_SIZE as usize - 17;
+        let full = encrypt_payload(&vec![b'a'; most], &p256dh, &auth)?;
+        assert_eq!(full.body.len(), 86 + RECORD_SIZE as usize);
+        for more in [1, 2] {
+            let err = encrypt_payload(&vec![b'a'; most + more], &p256dh, &auth)
+                .err()
+                .ok_or("it was encrypted")?;
+            assert!(err.contains("exceeds record size 4096"), "{err}");
+        }
+        Ok(())
+    }
+
     #[test]
     fn vapid_encrypt_round_trips_against_generated_subscription() {
         let env = fresh_env();
@@ -864,6 +855,179 @@ mod tests {
             origin_of("https://push.example.com:8443/p").as_deref(),
             Some("https://push.example.com:8443"),
         );
+        assert_eq!(
+            origin_of("http://push.example.com/p").as_deref(),
+            Some("http://push.example.com"),
+        );
         assert!(origin_of("file:///etc/passwd").is_none());
+        assert!(origin_of("ftp://push.example.com/p").is_none());
+    }
+
+    fn text(s: &str) -> Value {
+        Value::String(s.into())
+    }
+
+    fn hash(pairs: &[(&str, Value)]) -> Value {
+        let mut found: HashPairs = HashPairs::default();
+        for (key, value) in pairs {
+            found.insert(HashKey::String((*key).into()), value.clone());
+        }
+        Value::Hash(Rc::new(RefCell::new(found)))
+    }
+
+    fn subscription(endpoint: &str) -> Value {
+        let subscriber = SecretKey::generate();
+        let p256dh = URL_SAFE_NO_PAD.encode(subscriber.public_key().to_sec1_bytes());
+        let auth = URL_SAFE_NO_PAD.encode([7u8; 16]);
+        let keys = hash(&[("p256dh", text(&p256dh)), ("auth", text(&auth))]);
+        hash(&[("endpoint", text(endpoint)), ("keys", keys)])
+    }
+
+    fn call(name: &str, args: &[Value]) -> Result<Value, String> {
+        (vapid_fn(&fresh_env(), name).func)(args)
+    }
+
+    /// The claims of a token that `public_key` verifies.
+    fn claims(args: &[Value], public_key: &str) -> Result<serde_json::Value, String> {
+        use p256::ecdsa::{signature::Verifier, VerifyingKey};
+        let Value::String(token) = call("vapid_sign", args)? else {
+            return Err("not a string".into());
+        };
+        let bytes = |s: &str| decode_b64url(s).map_err(|e| e.to_string());
+        let (input, signature) = token.rsplit_once('.').ok_or("no signature")?;
+        let signature = Signature::from_slice(&bytes(signature)?).map_err(|e| e.to_string())?;
+        VerifyingKey::from_sec1_bytes(&bytes(public_key)?)
+            .and_then(|key| key.verify(input.as_bytes(), &signature))
+            .map_err(|e| e.to_string())?;
+        let (header, body) = input.split_once('.').ok_or("no claims")?;
+        assert_eq!(bytes(header)?, br#"{"typ":"JWT","alg":"ES256"}"#);
+        serde_json::from_slice(&bytes(body)?).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn a_token_says_who_to_whom_and_until_when() -> Result<(), String> {
+        let (public_key, private_key) = generate_key_pair();
+        let audience = "https://push.example.com";
+        let subject = "mailto:\"a\\b\"\n\t\r\u{1}@example.com";
+        let mut args = vec![text(&private_key), text(audience), text(subject)];
+        let lifetime = |claims: &serde_json::Value| -> Result<u64, String> {
+            Ok(claims["exp"].as_u64().ok_or("no exp")? - current_timestamp())
+        };
+
+        let signed = claims(&args, &public_key)?;
+        assert_eq!(signed["aud"], audience);
+        assert_eq!(signed["sub"], subject);
+        let left = lifetime(&signed)?;
+        assert!((43_190..=43_200).contains(&left), "{left}");
+
+        args.push(Value::Int(600));
+        let left = lifetime(&claims(&args, &public_key)?)?;
+        assert!((590..=600).contains(&left), "{left}");
+        args[3] = Value::Int(1);
+        assert!(claims(&args, &public_key).is_ok());
+        for (no, says) in [
+            (Value::Int(0), "must be positive, got 0"),
+            (Value::Int(-1), "must be positive, got -1"),
+            (text("60"), "expects integer expiry_seconds"),
+        ] {
+            args[3] = no;
+            let err = call("vapid_sign", &args).err().ok_or("it was signed")?;
+            assert!(err.contains(says), "{err}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn each_builtin_counts_its_arguments() -> Result<(), String> {
+        for (name, least, most) in [
+            ("vapid_sign", 3, 4),
+            ("vapid_encrypt", 2, 4),
+            ("vapid_send", 5, 6),
+        ] {
+            for n in [least - 1, least, most, most + 1] {
+                let err = call(name, &vec![Value::Null; n])
+                    .err()
+                    .ok_or("nulls were taken")?;
+                let counted = err.contains(&format!("?), got {n}"));
+                assert_eq!(counted, n < least || n > most, "{name} {n}: {err}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn push_options_are_read_by_name_and_type() {
+        let defaults = || PushOptions {
+            ttl: 60,
+            urgency: None,
+            topic: None,
+            exp_seconds: 43_200,
+        };
+        assert_eq!(PushOptions::read(None), defaults());
+        assert_eq!(PushOptions::read(Some(&Value::Null)), defaults());
+        let given = hash(&[
+            ("ttl", Value::Int(0)),
+            ("urgency", text("high")),
+            ("topic", text("news")),
+            ("expiry_seconds", Value::Int(1)),
+            ("other", Value::Int(9)),
+        ]);
+        let read = PushOptions {
+            ttl: 0,
+            urgency: Some("high".into()),
+            topic: Some("news".into()),
+            exp_seconds: 1,
+        };
+        assert_eq!(PushOptions::read(Some(&given)), read);
+        for n in [0, -1] {
+            let given = hash(&[("expiry_seconds", Value::Int(n))]);
+            assert_eq!(PushOptions::read(Some(&given)), defaults());
+        }
+        let wrong = hash(&[
+            ("ttl", text("1")),
+            ("urgency", Value::Int(1)),
+            ("topic", Value::Null),
+            ("expiry_seconds", text("1")),
+        ]);
+        assert_eq!(PushOptions::read(Some(&wrong)), defaults());
+    }
+
+    /// Nothing leaves for an endpoint in clear, one that is not a URL, or with
+    /// a key that is no point.
+    #[test]
+    fn a_refused_push_says_why() -> Result<(), String> {
+        let (public_key, private_key) = generate_key_pair();
+        let short = URL_SAFE_NO_PAD.encode([4u8; 64]);
+        let clear = "http://push.example.invalid/a";
+        for (endpoint, key, says) in [
+            (clear, &public_key, "must be an https:// URL, got 'http:"),
+            ("push.example", &public_key, "must be an absolute http(s)"),
+            (clear, &short, "(uncompressed P-256 point), got 64"),
+        ] {
+            let args = [
+                subscription(endpoint),
+                text("{}"),
+                text(&private_key),
+                text(key),
+                text("mailto:dev@example.com"),
+            ];
+            let err = call("vapid_send", &args).err().ok_or("it was sent")?;
+            assert!(err.contains(says), "{err}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_subscription_has_an_endpoint() {
+        let found = arg_subscription_endpoint(&subscription("https://a.example/b"), "Push");
+        assert_eq!(found.as_deref(), Ok("https://a.example/b"));
+        for no in [
+            hash(&[]),
+            hash(&[("endpoint", Value::Int(1))]),
+            hash(&[("url", text("x"))]),
+        ] {
+            let err = "Push(): subscription is missing string 'endpoint'";
+            assert_eq!(arg_subscription_endpoint(&no, "Push"), Err(err.to_string()));
+        }
     }
 }

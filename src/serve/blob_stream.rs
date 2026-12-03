@@ -1008,11 +1008,9 @@ fn sealed_body(
         while state.pending.len() < need {
             match tokio::time::timeout(UPSTREAM_IDLE_TIMEOUT, state.chunks.next()).await {
                 Ok(Some(Ok(mut bytes))) => {
-                    if state.skip > 0 {
-                        let drop = state.skip.min(bytes.len() as u64) as usize;
-                        state.skip -= drop as u64;
-                        bytes = bytes.slice(drop..);
-                    }
+                    let drop = state.skip.min(bytes.len() as u64) as usize;
+                    state.skip -= drop as u64;
+                    bytes = bytes.slice(drop..);
                     state.pending.extend_from_slice(&bytes);
                 }
                 Ok(None) => {
@@ -1540,7 +1538,8 @@ mod tests {
     }
 
     /// A SoliDB blob endpoint honouring one `Range`: 206 + Content-Range,
-    /// 416 when unsatisfiable, 200 otherwise; `/missing` is a 404. The body
+    /// 416 when unsatisfiable, 200 otherwise; `/missing` is a 404, and `/whole`
+    /// ignores the range. The body
     /// goes out 64 KiB at a time, and when `gate` is set the rest waits on it
     /// after the first chunk. Records each request head it reads.
     struct StandIn {
@@ -1577,6 +1576,7 @@ mod tests {
                             l.strip_prefix("range: ")
                                 .or_else(|| l.strip_prefix("Range: "))
                         })
+                        .filter(|_| !path.ends_with("/whole"))
                         .map(str::to_string);
                     let len = data.len();
                     let (status, extra, span) = if path.ends_with("/missing") {
@@ -1975,6 +1975,44 @@ mod tests {
             "{asked} in {heads:?}"
         );
         assert!(heads[0].to_ascii_lowercase().contains("range: bytes=0-18"));
+    }
+
+    /// Some stores ignore a range and send it all: the relay drops what comes
+    /// before its first segment, however the chunks fall.
+    #[tokio::test]
+    async fn a_range_of_a_sealed_blob_from_a_store_that_ignores_it() {
+        let plain = blob(3 * MB + 5);
+        let (store, _) = sealed_stand_in(&plain).await;
+        let url = format!("{}/whole", store.base);
+        let (start, end) = (2 * MB + 7, 2 * MB + SEGMENT + 9);
+        let range = format!("bytes={start}-{end}");
+        let part = respond_with(
+            &build_client(),
+            app_headers(),
+            sealed_spec(url, Some(&range), false),
+        )
+        .await;
+        assert_eq!(part.status(), 206);
+        assert!(drain(part).await.0 == plain[start..=end]);
+    }
+
+    #[tokio::test]
+    async fn a_sealed_blob_has_one_content_type() {
+        let (_store, url) = sealed_stand_in(&blob(10)).await;
+        let client = build_client();
+        for (given, sent) in [
+            (app_headers(), "audio/mpeg"),
+            (
+                vec![("content-TYPE".to_string(), "image/png".to_string())],
+                "image/png",
+            ),
+            (vec![], "application/octet-stream"),
+        ] {
+            let spec = sealed_spec(url.clone(), None, false);
+            let response = respond_with(&client, given, spec).await;
+            let types: Vec<_> = response.headers().get_all("content-type").iter().collect();
+            assert_eq!(types, [sent]);
+        }
     }
 
     #[tokio::test]

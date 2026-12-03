@@ -681,6 +681,31 @@ pub fn register(env: &mut crate::interpreter::environment::Environment) {
     );
 }
 
+/// The id of a finished upload of `bytes`, in an endpoint turned on for it.
+#[cfg(test)]
+pub(crate) fn stored_for_test(bytes: &[u8]) -> Result<String, Box<dyn std::error::Error>> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let dir = std::env::temp_dir().join(format!("soli-tus-{id}"));
+    fs::create_dir_all(&dir)?;
+    let meta = Meta {
+        id: id.clone(),
+        owner: None,
+        length: bytes.len() as u64,
+        filename: "contract.txt".into(),
+        content_type: "text/plain".into(),
+        metadata: BTreeMap::new(),
+        created_at: now(),
+        expires_at: now() + 60,
+    };
+    fs::write(part_path(&dir, &id), bytes)?;
+    fs::write(meta_path(&dir, &id), serde_json::to_vec(&meta)?)?;
+    enable(Config {
+        dir,
+        ..Config::default()
+    });
+    Ok(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

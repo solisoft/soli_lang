@@ -37,6 +37,11 @@ jobs:
           - { group: sessions, shard: 3/5 }
           - { group: sessions, shard: 4/5 }
           - { group: session-helpers, shard: 0/1 }
+          - { group: admin, shard: 0/1 }
+          - { group: saml, shard: 0/2 }
+          - { group: saml, shard: 1/2 }
+          - { group: sealed, shard: 0/2 }
+          - { group: sealed, shard: 1/2 }
           - { group: model, shard: "" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

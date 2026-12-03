@@ -552,22 +552,19 @@ fn wants_encryption(config: &HashPairs) -> Result<bool, String> {
 /// that is not (or no longer) `encrypted`, a blob that only looks sealed is
 /// taken for what it opens to if it opens, else for the file it is.
 fn unseal(collection: &str, encrypted: bool, data: Vec<u8>) -> Result<Vec<u8>, String> {
-    if !super::blob_crypto::is_sealed(&data) {
-        return Ok(data);
-    }
-    unseal_with(collection, encrypted, data, super::blob_crypto::keyring())
+    unseal_with(collection, encrypted, data, super::blob_crypto::keyring)
 }
 
 fn unseal_with(
     collection: &str,
     encrypted: bool,
     data: Vec<u8>,
-    keys: Result<Vec<super::blob_crypto::BlobKey>, String>,
+    keys: impl FnOnce() -> Result<Vec<super::blob_crypto::BlobKey>, String>,
 ) -> Result<Vec<u8>, String> {
     if !super::blob_crypto::is_sealed(&data) {
         return Ok(data);
     }
-    let opened = keys.and_then(|keys| {
+    let opened = keys().and_then(|keys| {
         super::blob_crypto::open_with(&data, &super::blob_crypto::purpose(collection), &keys)
     });
     match opened {
@@ -1037,8 +1034,12 @@ pub fn register_attachment_builtins(env: &mut Environment) {
 mod tests {
     use super::*;
 
+    /// Tests share the environment.
+    static DISK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn disk_round_trip() {
+        let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("soli-att-{}", uuid::Uuid::new_v4()));
         std::env::set_var("SOLI_ATTACHMENTS_PATH", &dir);
         let id = store_disk("avatars", "me.png", "image/png", b"pngbytes".to_vec()).unwrap();
@@ -1050,6 +1051,51 @@ mod tests {
         assert!(read_disk("avatars", &id).is_err());
         let _ = fs::remove_dir_all(&dir);
         std::env::remove_var("SOLI_ATTACHMENTS_PATH");
+    }
+
+    #[test]
+    fn an_uploader_says_whether_it_encrypts() -> Result<(), String> {
+        let config = |value: Value| {
+            let mut pairs = HashPairs::default();
+            pairs.insert(HashKey::String("encrypted".into()), value);
+            pairs
+        };
+        assert!(wants_encryption(&config(Value::Bool(true)))?);
+        assert!(!wants_encryption(&config(Value::Bool(false)))?);
+        assert!(!wants_encryption(&config(Value::Null))?);
+        assert!(!wants_encryption(&HashPairs::default())?);
+        let err = wants_encryption(&config(Value::Int(1))).err();
+        assert!(err.is_some_and(|e| e.contains("true or false, got")));
+        Ok(())
+    }
+
+    #[test]
+    fn a_resumable_upload_of_an_encrypted_uploader_is_stored_sealed(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::blob_crypto::is_sealed;
+        std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
+        let _disk = DISK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir()?;
+        std::env::set_var("SOLI_ATTACHMENTS_PATH", dir.path());
+        let upload = crate::serve::tus::stored_for_test(b"the contract")?;
+        let stored = store_sealed_from_tus("disk", "contracts", &upload);
+        let read = stored
+            .clone()
+            .and_then(|id| read_disk("contracts", &id))
+            .map(|(_, data)| data);
+        std::env::remove_var("SOLI_ATTACHMENTS_PATH");
+
+        stored?;
+        let data = read?;
+        assert!(is_sealed(&data));
+        assert_eq!(unseal("contracts", true, data.clone())?, b"the contract");
+        assert_eq!(unseal("contracts", false, data.clone())?, b"the contract");
+        // Sealed for its collection: nothing else opens it.
+        assert!(unseal("invoices", true, data).is_err());
+        assert_eq!(unseal("contracts", true, b"legacy".to_vec())?, b"legacy");
+        // The upload was consumed.
+        assert!(crate::serve::tus::finished(&upload, None).is_err());
+        Ok(())
     }
 
     #[test]
@@ -1069,18 +1115,18 @@ mod tests {
         };
         // Plaintext stored before `encrypted` was turned on: served as is.
         assert_eq!(
-            unseal_with("docs", true, b"legacy".to_vec(), ours()).unwrap(),
+            unseal_with("docs", true, b"legacy".to_vec(), ours).unwrap(),
             b"legacy"
         );
         // A seal no configured key opens: an error under `encrypted`…
-        assert!(unseal_with("docs", true, foreign.clone(), ours()).is_err());
+        assert!(unseal_with("docs", true, foreign.clone(), ours).is_err());
         // …and an ordinary file that happens to look sealed otherwise.
         assert_eq!(
-            unseal_with("docs", false, foreign.clone(), ours()).unwrap(),
+            unseal_with("docs", false, foreign.clone(), ours).unwrap(),
             foreign
         );
         // The right key opens it.
-        let theirs = Ok(vec![key]);
+        let theirs = || Ok(vec![key]);
         assert_eq!(
             unseal_with("docs", true, foreign, theirs).unwrap(),
             b"theirs"

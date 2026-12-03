@@ -152,11 +152,11 @@ impl CookieJar {
         serde_json::to_vec(&payload).map_err(|e| format!("cookie serialize failed: {}", e))
     }
 
-    fn open_payload(bytes: &[u8]) -> Result<JsonValue, String> {
+    fn open_payload(bytes: &[u8], now: u64) -> Result<JsonValue, String> {
         let payload: JarPayload =
             serde_json::from_slice(bytes).map_err(|e| format!("invalid cookie payload: {}", e))?;
         if let Some(exp) = payload.exp {
-            if now_unix_secs() > exp {
+            if now > exp {
                 return Err("cookie expired".to_string());
             }
         }
@@ -194,7 +194,7 @@ impl CookieJar {
             .decode(encoded)
             .map_err(|e| format!("invalid base64: {}", e))?;
         let plaintext = aes_decrypt_bytes_aad(&raw, &self.enc_key, &purpose_aad(ENC_INFO, name))?;
-        Self::open_payload(&plaintext)
+        Self::open_payload(&plaintext, now_unix_secs())
     }
 
     pub(crate) fn seal_signed(
@@ -235,7 +235,7 @@ impl CookieJar {
         let bytes = URL_SAFE_NO_PAD
             .decode(payload_b64)
             .map_err(|e| format!("invalid base64: {}", e))?;
-        Self::open_payload(&bytes)
+        Self::open_payload(&bytes, now_unix_secs())
     }
 }
 
@@ -509,14 +509,17 @@ mod tests {
             val: json!(1),
         })
         .unwrap();
-        assert!(CookieJar::open_payload(&expired).is_err());
+        assert!(CookieJar::open_payload(&expired, now_unix_secs()).is_err());
         let eternal = serde_json::to_vec(&JarPayload {
             iat: 0,
             exp: None,
             val: json!(1),
         })
         .unwrap();
-        assert_eq!(CookieJar::open_payload(&eternal).unwrap(), json!(1));
+        assert_eq!(
+            CookieJar::open_payload(&eternal, now_unix_secs()).unwrap(),
+            json!(1)
+        );
     }
 
     #[test]
@@ -529,6 +532,39 @@ mod tests {
         };
         assert!(err.contains("4KB"), "unexpected error: {}", err);
         assert!(jar.seal_signed("x", &big, None).is_err());
+    }
+
+    #[test]
+    fn a_sealed_value_is_short_and_of_its_alphabet() {
+        assert!(is_plausible_sealed("enc.v1.Ab-9_"));
+        assert!(is_plausible_sealed(&"a".repeat(MAX_SEALED_LEN)));
+        assert!(!is_plausible_sealed(&"a".repeat(MAX_SEALED_LEN + 1)));
+        for no in ["", "a b", "a=", "a+b", "a/b", "é", "a;b", "a\0"] {
+            assert!(!is_plausible_sealed(no), "{no:?}");
+        }
+        assert!(check_sealed_len(&"a".repeat(MAX_SEALED_LEN)).is_ok());
+        assert!(check_sealed_len(&"a".repeat(MAX_SEALED_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn a_payload_opens_through_its_last_second() {
+        let bytes = br#"{"iat":100,"exp":200,"val":1}"#;
+        assert_eq!(CookieJar::open_payload(bytes, 200), Ok(json!(1)));
+        assert_eq!(
+            CookieJar::open_payload(bytes, 201),
+            Err("cookie expired".to_string())
+        );
+        let forever = br#"{"iat":100,"val":1}"#;
+        assert_eq!(CookieJar::open_payload(forever, u64::MAX), Ok(json!(1)));
+    }
+
+    #[test]
+    fn a_request_reads_its_own_cookies_only() {
+        install_request_cookie_header(Some("a=1; b=2"));
+        assert_eq!(incoming_cookie("b").as_deref(), Some("2"));
+        assert_eq!(incoming_cookie("c"), None);
+        install_request_cookie_header(None);
+        assert_eq!(incoming_cookie("b"), None);
     }
 
     #[test]

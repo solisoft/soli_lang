@@ -1975,7 +1975,7 @@ end
 "#,
             );
             runner(app).migrate_up().expect("up");
-            std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-column-encrypt-key");
+            std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
 
             let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/builtins/sql_column_model_spec.sl");

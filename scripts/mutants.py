@@ -11,7 +11,7 @@ number: `file: what changed`, and after a tab the reason it changes nothing. A
 survivor that is not listed fails the run. One that is seen now is reported, and
 leaves the list with `--update` (on a whole run, no shard).
 
-A STRICT group (encryption, CSRF, sessions) lists no survivor without a
+A STRICT group (encryption, CSRF, sessions, sign in) lists no survivor without a
 reason: `--update` adds none to it.
 
 Building a mutant takes a few seconds in a crate, a minute in the root package:
@@ -34,21 +34,43 @@ SESSIONS = [
     for name in ("", "_cookie", "_disk", "_lifetime", "_request_cache", "_solidb", "_solikv")
     for arg in ("-f", f"{SESSION}{name}.rs")
 ]
+BUILTINS = "src/interpreter/builtins"
+# The unit tests of the root package, and nothing else: without it each mutant
+# links its 160 test binaries.
+LIB = "--cargo-arg=--lib"
+SEALED = [
+    arg
+    for name in (
+        "src/bundle",
+        "src/serve/blob_stream",
+        f"{BUILTINS}/attachments",
+        f"{BUILTINS}/cookie_jar",
+        f"{BUILTINS}/framework_classes",
+        f"{BUILTINS}/model/registry",
+        f"{BUILTINS}/vapid",
+    )
+    for arg in ("-f", f"{name}.rs")
+]
 # What to mutate, and after `--` what runs against each mutant.
 GROUPS = {
     "soli-crypto": ["-p", "soli-crypto", "--features", "paseto"],
     "soli-lint": ["-p", "soli-lint"],
     "soli-types": ["-p", "soli-types"],
     "soli-db": ["-p", "soli-db", "--features", "sql"],
-    "csrf": ["-f", "src/serve/csrf.rs", "--", "--lib"],
-    "sessions": [*SESSIONS, "--", "--lib", "session"],
+    "csrf": ["-f", "src/serve/csrf.rs", LIB],
+    "sessions": [*SESSIONS, LIB, "--", "session"],
     # They sign a spec in: the specs see the rest.
-    "session-helpers": ["-f", f"{SESSION}_helpers.rs", "--", "--lib", "session"],
-    "router": ["-f", "src/serve/router.rs", "--", "--lib"],
+    "session-helpers": ["-f", f"{SESSION}_helpers.rs", LIB, "--", "session"],
+    # The operator pages, and the sign in by SAML.
+    "admin": ["-f", "src/serve/admin_auth.rs", LIB, "--", "admin"],
+    "saml": ["-f", f"{BUILTINS}/saml.rs", LIB, "--", "saml"],
+    # Bundles, cookies, files, columns and pushes: what uses soli-crypto.
+    "sealed": [*SEALED, "--re", "cookie_jar|vapid|encrypt|decrypt|seal", LIB],
+    "router": ["-f", "src/serve/router.rs", LIB],
     # A sample: the whole directory takes a day, and its specs are in Soli.
-    "model": ["-f", MODEL, "--sharding", "round-robin", "--shard", "0/12", "--", "--lib", "model"],
+    "model": ["-f", MODEL, "--sharding", "round-robin", "--shard", "0/12", LIB, "--", "model"],
 }
-STRICT = {"soli-crypto", "csrf", "sessions"}
+STRICT = {"soli-crypto", "csrf", "sessions", "admin", "saml", "sealed"}
 POSITION = re.compile(r":\d+:\d+: ")
 
 
