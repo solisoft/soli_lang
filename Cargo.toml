@@ -392,8 +392,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # waiver went. 0.38 is the floor now: it fixes RUSTSEC-2026-0436 (a panic and an
 # unbounded allocation in the OLE2 parser that `Xlsx::new` runs on every file,
 # to detect an encrypted workbook) and is the first release on zip 9, which
-# retired the vendored copy. Do not lower it.
-calamine = { version = "0.38", optional = true }
+# retired the vendored copy. 0.39 fixes RUSTSEC-2026-0628 (panics and unbounded
+# allocations on crafted files). Do not lower it.
+calamine = { version = "0.39", optional = true }
 csv = { version = "1.3", optional = true }
 # Writing xlsx is in-tree (`XlsxSheet` in builtins/spreadsheet.rs): six XML
 # parts in a zip, on the same `zip` build calamine already uses.
