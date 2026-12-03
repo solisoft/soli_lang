@@ -166,8 +166,8 @@ None of these shows in the code you write.
   **bare function** (`current_user()`, `csrf_token()`), so a call reads
   as one — both engines call a zero-argument def, helper or builtin read bare,
   but a lambda kept in a variable needs them.
-  `.any?`, `.all?` and `.none?` take a block
-  (`xs.any? { |x| x.done }`); for emptiness write `xs.length > 0`.
+  `.any?`, `.all?`, `.none?` and `.one?` take a block or none
+  (`xs.any? { |x| x.done }`, `if xs.any?`).
 - Blocks `xs.map { |x| x * 2 }` / `do |x| … end`; `fn(x) { … }` only for a stored
   lambda, always with braces.
 - Last expression is the value: `return` only in guard clauses, and a blank line

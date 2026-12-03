@@ -736,7 +736,7 @@ h2 = h1.update({"b": 2})
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Test all or any entries with a predicate. Block receives (key, value). Returns Bool.</p>
+                    <p class="text-gray-400 mb-3">Test all or any entries with a predicate. Block receives (key, value). Returns Bool. Without a block, <code>any?</code> is true when the hash has an entry.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">h = {"a": 2, "b": 4, "c": 6}
 h.all?(|k, v| v % 2 == 0)  # true (all even)
 h.any?(|k, v| v == 4)       # true (4 exists)

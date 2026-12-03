@@ -347,6 +347,7 @@ QB array length	*	2
 QB array len	*	2
 QB array size	*	2
 QB array any?	*	true
+QB array any? without a block	*	[true, true, false]
 QB array empty?	*	false
 QB array reverse	*	["i2", "i1"]
 QB array map	*	["i1", "i2"]

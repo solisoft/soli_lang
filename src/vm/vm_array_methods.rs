@@ -828,6 +828,15 @@ impl Vm {
                 outcome?;
                 Ok(Value::Array(Rc::new(RefCell::new(result))))
             }
+            "any?" | "all?" | "none?" | "one?" if args.is_empty() => {
+                let elements = arr.borrow();
+                Ok(
+                    crate::interpreter::executor::calls::array_ops::truthy_elements(
+                        name,
+                        elements.iter().cloned(),
+                    ),
+                )
+            }
             "none?" => {
                 if args.len() != 1 {
                     return Err(RuntimeError::wrong_arity(1, args.len(), span));

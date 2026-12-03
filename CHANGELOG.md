@@ -25,6 +25,7 @@
   - `get(path, options)` in a spec reads its options as the second argument too; they were ignored there.
 - **A `private static` field is refused outside its class,** read or written, on both engines: `private` was ignored there. Only the code of the class reaches it (its methods, their blocks, its nested classes), or `this`. A `static def` is not restricted.
 - **`"#{x}"`, `str(x)`, `print`, `"…" + x`, `join` and `<%= x %>` write an instance by its class's own `to_s`,** on both engines; they wrote the form that shows its fields. Inside an array or a hash it keeps that form.
+- **`any?`, `all?`, `none?` and `one?` work without a block,** on both engines: `[].any?` is false, `user.posts.any?` asks for one row. Read bare they gave the method itself, so `if xs.any?` was always true; with `()` they raised.
 - **`defined("title")` in a view answers for what the view is given, in production too.** It was false for every name of a compiled view's data, and true under `--dev`.
 - **A mounted engine is served under its path, with its guards.** Its routes were declared without the mount prefix (`get("/")` of an engine at `/shop` took the application's `/`), its classes were not loaded in the workers, and its controllers' `before_action` did not run. A controller file of the same name in an engine and in the application stops the boot, as does an engine's `config/routes.sl` that fails.
 - **`get("/", …)` inside a `namespace` answers at the prefix itself:** `/admin` answered 404 and only `/admin/` was served.

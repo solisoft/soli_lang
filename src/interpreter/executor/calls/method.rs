@@ -1139,6 +1139,10 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            let values = (0..items.len()).filter_map(|i| items.get(i));
+            return Ok(super::array_ops::truthy_elements("any?", values));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
@@ -1194,6 +1198,10 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            let values = (0..items.len()).filter_map(|i| items.get(i));
+            return Ok(super::array_ops::truthy_elements("all?", values));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
@@ -2210,6 +2218,12 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            return Ok(super::array_ops::truthy_elements(
+                "none?",
+                items.iter().cloned(),
+            ));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
@@ -2253,6 +2267,12 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            return Ok(super::array_ops::truthy_elements(
+                "one?",
+                items.iter().cloned(),
+            ));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }

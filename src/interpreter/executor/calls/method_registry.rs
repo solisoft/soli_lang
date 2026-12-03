@@ -250,8 +250,8 @@ pub const ARRAY_METHODS: &[MethodDef] = &[
     md("avg", true, ""),
     md("tally", true, "hash"),
     md("all", true, "array"),
-    md("all?", false, "bool"),
-    md("any?", false, "bool"),
+    md("all?", true, "bool"),
+    md("any?", true, "bool"),
     md("includes", false, "array"),
     md("insert", false, "array"),
     md("order", false, "array"),
@@ -291,6 +291,8 @@ pub const ARRAY_METHODS: &[MethodDef] = &[
     md("max", true, ""),
     md("min", true, ""),
     md("nil?", true, "bool"),
+    md("none?", true, "bool"),
+    md("one?", true, "bool"),
     md("pop", true, ""),
     md("present?", true, "bool"),
     md("push", false, "array"),
@@ -318,8 +320,8 @@ pub const ARRAY_METHODS: &[MethodDef] = &[
 ];
 
 pub const HASH_METHODS: &[MethodDef] = &[
-    md("all?", false, "bool"),
-    md("any?", false, "bool"),
+    md("all?", true, "bool"),
+    md("any?", true, "bool"),
     md("assoc", false, "array"),
     md("blank?", true, "bool"),
     md("class", true, "string"),
@@ -372,8 +374,8 @@ pub const HASH_METHODS: &[MethodDef] = &[
 
 pub const QUERY_BUILDER_METHODS: &[MethodDef] = &[
     md("all", true, "array"),
-    md("all?", false, "bool"),
-    md("any?", false, "bool"),
+    md("all?", true, "bool"),
+    md("any?", true, "bool"),
     md("blank?", true, "bool"),
     md("class", true, "string"),
     md("compact", true, "array"),

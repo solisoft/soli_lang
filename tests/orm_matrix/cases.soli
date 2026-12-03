@@ -465,6 +465,7 @@ check("QB array length", fn() { MxItem.where({"kind": "a"}).order("price").lengt
 check("QB array len", fn() { MxItem.where({"kind": "a"}).order("price").len })
 check("QB array size", fn() { MxItem.where({"kind": "a"}).order("price").size })
 check("QB array any?", fn() { MxItem.where({"kind": "a"}).any? { |r| r.price > 15 } })
+check("QB array any? without a block", fn() { [MxItem.where({"kind": "a"}).any?, MxItem.where({"kind": "a"}).any?(), MxItem.where({"kind": "zz"}).any?] })
 check("QB array empty?", fn() { MxItem.where({"kind": "a"}).order("price").empty? })
 check("QB array reverse", fn() { MxItem.where({"kind": "a"}).order("price").reverse.map { |r| r._key } })
 check("QB array map", fn() { MxItem.where({"kind": "a"}).order("price").map { |r| r._key } })

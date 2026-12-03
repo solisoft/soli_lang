@@ -456,6 +456,9 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            return Ok(Value::Bool(true));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }
@@ -487,6 +490,9 @@ impl Interpreter {
         arguments: Vec<Value>,
         span: Span,
     ) -> RuntimeResult<Value> {
+        if arguments.is_empty() {
+            return Ok(Value::Bool(!entries.is_empty()));
+        }
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
         }

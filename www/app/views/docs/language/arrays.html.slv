@@ -439,6 +439,10 @@ print(first_even)  # 2
 has_large = numbers.any?(|x| x > 4)
 print(has_large)  # true
 
+# Without a block: an element that is neither nil nor false
+print([].any?)   # false
+print([0].any?)  # true
+
 # all? - returns true if all elements match
 all_positive = numbers.all?(|x| x > 0)
 print(all_positive)  # true

@@ -219,6 +219,17 @@ impl Interpreter {
             | "flatten" | "last" | "empty?" | "includes?" | "contains" | "contains?" | "sample"
             | "shuffle" | "take" | "drop" | "zip" | "to_string" | "to_json" | "is_a?" | "to_a"
             | "to_array" => {
+                // Without a block, one row is the answer.
+                let mut qb = qb;
+                if method_name == "any?" && arguments.is_empty() {
+                    let mut one = qb
+                        .borrow_as::<crate::interpreter::builtins::model::QueryBuilder>()
+                        .clone();
+                    if one.limit_val.is_none() {
+                        one.set_limit(1);
+                        qb = soli_core::opaque::OpaqueCell::new(one);
+                    }
+                }
                 let materialized = crate::interpreter::builtins::model::query_rows(&qb)
                     .map_err(|message| RuntimeError::General { message, span })?;
                 // The rows themselves (arrays have no `to_a` to dispatch to).

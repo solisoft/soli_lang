@@ -572,6 +572,18 @@ pub(crate) fn tally(items: &[Value]) -> Value {
     Value::Hash(Rc::new(RefCell::new(out)))
 }
 
+/// `any?`, `all?`, `none?` or `one?` without a block: how many elements are
+/// neither nil nor false.
+pub(crate) fn truthy_elements(name: &str, values: impl Iterator<Item = Value>) -> Value {
+    let mut truthy = values.map(|v| v.is_truthy());
+    Value::Bool(match name {
+        "any?" => truthy.any(|t| t),
+        "all?" => truthy.all(|t| t),
+        "none?" => !truthy.any(|t| t),
+        _ => truthy.filter(|t| *t).take(2).count() == 1,
+    })
+}
+
 /// Stable merge sort that tolerates a comparator which is not a total order.
 ///
 /// `slice::sort_by` detects an inconsistent comparator and **panics**

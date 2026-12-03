@@ -23,13 +23,15 @@ Soli 3.0 follows Ruby where 2.x did not, and raises where 2.x dropped an error. 
 
 | In 2.x | In 3.0, write |
 |---|---|
-| `if xs` (an array or a hash) | `if xs.any?` / `if xs.present?` |
-| `if xs.length` / `unless xs.count` | `if xs.any?` / `if xs.empty?` |
+| `if xs` (an array or a hash) | `if xs.present?` |
+| `if xs.length` / `unless xs.count` | `if xs.present?` / `if xs.empty?` |
 | `if name` (a text that may be blank) | `if name.present?` |
 | `if count` (a number) | `if count > 0` |
 | `name \|\| "anonymous"` (a text that may be blank) | `name.blank? ? "anonymous" : name` |
 | `params["page"] \|\| 1` (`?page=` gives `""`) | `params["page"].blank? ? 1 : params["page"]` |
 | `xs.filter { \|s\| s }` (drops blank texts) | `xs.filter { \|s\| s.present? }` |
+
+These forms mean the same on 2.x: an app can be migrated, tested and deployed before it moves to 3.0. (`xs.any?` is not one of them: without a block, it needs 3.0.)
 
 `.present?` and `.blank?` work on `nil`, on a text, on a collection and on a number (`0` is present).
 
@@ -42,10 +44,12 @@ Soli 3.0 follows Ruby where 2.x did not, and raises where 2.x dropped an error. 
 | In 2.x | In 3.0, write |
 |---|---|
 | `for i in 0..xs.length` | `for i in 0...xs.length` |
-| `for i in 0..n` | `for i in 0...n` |
+| `for i in 0..n` | `for i in 0...n`, or `for i in range(0, n)` |
 | `(1..13).map { … }` for twelve months | `(1..12).map { … }` |
 
-List the ranges of an app and read each one. `..` to `...` keeps what 2.x did:
+`a...b` does not parse on 2.x; `range(a, b)` means the same on both.
+
+List the ranges of an app and read each one. `...` keeps what 2.x did:
 
 ```bash
 grep -rnE --include='*.sl' --include='*.slv' '[A-Za-z0-9_)@?] ?\.\.[^./]' app config lib engines tests

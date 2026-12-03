@@ -2375,7 +2375,7 @@ scores.each(fn(k, v) print(k + ": " + str(v)));
 - `.each_key(fn)` — iterate over keys only
 - `.each_value(fn)` — iterate over values only
 - `.keep_if(fn)` / `.delete_if(fn)` — filter variants of select/reject
-- `.all?(fn)` / `.any?(fn)` — predicate tests on all/any entries
+- `.all?(fn)` / `.any?(fn)` — predicate tests on all/any entries; `h.any?` without a block is true when the hash has an entry
 
 **Important: map return value**
 
@@ -5530,8 +5530,8 @@ Soli is written Ruby-style — in apps, specs, docs and `soli new` scaffolds ali
   **bare function** (`current_user()`, `csrf_token()`), so a call reads
   as one — both engines call a zero-argument def, helper or builtin read bare,
   but a lambda kept in a variable needs them.
-  `.any?`, `.all?` and `.none?` take a block
-  (`xs.any? { |x| x.done }`); for emptiness write `xs.length > 0`.
+  `.any?`, `.all?`, `.none?` and `.one?` take a block or none
+  (`xs.any? { |x| x.done }`, `if xs.any?`).
 - **A blank line after every guard clause** (`return … if/unless …`,
   `next if …`), unless the next line is `end`, `else`/`elsif` or another guard.
   `soli fmt` inserts it.

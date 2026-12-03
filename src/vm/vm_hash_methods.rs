@@ -283,6 +283,8 @@ impl Vm {
                 outcome?;
                 Ok(Value::Hash(hash.clone()))
             }
+            "any?" if args.is_empty() => Ok(Value::Bool(!hash.borrow().is_empty())),
+            "all?" if args.is_empty() => Ok(Value::Bool(true)),
             "all?" | "any?" => {
                 let cb = Self::single_callback(args, name, span)?;
                 let two = callback_wants_two_args(&cb);
