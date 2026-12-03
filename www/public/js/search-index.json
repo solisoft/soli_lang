@@ -17584,6 +17584,23 @@
       ]
     },
     {
+      "title": "Upgrading to 3.0",
+      "type": "page",
+      "category": "Getting Started",
+      "path": "/docs/getting-started/upgrading",
+      "signature": "",
+      "description": "What changes from Soli 2.x to 3.0, how to find it in an application, and what to write instead: truthiness, ranges, failures that raise, refused options, controller guards.",
+      "keywords": [
+        "upgrade",
+        "migration",
+        "breaking changes",
+        "falsy",
+        "truthiness",
+        "inclusive range",
+        "soli 3"
+      ]
+    },
+    {
       "title": "Benchmarks",
       "type": "page",
       "category": "Getting Started",

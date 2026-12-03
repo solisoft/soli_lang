@@ -20,7 +20,7 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.46.0.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v2.46.0. <a class="text-cyan-400" href="/docs/getting-started/upgrading">Upgrading to 3.0</a> says what to change in an application.</p>
         <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">ORM</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">Ordering on a <code class="text-cyan-400">Decimal</code> raises on a document model</strong> (<code class="text-cyan-400">where(&lbrace;"total": &lbrace;"gt": 9.5D}})</code>): stored as text, it compared as text and matched no number. An <code class="text-cyan-400">edge</code>, <code class="text-cyan-400">timeseries</code> or <code class="text-cyan-400">columnar</code> model over SQL warns at its first <code class="text-cyan-400">create</code>. What adapters answer differently is in <a href="/docs/database/multi-database#differences" class="text-amber-400 hover:underline">one table</a>.</li>

@@ -82,6 +82,7 @@ matches); `docs/builtins.md` is indexed by its headings (`grep -n "^##"`).
 | Debugging, code search for agents | `soli serve --dev` (dev bar: queries, timings); `soli graph` | `docs/debugging.md`, `docs/graph.md` |
 
 Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configuration.md`,
+`docs/upgrading.md` (from 2.x to 3.0),
 `docs/controllers.md`, `docs/views.md`, `docs/middleware.md`, `docs/migrations.md`, `docs/scaffold.md`,
 `docs/solidb-reference.md` (every SoliDB call in one page), `docs/analytics.md`,
 `docs/postgres.md`, `docs/mysql.md`, `docs/sqlite.md`, `docs/engines.md` (mountable sub-apps),

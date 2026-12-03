@@ -22,6 +22,7 @@ def docs_nav_sections()
         { "path": "/ai", "label": "AI" },
         { "path": "/docs/getting-started/installation", "label": "Installation" },
         { "path": "/docs/getting-started/configuration", "label": "Configuration" },
+        { "path": "/docs/getting-started/upgrading", "label": "Upgrading to 3.0" },
         { "path": "/docs/getting-started/comparison", "label": "How Soli Compares" },
         { "path": "/docs/getting-started/benchmarks", "label": "Benchmarks" },
         { "path": "/docs/getting-started/changelog", "label": "Changelog" }

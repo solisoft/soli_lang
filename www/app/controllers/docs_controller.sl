@@ -70,6 +70,10 @@ def getting_started_configuration
   render_docs("docs/getting-started/configuration", "Configuration", "getting_started", "configuration")
 end
 
+def getting_started_upgrading
+  render_docs("docs/getting-started/upgrading", "Upgrading to 3.0", "getting_started", "upgrading")
+end
+
 def getting_started_comparison
   render_docs("docs/getting-started/comparison", "How Soli Compares", "getting_started", "comparison")
 end
