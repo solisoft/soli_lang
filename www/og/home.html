@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Soli — The Rails doctrine, in one Rust binary.</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="../public/css/home.css">
+  <style>
+    /* The card of the home page, public/images/og/home.jpg (1200x630): its hero, with the
+       page's own stylesheet and canvas engine. To render it, from www/:
+
+       chromium --headless --hide-scrollbars --allow-file-access-from-files \
+         --force-device-scale-factor=1.2 --window-size=1000,525 \
+         --virtual-time-budget=6000 --screenshot=og/home.png "file://$PWD/og/home.html"
+       magick og/home.png -strip -sampling-factor 4:4:4 -quality 90 public/images/og/home.jpg
+       rm og/home.png */
+    html, body { width: 1000px; height: 525px; overflow: hidden; }
+    .hero { width: 1000px; height: 525px; padding: 0; }
+    .hero *, .hero *::after { animation: none !important; }
+    .hero > .container { height: 100%; max-width: none; padding: 34px 48px 30px; display: flex; flex-direction: column; }
+    /* Taller than the card: the outer ring goes round the headline. */
+    .hero-bg { inset: -104px 0 auto; height: 780px; }
+    .hero-bg .hero-canvas { opacity: 1; transition: none; filter: brightness(1.12); }
+    .hero-bg-vignette { background: radial-gradient(ellipse 34% 24% at 50% 42%, rgba(9, 9, 11, 0.5) 0%, rgba(9, 9, 11, 0.16) 60%, transparent 84%); }
+    .top { display: flex; justify-content: space-between; align-items: center; }
+    .logo { display: flex; align-items: center; gap: 12px; font-size: 27px; font-weight: 800; letter-spacing: -0.02em; }
+    .logo-mark { width: 40px; height: 40px; border-radius: 11px; font-size: 21px; }
+    .site { font: 500 18px var(--font-mono); color: #fdba74; }
+    .mid { flex: 1; display: grid; align-content: center; justify-items: center; }
+    .hero h1 { font-size: 80px; line-height: 1.04; max-width: none; margin: 0 0 20px; }
+    .gradient-text { text-shadow: none; }
+    .hero-sub { font-size: 22.5px; line-height: 1.45; max-width: 800px; margin: 0; color: #d4d4d8; }
+    .zero { display: flex; justify-content: center; gap: 34px; font-size: 19px; font-weight: 600; color: #e4e4e7; }
+    .zero span { display: inline-flex; align-items: center; gap: 9px; }
+    .x { color: #f87171; font-weight: 800; }
+    .ok { color: #34d399; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <section class="hero">
+    <div class="hero-bg" data-soli-hero-bg>
+      <div class="hero-bg-aurora"></div>
+      <canvas class="hero-canvas" data-soli-hero-canvas></canvas>
+      <div class="hero-bg-vignette"></div>
+    </div>
+    <div class="container">
+      <div class="top">
+        <div class="logo"><span class="logo-mark">S</span><span>Soli</span></div>
+        <div class="site">soli.solisoft.net</div>
+      </div>
+      <div class="mid">
+        <h1>The Rails doctrine,<br><span class="gradient-text">in one Rust binary.</span></h1>
+        <p class="hero-sub">MVC, ORM, background jobs, LiveView, SSO and tests,<br><strong>shipped in a single executable</strong>.</p>
+      </div>
+      <div class="zero">
+        <span><b class="x">&times;</b> No Node</span>
+        <span><b class="x">&times;</b> No Redis</span>
+        <span><b class="x">&times;</b> No Sidekiq</span>
+        <span><b class="ok">&#10003;</b> Bytecode VM</span>
+        <span><b class="ok">&#10003;</b> MIT</span>
+      </div>
+    </div>
+  </section>
+  <script src="../public/js/hero-engine.js"></script>
+</body>
+</html>
