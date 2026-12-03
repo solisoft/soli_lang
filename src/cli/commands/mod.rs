@@ -769,10 +769,10 @@ pub(crate) fn serve_bundle_bytes(
         plain_extraction_dir(&std::env::temp_dir())?
     };
 
-    if encrypted {
-        // The decrypted tree must not outlive the server.
-        solilang::cleanup::register_cleanup_dir(&tmp_dir);
-    }
+    // Registered before the first file is written, so a boot that fails half
+    // way leaves nothing either. A decrypted tree must not outlive the server,
+    // and a plain one would fill a RAM-backed `/tmp` one restart at a time.
+    solilang::cleanup::register_cleanup_dir(&tmp_dir);
 
     for (path, content) in bundle.entries() {
         let full_path = tmp_dir.join(path);
@@ -790,7 +790,10 @@ pub(crate) fn serve_bundle_bytes(
             tmp_dir.display()
         );
     } else {
-        println!("Extracted bundle to {}", tmp_dir.display());
+        println!(
+            "Extracted bundle to {} (removed on shutdown)",
+            tmp_dir.display()
+        );
     }
 
     // Serve from the extracted temp directory
@@ -813,7 +816,11 @@ pub(crate) fn serve_bundle_bytes(
 /// `/private/var/folders/...`. The failure is silent, not loud: view helpers
 /// never load, no template is found for any action, and the auto-render path
 /// serializes each action's nil return as the literal four-byte body `null`.
+///
+/// Trees left behind by dead servers (`kill -9`, out of memory) are swept first.
 fn plain_extraction_dir(base: &Path) -> Result<std::path::PathBuf, String> {
+    sweep_stale_extractions(base);
+
     let dir = base.join(format!("soli_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
@@ -4543,6 +4550,34 @@ mod tests {
             real.display(),
             extracted.display()
         );
+    }
+
+    /// A server killed outright runs no exit hook: the next boot removes the
+    /// tree it left, and only that one.
+    #[cfg(unix)]
+    #[test]
+    fn plain_extraction_sweeps_the_trees_of_dead_servers() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let base = tempfile::tempdir()?;
+        let mut child = std::process::Command::new("true").spawn()?;
+        child.wait()?;
+        let dead = base.path().join(format!("soli_{}", child.id()));
+        // The parent of this process is alive for as long as the test is.
+        let live = base
+            .path()
+            .join(format!("soli_{}", std::os::unix::process::parent_id()));
+        let other = base.path().join("soli_notes");
+        for dir in [&dead, &live, &other] {
+            std::fs::create_dir(dir)?;
+        }
+
+        let extracted = super::plain_extraction_dir(base.path())?;
+
+        assert!(!dead.exists(), "the dead server's tree is still there");
+        assert!(live.exists(), "a running server's tree was removed");
+        assert!(other.exists(), "a directory that is no tree was removed");
+        assert!(extracted.is_dir());
+        Ok(())
     }
 
     #[test]

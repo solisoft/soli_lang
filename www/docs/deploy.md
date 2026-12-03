@@ -222,7 +222,9 @@ proxy_url = "https://proxy.example.com"
 ```
 
 `soli build` collects every `.sl`, `.slv`, `.yml`, `.css` and `.js` into the bundle. `soli serve
-app.soli` extracts it to `/tmp/soli_PID` and boots normally. On the proxy, set
+app.soli` extracts it to `/tmp/soli_PID` (`TMPDIR` moves it) and boots normally. That directory is
+removed when the server stops, and one left by a killed server at the next boot: anything the app
+writes under its own folder goes with it, so keep data at an absolute path. On the proxy, set
 `start_script = "soli serve /opt/myapp/my_app.soli --port $PORT --workers $WORKERS"` in the app's
 `app.infos`. Run migrations before bundling — there is no auto-migration in bundle mode.
 

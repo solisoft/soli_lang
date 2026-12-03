@@ -1,9 +1,10 @@
-//! Best-effort removal of sensitive scratch directories on process exit.
+//! Best-effort removal of scratch directories on process exit.
 //!
-//! Used by encrypted-bundle serving: the decrypted app tree lives in a
-//! private tmpfs directory that must not outlive the server. Registered
-//! directories are removed by a `libc::atexit` hook, which fires on normal
-//! exit AND on SIGINT/SIGTERM because the graceful-shutdown handler in
+//! Used by bundle serving: the extracted app tree must not outlive the server.
+//! For an encrypted bundle it is the decrypted source, in a private tmpfs
+//! directory; a plain one left behind would fill `/tmp` one restart at a time.
+//! Registered directories are removed by a `libc::atexit` hook, which fires on
+//! normal exit AND on SIGINT/SIGTERM because the graceful-shutdown handler in
 //! `main.rs` exits via `process::exit(0)`. Limits (documented, accepted):
 //! `kill -9` and power loss skip atexit — mitigated by the stale-dir sweep
 //! at next boot and by tmpfs vanishing on reboot.

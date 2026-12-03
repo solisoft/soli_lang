@@ -368,6 +368,40 @@ fn protected_standalone_serves_with_env_key_and_leaks_no_source() {
     assert!(server.get_root().contains(LEAK_MARKER));
 }
 
+/// The extracted tree of a server, plain or decrypted, is gone once it has been
+/// told to stop: a plain one stayed, and filled a RAM-backed `/tmp` one restart
+/// at a time.
+#[cfg(unix)]
+#[test]
+fn the_extracted_tree_is_removed_on_shutdown() -> Result<(), Box<dyn std::error::Error>> {
+    let fx = fixtures();
+    let tmp = tempfile::tempdir()?;
+    let tmpdir = tmp.path().to_str().ok_or("temp dir is not UTF-8")?;
+
+    let server = StandaloneServer::spawn(&fx.plain_exe, &[("TMPDIR", tmpdir)]);
+    let plain = tmp.path().join(format!("soli_{}", server.child.id()));
+    assert!(plain.is_dir(), "no tree at {}", plain.display());
+    drop(server);
+    assert!(!plain.exists(), "{} is still there", plain.display());
+
+    let envs = [("TMPDIR", tmpdir), ("SOLI_BUNDLE_KEY", KEY)];
+    let server = StandaloneServer::spawn(&fx.protected_exe, &envs);
+    let base = if Path::new("/dev/shm").is_dir() {
+        Path::new("/dev/shm")
+    } else {
+        tmp.path()
+    };
+    let decrypted = base.join(format!("soli_{}", server.child.id()));
+    assert!(decrypted.is_dir(), "no tree at {}", decrypted.display());
+    drop(server);
+    assert!(
+        !decrypted.exists(),
+        "{} is still there",
+        decrypted.display()
+    );
+    Ok(())
+}
+
 #[test]
 fn encrypted_standalone_reads_dotenv_beside_exe() {
     let fx = fixtures();
