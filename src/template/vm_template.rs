@@ -18,7 +18,8 @@
 //! calls where it is read bare, as in an action.
 //!
 //! A `form_with` / `fields_for` block and `<%= render "partial" %>` compile
-//! too. A layout is never compiled: the tree-walker still renders it.
+//! too. A layout compiles as a view does: its `yield` writes the page
+//! (`Vm::template_page`), and a name its view assigned comes before the data.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -66,16 +67,29 @@ impl VmTemplate {
         Self::compile(nodes)
     }
 
+    /// [`VmTemplate::compile`] for a layout: no template reads the names it
+    /// assigns, so it returns none.
+    pub fn compile_layout(nodes: &[TemplateNode]) -> Result<Self, String> {
+        Self::compile_exporting(nodes, false)
+    }
+
     /// Compile `nodes`, or say why they need the tree-walker.
     pub fn compile(nodes: &[TemplateNode]) -> Result<Self, String> {
+        Self::compile_exporting(nodes, true)
+    }
+
+    fn compile_exporting(nodes: &[TemplateNode], export: bool) -> Result<Self, String> {
         let mut assigned = std::collections::BTreeSet::new();
         let mut all_assigned = std::collections::BTreeSet::new();
         let mut saves = 0u32;
         let mut body = lower_nodes(nodes, false, &mut assigned, &mut all_assigned, &mut saves)?;
+        if let Some(name) = asks_about_its_own_name(&body, &all_assigned) {
+            return Err(format!("it asks whether {name} is defined"));
+        }
         // A view and its layout share one interpreter on the tree-walker, so
         // `<% title = "Posts" %>` in the view is `title` in the layout. The
         // compiled function's locals die with it: it returns them instead.
-        let exports = !assigned.is_empty();
+        let exports = export && !assigned.is_empty();
         if exports {
             let pairs = assigned
                 .into_iter()
@@ -153,7 +167,7 @@ impl VmTemplate {
             ));
         }
         let names = std::mem::take(&mut vm.globals);
-        let args = self.bind(data, inherited, &names);
+        let args = self.bind(data, inherited, &[], &names);
         vm.globals = names;
         // A read that failed inside `grouped` and reaches the view unread is
         // an error here, not the nil the page would be rendered on.
@@ -187,18 +201,23 @@ impl VmTemplate {
         })
     }
 
-    /// The template's arguments: each free name's data value, else the
+    /// The template's arguments: each free name's value in `assigned` (what a
+    /// layout's view assigned), else its data value, else the
     /// inherited controller's `@ivar` of that name, else its value in `names`
     /// (the view's scope past its data), else nil.
     fn bind(
         &self,
         data: &Value,
         inherited: Option<&Rc<RefCell<Instance>>>,
+        assigned: &[(String, Value)],
         names: &ahash::AHashMap<String, Value>,
     ) -> Result<Vec<Value>, String> {
         self.params
             .iter()
             .map(|name| {
+                if let Some((_, value)) = assigned.iter().find(|(n, _)| n == name) {
+                    return Ok(value.clone());
+                }
                 if let Some(value) = data_value(data, name)? {
                     return Ok(value);
                 }
@@ -450,8 +469,8 @@ fn lower_nodes(
                     ],
                 ));
             }
-            // A compiled template is a view, partial or component, never a
-            // layout: `yield` is its `content` local, `yield "x"` a slot.
+            // In a layout the page (`Vm::template_page`); elsewhere the
+            // `content` local, and `yield "x"` a slot.
             TemplateNode::Yield(None) => {
                 let locals = Expr::new(ExprKind::Variable("locals".to_string()), Span::default());
                 out.push(call_stmt("__tpl_yield", vec![locals]));
@@ -664,6 +683,56 @@ fn worth_compiling(nodes: &[TemplateNode]) -> bool {
 /// tree-walker and costs ~0.2 µs more per render under serve.
 const MIN_DYNAMIC_NODES: usize = 8;
 
+/// The name of its own the template passes to `defined` or `const_get`, or
+/// one it computes: they read the scope the template is given, where what it
+/// assigns itself (a local of the compiled function) is not.
+fn asks_about_its_own_name(
+    body: &[Stmt],
+    assigned: &std::collections::BTreeSet<String>,
+) -> Option<String> {
+    let mut own: HashSet<String> = assigned.iter().cloned().collect();
+    let params = RefCell::new(Vec::new());
+    let mut asked = Vec::new();
+    crate::ast::walk::walk_stmts(
+        body,
+        &mut |stmt| {
+            if let StmtKind::For {
+                variable,
+                index_variable,
+                ..
+            } = &stmt.kind
+            {
+                own.insert(variable.clone());
+                own.extend(index_variable.clone());
+            }
+        },
+        &mut |expr| match &expr.kind {
+            ExprKind::Lambda {
+                params: lambda_params,
+                ..
+            } => params
+                .borrow_mut()
+                .extend(lambda_params.iter().map(|param| param.name.clone())),
+            ExprKind::Call { callee, arguments } if matches!(&callee.kind, ExprKind::Variable(f) if f == "defined" || f == "const_get") =>
+            {
+                asked.push(match arguments.first() {
+                    Some(Argument::Positional(Expr {
+                        kind: ExprKind::StringLiteral(name),
+                        ..
+                    })) => Some(name.clone()),
+                    _ => None,
+                });
+            }
+            _ => {}
+        },
+    );
+    own.extend(params.into_inner());
+    asked.into_iter().find_map(|name| match name {
+        Some(name) => own.contains(&name).then(|| format!("`{name}`")),
+        None => Some("a computed name".to_string()),
+    })
+}
+
 /// The bare name a code-block statement binds, if any (`x = …`, `x += …`,
 /// `let x = …`).
 fn bare_name_assigned(stmt: &Stmt) -> Option<String> {
@@ -750,10 +819,11 @@ thread_local! {
     static WORKER_GLOBALS: RefCell<Option<ahash::AHashMap<String, Value>>> =
         const { RefCell::new(None) };
     /// Views compiled on this thread, keyed by their parsed nodes (the `Arc`
-    /// is kept in the entry so its address cannot be reused). `None`
-    /// remembers a view that needs the tree-walker.
+    /// is kept in the entry so its address cannot be reused) and whether they
+    /// are compiled as a layout. `None` remembers one that needs the
+    /// tree-walker.
     #[allow(clippy::type_complexity)]
-    static COMPILED: RefCell<ahash::AHashMap<usize, (Arc<Vec<TemplateNode>>, Option<Rc<VmTemplate>>)>> =
+    static COMPILED: RefCell<ahash::AHashMap<(usize, bool), (Arc<Vec<TemplateNode>>, Option<Rc<VmTemplate>>)>> =
         RefCell::new(ahash::AHashMap::new());
 }
 
@@ -797,6 +867,7 @@ pub struct VmFailure {
     /// The view's nodes: their address keys `COMPILED`, and holding them
     /// keeps it from being reused.
     nodes: Arc<Vec<TemplateNode>>,
+    layout: bool,
     error: RuntimeError,
     /// The view's name for `SOLI_ENGINE_LOG`, kept only when it is on.
     name: Option<String>,
@@ -805,12 +876,13 @@ pub struct VmFailure {
 impl VmFailure {
     /// The tree-walker rendered the view the VM failed.
     pub fn tree_walker_rendered(self) {
-        keep_on_tree_walker(&self.nodes);
+        keep_on_tree_walker(&self.nodes, self.layout);
         if let Some(name) = self.name {
             let error = self.error;
+            let kind = kind_name(self.layout);
             engine_log(|| {
                 format!(
-                    "view '{name}' failed on the VM and rendered on the interpreter, \
+                    "{kind} '{name}' failed on the VM and rendered on the interpreter, \
                      which renders it from now on: {error}"
                 )
             });
@@ -818,9 +890,17 @@ impl VmFailure {
     }
 }
 
+fn kind_name(layout: bool) -> &'static str {
+    if layout {
+        "layout"
+    } else {
+        "view"
+    }
+}
+
 /// `nodes` render on the tree-walker from now on, on this thread.
-fn keep_on_tree_walker(nodes: &Arc<Vec<TemplateNode>>) {
-    let key = Arc::as_ptr(nodes) as usize;
+fn keep_on_tree_walker(nodes: &Arc<Vec<TemplateNode>>, layout: bool) {
+    let key = (Arc::as_ptr(nodes) as usize, layout);
     COMPILED.with(|compiled| {
         if let Ok(mut compiled) = compiled.try_borrow_mut() {
             if let Some(entry) = compiled.get_mut(&key) {
@@ -868,20 +948,14 @@ pub(crate) fn engine_log(line: impl FnOnce() -> String) {
     }
 }
 
-/// `SOLI_ENGINE_LOG=1`: a template the VM never tries — a layout, or a
-/// partial rendered outside a view — says once that the tree-walker renders
-/// it, and `why`, as a view that does not compile does. `kind` is how the
-/// line names it ("layout", "view").
-pub fn note_interpreted(
-    kind: &str,
-    path: &std::path::Path,
-    cache: &crate::template::TemplateCache,
-    why: &str,
-) {
+/// `SOLI_ENGINE_LOG=1`: a template the VM never tries — a partial rendered
+/// outside a view — says once that the tree-walker renders it, and `why`, as
+/// a view that does not compile does.
+pub fn note_interpreted(path: &std::path::Path, cache: &crate::template::TemplateCache, why: &str) {
     if engine_log_enabled() && enabled() {
         engine_log(|| {
             format!(
-                "{kind} '{}' renders on the interpreter: {why}",
+                "view '{}' renders on the interpreter: {why}",
                 view_name(path, cache)
             )
         });
@@ -904,6 +978,33 @@ pub fn render_view(
     cache: &crate::template::TemplateCache,
     path: &std::path::Path,
 ) -> ViewRender {
+    render_on_vm(nodes, data, inherited, env, cache, path, None)
+}
+
+/// [`render_view`] for a layout around `page`. It reads the names its view
+/// assigned in `env`, the scope they share on the tree-walker. The page is
+/// back in `page` when the render ends.
+pub fn render_layout(
+    nodes: &Arc<Vec<TemplateNode>>,
+    data: &Value,
+    env: &Rc<RefCell<crate::interpreter::environment::Environment>>,
+    cache: &crate::template::TemplateCache,
+    path: &std::path::Path,
+    page: &mut String,
+) -> ViewRender {
+    render_on_vm(nodes, data, None, env, cache, path, Some(page))
+}
+
+fn render_on_vm(
+    nodes: &Arc<Vec<TemplateNode>>,
+    data: &Value,
+    inherited: Option<&Rc<RefCell<Instance>>>,
+    env: &Rc<RefCell<crate::interpreter::environment::Environment>>,
+    cache: &crate::template::TemplateCache,
+    path: &std::path::Path,
+    page: Option<&mut String>,
+) -> ViewRender {
+    let layout = page.is_some();
     // A render does not suspend its request (`serve::coroutine`).
     #[cfg(not(target_arch = "wasm32"))]
     let _no_yield = crate::serve::coroutine::NoYield::enter();
@@ -911,18 +1012,24 @@ pub fn render_view(
         check_log("[vm-views] off");
         return ViewRender::TreeWalker(None);
     }
-    let key = Arc::as_ptr(nodes) as usize;
+    let key = (Arc::as_ptr(nodes) as usize, layout);
     let compiled = COMPILED.with(|compiled_views| {
         let mut compiled_views = compiled_views.borrow_mut();
         if let Some((_, compiled)) = compiled_views.get(&key) {
             return compiled.clone();
         }
-        let compiled = match VmTemplate::compile_for_serve(nodes) {
+        let compiled = if layout && worth_compiling(nodes) {
+            VmTemplate::compile_layout(nodes)
+        } else {
+            VmTemplate::compile_for_serve(nodes)
+        };
+        let compiled = match compiled {
             Ok(template) => Some(Rc::new(template)),
             Err(reason) => {
                 engine_log(|| {
                     format!(
-                        "view '{}' renders on the interpreter: {reason}",
+                        "{} '{}' renders on the interpreter: {reason}",
+                        kind_name(layout),
                         view_name(path, cache)
                     )
                 });
@@ -935,19 +1042,31 @@ pub fn render_view(
     let Some(compiled) = compiled else {
         return ViewRender::TreeWalker(None);
     };
+    // What the view assigned, where its layout reads it.
+    let assigned = match layout {
+        true => env.borrow().own_bindings(),
+        false => Vec::new(),
+    };
     // A VM from this thread's pool, held by this render alone: a component
     // or partial rendered from inside it takes another.
     let mut view_vm = ViewVm::take();
     // About this render's data (`@clock`) or the app's helpers, not about the
     // view: the tree-walker renders this once, and the view stays compiled.
-    if let Some(name) =
-        compiled.bare_call_unresolved(data, inherited, &view_vm.names, &view_vm.vm.globals)
-    {
+    let rebound = compiled
+        .bare_calls
+        .iter()
+        .map(String::as_str)
+        .find(|name| assigned.iter().any(|(n, _)| n == name))
+        .or_else(|| {
+            compiled.bare_call_unresolved(data, inherited, &view_vm.names, &view_vm.vm.globals)
+        });
+    if let Some(name) = rebound {
         view_vm.put_back();
         engine_log(|| {
             format!(
-                "view '{}' renders on the interpreter while `{name}` is not the builtin \
+                "{} '{}' renders on the interpreter while `{name}` is not the builtin \
                  (the data, a helper or the app binds it)",
+                kind_name(layout),
                 view_name(path, cache)
             )
         });
@@ -958,7 +1077,7 @@ pub fn render_view(
     // failure, not the view's: it is not rendered again on the tree-walker
     // (which would bind only the names it reads, and render), and the view
     // stays compiled.
-    let args = match compiled.bind(data, inherited, &view_vm.names) {
+    let args = match compiled.bind(data, inherited, &assigned, &view_vm.names) {
         Ok(args) => args,
         Err(message) => {
             view_vm.put_back();
@@ -967,10 +1086,15 @@ pub fn render_view(
     };
     view_vm.vm.tree_walk_env = Some(env.clone());
     view_vm.vm.template_content_before = None;
+    let mut page = page;
+    view_vm.vm.template_page = page.as_mut().map(|page| std::mem::take(*page));
     let outcome = {
         let _cache = RenderingCache::set(cache);
         compiled.run(&mut view_vm.vm, args)
     };
+    if let (Some(page), Some(back)) = (page, view_vm.vm.template_page.take()) {
+        *page = back;
+    }
     view_vm.vm.tree_walk_env = None;
     // What a failed render must take back: the tree-walker renders the view
     // again, and its `content_for` blocks would be captured twice.
@@ -997,10 +1121,11 @@ pub fn render_view(
             // A refusal is about the view (a function written bare), so it
             // keeps the tree-walker from now on.
             if err.is_engine_fallback() {
-                keep_on_tree_walker(nodes);
+                keep_on_tree_walker(nodes, layout);
                 engine_log(|| {
                     format!(
-                        "view '{}' renders on the interpreter from now on: {err}",
+                        "{} '{}' renders on the interpreter from now on: {err}",
+                        kind_name(layout),
                         view_name(path, cache)
                     )
                 });
@@ -1010,6 +1135,7 @@ pub fn render_view(
             // tree-walker's render of the same view and data tells.
             ViewRender::TreeWalker(Some(VmFailure {
                 nodes: nodes.clone(),
+                layout,
                 error: err,
                 name: engine_log_enabled().then(|| view_name(path, cache)),
             }))
@@ -2148,6 +2274,158 @@ mod tests {
             );
         }
         assert_eq!((on_vm.get(), on_tree_walker.get()), (1, 6));
+        Ok(())
+    }
+
+    /// A page under `views`, rendered with the `application` layout, and
+    /// where the two ran: `probe()` is called twice by each.
+    fn under_layout(
+        page: &str,
+        layout: &str,
+        data: Vec<(&str, Value)>,
+        fails_on_vm: bool,
+    ) -> Result<(String, i64, i64), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let views = dir.path().join("views");
+        std::fs::create_dir_all(views.join("layouts"))?;
+        std::fs::write(views.join("page.html.slv"), page)?;
+        std::fs::write(views.join("layouts/application.html.slv"), layout)?;
+        std::fs::write(views.join("_part.html.slv"), "<i><%= n %></i>")?;
+        let cache = crate::template::TemplateCache::new(&views);
+        let (probe, on_vm, on_tree_walker) = counting_probe(fails_on_vm, false);
+        let mut html = String::new();
+        for n in 1..=2 {
+            let mut data = data.clone();
+            data.push(("probe", probe.clone()));
+            data.push(("n", Value::Int(n)));
+            html = cache.render("page", &hash(data), None)?;
+        }
+        Ok((html, on_vm.get() as i64, on_tree_walker.get() as i64))
+    }
+
+    /// Makes a layout worth compiling, and counts where it ran.
+    const LOOP: &str = "<% for i in [1, 2] %><%= probe() %><% end %>";
+
+    #[test]
+    fn a_layout_renders_on_the_vm() -> Result<(), Box<dyn std::error::Error>> {
+        for (page, layout, expected) in [
+            ("hi", "<%= yield %>|<%= yield %>", "hi|hi"),
+            ("<% content_for \"head\" do %>h<% end %>x", "<%= yield \"head\" %>[<%= yield \"none\" %>]<%= yield %>", "h[]x"),
+            ("x", "<% if n > 1 %><%= yield %><% end %>", "x"),
+            ("x", "<%= render \"part\" %><%= yield %>", "<i>2</i>x"),
+            ("x", "<%= render \"part\", {\"n\": 9} %><%= yield %>", "<i>9</i>x"),
+            ("x", "<% content_for \"a\" do %>A<%= yield %><% end %><%= yield \"a\" %>", "Ax"),
+            // What the view assigned, on either engine, before the data.
+            ("<% title = \"T\" %>x", "<%= title %><%= yield %>", "Tx"),
+            ("<% n = \"N\" %>x", "<%= n %><%= yield %>", "Nx"),
+            ("<% title = \"T\" %><% for i in [1] %>x<% end %>", "<%= title %><%= yield %>", "Tx"),
+            ("x", "<% n = n + 1 %><%= n %><%= yield %>", "3x"),
+            ("x", "[<%= missing %>]<%= locals[\"n\"] %><%= yield %>", "[]2x"),
+            (
+                "<% title = \"T\" %>x",
+                "<% if defined(\"title\") %>t<% end %><% if defined(\"n\") %>n<% end %><% if defined(\"zz\") %>z<% end %><%= yield %>",
+                "tnx",
+            ),
+        ] {
+            let (html, on_vm, on_tree_walker) =
+                under_layout(page, &format!("{LOOP}{layout}"), Vec::new(), false)?;
+            assert_eq!(html, format!("pp{expected}"), "{page} in {layout}");
+            assert_eq!((on_vm, on_tree_walker), (4, 0), "{page} in {layout}");
+        }
+        Ok(())
+    }
+
+    /// The page, and what it captured, are there for the tree-walker's render
+    /// of the layout; it keeps the tree-walker.
+    #[test]
+    fn a_layout_only_the_vm_fails_stays_on_the_tree_walker(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (html, on_vm, on_tree_walker) = under_layout(
+            "<% content_for \"head\" do %>h<% end %>page",
+            &format!(
+                "<% content_for \"head\" do %>l<% end %><%= yield %>{LOOP}<%= yield \"head\" %>"
+            ),
+            Vec::new(),
+            true,
+        )?;
+        assert_eq!(html, "pagepphl");
+        assert_eq!((on_vm, on_tree_walker), (1, 4));
+        Ok(())
+    }
+
+    /// `clock` assigned by the view is not the builtin the bytecode calls.
+    #[test]
+    fn a_layout_whose_view_rebinds_a_builtin_is_interpreted(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let (html, on_vm, on_tree_walker) = under_layout(
+            "<% clock = \"noon\" %>x",
+            &format!("{LOOP}<%= clock %><%= yield %>"),
+            Vec::new(),
+            false,
+        )?;
+        assert_eq!(html, "ppnoonx");
+        assert_eq!((on_vm, on_tree_walker), (0, 4));
+        Ok(())
+    }
+
+    /// One file, as a page and as a layout: `yield` is not the same thing.
+    #[test]
+    fn a_file_compiles_as_a_view_and_as_a_layout() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let views = dir.path().join("views");
+        std::fs::create_dir_all(views.join("layouts"))?;
+        std::fs::write(
+            views.join("layouts/application.html.slv"),
+            "<% for i in [1, 2] %><%= i %><% end %><%= yield %>",
+        )?;
+        std::fs::write(views.join("page.html.slv"), "page")?;
+        let cache = crate::template::TemplateCache::new(&views);
+        let data = hash(vec![("content", Value::String("slot".into()))]);
+        for _ in 0..2 {
+            assert_eq!(cache.render("page", &data, None)?, "12page");
+            assert_eq!(
+                cache.render("layouts/application", &data, Some(None))?,
+                "12slot"
+            );
+        }
+        Ok(())
+    }
+
+    /// `defined("title")` was false in a compiled view, whatever it was given.
+    #[test]
+    fn defined_sees_what_a_compiled_view_is_given() -> Result<(), Box<dyn std::error::Error>> {
+        let ask = |names: &[&str]| {
+            let asks: String = names
+                .iter()
+                .map(|n| format!("<% if defined(\"{n}\") %>{n} <% end %>"))
+                .collect();
+            format!("{LOOP}{asks}")
+        };
+        let data = || vec![("title", Value::String("T".into()))];
+        let (html, on_vm, _) = under_layout(
+            &ask(&["title", "n", "h", "nope"]),
+            "<%= yield %>",
+            data(),
+            false,
+        )?;
+        assert_eq!(html, "pptitle n h ");
+        assert_eq!(on_vm, 4);
+        // A name of its own, or computed: the tree-walker knows.
+        for (view, expected) in [
+            (format!("<% mine = 1 %>{}", ask(&["mine"])), "ppmine "),
+            (
+                format!("{LOOP}<% for r in [1] %><% if defined(\"r\") %>r<% end %><% end %>"),
+                "ppr",
+            ),
+            (
+                format!("{LOOP}<% if defined(\"ti\" + \"tle\") %>t<% end %>"),
+                "ppt",
+            ),
+        ] {
+            let (html, on_vm, on_tree_walker) = under_layout(&view, "<%= yield %>", data(), false)?;
+            assert_eq!(html, expected, "{view}");
+            assert_eq!((on_vm, on_tree_walker), (0, 4), "{view}");
+        }
         Ok(())
     }
 

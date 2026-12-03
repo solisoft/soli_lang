@@ -1536,7 +1536,7 @@ Access in template:
 
 In production a view is compiled once per worker to bytecode and rendered on the VM, the engine that runs actions. Its text and its `<%= %>` / `<%- %>` output are written straight into the page, so a list page spends less time in its template. What it renders is the same; nothing in the view changes.
 
-A view compiles when it is made of text, output, `if` / `elsif` / `else`, `unless`, `for` loops (including `xs.each do |x|`), `<% %>` code, component blocks (named slots included), `content_for`, `form_with` / `fields_for` blocks and `<%= render "partial" %>` (with or without a context). `partial(...)`, `component(...)` and every other helper are ordinary calls and compile too, as are `<%- render %>` and `render(...)`. `yield` in a partial or component (its `content` slot, or a named slot) compiles too. A layout renders on the tree-walking interpreter. The partials and components a view renders are compiled the same way; one rendered on its own, outside a view (a controller's `render_partial`), stays on the interpreter.
+A view compiles when it is made of text, output, `if` / `elsif` / `else`, `unless`, `for` loops (including `xs.each do |x|`), `<% %>` code, component blocks (named slots included), `content_for`, `form_with` / `fields_for` blocks and `<%= render "partial" %>` (with or without a context). `partial(...)`, `component(...)` and every other helper are ordinary calls and compile too, as are `<%- render %>` and `render(...)`. `yield` in a partial or component (its `content` slot, or a named slot) compiles too. A layout compiles too. The partials and components a view renders are compiled the same way; one rendered on its own, outside a view (a controller's `render_partial`), stays on the interpreter.
 
 A template too small to gain from it stays on the interpreter as well: one with no loop and fewer than eight dynamic parts (outputs, `<% %>` code, conditions, slots). A render on the VM has a fixed cost that a two-line component never earns back.
 
@@ -1546,6 +1546,8 @@ The rules are the tree-walker's:
 - A bare `clock` is the time, as `clock()` is: `<%= ((clock - @started) * 1000).round(2) %>` stays on the VM. A render whose data has a `clock` of its own (a controller's `@clock`), or an app that defines `clock` itself (a helper or a top-level function), is rendered on the tree-walker instead, which resolves `clock` as it always has.
 - A variable a view assigns (`<% heading = "Posts" %>`) is still there for its layout, and only for that render: one that reuses a builtin's or a helper's name (`<% url = … %>`, `<% h = … %>`) no longer replaces it for the renders that follow on the worker. A bare assignment in a helper body is a local of that call in the same way.
 - A zero-argument helper or builtin read without `()` is called where the view reads it — `<% if signed_in? %>`, `<%= current_user %>` — as on the tree-walker. Before 2.29.4 a compiled view read the function itself, which is always truthy.
+- A layout compiles as a view does. It reads what its view assigned, then its data.
+- `defined("title")` answers for what the view is given. A template that asks it (or `const_get`) about a variable of its own, or a computed name, renders on the interpreter.
 - A `for` over a hash yields `[key, value]` pairs.
 - A helper from `app/helpers` runs on the VM with the view. The names it reads from its closure — builtins, the other helpers, component classes, `req`, `params`, `session`, `cookies`, `headers` — are read from that closure on every call, so a helper still sees the current request. A helper stays on the interpreter when it assigns a name its closure holds (`req = …`, a local of that call there, as above), names something its closure does not hold (a model class), calls `respond_to`, `render_json`, `grouped`, `with_transaction`, `after_commit`, `with_tenant`, `assert_raises`, `event` or `Factory`, reads a zero-argument helper or builtin without parentheses (`site_name` rather than `site_name()`: the interpreter calls it), or declares a function or keeps a lambda anywhere but in a call's arguments. A call that passes a zero-argument function to a parameter the helper reads bare runs on the interpreter too.
 - A function the view calls that returns a value its declared return type does not admit (`def label(n) -> String` returning nil) raises, as it does on the interpreter.
@@ -1558,7 +1560,7 @@ If a compiled view fails while it renders, or writes a function by name (a lambd
 
 ```text
 [soli engine] view 'posts/_post.html.slv' renders on the interpreter: too small to gain from the VM
-[soli engine] layout 'layouts/application.html.slv' renders on the interpreter: layouts are not compiled
+[soli engine] layout 'layouts/print.html.slv' renders on the interpreter: too small to gain from the VM
 [soli engine] view helper 'title' runs on the interpreter: it reads `site_name` without parentheses, which the interpreter calls
 [soli engine] view 'posts/index.html.slv' failed on the VM and rendered on the interpreter, which renders it from now on: …
 ```

@@ -1504,7 +1504,12 @@ impl Vm {
             NativeSpecial::Defined | NativeSpecial::ConstGet
         ) {
             if let Some(Value::String(name)) = args.first() {
-                if let Some(value) = self.globals.get(name.as_str()) {
+                // In a view, what it is given (`defined("title")`) comes first.
+                let given = self
+                    .tree_walk_env
+                    .as_ref()
+                    .and_then(|env| env.borrow().get(name));
+                if let Some(value) = given.as_ref().or_else(|| self.globals.get(name.as_str())) {
                     let result = if native.vm_special == NativeSpecial::Defined {
                         Value::Bool(true)
                     } else {
@@ -4224,6 +4229,7 @@ impl Vm {
         self.spare_callback_loop = None;
         self.template_out.clear();
         self.template_captures.clear();
+        self.template_page = None;
         self.template_content_before = None;
     }
 

@@ -538,7 +538,7 @@ impl TemplateCache {
         // Wrap the view's own content in dev-bar marker comments so the
         // hover overlay can find this template's region in the page. Only
         // wraps the inner view (not the layout that wraps it later).
-        let content = if let Some(id) = view_id {
+        let mut content = if let Some(id) = view_id {
             wrap_dev_marker("view", id, template_name, &content)
         } else {
             content
@@ -548,7 +548,7 @@ impl TemplateCache {
         let result = match resolved_layout(template_name, layout) {
             Some(layout_name) => self.render_layout_with_shared_interpreter(
                 &mut interpreter,
-                &content,
+                &mut content,
                 data,
                 layout_name,
                 &partial_renderer,
@@ -734,7 +734,7 @@ impl TemplateCache {
                 }
             }
         } else {
-            vm_template::note_interpreted("view", template_path, self, "rendered outside a view");
+            vm_template::note_interpreted(template_path, self, "rendered outside a view");
             None
         };
         let content = match on_vm {
@@ -904,7 +904,7 @@ impl TemplateCache {
     fn render_layout_with_shared_interpreter(
         &self,
         interpreter: &mut crate::interpreter::executor::Interpreter,
-        content: &str,
+        content: &mut String,
         data: &Value,
         layout_name: &str,
         partial_renderer: &dyn Fn(&str, &Value) -> Result<String, String>,
@@ -939,25 +939,49 @@ impl TemplateCache {
         let result = match self.resolve_template_path(layout_key) {
             Ok(layout_path) => {
                 let layout_nodes = self.get_or_load_template(&layout_path)?;
-                vm_template::note_interpreted(
-                    "layout",
-                    &layout_path,
-                    self,
-                    "layouts are not compiled",
-                );
                 let layout_path_str = layout_path.to_string_lossy();
-                layout::render_layout_with_interpreter(
-                    interpreter,
+                let content_before = vm_template::check_enabled().then(content_store::snapshot);
+                let on_vm = vm_template::render_layout(
                     &layout_nodes,
-                    content,
                     data,
-                    Some(partial_renderer),
-                    Some(&layout_path_str),
-                )
+                    &interpreter.environment,
+                    self,
+                    &layout_path,
+                    content,
+                );
+                let mut walk = || {
+                    layout::render_layout_with_interpreter(
+                        interpreter,
+                        &layout_nodes,
+                        content,
+                        data,
+                        Some(partial_renderer),
+                        Some(&layout_path_str),
+                    )
+                };
+                match on_vm {
+                    ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
+                        content_store::restore(content_before.flatten());
+                        let tree = walk()?;
+                        vm_template::report_difference(&layout_path_str, &rendered.html, &tree);
+                        Ok(tree)
+                    }
+                    ViewRender::Rendered(rendered) => Ok(rendered.html),
+                    ViewRender::Failed(message) => Err(message),
+                    ViewRender::TreeWalker(vm_failure) => {
+                        let html = walk()?;
+                        // It rendered where the VM failed: it keeps the
+                        // tree-walker.
+                        if let Some(vm_failure) = vm_failure {
+                            vm_failure.tree_walker_rendered();
+                        }
+                        Ok(html)
+                    }
+                }
             }
             Err(_) => {
                 // No layout file, return content as-is
-                Ok(content.to_string())
+                Ok(std::mem::take(content))
             }
         };
 

@@ -217,6 +217,9 @@ pub struct Vm {
     pub template_out: String,
     /// Pages set aside by `Op::TemplateCaptureStart`, innermost last.
     pub template_captures: Vec<String>,
+    /// The page a compiled layout's `yield` writes; `None` in a view, a
+    /// partial or a component.
+    pub template_page: Option<String>,
     /// The `content_for` store as it was before this render first appended to
     /// it (`Op::TemplateContentFor`): what a failed render puts back. Taken
     /// only then, so a render with no `content_for` copies nothing.
@@ -737,6 +740,7 @@ impl Vm {
             iter_stack: Vec::new(),
             template_out: String::new(),
             template_captures: Vec::new(),
+            template_page: None,
             template_content_before: None,
             tree_walk_functions: false,
             tree_walk_env: None,
@@ -5687,11 +5691,12 @@ impl Vm {
                     crate::template::renderer::recycle_include_page(html);
                     self.stack.push(Value::Null);
                 }
-                // The renderer's `YieldMode::View`: a compiled template is never
-                // a layout.
+                // The renderer's `YieldMode`: the page in a layout, else the
+                // default slot.
                 Op::TemplateYield => {
                     let locals = self.stack.pop().unwrap();
                     let slot = match &locals {
+                        _ if self.template_page.is_some() => None,
                         Value::Hash(h) => h
                             .borrow()
                             .get(&crate::interpreter::value::HashKey::String(
@@ -5706,12 +5711,15 @@ impl Vm {
                             false,
                             &mut self.template_out,
                         ),
-                        None => {
-                            return Err(RuntimeError::new(
-                                "yield encountered outside of layout context",
-                                self.current_span(),
-                            ))
-                        }
+                        None => match &self.template_page {
+                            Some(page) => self.template_out.push_str(page),
+                            None => {
+                                return Err(RuntimeError::new(
+                                    "yield encountered outside of layout context",
+                                    self.current_span(),
+                                ))
+                            }
+                        },
                     }
                     self.stack.push(Value::Null);
                 }
@@ -5723,6 +5731,7 @@ impl Vm {
                     };
                     match captured {
                         Some(html) => self.template_out.push_str(&html),
+                        None if self.template_page.is_some() => {}
                         None => {
                             return Err(RuntimeError::new(
                                 "yield encountered outside of layout context",

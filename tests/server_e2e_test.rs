@@ -1848,7 +1848,7 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
     assert!(
         log.contains(
             "[soli engine] layout 'layouts/application.html.slv' renders on the interpreter: \
-             layouts are not compiled"
+             too small to gain from the VM"
         ),
         "{log}"
     );
