@@ -10,7 +10,7 @@
     </ol>
     <pre class="mb-6"><code class="language-toml text-sm">[package]
 soli_version = "=2.46.0"</code></pre>
-    <p class="text-gray-400 mb-6">A <code>soli_version</code> without <code>=</code> is a minimum: <code>"2.26.0"</code> accepts 3.0.0.</p>
+    <p class="text-gray-400 mb-6">Soli 3.0 refuses to start a project that declares <code>"2.26.0"</code> without <code>=</code>. One that declares no <code>soli_version</code> starts: add the pin.</p>
     <ol start="2" class="list-decimal pl-6 space-y-2 text-gray-400 mb-6">
         <li>Make sure the app&rsquo;s specs pass there, and keep what <code>soli check</code> says.</li>
         <li>Set <code>soli_version = "3.0.0"</code>, then run <code>soli lint</code>, <code>soli check</code> and <code>soli test</code>.</li>

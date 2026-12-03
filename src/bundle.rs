@@ -604,6 +604,22 @@ pub fn check_bundle_meta(entries: &[(String, &[u8])]) -> Result<(), String> {
     Ok(())
 }
 
+/// A bundle's `soli.toml` against the soli that serves it: one built before a
+/// major version holds an application nobody migrated.
+pub fn check_bundle_soli_version(entries: &[(String, &[u8])]) -> Result<(), String> {
+    let manifest = entries
+        .iter()
+        .find(|(path, _)| path == "soli.toml")
+        .and_then(|(_, data)| std::str::from_utf8(data).ok())
+        .and_then(|text| crate::module::Package::parse(text).ok());
+    match manifest {
+        Some(package) => package
+            .check_soli_version(env!("CARGO_PKG_VERSION"))
+            .map_err(|message| message.trim_start_matches("Error: ").to_string()),
+        None => Ok(()),
+    }
+}
+
 /// Read and iterate entries from a serialized bundle.
 pub struct BundleReader<'a> {
     _data: &'a [u8],

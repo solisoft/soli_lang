@@ -35,7 +35,7 @@ pub struct Package {
 }
 
 /// A package dependency.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Dependency {
     /// Local path dependency
     Path(String),
@@ -103,6 +103,9 @@ impl Package {
     /// Simple TOML subset parser supporting:
     /// - [package] section with name, version, description, main
     /// - [dependencies] section with name = "path" or name = { path = "..." }
+    ///
+    /// The other sections (`[test]`, `[contexts]`, `[eui]`, `[scripts]`…) are
+    /// read by the tools they configure, and skipped here.
     pub fn parse(content: &str) -> Result<Self, PackageError> {
         let mut package = Package::default();
         let mut current_section: Option<&str> = None;
@@ -121,12 +124,7 @@ impl Package {
                 current_section = Some(match section {
                     "package" => "package",
                     "dependencies" => "dependencies",
-                    _ => {
-                        return Err(PackageError::ParseError(format!(
-                            "Unknown section: {}",
-                            section
-                        )))
-                    }
+                    _ => "",
                 });
                 continue;
             }
@@ -187,6 +185,28 @@ impl Package {
             if !current.pop() {
                 return None;
             }
+        }
+    }
+}
+
+/// `name = …` for `[dependencies]`.
+fn dependency_line(name: &str, dep: &Dependency) -> String {
+    match dep {
+        Dependency::Path(p) => format!("{name} = {{ path = \"{p}\" }}\n"),
+        Dependency::Version(v) => format!("{name} = \"{v}\"\n"),
+        Dependency::Git {
+            url,
+            tag,
+            branch,
+            rev,
+        } => {
+            let mut parts = vec![format!("git = \"{url}\"")];
+            for (key, value) in [("tag", tag), ("branch", branch), ("rev", rev)] {
+                if let Some(value) = value {
+                    parts.push(format!("{key} = \"{value}\""));
+                }
+            }
+            format!("{name} = {{ {} }}\n", parts.join(", "))
         }
     }
 }
@@ -325,6 +345,75 @@ fn parse_inline_table_pairs(inner: &str) -> Result<HashMap<String, String>, Pack
 impl Package {
     /// Serialize the package back to TOML format.
     pub fn to_toml(&self) -> String {
+        self.header_toml() + &self.dependencies_toml()
+    }
+
+    /// `manifest` (the text of a `soli.toml`) with this package's
+    /// dependencies. The rest of it stays as written: the other sections, the
+    /// comments, the order.
+    pub fn write_dependencies(&self, manifest: &str) -> String {
+        let is_header = |line: &str| {
+            let line = strip_comment(line).trim();
+            line.starts_with('[') && line.ends_with(']')
+        };
+        let mut kept = String::new();
+        let mut written: Vec<String> = Vec::new();
+        let mut in_dependencies = false;
+        for line in manifest.lines() {
+            if is_header(line) {
+                if in_dependencies {
+                    self.push_missing_dependencies(&mut kept, &mut written);
+                }
+                in_dependencies = strip_comment(line).trim() == "[dependencies]";
+            } else if in_dependencies {
+                let code = strip_comment(line);
+                if let Some((name, value)) = code.split_once('=') {
+                    let name = name.trim();
+                    let Some(wanted) = self.dependencies.get(name) else {
+                        continue;
+                    };
+                    written.push(name.to_string());
+                    if !parse_dependency(value).is_ok_and(|dep| dep == *wanted) {
+                        kept.push_str(&dependency_line(name, wanted));
+                        continue;
+                    }
+                }
+            }
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        if in_dependencies {
+            self.push_missing_dependencies(&mut kept, &mut written);
+        } else if self.dependencies.keys().any(|name| !written.contains(name)) {
+            kept.push_str("\n[dependencies]\n");
+            self.push_missing_dependencies(&mut kept, &mut written);
+        }
+        kept
+    }
+
+    /// Write the dependencies `written` does not name at the end of the
+    /// `[dependencies]` section, before the blank lines that close it.
+    fn push_missing_dependencies(&self, text: &mut String, written: &mut Vec<String>) {
+        let mut names: Vec<&String> = self
+            .dependencies
+            .keys()
+            .filter(|name| !written.contains(*name))
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        names.sort();
+        let end = text.trim_end().len();
+        let blank = text.split_off(end);
+        text.push('\n');
+        for name in names {
+            text.push_str(&dependency_line(name, &self.dependencies[name]));
+            written.push(name.clone());
+        }
+        text.push_str(blank.strip_prefix('\n').unwrap_or(&blank));
+    }
+
+    fn header_toml(&self) -> String {
         let mut out = String::new();
 
         out.push_str("[package]\n");
@@ -340,41 +429,20 @@ impl Package {
             out.push_str(&format!("main = \"{}\"\n", self.main));
         }
 
-        if !self.dependencies.is_empty() {
-            out.push_str("\n[dependencies]\n");
-            // Sort dependencies for deterministic output
-            let mut deps: Vec<_> = self.dependencies.iter().collect();
-            deps.sort_by_key(|(k, _)| (*k).clone());
-            for (name, dep) in deps {
-                match dep {
-                    Dependency::Path(p) => {
-                        out.push_str(&format!("{} = {{ path = \"{}\" }}\n", name, p));
-                    }
-                    Dependency::Version(v) => {
-                        out.push_str(&format!("{} = \"{}\"\n", name, v));
-                    }
-                    Dependency::Git {
-                        url,
-                        tag,
-                        branch,
-                        rev,
-                    } => {
-                        let mut parts = vec![format!("git = \"{}\"", url)];
-                        if let Some(t) = tag {
-                            parts.push(format!("tag = \"{}\"", t));
-                        }
-                        if let Some(b) = branch {
-                            parts.push(format!("branch = \"{}\"", b));
-                        }
-                        if let Some(r) = rev {
-                            parts.push(format!("rev = \"{}\"", r));
-                        }
-                        out.push_str(&format!("{} = {{ {} }}\n", name, parts.join(", ")));
-                    }
-                }
-            }
-        }
+        out
+    }
 
+    fn dependencies_toml(&self) -> String {
+        if self.dependencies.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from("\n[dependencies]\n");
+        // Sort dependencies for deterministic output
+        let mut deps: Vec<_> = self.dependencies.iter().collect();
+        deps.sort_by_key(|(k, _)| (*k).clone());
+        for (name, dep) in deps {
+            out.push_str(&dependency_line(name, dep));
+        }
         out
     }
 
@@ -425,15 +493,59 @@ impl Package {
         // `compare_versions` reads its leading non-digits as 0 and the check
         // passes. That is the intended degradation: an unusable pin is ignored
         // rather than blocking the project.
-        if compare_versions(running, req) == std::cmp::Ordering::Less {
+        let floor = floor_of(req);
+        if compare_versions(running, floor) == std::cmp::Ordering::Less {
             return Err(format!(
-                "Error: this project requires soli >= {req},\n\
+                "Error: this project requires soli >= {floor},\n\
                  but you are running soli {running}.\n\
                  Upgrade with: soli update"
             ));
         }
+
+        // The language itself changes with a major version (from 3.0 on): the
+        // same file runs, with other results. An app says it was migrated.
+        if let (Some(written), Some(major)) = (major_of(req), major_of(running)) {
+            if major >= 3 && written < major {
+                let stay = match written {
+                    2 => format!(
+                        "\nTo stay on soli 2 until then, pin its version: soli_version = \"={LAST_2}\""
+                    ),
+                    _ => String::new(),
+                };
+                return Err(format!(
+                    "Error: this project is written for soli {written} (soli_version = \"{req}\"),\n\
+                     but you are running soli {running}, where the language changed.\n\
+                     Read https://soli.solisoft.net/docs/getting-started/upgrading, migrate the project,\n\
+                     then set soli_version = \"{major}.0.0\" in soli.toml.{stay}"
+                ));
+            }
+        }
         Ok(())
     }
+}
+
+/// The last release before 3.0, which a project not migrated yet can pin.
+const LAST_2: &str = "2.46.0";
+
+/// The version of a minimum, without the operator some write: `2.34.0` for
+/// `>=2.34.0`. A malformed pin (`=../../evil`) keeps its `=`.
+fn floor_of(req: &str) -> &str {
+    let req = req.trim();
+    ["^", "~", ">="]
+        .iter()
+        .find_map(|operator| req.strip_prefix(operator))
+        .unwrap_or(req)
+        .trim_start()
+        .trim_start_matches('v')
+}
+
+/// `2` for `2.26.0` or `>=2.26.0`. `None` for a text that is not a version.
+fn major_of(version: &str) -> Option<u64> {
+    let version = floor_of(version);
+    let end = version
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(version.len());
+    version[..end].parse().ok()
 }
 
 /// Is this version string safe to interpolate into a filesystem path and a URL?
@@ -729,6 +841,106 @@ utils = { path = "../utils" }
         assert!(pkg.check_soli_version("1.16.0").is_ok());
         assert!(pkg.check_soli_version("1.20.0").is_ok());
         assert!(pkg.check_soli_version("2.0.0").is_ok());
+    }
+
+    /// The same file runs on 3.0 with other results: a project that names an
+    /// earlier major is refused until it says it was migrated.
+    #[test]
+    fn a_project_written_for_an_earlier_major_is_refused() {
+        for (declared, running, accepted) in [
+            ("2.26.0", "3.0.0", false),
+            ("2.46.0", "3.1.4", false),
+            ("2", "3.0.0", false),
+            ("1.16.0", "3.0.0", false),
+            ("0.9.0", "v3.0.0", false),
+            (">=2.34.0", "3.0.0", false),
+            (">= 2.34.0", "3.0.0", false),
+            ("^2.34", "3.0.0", false),
+            ("2.26.0", "3.0.0-rc1", false),
+            ("3.0.0", "4.0.0", false),
+            ("3.0.0", "3.0.0", true),
+            ("3.0.0", "3.4.1", true),
+            (">=3.0.0", "3.4.1", true),
+            ("2.26.0", "2.46.0", true),
+            ("1.16.0", "2.46.0", true),
+            // Not a version, and an unusable pin: ignored, as before.
+            ("latest", "3.0.0", true),
+            ("=../../evil", "3.0.0", true),
+        ] {
+            let mut pkg = Package::new("my-app");
+            pkg.soli_version = Some(declared.to_string());
+            let answer = pkg.check_soli_version(running);
+            assert_eq!(
+                answer.is_ok(),
+                accepted,
+                "{declared} on {running}: {answer:?}"
+            );
+            if let Err(message) = answer {
+                assert!(message.contains("/upgrading"), "{message}");
+                assert!(message.contains(declared), "{message}");
+            }
+        }
+        // Naming no version accepts any.
+        assert!(Package::new("my-app").check_soli_version("3.0.0").is_ok());
+        // A pin is for that version, whatever its major.
+        assert!(pinned("=2.46.0").check_soli_version("2.46.0").is_ok());
+        assert!(pinned("=2.46.0").check_soli_version("3.0.0").is_err());
+    }
+
+    /// `soli new` writes a `[test]` section; a package that names one used to
+    /// be unreadable: no `soli add`, and its `soli_version` ignored.
+    #[test]
+    fn the_sections_of_other_tools_are_skipped() {
+        let manifest = "[package]\nname = \"app\"\nsoli_version = \"2.26.0\"\n\n\
+                        [test]\nstrict = true\n\n[contexts]\nBilling = [\n  \"Shipping\",\n]\n\n\
+                        [dependencies]\nmath = \"1.0.0\"\n";
+        let pkg = Package::parse(manifest).unwrap();
+        assert_eq!(pkg.soli_version.as_deref(), Some("2.26.0"));
+        assert_eq!(pkg.dependencies.len(), 1);
+        assert!(pkg.check_soli_version("3.0.0").is_err());
+    }
+
+    /// `soli add` and `soli remove` change the dependencies and nothing else.
+    #[test]
+    fn writing_the_dependencies_keeps_the_rest_of_the_manifest() {
+        let manifest = "# the shop\n[package]\nname = \"app\"\nsoli_version = \"2.46.0\" # why\n\n\
+                        [dependencies]\n# arithmetic\nmath = \"1.0.0\" # keep\nold = { path = \"../old\" }\n\n\
+                        [test]\nstrict = true\n";
+        let mut pkg = Package::parse(manifest).unwrap();
+        assert_eq!(pkg.write_dependencies(manifest), manifest);
+
+        pkg.dependencies.remove("old");
+        pkg.dependencies.insert(
+            "utils".to_string(),
+            Dependency::Path("../utils".to_string()),
+        );
+        assert_eq!(
+            pkg.write_dependencies(manifest),
+            "# the shop\n[package]\nname = \"app\"\nsoli_version = \"2.46.0\" # why\n\n\
+             [dependencies]\n# arithmetic\nmath = \"1.0.0\" # keep\nutils = { path = \"../utils\" }\n\n\
+             [test]\nstrict = true\n"
+        );
+
+        pkg.dependencies
+            .insert("math".to_string(), Dependency::Version("2.0.0".to_string()));
+        let changed = pkg.write_dependencies(manifest);
+        assert!(changed.contains("math = \"2.0.0\"\n"), "{changed}");
+        assert!(!changed.contains("1.0.0"), "{changed}");
+
+        // No section yet: one is added at the end.
+        let bare = "[package]\nname = \"app\"\n\n[test]\nstrict = true\n";
+        assert_eq!(
+            pkg.write_dependencies(bare),
+            "[package]\nname = \"app\"\n\n[test]\nstrict = true\n\n\
+             [dependencies]\nmath = \"2.0.0\"\nutils = { path = \"../utils\" }\n"
+        );
+    }
+
+    /// `>=2.34.0` used to compare as 0: any soli satisfied it.
+    #[test]
+    fn a_minimum_may_be_written_with_its_operator() {
+        assert!(pinned(">=2.34.0").check_soli_version("2.33.9").is_err());
+        assert!(pinned(">=2.34.0").check_soli_version("2.34.0").is_ok());
     }
 
     // ---- exact version pins (`soli_version = "=X.Y.Z"`) --------------------

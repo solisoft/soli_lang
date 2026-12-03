@@ -147,8 +147,9 @@ version = "0.0.1"
     assert_eq!(pkg.name, "app");
 }
 
+/// `[test]`, `[contexts]`, `[eui]`… belong to the tools that read them.
 #[test]
-fn parse_rejects_unknown_section() {
+fn parse_skips_the_sections_of_other_tools() {
     let toml = r#"
 [package]
 name = "app"
@@ -157,8 +158,9 @@ version = "0.0.1"
 [bogus]
 key = "value"
 "#;
-    let result = Package::parse(toml);
-    assert!(result.is_err(), "unknown section should error");
+    let package = Package::parse(toml).expect("a section of its own is skipped");
+    assert_eq!(package.name, "app");
+    assert!(package.dependencies.is_empty());
 }
 
 #[test]

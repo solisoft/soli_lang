@@ -456,7 +456,13 @@ test = "soli test"</code></pre>
             idea as Cargo's <code class="text-amber-300">rust-version</code> (MSRV). <code class="text-amber-300">soli serve</code>,
             <code class="text-amber-300">soli test</code> and running a script inside the project refuse to start on an older
             <code class="text-amber-300">soli</code> and print an upgrade message. A running version equal to or newer than the declared
-            one passes. Omit the field to accept any Soli version.
+            one passes, <strong class="text-white">within its major version</strong>.
+        </p>
+        <p class="text-gray-400 leading-relaxed mt-4">
+            From 3.0 on, the language itself changes with a major: the same file runs, with other results. A project that declares
+            2.x is refused on 3.0 until it is migrated (<a class="text-amber-300" href="/docs/getting-started/upgrading">Upgrading to 3.0</a>)
+            and declares <code class="text-amber-300">soli_version = "3.0.0"</code>. <code class="text-amber-300">soli new</code> writes
+            the field. Omit it to accept any Soli version, without this protection.
         </p>
 
         <h3 class="text-xl font-semibold text-white mt-8 mb-3">An exact pin</h3>

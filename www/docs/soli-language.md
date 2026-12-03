@@ -4756,8 +4756,20 @@ but you are running soli 1.16.0.
 Upgrade with: soli update
 ```
 
-It is a bare minimum: a running version equal to or newer than the declared one
-passes. Omit the field to accept any Soli version.
+A running version equal to or newer than the declared one passes, **within its
+major version**. From 3.0 on, the language itself changes with a major: the same
+file runs, with other results. A project that declares 2.x is refused on 3.0, by
+`soli serve`, `soli test`, a script, `soli db:migrate`, `soli jobs work`,
+`soli build` and the served bundles, until it is migrated
+([Upgrading to 3.0](upgrading.md)) and declares `soli_version = "3.0.0"`:
+
+```
+Error: this project is written for soli 2 (soli_version = "2.26.0"),
+but you are running soli 3.0.0, where the language changed.
+```
+
+`soli new` writes the field. Omit it to accept any Soli version, without this
+protection.
 
 #### Pinning an exact version
 

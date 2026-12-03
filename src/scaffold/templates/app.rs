@@ -64,7 +64,8 @@ pub fn soli_toml(name: &str) -> String {
 name = "{name}"
 version = "0.1.0"
 main = "app.sl"
-# soli_version = "{version}"    # minimum soli version required to run this project
+# The soli this project is written for: at least this version, of this major.
+soli_version = "{version}"
 # soli_version = "={version}"   # or pin exactly: soli fetches and runs this version here
 
 # `soli test --strict`: a run that checks nothing fails (no test ran, a test

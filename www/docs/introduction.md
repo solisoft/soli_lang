@@ -173,7 +173,7 @@ soli publish                    # publish your package to a registry
 
 The manifest also declares which interpreter the project runs on, in `[package]`.
 `soli_version = "1.16.0"` is a **minimum** — `soli serve`/`test`/`run` refuse to
-start on an older `soli`. `soli_version = "=1.16.0"` is an **exact pin**: `soli`
+start on an older `soli`, and on another major version from 3.0 on. `soli_version = "=1.16.0"` is an **exact pin**: `soli`
 run inside the project switches to that version, fetching and verifying it the
 first time. `soli which` shows what will run and why.
 

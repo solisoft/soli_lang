@@ -173,7 +173,8 @@ fn boot_app_db(folder: &Path) -> Result<PathBuf, String> {
     if !folder.is_dir() {
         return Err(format!("'{}' is not a directory", folder.display()));
     }
-    crate::module::enforce_min_soli_version(folder)?;
+    crate::module::enforce_min_soli_version(folder)
+        .map_err(|message| message.trim_start_matches("Error: ").to_string())?;
     let folder = folder
         .canonicalize()
         .unwrap_or_else(|_| folder.to_path_buf());

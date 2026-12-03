@@ -14,9 +14,9 @@
 //! url = "https://staging.shop.example.com"
 //! ```
 //!
-//! Not a section of `soli.toml`: `Package::parse` refuses any section but
-//! `[package]` and `[dependencies]`, so a `[mobile]` there would make every
-//! older soli refuse the project. For the same reason in reverse, an unknown
+//! Not a section of `soli.toml`: before 3.0, `Package::parse` refused any
+//! section but `[package]` and `[dependencies]`, so a `[mobile]` there would
+//! make every older soli refuse the project. For the same reason in reverse, an unknown
 //! key here is a warning and not an error: a key added later must not break
 //! the first releases that read this file.
 //!

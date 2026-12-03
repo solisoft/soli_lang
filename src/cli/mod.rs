@@ -38,6 +38,30 @@ pub fn run() {
         commands::start_profile(profile, &name, entry_file);
     }
 
+    // These run or package an application, as `serve`, `test`, a script and
+    // `jobs work` do, which check for themselves.
+    let app_folder = match &options.command {
+        Command::DbMigrate { folder, .. }
+        | Command::DbSeed { folder, .. }
+        | Command::Runner { folder, .. }
+        | Command::Build { folder, .. }
+        | Command::DesktopBuild { folder, .. }
+        | Command::EdgeBuild { folder, .. }
+        | Command::EdgeDev { folder, .. } => Some(folder.as_str()),
+        Command::Engine {
+            action: args::EngineAction::DbMigrate { .. } | args::EngineAction::DbRollback { .. },
+        } => Some("."),
+        _ => None,
+    };
+    if let Some(folder) = app_folder {
+        if let Err(message) =
+            solilang::module::enforce_min_soli_version(std::path::Path::new(folder))
+        {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+    }
+
     match &options.command {
         Command::Repl => commands::run_repl(),
         Command::Run { file } => commands::run_file(file, &options),

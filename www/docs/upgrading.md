@@ -11,7 +11,7 @@ Soli 3.0 follows Ruby where 2.x did not, and raises where 2.x dropped an error. 
    soli_version = "=2.46.0"
    ```
 
-   A `soli_version` without `=` is a minimum: `"2.26.0"` accepts 3.0.0.
+   Soli 3.0 refuses to start a project that declares `"2.26.0"` without `=`. One that declares no `soli_version` starts: add the pin.
 2. Make sure the app's specs pass there, and keep what `soli check` says.
 3. Set `soli_version = "3.0.0"`, then run `soli lint`, `soli check` and `soli test`.
 
