@@ -174,13 +174,35 @@ pub fn scan_controllers(controllers_dir: &Path) -> Result<(), String> {
 
     let mut superclasses: HashMap<String, String> = HashMap::new(); // route key -> parent class
     let mut refused: Vec<String> = Vec::new();
-    let scanned = controller_files(controllers_dir)?;
+    // A mounted engine's controllers are guarded as the application's are.
+    let mut scanned = Vec::new();
+    let engines = crate::serve::engine_loader::engine_directories("app/controllers");
+    for dir in std::iter::once(controllers_dir.to_path_buf()).chain(engines) {
+        let files = controller_files(&dir)?;
+        scanned.extend(
+            files
+                .into_iter()
+                .map(|path| (relative_route_key(&path, &dir), path)),
+        );
+    }
+    let mut owners: HashMap<String, std::path::PathBuf> = HashMap::new();
     CONTROLLER_REGISTRY.write(|registry| {
-        for path in scanned {
+        for (key, path) in scanned {
             let Some(file_name) = path.file_stem().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let key = relative_route_key(&path, controllers_dir);
+            if let Some(owner) = owners.insert(key.clone(), path.clone()) {
+                // One class for the two files, and the hooks of one of them.
+                let error = format!(
+                    "{}: the controller `{key}` is also {}",
+                    path.display(),
+                    owner.display()
+                );
+                let name = format!("{}Controller", to_class_name(file_name));
+                registry.register(closed(&name, &key, &error));
+                refused.push(error);
+                continue;
+            }
             let read = crate::platform::fs::read_to_string(&path)
                 .map_err(|e| e.to_string())
                 .and_then(|source| parse_controller_source(&source, file_name, &key));

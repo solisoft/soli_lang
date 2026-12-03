@@ -819,9 +819,32 @@ fn parse_app_file(path: &Path) -> Result<crate::ast::Program, RuntimeError> {
     Ok(program)
 }
 
-/// Load all controllers in a worker thread.
-/// Files are sorted so parent controllers are loaded before children.
+/// Load all controllers in a worker thread, the mounted engines' included.
 pub(crate) fn load_controllers_in_worker(
+    worker_id: usize,
+    interpreter: &mut Interpreter,
+    controllers_dir: &Path,
+) {
+    load_controller_files(worker_id, interpreter, controllers_dir);
+    crate::serve::engine_loader::load_engines_in_worker(worker_id, interpreter);
+
+    // Rescan controller metadata (before/after hooks, layout, inheritance) so
+    // `--dev` hot-reload picks up edits to hook bodies and filter lists.
+    // Without this, the registry keeps the stale ControllerInfo from startup
+    // and edits to `this.before_action = fn(req) {...}` require a restart.
+    if let Err(e) =
+        crate::interpreter::builtins::controller::registry::scan_controllers(controllers_dir)
+    {
+        eprintln!(
+            "Worker {}: Error rescanning controller metadata: {}",
+            worker_id, e
+        );
+    }
+}
+
+/// The controllers of one directory, the application's or an engine's.
+/// Files are sorted so parent controllers are loaded before children.
+pub(crate) fn load_controller_files(
     worker_id: usize,
     interpreter: &mut Interpreter,
     controllers_dir: &Path,
@@ -924,19 +947,6 @@ pub(crate) fn load_controllers_in_worker(
                 }
             }
         }
-    }
-
-    // Rescan controller metadata (before/after hooks, layout, inheritance) so
-    // `--dev` hot-reload picks up edits to hook bodies and filter lists.
-    // Without this, the registry keeps the stale ControllerInfo from startup
-    // and edits to `this.before_action = fn(req) {...}` require a restart.
-    if let Err(e) =
-        crate::interpreter::builtins::controller::registry::scan_controllers(controllers_dir)
-    {
-        eprintln!(
-            "Worker {}: Error rescanning controller metadata: {}",
-            worker_id, e
-        );
     }
 }
 
@@ -1190,6 +1200,7 @@ pub(crate) fn reload_controllers_in_worker(
             );
         }
     }
+    crate::serve::engine_loader::load_engines_in_worker(worker_id, interpreter);
 
     // Rescan controller metadata (before/after hooks, layout, inheritance) so
     // `--dev` hot-reload picks up changes to hook bodies and filter lists.
@@ -1220,7 +1231,8 @@ pub(crate) fn reload_routes_in_worker(
 
     // 2. Reset router context and engine context
     crate::interpreter::builtins::router::reset_router_context();
-    crate::serve::engine_loader::reset_engine_context();
+    // The engines stay mounted: their routes are run again below.
+    crate::interpreter::builtins::model::set_model_engine_context(None);
 
     // 3. Reload controllers to ensure OOP controller classes are available
     reload_controllers_in_worker(worker_id, interpreter, controllers_dir);

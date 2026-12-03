@@ -984,6 +984,11 @@ pub fn serve_folder_with_options_and_hooks(
     }
     boot_trace("controllers loaded");
 
+    // Mounted before the controllers are scanned: an engine's have hooks too.
+    if let Err(e) = engine_loader::mount_configured_engines(folder) {
+        eprintln!("Warning: Failed to mount engines: {}", e);
+    }
+
     // Populate the controller metadata registry (before/after hooks, layout,
     // inheritance) from `app/controllers/*.sl`. A hook that cannot be read
     // stops the boot: the actions it guards would be open.
@@ -994,26 +999,12 @@ pub fn serve_folder_with_options_and_hooks(
         })?;
     boot_trace("controller metadata scanned");
 
-    // Load engines (if config/engines.sl exists)
-    match engine_loader::load_engines_config(folder) {
-        Ok(config) => {
-            if !config.engines.is_empty() {
-                println!("Loading engines...");
-                if let Err(e) = engine_loader::mount_engines(folder, &config) {
-                    eprintln!("Warning: Failed to mount engines: {}", e);
-                }
-                // Load engine controllers and models
-                if let Err(e) = engine_loader::load_engine_controllers(&mut interpreter) {
-                    eprintln!("Warning: Failed to load engine controllers: {}", e);
-                }
-                if let Err(e) = engine_loader::load_engine_models(&mut interpreter) {
-                    eprintln!("Warning: Failed to load engine models: {}", e);
-                }
-            }
-        }
-        Err(e) => {
-            eprintln!("Warning: Failed to load engine config: {}", e);
-        }
+    // Load the mounted engines' models and controllers.
+    if let Err(e) = engine_loader::load_engine_models(&mut interpreter) {
+        eprintln!("Warning: Failed to load engine models: {}", e);
+    }
+    if let Err(e) = engine_loader::load_engine_controllers(&mut interpreter) {
+        eprintln!("Warning: Failed to load engine controllers: {}", e);
     }
     boot_trace("engines loaded");
 

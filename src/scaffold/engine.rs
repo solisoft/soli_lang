@@ -38,7 +38,6 @@ pub fn create_engine(name: &str) -> Result<(), String> {
         format!("engines/{}/app/models", name),
         format!("engines/{}/app/models/concerns", name),
         format!("engines/{}/app/views", name),
-        format!("engines/{}/app/helpers", name),
         format!("engines/{}/config", name),
         format!("engines/{}/db/migrations", name),
     ];
@@ -57,9 +56,6 @@ pub fn create_engine(name: &str) -> Result<(), String> {
     // Create engine home controller
     create_engine_home_controller(&engine_path, name)?;
 
-    // Create engine layout
-    create_engine_layout(&engine_path)?;
-
     // Create engine index view
     create_engine_index_view(&engine_path, name)?;
 
@@ -75,7 +71,7 @@ pub fn create_engine(name: &str) -> Result<(), String> {
 
 fn create_engine_manifest(engine_path: &Path, name: &str) -> Result<(), String> {
     let manifest_content = format!(
-        r#"//! Engine manifest for {name}
+        r#"# Engine manifest for {name}
 
 engine "{name}" {{
     version: "1.0.0",
@@ -94,8 +90,7 @@ engine "{name}" {{
 
 fn create_engine_routes(engine_path: &Path, name: &str) -> Result<(), String> {
     let routes_content = format!(
-        r#"//! Engine routes for {name}
-//! Routes are mounted at the engine's mount point
+        r#"# Routes of the {name} engine, under the path it is mounted at
 
 get("/", "{name}#index")
 "#,
@@ -111,14 +106,12 @@ get("/", "{name}#index")
 
 fn create_engine_home_controller(engine_path: &Path, name: &str) -> Result<(), String> {
     let controller_content = format!(
-        r#"//! {name} engine home controller
-
-class {PascalName}Controller extends Controller {{
-    // GET /
-    fn index(req) {{
-        return render("{name}/index", {{ "engine": "{name}" }});
-    }}
-}}
+        r#"class {PascalName}Controller < Controller
+  # GET /
+  def index
+    render("{name}/index", {{ "engine": "{name}" }})
+  end
+end
 "#,
         name = name,
         PascalName = to_pascal_case(name)
@@ -131,30 +124,9 @@ class {PascalName}Controller extends Controller {{
     Ok(())
 }
 
-fn create_engine_layout(engine_path: &Path) -> Result<(), String> {
-    let layout_content = r#"<!DOCTYPE html>
-<html>
-<head>
-    <title><%= yield("title", "Engine") %></title>
-</head>
-<body>
-    <%= yield() %>
-</body>
-</html>
-"#;
-
-    let layout_path = engine_path.join("app/views/layouts/engine.html.slv");
-    fs::create_dir_all(layout_path.parent().unwrap()).map_err(|e| e.to_string())?;
-    fs::write(&layout_path, layout_content)
-        .map_err(|e| format!("Failed to create engine layout: {}", e))?;
-
-    Ok(())
-}
-
 fn create_engine_index_view(engine_path: &Path, name: &str) -> Result<(), String> {
     let view_content = format!(
-        r#"<%% use layout("layouts/engine.html.slv"); %%>
-<div class="engine-content">
+        r#"<div class="engine-content">
     <h1>{name} Engine</h1>
     <p>Welcome to the {name} engine!</p>
 </div>
@@ -173,14 +145,14 @@ fn create_engine_index_view(engine_path: &Path, name: &str) -> Result<(), String
 fn create_placeholder_migration(engine_path: &Path, name: &str) -> Result<(), String> {
     let timestamp = chrono::Local::now().format("%Y%m%d%H%M%S");
     let migration_content = format!(
-        r#"//! Migration: {timestamp}_engine_setup
-//! Engine: {name}
+        r#"# Migration: {timestamp}_engine_setup
+# Engine: {name}
 
-fn up(db: Any) -> Any {{
-    // Create your collections here
-    // Example:
-    // db.create_collection("{name}_items");
-}}
+def up(db)
+  # Create your collections here
+  # Example:
+  # db.create_collection("{name}_items")
+end
 "#,
         timestamp = timestamp,
         name = name
@@ -228,12 +200,8 @@ mod tests {
             .join("app/controllers/shop_controller.sl")
             .exists());
         assert!(engine_path.join("app/views/shop/index.html.slv").exists());
-        assert!(engine_path
-            .join("app/views/layouts/engine.html.slv")
-            .exists());
         assert!(engine_path.join("app/models").is_dir());
         assert!(engine_path.join("app/models/concerns").is_dir());
-        assert!(engine_path.join("app/helpers").is_dir());
         assert!(engine_path.join("db/migrations").is_dir());
 
         // Verify manifest content

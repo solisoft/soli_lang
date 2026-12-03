@@ -253,6 +253,23 @@ fn apply_openapi_options(
     Ok(())
 }
 
+/// Run `routes` with every path under `prefix`: an engine's, under its mount.
+pub fn with_path_prefix<T>(prefix: &str, routes: impl FnOnce() -> T) -> T {
+    let prefix = prefix.trim_matches('/');
+    let depth = ROUTER_CONTEXT.with(|ctx| {
+        let mut stack = ctx.borrow_mut();
+        let depth = stack.len();
+        stack.push(RouterScope {
+            path_prefix: format!("/{prefix}"),
+            ..RouterScope::default()
+        });
+        depth
+    });
+    let result = routes();
+    ROUTER_CONTEXT.with(|ctx| ctx.borrow_mut().truncate(depth));
+    result
+}
+
 /// Reset router context for hot reload.
 /// Clears the context stack and reinitializes with a default scope.
 pub fn reset_router_context() {
@@ -566,7 +583,8 @@ pub fn register_router_builtins(env: &mut Environment) {
                     } else {
                         format!("/{}", path)
                     }
-                } else if path.is_empty() {
+                } else if path.is_empty() || path == "/" {
+                    // The prefix itself: `/shop/` would answer 404 at `/shop`.
                     current.path_prefix.clone()
                 } else if path.starts_with('/') {
                     // Absolute path overrides context? Or appends?
@@ -878,7 +896,8 @@ pub fn register_router_builtins(env: &mut Environment) {
                     } else {
                         format!("/{}", path)
                     }
-                } else if path.is_empty() {
+                } else if path.is_empty() || path == "/" {
+                    // The prefix itself: `/shop/` would answer 404 at `/shop`.
                     current.path_prefix.clone()
                 } else if path.starts_with('/') {
                     format!("{}/{}", current.path_prefix, path.trim_start_matches('/'))

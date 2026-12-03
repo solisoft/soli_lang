@@ -1,6 +1,6 @@
 # Engines
 
-Engines are mini-applications that can be mounted at specific URL paths. Each engine has its own controllers, models, views, routes, and migrations—completely isolated from the main application.
+Engines are mini-applications that can be mounted at specific URL paths. Each engine has its own controllers, models, views, routes, and migrations.
 
 ## Why Engines?
 
@@ -19,8 +19,7 @@ engines/shop/
 ├── app/
 │   ├── controllers/
 │   ├── models/
-│   ├── views/
-│   └── helpers/
+│   └── views/
 ├── config/
 │   └── routes.sl         # Engine-specific routes
 └── db/
@@ -58,9 +57,15 @@ mount "blog", at: "/blog"
 ```
 
 When mounted:
-- Requests to `/shop/*` route to engine controllers
-- Views are resolved from `engines/shop/app/views/`
-- Models and migrations are namespaced to the engine
+- The engine's routes are under `/shop`, `get("/", …)` being `/shop` itself. They are declared after the application's: a path both declare is the application's.
+- Its controllers run their `before_action`, `layout` and the rest of their `static` block, as the application's do.
+- Views are resolved from `engines/shop/app/views/`, and rendered in the application's layouts.
+- Its models are loaded with the application's, in the same namespace: two classes of one name replace each other.
+- Two controller files of one name (`basket_controller.sl` here and in the application) stop the boot.
+
+`config/routes.sl` of an engine that fails stops the boot too. Under `--dev`, a change under `engines/` reloads its controllers and models; `config/engines.sl` is read at boot.
+
+Engine models are loaded for requests, not for background jobs, and view helpers come from the application's `app/helpers`.
 
 ## Template Engine Integration
 

@@ -272,6 +272,16 @@ pub(super) fn spawn(
             }
         }
 
+        // Engines: their controllers, models, routes and views.
+        let watch_engines_dir = watch_folder.join("engines");
+        if watch_engines_dir.exists()
+            && watcher
+                .watch(&watch_engines_dir, RecursiveMode::Recursive)
+                .is_ok()
+        {
+            watch_count += 1;
+        }
+
         // Directories an app may create after boot — `app/services/` added to
         // a running `--dev` server left `SiteContent` undefined until a
         // restart, because only directories that existed at boot were
@@ -525,7 +535,10 @@ pub(super) fn spawn(
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     if name == "routes.sl" {
                         routes_changed = true;
-                    } else if name.ends_with("_controller.sl") {
+                    } else if name.ends_with("_controller.sl")
+                        // The controllers' reload takes an engine's models too.
+                        || (name.ends_with(".sl") && path.starts_with(&watch_engines_dir))
+                    {
                         controllers_changed = true;
                     } else if name.ends_with(".sl") && path.starts_with(&watch_middleware_dir) {
                         middleware_changed = true;

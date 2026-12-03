@@ -4,7 +4,7 @@
             <span class="bg-gradient-to-r from-amber-400 via-orange-400 to-orange-400 bg-clip-text text-transparent">Engines</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Engines are mini-applications that can be mounted at specific URL paths. Each engine has its own controllers, models, views, routes, and migrations—completely isolated from the main application.
+            Engines are mini-applications that can be mounted at specific URL paths. Each engine has its own controllers, models, views, routes, and migrations.
         </p>
     </div>
 
@@ -34,8 +34,7 @@
 ├── app/
 │   ├── controllers/
 │   ├── models/
-│   ├── views/
-│   └── helpers/
+│   └── views/
 ├── config/
 │   └── routes.sl         # Engine-specific routes
 └── db/
@@ -78,6 +77,16 @@ get("/products/:id", "shop#product_detail")</code></pre>
 mount "blog", at: "/blog"</code></pre>
         </div>
     </div>
+
+    <ul class="list-disc pl-6 space-y-2 text-gray-400 mb-6">
+        <li>The engine&rsquo;s routes are under <code>/shop</code>, <code>get("/", &hellip;)</code> being <code>/shop</code> itself. They are declared after the application&rsquo;s: a path both declare is the application&rsquo;s.</li>
+        <li>Its controllers run their <code>before_action</code>, <code>layout</code> and the rest of their <code>static</code> block, as the application&rsquo;s do.</li>
+        <li>Views are resolved from <code>engines/shop/app/views/</code>, and rendered in the application&rsquo;s layouts.</li>
+        <li>Its models are loaded with the application&rsquo;s, in the same namespace: two classes of one name replace each other.</li>
+        <li>Two controller files of one name (<code>basket_controller.sl</code> here and in the application) stop the boot.</li>
+    </ul>
+    <p class="text-gray-400 mb-4"><code>config/routes.sl</code> of an engine that fails stops the boot too. Under <code>--dev</code>, a change under <code>engines/</code> reloads its controllers and models; <code>config/engines.sl</code> is read at boot.</p>
+    <p class="text-gray-400 mb-12">Engine models are loaded for requests, not for background jobs, and view helpers come from the application&rsquo;s <code>app/helpers</code>.</p>
 
     <div class="my-8 p-6 rounded-xl bg-orange-500/10 border border-orange-500/20 mb-12">
         <div class="flex items-start gap-4">

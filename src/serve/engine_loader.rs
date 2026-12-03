@@ -47,7 +47,10 @@ pub struct EngineMount {
 static MOUNTED_ENGINES: TenantValue<HashMap<String, Engine>> = TenantValue::new(HashMap::new);
 
 pub fn get_all_mounted_engines() -> Vec<Engine> {
-    MOUNTED_ENGINES.read(|engines| engines.values().cloned().collect())
+    let mut engines: Vec<Engine> =
+        MOUNTED_ENGINES.read(|engines| engines.values().cloned().collect());
+    engines.sort_by(|a, b| a.name.cmp(&b.name));
+    engines
 }
 
 pub fn is_engine_name(name: &str) -> bool {
@@ -68,7 +71,7 @@ pub fn load_engines_config(app_path: &Path) -> Result<EngineConfig, String> {
 
     for line in source.lines() {
         let line = line.trim();
-        if line.is_empty() || line.starts_with("//") {
+        if line.is_empty() || line.starts_with("//") || line.starts_with('#') {
             continue;
         }
 
@@ -411,56 +414,52 @@ fn load_engine_model_directory(
     Ok(())
 }
 
-const ROUTES_DSL: &str = r#"
-    fn get(path: Any, action: Any) { router_match("GET", path, action); }
-    fn post(path: Any, action: Any) { router_match("POST", path, action); }
-    fn put(path: Any, action: Any) { router_match("PUT", path, action); }
-    fn delete(path: Any, action: Any) { router_match("DELETE", path, action); }
-    fn patch(path: Any, action: Any) { router_match("PATCH", path, action); }
-
-    fn namespace(name: Any, block: Any) {
-        router_namespace_enter(name);
-        if (block != null) { block(); }
-        router_namespace_exit();
-    }
-"#;
-
+/// Run each engine's `config/routes.sl` under the path it is mounted at, with
+/// the routes DSL the application's own file was run with.
 pub fn load_engine_routes(interpreter: &mut Interpreter) -> Result<(), RuntimeError> {
-    let engines = get_all_mounted_engines();
-
-    for engine in engines {
+    for engine in get_all_mounted_engines() {
         let routes_path = engine.path.join("config/routes.sl");
-
-        if routes_path.exists() {
-            let _guard = EngineContextGuard::enter(&engine.name);
-
-            let tokens = crate::lexer::Scanner::new(ROUTES_DSL)
-                .scan_tokens()
-                .map_err(|e| RuntimeError::General {
-                    message: format!("DSL Lexer error: {}", e),
-                    span: Span::default(),
-                })?;
-            let program =
-                crate::parser::Parser::new(tokens)
-                    .parse()
-                    .map_err(|e| RuntimeError::General {
-                        message: format!("DSL Parser error: {}", e),
-                        span: Span::default(),
-                    })?;
-            interpreter
-                .interpret(&program)
-                .map_err(|e| RuntimeError::General {
-                    message: format!("Failed to define engine routes DSL: {}", e),
-                    span: Span::default(),
-                })?;
-
-            if let Err(e) = interp_execute_file(interpreter, &routes_path) {
-                eprintln!("Error loading engine routes {}: {}", engine.name, e);
-            }
+        if !routes_path.exists() {
+            continue;
         }
+        let _guard = EngineContextGuard::enter(&engine.name);
+        crate::interpreter::builtins::router::with_path_prefix(&engine.mounted_at, || {
+            interp_execute_file(interpreter, &routes_path)
+        })?;
     }
 
     Ok(())
+}
+
+/// Each mounted engine's `relative` directory.
+pub(crate) fn engine_directories(relative: &str) -> Vec<PathBuf> {
+    get_all_mounted_engines()
+        .iter()
+        .map(|engine| engine.path.join(relative))
+        .filter(|dir| dir.exists())
+        .collect()
+}
+
+/// Mount what `config/engines.sl` names.
+pub(crate) fn mount_configured_engines(app_path: &Path) -> Result<(), String> {
+    let config = load_engines_config(app_path)?;
+    if config.engines.is_empty() {
+        return Ok(());
+    }
+    println!("Loading engines...");
+    mount_engines(app_path, &config)
+}
+
+/// The mounted engines' classes in a worker: models, then controllers.
+pub(crate) fn load_engines_in_worker(worker_id: usize, interpreter: &mut Interpreter) {
+    if let Err(e) = load_engine_models(interpreter) {
+        eprintln!("Worker {}: Error loading engine models: {}", worker_id, e);
+    }
+    for engine in get_all_mounted_engines() {
+        let _guard = EngineContextGuard::enter(&engine.name);
+        let dir = engine.path.join("app/controllers");
+        crate::serve::app_loader::load_controller_files(worker_id, interpreter, &dir);
+    }
 }
 
 /// Ensure engines are loaded and mounted from config. Needed for CLI commands
