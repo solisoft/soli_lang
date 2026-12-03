@@ -103,7 +103,9 @@ def wait_until_up(server, port, log):
                 return
         except OSError:
             time.sleep(0.25)
-    sys.exit(f"the server did not start:\n{log.read_text()}")
+    ended = server.poll()
+    why = "does not listen" if ended is None else f"exited with {ended}"
+    sys.exit(f"the server did not start: it {why}\n{log.read_text()}")
 
 
 def request_all(port, paths):
