@@ -219,3 +219,6 @@ src/interpreter/executor/debugger.rs STATE
 # and module file, a cache with no request in it — the same engraving for
 # whichever request asks; a request never leaves state there between calls.
 src/serve/eui/engraver.rs RUNNING
+
+# The text of a line the Worker's console has not taken yet: one console for everything the thread prints, as stdout is
+crates/soli-platform/src/log.rs PENDING
