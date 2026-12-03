@@ -120,7 +120,8 @@ describe("liveview", fn() {
 
     test("soli-click-away fires when clicking outside the element", fn() {
         visit("/live")
-        wait_for("#open-state")
+        # The first render precedes the handler's answer, which sets `open`.
+        wait_for_text("open=true")
         assert_eq(evaluate("document.getElementById('open-state').textContent"), "open=true")
         click("#outside")
         wait_for_text("open=false")

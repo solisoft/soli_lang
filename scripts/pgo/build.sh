@@ -20,10 +20,12 @@ curl -sf -o /dev/null "$solidb/_api/health" || { echo "no SoliDB at $solidb: scr
 
 rm -rf "$work/raw" && mkdir -p "$work/raw"
 # The build's verbose output goes to a log; what is printed is its progress.
+# No colour: CI asks for it (CARGO_TERM_COLOR), and no line then starts with a
+# space, so that `grep` found none and the build read as failed.
 build() {
   local log=$1
   shift
-  if ! cargo build -v --profile dist --locked --target "$target" "$@" 2>&1 | tee "$log" | grep -E '^ +(Compiling|Finished)'; then
+  if ! cargo build -v --color never --profile dist --locked --target "$target" "$@" 2>&1 | tee "$log" | grep -E '^ +(Compiling|Finished)'; then
     grep -vE '^ +(Running|Fresh|Compiling|Dirty)' "$log" | tail -60 >&2
     return 1
   fi

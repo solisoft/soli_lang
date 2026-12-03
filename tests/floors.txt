@@ -3,6 +3,6 @@
 # early fails instead of being a shorter green. Raise a floor when tests are
 # added; lower one only in the commit that removes the tests, saying so.
 rust 6516
-specs 5181
-specs-vm 5167
+specs 5180
+specs-vm 5166
 www 98

@@ -5429,6 +5429,8 @@ mod value_misc_tests {
         use crate::span::Span;
         use std::mem::size_of;
 
+        // A `PathBuf` is 8 bytes larger on Windows, and `Stmt` holds one.
+        let stmt = if cfg!(windows) { 200 } else { 192 };
         let sizes = [
             ("Value", size_of::<super::Value>(), 24),
             ("NativeFunction", size_of::<super::NativeFunction>(), 8),
@@ -5436,7 +5438,7 @@ mod value_misc_tests {
             ("Span", size_of::<Span>(), 16),
             ("Expr", size_of::<Expr>(), 72),
             ("ExprKind", size_of::<ExprKind>(), 56),
-            ("Stmt", size_of::<Stmt>(), 192),
+            ("Stmt", size_of::<Stmt>(), stmt),
             ("StmtKind", size_of::<StmtKind>(), 152),
             ("TypeAnnotation", size_of::<TypeAnnotation>(), 48),
         ];

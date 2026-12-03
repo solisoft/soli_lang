@@ -205,7 +205,9 @@ jobs:
         # test_floor: the number of tests that ran only goes up (tests/floors.txt).
         run: |
           set -o pipefail
-          cargo run --locked -- test --strict --max-pending 44 2>&1 | tee /tmp/specs.log
+          # The specs that run scripts look for soli on PATH.
+          export PATH="$PWD/target/debug:$PATH"
+          cargo run --locked -- test --strict --max-pending 42 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
 
       # A `pending("bug…")` whose spec passes is a fix nobody recorded, and a
@@ -229,6 +231,7 @@ jobs:
           SOLI_KV_ALLOW_ADMIN: "1"
         run: |
           set -o pipefail
+          export PATH="$PWD/target/debug:$PATH"
           cargo run --locked -- test --strict --no-coverage --engine vm --known-failures tests/vm-known-failures.txt 2>&1 | tee /tmp/specs-vm.log
           scripts/test_floor.sh specs-vm /tmp/specs-vm.log
 
