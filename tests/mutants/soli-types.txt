@@ -1,0 +1,477 @@
+crates/soli-types/src/checker/declarations.rs: delete ! in TypeChecker::declare_class
+crates/soli-types/src/checker/declarations.rs: delete ! in TypeChecker::declare_class
+crates/soli-types/src/checker/declarations.rs: delete ! in TypeChecker::note_arity
+crates/soli-types/src/checker/declarations.rs: delete ! in assigned_instance_variables
+crates/soli-types/src/checker/declarations.rs: delete ! in assigned_instance_variables
+crates/soli-types/src/checker/declarations.rs: delete ! in collect_mixin_chain::walk
+crates/soli-types/src/checker/declarations.rs: replace && with || in TypeChecker::apply_mixin_members
+crates/soli-types/src/checker/declarations.rs: replace && with || in assigned_instance_variables
+crates/soli-types/src/checker/declarations.rs: replace TypeChecker::apply_mixin_members with ()
+crates/soli-types/src/checker/declarations.rs: replace TypeChecker::declare_enum with ()
+crates/soli-types/src/checker/declarations.rs: replace TypeChecker::declare_function with ()
+crates/soli-types/src/checker/declarations.rs: replace TypeChecker::note_arity with ()
+crates/soli-types/src/checker/declarations.rs: replace assigned_instance_variables -> Vec<String> with vec!["xyzzy".into()]
+crates/soli-types/src/checker/declarations.rs: replace assigned_instance_variables -> Vec<String> with vec![String::new()]
+crates/soli-types/src/checker/declarations.rs: replace assigned_instance_variables -> Vec<String> with vec![]
+crates/soli-types/src/checker/declarations.rs: replace collect_mixin_chain -> Vec<String> with vec!["xyzzy".into()]
+crates/soli-types/src/checker/declarations.rs: replace collect_mixin_chain -> Vec<String> with vec![String::new()]
+crates/soli-types/src/checker/declarations.rs: replace collect_mixin_chain -> Vec<String> with vec![]
+crates/soli-types/src/checker/declarations.rs: replace collect_mixin_chain::walk with ()
+crates/soli-types/src/checker/expressions/access.rs: delete ! in TypeChecker::check_index_expr
+crates/soli-types/src/checker/expressions/access.rs: delete ! in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete ! in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "all?" | "any?" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "any?" | "all?" | "none?" | "one?" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "ascii_only?" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "assoc" | "rassoc" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "avg" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "avg_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "camelize" | "prepend" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "casecmp" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "casecmp?" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "center" | "ljust" | "rjust" | "truncate" | "lpad" | "rpad" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "chars" | "lines" | "bytes" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "chr" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "class" | "inspect" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "class" | "inspect" | "to_s" | "to_string" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "class" | "inspect" | "to_string" | "to_json" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "class" | "inspect" | "to_string" | "to_json" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "clear" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "compact" | "to_h" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "concat" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "count" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "count" | "index_of" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "define_method" | "alias_method" | "class_eval" | "send" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "delete" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "delete" | "delete_at" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "delete_prefix" | "delete_suffix" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "dig" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "dig" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "each_with_index" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "empty?" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "empty?" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "entries" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "filter_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "find_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "first" | "last" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "get" | "fetch" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "group_by" | "index_by" | "count_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "gsub" | "replace_all" | "sub" | "tr" | "replace" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "has_key" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "has_value?" | "value?" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "hex" | "oct" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "include?" | "contains" | "contains?" | "includes?" | "includes" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "index_of" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "insert" | "unshift" | "rotate" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "instance_variable_get" | "instance_variable_set" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "intersection" | "union" | "difference" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "invert" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "is_a?" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "is_a?" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "is_a?" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "is_a?" | "respond_to?" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "join" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "key" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "keys" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "length" | "len" | "size" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "length" | "len" | "size" | "ord" | "bytesize" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "map" | "filter" | "each" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "map" | "filter" | "select" | "each" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "max_by" | "min_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "merge" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "methods" | "instance_variables" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "new" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "nil?" | "blank?" | "present?" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "nil?" | "blank?" | "present?" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "nil?" | "blank?" | "present?" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "nil?" | "blank?" | "present?" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "parse_json" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "pick" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "pluck" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "pop" | "clear" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "push" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "reduce" | "fold" | "find" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "respond_to?" in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "sample" | "min" | "max" | "shift" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "scan" | "partition" | "rpartition" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "set" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "slice" | "except" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "sort" | "reverse" | "uniq" | "compact" | "compact_blank" | "flatten" | "shuffle" | "reject" | "all" | "order" | "reorder" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "sort_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "split" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "squeeze" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "starts_with?" | "ends_with?" | "include?" | "includes?" | "contains" | "contains?" | "starts_with" | "ends_with" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "sum" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "sum_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "take" | "drop" | "slice" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "tally" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "to_f" | "to_float" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "to_h" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "to_s" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "to_s" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "to_sym" in TypeChecker::check_string_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "transform_values" | "transform_keys" | "select" | "reject" | "keep_if" | "delete_if" | "each_key" | "each_value" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "uniq_by" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "values" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "values_at" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "values_at" | "fetch_values" in TypeChecker::check_hash_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm "zip" in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ("array", "each_with_index") in builtin_member_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ("array", "first" | "last") in builtin_member_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ExprKind::Call{callee, ..} in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ExprKind::New{class_expr, ..} in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ExprKind::Variable(class_name) in TypeChecker::constructed_class_of
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ExprKind::Variable(class_name) in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: delete match arm ExprKind::Variable(name) in TypeChecker::constructed_class_of
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Some(Type::Class(class)) in TypeChecker::constructed_class_of
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Type::Function{..} in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Type::Hash{key_type, value_type,} in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Type::Int | Type::Float | Type::Bool | Type::Null | Type::Decimal(_) | Type::Symbol in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Type::Int | Type::Float | Type::Decimal(_) in TypeChecker::check_array_method
+crates/soli-types/src/checker/expressions/access.rs: delete match arm Type::String in TypeChecker::check_index_expr
+crates/soli-types/src/checker/expressions/access.rs: replace && with || in TypeChecker::check_member_visibility
+crates/soli-types/src/checker/expressions/access.rs: replace && with || in TypeChecker::check_member_visibility
+crates/soli-types/src/checker/expressions/access.rs: replace && with || in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: replace && with || in TypeChecker::member_of_type
+crates/soli-types/src/checker/expressions/access.rs: replace && with || in builtin_member_type
+crates/soli-types/src/checker/expressions/access.rs: replace == with != in builtin_member_type
+crates/soli-types/src/checker/expressions/access.rs: replace == with != in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: replace TypeChecker::constructed_class_of -> Option<String> with None
+crates/soli-types/src/checker/expressions/access.rs: replace TypeChecker::constructed_class_of -> Option<String> with Some("xyzzy".into())
+crates/soli-types/src/checker/expressions/access.rs: replace TypeChecker::constructed_class_of -> Option<String> with Some(String::new())
+crates/soli-types/src/checker/expressions/access.rs: replace TypeChecker::note_constructed_class with ()
+crates/soli-types/src/checker/expressions/access.rs: replace constructed_class_name -> Option<&str> with None
+crates/soli-types/src/checker/expressions/access.rs: replace constructed_class_name -> Option<&str> with Some("")
+crates/soli-types/src/checker/expressions/access.rs: replace constructed_class_name -> Option<&str> with Some("xyzzy")
+crates/soli-types/src/checker/expressions/access.rs: replace constructed_key -> String with "xyzzy".into()
+crates/soli-types/src/checker/expressions/access.rs: replace constructed_key -> String with String::new()
+crates/soli-types/src/checker/expressions/access.rs: replace match guard matches!(idx_type, Type::String | Type::Any | Type::Unknown) || self .env .get_class(&class.name) .is_some_and(|c| c.has_members_elsewhere()) with true in TypeChecker::check_index_expr
+crates/soli-types/src/checker/expressions/access.rs: replace match guard name == "new" with false in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: replace match guard name == "new" with true in constructed_class_name
+crates/soli-types/src/checker/expressions/access.rs: replace || with && in TypeChecker::check_member_visibility
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete ! in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Argument::Positional(expr) in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm ExprKind::Call{callee, arguments} in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm ExprKind::Variable(name) in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm ExprKind::Variable(name) in TypeChecker::is_implicit_self_call
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Type::Any | Type::Unknown in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Type::Any | Type::Unknown in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Type::Class(class) in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Type::Function{params, return_type,} in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: delete match arm Type::Function{params, return_type,} in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace != with == in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace && with || in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace && with || in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace && with || in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace && with || in TypeChecker::is_implicit_self_call
+crates/soli-types/src/checker/expressions/calls.rs: replace + with * in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace + with - in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace += with *= in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace += with -= in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with <= in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with <= in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with == in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with == in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with > in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with > in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace < with > in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace == with != in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace == with != in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace > with < in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace > with < in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace > with == in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace > with >= in TypeChecker::check_pipeline_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace TypeChecker::is_implicit_self_call -> bool with false
+crates/soli-types/src/checker/expressions/calls.rs: replace TypeChecker::is_implicit_self_call -> bool with true
+crates/soli-types/src/checker/expressions/calls.rs: replace match guard !arguments.is_empty() with false in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace match guard !arguments.is_empty() with true in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace match guard crate::hooks::is_builtin_name(name) with false in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace match guard crate::hooks::is_builtin_name(name) with true in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace || with && in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/calls.rs: replace || with && in TypeChecker::check_call_expr
+crates/soli-types/src/checker/expressions/literals.rs: delete match arm ExprKind::CommandSubstitution(_) in TypeChecker::check_literal
+crates/soli-types/src/checker/expressions/literals.rs: delete match arm ExprKind::DecimalLiteral(_) in TypeChecker::check_literal
+crates/soli-types/src/checker/expressions/literals.rs: delete match arm ExprKind::Symbol(_) in TypeChecker::check_literal
+crates/soli-types/src/checker/expressions/mod.rs: delete match arm (Type::Any, _) |(_, Type::Any) in TypeChecker::widen_types
+crates/soli-types/src/checker/expressions/mod.rs: delete match arm (Type::Array(a_elem), Type::Array(b_elem)) in TypeChecker::widen_types
+crates/soli-types/src/checker/expressions/mod.rs: delete match arm (Type::Hash{key_type:a_key, value_type:a_val,}, Type::Hash{key_type:b_key, value_type:b_val,},) in TypeChecker::widen_types
+crates/soli-types/src/checker/expressions/mod.rs: delete match arm (Type::Int, Type::Float) |(Type::Float, Type::Int) in TypeChecker::widen_types
+crates/soli-types/src/checker/expressions/mod.rs: replace == with != in TypeChecker::widen_types
+crates/soli-types/src/checker/expressions/mod.rs: replace match guard expr.is_bare_class_new() with false in TypeChecker::check_expr_slot
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_array_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_array_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_hash_comprehension
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_list_comprehension
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_arm
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_exhaustiveness
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_exhaustiveness
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete ! in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Array" | "Hash" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Bool" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Bool" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Float" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Float" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Int" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Int" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "String" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "String" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Void" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm "Void" in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm (Type::Int, Type::Float) |(Type::Float, Type::Int) in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::BoolLiteral(_) in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::DecimalLiteral(_) in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::FloatLiteral(_) in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::IntLiteral(_) in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::Null in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::StringLiteral(_) in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: delete match arm ExprKind::Variable(name) in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_array_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_hash_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_match_exhaustiveness
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::check_match_pattern
+crates/soli-types/src/checker/expressions/objects.rs: replace && with || in TypeChecker::rebinds_a_function
+crates/soli-types/src/checker/expressions/objects.rs: replace == with != in TypeChecker::check_match_exhaustiveness
+crates/soli-types/src/checker/expressions/objects.rs: replace == with != in TypeChecker::constructed_instance
+crates/soli-types/src/checker/expressions/objects.rs: replace TypeChecker::check_match_exhaustiveness with ()
+crates/soli-types/src/checker/expressions/objects.rs: replace TypeChecker::constructed_instance -> Option<Type> with None
+crates/soli-types/src/checker/expressions/objects.rs: replace TypeChecker::rebinds_a_function -> bool with false
+crates/soli-types/src/checker/expressions/objects.rs: replace TypeChecker::rebinds_a_function -> bool with true
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard bound.name == class.name with false in TypeChecker::constructed_instance
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard bound.name == class.name with true in TypeChecker::constructed_instance
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard matches!(object.kind, ExprKind::This) with false in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard matches!(object.kind, ExprKind::This) with true in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard matches!(self.env.get(name), Some(Type::Function { .. })) with false in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace match guard matches!(self.env.get(name), Some(Type::Function { .. })) with true in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace || with && in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace || with && in TypeChecker::check_assign_expr
+crates/soli-types/src/checker/expressions/objects.rs: replace || with && in TypeChecker::rebinds_a_function
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace && with || in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace == with != in TypeChecker::check_logical
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_binary_expr
+crates/soli-types/src/checker/expressions/operators.rs: replace || with && in TypeChecker::check_unary_expr
+crates/soli-types/src/checker/expressions/variables.rs: delete ! in TypeChecker::check_variable
+crates/soli-types/src/checker/expressions/variables.rs: delete ! in TypeChecker::check_variable
+crates/soli-types/src/checker/expressions/variables.rs: replace && with || in TypeChecker::check_variable
+crates/soli-types/src/checker/expressions/variables.rs: replace && with || in TypeChecker::check_variable
+crates/soli-types/src/checker/expressions/variables.rs: replace && with || in TypeChecker::check_variable
+crates/soli-types/src/checker/expressions/variables.rs: replace == with != in TypeChecker::check_variable_value
+crates/soli-types/src/checker/expressions/variables.rs: replace || with && in TypeChecker::check_variable
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::declare_eui_window_catalogue
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::note_unresolved_type
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::note_unresolved_type
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: delete ! in TypeChecker::require_params
+crates/soli-types/src/checker/mod.rs: delete ! in parents_first
+crates/soli-types/src/checker/mod.rs: delete match arm "Any" in TypeChecker::resolve_type
+crates/soli-types/src/checker/mod.rs: delete match arm "Bool" in TypeChecker::resolve_type
+crates/soli-types/src/checker/mod.rs: delete match arm "Float" in TypeChecker::resolve_type
+crates/soli-types/src/checker/mod.rs: delete match arm "Null" | "nil" | "null" in TypeChecker::resolve_type
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Class(decl) in TypeChecker::check
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Class(decl) in TypeChecker::check_annotations
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Class(decl) in TypeChecker::declare_project_statements
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Class(decl) in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Enum(decl) in TypeChecker::declare_project_statements
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Enum(decl) in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Function(decl) in TypeChecker::check_annotations
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Interface(decl) in TypeChecker::declare_project_statements
+crates/soli-types/src/checker/mod.rs: delete match arm StmtKind::Interface(decl) in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: replace && with || in TypeChecker::note_unresolved_type
+crates/soli-types/src/checker/mod.rs: replace && with || in TypeChecker::report_unresolved_types
+crates/soli-types/src/checker/mod.rs: replace && with || in TypeChecker::require_params
+crates/soli-types/src/checker/mod.rs: replace && with || in TypeChecker::require_params
+crates/soli-types/src/checker/mod.rs: replace == with != in TypeChecker::require_params
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::check_annotations with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::check_as_view with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::check_class_annotations with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::check_collecting_warnings -> (Result<(), Vec<TypeError>>, Vec<TypeError>) with (Ok(()), vec![])
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_ambient with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_eui_window_catalogue with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_job_classes with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_migration_scope with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_project with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_project_statements with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_request_scope with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::declare_test_dsl with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::is_type_of_elsewhere -> bool with false
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::is_type_of_elsewhere -> bool with true
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::note_unresolved_type with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::report_unresolved_types with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::require_annotations with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::require_params with ()
+crates/soli-types/src/checker/mod.rs: replace TypeChecker::require_signature with ()
+crates/soli-types/src/checker/mod.rs: replace note_class_names with ()
+crates/soli-types/src/checker/mod.rs: replace parents_first -> Vec<&ClassDecl> with vec![]
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in TypeChecker::is_type_of_elsewhere
+crates/soli-types/src/checker/mod.rs: replace || with && in parents_first
+crates/soli-types/src/checker/statements.rs: delete ! in TypeChecker::check_stmt
+crates/soli-types/src/checker/statements.rs: delete match arm StmtKind::Expression(expr) in TypeChecker::bind_after_error
+crates/soli-types/src/checker/statements.rs: delete match arm StmtKind::Let{name, ..} | StmtKind::Const{name, ..} in TypeChecker::bind_after_error
+crates/soli-types/src/checker/statements.rs: delete match arm Type::Any | Type::Unknown in TypeChecker::check_stmt
+crates/soli-types/src/checker/statements.rs: delete match arm Type::Array(inner) in TypeChecker::check_stmt
+crates/soli-types/src/checker/statements.rs: delete match arm Type::Hash{key_type, ..} in TypeChecker::check_stmt
+crates/soli-types/src/checker/statements.rs: delete match arm Type::String in TypeChecker::check_stmt
+crates/soli-types/src/checker/statements.rs: replace == with != in TypeChecker::check_abstract_methods_defined
+crates/soli-types/src/checker/statements.rs: replace TypeChecker::bind_after_error with ()
+crates/soli-types/src/checker/statements.rs: replace || with && in TypeChecker::check_overrides
+crates/soli-types/src/checker/statements.rs: replace || with && in TypeChecker::check_overrides
+crates/soli-types/src/checker/statements.rs: replace || with && in signature_mismatch
+crates/soli-types/src/checker/statements.rs: replace || with && in signature_mismatch
+crates/soli-types/src/environment.rs: delete ! in TypeEnvironment::is_widenable
+crates/soli-types/src/environment.rs: replace == with != in TypeEnvironment::register_builtin_classes
+crates/soli-types/src/environment.rs: replace TypeEnvironment::absorb_runtime_globals with ()
+crates/soli-types/src/environment.rs: replace TypeEnvironment::define_enum with ()
+crates/soli-types/src/environment.rs: replace TypeEnvironment::get_enum -> Option<&EnumType> with None
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_local -> bool with false
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_local -> bool with true
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_variable -> bool with false
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_variable -> bool with true
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_widenable -> bool with false
+crates/soli-types/src/environment.rs: replace TypeEnvironment::is_widenable -> bool with true
+crates/soli-types/src/environment.rs: replace TypeEnvironment::register_error_classes with ()
+crates/soli-types/src/environment.rs: replace TypeEnvironment::visible_name_scopes -> Vec<Vec<String>> with vec![]
+crates/soli-types/src/environment.rs: replace TypeEnvironment::visible_name_scopes -> Vec<Vec<String>> with vec![vec!["xyzzy".into()]]
+crates/soli-types/src/environment.rs: replace TypeEnvironment::visible_name_scopes -> Vec<Vec<String>> with vec![vec![String::new()]]
+crates/soli-types/src/environment.rs: replace TypeEnvironment::visible_name_scopes -> Vec<Vec<String>> with vec![vec![]]
+crates/soli-types/src/environment.rs: replace TypeEnvironment::widen with ()
+crates/soli-types/src/environment.rs: replace || with && in TypeEnvironment::resolve_interfaces
+crates/soli-types/src/generics.rs: delete ! in instance_from_constructor
+crates/soli-types/src/generics.rs: delete ! in substitute
+crates/soli-types/src/generics.rs: delete match arm (Type::Function{params:pp, return_type:pr,}, Type::Function{params:ap, return_type:ar,},) in unify
+crates/soli-types/src/generics.rs: delete match arm (Type::Hash{key_type:pk, value_type:pv,}, Type::Hash{key_type:ak, value_type:av,},) in unify
+crates/soli-types/src/generics.rs: delete match arm (Type::Nullable(_), Type::Null) in unify
+crates/soli-types/src/generics.rs: delete match arm (Type::Nullable(p), Type::Nullable(a)) in unify
+crates/soli-types/src/generics.rs: delete match arm (Type::Nullable(p), a) in unify
+crates/soli-types/src/generics.rs: delete match arm Type::Array(inner) | Type::Nullable(inner) | Type::Future(inner) in mentions_param
+crates/soli-types/src/generics.rs: delete match arm Type::Class(class) in mentions_param
+crates/soli-types/src/generics.rs: delete match arm Type::Function{params, return_type,} in mentions_param
+crates/soli-types/src/generics.rs: delete match arm Type::Hash{key_type, value_type,} in mentions_param
+crates/soli-types/src/generics.rs: delete match arm Type::Param(_) in mentions_param
+crates/soli-types/src/generics.rs: delete match arm Type::Union(members) in mentions_param
+crates/soli-types/src/generics.rs: replace == with != in unify
+crates/soli-types/src/generics.rs: replace match guard !class.type_args.is_empty() with false in substitute
+crates/soli-types/src/generics.rs: replace match guard !class.type_args.is_empty() with true in substitute
+crates/soli-types/src/generics.rs: replace match guard p.name == a.name with false in unify
+crates/soli-types/src/generics.rs: replace match guard p.name == a.name with true in unify
+crates/soli-types/src/generics.rs: replace match guard previous != *arg with true in unify
+crates/soli-types/src/generics.rs: replace mentions_param -> bool with false
+crates/soli-types/src/generics.rs: replace mentions_param -> bool with true
+crates/soli-types/src/generics.rs: replace || with && in mentions_param
+crates/soli-types/src/generics.rs: replace || with && in mentions_param
+crates/soli-types/src/hooks.rs: replace es_methods -> &'static[&'static str] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace es_methods -> &'static[&'static str] with Vec::leak(vec![""])
+crates/soli-types/src/hooks.rs: replace es_methods -> &'static[&'static str] with Vec::leak(vec!["xyzzy"])
+crates/soli-types/src/hooks.rs: replace eui_ambient_names -> &'static[String] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace eui_ambient_names -> &'static[String] with Vec::leak(vec!["xyzzy".into()])
+crates/soli-types/src/hooks.rs: replace eui_ambient_names -> &'static[String] with Vec::leak(vec![String::new()])
+crates/soli-types/src/hooks.rs: replace is_bare_call_builtin -> bool with false
+crates/soli-types/src/hooks.rs: replace is_bare_call_builtin -> bool with true
+crates/soli-types/src/hooks.rs: replace is_builtin_name -> bool with false
+crates/soli-types/src/hooks.rs: replace is_builtin_name -> bool with true
+crates/soli-types/src/hooks.rs: replace is_runtime_class -> bool with false
+crates/soli-types/src/hooks.rs: replace is_runtime_class -> bool with true
+crates/soli-types/src/hooks.rs: replace is_runtime_global -> bool with false
+crates/soli-types/src/hooks.rs: replace is_runtime_global -> bool with true
+crates/soli-types/src/hooks.rs: replace is_shadowable_builtin -> bool with false
+crates/soli-types/src/hooks.rs: replace is_shadowable_builtin -> bool with true
+crates/soli-types/src/hooks.rs: replace migration_globals -> &'static[&'static str] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace migration_globals -> &'static[&'static str] with Vec::leak(vec![""])
+crates/soli-types/src/hooks.rs: replace migration_globals -> &'static[&'static str] with Vec::leak(vec!["xyzzy"])
+crates/soli-types/src/hooks.rs: replace request_scope_globals -> &'static[&'static str] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace request_scope_globals -> &'static[&'static str] with Vec::leak(vec![""])
+crates/soli-types/src/hooks.rs: replace request_scope_globals -> &'static[&'static str] with Vec::leak(vec!["xyzzy"])
+crates/soli-types/src/hooks.rs: replace runtime_calls_bare -> bool with false
+crates/soli-types/src/hooks.rs: replace runtime_calls_bare -> bool with true
+crates/soli-types/src/hooks.rs: replace runtime_globals -> &'static[RuntimeGlobal] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace set with ()
+crates/soli-types/src/hooks.rs: replace test_dsl_globals -> &'static[String] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace test_dsl_globals -> &'static[String] with Vec::leak(vec!["xyzzy".into()])
+crates/soli-types/src/hooks.rs: replace test_dsl_globals -> &'static[String] with Vec::leak(vec![String::new()])
+crates/soli-types/src/hooks.rs: replace view_globals -> &'static[String] with Vec::leak(Vec::new())
+crates/soli-types/src/hooks.rs: replace view_globals -> &'static[String] with Vec::leak(vec!["xyzzy".into()])
+crates/soli-types/src/hooks.rs: replace view_globals -> &'static[String] with Vec::leak(vec![String::new()])
+crates/soli-types/src/type_repr.rs: delete match arm (Type::Nullable(inner), _) in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: delete match arm (Type::Param(_), _) |(_, Type::Param(_)) in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: delete match arm (Type::Union(members), _) in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: delete match arm (_, Type::Union(members)) in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: delete match arm 0 in Type::union
+crates/soli-types/src/type_repr.rs: delete match arm 1 in Type::union
+crates/soli-types/src/type_repr.rs: replace == with != in ClassType::is_or_inherits
+crates/soli-types/src/type_repr.rs: replace > with < in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace > with < in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace > with == in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace > with == in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace > with >= in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace > with >= in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace ClassType::bindings -> HashMap<String, Type> with HashMap::new()
+crates/soli-types/src/type_repr.rs: replace ClassType::find_field_with_owner -> Option<(&FieldInfo, &str)> with None
+crates/soli-types/src/type_repr.rs: replace ClassType::has_members_elsewhere -> bool with false
+crates/soli-types/src/type_repr.rs: replace ClassType::is_or_inherits -> bool with true
+crates/soli-types/src/type_repr.rs: replace ClassType::member_names -> Vec<String> with vec!["xyzzy".into()]
+crates/soli-types/src/type_repr.rs: replace ClassType::member_names -> Vec<String> with vec![String::new()]
+crates/soli-types/src/type_repr.rs: replace ClassType::member_names -> Vec<String> with vec![]
+crates/soli-types/src/type_repr.rs: replace InterfaceType::accepts -> bool with true
+crates/soli-types/src/type_repr.rs: replace match guard !class.type_args.is_empty() with false in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace match guard matches!(**inner, Type::Union(_)) with false in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace match guard matches!(**inner, Type::Union(_)) with false in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace match guard matches!(**inner, Type::Union(_)) with true in <impl fmt::Display for Type>::fmt
+crates/soli-types/src/type_repr.rs: replace || with && in ClassType::has_members_elsewhere
+crates/soli-types/src/type_repr.rs: replace || with && in ClassType::has_members_elsewhere
+crates/soli-types/src/type_repr.rs: replace || with && in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: replace || with && in Type::is_assignable_to
+crates/soli-types/src/type_repr.rs: replace || with && in Type::is_assignable_to

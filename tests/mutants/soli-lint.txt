@@ -1,0 +1,183 @@
+crates/soli-lint/src/api_docs.rs: delete match arm "array" in openapi_type
+crates/soli-lint/src/api_docs.rs: delete match arm "bool" | "boolean" in openapi_type
+crates/soli-lint/src/api_docs.rs: delete match arm "float" | "number" | "decimal" in openapi_type
+crates/soli-lint/src/api_docs.rs: delete match arm "hash" | "object" in openapi_type
+crates/soli-lint/src/api_docs.rs: delete match arm "int" | "integer" in openapi_type
+crates/soli-lint/src/api_docs.rs: delete match arm '"' in balanced_braces
+crates/soli-lint/src/api_docs.rs: delete match arm '(' | '[' | '{' in top_level_comma
+crates/soli-lint/src/api_docs.rs: delete match arm ')' | ']' | '}' in top_level_comma
+crates/soli-lint/src/api_docs.rs: delete match arm '\\' in balanced_braces
+crates/soli-lint/src/api_docs.rs: delete match arm ExprKind::Symbol(s) in permit_hash_schema
+crates/soli-lint/src/api_docs.rs: delete match arm ExprKind::Variable(s) in permit_hash_schema
+crates/soli-lint/src/api_docs.rs: replace && with || in is_status
+crates/soli-lint/src/api_docs.rs: replace + with * in method_body
+crates/soli-lint/src/api_docs.rs: replace + with - in method_body
+crates/soli-lint/src/api_docs.rs: replace += with *= in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace += with -= in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace -= with += in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace -= with /= in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace == with != in is_status
+crates/soli-lint/src/api_docs.rs: replace == with != in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace match guard depth == 0 with true in top_level_comma
+crates/soli-lint/src/api_docs.rs: replace match guard escaped with false in balanced_braces
+crates/soli-lint/src/api_docs.rs: replace match guard matches!(inner.kind, ExprKind::Hash(_)) with true in permit_hash_schema
+crates/soli-lint/src/api_docs.rs: replace match guard w.starts_with(|c: char| c.is_ascii_uppercase()) with true in parse_param
+crates/soli-lint/src/api_docs.rs: replace openapi_type -> &'static str with ""
+crates/soli-lint/src/api_docs.rs: replace openapi_type -> &'static str with "xyzzy"
+crates/soli-lint/src/api_docs.rs: replace || with && in def_name
+crates/soli-lint/src/api_docs.rs: replace || with && in def_name
+crates/soli-lint/src/api_docs.rs: replace || with && in schema_from_example
+crates/soli-lint/src/app_layout.rs: replace || with && in is_test_path
+crates/soli-lint/src/app_layout.rs: replace || with && in is_test_path
+crates/soli-lint/src/expressions.rs: delete ! in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace += with *= in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace += with -= in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with += in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with += in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with += in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with /= in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with /= in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace -= with /= in Linter::lint_expr
+crates/soli-lint/src/expressions.rs: replace Linter::lint_arguments with ()
+crates/soli-lint/src/expressions.rs: replace flatten_logical with ()
+crates/soli-lint/src/expressions.rs: replace match guard !is_or with true in flatten_logical
+crates/soli-lint/src/expressions.rs: replace match guard is_or with true in flatten_logical
+crates/soli-lint/src/ignore.rs: replace && with || in is_locale_tag
+crates/soli-lint/src/lib.rs: replace <impl std::fmt::Display for Severity>::fmt -> std::fmt::Result with Ok(Default::default())
+crates/soli-lint/src/lib.rs: replace Linter::collect_sibling_definitions with ()
+crates/soli-lint/src/rules/idiom.rs: delete match arm ExprKind::Assign{target, value} in binding_from_find
+crates/soli-lint/src/rules/idiom.rs: delete match arm ExprKind::Binary{left, operator:BinaryOp::Equal, right,} in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: delete match arm ExprKind::Member{object, name} | ExprKind::SafeMember{object, name} in simple_path_key
+crates/soli-lint/src/rules/idiom.rs: delete match arm ExprKind::This in simple_path_key
+crates/soli-lint/src/rules/idiom.rs: delete match arm StmtKind::Expression(expr) in binding_from_find
+crates/soli-lint/src/rules/idiom.rs: replace == with != in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: replace is_literal -> bool with true
+crates/soli-lint/src/rules/idiom.rs: replace match guard arguments.is_empty() with false in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: replace match guard arguments.is_empty() with true in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: replace match guard name == "nil?" with false in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: replace match guard name == "nil?" with true in nil_check_var
+crates/soli-lint/src/rules/idiom.rs: replace match guard name == "nil?" with true in nil_check_var
+crates/soli-lint/src/rules/naming.rs: delete ! in check_constant_name
+crates/soli-lint/src/rules/naming.rs: replace && with || in check_constant_name
+crates/soli-lint/src/rules/naming.rs: replace == with != in check_constant_name
+crates/soli-lint/src/rules/naming.rs: replace check_constant_name with ()
+crates/soli-lint/src/rules/naming.rs: replace || with && in check_constant_name
+crates/soli-lint/src/rules/naming.rs: replace || with && in check_constant_name
+crates/soli-lint/src/rules/reflex.rs: delete match arm ExprKind::Call{callee, arguments} in is_count
+crates/soli-lint/src/rules/reflex.rs: delete match arm ExprKind::Grouping(inner) in subject
+crates/soli-lint/src/rules/reflex.rs: delete match arm ExprKind::If{condition, ..} in condition_of
+crates/soli-lint/src/rules/reflex.rs: delete match arm StmtKind::Expression(expr) in condition_of
+crates/soli-lint/src/rules/reflex.rs: delete match arm StmtKind::If{then_branch, else_branch, ..} | StmtKind::Unless{then_branch, else_branch, ..} in check_typed_stmt
+crates/soli-lint/src/rules/reflex.rs: delete match arm StmtKind::Let{name, initializer:Some(value), ..} in bound_from_create
+crates/soli-lint/src/rules/reflex.rs: delete match arm TypeKind::Array(_) | TypeKind::Hash{..} in emptiness_test
+crates/soli-lint/src/rules/reflex.rs: replace && with || in is_count
+crates/soli-lint/src/rules/reflex.rs: replace && with || in is_create_call
+crates/soli-lint/src/rules/scope.rs: delete ! in flag
+crates/soli-lint/src/rules/scope.rs: delete match arm ExprKind::Binary{left, right, ..} | ExprKind::LogicalAnd{left, right} | ExprKind::LogicalOr{left, right} | ExprKind::NullishCoalescing{left, right} | ExprKind::Pipeline{left, right} in collect_pattern_bindings::walk
+crates/soli-lint/src/rules/scope.rs: delete match arm ExprKind::Grouping(inner) | ExprKind::Spread(inner) in collect_pattern_bindings::walk
+crates/soli-lint/src/rules/scope.rs: delete match arm ExprKind::Unary{operand, ..} in collect_pattern_bindings::walk
+crates/soli-lint/src/rules/scope.rs: delete match arm ExprKind::Variable(_) in check_expr
+crates/soli-lint/src/rules/scope.rs: delete match arm ExprKind::Variable(_) in check_expr
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Enum(decl) in collect_program_names
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Export(inner) in collect_program_names
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Expression(e) in collect_program_names
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Import(decl) in collect_program_names
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Interface(decl) in collect_program_names
+crates/soli-lint/src/rules/scope.rs: delete match arm StmtKind::Let{name, ..} | StmtKind::Const{name, ..} in collect_program_names
+crates/soli-lint/src/rules/scope.rs: replace check_args with ()
+crates/soli-lint/src/rules/scope.rs: replace check_expr with ()
+crates/soli-lint/src/rules/scope.rs: replace check_stmt with ()
+crates/soli-lint/src/rules/scope.rs: replace check_undefined_locals with ()
+crates/soli-lint/src/rules/scope.rs: replace collect_assigned_in_expr with ()
+crates/soli-lint/src/rules/scope.rs: replace collect_assigned_in_stmt with ()
+crates/soli-lint/src/rules/scope.rs: replace collect_assigned_in_stmts with ()
+crates/soli-lint/src/rules/scope.rs: replace collect_pattern_bindings with ()
+crates/soli-lint/src/rules/scope.rs: replace collect_pattern_bindings::walk with ()
+crates/soli-lint/src/rules/scope.rs: replace flag with ()
+crates/soli-lint/src/rules/scope.rs: replace insert_import_names with ()
+crates/soli-lint/src/rules/scope.rs: replace is_likely_global -> bool with false
+crates/soli-lint/src/rules/scope.rs: replace is_likely_global -> bool with true
+crates/soli-lint/src/rules/scope.rs: replace || with && in check_expr
+crates/soli-lint/src/rules/security.rs: delete match arm ExprKind::Member{object, name} in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace && with || in classify
+crates/soli-lint/src/rules/security.rs: replace && with || in classify
+crates/soli-lint/src/rules/security.rs: replace && with || in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace == with != in is_params_field
+crates/soli-lint/src/rules/security.rs: replace == with != in is_params_field
+crates/soli-lint/src/rules/security.rs: replace == with != in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace == with != in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace == with != in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace == with != in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace == with != in is_request_object
+crates/soli-lint/src/rules/security.rs: replace first_argument_is_interpolated -> bool with false
+crates/soli-lint/src/rules/security.rs: replace first_argument_is_interpolated -> bool with true
+crates/soli-lint/src/rules/security.rs: replace is_params_field -> bool with true
+crates/soli-lint/src/rules/security.rs: replace is_permit_wrap -> bool with false
+crates/soli-lint/src/rules/security.rs: replace is_request_object -> bool with true
+crates/soli-lint/src/rules/security.rs: replace is_system_run -> bool with false
+crates/soli-lint/src/rules/security.rs: replace is_system_run -> bool with true
+crates/soli-lint/src/rules/security.rs: replace match guard is_request_object(obj) && is_params_field(name) with false in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace match guard is_request_object(obj) && is_params_field(name) with true in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace match guard is_system_run(callee) && first_argument_is_interpolated(arguments) with false in classify
+crates/soli-lint/src/rules/security.rs: replace match guard name == "db_query_raw" with true in classify
+crates/soli-lint/src/rules/security.rs: replace match guard name == "params" || name == "json" with true in is_raw_request_payload
+crates/soli-lint/src/rules/security.rs: replace match guard name == "permit" with false in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace match guard name == "permit" with true in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace match guard name == "permit" || name == "_permit_params" with false in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace match guard name == "permit" || name == "_permit_params" with true in is_permit_wrap
+crates/soli-lint/src/rules/security.rs: replace || with && in is_permit_wrap
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_top_level
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_top_level
+crates/soli-lint/src/rules/shadow.rs: delete ! in check_top_level
+crates/soli-lint/src/rules/shadow.rs: delete ! in holds_a_value
+crates/soli-lint/src/rules/shadow.rs: delete match arm ExprKind::Assign{target, value} in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete match arm ExprKind::Call{callee, ..} in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete match arm ExprKind::Grouping(inner) in is_lambda
+crates/soli-lint/src/rules/shadow.rs: delete match arm ExprKind::Lambda{..} in is_lambda
+crates/soli-lint/src/rules/shadow.rs: delete match arm ExprKind::Member{object, ..} | ExprKind::SafeMember{object, ..} in check_scope
+crates/soli-lint/src/rules/shadow.rs: delete match arm StmtKind::Export(inner) in is_declaration
+crates/soli-lint/src/rules/shadow.rs: delete match arm StmtKind::Expression(expr) in check_top_level
+crates/soli-lint/src/rules/shadow.rs: delete match arm StmtKind::Function(_) | StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Interface(_) | StmtKind::Import(_) in is_declaration
+crates/soli-lint/src/rules/shadow.rs: delete match arm StmtKind::Let{name, ..} | StmtKind::Const{name, ..} in check_top_level
+crates/soli-lint/src/rules/shadow.rs: replace && with || in check_scope
+crates/soli-lint/src/rules/shadow.rs: replace && with || in is_builtin
+crates/soli-lint/src/rules/shadow.rs: replace == with != in is_builtin
+crates/soli-lint/src/rules/shadow.rs: replace check_scope with ()
+crates/soli-lint/src/rules/shadow.rs: replace check_shadowed_builtins with ()
+crates/soli-lint/src/rules/shadow.rs: replace check_top_level with ()
+crates/soli-lint/src/rules/shadow.rs: replace holds_a_value -> bool with false
+crates/soli-lint/src/rules/shadow.rs: replace holds_a_value -> bool with true
+crates/soli-lint/src/rules/shadow.rs: replace is_builtin -> bool with false
+crates/soli-lint/src/rules/shadow.rs: replace is_builtin -> bool with true
+crates/soli-lint/src/rules/shadow.rs: replace is_declaration -> bool with false
+crates/soli-lint/src/rules/shadow.rs: replace is_declaration -> bool with true
+crates/soli-lint/src/rules/shadow.rs: replace is_lambda -> bool with false
+crates/soli-lint/src/rules/shadow.rs: replace is_lambda -> bool with true
+crates/soli-lint/src/rules/shadow.rs: replace || with && in check_scope
+crates/soli-lint/src/rules/shadow.rs: replace || with && in check_scope
+crates/soli-lint/src/rules/shadow.rs: replace || with && in check_scope
+crates/soli-lint/src/rules/shadow.rs: replace || with && in check_top_level
+crates/soli-lint/src/rules/shadow.rs: replace || with && in is_builtin
+crates/soli-lint/src/rules/smell.rs: replace is_rooted_at_this -> bool with true
+crates/soli-lint/src/rules/tenant.rs: delete match arm (Ok(a), Ok(b)) in same_file
+crates/soli-lint/src/rules/tenant.rs: delete match arm StmtKind::Export(inner) in TenantFacts::collect
+crates/soli-lint/src/rules/tenant.rs: replace && with || in file_facts
+crates/soli-lint/src/rules/tenant.rs: replace < with <= in Checker<'_>::is_exempt
+crates/soli-lint/src/rules/tenant.rs: replace == with != in file_facts
+crates/soli-lint/src/rules/tenant.rs: replace same_file -> bool with false
+crates/soli-lint/src/rules/tenant.rs: replace || with && in same_file
+crates/soli-lint/src/statements.rs: delete ! in Linter::lint_class_decl
+crates/soli-lint/src/statements.rs: replace += with *= in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace += with -= in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with += in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with += in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with += in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with += in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with /= in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with /= in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with /= in Linter::lint_stmt
+crates/soli-lint/src/statements.rs: replace -= with /= in Linter::lint_stmt
