@@ -128,26 +128,10 @@ jobs:
       # The current release, not an old pin: the specs assert the server's
       # answers (an aggregate over an empty match, a duplicate `_key`), and
       # 1.1.0 answered both differently from the 2.x every app runs on.
-      # Not a service container: the
-      # published image (ghcr.io/solisoft/solidb:v1.1.0) puts a binary built
-      # for glibc 2.39 on a bookworm base (2.36) and exits on start. The
-      # release binary runs on the runner itself (ubuntu-latest, glibc 2.39).
       # Port 16745, not 6745 or the spec runner's 6799, so nothing that probes
-      # those ports starts talking to it. `--host` is explicit because SoliDB
-      # reads a `.env` from any parent directory, and a `SOLIDB_HOST` URL meant
-      # for its clients would become its listen address.
+      # those ports starts talking to it.
       - name: Start SoliDB (native driver test and specs)
-        run: |
-          curl -fsSL -o /tmp/solidb.tgz https://github.com/solisoft/solidb/releases/download/v2.14.0/solidb-linux-amd64.tar.gz
-          mkdir -p /tmp/solidb && tar -xzf /tmp/solidb.tgz -C /tmp/solidb
-          SOLIDB_ADMIN_PASSWORD=admin JWT_SECRET=ci-only-jwt-secret-for-the-test-server \
-            nohup /tmp/solidb/solidb --host 127.0.0.1 --port 16745 --data-dir /tmp/solidb/data > /tmp/solidb/server.log 2>&1 &
-          for i in $(seq 1 60); do
-            curl -sf -o /dev/null http://127.0.0.1:16745/_api/health && exit 0
-            sleep 1
-          done
-          cat /tmp/solidb/server.log
-          exit 1
+        run: scripts/ci/start_solidb.sh
 
       # SoliKV for the KV and Cache specs: the real server, not a stand-in.
       # Redis backed them until a SoliKV binary was published, and the
@@ -158,17 +142,7 @@ jobs:
       # reason, so the day SoliKV catches up they say so. On 6380, the
       # client's default, which the job env already names.
       - name: Start SoliKV (KV and Cache specs)
-        run: |
-          curl -fsSL -o /tmp/solikv.tgz https://github.com/solisoft/kv/releases/download/v0.4.3/solikv-linux-amd64.tar.gz
-          mkdir -p /tmp/solikv && tar -xzf /tmp/solikv.tgz -C /tmp/solikv
-          nohup "$(find /tmp/solikv -type f -name solikv | head -1)" --bind 127.0.0.1 --port 6380 \
-            --rest-port 15021 --appendonly false --dir /tmp/solikv > /tmp/solikv/server.log 2>&1 &
-          for i in $(seq 1 30); do
-            (exec 3<>/dev/tcp/127.0.0.1/6380) 2>/dev/null && exit 0
-            sleep 1
-          done
-          cat /tmp/solikv/server.log
-          exit 1
+        run: scripts/ci/start_solikv.sh
 
       - name: Start SeaweedFS (S3 client test)
         run: |
@@ -707,10 +681,15 @@ jobs:
           # unit: a few percent faster, ~14 min). macOS gets `release`
           # (ThinLTO, 16 units): the fat-LTO build took 26–30 min there and
           # was the pipeline's critical path, for a development machine.
+          #
+          # `pgo`: profile-guided (scripts/pgo/build.sh), about 10 % less CPU
+          # per request. It runs an instrumented binary first, so only a target
+          # the runner can execute: not linux-arm64, which is cross-compiled.
           - name: linux-amd64
             target: x86_64-unknown-linux-gnu
             os: ubuntu-24.04
             profile: dist
+            pgo: true
           - name: linux-arm64
             target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04
@@ -754,8 +733,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu
 
+      # The way out if the profile ever stops a release: set the repository
+      # variable SOLI_PGO to `off` and re-run the job — a plain `dist` build.
+      - name: Build soli, profile-guided
+        if: matrix.kind == 'soli' && matrix.platform.pgo && vars.SOLI_PGO != 'off'
+        env:
+          # As for the plain build below.
+          SOLI_RELEASE_PUBKEY: ${{ vars.SOLI_RELEASE_PUBKEY }}
+        run: |
+          rustup component add llvm-tools
+          scripts/ci/start_solidb.sh
+          scripts/pgo/build.sh ${{ matrix.platform.target }}
+
       - name: Build soli
-        if: matrix.kind == 'soli'
+        if: matrix.kind == 'soli' && !(matrix.platform.pgo && vars.SOLI_PGO != 'off')
         run: cargo build --profile ${{ matrix.platform.profile }} --locked --target ${{ matrix.platform.target }}
         env:
           # The key `soli update` checks a release's signature against, built
@@ -835,6 +826,34 @@ jobs:
           python3 scripts/third-party-notices.py Cargo.toml x86_64-unknown-linux-gnu solilang > THIRD-PARTY-NOTICES.txt
           gh release upload --clobber ${{ github.ref_name }} THIRD-PARTY-NOTICES.txt
 
+  # The `test` job runs a debug build. What is published is another
+  # compilation, shaped by a profile: the specs run on the tarball itself, on
+  # both engines, before anything is signed.
+  check-binary:
+    needs: build-binaries
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # a draft release is readable by writers only
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Download the Linux binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir /tmp/shipped && cd /tmp/shipped
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --pattern soli-linux-amd64.tar.gz --pattern soli-linux-amd64.tar.gz.sha256
+          echo "$(cat soli-linux-amd64.tar.gz.sha256)  soli-linux-amd64.tar.gz" | sha256sum -c -
+          tar -xzf soli-linux-amd64.tar.gz
+      - name: Start SoliDB and SoliKV
+        run: |
+          scripts/ci/start_solidb.sh
+          scripts/ci/start_solikv.sh
+      - name: Specs and engine sweeps on the shipped binary
+        run: scripts/ci/check_binary.sh /tmp/shipped/soli
+
   # The digest sits beside the tarball: whoever can replace one can replace
   # the other. The signature is made with a key that is not on the release —
   # `soli update`, the version pin and install.sh check it against the public
@@ -849,7 +868,7 @@ jobs:
   sign-release:
     # After the gate, not only after the builds: a tag whose tests fail gets
     # no signed tarball.
-    needs: [build-binaries, release]
+    needs: [build-binaries, check-binary, release]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     # Keep the key an *environment* secret of `release-signing`, with

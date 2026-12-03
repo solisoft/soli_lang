@@ -31,6 +31,7 @@
 - **A test database that cannot be reset or emptied fails the run** where one is required (`SOLI_REQUIRE_DB=1`); it was a printed line.
 - **`where({"total": {"gt": 9.5D}})` raises on a document model:** a Decimal is stored as text, so it compared as text with other Decimals and matched no number. A column-aware model compares its columns.
 - **`create` on an `edge`, `timeseries` or `columnar` model over SQL warns** once per class: its rows are ordinary ones there.
+- **The Linux x86-64 binary is profile-guided** (`scripts/pgo/build.sh`). On an app the profile was not made from, 11 signed-in pages go from 856 to 934 requests per second, with 9.5 % less CPU per request. The specs run on the published binary, on both engines, before it is signed.
 
 ### Fixed
 - **An expired session is never read, written or regenerated,** whichever store keeps it. A WebSocket or LiveView frame holds its session's id to its format only: there a read answered the data of a session past its TTL (disk, SoliDB, SoliKV), and a write or `session_regenerate()` brought it back, `user_id` included, for a whole TTL (every server-side store).

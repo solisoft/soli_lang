@@ -44,8 +44,9 @@ Workspace-wide commands need `--workspace` (clippy, `test --lib`) or `--all`
 
 With `rbuild` present, never compile locally (no `target/` here; minutes vs ~80 s).
 `rbuild` rsyncs the tree with `--delete`: edits made on the build server are wiped by
-the next call. `release` ≠ shipped binary: Linux ships `[profile.dist]` (fat LTO);
-benchmark with `rbuild --faithful lang` or `scripts/bench.sh`.
+the next call. `release` ≠ shipped binary: Linux ships `[profile.dist]` (fat LTO),
+profile-guided on amd64 (`scripts/pgo/build.sh`; weekly in `pgo.yml`);
+benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a profile).
 
 ## A green run is not proof — known blind spots
 

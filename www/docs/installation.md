@@ -88,6 +88,11 @@ cargo install --path . --locked --profile dist   # binary in target/dist/
 cargo install solilang --locked --profile dist   # same, from crates.io
 ```
 
+The published Linux x86-64 binary is also profile-guided, which takes about 10 %
+off the CPU time of a request. `scripts/pgo/build.sh x86_64-unknown-linux-gnu`
+makes the same build from a clone. It needs a SoliDB on port 16745, Python 3 and
+`rustup component add llvm-tools`.
+
 To shrink the binary (and baseline RSS) when you only need SoliDB, drop optional
 subsystems at build time — see [Configuration → Slim binary](configuration.md#slim-binary-cargo-features):
 

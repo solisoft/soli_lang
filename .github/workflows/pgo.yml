@@ -1,0 +1,45 @@
+name: PGO
+
+# The release's profile-guided Linux build and the checks on its binary, without
+# publishing anything: a release must not be the first run of a changed recipe,
+# toolchain or training app.
+on:
+  schedule:
+    - cron: '0 4 * * 2'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/pgo/**'
+      - 'scripts/ci/check_binary.sh'
+      - 'scripts/ci/start_soli*.sh'
+      - '.github/workflows/pgo.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pgo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: llvm-tools
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libssl-dev pkg-config
+      - name: Start SoliDB and SoliKV
+        run: |
+          scripts/ci/start_solidb.sh
+          scripts/ci/start_solikv.sh
+      - name: Build, profile-guided
+        run: scripts/pgo/build.sh x86_64-unknown-linux-gnu
+      - name: Specs and engine sweeps on the binary
+        run: scripts/ci/check_binary.sh target/x86_64-unknown-linux-gnu/dist/soli

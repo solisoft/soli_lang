@@ -84,6 +84,11 @@ soli --version</code></pre>
         but takes several minutes longer to build on one core. Use it for a production or benchmark build:
     </p>
     <pre data-filename="Terminal"><code class="language-bash text-sm">cargo install --path . --locked --profile dist   # or: cargo install solilang --locked --profile dist</code></pre>
+    <p class="text-gray-400 mt-4 mb-2 text-sm">
+        The published Linux x86-64 binary is also profile-guided, which takes about 10&nbsp;% off the CPU time of a request.
+        <code class="text-amber-300">scripts/pgo/build.sh x86_64-unknown-linux-gnu</code> makes the same build from a clone. It needs a
+        SoliDB on port 16745, Python&nbsp;3 and <code class="text-amber-300">rustup component add llvm-tools</code>.
+    </p>
 
     <p class="text-gray-400 mt-4 mb-2 text-sm">
         To shrink the binary when you only need SoliDB, drop optional subsystems at build time
