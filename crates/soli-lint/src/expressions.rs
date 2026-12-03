@@ -78,6 +78,7 @@ impl Linter {
             ExprKind::Grouping(inner) => self.lint_expr(inner),
 
             ExprKind::Call { callee, arguments } => {
+                rules::reflex::check_return_in_block(callee, arguments, &mut self.diagnostics);
                 self.lint_expr(callee);
                 self.lint_arguments(arguments);
             }

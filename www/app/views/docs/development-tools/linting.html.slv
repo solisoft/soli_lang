@@ -191,6 +191,11 @@ end</code></pre>
             </div>
 
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <code class="text-amber-400 font-mono text-sm">smell/return-in-block</code>
+                <p class="text-gray-400 mt-2"><code>return value</code> in the block of <code>each</code>, <code>each_with_index</code>, <code>times</code>, <code>upto</code>&hellip;: it leaves the block, not the method, and the loop goes on. Write a <code>for</code> loop, or <code>.find</code> / <code>.any?</code>.</p>
+            </div>
+
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-amber-400 font-mono text-sm">smell/empty-catch</code>
                 <p class="text-gray-400 mt-2">Catch blocks should not be empty. Silently swallowing errors hides bugs.</p>
                 <pre class="mt-3"><code class="language-soli text-sm"># Bad - error silently ignored

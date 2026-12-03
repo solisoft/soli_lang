@@ -985,14 +985,13 @@ pub fn serve_folder_with_options_and_hooks(
     boot_trace("controllers loaded");
 
     // Populate the controller metadata registry (before/after hooks, layout,
-    // inheritance) by textually scanning `app/controllers/*.sl`. Without this,
-    // `execute_before_actions`/`execute_after_actions` see no registered hooks
-    // and silently skip them.
-    if let Err(e) =
-        crate::interpreter::builtins::controller::registry::scan_controllers(&controllers_dir)
-    {
-        eprintln!("Warning: Failed to scan controller metadata: {}", e);
-    }
+    // inheritance) from `app/controllers/*.sl`. A hook that cannot be read
+    // stops the boot: the actions it guards would be open.
+    crate::interpreter::builtins::controller::registry::scan_controllers(&controllers_dir)
+        .map_err(|message| RuntimeError::General {
+            message,
+            span: Span::default(),
+        })?;
     boot_trace("controller metadata scanned");
 
     // Load engines (if config/engines.sl exists)
@@ -5584,37 +5583,6 @@ fn call_handler(
     }
 }
 
-// Thread-local cache of controllers that have before/after action hooks.
-// None means not yet initialized; Some(set) means we've checked the registry.
-thread_local! {
-    static CONTROLLERS_WITH_HOOKS: RefCell<Option<std::collections::HashSet<String>>> = const { RefCell::new(None) };
-}
-
-/// Check if a controller has hooks, using thread-local cache to avoid RwLock reads.
-fn controller_has_hooks(controller_key: &str) -> bool {
-    CONTROLLERS_WITH_HOOKS.with(|cache| {
-        let cached = cache.borrow();
-        if let Some(ref set) = *cached {
-            return set.contains(controller_key);
-        }
-        drop(cached);
-
-        // Build cache from registry (once per thread)
-        let set = CONTROLLER_REGISTRY.read(|registry| {
-            let mut set = std::collections::HashSet::new();
-            for (key, info) in registry.all().iter().map(|i| (&i.class_name, i)) {
-                if !info.before_actions.is_empty() || !info.after_actions.is_empty() {
-                    set.insert(key.clone());
-                }
-            }
-            set
-        });
-        let has_hooks = set.contains(controller_key);
-        *cache.borrow_mut() = Some(set);
-        has_hooks
-    })
-}
-
 /// Call an OOP controller action (controller#action).
 /// Returns Some(ResponseData) if handled, None if not an OOP controller.
 fn call_oop_controller_action(
@@ -5671,12 +5639,14 @@ fn call_oop_controller_action(
         ));
     }
 
-    // Only read controller info from registry if controller has hooks (avoids RwLock per request)
-    let controller_info = if controller_has_hooks(controller_key) {
-        CONTROLLER_REGISTRY.read(|registry| registry.get(controller_key).cloned())
-    } else {
-        None
-    };
+    // Read at each request: a worker that remembered which controllers have
+    // hooks went on without one added by a reload.
+    let controller_info = CONTROLLER_REGISTRY.read(|registry| {
+        registry
+            .get(controller_key)
+            .filter(|info| !info.before_actions.is_empty() || !info.after_actions.is_empty())
+            .cloned()
+    });
 
     // Extract request components - pass by reference where possible
     let params = get_hash_field(request_hash, "params").unwrap_or(Value::Null);
@@ -6184,7 +6154,7 @@ fn execute_before_actions(
         );
         let answered = match &result {
             Ok(_) => true,
-            Err(e) => raised_response(&RuntimeError::new(e.clone(), Span::default())).is_some(),
+            Err(e) => raised_response(e).is_some(),
         };
         if settle_engine_divergence(answered) {
             crate::interpreter::builtins::controller::registry::demote_hook_function(
@@ -6200,14 +6170,13 @@ fn execute_before_actions(
                 }
             }
             Err(e) => {
-                if let Some(resp) = raised_response(&RuntimeError::new(e.clone(), Span::default()))
-                {
+                if let Some(resp) = raised_response(&e) {
                     return Some(resp);
                 }
                 return Some(ResponseData {
                     status: 500,
                     headers: vec![],
-                    body: format!("Before action error: {}", e).into(),
+                    body: format!("Before action error: Handler execution error: {}", e).into(),
                 });
             }
         }
@@ -6280,7 +6249,7 @@ fn execute_after_actions(
             after_action.source_line,
             &[req.clone(), response_value.clone()],
         ) {
-            Some(result) => result.map_err(|e| format!("After handler execution error: {}", e)),
+            Some(result) => result,
             None => {
                 let result =
                     crate::interpreter::builtins::controller::registry::execute_after_handler_source(
@@ -6292,9 +6261,7 @@ fn execute_after_actions(
                     );
                 let answered = match &result {
                     Ok(_) => true,
-                    Err(e) => {
-                        raised_response(&RuntimeError::new(e.clone(), Span::default())).is_some()
-                    }
+                    Err(e) => raised_response(e).is_some(),
                 };
                 if settle_engine_divergence(answered) {
                     crate::interpreter::builtins::controller::registry::demote_hook_function(
@@ -6313,7 +6280,7 @@ fn execute_after_actions(
                 }
             }
             Err(e) => {
-                eprintln!("After action error: {}", e);
+                eprintln!("After action error: After handler execution error: {}", e);
             }
         }
     }

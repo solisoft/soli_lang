@@ -55,6 +55,7 @@ pub use soli_lint::api_docs;
 #[allow(clippy::module_inception)]
 pub mod controller;
 pub mod registry;
+mod static_config;
 
 pub use controller::register_controller_builtins;
 pub use registry::CONTROLLER_REGISTRY;

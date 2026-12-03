@@ -258,14 +258,19 @@ pub(crate) fn swapcase_string(s: &str) -> String {
 ///
 /// Base 10 keeps the long-standing lenient behaviour — trailing junk and a
 /// float-looking string still yield a number (`"4.88".to_i()` is 4), and
-/// anything unparseable is 0, as Ruby does. Other bases parse strictly, since
-/// there is no float form to fall back on.
+/// anything unparseable is 0, as Ruby does, and a number past an Int is the
+/// nearest one: it is what reads a request's parameters. Other bases raise for
+/// a number past an Int: its 64th bit made `random_hex(8).to_i(16)` a 0 half
+/// of the time.
 pub(crate) fn parse_to_int(s: &str, base: Option<u32>) -> Result<i64, String> {
     let trimmed = s.trim();
     match base {
         None | Some(10) => Ok(trimmed
             .parse::<i64>()
             .or_else(|_| trimmed.replace(',', ".").parse::<f64>().map(|f| f as i64))
+            // `inf` and `nan` parse as floats, and are words.
+            .ok()
+            .filter(|_| trimmed.bytes().any(|b| b.is_ascii_digit()))
             .unwrap_or(0)),
         Some(b) if (2..=36).contains(&b) => {
             let (negative, digits) = match trimmed.strip_prefix('-') {
@@ -288,8 +293,19 @@ pub(crate) fn parse_to_int(s: &str, base: Option<u32>) -> Result<i64, String> {
                     .unwrap_or(digits),
                 _ => digits,
             };
-            let value = i64::from_str_radix(digits, b).unwrap_or(0);
-            Ok(if negative { -value } else { value })
+            if digits.starts_with(['-', '+']) {
+                return Ok(0);
+            }
+            let sign = if negative { "-" } else { "" };
+            use std::num::IntErrorKind::{NegOverflow, PosOverflow};
+            match i64::from_str_radix(&format!("{sign}{digits}"), b) {
+                Ok(n) => Ok(n),
+                Err(e) if matches!(e.kind(), PosOverflow | NegOverflow) => Err(format!(
+                    "integer overflow: '{trimmed}' in base {b} does not fit in an Int (64 bits)"
+                )),
+                // ignored: not a number, which `to_i` reads as 0
+                Err(_) => Ok(0),
+            }
         }
         Some(b) => Err(format!("to_i base must be between 2 and 36, got {b}")),
     }
@@ -1928,6 +1944,44 @@ mod tests {
         assert_eq!(parse_to_int("  7  ", None), Ok(7));
         assert_eq!(parse_to_int("abc", None), Ok(0));
         assert_eq!(parse_to_int("", None), Ok(0));
+    }
+
+    #[test]
+    fn to_i_raises_past_an_int_in_another_base() {
+        use super::parse_to_int;
+        assert_eq!(parse_to_int("7fffffffffffffff", Some(16)), Ok(i64::MAX));
+        assert_eq!(parse_to_int("-8000000000000000", Some(16)), Ok(i64::MIN));
+        for (text, base) in [
+            ("8000000000000000", 16),
+            ("-8000000000000001", 16),
+            ("0xffffffffffffffff", 16),
+            ("1000000000000000000000", 8),
+        ] {
+            assert_eq!(
+                parse_to_int(text, Some(base)),
+                Err(format!(
+                    "integer overflow: '{text}' in base {base} does not fit in an Int (64 bits)"
+                ))
+            );
+        }
+        for text in ["--5", "-+5", "+-5", "0x-5", "zz", "-", ""] {
+            assert_eq!(parse_to_int(text, Some(16)), Ok(0), "{text}");
+        }
+    }
+
+    #[test]
+    fn to_i_reads_the_nearest_int_in_base_ten() {
+        use super::parse_to_int;
+        for (text, n) in [
+            ("99999999999999999999", i64::MAX),
+            ("-99999999999999999999", i64::MIN),
+            ("1e30", i64::MAX),
+            ("inf", 0),
+            ("-Infinity", 0),
+            ("NaN", 0),
+        ] {
+            assert_eq!(parse_to_int(text, None), Ok(n), "{text}");
+        }
     }
 
     #[test]

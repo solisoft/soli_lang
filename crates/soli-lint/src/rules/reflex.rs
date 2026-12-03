@@ -1,7 +1,7 @@
 //! Habits from Ruby and JavaScript that run without an error in Soli and do
 //! something else: a condition on a value that is always true, a range one
-//! off its collection's length, and `Model.create`, which returns a record whether or
-//! not it was saved.
+//! off its collection's length, `Model.create`, which returns a record whether or
+//! not it was saved, and a `return` that leaves a block, not its method.
 //!
 //! Each rule keeps to shapes whose result is wrong as written.
 
@@ -14,6 +14,19 @@ use soli_syntax::span::Span;
 pub const ALWAYS_TRUE: &str = "smell/always-true";
 pub const RANGE_END: &str = "smell/range-end";
 pub const CREATE_IS_TRUTHY: &str = "smell/create-is-truthy";
+pub const RETURN_IN_BLOCK: &str = "smell/return-in-block";
+
+/// The calls that drop what their block answers.
+const DROPS_ITS_BLOCK: [&str; 8] = [
+    "each",
+    "each_key",
+    "each_value",
+    "each_with_index",
+    "find_each",
+    "times",
+    "upto",
+    "downto",
+];
 
 fn warn(rule: &'static str, message: String, span: Span, out: &mut Vec<LintDiagnostic>) {
     out.push(LintDiagnostic {
@@ -38,6 +51,73 @@ pub fn check_always_true(condition: &Expr, out: &mut Vec<LintDiagnostic>) {
                 out,
             );
         }
+    }
+}
+
+/// `xs.each do |x| return x if … end`: the value goes nowhere, and the loop
+/// goes on. A bare `return` is left alone: it is how some write `next`.
+pub fn check_return_in_block(callee: &Expr, arguments: &[Argument], out: &mut Vec<LintDiagnostic>) {
+    let (ExprKind::Member { name, .. } | ExprKind::SafeMember { name, .. }) = &callee.kind else {
+        return;
+    };
+    if !DROPS_ITS_BLOCK.contains(&name.as_str()) {
+        return;
+    }
+    let block = arguments.iter().rev().find_map(|argument| match argument {
+        Argument::Positional(e) | Argument::Block(e) => match &e.kind {
+            ExprKind::Lambda { body, .. } => Some(body),
+            _ => None,
+        },
+        _ => None,
+    });
+    let Some(body) = block else { return };
+    for stmt in body.iter() {
+        check_returns(name, stmt, out);
+    }
+}
+
+fn check_returns(call: &str, stmt: &Stmt, out: &mut Vec<LintDiagnostic>) {
+    match &stmt.kind {
+        StmtKind::Return(Some(_)) => warn(
+            RETURN_IN_BLOCK,
+            format!(
+                "this `return` leaves the block, not the method, and `{call}` goes on — write \
+                 a `for` loop, or `.find` / `.any?`"
+            ),
+            stmt.span,
+            out,
+        ),
+        StmtKind::Block(stmts) => stmts.iter().for_each(|s| check_returns(call, s, out)),
+        StmtKind::If {
+            then_branch,
+            else_branch,
+            ..
+        }
+        | StmtKind::Unless {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            check_returns(call, then_branch, out);
+            if let Some(branch) = else_branch {
+                check_returns(call, branch, out);
+            }
+        }
+        StmtKind::While { body, .. } | StmtKind::For { body, .. } => check_returns(call, body, out),
+        StmtKind::Try {
+            try_block,
+            catch_clauses,
+            finally_block,
+        } => {
+            check_returns(call, try_block, out);
+            for clause in catch_clauses {
+                check_returns(call, &clause.body, out);
+            }
+            if let Some(block) = finally_block {
+                check_returns(call, block, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -406,6 +486,60 @@ def f(attrs)
 end
 "##;
         assert_eq!(lines(super::CREATE_IS_TRUTHY, src)?, [4, 7]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_value_returned_from_a_block_that_drops_it_is_flagged() -> Result<(), String> {
+        let src = r##"
+def f(xs, h)
+  xs.each do |x|
+    return "early" if x == 1
+  end
+  xs.each { |x| return x unless x > 2 }
+  h.each do |k, v|
+    if k == "a"
+      v.times { |i| print(i) }
+    else
+      while true
+        return v
+      end
+    end
+    begin
+      risky(k)
+    rescue e
+      return e
+    ensure
+      return 1
+    end
+    for i in v
+      return i
+    end
+  end
+  xs.each(fn(x) { return x })
+  3&.times() { |i| return i }
+  nil
+end
+
+def fine(xs)
+  for x in xs
+    return x if x > 1
+  end
+  xs.each do |x|
+    return if x > 1
+    g = fn(y) { return y }
+    xs.map { |z| return z }
+  end
+  xs.map { |x| return 1 if x > 1; 2 }
+  xs.find { |x| return true }
+  xs.each
+  each { |x| return x }
+end
+"##;
+        assert_eq!(
+            lines(super::RETURN_IN_BLOCK, src)?,
+            [4, 6, 12, 18, 20, 23, 26, 27]
+        );
         Ok(())
     }
 }

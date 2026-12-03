@@ -490,7 +490,8 @@ pub fn primitive_method_zero_arg(receiver: &Value, mid: MethodId) -> Option<Valu
         },
         Value::Decimal(d) => match mid {
             38 | 59 => Some(Value::String(d.0.to_string().into())),
-            39 | 60 => Some(Value::Int(d.0.to_i64().unwrap_or(0))),
+            // Past an Int, the general path raises.
+            39 | 60 => d.0.to_i64().map(Value::Int),
             40 | 61 => Some(Value::Float(d.to_f64())),
             41 => Some(Value::String("decimal".into())),
             42 | 43 => Some(Value::Bool(false)),

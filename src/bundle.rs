@@ -289,20 +289,13 @@ impl BundleBuilder {
                         }
                         segments.join("/")
                     };
-                    let info =
+                    let (info, parent) =
                         crate::interpreter::builtins::controller::registry::parse_controller_source(
                             &source, file_name, &route_key,
                         )
                         .map_err(|e| format!("{}: {}", path, e))?;
-                    if let Some(parent) =
-                        crate::interpreter::builtins::controller::registry::extract_superclass_name(
-                            &source,
-                        )
-                    {
-                        if parent != "Controller" {
-                            meta.controller_superclasses
-                                .insert(info.name.clone(), parent);
-                        }
+                    if let Some(parent) = parent {
+                        meta.controller_superclasses.insert(route_key, parent);
                     }
                     meta.controllers.push(info);
                 }
@@ -557,7 +550,7 @@ pub struct BundleMeta {
     /// they are executed per-request from source (documented v1 limitation).
     #[serde(default)]
     pub controllers: Vec<crate::interpreter::builtins::controller::controller::ControllerInfo>,
-    /// Controller class → parent class, for hook/layout inheritance.
+    /// Controller route key → parent class, for hook/layout inheritance.
     #[serde(default)]
     pub controller_superclasses: HashMap<String, String>,
 }

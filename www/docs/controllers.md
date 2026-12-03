@@ -48,7 +48,7 @@ end
 
 ### Static Configuration Block
 
-Configure controllers using a `static { ... }` block. The `static { ... }` block and the hook function bodies require brace syntax (the controller registry parses them textually):
+Configure controllers using a `static { ... }` block (with braces). A hook is a function written in place, `fn(req) { … }`; one that cannot be read (`this.before_action = guard`) stops the boot, and under `--dev` closes the controller: an action never runs without its guard. Several `this.before_action = …` all run, in order:
 
 ```soli
 class ApplicationController < Controller
@@ -216,7 +216,7 @@ this.before_action = fn(req) {
 }
 ```
 
-A `forbidden()` or a `Model.find` miss raised inside a before_action (or a middleware) answers 403 / 404, exactly as it does inside an action.
+A `forbidden()`, a `Model.find` miss or a `DomainError` raised inside a before_action (or a middleware) answers 403 / 404 / its `http_status`, exactly as it does inside an action.
 
 ### After Actions
 

@@ -42,10 +42,20 @@ pub(crate) fn call_decimal_method_impl(
     }
 }
 
+/// The Int of a whole decimal: one past it raises, as Int arithmetic does.
+pub(crate) fn decimal_to_int(whole: rust_decimal::Decimal, span: Span) -> RuntimeResult<Value> {
+    use rust_decimal::prelude::ToPrimitive;
+    whole.to_i64().map(Value::Int).ok_or_else(|| {
+        RuntimeError::type_error(
+            format!("integer overflow: {whole} does not fit in an Int"),
+            span,
+        )
+    })
+}
+
 fn decimal_round(d: &DecimalValue, arguments: &[Value], span: Span) -> RuntimeResult<Value> {
-    use rust_decimal::prelude::*;
     if arguments.is_empty() {
-        return Ok(Value::Int(d.0.round().to_i64().unwrap_or(0)));
+        return decimal_to_int(d.0.round(), span);
     }
     if arguments.len() != 1 {
         return Err(RuntimeError::wrong_arity(1, arguments.len(), span));

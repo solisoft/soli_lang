@@ -481,7 +481,8 @@ end</code></pre>
                     <li><code>status</code> must be an <code>Int</code> between 100 and 599; anything else raises an ordinary error (500).</li>
                     <li><code>return halt(...)</code> still works &mdash; the raise happens before the <code>return</code>.</li>
                     <li><code>try</code>/<code>catch</code> and postfix <code>rescue</code> catch it like any other raise (the caught value is the message).</li>
-                    <li><code>forbidden()</code> and a <code>Model.find</code> miss raised inside a <code>before_action</code> or a middleware answer 403 / 404, exactly as inside an action.</li>
+                    <li><code>forbidden()</code>, a <code>Model.find</code> miss and a <code>DomainError</code> raised inside a <code>before_action</code> or a middleware answer 403 / 404 / its <code>http_status</code>, exactly as inside an action.</li>
+                    <li>A hook is a function written in place, <code>fn(req) &lbrace; … }</code>. One that cannot be read (<code>this.before_action = guard</code>) stops the boot, and under <code>--dev</code> closes the controller: an action never runs without its guard. Several <code>this.before_action = …</code> all run, in order.</li>
                 </ul>
                 <p class="text-gray-500 text-xs mt-3">Before, <code>halt</code> <em>returned</em> a response hash: only <code>return halt(...)</code> stopped anything, and a bare <code>halt(...)</code> statement fell through while the action carried on.</p>
             </div>

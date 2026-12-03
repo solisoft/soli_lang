@@ -12,10 +12,13 @@ use std::path::Path;
 use std::rc::Rc;
 
 use super::controller::{AfterAction, BeforeAction, ControllerAction, ControllerInfo, LayoutRule};
+use super::static_config;
+use crate::error::RuntimeError;
 use crate::interpreter::builtins::template as template_module;
 use crate::interpreter::value::{Function, Instance, Value};
 use crate::interpreter::Interpreter;
 use crate::serve::tenant::TenantValue;
+use crate::span::Span;
 
 // Global registry of all controllers.
 // Uses RwLock to allow concurrent reads (most operations) while only blocking for writes.
@@ -97,9 +100,25 @@ impl ControllerRegistry {
         self.controllers.get(&route_key).filter(|c| c.name == short)
     }
 
-    /// Get a mutable reference to a controller by its full name.
-    pub fn get_by_name_mut(&mut self, name: &str) -> Option<&mut ControllerInfo> {
-        self.controllers.values_mut().find(|c| c.name == name)
+    /// The controller that `parent` names in the file of route key `key`: the
+    /// one of its own namespace first, then of the namespaces around it.
+    fn parent_of(&self, key: &str, parent: &str) -> Option<&ControllerInfo> {
+        if let Some(resource) = parent.strip_suffix("Controller") {
+            let resource = snake_case(resource);
+            let mut namespace = key;
+            while let Some((outer, _)) = namespace.rsplit_once('/') {
+                let found = self.controllers.get(&format!("{outer}/{resource}"));
+                if let Some(found) = found.filter(|c| c.name == parent) {
+                    return Some(found);
+                }
+                namespace = outer;
+            }
+            let found = self.controllers.get(&resource);
+            if let Some(found) = found.filter(|c| c.name == parent) {
+                return Some(found);
+            }
+        }
+        self.get_by_name(parent)
     }
 
     /// Get all controllers.
@@ -133,6 +152,10 @@ fn snake_case(name: &str) -> String {
 
 /// Scan controllers directory and register all controllers.
 /// After registration, inherits before/after actions and layout from parent controllers.
+///
+/// A controller whose hooks cannot be read answers an error for every action,
+/// and the scan fails once the others are registered: a guard that is not
+/// understood closes the page.
 pub fn scan_controllers(controllers_dir: &Path) -> Result<(), String> {
     // Protected bundles ship binary ASTs — the source text this scan
     // scrapes no longer exists. The registry info was precomputed at build
@@ -149,84 +172,74 @@ pub fn scan_controllers(controllers_dir: &Path) -> Result<(), String> {
         }
     }
 
+    let mut superclasses: HashMap<String, String> = HashMap::new(); // route key -> parent class
+    let mut refused: Vec<String> = Vec::new();
+    let scanned = controller_files(controllers_dir)?;
     CONTROLLER_REGISTRY.write(|registry| {
-        if !crate::platform::fs::exists(controllers_dir) {
-            return Ok(());
-        }
-
-        // Track superclass relationships for inheritance resolution
-        let mut superclass_map: HashMap<String, String> = HashMap::new(); // class_name -> parent_class_name
-
-        fn walk(
-            dir: &Path,
-            root: &Path,
-            registry: &mut ControllerRegistry,
-            superclass_map: &mut HashMap<String, String>,
-        ) -> Result<(), String> {
-            for entry in crate::platform::fs::read_dir(dir).map_err(|e| e.to_string())? {
-                let entry = entry.map_err(|e| e.to_string())?;
-                let path = entry.path();
-
-                if crate::platform::fs::is_dir(&path) {
-                    walk(&path, root, registry, superclass_map)?;
-                    continue;
-                }
-
-                if crate::platform::fs::is_file(&path)
-                    && path.extension().is_some_and(|ext| ext == "sl")
-                {
-                    if let Some(file_name) = path.file_stem().and_then(|n| n.to_str()) {
-                        // Skip non-controller files
-                        if !file_name.ends_with("_controller") {
-                            continue;
-                        }
-
-                        // Build the registry key from the path relative to the
-                        // controllers root, using `/` separators — matching the
-                        // route handler key (e.g. `admin/categories`). Deriving
-                        // the key from the class name instead produced
-                        // `admin_categories`, which silently broke before_action
-                        // lookups for any controller in a subdirectory.
-                        let route_key = relative_route_key(&path, root);
-
-                        match parse_controller_file(&path, file_name, &route_key) {
-                            Ok(info) => {
-                                if let Ok(source) = crate::platform::fs::read_to_string(&path) {
-                                    if let Some(parent) = extract_superclass_name(&source) {
-                                        if parent != "Controller" {
-                                            superclass_map.insert(info.name.clone(), parent);
-                                        }
-                                    }
-                                }
-
-                                registry.register(info);
-                            }
-                            Err(e) => {
-                                eprintln!(
-                                    "Warning: Failed to parse controller {}: {}",
-                                    path.display(),
-                                    e
-                                );
-                            }
-                        }
+        for path in scanned {
+            let Some(file_name) = path.file_stem().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let key = relative_route_key(&path, controllers_dir);
+            let read = crate::platform::fs::read_to_string(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|source| parse_controller_source(&source, file_name, &key));
+            match read {
+                Ok((info, parent)) => {
+                    if let Some(parent) = parent {
+                        superclasses.insert(key, parent);
                     }
+                    registry.register(info);
+                }
+                Err(e) => {
+                    let error = format!("{}: {e}", path.display());
+                    let name = format!("{}Controller", to_class_name(file_name));
+                    registry.register(closed(&name, &key, &error));
+                    refused.push(error);
                 }
             }
-            Ok(())
         }
-
-        walk(
-            controllers_dir,
-            controllers_dir,
-            registry,
-            &mut superclass_map,
-        )?;
-
-        // Inherit before/after actions and layout from parent controllers
-        resolve_controller_inheritance(registry, &superclass_map);
-
+        resolve_controller_inheritance(registry, &superclasses);
+    });
+    if refused.is_empty() {
         Ok(())
-    })
+    } else {
+        Err(refused.join("\n"))
+    }
+}
+
+/// The `*_controller.sl` files under `dir`.
+fn controller_files(dir: &Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut found = Vec::new();
+    if !crate::platform::fs::exists(dir) {
+        return Ok(found);
+    }
+    for entry in crate::platform::fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if crate::platform::fs::is_dir(&path) {
+            found.extend(controller_files(&path)?);
+        } else if path.extension().is_some_and(|ext| ext == "sl")
+            && path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with("_controller"))
+        {
+            found.push(path);
+        }
+    }
+    Ok(found)
+}
+
+/// A controller none of whose actions runs: each answers `error`.
+fn closed(name: &str, route_key: &str, error: &str) -> ControllerInfo {
+    let mut info = ControllerInfo::new(name, route_key);
+    let message = serde_json::Value::from(error.replace("#{", "# {"));
+    info.before_actions.push(BeforeAction {
+        actions: Vec::new(),
+        handler_source: format!("fn(req) {{ throw {message} }}"),
+        source_line: 1,
+    });
+    info
 }
 
 /// Resolve inheritance: copy before/after actions and layout from parent controllers
@@ -242,6 +255,8 @@ type InheritedHooks = (
 
 fn resolve_controller_inheritance(
     registry: &mut ControllerRegistry,
+    // Route key -> parent class: two controllers of one name, in two
+    // namespaces, have each their own parent.
     superclass_map: &HashMap<String, String>,
 ) {
     // Collect inherited hooks by walking each child's whole ancestor chain
@@ -251,22 +266,22 @@ fn resolve_controller_inheritance(
     // differently from one boot to the next.
     let mut inherited: HashMap<String, InheritedHooks> = HashMap::new();
 
-    for child_name in superclass_map.keys() {
+    for child_key in superclass_map.keys() {
         // Nearest ancestor first; stops at a class the registry does not
         // know (`Controller`, a plain class) or on a cycle.
         let mut ancestors: Vec<&ControllerInfo> = Vec::new();
-        let mut seen: Vec<&str> = vec![child_name.as_str()];
-        let mut current = superclass_map.get(child_name);
-        while let Some(parent_name) = current {
-            if seen.contains(&parent_name.as_str()) {
+        let mut seen: Vec<&str> = vec![child_key.as_str()];
+        let mut key = child_key;
+        while let Some(parent_info) = superclass_map
+            .get(key)
+            .and_then(|parent| registry.parent_of(key, parent))
+        {
+            if seen.contains(&parent_info.class_name.as_str()) {
                 break;
             }
-            let Some(parent_info) = registry.get_by_name(parent_name) else {
-                break;
-            };
             ancestors.push(parent_info);
-            seen.push(parent_name.as_str());
-            current = superclass_map.get(parent_name);
+            key = &parent_info.class_name;
+            seen.push(key);
         }
         if ancestors.is_empty() {
             continue;
@@ -286,16 +301,16 @@ fn resolve_controller_inheritance(
             .collect();
 
         inherited.insert(
-            child_name.clone(),
+            child_key.clone(),
             (before_actions, after_actions, layout, action_layouts),
         );
     }
 
     // Apply inherited hooks to child controllers
-    for (child_name, (parent_before, parent_after, parent_layout, parent_action_layouts)) in
+    for (child_key, (parent_before, parent_after, parent_layout, parent_action_layouts)) in
         inherited
     {
-        if let Some(child_info) = registry.get_by_name_mut(&child_name) {
+        if let Some(child_info) = registry.controllers.get_mut(&child_key) {
             // Prepend parent before_actions (parent hooks run first)
             let mut combined = parent_before;
             combined.append(&mut child_info.before_actions);
@@ -319,7 +334,10 @@ fn resolve_controller_inheritance(
     }
 }
 
-/// Parse a controller file and extract metadata.
+/// The metadata of a controller file, and the class its class extends (unless
+/// it is `Controller`). Also used at BUILD time by `soli build --protect`
+/// (src/bundle.rs) to precompute the registry info of sources that ship as
+/// binary ASTs.
 ///
 /// `route_key` is the routing key the framework expects on lookups (e.g.
 /// `admin/categories` for `app/controllers/admin/categories_controller.sl`).
@@ -327,41 +345,35 @@ fn resolve_controller_inheritance(
 /// uses — deriving from the class name produces `admin_categories`, which
 /// silently breaks `before_action`/`after_action` resolution for nested
 /// controllers.
-fn parse_controller_file(
-    path: &Path,
-    file_name: &str,
-    route_key: &str,
-) -> Result<ControllerInfo, String> {
-    let source = crate::platform::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    parse_controller_source(&source, file_name, route_key)
-}
-
-/// Source-text variant of `parse_controller_file`. Also used at BUILD time
-/// by `soli build --protect` (src/bundle.rs) to precompute the registry info
-/// that can no longer be scraped once sources ship as binary ASTs.
 pub(crate) fn parse_controller_source(
     source: &str,
     file_name: &str,
     route_key: &str,
-) -> Result<ControllerInfo, String> {
-    // Controller class name (e.g., "posts_controller" -> "PostsController")
-    let class_name = to_class_name(file_name);
-
-    // Extract class name from file (e.g., "class PostsController extends Controller")
-    let actual_class_name = extract_class_name(source).unwrap_or_else(|| class_name.clone());
-
-    let mut info = ControllerInfo::new(&actual_class_name, route_key);
-
-    // Parse static block for configuration
-    parse_controller_static_block(source, &mut info)?;
+) -> Result<(ControllerInfo, Option<String>), String> {
+    let tokens = crate::lexer::Scanner::new(source)
+        .scan_tokens()
+        .map_err(|e| e.to_string())?;
+    let program = crate::parser::Parser::new(tokens)
+        .parse()
+        .map_err(|e| e.to_string())?;
+    let expected = format!("{}Controller", to_class_name(file_name));
+    let class = static_config::controller_class(&program, &expected);
+    let name = class.map_or_else(|| to_class_name(file_name), |class| class.name.clone());
+    let mut info = ControllerInfo::new(&name, route_key);
+    if let Some(class) = class {
+        static_config::read(source, class, &mut info)?;
+    }
 
     // Extract public methods (actions)
-    extract_actions(source, &actual_class_name, &mut info);
+    extract_actions(source, &name, &mut info);
 
     // OpenAPI doc comments and `permit` body shapes, for /openapi.json.
     info.docs = super::api_docs::extract_action_docs(source);
 
-    Ok(info)
+    let parent = class
+        .and_then(|class| class.superclass.clone())
+        .filter(|parent| parent != "Controller");
+    Ok((info, parent))
 }
 
 /// Compute the registry/route key for a controller file relative to the
@@ -385,7 +397,7 @@ fn relative_route_key(path: &Path, root: &Path) -> String {
     segments.join("/")
 }
 
-/// Convert "posts_controller" to "PostsController"
+/// Convert "posts_controller" to "Posts"
 fn to_class_name(file_name: &str) -> String {
     let without_suffix = file_name.strip_suffix("_controller").unwrap_or(file_name);
 
@@ -402,470 +414,6 @@ fn to_class_name(file_name: &str) -> String {
         }
     }
     result
-}
-
-/// Extract the class name from "class X extends Controller"
-fn extract_class_name(source: &str) -> Option<String> {
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if let Some(after_class) = trimmed.strip_prefix("class ") {
-            // Parse "class ClassName extends ..."
-            let class_name = if let Some(pos) = after_class.find(" extends ") {
-                &after_class[..pos]
-            } else if let Some(pos) = after_class.find(' ') {
-                &after_class[..pos]
-            } else {
-                after_class
-            };
-            return Some(class_name.trim().to_string());
-        }
-    }
-    None
-}
-
-/// Extract the superclass name from "class X extends SuperClass"
-pub(crate) fn extract_superclass_name(source: &str) -> Option<String> {
-    for line in source.lines() {
-        let trimmed = line.trim();
-        if let Some(after_class) = trimmed.strip_prefix("class ") {
-            if let Some(pos) = after_class.find(" extends ") {
-                let after_extends = &after_class[pos + 9..];
-                return after_extends
-                    .split_whitespace()
-                    .next()
-                    .map(|s| s.to_string());
-            }
-            if let Some(pos) = after_class.find(" < ") {
-                let after_lt = &after_class[pos + 3..];
-                return after_lt.split_whitespace().next().map(|s| s.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Parse the static block for controller configuration.
-fn parse_controller_static_block(source: &str, info: &mut ControllerInfo) -> Result<(), String> {
-    // Find static { ... } block, along with the file line where its body
-    // starts. We need that offset so each extracted hook's `source_line`
-    // (line of `fn` within the static block) can be translated back to the
-    // original file's line — which is what coverage hits must be attributed
-    // to.
-    let (static_block, body_start_line) = extract_static_block_with_line(source)?;
-
-    if static_block.is_empty() {
-        return Ok(());
-    }
-
-    // `extract_function_source` returns a 1-based line counted within the
-    // static block; adding `body_start_line - 1` shifts it into file-line
-    // space.
-    let line_shift = body_start_line.saturating_sub(1);
-
-    // Parse this.layout = "..." (the controller-wide default)
-    if let Some(layout) = extract_quoted_value(&static_block, "this.layout") {
-        info.layout = Some(layout);
-    }
-
-    // Parse this.layout("name", only: [:a, :b]) / except: [:c] — per-action
-    // overrides. May appear multiple times; checked in order, first match wins.
-    for rule in extract_all_layout_rules(&static_block) {
-        info.action_layouts.push(rule);
-    }
-
-    // Parse this.before_action = fn(req) { ... }
-    if let Some((handler_source, local_line)) =
-        extract_function_source(&static_block, "this.before_action")
-    {
-        info.before_actions.push(BeforeAction {
-            actions: Vec::new(), // Empty = all actions
-            handler_source,
-            source_line: local_line + line_shift,
-        });
-    }
-
-    // Parse this.before_action(:action1, :action2) = fn(req) { ... } — may appear multiple times
-    for (actions, handler_source, local_line) in
-        extract_all_action_specific_function_sources(&static_block, "this.before_action")
-    {
-        info.before_actions.push(BeforeAction {
-            actions,
-            handler_source,
-            source_line: local_line + line_shift,
-        });
-    }
-
-    // Parse this.after_action = fn(req, response) { ... }
-    if let Some((handler_source, local_line)) =
-        extract_function_source(&static_block, "this.after_action")
-    {
-        info.after_actions.push(AfterAction {
-            actions: Vec::new(),
-            handler_source,
-            source_line: local_line + line_shift,
-        });
-    }
-
-    // Parse this.after_action(:action1, :action2) = fn(req, response) { ... } — may appear multiple times
-    for (actions, handler_source, local_line) in
-        extract_all_action_specific_function_sources(&static_block, "this.after_action")
-    {
-        info.after_actions.push(AfterAction {
-            actions,
-            handler_source,
-            source_line: local_line + line_shift,
-        });
-    }
-
-    Ok(())
-}
-
-/// Extract the `static { ... }` block from source. Returns an empty string if absent.
-/// Also returns the 1-based line where the block body starts in the file, so
-/// extracted handler line numbers can be translated back from static-block-local
-/// coordinates to file coordinates.
-fn extract_static_block_with_line(source: &str) -> Result<(String, usize), String> {
-    let bytes = source.as_bytes();
-    let mut search_from = 0;
-
-    while let Some(rel) = source[search_from..].find("static") {
-        let kw_start = search_from + rel;
-        let kw_end = kw_start + "static".len();
-
-        // Require a word boundary before and after so we don't match e.g. `ecstatic`.
-        let before_ok = kw_start == 0 || !is_ident_byte(bytes[kw_start - 1]);
-        let after_ok = kw_end >= bytes.len() || !is_ident_byte(bytes[kw_end]);
-        if !(before_ok && after_ok) {
-            search_from = kw_end;
-            continue;
-        }
-
-        // Find the `{` that opens the block (skipping whitespace).
-        let mut i = kw_end;
-        while i < bytes.len() && (bytes[i] as char).is_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] as char != '{' {
-            search_from = kw_end;
-            continue;
-        }
-
-        // Walk the block body, tracking string literals, line comments, and
-        // nested braces. Line comments matter because a Soli `#` comment
-        // containing an apostrophe (e.g. `doesn't`) would otherwise open a
-        // phantom string literal that never closes, leaving the scanner stuck
-        // in string mode and misreporting "Unclosed static block".
-        let body_start = i + 1;
-        let body_start_line = source[..body_start].bytes().filter(|&b| b == b'\n').count() + 1;
-        let mut depth = 1;
-        let mut in_string = false;
-        let mut string_char = 0u8;
-        let mut j = body_start;
-        while j < bytes.len() {
-            let b = bytes[j];
-            if in_string {
-                if b == string_char && (j == 0 || bytes[j - 1] != b'\\') {
-                    in_string = false;
-                }
-            } else {
-                match b {
-                    b'#' => {
-                        // `#` starts a line comment; skip to end of line.
-                        while j < bytes.len() && bytes[j] != b'\n' {
-                            j += 1;
-                        }
-                        // Don't consume the newline — let the outer loop see it.
-                        continue;
-                    }
-                    b'/' if j + 1 < bytes.len() && bytes[j + 1] == b'/' => {
-                        // `//` line comment (Soli also accepts these).
-                        while j < bytes.len() && bytes[j] != b'\n' {
-                            j += 1;
-                        }
-                        continue;
-                    }
-                    b'"' | b'\'' => {
-                        in_string = true;
-                        string_char = b;
-                    }
-                    b'{' => depth += 1,
-                    b'}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            return Ok((source[body_start..j].to_string(), body_start_line));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            j += 1;
-        }
-
-        return Err("Unclosed static block".to_string());
-    }
-
-    Ok((String::new(), 0))
-}
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Extract a quoted string value like this.layout = "value"
-fn extract_quoted_value(source: &str, key: &str) -> Option<String> {
-    let key_pattern = format!("{} = ", key);
-    if let Some(pos) = source.find(&key_pattern) {
-        let after = &source[pos + key_pattern.len()..];
-        if let Some(stripped) = after.strip_prefix('"') {
-            if let Some(end) = stripped.find('"') {
-                return Some(stripped[..end].to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Extract per-action layout rules of the form:
-///   this.layout("name")                     # applies to all actions
-///   this.layout("name", only: [:a, :b])     # only these actions
-///   this.layout("name", except: [:c])       # all actions but these
-/// Returns one `LayoutRule` per occurrence, in source order. The assignment
-/// form `this.layout = "..."` is handled separately by `extract_quoted_value`
-/// and is not matched here (it has no `(`).
-fn extract_all_layout_rules(source: &str) -> Vec<LayoutRule> {
-    let pattern = "this.layout(";
-    let mut results = Vec::new();
-    let mut cursor = 0;
-
-    while let Some(rel_pos) = source[cursor..].find(pattern) {
-        let pos = cursor + rel_pos;
-        let args_start = pos + pattern.len();
-        let after = &source[args_start..];
-
-        // Find the ')' that closes this call, skipping string literals and
-        // `[...]` arrays so a delimiter inside them can't terminate early.
-        let Some(close) = find_call_close_paren(after) else {
-            break;
-        };
-        let args = &after[..close];
-        cursor = args_start + close + 1;
-
-        // The first quoted string is the layout name; without one the call is
-        // malformed — skip it rather than registering a blank layout.
-        let Some(layout) = first_quoted_string(args) else {
-            continue;
-        };
-
-        results.push(LayoutRule {
-            layout,
-            only: extract_symbol_list(args, "only"),
-            except: extract_symbol_list(args, "except"),
-        });
-    }
-
-    results
-}
-
-/// Find the byte offset of the `)` that closes a call's argument list. `s`
-/// must start just after the opening `(`. Skips string literals and `[...]`
-/// arrays so their contents can't terminate the scan early.
-fn find_call_close_paren(s: &str) -> Option<usize> {
-    let mut bracket_depth = 0i32;
-    let mut in_string = false;
-    let mut string_char = ' ';
-    let mut prev = '\0';
-
-    for (i, c) in s.char_indices() {
-        if in_string {
-            if c == string_char && prev != '\\' {
-                in_string = false;
-            }
-            prev = c;
-            continue;
-        }
-        match c {
-            '"' | '\'' => {
-                in_string = true;
-                string_char = c;
-            }
-            '[' => bracket_depth += 1,
-            ']' => bracket_depth -= 1,
-            ')' if bracket_depth == 0 => return Some(i),
-            _ => {}
-        }
-        prev = c;
-    }
-    None
-}
-
-/// Return the contents of the first single- or double-quoted string in `s`.
-fn first_quoted_string(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let quote = bytes[i];
-        if quote == b'"' || quote == b'\'' {
-            let start = i + 1;
-            if let Some(rel_end) = s[start..].find(quote as char) {
-                return Some(s[start..start + rel_end].to_string());
-            }
-            return None;
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Extract a symbol/identifier list like `only: [:a, :b]` → `["a", "b"]`.
-/// Returns empty when `key` is absent. Accepts `:`-prefixed symbols, bare
-/// identifiers, and quoted names.
-fn extract_symbol_list(args: &str, key: &str) -> Vec<String> {
-    let needle = format!("{}:", key);
-    let Some(kpos) = args.find(&needle) else {
-        return Vec::new();
-    };
-    let after = &args[kpos + needle.len()..];
-    let Some(open) = after.find('[') else {
-        return Vec::new();
-    };
-    let Some(rel_close) = after[open..].find(']') else {
-        return Vec::new();
-    };
-    after[open + 1..open + rel_close]
-        .split(',')
-        .map(|item| {
-            item.trim()
-                .trim_start_matches(':')
-                .trim_matches('"')
-                .trim_matches('\'')
-                .to_string()
-        })
-        .filter(|item| !item.is_empty())
-        .collect()
-}
-
-/// Extract a function definition source code like this.before_action = fn(req) { ... }
-fn extract_function_source(source: &str, key: &str) -> Option<(String, usize)> {
-    let key_pattern = format!("{} = ", key);
-    if let Some(pos) = source.find(&key_pattern) {
-        let fn_byte = pos + key_pattern.len();
-        let after = &source[fn_byte..];
-
-        // Look for fn(...) { pattern
-        if after.starts_with("fn") {
-            // Count to matching brace - start from fn, not from (
-            let fn_start = after.find('(')?;
-            let fn_end = find_matching_brace(&after[fn_start..])?;
-            // Include "fn" prefix in the result (index 0 to matching brace)
-            let fn_source = &after[..fn_start + fn_end + 1];
-
-            // 1-based line number where `fn` appears in the original file.
-            // The +1 makes it match how editors display lines.
-            let source_line = source[..fn_byte].bytes().filter(|&b| b == b'\n').count() + 1;
-            return Some((fn_source.to_string(), source_line));
-        }
-    }
-    None
-}
-
-/// Extract every `this.before_action(:a, :b) = fn(...) { ... }` occurrence in order.
-/// Returns the list of action names, the function source, and the 1-based line
-/// number where `fn(...)` appears in the original file (needed for coverage
-/// span alignment in `execute_handler_source`).
-fn extract_all_action_specific_function_sources(
-    source: &str,
-    key: &str,
-) -> Vec<(Vec<String>, String, usize)> {
-    let pattern = format!("{}(:", key);
-    let mut results = Vec::new();
-    let mut cursor = 0;
-
-    while let Some(rel_pos) = source[cursor..].find(&pattern) {
-        let pos = cursor + rel_pos;
-        // Include the colon at the start so action parsing below sees `:name, :name) = ...`.
-        let after = &source[pos + pattern.len() - 1..];
-
-        let Some(actions_end) = after.find(") = ") else {
-            break;
-        };
-        let actions_str = &after[1..actions_end]; // Skip leading ':'
-
-        let actions: Vec<String> = actions_str
-            .split(',')
-            .map(|s| s.trim().trim_start_matches(':').to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let after_fn = &after[actions_end + 4..]; // Skip ") = "
-
-        if !after_fn.starts_with("fn") {
-            // Not a function definition — skip this occurrence and keep looking.
-            cursor = pos + pattern.len();
-            continue;
-        }
-
-        let Some(fn_start) = after_fn.find('(') else {
-            break;
-        };
-        let Some(fn_end) = find_matching_brace(&after_fn[fn_start..]) else {
-            break;
-        };
-
-        let fn_source = &after_fn[..fn_start + fn_end + 1];
-        // Byte offset of `fn` in the original source; line is the count of
-        // preceding newlines + 1.
-        let fn_byte = (after.as_ptr() as usize - source.as_ptr() as usize) + actions_end + 4;
-        let source_line = source[..fn_byte].bytes().filter(|&b| b == b'\n').count() + 1;
-
-        let consumed_end = fn_byte + fn_start + fn_end + 1;
-
-        results.push((actions, fn_source.to_string(), source_line));
-        cursor = consumed_end;
-    }
-
-    results
-}
-
-/// Find matching brace position (assumes starting at opening brace).
-///
-/// Returns a **byte** offset into `s` so the result can be used directly in
-/// `&s[..pos + 1]` slicing. `char_indices()` yields the byte position of each
-/// char's first byte, which is what we need: with multi-byte sequences in
-/// string literals (e.g. `"Accès refusé"`), a char-index–based result would
-/// truncate the extracted handler before its closing `}`, leaving the parser
-/// to fail with `Unexpected token 'EOF', expected }`.
-fn find_matching_brace(s: &str) -> Option<usize> {
-    let mut depth = 0;
-    let mut in_string = false;
-    let mut string_char = ' ';
-    let mut prev_char = '\0';
-
-    for (i, c) in s.char_indices() {
-        if in_string {
-            if c == string_char && prev_char != '\\' {
-                in_string = false;
-            }
-            prev_char = c;
-            continue;
-        }
-
-        match c {
-            '"' | '\'' => {
-                in_string = true;
-                string_char = c;
-            }
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        prev_char = c;
-    }
-    None
 }
 
 /// Extract public methods (actions) from controller source.
@@ -1079,7 +627,10 @@ pub fn demote_hook_function(handler_source: &str, source_line: usize) {
     });
 }
 
-fn build_hook_function(handler_source: &str, source_line: usize) -> Result<Function, String> {
+pub(super) fn build_hook_function(
+    handler_source: &str,
+    source_line: usize,
+) -> Result<Function, String> {
     // Padded like `execute_handler_source`, so spans carry the file's lines.
     let wrapped_source = format!(
         "{}let __handler = {};",
@@ -1127,11 +678,10 @@ pub fn execute_handler_source(
     source_line: usize,
     interpreter: &mut Interpreter,
     req: Value,
-) -> Result<Value, String> {
+) -> Result<Value, RuntimeError> {
     // Surface errors so a broken hook 500s instead of falling through to the
     // action.
     run_hook(handler_source, source_line, interpreter, &[req])
-        .map_err(|e| format!("Handler execution error: {e}"))
 }
 
 /// Run an after_action hook on the interpreter, with the request and the
@@ -1142,9 +692,8 @@ pub fn execute_after_handler_source(
     interpreter: &mut Interpreter,
     req: Value,
     response: Value,
-) -> Result<Value, String> {
+) -> Result<Value, RuntimeError> {
     run_hook(handler_source, source_line, interpreter, &[req, response])
-        .map_err(|e| format!("After handler execution error: {e}"))
 }
 
 /// Call the hook as a method of the current controller: `this` is the
@@ -1155,8 +704,9 @@ fn run_hook(
     source_line: usize,
     interpreter: &mut Interpreter,
     args: &[Value],
-) -> Result<Value, String> {
-    let hook = parsed_hook(handler_source, source_line)?;
+) -> Result<Value, RuntimeError> {
+    let hook = parsed_hook(handler_source, source_line)
+        .map_err(|e| RuntimeError::new(e, Span::default()))?;
     let mut env =
         crate::interpreter::environment::Environment::for_call(interpreter.environment.clone());
     if let Some(namespace) = current_controller_namespace() {
@@ -1181,9 +731,7 @@ fn run_hook(
         defined_at: hook_generation(),
         ..Function::default()
     };
-    interpreter
-        .call_value(Value::Function(Rc::new(bound)), args, span)
-        .map_err(|e| e.to_string())
+    interpreter.call_value(Value::Function(Rc::new(bound)), args, span)
 }
 
 /// The hook's function, parsed once per worker thread.
@@ -1276,12 +824,12 @@ mod tests {
         });
         registry.register(base);
         let mut supers = HashMap::new();
-        for (child, parent) in [("B", "A"), ("C", "B"), ("D", "C")] {
+        for (child, parent) in [("b", "A"), ("c", "B"), ("d", "C")] {
             registry.register(ControllerInfo::new(
-                &format!("{child}Controller"),
-                &child.to_lowercase(),
+                &format!("{}Controller", child.to_uppercase()),
+                child,
             ));
-            supers.insert(format!("{child}Controller"), format!("{parent}Controller"));
+            supers.insert(child.to_string(), format!("{parent}Controller"));
         }
         (registry, supers)
     }
@@ -1462,8 +1010,7 @@ class UsersController extends Controller {
     }
 }
 "#;
-        let mut info = ControllerInfo::new("UsersController", "users");
-        parse_controller_static_block(source, &mut info).unwrap();
+        let (info, _) = parse_controller_source(source, "users_controller", "users").unwrap();
 
         assert_eq!(info.before_actions.len(), 2, "both hooks must register");
         assert_eq!(info.before_actions[0].actions, vec!["index"]);
@@ -1484,8 +1031,7 @@ class ReportsController extends Controller {
     }
 }
 "#;
-        let mut info = ControllerInfo::new("ReportsController", "reports");
-        parse_controller_static_block(source, &mut info).unwrap();
+        let (info, _) = parse_controller_source(source, "reports_controller", "reports").unwrap();
 
         assert_eq!(info.layout.as_deref(), Some("admin"), "default layout");
         assert_eq!(info.action_layouts.len(), 2, "two per-action rules");
@@ -1512,11 +1058,173 @@ class PagesController extends Controller {
     }
 }
 "#;
-        let mut info = ControllerInfo::new("PagesController", "pages");
-        parse_controller_static_block(source, &mut info).unwrap();
+        let (info, _) = parse_controller_source(source, "pages_controller", "pages").unwrap();
 
         assert_eq!(info.action_layouts.len(), 1);
         assert_eq!(info.layout_for("anything").as_deref(), Some("marketing"));
+    }
+
+    fn parsed(body: &str) -> Result<ControllerInfo, String> {
+        let source = format!("class XController < Controller\n{body}\nend\n");
+        parse_controller_source(&source, "x_controller", "x").map(|(info, _)| info)
+    }
+
+    /// Each was a controller without its guard, and no word of it.
+    #[test]
+    fn a_hook_is_read_however_it_is_written() -> Result<(), String> {
+        for (hook, actions) in [
+            (
+                "this.before_action = fn(req) { # isn't a \"guard\" {\n req }",
+                vec![],
+            ),
+            ("this.before_action = fn(req)\n  req\nend", vec![]),
+            ("this.before_action = |req| { req }", vec![]),
+            ("this.before_action = (fn(req) { req })", vec![]),
+            ("this.before_action=fn(req) { req }", vec![]),
+            ("@before_action = fn(req) { req }", vec![]),
+            ("this.before_action(fn(req) { req })", vec![]),
+            ("this.before_action( :a ) = fn(req) { req }", vec!["a"]),
+            ("this.before_action(\"a\") = fn(req) { req }", vec!["a"]),
+            (
+                "this.before_action([:a, :b]) = fn(req) { req }",
+                vec!["a", "b"],
+            ),
+            ("this.before_action(:a, fn(req) { req })", vec!["a"]),
+            (
+                "this.before_action(:a,\n  :b) = fn(req) { req }",
+                vec!["a", "b"],
+            ),
+            (
+                "if true\n this.before_action = fn(req) { req }\nend",
+                vec![],
+            ),
+        ] {
+            let info = parsed(&format!("static {{\n{hook}\n}}"))?;
+            assert_eq!(info.before_actions.len(), 1, "{hook}");
+            assert_eq!(info.before_actions[0].actions, actions, "{hook}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_hook_that_cannot_be_read_is_an_error() {
+        for (hook, why) in [
+            ("this.before_action = guard", "is not a function"),
+            ("this.before_action(:a) = guard", "is not a function"),
+            ("this.before_action(:a)", "is not a function"),
+            ("this.before_action()", "has no function"),
+            (
+                "this.before_action([]) = fn(req) { req }",
+                "names no action",
+            ),
+            ("this.before_action(name) = fn(req) { req }", "as symbols"),
+            (
+                "this.before_action(only: [:a]) = fn(req) { req }",
+                "takes action names",
+            ),
+            ("this.after_action = 1", "is not a function"),
+        ] {
+            let error = parsed(&format!("static {{\n{hook}\n}}"))
+                .map(|info| info.before_actions.len())
+                .unwrap_err();
+            assert!(
+                error.starts_with("line 3: ") && error.contains(why),
+                "{hook}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn hooks_keep_their_text_their_line_and_their_order() -> Result<(), String> {
+        let info = parsed(
+            "# a comment on static { … }\nstatic {\n  this.before_action(:a) = fn(req) { \"é\" }\n  \
+             this.before_action = fn(req) { 1 }\n  this.before_action = fn(r) { 2 }\n  \
+             this.after_action = fn(req, response) { response }\n}",
+        )?;
+        let hooks: Vec<(&str, usize)> = info
+            .before_actions
+            .iter()
+            .map(|h| (h.handler_source.as_str(), h.source_line))
+            .collect();
+        assert_eq!(
+            hooks,
+            [
+                ("fn(req) { 1 }", 5),
+                ("fn(r) { 2 }", 6),
+                ("fn(req) { \"é\" }", 4)
+            ]
+        );
+        assert_eq!(info.after_actions.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn the_class_of_a_file_is_the_one_its_name_announces() -> Result<(), String> {
+        let source = "class Helper\n  static { x = 1 }\nend\nmodule Admin\n  \
+                      class XController < BaseController\n    static { this.layout = \"a\" }\n  \
+                      end\n  class Other\n  end\nend\n";
+        let (info, parent) = parse_controller_source(source, "x_controller", "admin/x")?;
+        assert_eq!(info.name, "XController");
+        assert_eq!(info.layout.as_deref(), Some("a"));
+        assert_eq!(parent.as_deref(), Some("BaseController"));
+        let (info, _) = parse_controller_source(source, "y_controller", "admin/y")?;
+        assert_eq!(info.name, "XController");
+        let (info, parent) = parse_controller_source("def index\n  1\nend\n", "z_controller", "z")?;
+        assert_eq!((info.name.as_str(), parent), ("Z", None));
+        Ok(())
+    }
+
+    /// `Admin::PostsController` and `PostsController`, each its own base.
+    #[test]
+    fn two_controllers_of_one_name_inherit_from_their_own_parents() {
+        let mut registry = ControllerRegistry::new();
+        for (name, key, guard) in [
+            ("BaseController", "base", Some("outer")),
+            ("BaseController", "admin/base", Some("inner")),
+            ("PostsController", "posts", None),
+            ("PostsController", "admin/posts", None),
+            ("PostsController", "admin/deep/posts", None),
+            ("PagesController", "admin/pages", None),
+        ] {
+            let mut info = ControllerInfo::new(name, key);
+            info.before_actions.extend(guard.map(|guard| BeforeAction {
+                actions: Vec::new(),
+                handler_source: guard.to_string(),
+                source_line: 1,
+            }));
+            registry.register(info);
+        }
+        let supers = [
+            ("posts", "BaseController"),
+            ("admin/posts", "BaseController"),
+            ("admin/deep/posts", "BaseController"),
+            ("admin/pages", "PostsController"),
+        ]
+        .map(|(key, parent)| (key.to_string(), parent.to_string()));
+        resolve_controller_inheritance(&mut registry, &HashMap::from(supers));
+        for (key, guard) in [
+            ("posts", "outer"),
+            ("admin/posts", "inner"),
+            ("admin/deep/posts", "inner"),
+            ("admin/pages", "inner"),
+        ] {
+            let hooks = registry.get(key).map(|c| c.before_actions.as_slice());
+            let sources: Vec<&str> = hooks
+                .unwrap_or_default()
+                .iter()
+                .map(|h| h.handler_source.as_str())
+                .collect();
+            assert_eq!(sources, [guard], "{key}");
+        }
+    }
+
+    #[test]
+    fn a_controller_that_cannot_be_read_is_closed() {
+        let info = closed("XController", "x", "x.sl: line 3: \"quoted\" #{1}");
+        let hook = &info.before_actions[0];
+        assert!(hook.actions.is_empty());
+        assert!(build_hook_function(&hook.handler_source, 1).is_ok());
+        assert!(hook.handler_source.contains("# {1}"));
     }
 
     // `def` is a synonym for `fn` at the lexer level, so function-style

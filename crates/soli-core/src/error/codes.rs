@@ -220,6 +220,7 @@ pub static LINT_RULES: &[LintRule] = &[
     LintRule { id: "smell/unreachable-code", summary: "Code after `return` never runs. Delete it, or move the return." },
     LintRule { id: "smell/always-true", summary: "A condition that is always true: only `nil` and `false` are falsy, so `if xs.length` and a test of a parameter typed `Int`, `String`, `Array` or `Hash` never fail. Use `.any?`, `.empty?`, `.present?` or `> 0`." },
     LintRule { id: "smell/range-end", summary: "A range one off its collection: `0..xs.length` goes past the last element (`..` includes its end), `0...xs.length - 1` skips it." },
+    LintRule { id: "smell/return-in-block", summary: "A value returned from the block of `each`, `times`…: the `return` leaves the block, not the method, and the loop goes on. Write a `for` loop, or `.find` / `.any?`." },
     LintRule { id: "smell/create-is-truthy", summary: "`Model.create` returns the record even when validation refused it. Test `record.errors.empty?`." },
     LintRule { id: "smell/empty-catch", summary: "A `catch` that does nothing swallows the error silently. Log it, or handle it." },
     LintRule { id: "smell/duplicate-methods", summary: "Two methods of one class share a name; the later one replaces the earlier. An instance `def x` and a `static def x` are distinct." },

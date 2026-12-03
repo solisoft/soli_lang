@@ -810,7 +810,8 @@ end</code></pre>
 "-ff".to_i(16)   # -255
 
 # Base 10 is lenient: trailing junk and a decimal point still yield a number,
-# and anything unparseable is 0. Other bases parse strictly.
+# and anything unparseable is 0. Other bases parse strictly. Past 64 bits, base
+# 10 gives the nearest Int and another base raises ("integer overflow: …").
 "4.88".to_i      # 4
 "nope".to_i      # 0
 42.to_s          # "42"

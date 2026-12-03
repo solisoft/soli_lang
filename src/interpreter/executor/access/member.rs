@@ -2888,7 +2888,7 @@ impl Interpreter {
                 return Ok(bind_user_method_to_receiver(Value::Decimal(d.clone()), f));
             }
         }
-        use rust_decimal::prelude::*;
+        use crate::interpreter::executor::calls::decimal_methods::decimal_to_int;
         let val = d.0;
         match name {
             // Zero-arg methods
@@ -2897,7 +2897,7 @@ impl Interpreter {
             "blank?" => Ok(Value::Bool(false)),
             "present?" => Ok(Value::Bool(true)),
             "to_s" | "to_string" => Ok(Value::String(val.to_string().into())),
-            "to_i" | "to_int" => Ok(Value::Int(val.to_i64().unwrap_or(0))),
+            "to_i" | "to_int" => decimal_to_int(val.trunc(), span),
             "to_f" | "to_float" => Ok(Value::Float(d.to_f64())),
             "inspect" => Ok(Value::String(format!("Decimal({})", val).into())),
             "abs" => Ok(Value::Decimal(crate::interpreter::value::DecimalValue(
@@ -2905,9 +2905,9 @@ impl Interpreter {
                 d.1,
             ))),
             "sqrt" => Ok(Value::Float(d.to_f64().sqrt())),
-            "ceil" => Ok(Value::Int(val.ceil().to_i64().unwrap_or(0))),
-            "floor" => Ok(Value::Int(val.floor().to_i64().unwrap_or(0))),
-            "truncate" => Ok(Value::Int(val.trunc().to_i64().unwrap_or(0))),
+            "ceil" => decimal_to_int(val.ceil(), span),
+            "floor" => decimal_to_int(val.floor(), span),
+            "truncate" => decimal_to_int(val.trunc(), span),
             "zero?" => Ok(Value::Bool(val.is_zero())),
             "positive?" => Ok(Value::Bool(val.is_sign_positive() && !val.is_zero())),
             "negative?" => Ok(Value::Bool(val.is_sign_negative() && !val.is_zero())),

@@ -357,6 +357,9 @@ print(count);  # 3</code></pre>
                 <p class="text-gray-400 mt-3 mb-3">
                     In a block given to an iterator (<code class="text-amber-400">each</code>, <code class="text-amber-400">map</code>, <code class="text-amber-400">times</code>, <code class="text-amber-400">Xml.each</code>&hellip;), <code class="text-amber-400">break</code> outside any loop of the block&rsquo;s own stops the iterator, which answers <code class="text-amber-400">nil</code>, as in Ruby. In a block passed to your own <code class="text-amber-400">def</code>, it makes that <code class="text-amber-400">def</code> return <code class="text-amber-400">nil</code>: <code class="text-amber-400">[5, 8, 13].each do |x| &hellip; break &hellip; end</code> stops at the first match.
                 </p>
+                <p class="text-gray-400 mt-3 mb-3">
+                    A <code class="text-amber-400">return</code> in a block leaves that block only, as <code class="text-amber-400">next</code> does; in Ruby it leaves the method. To return from a loop, write <code class="text-amber-400">for</code>: <code class="text-amber-400">soli lint</code> reports <code class="text-amber-400">return value</code> in the block of <code class="text-amber-400">each</code> or <code class="text-amber-400">times</code> (<code>smell/return-in-block</code>).
+                </p>
 <pre data-filename="Nested blocks and try/catch"><code class="language-soli text-sm">for path in paths
   try
     contents = File.read(path)

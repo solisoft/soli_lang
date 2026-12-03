@@ -640,6 +640,9 @@ print("1010".to_i(2));     # 10
 print("-ff".to_i(16));     # -255
 print("4.88".to_i);        # 4   (base 10 is lenient; other bases parse strictly)
 print("nope".to_i);        # 0
+# Past 64 bits: base 10 gives the nearest Int, another base raises.
+print("99999999999999999999".to_i);  # 9223372036854775807
+# "ffffffffffffffff".to_i(16)        # raises "integer overflow: …"
 
 # Character-set variants
 print("aaabbb".squeeze());       # "ab"   (collapse every run)
@@ -887,6 +890,10 @@ postfix conditions — `break if cond` / `break unless cond`.
 
 A `break` inside a lambda or function body does **not** break an outer loop; it
 is absorbed at the function boundary.
+
+A `return` in a block leaves that block only, as `next` does; in Ruby it leaves
+the method. To return from a loop, write `for`: `soli lint` reports
+`return value` in the block of `each` or `times` (`smell/return-in-block`).
 
 ### For Loops
 

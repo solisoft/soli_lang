@@ -21,6 +21,34 @@ describe("Integer comparison") do
   end
 end
 
+describe("to_i past an Int") do
+  test("raises in another base than ten") do
+    assert_eq("7fffffffffffffff".to_i(16), INT_LARGEST)
+    assert_eq("-8000000000000000".to_i(16), INT_SMALLEST)
+    assert_raises("integer overflow: 'bef5c1563657e5ec' in base 16 does not fit in an Int") do
+      "bef5c1563657e5ec".to_i(16)
+    end
+  end
+
+  test("is the nearest Int in base ten, and 0 for a word") do
+    assert_eq("99999999999999999999".to_i, INT_LARGEST)
+    assert_eq("-99999999999999999999".to_i, INT_SMALLEST)
+    assert_eq("inf".to_i, 0)
+    assert_eq("NaN".to_i, 0)
+  end
+
+  test("raises for a Decimal") do
+    big = 99999999999999999999.5D
+    assert_raises("does not fit in an Int") { big.to_i }
+    assert_raises("does not fit in an Int") { big.round }
+    assert_raises("does not fit in an Int") { big.floor }
+    assert_raises("does not fit in an Int") { big.ceil }
+    assert_raises("does not fit in an Int") { big.truncate }
+    assert_eq(12.9D.to_i, 12)
+    assert_eq(-12.9D.to_i, -12)
+  end
+end
+
 describe("Integer negation") do
   test("negates every Int but the smallest") do
     assert_eq(-(INT_LARGEST), -9223372036854775807)

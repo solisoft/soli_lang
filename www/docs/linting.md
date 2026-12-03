@@ -89,6 +89,7 @@ class MyClass end
 | `smell/always-true` | a condition that never fails, only `nil` and `false` being falsy: `if xs.length` (`.size`, `.count`), or a parameter typed `Int`, `Float`, `Decimal`, `String`, `Array` or `Hash` (a nullable one, or one defaulting to `nil`, passes) — use `.any?`, `.empty?`, `.present?` or `> 0` |
 | `smell/range-end` | a range one off its collection: `0..xs.length` goes past the last element (`..` includes its end), `0...xs.length - 1` skips it |
 | `smell/create-is-truthy` | `if Post.create(…)`, or `if post` right after `post = Post.create(…)`: `create` returns the record even when validation refused it |
+| `smell/return-in-block` | `return value` in the block of `each`, `each_with_index`, `times`, `upto`…: it leaves the block, not the method, and the loop goes on. Write a `for` loop, or `.find` / `.any?` |
 | `smell/deep-nesting` | more than four levels |
 | `smell/undefined-local` | a bare name never assigned in this scope |
 | `smell/dangerous-server-builtin` | an injection sink reached from a request layer |
