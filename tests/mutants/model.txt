@@ -1,0 +1,155 @@
+src/interpreter/builtins/model/attributes.rs: delete match arm Value::Decimal(_) in cast_decimal
+src/interpreter/builtins/model/attributes.rs: delete match arm Value::Decimal(d) in cast_float
+src/interpreter/builtins/model/attributes.rs: replace AttributeType::name -> &'static str with ""
+src/interpreter/builtins/model/batch.rs: replace match guard cell.resolved.is_none() with false in end
+src/interpreter/builtins/model/column_mode.rs: replace && with || in validate_declared_models
+src/interpreter/builtins/model/column_mode.rs: replace include_belongs_to -> Result<(), String> with Ok(())
+src/interpreter/builtins/model/column_mode.rs: replace include_through -> Result<(), String> with Ok(())
+src/interpreter/builtins/model/column_mode.rs: replace q_schema_has_deleted_at -> bool with false
+src/interpreter/builtins/model/column_mode.rs: replace || with && in column_query_from_qb
+src/interpreter/builtins/model/columnar.rs: replace is_missing_store_error -> bool with false
+src/interpreter/builtins/model/columnar.rs: replace parse_query_options -> Result<(Vec<String>, Option<serde_json::Value>, Option<usize>), String> with Ok((vec![String::new()], None, None))
+src/interpreter/builtins/model/core.rs: delete match arm "format" in build_attached_config_from_args
+src/interpreter/builtins/model/core.rs: delete match arm "m" in duration_to_cutoff_rfc3339
+src/interpreter/builtins/model/core.rs: delete match arm "quality" in build_uploader_config_from_args
+src/interpreter/builtins/model/core.rs: delete match arm (HashKey::String(key), _) in register_model_builtins
+src/interpreter/builtins/model/core.rs: delete match arm Some(Value::Class(c)) in register_model_builtins
+src/interpreter/builtins/model/core.rs: delete match arm Some(Value::Int(_)) in check_tenant_static
+src/interpreter/builtins/model/core.rs: delete match arm Some(Value::Symbol(s)) in register_model_builtins
+src/interpreter/builtins/model/core.rs: delete match arm Value::Int(_) in build_uploader_config_from_args
+src/interpreter/builtins/model/core.rs: delete match arm hash @Value::Hash(_) in reject_client_operators_in_groups
+src/interpreter/builtins/model/core.rs: replace && with || in validate_retention_duration
+src/interpreter/builtins/model/core.rs: replace * with + in build_attached_config_from_args
+src/interpreter/builtins/model/core.rs: replace - with + in duration_to_cutoff_rfc3339
+src/interpreter/builtins/model/core.rs: replace < with == in apply_field_delta
+src/interpreter/builtins/model/core.rs: replace == with != in assign_attributes
+src/interpreter/builtins/model/core.rs: replace == with != in parse_include_options
+src/interpreter/builtins/model/core.rs: replace == with != in permitted_attributes
+src/interpreter/builtins/model/core.rs: replace > with == in apply_field_delta
+src/interpreter/builtins/model/core.rs: replace > with == in build_uploader_config_from_args
+src/interpreter/builtins/model/core.rs: replace > with == in register_model_builtins
+src/interpreter/builtins/model/core.rs: replace Model::register_ai_builtins with ()
+src/interpreter/builtins/model/core.rs: replace include_field_names -> Result<Option<Vec<String>>, String> with Ok(Some(vec!["xyzzy".into()]))
+src/interpreter/builtins/model/core.rs: replace match guard c.is_value_object() with false in register_model_builtins
+src/interpreter/builtins/model/core.rs: replace match guard n > 0 with false in build_attached_config_from_args
+src/interpreter/builtins/model/core.rs: replace match guard s.as_str() == "compression" with false in register_model_builtins
+src/interpreter/builtins/model/core.rs: replace order_criteria_from_args -> Result<Vec<(String, String)>, String> with Ok(vec![])
+src/interpreter/builtins/model/core.rs: replace related_hash_filter -> Result<JoinFilterArgs, String> with Ok(Default::default())
+src/interpreter/builtins/model/core.rs: replace || with && in begin_transaction_handle
+src/interpreter/builtins/model/core.rs: replace || with && in strip_reserved_document_keys
+src/interpreter/builtins/model/counter_cache.rs: replace == with != in bump_for_json_change
+src/interpreter/builtins/model/counter_cache.rs: replace count_children_solidb -> Result<i64, String> with Ok(1)
+src/interpreter/builtins/model/counter_cache.rs: replace match guard !s.is_empty() with true in fk_key
+src/interpreter/builtins/model/counter_cache.rs: replace parent_collection -> Option<String> with Some("xyzzy".into())
+src/interpreter/builtins/model/counter_cache.rs: replace parent_target_from_json -> Option<(String, String)> with Some(("xyzzy".into(), "xyzzy".into()))
+src/interpreter/builtins/model/counter_cache.rs: replace type_string -> Option<String> with Some("xyzzy".into())
+src/interpreter/builtins/model/crud.rs: delete ! in create_database_sync
+src/interpreter/builtins/model/crud.rs: delete ! in exec_async_query_with_binds
+src/interpreter/builtins/model/crud.rs: replace != with == in exec_update_locked_inner
+src/interpreter/builtins/model/crud.rs: replace commit_transaction_inner -> Result<(), String> with Ok(())
+src/interpreter/builtins/model/crud.rs: replace driver::insert -> Option<Result<Value, String>> with Some(Ok(Default::default()))
+src/interpreter/builtins/model/crud.rs: replace driver::query -> Option<Result<Vec<Value>, String>> with None
+src/interpreter/builtins/model/crud.rs: replace exec_document_request -> Result<serde_json::Value, String> with Ok(Default::default())
+src/interpreter/builtins/model/crud.rs: replace exec_query -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+src/interpreter/builtins/model/crud.rs: replace exec_values_with_auto_collection -> Result<Vec<Value>, String> with Ok(vec![])
+src/interpreter/builtins/model/crud.rs: replace insert_many_via_aql -> Result<usize, String> with Ok(1)
+src/interpreter/builtins/model/crud.rs: replace is_rev_mismatch_error -> bool with false
+src/interpreter/builtins/model/crud.rs: replace match guard is_missing_collection_or_database_error(e) with true in exec_get_committed
+src/interpreter/builtins/model/crud.rs: replace match guard is_missing_collection_or_database_error(e) with true in exec_insert_inner
+src/interpreter/builtins/model/crud.rs: replace sent_query -> Option<String> with None
+src/interpreter/builtins/model/crud.rs: replace try_create_collection_once -> Result<(), String> with Ok(())
+src/interpreter/builtins/model/crud.rs: replace whole_json_object -> Result<(), String> with Ok(())
+src/interpreter/builtins/model/crud.rs: replace || with && in is_collection_not_found_error
+src/interpreter/builtins/model/db_config.rs: delete ! in spawn_db_keep_warm
+src/interpreter/builtins/model/db_config.rs: replace + with - in get_jwt_token
+src/interpreter/builtins/model/db_config.rs: replace == with != in get_jwt_token
+src/interpreter/builtins/model/db_config.rs: replace get_api_key -> Option<String> with None
+src/interpreter/builtins/model/db_config.rs: replace init_jwt_token with ()
+src/interpreter/builtins/model/db_config.rs: replace override_database -> Option<String> with Some("xyzzy".into())
+src/interpreter/builtins/model/db_config.rs: replace resolve_basic_auth -> Option<String> with Some(String::new())
+src/interpreter/builtins/model/engine_context.rs: replace set_model_engine_context with ()
+src/interpreter/builtins/model/graph.rs: replace < with <= in strip_db_qualifier
+src/interpreter/builtins/model/graph.rs: replace < with == in parse_traverse_options
+src/interpreter/builtins/model/graph_rag.rs: replace < with == in parse_graph_rag_options
+src/interpreter/builtins/model/graph_rag.rs: replace value_to_float_vec -> Vec<f64> with vec![-1.0]
+src/interpreter/builtins/model/graph_rag.rs: replace || with && in exec_graph_rag
+src/interpreter/builtins/model/habtm.rs: replace += with -= in through_add
+src/interpreter/builtins/model/index_sync.rs: replace != with == in sync_sql_indexes
+src/interpreter/builtins/model/index_sync.rs: replace sync_declared_indexes -> Vec<String> with vec!["xyzzy".into()]
+src/interpreter/builtins/model/index_sync.rs: replace || with && in create
+src/interpreter/builtins/model/query.rs: delete ! in json_text_field
+src/interpreter/builtins/model/query.rs: replace && with || in execute_query_builder_count_inner
+src/interpreter/builtins/model/query.rs: replace && with || in execute_query_builder_first_inner
+src/interpreter/builtins/model/query.rs: replace < with <= in QueryBuilder::normalize_equality_ops
+src/interpreter/builtins/model/query.rs: replace < with <= in QueryBuilder::prefix_bare_fields_with_alias
+src/interpreter/builtins/model/query.rs: replace == with != in QueryBuilder::prefix_bare_fields_with_alias
+src/interpreter/builtins/model/query.rs: replace == with != in QueryBuilder::prefix_bare_fields_with_alias
+src/interpreter/builtins/model/query.rs: replace == with != in sql_include_habtm
+src/interpreter/builtins/model/query.rs: replace == with != in sql_include_through
+src/interpreter/builtins/model/query.rs: replace QueryBuilder::build_include_count_subquery -> String with "xyzzy".into()
+src/interpreter/builtins/model/query.rs: replace build_aggregation_query -> (String, HashMap<String, serde_json::Value>) with ("xyzzy".into(), HashMap::from_iter([("xyzzy".into(), Default::default())]))
+src/interpreter/builtins/model/query.rs: replace habtm_integration_tests::seed -> bool with false
+src/interpreter/builtins/model/query.rs: replace || with && in QueryBuilder::add_include
+src/interpreter/builtins/model/query.rs: replace || with && in QueryBuilder::prefix_bare_fields_with_alias
+src/interpreter/builtins/model/query.rs: replace || with && in execute_similar_pushdown
+src/interpreter/builtins/model/register_aggregate.rs: delete ! in register
+src/interpreter/builtins/model/register_aggregate.rs: delete ! in register
+src/interpreter/builtins/model/register_aggregate.rs: delete match arm "avg" in register
+src/interpreter/builtins/model/register_chain.rs: delete match arm Some(Value::Hash(h)) in register
+src/interpreter/builtins/model/register_crud.rs: replace += with -= in register
+src/interpreter/builtins/model/register_crud.rs: replace <= with > in register
+src/interpreter/builtins/model/register_crud.rs: replace == with != in create_key_option
+src/interpreter/builtins/model/register_finders.rs: delete match arm Some(Value::Int(n)) in register
+src/interpreter/builtins/model/register_finders.rs: replace && with || in register
+src/interpreter/builtins/model/register_instance.rs: replace && with || in register
+src/interpreter/builtins/model/register_instance.rs: replace && with || in register
+src/interpreter/builtins/model/register_instance.rs: replace fold_pending_translations -> Option<serde_json::Value> with None
+src/interpreter/builtins/model/register_instance.rs: replace match guard !name.starts_with('_') with false in given_keys
+src/interpreter/builtins/model/register_mutate.rs: replace - with / in register
+src/interpreter/builtins/model/register_mutate.rs: replace match guard *n >= 0 with true in register
+src/interpreter/builtins/model/register_mutate.rs: replace || with && in register
+src/interpreter/builtins/model/register_mutate.rs: replace || with && in register
+src/interpreter/builtins/model/register_search.rs: replace != with == in register
+src/interpreter/builtins/model/register_search.rs: replace > with == in register
+src/interpreter/builtins/model/register_search.rs: replace > with >= in register
+src/interpreter/builtins/model/register_search.rs: replace > with >= in register
+src/interpreter/builtins/model/register_search.rs: replace match guard *n > 0 with false in register
+src/interpreter/builtins/model/register_search.rs: replace match guard *n > 0 with true in register
+src/interpreter/builtins/model/register_search.rs: replace register::geo_args -> Result<(String, String, Rc<Class>, f64, f64), String> with Ok(("xyzzy".into(), "xyzzy".into(), Rc::new(Default::default()), 1.0, 1.0))
+src/interpreter/builtins/model/register_search.rs: replace register::geo_args -> Result<(String, String, Rc<Class>, f64, f64), String> with Ok(("xyzzy".into(), String::new(), Rc::new(Default::default()), 0.0, 1.0))
+src/interpreter/builtins/model/register_search.rs: replace register::geo_args -> Result<(String, String, Rc<Class>, f64, f64), String> with Ok((String::new(), String::new(), Rc::new(Default::default()), -1.0, 1.0))
+src/interpreter/builtins/model/registry.rs: replace add_secondary_index with ()
+src/interpreter/builtins/model/registry.rs: replace get_collection_type -> Option<String> with None
+src/interpreter/builtins/model/registry.rs: replace get_translated_fields -> Vec<String> with vec![]
+src/interpreter/builtins/model/registry.rs: replace get_value_fields -> Vec<(String, String)> with vec![("xyzzy".into(), "xyzzy".into())]
+src/interpreter/builtins/model/registry.rs: replace match guard !f.is_empty() with true in encrypt_document_fields
+src/interpreter/builtins/model/registry.rs: replace update_metadata with ()
+src/interpreter/builtins/model/registry.rs: replace warn_ordinary_rows with ()
+src/interpreter/builtins/model/registry.rs: replace || with && in all_declared_indexes
+src/interpreter/builtins/model/relations.rs: delete match arm RelationType::BelongsTo in resolve_through
+src/interpreter/builtins/model/relations.rs: replace match guard !matches!(value, Value::Null) with true in named
+src/interpreter/builtins/model/search.rs: replace && with || in exec_hybrid_search
+src/interpreter/builtins/model/state_machine.rs: delete ! in builder_active
+src/interpreter/builtins/model/state_machine.rs: delete match arm Some(Value::Instance(e)) in StateMachineDef::current_tag
+src/interpreter/builtins/model/state_machine.rs: replace == with != in finalize
+src/interpreter/builtins/model/state_machine.rs: replace copy_closures::copy_keyed with ()
+src/interpreter/builtins/model/state_machine.rs: replace hash_get -> Option<&'a Value> with None
+src/interpreter/builtins/model/tenant_guard.rs: delete ! in trace_bypass
+src/interpreter/builtins/model/tenant_guard.rs: delete match arm b'"' | b'\'' | b'`' in scan_top
+src/interpreter/builtins/model/tenant_guard.rs: replace += with -= in strip_outer_parens
+src/interpreter/builtins/model/tenant_guard.rs: replace == with != in filter_clauses
+src/interpreter/builtins/model/tenant_guard.rs: replace == with != in for_loops
+src/interpreter/builtins/model/tenant_guard.rs: replace == with != in for_loops
+src/interpreter/builtins/model/tenant_guard.rs: replace == with != in keyword_at
+src/interpreter/builtins/model/translated.rs: replace == with != in checked_field
+src/interpreter/builtins/model/translated.rs: replace > with < in order_translated_args
+src/interpreter/builtins/model/translated.rs: replace reader_expression -> String with "xyzzy".into()
+src/interpreter/builtins/model/translated.rs: replace translated_sort_criteria -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+src/interpreter/builtins/model/translated.rs: replace translation_in -> Option<Value> with None
+src/interpreter/builtins/model/uploaders.rs: replace get_uploader_field_value_as_string -> Option<String> with None
+src/interpreter/builtins/model/validation.rs: delete ! in run_validations
+src/interpreter/builtins/model/validation.rs: delete ! in unique_taken_on_sql
+src/interpreter/builtins/model/validation.rs: delete match arm "hash" in value_has_type
+src/interpreter/builtins/model/validation.rs: delete match arm Value::String(message) in run_custom_method
+src/interpreter/builtins/model/validation.rs: replace == with != in run_validations
+src/interpreter/builtins/model/validation.rs: replace rule_condition_key -> String with String::new()
