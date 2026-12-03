@@ -1,0 +1,1248 @@
+crates/soli-db/src/adapter.rs: delete ! in AdapterConfig::from_env
+crates/soli-db/src/adapter.rs: replace > with < in AdapterConfig::from_env
+crates/soli-db/src/adapter.rs: replace > with == in AdapterConfig::from_env
+crates/soli-db/src/adapter.rs: replace > with >= in AdapterConfig::from_env
+crates/soli-db/src/adapter.rs: replace Adapter::as_str -> &'static str with ""
+crates/soli-db/src/adapter.rs: replace Adapter::as_str -> &'static str with "xyzzy"
+crates/soli-db/src/columns.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/columns.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/columns.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/columns.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/columns.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/columns.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/columns.rs: replace delete_row -> Result<bool, String> with Ok(false)
+crates/soli-db/src/columns.rs: replace delete_row -> Result<bool, String> with Ok(true)
+crates/soli-db/src/columns.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/columns.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/columns.rs: replace feature_missing -> String with "xyzzy".into()
+crates/soli-db/src/columns.rs: replace feature_missing -> String with String::new()
+crates/soli-db/src/columns.rs: replace get_row -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/columns.rs: replace get_row -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/columns.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/columns.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/columns.rs: replace increment_column -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/columns.rs: replace insert_row -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/columns.rs: replace select_rows -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/columns.rs: replace select_rows -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/columns.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/columns.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/columns.rs: replace update_row -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: delete ! in binding
+crates/soli-db/src/d1.rs: delete ! in binding
+crates/soli-db/src/d1.rs: delete ! in binding
+crates/soli-db/src/d1.rs: delete ! in dump_schema
+crates/soli-db/src/d1.rs: delete ! in exists
+crates/soli-db/src/d1.rs: delete ! in replace_if_version
+crates/soli-db/src/d1.rs: delete ! in table_exists
+crates/soli-db/src/d1.rs: delete match arm Coalescing::Record(seen) in coalesce
+crates/soli-db/src/d1.rs: replace != with == in host::<impl D1Executor for Binding>::batch
+crates/soli-db/src/d1.rs: replace != with == in host::call
+crates/soli-db/src/d1.rs: replace && with || in Coalescing::answer
+crates/soli-db/src/d1.rs: replace && with || in Coalescing::answer
+crates/soli-db/src/d1.rs: replace && with || in binding
+crates/soli-db/src/d1.rs: replace && with || in binding
+crates/soli-db/src/d1.rs: replace && with || in binding
+crates/soli-db/src/d1.rs: replace && with || in binding
+crates/soli-db/src/d1.rs: replace && with || in query_raw
+crates/soli-db/src/d1.rs: replace + with * in host::call
+crates/soli-db/src/d1.rs: replace + with - in host::call
+crates/soli-db/src/d1.rs: replace += with *= in insert_many
+crates/soli-db/src/d1.rs: replace += with -= in insert_many
+crates/soli-db/src/d1.rs: replace / with % in insert_many
+crates/soli-db/src/d1.rs: replace / with * in insert_many
+crates/soli-db/src/d1.rs: replace < with <= in run_batched
+crates/soli-db/src/d1.rs: replace < with == in run_batched
+crates/soli-db/src/d1.rs: replace < with > in run_batched
+crates/soli-db/src/d1.rs: replace <= with > in binding
+crates/soli-db/src/d1.rs: replace <impl Drop for CoalescingOff>::drop with ()
+crates/soli-db/src/d1.rs: replace == with != in Coalescing::answer
+crates/soli-db/src/d1.rs: replace == with != in Coalescing::answer
+crates/soli-db/src/d1.rs: replace == with != in Coalescing::answer
+crates/soli-db/src/d1.rs: replace == with != in binding
+crates/soli-db/src/d1.rs: replace == with != in binding
+crates/soli-db/src/d1.rs: replace == with != in binding
+crates/soli-db/src/d1.rs: replace == with != in ensure_doc_index
+crates/soli-db/src/d1.rs: replace == with != in query_raw
+crates/soli-db/src/d1.rs: replace == with != in query_raw
+crates/soli-db/src/d1.rs: replace == with != in run_batched
+crates/soli-db/src/d1.rs: replace > with < in delete
+crates/soli-db/src/d1.rs: replace > with == in delete
+crates/soli-db/src/d1.rs: replace > with >= in delete
+crates/soli-db/src/d1.rs: replace Coalescing::answer -> Option<D1Rows> with None
+crates/soli-db/src/d1.rs: replace Coalescing::answer -> Option<D1Rows> with Some(Default::default())
+crates/soli-db/src/d1.rs: replace D1Executor::batch -> Result<Vec<D1Rows>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace D1Executor::batch -> Result<Vec<D1Rows>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace as_i64 -> Option<i64> with None
+crates/soli-db/src/d1.rs: replace as_i64 -> Option<i64> with Some(-1)
+crates/soli-db/src/d1.rs: replace as_i64 -> Option<i64> with Some(0)
+crates/soli-db/src/d1.rs: replace as_i64 -> Option<i64> with Some(1)
+crates/soli-db/src/d1.rs: replace begin_transaction -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/d1.rs: replace begin_transaction -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/d1.rs: replace binding -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/d1.rs: replace binding -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/d1.rs: replace claim_cron_slot -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace claim_cron_slot -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace col_aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace col_count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/d1.rs: replace col_count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace col_count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace col_delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace col_delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace col_delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace col_delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace col_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace col_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/d1.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/d1.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace col_increment -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/d1.rs: replace col_insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace col_update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace col_update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace col_update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace commit_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/d1.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/d1.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/d1.rs: replace delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace dump_schema -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/d1.rs: replace dump_schema -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/d1.rs: replace ensure_connected -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace ensure_doc_index -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace ensure_doc_index -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace ensure_migrations_table -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace ensure_table -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace exec -> Result<D1Rows, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace exec_script -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace execute_ddl -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace execute_raw -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace first_cell -> Option<&serde_json::Value> with None
+crates/soli-db/src/d1.rs: replace first_cell -> Option<&serde_json::Value> with Some(Box::leak(Box::new(Default::default())))
+crates/soli-db/src/d1.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/d1.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/d1.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace has_active_tx -> bool with true
+crates/soli-db/src/d1.rs: replace host::<impl D1Executor for Binding>::batch -> Result<Vec<D1Rows>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace host::<impl D1Executor for Binding>::batch -> Result<Vec<D1Rows>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace host::<impl D1Executor for Binding>::run -> Result<D1Rows, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace host::call -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace host::rows_of -> D1Rows with Default::default()
+crates/soli-db/src/d1.rs: replace increment_field -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/d1.rs: replace insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace insert_many -> Result<u64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace insert_many -> Result<u64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), "xyzzy".into())])
+crates/soli-db/src/d1.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+crates/soli-db/src/d1.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), "xyzzy".into())])
+crates/soli-db/src/d1.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), String::new())])
+crates/soli-db/src/d1.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/d1.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/d1.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace match guard chars.peek() == Some(&'-') with true in split_statements
+crates/soli-db/src/d1.rs: replace match guard is_binding(binding) && object_ok(object) with false in binding
+crates/soli-db/src/d1.rs: replace match guard is_binding(binding) && object_ok(object) with true in binding
+crates/soli-db/src/d1.rs: replace match guard matches!(func, SqlAgg::Count) with false in aggregate
+crates/soli-db/src/d1.rs: replace match guard matches!(func, SqlAgg::Count) with true in aggregate
+crates/soli-db/src/d1.rs: replace no_column_tables -> String with "xyzzy".into()
+crates/soli-db/src/d1.rs: replace no_column_tables -> String with String::new()
+crates/soli-db/src/d1.rs: replace one_doc -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/d1.rs: replace one_doc -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/d1.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace record_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace remove_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace resolve_key -> String with "xyzzy".into()
+crates/soli-db/src/d1.rs: replace resolve_key -> String with String::new()
+crates/soli-db/src/d1.rs: replace rollback_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/d1.rs: replace run_batched -> Vec<(String, D1Statement, D1Rows)> with vec![]
+crates/soli-db/src/d1.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/d1.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/d1.rs: replace set_executor with ()
+crates/soli-db/src/d1.rs: replace table_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/d1.rs: replace table_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/d1.rs: replace unsupported -> String with "xyzzy".into()
+crates/soli-db/src/d1.rs: replace unsupported -> String with String::new()
+crates/soli-db/src/d1.rs: replace update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/d1.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/d1.rs: replace update_present -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace update_with -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace upsert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/d1.rs: replace || with && in binding
+crates/soli-db/src/d1.rs: replace || with && in binding
+crates/soli-db/src/d1.rs: replace || with && in binding
+crates/soli-db/src/ddl.rs: delete ! in column_fragment
+crates/soli-db/src/ddl.rs: replace DdlType::is_primary_key -> bool with false
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::from(HashSet::from_iter(["xyzzy".into()]))))
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::from(HashSet::from_iter([String::new()]))))
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::from(HashSet::new())))
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::new(HashSet::from_iter(["xyzzy".into()]))))
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::new(HashSet::from_iter([String::new()]))))
+crates/soli-db/src/ensured.rs: replace ensured -> &'static RwLock<HashSet<String>> with Box::leak(Box::new(RwLock::new(HashSet::new())))
+crates/soli-db/src/ensured.rs: replace forget with ()
+crates/soli-db/src/ensured.rs: replace forget_all with ()
+crates/soli-db/src/ensured.rs: replace is_known -> bool with false
+crates/soli-db/src/ensured.rs: replace is_known -> bool with true
+crates/soli-db/src/ensured.rs: replace match guard is_missing_table_error(&e) with false in write_with_table
+crates/soli-db/src/ensured.rs: replace match guard is_missing_table_error(&e) with true in write_with_table
+crates/soli-db/src/ensured.rs: replace match guard is_missing_this_table_error(&e, table) with false in read_with_table
+crates/soli-db/src/ensured.rs: replace match guard is_missing_this_table_error(&e, table) with true in read_with_table
+crates/soli-db/src/ensured.rs: replace memo_key -> Option<String> with None
+crates/soli-db/src/ensured.rs: replace memo_key -> Option<String> with Some("xyzzy".into())
+crates/soli-db/src/ensured.rs: replace memo_key -> Option<String> with Some(String::new())
+crates/soli-db/src/ensured.rs: replace remember with ()
+crates/soli-db/src/error.rs: delete match arm "check" in ConstraintKind::parse
+crates/soli-db/src/error.rs: delete match arm Adapter::Mysql in DbError::message
+crates/soli-db/src/error.rs: replace <impl fmt::Display for DbError>::fmt -> fmt::Result with Ok(Default::default())
+crates/soli-db/src/hash_filter.rs: delete ! in HashFilter::matches_json
+crates/soli-db/src/hash_filter.rs: delete ! in HashFilter::matches_json
+crates/soli-db/src/hash_filter.rs: delete match arm (serde_json::Value::Number(a), serde_json::Value::String(b)) in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm (serde_json::Value::String(a), serde_json::Value::Number(b)) in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm (serde_json::Value::String(a), serde_json::Value::String(b)) in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Eq in compile_col_pred
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Gt in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Gte in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Gte in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Like | CmpOp::Ilike in compile_col_pred
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Lt in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Lt in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Lte in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Lte in cmp_ord
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Ne in compile_col_pred
+crates/soli-db/src/hash_filter.rs: delete match arm CmpOp::Ne in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: delete match arm HashFilter::And(parts) in HashFilter::is_empty
+crates/soli-db/src/hash_filter.rs: delete match arm HashFilter::Or(parts) in HashFilter::is_empty
+crates/soli-db/src/hash_filter.rs: delete match arm super::sql_compile::Dialect::Mysql in compile_col_pred
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace + with * in like_glob
+crates/soli-db/src/hash_filter.rs: replace < with <= in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace < with <= in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace < with == in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace < with == in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace < with > in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace < with > in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace <= with > in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace <= with > in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace == with != in HashFilter::matches_json
+crates/soli-db/src/hash_filter.rs: replace == with != in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace == with != in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace == with != in json_eq
+crates/soli-db/src/hash_filter.rs: replace > with < in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace > with == in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace > with >= in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace > with >= in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace > with >= in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace >= with < in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace >= with < in cmp_ord
+crates/soli-db/src/hash_filter.rs: replace HashFilter::is_empty -> bool with false
+crates/soli-db/src/hash_filter.rs: replace HashFilter::is_empty -> bool with true
+crates/soli-db/src/hash_filter.rs: replace json_eq -> bool with true
+crates/soli-db/src/hash_filter.rs: replace match guard parts.is_empty() with false in HashFilter::render_sdbql_inner
+crates/soli-db/src/hash_filter.rs: replace match guard parts.is_empty() with false in compile_col_pred
+crates/soli-db/src/hash_filter.rs: replace match guard parts.is_empty() with false in compile_doc_pred_on
+crates/soli-db/src/hash_filter.rs: replace || with && in HashFilter::parse_field
+crates/soli-db/src/hash_filter.rs: replace || with && in HashFilter::parse_field
+crates/soli-db/src/hooks.rs: replace is_dev_mode -> bool with false
+crates/soli-db/src/hooks.rs: replace is_dev_mode -> bool with true
+crates/soli-db/src/hooks.rs: replace mark_durable_write with ()
+crates/soli-db/src/hooks.rs: replace on_query_trace with ()
+crates/soli-db/src/hooks.rs: replace set with ()
+crates/soli-db/src/hooks.rs: replace set_response_cookie_with_attrs with ()
+crates/soli-db/src/hyperdrive.rs: delete ! in col_exists
+crates/soli-db/src/hyperdrive.rs: delete ! in exec_script
+crates/soli-db/src/hyperdrive.rs: delete ! in exists
+crates/soli-db/src/hyperdrive.rs: delete ! in merge_into
+crates/soli-db/src/hyperdrive.rs: delete ! in replace_if_version
+crates/soli-db/src/hyperdrive.rs: delete ! in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete ! in table_exists
+crates/soli-db/src/hyperdrive.rs: delete ! in target
+crates/soli-db/src/hyperdrive.rs: delete match arm ColType::Bool in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete match arm ColType::DateTime in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete match arm ColType::Float in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete match arm ColType::Int in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete match arm ColType::Json in row_to_json
+crates/soli-db/src/hyperdrive.rs: delete match arm serde_json::Value::Bool(b) in truthy
+crates/soli-db/src/hyperdrive.rs: delete match arm serde_json::Value::Number(n) in truthy
+crates/soli-db/src/hyperdrive.rs: delete match arm serde_json::Value::String(s) in truthy
+crates/soli-db/src/hyperdrive.rs: replace != with == in begin_transaction
+crates/soli-db/src/hyperdrive.rs: replace != with == in host::<impl SqlExecutor for Driver>::run
+crates/soli-db/src/hyperdrive.rs: replace != with == in truthy
+crates/soli-db/src/hyperdrive.rs: replace && with || in query_raw
+crates/soli-db/src/hyperdrive.rs: replace && with || in routes
+crates/soli-db/src/hyperdrive.rs: replace + with * in host::<impl SqlExecutor for Driver>::run
+crates/soli-db/src/hyperdrive.rs: replace + with * in normalize_datetime
+crates/soli-db/src/hyperdrive.rs: replace + with - in host::<impl SqlExecutor for Driver>::run
+crates/soli-db/src/hyperdrive.rs: replace + with - in normalize_datetime
+crates/soli-db/src/hyperdrive.rs: replace += with *= in begin_transaction
+crates/soli-db/src/hyperdrive.rs: replace += with *= in row_to_json
+crates/soli-db/src/hyperdrive.rs: replace += with -= in begin_transaction
+crates/soli-db/src/hyperdrive.rs: replace += with -= in row_to_json
+crates/soli-db/src/hyperdrive.rs: replace - with + in normalize_datetime
+crates/soli-db/src/hyperdrive.rs: replace - with / in normalize_datetime
+crates/soli-db/src/hyperdrive.rs: replace -= with += in end_transaction
+crates/soli-db/src/hyperdrive.rs: replace -= with /= in end_transaction
+crates/soli-db/src/hyperdrive.rs: replace == with != in col_aggregate
+crates/soli-db/src/hyperdrive.rs: replace == with != in ensure_doc_index
+crates/soli-db/src/hyperdrive.rs: replace == with != in normalize_datetime
+crates/soli-db/src/hyperdrive.rs: replace == with != in query_raw
+crates/soli-db/src/hyperdrive.rs: replace == with != in query_raw
+crates/soli-db/src/hyperdrive.rs: replace == with != in target
+crates/soli-db/src/hyperdrive.rs: replace == with != in tx_open_on_active_connection
+crates/soli-db/src/hyperdrive.rs: replace == with != in update_present
+crates/soli-db/src/hyperdrive.rs: replace > with < in col_delete
+crates/soli-db/src/hyperdrive.rs: replace > with < in delete
+crates/soli-db/src/hyperdrive.rs: replace > with < in end_transaction
+crates/soli-db/src/hyperdrive.rs: replace > with == in col_delete
+crates/soli-db/src/hyperdrive.rs: replace > with == in delete
+crates/soli-db/src/hyperdrive.rs: replace > with == in end_transaction
+crates/soli-db/src/hyperdrive.rs: replace > with >= in col_delete
+crates/soli-db/src/hyperdrive.rs: replace > with >= in delete
+crates/soli-db/src/hyperdrive.rs: replace > with >= in end_transaction
+crates/soli-db/src/hyperdrive.rs: replace >= with < in group_by
+crates/soli-db/src/hyperdrive.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace aggregate_value -> serde_json::Value with Default::default()
+crates/soli-db/src/hyperdrive.rs: replace as_i64 -> Option<i64> with None
+crates/soli-db/src/hyperdrive.rs: replace as_i64 -> Option<i64> with Some(-1)
+crates/soli-db/src/hyperdrive.rs: replace as_i64 -> Option<i64> with Some(0)
+crates/soli-db/src/hyperdrive.rs: replace as_i64 -> Option<i64> with Some(1)
+crates/soli-db/src/hyperdrive.rs: replace begin_transaction -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/hyperdrive.rs: replace begin_transaction -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/hyperdrive.rs: replace bind_value -> serde_json::Value with Default::default()
+crates/soli-db/src/hyperdrive.rs: replace cell_text -> Option<String> with None
+crates/soli-db/src/hyperdrive.rs: replace cell_text -> Option<String> with Some("xyzzy".into())
+crates/soli-db/src/hyperdrive.rs: replace cell_text -> Option<String> with Some(String::new())
+crates/soli-db/src/hyperdrive.rs: replace claim_cron_slot -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace claim_cron_slot -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace clear_transaction with ()
+crates/soli-db/src/hyperdrive.rs: replace col_aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace col_count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/hyperdrive.rs: replace col_count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace col_count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace col_delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace col_delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace col_delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace col_delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace col_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace col_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/hyperdrive.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace col_increment -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace col_insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace col_update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace col_update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace col_update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace commit_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/hyperdrive.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/hyperdrive.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/hyperdrive.rs: replace delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace doc_value -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace dump_schema -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/hyperdrive.rs: replace dump_schema -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/hyperdrive.rs: replace end_transaction -> Option<Result<(), String>> with None
+crates/soli-db/src/hyperdrive.rs: replace end_transaction -> Option<Result<(), String>> with Some(Ok(()))
+crates/soli-db/src/hyperdrive.rs: replace ensure_connected -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace ensure_doc_index -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace ensure_doc_index -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace ensure_migrations_table -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace ensure_table -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace exec -> Result<SqlRows, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace exec_script -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace execute_ddl -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace execute_raw -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace first_cell -> Option<&serde_json::Value> with None
+crates/soli-db/src/hyperdrive.rs: replace first_cell -> Option<&serde_json::Value> with Some(Box::leak(Box::new(Default::default())))
+crates/soli-db/src/hyperdrive.rs: replace first_full_row -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace first_full_row -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/hyperdrive.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/hyperdrive.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace has_active_tx -> bool with false
+crates/soli-db/src/hyperdrive.rs: replace host::<impl SqlExecutor for Driver>::run -> Result<SqlRows, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace increment_field -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace insert_many -> Result<u64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace insert_many -> Result<u64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace introspect_table -> Result<RawColumns, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), "xyzzy".into())])
+crates/soli-db/src/hyperdrive.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+crates/soli-db/src/hyperdrive.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), "xyzzy".into())])
+crates/soli-db/src/hyperdrive.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), String::new())])
+crates/soli-db/src/hyperdrive.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/hyperdrive.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/hyperdrive.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace map_isolation -> Result<&'static str, String> with Ok("")
+crates/soli-db/src/hyperdrive.rs: replace map_isolation -> Result<&'static str, String> with Ok("xyzzy")
+crates/soli-db/src/hyperdrive.rs: replace match guard must_exist with false in merge_into
+crates/soli-db/src/hyperdrive.rs: replace match guard must_exist with true in merge_into
+crates/soli-db/src/hyperdrive.rs: replace match guard state.name != name with false in begin_transaction
+crates/soli-db/src/hyperdrive.rs: replace match guard state.name != name with true in begin_transaction
+crates/soli-db/src/hyperdrive.rs: replace merge_into -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace merge_present_sql -> String with "xyzzy".into()
+crates/soli-db/src/hyperdrive.rs: replace merge_present_sql -> String with String::new()
+crates/soli-db/src/hyperdrive.rs: replace normalize_datetime -> String with "xyzzy".into()
+crates/soli-db/src/hyperdrive.rs: replace normalize_datetime -> String with String::new()
+crates/soli-db/src/hyperdrive.rs: replace one_doc -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/hyperdrive.rs: replace one_doc -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/hyperdrive.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace record_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace remove_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace replace_present_sql -> String with "xyzzy".into()
+crates/soli-db/src/hyperdrive.rs: replace replace_present_sql -> String with String::new()
+crates/soli-db/src/hyperdrive.rs: replace resolve_key -> String with "xyzzy".into()
+crates/soli-db/src/hyperdrive.rs: replace resolve_key -> String with String::new()
+crates/soli-db/src/hyperdrive.rs: replace rollback_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/hyperdrive.rs: replace routes -> bool with false
+crates/soli-db/src/hyperdrive.rs: replace routes -> bool with true
+crates/soli-db/src/hyperdrive.rs: replace row_to_json -> serde_json::Value with Default::default()
+crates/soli-db/src/hyperdrive.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/hyperdrive.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/hyperdrive.rs: replace set_executor with ()
+crates/soli-db/src/hyperdrive.rs: replace table_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/hyperdrive.rs: replace table_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/hyperdrive.rs: replace target -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/hyperdrive.rs: replace target -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/hyperdrive.rs: replace truthy -> bool with false
+crates/soli-db/src/hyperdrive.rs: replace truthy -> bool with true
+crates/soli-db/src/hyperdrive.rs: replace tx_open_on_active_connection -> bool with false
+crates/soli-db/src/hyperdrive.rs: replace tx_open_on_active_connection -> bool with true
+crates/soli-db/src/hyperdrive.rs: replace unsupported -> String with "xyzzy".into()
+crates/soli-db/src/hyperdrive.rs: replace unsupported -> String with String::new()
+crates/soli-db/src/hyperdrive.rs: replace update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/hyperdrive.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/hyperdrive.rs: replace update_present -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace update_with -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace write -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/hyperdrive.rs: replace || with && in target
+crates/soli-db/src/hyperdrive.rs: replace || with && in target
+crates/soli-db/src/introspect.rs: delete match arm "date" in mysql_coltype
+crates/soli-db/src/introspect.rs: delete match arm "float" | "double" | "real" in mysql_coltype
+crates/soli-db/src/introspect.rs: delete match arm "smallint" | "mediumint" | "int" | "integer" in mysql_coltype
+crates/soli-db/src/introspect.rs: replace clear_schema_cache with ()
+crates/soli-db/src/introspect.rs: replace feature_missing -> String with "xyzzy".into()
+crates/soli-db/src/introspect.rs: replace feature_missing -> String with String::new()
+crates/soli-db/src/introspect.rs: replace invalidate_schema with ()
+crates/soli-db/src/introspect.rs: replace match guard super::hyperdrive::routes() with false in introspect
+crates/soli-db/src/introspect.rs: replace match guard super::hyperdrive::routes() with true in introspect
+crates/soli-db/src/lib.rs: delete ! in ensure_runtime_ready
+crates/soli-db/src/lib.rs: replace < with <= in parse_counter
+crates/soli-db/src/lib.rs: replace == with != in is_mysql
+crates/soli-db/src/lib.rs: replace == with != in is_postgres
+crates/soli-db/src/lib.rs: replace == with != in is_sqlite
+crates/soli-db/src/lib.rs: replace adapter_feature_enabled -> bool with true
+crates/soli-db/src/lib.rs: replace adapter_label -> String with "xyzzy".into()
+crates/soli-db/src/lib.rs: replace adapter_label -> String with String::new()
+crates/soli-db/src/lib.rs: replace is_mysql -> bool with false
+crates/soli-db/src/lib.rs: replace is_mysql -> bool with true
+crates/soli-db/src/lib.rs: replace is_postgres -> bool with false
+crates/soli-db/src/lib.rs: replace is_postgres -> bool with true
+crates/soli-db/src/lib.rs: replace is_solidb -> bool with true
+crates/soli-db/src/lib.rs: replace is_sql -> bool with false
+crates/soli-db/src/lib.rs: replace is_sqlite -> bool with false
+crates/soli-db/src/lib.rs: replace is_sqlite -> bool with true
+crates/soli-db/src/lib.rs: replace now_iso -> String with "xyzzy".into()
+crates/soli-db/src/lib.rs: replace now_iso -> String with String::new()
+crates/soli-db/src/lib.rs: replace raw_cell -> serde_json::Value with Default::default()
+crates/soli-db/src/lib.rs: replace skip_unless_required with ()
+crates/soli-db/src/lib.rs: replace || with && in ensure_runtime_ready
+crates/soli-db/src/merge.rs: replace && with || in merge_patch
+crates/soli-db/src/merge.rs: replace match guard existing.is_object() && patch_value.is_object() with true in merge_patch
+crates/soli-db/src/mysql.rs: delete ! in create_or_drop_database
+crates/soli-db/src/mysql.rs: delete ! in dump_schema
+crates/soli-db/src/mysql.rs: delete ! in normalize_text
+crates/soli-db/src/mysql.rs: delete ! in normalize_text
+crates/soli-db/src/mysql.rs: delete ! in opts_for
+crates/soli-db/src/mysql.rs: delete ! in pool_opts_for
+crates/soli-db/src/mysql.rs: delete ! in row_to_json
+crates/soli-db/src/mysql.rs: delete match arm 1048 | 1364 in my_error
+crates/soli-db/src/mysql.rs: delete match arm 1062 | 1586 in my_error
+crates/soli-db/src/mysql.rs: delete match arm 1216 | 1217 | 1451 | 1452 in my_error
+crates/soli-db/src/mysql.rs: delete match arm 3819 in my_error
+crates/soli-db/src/mysql.rs: delete match arm ColType::Bool in row_to_json
+crates/soli-db/src/mysql.rs: delete match arm ColType::Float in row_to_json
+crates/soli-db/src/mysql.rs: delete match arm ColType::Int in row_to_json
+crates/soli-db/src/mysql.rs: delete match arm ColType::Json in row_to_json
+crates/soli-db/src/mysql.rs: replace != with == in begin_transaction
+crates/soli-db/src/mysql.rs: replace != with == in normalize_text
+crates/soli-db/src/mysql.rs: replace != with == in pool_for_active
+crates/soli-db/src/mysql.rs: replace != with == in pool_for_active_uncached
+crates/soli-db/src/mysql.rs: replace && with || in col_insert
+crates/soli-db/src/mysql.rs: replace && with || in connect_with_fallback
+crates/soli-db/src/mysql.rs: replace && with || in ensure_table
+crates/soli-db/src/mysql.rs: replace && with || in normalize_text
+crates/soli-db/src/mysql.rs: replace && with || in opts_for
+crates/soli-db/src/mysql.rs: replace && with || in pool_for_active
+crates/soli-db/src/mysql.rs: replace && with || in query_raw
+crates/soli-db/src/mysql.rs: replace && with || in update_existing
+crates/soli-db/src/mysql.rs: replace += with *= in begin_transaction
+crates/soli-db/src/mysql.rs: replace += with *= in row_to_json
+crates/soli-db/src/mysql.rs: replace += with -= in begin_transaction
+crates/soli-db/src/mysql.rs: replace += with -= in row_to_json
+crates/soli-db/src/mysql.rs: replace -= with += in commit_transaction
+crates/soli-db/src/mysql.rs: replace -= with += in rollback_transaction
+crates/soli-db/src/mysql.rs: replace -= with /= in commit_transaction
+crates/soli-db/src/mysql.rs: replace -= with /= in rollback_transaction
+crates/soli-db/src/mysql.rs: replace <impl Drop for ActiveConnGuard>::drop with ()
+crates/soli-db/src/mysql.rs: replace <impl Manager for MyManager>::ping -> bool with false
+crates/soli-db/src/mysql.rs: replace <impl Manager for MyManager>::ping -> bool with true
+crates/soli-db/src/mysql.rs: replace == with != in claim_cron_slot
+crates/soli-db/src/mysql.rs: replace == with != in col_aggregate
+crates/soli-db/src/mysql.rs: replace == with != in ensure_doc_index
+crates/soli-db/src/mysql.rs: replace == with != in pool_for_active
+crates/soli-db/src/mysql.rs: replace == with != in pool_for_active
+crates/soli-db/src/mysql.rs: replace == with != in query_raw
+crates/soli-db/src/mysql.rs: replace == with != in query_raw
+crates/soli-db/src/mysql.rs: replace == with != in replace_if_version
+crates/soli-db/src/mysql.rs: replace == with != in update_existing
+crates/soli-db/src/mysql.rs: replace == with != in update_existing
+crates/soli-db/src/mysql.rs: replace == with != in with_conn
+crates/soli-db/src/mysql.rs: replace == with != in with_conn
+crates/soli-db/src/mysql.rs: replace > with < in col_delete
+crates/soli-db/src/mysql.rs: replace > with < in commit_transaction
+crates/soli-db/src/mysql.rs: replace > with < in delete
+crates/soli-db/src/mysql.rs: replace > with < in rollback_transaction
+crates/soli-db/src/mysql.rs: replace > with < in table_exists
+crates/soli-db/src/mysql.rs: replace > with == in col_delete
+crates/soli-db/src/mysql.rs: replace > with == in commit_transaction
+crates/soli-db/src/mysql.rs: replace > with == in delete
+crates/soli-db/src/mysql.rs: replace > with == in rollback_transaction
+crates/soli-db/src/mysql.rs: replace > with == in table_exists
+crates/soli-db/src/mysql.rs: replace > with >= in col_delete
+crates/soli-db/src/mysql.rs: replace > with >= in commit_transaction
+crates/soli-db/src/mysql.rs: replace > with >= in delete
+crates/soli-db/src/mysql.rs: replace > with >= in rollback_transaction
+crates/soli-db/src/mysql.rs: replace > with >= in table_exists
+crates/soli-db/src/mysql.rs: replace >= with < in group_by
+crates/soli-db/src/mysql.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace begin_transaction -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/mysql.rs: replace begin_transaction -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/mysql.rs: replace claim_cron_slot -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace claim_cron_slot -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace clear_transaction with ()
+crates/soli-db/src/mysql.rs: replace col_aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace col_count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/mysql.rs: replace col_count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace col_count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace col_delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace col_delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace col_delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace col_delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace col_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace col_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/mysql.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace col_increment -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace col_insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace col_update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace col_update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace col_update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace commit_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/mysql.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/mysql.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/mysql.rs: replace delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace dump_schema -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/mysql.rs: replace dump_schema -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/mysql.rs: replace ensure_connected -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace ensure_doc_index -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace ensure_doc_index -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace ensure_migrations_table -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace ensure_table -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace execute_ddl -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace execute_raw -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/mysql.rs: replace get_on -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace get_on -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/mysql.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace has_active_tx -> bool with false
+crates/soli-db/src/mysql.rs: replace increment_field -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace insert_into_existing -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace insert_many -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace insert_many -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace insert_many_into_existing -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace insert_many_into_existing -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace introspect_table -> Result<super::introspect::RawColumns, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), "xyzzy".into())])
+crates/soli-db/src/mysql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+crates/soli-db/src/mysql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), "xyzzy".into())])
+crates/soli-db/src/mysql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), String::new())])
+crates/soli-db/src/mysql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace list_column_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/mysql.rs: replace list_column_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/mysql.rs: replace list_column_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/mysql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/mysql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace map_isolation -> Result<&'static str, String> with Ok("")
+crates/soli-db/src/mysql.rs: replace map_isolation -> Result<&'static str, String> with Ok("xyzzy")
+crates/soli-db/src/mysql.rs: replace match guard *n == name with false in with_conn
+crates/soli-db/src/mysql.rs: replace match guard *n == name with true in with_conn
+crates/soli-db/src/mysql.rs: replace match guard mode.may_fall_back() && mode.encrypts() with false in connect_with_fallback
+crates/soli-db/src/mysql.rs: replace match guard mode.may_fall_back() && mode.encrypts() with true in connect_with_fallback
+crates/soli-db/src/mysql.rs: replace my_error -> String with "xyzzy".into()
+crates/soli-db/src/mysql.rs: replace my_error -> String with String::new()
+crates/soli-db/src/mysql.rs: replace mysql_value_to_json -> serde_json::Value with Default::default()
+crates/soli-db/src/mysql.rs: replace normalize_text -> String with "xyzzy".into()
+crates/soli-db/src/mysql.rs: replace normalize_text -> String with String::new()
+crates/soli-db/src/mysql.rs: replace opts_for -> Result<(OptsBuilder, super::tls::SslMode), String> with Ok((Default::default(), Default::default()))
+crates/soli-db/src/mysql.rs: replace pool_opts_for -> Result<OptsBuilder, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace pools -> &'static Mutex<HashMap<String, MyPool>> with Box::leak(Box::new(Mutex::new(HashMap::new())))
+crates/soli-db/src/mysql.rs: replace query_docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace query_docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace read_back -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/mysql.rs: replace read_back -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/mysql.rs: replace record_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace remove_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace resolve_key -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/mysql.rs: replace resolve_key -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/mysql.rs: replace rollback_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/mysql.rs: replace row_to_json -> serde_json::Value with Default::default()
+crates/soli-db/src/mysql.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/mysql.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/mysql.rs: replace table_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/mysql.rs: replace table_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/mysql.rs: replace to_mysql_params -> Vec<MysqlValue> with vec![]
+crates/soli-db/src/mysql.rs: replace update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/mysql.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/mysql.rs: replace update_existing -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace update_with -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/mysql.rs: replace with_conn::<impl Drop for RestoreTx>::drop with ()
+crates/soli-db/src/pool.rs: replace -= with += in Pool<M>::get
+crates/soli-db/src/pool.rs: replace -= with /= in Pool<M>::get
+crates/soli-db/src/pool.rs: replace < with <= in Pool<M>::get
+crates/soli-db/src/postgres.rs: delete ! in PgConn::run
+crates/soli-db/src/postgres.rs: delete ! in col_exists
+crates/soli-db/src/postgres.rs: delete ! in dump_schema
+crates/soli-db/src/postgres.rs: delete ! in error_chain
+crates/soli-db/src/postgres.rs: delete ! in exists
+crates/soli-db/src/postgres.rs: delete ! in mandatory_tls_mode
+crates/soli-db/src/postgres.rs: delete ! in row_to_json
+crates/soli-db/src/postgres.rs: delete ! in tx_open_on_active_connection
+crates/soli-db/src/postgres.rs: delete ! in update_existing
+crates/soli-db/src/postgres.rs: delete match arm "23502" in pg_error
+crates/soli-db/src/postgres.rs: delete match arm "23503" in pg_error
+crates/soli-db/src/postgres.rs: delete match arm "23505" in pg_error
+crates/soli-db/src/postgres.rs: delete match arm "23514" in pg_error
+crates/soli-db/src/postgres.rs: delete match arm ColType::Bool in row_to_json
+crates/soli-db/src/postgres.rs: delete match arm ColType::Float in row_to_json
+crates/soli-db/src/postgres.rs: delete match arm ColType::Int in row_to_json
+crates/soli-db/src/postgres.rs: delete match arm ColType::Json in row_to_json
+crates/soli-db/src/postgres.rs: delete match arm OwnedParam::Bool(b) in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm OwnedParam::I64(n) in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm OwnedParam::Json(serde_json::Value::Bool(b)) in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm OwnedParam::Json(serde_json::Value::Number(n)) in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm OwnedParam::Text(s) in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::BOOL in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::FLOAT4 in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::FLOAT4 | Type::FLOAT8 in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::INT2 in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::INT2 | Type::INT4 | Type::INT8 in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::INT4 in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::JSON | Type::JSONB in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: delete match arm Type::NUMERIC in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: replace != with == in begin_transaction
+crates/soli-db/src/postgres.rs: replace != with == in pool_for_active
+crates/soli-db/src/postgres.rs: replace != with == in pool_for_active_uncached
+crates/soli-db/src/postgres.rs: replace % with + in write_numeric
+crates/soli-db/src/postgres.rs: replace % with + in write_numeric
+crates/soli-db/src/postgres.rs: replace % with + in write_numeric
+crates/soli-db/src/postgres.rs: replace && with || in OwnedParam::as_int
+crates/soli-db/src/postgres.rs: replace && with || in PgConn::run
+crates/soli-db/src/postgres.rs: replace && with || in mandatory_tls_mode
+crates/soli-db/src/postgres.rs: replace && with || in pool_for_active
+crates/soli-db/src/postgres.rs: replace && with || in query_raw
+crates/soli-db/src/postgres.rs: replace += with *= in begin_transaction
+crates/soli-db/src/postgres.rs: replace += with *= in row_to_json
+crates/soli-db/src/postgres.rs: replace += with -= in begin_transaction
+crates/soli-db/src/postgres.rs: replace += with -= in row_to_json
+crates/soli-db/src/postgres.rs: replace - with + in write_numeric
+crates/soli-db/src/postgres.rs: replace -= with += in commit_transaction
+crates/soli-db/src/postgres.rs: replace -= with += in rollback_transaction
+crates/soli-db/src/postgres.rs: replace -= with /= in commit_transaction
+crates/soli-db/src/postgres.rs: replace -= with /= in rollback_transaction
+crates/soli-db/src/postgres.rs: replace < with <= in OwnedParam::as_int
+crates/soli-db/src/postgres.rs: replace < with == in OwnedParam::as_int
+crates/soli-db/src/postgres.rs: replace < with > in OwnedParam::as_int
+crates/soli-db/src/postgres.rs: replace <impl Drop for ActiveClientGuard>::drop with ()
+crates/soli-db/src/postgres.rs: replace <impl Manager for PgManager>::is_broken -> bool with false
+crates/soli-db/src/postgres.rs: replace <impl Manager for PgManager>::is_broken -> bool with true
+crates/soli-db/src/postgres.rs: replace <impl Manager for PgManager>::ping -> bool with false
+crates/soli-db/src/postgres.rs: replace <impl Manager for PgManager>::ping -> bool with true
+crates/soli-db/src/postgres.rs: replace <impl ToSql for OwnedParam>::accepts -> bool with false
+crates/soli-db/src/postgres.rs: replace <impl ToSql for OwnedParam>::accepts -> bool with true
+crates/soli-db/src/postgres.rs: replace == with != in OwnedParam::as_int
+crates/soli-db/src/postgres.rs: replace == with != in PgConn::run
+crates/soli-db/src/postgres.rs: replace == with != in claim_cron_slot
+crates/soli-db/src/postgres.rs: replace == with != in col_aggregate
+crates/soli-db/src/postgres.rs: replace == with != in create_or_drop_database
+crates/soli-db/src/postgres.rs: replace == with != in ensure_doc_index
+crates/soli-db/src/postgres.rs: replace == with != in pool_for_active
+crates/soli-db/src/postgres.rs: replace == with != in pool_for_active
+crates/soli-db/src/postgres.rs: replace == with != in query_raw
+crates/soli-db/src/postgres.rs: replace == with != in query_raw
+crates/soli-db/src/postgres.rs: replace == with != in replace_if_version
+crates/soli-db/src/postgres.rs: replace == with != in tx_open_on_active_connection
+crates/soli-db/src/postgres.rs: replace == with != in with_conn
+crates/soli-db/src/postgres.rs: replace == with != in with_conn
+crates/soli-db/src/postgres.rs: replace > with < in col_delete
+crates/soli-db/src/postgres.rs: replace > with < in commit_transaction
+crates/soli-db/src/postgres.rs: replace > with < in delete
+crates/soli-db/src/postgres.rs: replace > with < in redact
+crates/soli-db/src/postgres.rs: replace > with < in rollback_transaction
+crates/soli-db/src/postgres.rs: replace > with == in col_delete
+crates/soli-db/src/postgres.rs: replace > with == in commit_transaction
+crates/soli-db/src/postgres.rs: replace > with == in delete
+crates/soli-db/src/postgres.rs: replace > with == in redact
+crates/soli-db/src/postgres.rs: replace > with == in rollback_transaction
+crates/soli-db/src/postgres.rs: replace > with >= in col_delete
+crates/soli-db/src/postgres.rs: replace > with >= in commit_transaction
+crates/soli-db/src/postgres.rs: replace > with >= in delete
+crates/soli-db/src/postgres.rs: replace > with >= in redact
+crates/soli-db/src/postgres.rs: replace > with >= in rollback_transaction
+crates/soli-db/src/postgres.rs: replace >= with < in PgConn::statement
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_float -> Option<f64> with None
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_float -> Option<f64> with Some(-1.0)
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_float -> Option<f64> with Some(0.0)
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_float -> Option<f64> with Some(1.0)
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_int -> Option<i64> with None
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_int -> Option<i64> with Some(-1)
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_int -> Option<i64> with Some(0)
+crates/soli-db/src/postgres.rs: replace OwnedParam::as_int -> Option<i64> with Some(1)
+crates/soli-db/src/postgres.rs: replace OwnedParam::refused -> String with "xyzzy".into()
+crates/soli-db/src/postgres.rs: replace OwnedParam::refused -> String with String::new()
+crates/soli-db/src/postgres.rs: replace PgConn::execute -> Result<u64, postgres::Error> with Ok(0)
+crates/soli-db/src/postgres.rs: replace PgConn::execute -> Result<u64, postgres::Error> with Ok(1)
+crates/soli-db/src/postgres.rs: replace PgConn::query -> Result<Vec<postgres::Row>, postgres::Error> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace begin_transaction -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/postgres.rs: replace begin_transaction -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/postgres.rs: replace bind_owned -> Vec<OwnedParam> with vec![]
+crates/soli-db/src/postgres.rs: replace bind_refs -> Vec<&(dyn ToSql +Sync)> with vec![]
+crates/soli-db/src/postgres.rs: replace claim_cron_slot -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace claim_cron_slot -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace clear_transaction with ()
+crates/soli-db/src/postgres.rs: replace col_aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace col_count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/postgres.rs: replace col_count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace col_count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace col_delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace col_delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace col_delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace col_delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace col_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace col_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/postgres.rs: replace col_get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/postgres.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace col_group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace col_increment -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/postgres.rs: replace col_insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace col_select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace col_update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace col_update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace col_update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace commit_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/postgres.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/postgres.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/postgres.rs: replace delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace dump_schema -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/postgres.rs: replace dump_schema -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/postgres.rs: replace ensure_doc_index -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace ensure_doc_index -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace ensure_migrations_table -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace ensure_table -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace error_chain -> String with "xyzzy".into()
+crates/soli-db/src/postgres.rs: replace error_chain -> String with String::new()
+crates/soli-db/src/postgres.rs: replace execute_ddl -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace execute_raw -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/postgres.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/postgres.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace has_active_tx -> bool with false
+crates/soli-db/src/postgres.rs: replace increment_field -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/postgres.rs: replace insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace insert_into_existing -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace insert_many -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace insert_many -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace insert_many_into_existing -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace insert_many_into_existing -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace introspect_table -> Result<super::introspect::RawColumns, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), "xyzzy".into())])
+crates/soli-db/src/postgres.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+crates/soli-db/src/postgres.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), "xyzzy".into())])
+crates/soli-db/src/postgres.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), String::new())])
+crates/soli-db/src/postgres.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/postgres.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/postgres.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace mandatory_tls_mode -> Option<super::tls::SslMode> with None
+crates/soli-db/src/postgres.rs: replace mandatory_tls_mode -> Option<super::tls::SslMode> with Some(Default::default())
+crates/soli-db/src/postgres.rs: replace map_isolation -> Result<&'static str, String> with Ok("")
+crates/soli-db/src/postgres.rs: replace map_isolation -> Result<&'static str, String> with Ok("xyzzy")
+crates/soli-db/src/postgres.rs: replace match guard *n == name with false in with_conn
+crates/soli-db/src/postgres.rs: replace match guard *n == name with true in with_conn
+crates/soli-db/src/postgres.rs: replace match guard at > scheme_end with false in redact
+crates/soli-db/src/postgres.rs: replace match guard at > scheme_end with true in redact
+crates/soli-db/src/postgres.rs: replace match guard e.code().map(|c| c.code()) == Some("42P04") with false in create_or_drop_database
+crates/soli-db/src/postgres.rs: replace match guard e.code().map(|c| c.code()) == Some("42P04") with true in create_or_drop_database
+crates/soli-db/src/postgres.rs: replace match guard f.is_finite() with false in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: replace match guard f.is_finite() with true in <impl ToSql for OwnedParam>::to_sql
+crates/soli-db/src/postgres.rs: replace match guard must_exist with false in update_existing
+crates/soli-db/src/postgres.rs: replace match guard must_exist with true in update_existing
+crates/soli-db/src/postgres.rs: replace pg_cell_to_json -> serde_json::Value with Default::default()
+crates/soli-db/src/postgres.rs: replace pg_error -> String with "xyzzy".into()
+crates/soli-db/src/postgres.rs: replace pg_error -> String with String::new()
+crates/soli-db/src/postgres.rs: replace pools -> &'static Mutex<HashMap<String, PgPool>> with Box::leak(Box::new(Mutex::new(HashMap::new())))
+crates/soli-db/src/postgres.rs: replace query_docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace query_docs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace query_raw -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace record_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace redact -> String with "xyzzy".into()
+crates/soli-db/src/postgres.rs: replace redact -> String with String::new()
+crates/soli-db/src/postgres.rs: replace remove_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace resolve_key -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/postgres.rs: replace resolve_key -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/postgres.rs: replace rollback_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/postgres.rs: replace row_to_json -> serde_json::Value with Default::default()
+crates/soli-db/src/postgres.rs: replace rows_to_json -> Vec<serde_json::Value> with vec![Default::default()]
+crates/soli-db/src/postgres.rs: replace rows_to_json -> Vec<serde_json::Value> with vec![]
+crates/soli-db/src/postgres.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/postgres.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/postgres.rs: replace split_database -> Result<(String, String), String> with Ok(("xyzzy".into(), "xyzzy".into()))
+crates/soli-db/src/postgres.rs: replace split_database -> Result<(String, String), String> with Ok(("xyzzy".into(), String::new()))
+crates/soli-db/src/postgres.rs: replace split_database -> Result<(String, String), String> with Ok((String::new(), "xyzzy".into()))
+crates/soli-db/src/postgres.rs: replace split_database -> Result<(String, String), String> with Ok((String::new(), String::new()))
+crates/soli-db/src/postgres.rs: replace table_exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/postgres.rs: replace table_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/postgres.rs: replace tx_open_on_active_connection -> bool with false
+crates/soli-db/src/postgres.rs: replace tx_open_on_active_connection -> bool with true
+crates/soli-db/src/postgres.rs: replace update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/postgres.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/postgres.rs: replace update_existing -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace update_with -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/postgres.rs: replace with_conn::<impl Drop for RestoreTx>::drop with ()
+crates/soli-db/src/postgres.rs: replace || with && in <impl ToSql for OwnedParam>::accepts
+crates/soli-db/src/registry.rs: delete ! in env_only_primary
+crates/soli-db/src/registry.rs: delete ! in init_from_app_path
+crates/soli-db/src/registry.rs: delete ! in load_from_toml
+crates/soli-db/src/registry.rs: delete ! in load_from_toml
+crates/soli-db/src/registry.rs: delete ! in load_from_toml
+crates/soli-db/src/registry.rs: delete ! in with_active_spec
+crates/soli-db/src/registry.rs: delete match arm Adapter::D1 in default_url
+crates/soli-db/src/registry.rs: replace && with || in env_only_primary
+crates/soli-db/src/registry.rs: replace && with || in expand_env
+crates/soli-db/src/registry.rs: replace + with * in expand_env
+crates/soli-db/src/registry.rs: replace + with * in expand_env
+crates/soli-db/src/registry.rs: replace + with * in expand_env
+crates/soli-db/src/registry.rs: replace + with * in expand_env
+crates/soli-db/src/registry.rs: replace + with * in expand_env
+crates/soli-db/src/registry.rs: replace + with - in expand_env
+crates/soli-db/src/registry.rs: replace < with <= in expand_env
+crates/soli-db/src/registry.rs: replace <impl Drop for ActiveGuard>::drop with ()
+crates/soli-db/src/registry.rs: replace > with >= in load_from_toml
+crates/soli-db/src/registry.rs: replace ConnectionRegistry::names -> Vec<String> with vec!["xyzzy".into()]
+crates/soli-db/src/registry.rs: replace ConnectionRegistry::names -> Vec<String> with vec![String::new()]
+crates/soli-db/src/registry.rs: replace ConnectionRegistry::names -> Vec<String> with vec![]
+crates/soli-db/src/registry.rs: replace ConnectionSpec::is_sql -> bool with false
+crates/soli-db/src/registry.rs: replace ConnectionSpec::is_sql -> bool with true
+crates/soli-db/src/registry.rs: replace ConnectionSpec::label -> String with "xyzzy".into()
+crates/soli-db/src/registry.rs: replace ConnectionSpec::label -> String with String::new()
+crates/soli-db/src/registry.rs: replace active_connection_name -> String with "xyzzy".into()
+crates/soli-db/src/registry.rs: replace active_connection_name -> String with String::new()
+crates/soli-db/src/registry.rs: replace clear_registry_override with ()
+crates/soli-db/src/registry.rs: replace default_url -> Option<String> with None
+crates/soli-db/src/registry.rs: replace default_url -> Option<String> with Some("xyzzy".into())
+crates/soli-db/src/registry.rs: replace default_url -> Option<String> with Some(String::new())
+crates/soli-db/src/registry.rs: replace match guard cfg!(target_arch = "wasm32") with false in default_url
+crates/soli-db/src/registry.rs: replace match guard cfg!(target_arch = "wasm32") with true in default_url
+crates/soli-db/src/roles.rs: delete ! in note_registry
+crates/soli-db/src/roles.rs: delete ! in note_write
+crates/soli-db/src/roles.rs: replace && with || in on_replica
+crates/soli-db/src/roles.rs: replace + with * in note_write
+crates/soli-db/src/roles.rs: replace + with - in note_write
+crates/soli-db/src/roles.rs: replace == with != in note_write
+crates/soli-db/src/roles.rs: replace == with != in replica_for
+crates/soli-db/src/roles.rs: replace > with >= in wrote_recently
+crates/soli-db/src/roles.rs: replace any_replicas -> bool with true
+crates/soli-db/src/roles.rs: replace note_registry with ()
+crates/soli-db/src/roles.rs: replace now_secs -> u64 with 0
+crates/soli-db/src/roles.rs: replace now_secs -> u64 with 1
+crates/soli-db/src/roles.rs: replace read_a_replica -> bool with true
+crates/soli-db/src/sql.rs: delete ! in insert_many
+crates/soli-db/src/sql.rs: delete ! in insert_many
+crates/soli-db/src/sql.rs: delete ! in insert_many
+crates/soli-db/src/sql.rs: delete ! in insert_many
+crates/soli-db/src/sql.rs: delete ! in insert_many
+crates/soli-db/src/sql.rs: replace && with || in insert_many
+crates/soli-db/src/sql.rs: replace && with || in insert_many
+crates/soli-db/src/sql.rs: replace <= with > in insert_many
+crates/soli-db/src/sql.rs: replace == with != in is_mysql
+crates/soli-db/src/sql.rs: replace == with != in is_postgres
+crates/soli-db/src/sql.rs: replace == with != in is_sqlite
+crates/soli-db/src/sql.rs: replace aggregate -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sql.rs: replace begin_transaction -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql.rs: replace begin_transaction -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql.rs: replace claim_cron_slot -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sql.rs: replace claim_cron_slot -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sql.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sql.rs: replace claim_jobs -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace clear_transaction with ()
+crates/soli-db/src/sql.rs: replace commit_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace count -> Result<i64, String> with Ok(-1)
+crates/soli-db/src/sql.rs: replace count -> Result<i64, String> with Ok(0)
+crates/soli-db/src/sql.rs: replace count -> Result<i64, String> with Ok(1)
+crates/soli-db/src/sql.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql.rs: replace delete -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sql.rs: replace delete -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sql.rs: replace delete_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/sql.rs: replace delete_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/sql.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace dump_schema -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql.rs: replace dump_schema -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql.rs: replace ensure_connected -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace ensure_doc_index -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sql.rs: replace ensure_doc_index -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sql.rs: replace ensure_migrations_table -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace ensure_table -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace execute_ddl -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace exists -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sql.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sql.rs: replace feature_missing -> String with "xyzzy".into()
+crates/soli-db/src/sql.rs: replace feature_missing -> String with String::new()
+crates/soli-db/src/sql.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(None)
+crates/soli-db/src/sql.rs: replace get -> Result<Option<serde_json::Value>, String> with Ok(Some(Default::default()))
+crates/soli-db/src/sql.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sql.rs: replace group_by -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace has_active_tx -> bool with false
+crates/soli-db/src/sql.rs: replace increment_field -> Result<Option<serde_json::Number>, String> with Ok(None)
+crates/soli-db/src/sql.rs: replace insert -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sql.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sql.rs: replace is_mysql -> bool with false
+crates/soli-db/src/sql.rs: replace is_mysql -> bool with true
+crates/soli-db/src/sql.rs: replace is_postgres -> bool with false
+crates/soli-db/src/sql.rs: replace is_postgres -> bool with true
+crates/soli-db/src/sql.rs: replace is_sql -> bool with false
+crates/soli-db/src/sql.rs: replace is_sql -> bool with true
+crates/soli-db/src/sql.rs: replace is_sqlite -> bool with false
+crates/soli-db/src/sql.rs: replace is_sqlite -> bool with true
+crates/soli-db/src/sql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), "xyzzy".into())])
+crates/soli-db/src/sql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![("xyzzy".into(), String::new())])
+crates/soli-db/src/sql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), "xyzzy".into())])
+crates/soli-db/src/sql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![(String::new(), String::new())])
+crates/soli-db/src/sql.rs: replace list_applied_migrations -> Result<Vec<(String, String)>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec!["xyzzy".into()])
+crates/soli-db/src/sql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![String::new()])
+crates/soli-db/src/sql.rs: replace list_index_names -> Result<Vec<String>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace remove_migration -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sql.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sql.rs: replace rollback_transaction -> Result<(), String> with Ok(())
+crates/soli-db/src/sql.rs: replace row_not_found -> String with "xyzzy".into()
+crates/soli-db/src/sql.rs: replace row_not_found -> String with String::new()
+crates/soli-db/src/sql.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sql.rs: replace select -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sql.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sql.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sql.rs: replace update -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sql.rs: replace update_all -> Result<u64, String> with Ok(0)
+crates/soli-db/src/sql.rs: replace update_all -> Result<u64, String> with Ok(1)
+crates/soli-db/src/sql.rs: replace update_row -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sql_columns_compile.rs: delete ! in compile_aggregate_cols
+crates/soli-db/src/sql_columns_compile.rs: delete ! in compile_aggregate_cols
+crates/soli-db/src/sql_columns_compile.rs: delete ! in compile_where
+crates/soli-db/src/sql_columns_compile.rs: delete match arm "false" | "f" | "0" | "no" in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: delete match arm ColType::Date in placeholder
+crates/soli-db/src/sql_columns_compile.rs: delete match arm ColType::Float in placeholder
+crates/soli-db/src/sql_columns_compile.rs: delete match arm ColType::Uuid in placeholder
+crates/soli-db/src/sql_columns_compile.rs: delete match arm serde_json::Value::Bool(b) in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: delete match arm serde_json::Value::Bool(b) in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: delete match arm serde_json::Value::Number(n) in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: delete match arm serde_json::Value::Number(n) in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: delete match arm serde_json::Value::String(s) in bind_for_column
+crates/soli-db/src/sql_columns_compile.rs: replace && with || in compile_having_cols
+crates/soli-db/src/sql_columns_compile.rs: replace && with || in selected_columns
+crates/soli-db/src/sql_columns_compile.rs: replace describe_json -> String with "xyzzy".into()
+crates/soli-db/src/sql_columns_compile.rs: replace describe_json -> String with String::new()
+crates/soli-db/src/sql_columns_compile.rs: replace match guard !matches!(func, SqlAgg::Count) with false in compile_aggregate_cols
+crates/soli-db/src/sql_columns_compile.rs: replace match guard !matches!(func, SqlAgg::Count) with false in compile_aggregate_cols
+crates/soli-db/src/sql_columns_compile.rs: replace match guard !matches!(func, SqlAgg::Count) with true in compile_aggregate_cols
+crates/soli-db/src/sql_columns_compile.rs: replace match guard !matches!(func, SqlAgg::Count) with true in compile_aggregate_cols
+crates/soli-db/src/sql_compile.rs: delete ! in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: delete ! in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: delete ! in compile_where_offset
+crates/soli-db/src/sql_compile.rs: delete ! in list_query_from_parts
+crates/soli-db/src/sql_compile.rs: delete match arm SqlAgg::Min in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace && with || in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace && with || in compile_having
+crates/soli-db/src/sql_compile.rs: replace && with || in compile_having
+crates/soli-db/src/sql_compile.rs: replace && with || in compile_update_all_d
+crates/soli-db/src/sql_compile.rs: replace + with * in compile_select_json_text_in_d
+crates/soli-db/src/sql_compile.rs: replace + with * in compile_where_offset
+crates/soli-db/src/sql_compile.rs: replace + with * in compile_where_offset
+crates/soli-db/src/sql_compile.rs: replace + with * in compile_where_offset
+crates/soli-db/src/sql_compile.rs: replace + with - in compile_where_offset
+crates/soli-db/src/sql_compile.rs: replace << with >> in Dialect::json_scalar_eq
+crates/soli-db/src/sql_compile.rs: replace <= with > in Dialect::json_scalar_eq
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace == with != in compile_update_all_d
+crates/soli-db/src/sql_compile.rs: replace > with == in validate_field
+crates/soli-db/src/sql_compile.rs: replace > with >= in validate_field
+crates/soli-db/src/sql_compile.rs: replace Dialect::json_extreme -> String with "xyzzy".into()
+crates/soli-db/src/sql_compile.rs: replace Dialect::json_extreme -> String with String::new()
+crates/soli-db/src/sql_compile.rs: replace append_limit_offset with ()
+crates/soli-db/src/sql_compile.rs: replace drop_table_sql -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql_compile.rs: replace drop_table_sql -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql_compile.rs: replace drop_table_sql_d -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql_compile.rs: replace drop_table_sql_d -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql_compile.rs: replace match guard i.unsigned_abs() <= 1 << 53 with false in Dialect::json_scalar_eq
+crates/soli-db/src/sql_compile.rs: replace match guard i.unsigned_abs() <= 1 << 53 with true in Dialect::json_scalar_eq
+crates/soli-db/src/sql_compile.rs: replace quote_ident -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sql_compile.rs: replace quote_ident -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_extreme_d
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace || with && in compile_group_by_d
+crates/soli-db/src/sql_compile.rs: replace || with && in is_hash_equality_sdbql
+crates/soli-db/src/sql_compile.rs: replace || with && in validate_field
+crates/soli-db/src/sqlite.rs: delete ! in create_or_drop_database
+crates/soli-db/src/sqlite.rs: delete ! in in_write_tx
+crates/soli-db/src/sqlite.rs: delete ! in pool_for_active_uncached
+crates/soli-db/src/sqlite.rs: delete ! in pool_for_active_uncached
+crates/soli-db/src/sqlite.rs: delete ! in spawn_checkpointer
+crates/soli-db/src/sqlite.rs: delete match arm 275 in lite_error
+crates/soli-db/src/sqlite.rs: replace != with == in pool_for_active
+crates/soli-db/src/sqlite.rs: replace && with || in lite_error
+crates/soli-db/src/sqlite.rs: replace && with || in pool_for_active
+crates/soli-db/src/sqlite.rs: replace && with || in query_raw
+crates/soli-db/src/sqlite.rs: replace += with *= in wal_grew
+crates/soli-db/src/sqlite.rs: replace += with *= in wal_grew
+crates/soli-db/src/sqlite.rs: replace += with -= in wal_grew
+crates/soli-db/src/sqlite.rs: replace += with -= in wal_grew
+crates/soli-db/src/sqlite.rs: replace - with + in wal_grew
+crates/soli-db/src/sqlite.rs: replace - with / in wal_grew
+crates/soli-db/src/sqlite.rs: replace -= with += in rollback_transaction
+crates/soli-db/src/sqlite.rs: replace -= with /= in rollback_transaction
+crates/soli-db/src/sqlite.rs: replace < with <= in wal_grew
+crates/soli-db/src/sqlite.rs: replace < with <= in wal_grew
+crates/soli-db/src/sqlite.rs: replace < with == in wal_grew
+crates/soli-db/src/sqlite.rs: replace < with == in wal_grew
+crates/soli-db/src/sqlite.rs: replace < with > in wal_grew
+crates/soli-db/src/sqlite.rs: replace < with > in wal_grew
+crates/soli-db/src/sqlite.rs: replace <impl Manager for SqManager>::ping -> bool with false
+crates/soli-db/src/sqlite.rs: replace == with != in busy_wait
+crates/soli-db/src/sqlite.rs: replace == with != in busy_wait
+crates/soli-db/src/sqlite.rs: replace == with != in lite_error
+crates/soli-db/src/sqlite.rs: replace == with != in pool_for_active
+crates/soli-db/src/sqlite.rs: replace == with != in pool_for_active
+crates/soli-db/src/sqlite.rs: replace == with != in replace_if_version
+crates/soli-db/src/sqlite.rs: replace == with != in reset_sqlite_session
+crates/soli-db/src/sqlite.rs: replace == with != in spawn_checkpointer
+crates/soli-db/src/sqlite.rs: replace == with != in update_existing
+crates/soli-db/src/sqlite.rs: replace == with != in with_conn
+crates/soli-db/src/sqlite.rs: replace > with < in col_delete
+crates/soli-db/src/sqlite.rs: replace > with < in delete
+crates/soli-db/src/sqlite.rs: replace > with < in rollback_transaction
+crates/soli-db/src/sqlite.rs: replace > with < in wal_grew
+crates/soli-db/src/sqlite.rs: replace > with == in busy_wait
+crates/soli-db/src/sqlite.rs: replace > with == in col_delete
+crates/soli-db/src/sqlite.rs: replace > with == in delete
+crates/soli-db/src/sqlite.rs: replace > with == in wal_grew
+crates/soli-db/src/sqlite.rs: replace > with >= in busy_wait
+crates/soli-db/src/sqlite.rs: replace > with >= in col_delete
+crates/soli-db/src/sqlite.rs: replace > with >= in delete
+crates/soli-db/src/sqlite.rs: replace > with >= in unix_to_iso
+crates/soli-db/src/sqlite.rs: replace > with >= in wal_grew
+crates/soli-db/src/sqlite.rs: replace >= with < in wal_grew
+crates/soli-db/src/sqlite.rs: replace busy_wait -> bool with true
+crates/soli-db/src/sqlite.rs: replace clear_transaction with ()
+crates/soli-db/src/sqlite.rs: replace col_exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sqlite.rs: replace create_or_drop_database -> Result<String, String> with Ok("xyzzy".into())
+crates/soli-db/src/sqlite.rs: replace create_or_drop_database -> Result<String, String> with Ok(String::new())
+crates/soli-db/src/sqlite.rs: replace drop_table -> Result<(), String> with Ok(())
+crates/soli-db/src/sqlite.rs: replace ensure_connected -> Result<(), String> with Ok(())
+crates/soli-db/src/sqlite.rs: replace exists -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sqlite.rs: replace init_conn -> rusqlite::Result<()> with Ok(())
+crates/soli-db/src/sqlite.rs: replace insert_new -> Result<serde_json::Value, String> with Ok(Default::default())
+crates/soli-db/src/sqlite.rs: replace match guard *n == name with false in with_conn
+crates/soli-db/src/sqlite.rs: replace match guard *n == name with true in with_conn
+crates/soli-db/src/sqlite.rs: replace match guard matches!(func, SqlAgg::Count) with false in aggregate
+crates/soli-db/src/sqlite.rs: replace match guard matches!(func, SqlAgg::Count) with true in aggregate
+crates/soli-db/src/sqlite.rs: replace pools -> &'static Mutex<HashMap<String, SqPool>> with Box::leak(Box::new(Mutex::new(HashMap::new())))
+crates/soli-db/src/sqlite.rs: replace replace_if_version -> Result<bool, String> with Ok(false)
+crates/soli-db/src/sqlite.rs: replace replace_if_version -> Result<bool, String> with Ok(true)
+crates/soli-db/src/sqlite.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sqlite.rs: replace select_by_keys -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sqlite.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![Default::default()])
+crates/soli-db/src/sqlite.rs: replace select_json_text_in -> Result<Vec<serde_json::Value>, String> with Ok(vec![])
+crates/soli-db/src/sqlite.rs: replace spawn_checkpointer with ()
+crates/soli-db/src/sqlite.rs: replace wal_grew -> rusqlite::Result<()> with Ok(())
+crates/soli-db/src/sqlite.rs: replace |= with &= in create_or_drop_database
+crates/soli-db/src/sqlite.rs: replace || with && in busy_wait
+crates/soli-db/src/sqlite.rs: replace || with && in parse_target
+crates/soli-db/src/sqlite.rs: replace || with && in reset_sqlite_session
+crates/soli-db/src/sqlite.rs: replace || with && in sqlite_coltype
+crates/soli-db/src/sqlite.rs: replace || with && in sqlite_coltype
+crates/soli-db/src/sqlite.rs: replace || with && in sqlite_coltype
+crates/soli-db/src/tenancy.rs: delete ! in active_solidb_database
+crates/soli-db/src/tenancy.rs: delete ! in active_solidb_database
+crates/soli-db/src/tenancy.rs: replace != with == in active_solidb_database
+crates/soli-db/src/tenancy.rs: replace && with || in active_is_template
+crates/soli-db/src/tenancy.rs: replace <impl Drop for ClearOnDrop>::drop with ()
+crates/soli-db/src/tenancy.rs: replace == with != in resolve
+crates/soli-db/src/tenancy.rs: replace == with != in resolve
+crates/soli-db/src/tenancy.rs: replace == with != in resolve
+crates/soli-db/src/tenancy.rs: replace > with < in max_tenant_pools
+crates/soli-db/src/tenancy.rs: replace > with == in max_tenant_pools
+crates/soli-db/src/tenancy.rs: replace > with >= in max_tenant_pools
+crates/soli-db/src/tenancy.rs: replace active_is_template -> bool with false
+crates/soli-db/src/tenancy.rs: replace active_is_template -> bool with true
+crates/soli-db/src/tenancy.rs: replace active_solidb_database -> Option<String> with None
+crates/soli-db/src/tenancy.rs: replace active_solidb_database -> Option<String> with Some("xyzzy".into())
+crates/soli-db/src/tenancy.rs: replace active_solidb_database -> Option<String> with Some(String::new())
+crates/soli-db/src/tenancy.rs: replace any_templates -> bool with false
+crates/soli-db/src/tenancy.rs: replace any_templates -> bool with true
+crates/soli-db/src/tenancy.rs: replace clear with ()
+crates/soli-db/src/tenancy.rs: replace current_key -> Option<String> with None
+crates/soli-db/src/tenancy.rs: replace current_key -> Option<String> with Some("xyzzy".into())
+crates/soli-db/src/tenancy.rs: replace current_key -> Option<String> with Some(String::new())
+crates/soli-db/src/tenancy.rs: replace note_registry with ()
+crates/soli-db/src/tenancy.rs: replace || with && in active_solidb_database
+crates/soli-db/src/tls.rs: delete ! in is_unverified_remote
+crates/soli-db/src/tls.rs: delete ! in warn_if_unverified
+crates/soli-db/src/tls.rs: delete match arm SslMode::Disable in warn_if_unverified
+crates/soli-db/src/tls.rs: delete match arm SslMode::Prefer in warn_if_unverified
+crates/soli-db/src/tls.rs: replace += with *= in pg::root_store
+crates/soli-db/src/tls.rs: replace += with -= in pg::root_store
+crates/soli-db/src/tls.rs: replace == with != in pg::client_config
+crates/soli-db/src/tls.rs: replace SslMode::as_str -> &'static str with ""
+crates/soli-db/src/tls.rs: replace SslMode::as_str -> &'static str with "xyzzy"
+crates/soli-db/src/tls.rs: replace match guard !path.is_file() with true in check_root_cert
+crates/soli-db/src/tls.rs: replace match guard is_name_mismatch(&e) with false in pg::<impl ServerCertVerifier for ChainOnly>::verify_server_cert
+crates/soli-db/src/tls.rs: replace match guard is_name_mismatch(&e) with true in pg::<impl ServerCertVerifier for ChainOnly>::verify_server_cert
+crates/soli-db/src/tls.rs: replace pg::<impl ServerCertVerifier for ChainOnly>::supported_verify_schemes -> Vec<SignatureScheme> with vec![]
+crates/soli-db/src/tls.rs: replace pg::<impl ServerCertVerifier for EncryptOnly>::supported_verify_schemes -> Vec<SignatureScheme> with vec![]
+crates/soli-db/src/tls.rs: replace pg::<impl std::fmt::Debug for MaybeTls>::fmt -> std::fmt::Result with Ok(Default::default())
+crates/soli-db/src/tls.rs: replace warn_if_unverified with ()
+crates/soli-db/src/trace.rs: replace <impl Drop for Trace<'_>>::drop with ()
+crates/soli-db/src/trace.rs: replace > with == in render_bind
+crates/soli-db/src/trace.rs: replace > with >= in render_bind
