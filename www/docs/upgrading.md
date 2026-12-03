@@ -77,6 +77,7 @@ A `def` read bare is still called: `x = current_user`.
 - `get("/", …)` in a `namespace` answers at `/admin`, not only at `/admin/`.
 - `Model.transaction()` without a block opens a transaction and answers its handle. `Model.transaction(f)`, `f` being a variable, runs `f`.
 - `Cache.fetch` takes a cached `nil` for a hit.
+- A translation missing in the locale and in the default locale is missing: English is not tried after them, as 2.46 did. `I18n.set_fallbacks({"fr": ["en"]})` restores it.
 
 ## Changes that raise
 

@@ -143,7 +143,7 @@ pub mod view_log;
 pub mod websocket;
 
 // Modularized subcomponents
-pub(crate) mod app_loader;
+pub mod app_loader;
 pub use app_loader::{controller_load_order, sl_load_order};
 pub use uploads_prelude::uploads_prelude_source;
 pub mod background_jobs;

@@ -93,3 +93,37 @@ fn an_error_exits_non_zero_and_a_folder_that_is_no_app_is_refused() {
     assert_eq!(code, 64);
     assert!(err.contains("runner requires a script"), "{err}");
 }
+
+/// The texts read as under `soli serve`, where `config/application.sl` sets the
+/// language; the rest of that file is for the server (#1227).
+#[test]
+fn the_default_locale_and_the_locales_of_the_app_are_loaded() -> std::io::Result<()> {
+    let dir = app();
+    let root = dir.path();
+    fs::create_dir_all(root.join("config/locales"))?;
+    fs::write(
+        root.join("config/application.sl"),
+        "print(\"not here\")\nI18n.set_default_locale(getenv(\"RUNNER_LOCALE\") ?? \"fr\")\n\
+         I18n.set_fallbacks({\"ca\": [\"es\"]})\n",
+    )?;
+    fs::write(root.join("config/locales/fr.yml"), "fr:\n  hi: Bonjour\n")?;
+    fs::write(
+        root.join("config/locales/en.yml"),
+        "en:\n  hi: Hello\n  only_english: English\n",
+    )?;
+    let code = "print(I18n.locale(), I18n.translate(\"hi\"), I18n.translate(\"only_english\"), I18n.locale_chain(\"ca\").join(\",\"))";
+    let (status, out, err) = runner(root, &["-e", code]);
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out.trim(), "fr Bonjour only_english ca,es,fr");
+
+    // A failing setting is said, and does not stop the command.
+    fs::write(
+        root.join("config/application.sl"),
+        "I18n.set_default_locale(12)\n",
+    )?;
+    let (status, out, err) = runner(root, &["-e", "print(I18n.locale())"]);
+    assert_eq!(status, 0, "{err}");
+    assert_eq!(out.trim(), "en");
+    assert!(err.contains("config/application.sl"), "{err}");
+    Ok(())
+}

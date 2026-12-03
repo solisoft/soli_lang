@@ -602,3 +602,29 @@ fn a_coverage_verdict_needs_a_minimum() -> TestResult {
     assert!(text.contains("below threshold 99%"), "{text}");
     Ok(())
 }
+
+/// A spec reads the application's texts in its default locale, which
+/// `config/application.sl` sets (#1227).
+#[test]
+fn specs_run_in_the_default_locale_of_the_application() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(
+        dir.path(),
+        "describe(\"x\") do\n  test(\"reads French\") do\n    \
+         assert_eq(I18n.locale(), \"fr\")\n    \
+         assert_eq(I18n.translate(\"hi\"), \"Bonjour\")\n    \
+         assert_eq(I18n.translate(\"only_english\"), \"only_english\")\n  end\nend\n",
+    )?;
+    fs::create_dir_all(dir.path().join("config/locales"))?;
+    fs::write(
+        dir.path().join("config/application.sl"),
+        "I18n.set_default_locale(\"fr\")\n",
+    )?;
+    fs::write(
+        dir.path().join("config/locales/all.yml"),
+        "fr:\n  hi: Bonjour\nen:\n  hi: Hello\n  only_english: English\n",
+    )?;
+    let (code, text) = soli_test(dir.path(), &[])?;
+    assert_eq!(code, 0, "{text}");
+    Ok(())
+}

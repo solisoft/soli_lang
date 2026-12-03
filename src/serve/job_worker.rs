@@ -40,6 +40,9 @@ pub fn run_worker(folder: &Path, cli_workers: Option<usize>) -> Result<(), Strin
     let views_dir = app_dir.join("views");
     let jobs_dir = app_dir.join("jobs");
 
+    // A job writes mail: in the application's language.
+    super::app_loader::boot_app_locales(&folder);
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

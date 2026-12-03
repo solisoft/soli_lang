@@ -65,6 +65,7 @@ x = answer()    # 42</code></pre>
         <li><code>get("/", …)</code> in a <code>namespace</code> answers at <code>/admin</code>, not only at <code>/admin/</code>.</li>
         <li><code>Model.transaction()</code> without a block opens a transaction and answers its handle. <code>Model.transaction(f)</code>, <code>f</code> being a variable, runs <code>f</code>.</li>
         <li><code>Cache.fetch</code> takes a cached <code>nil</code> for a hit.</li>
+        <li>A translation missing in the locale and in the default locale is missing: English is not tried after them, as 2.46 did. <code>I18n.set_fallbacks({"fr": ["en"]})</code> restores it.</li>
     </ul>
     <h2 id="changes-that-raise" class="text-2xl font-bold text-white mt-12 mb-6">Changes that raise</h2>
     <h3 id="a-failure-is-no-longer-an-answer" class="text-xl font-semibold text-white mt-8 mb-4">A failure is no longer an answer</h3>

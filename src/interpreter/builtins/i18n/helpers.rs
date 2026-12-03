@@ -225,10 +225,11 @@ fn merge_yaml(dst: &mut serde_json::Value, src: serde_json::Value) {
 pub fn lookup_translation(locale: &str, key: &str) -> Option<String> {
     // Locale by locale along the chain: the application's key, then Soli's
     // own catalog (validation messages) for what the application did not
-    // write.
+    // write. The catalog alone ends with English.
     locale_chain(locale)
         .into_iter()
         .find_map(|l| lookup_exact(&l, key).or_else(|| catalog_lookup(&l, key)))
+        .or_else(|| catalog_lookup("en", key))
 }
 
 /// The validation messages Soli ships, per locale: `catalog/<locale>.yml`,
@@ -351,14 +352,15 @@ pub fn regional_chain(locale: &str) -> Vec<String> {
 }
 
 /// The locales a lookup for `locale` tries, in order: its
-/// [`regional_chain`], the application's default locale, then English — so a
-/// key nobody translated still reads as a sentence.
+/// [`regional_chain`], then the application's default locale. English is
+/// not among them unless it is one of those: an application whose default is
+/// `fr` would show a French reader its English texts. Soli's own catalog of
+/// validation messages does end with English, after this chain.
 pub fn locale_chain(locale: &str) -> Vec<String> {
     let mut chain = regional_chain(locale);
-    for l in [default_locale().as_str(), "en"] {
-        if !chain.iter().any(|c| c == l) {
-            chain.push(l.to_string());
-        }
+    let default = default_locale();
+    if !chain.contains(&default) {
+        chain.push(default);
     }
     chain
 }
@@ -407,7 +409,7 @@ fn lookup_counted(
 /// [`locale_chain`]: in each locale the application's keys (in the order
 /// given) and then the built-in catalog's `catalog_key`, before the next
 /// locale is tried — an application's `fr` wins over Soli's `fr`, and Soli's
-/// `fr` over the application's `en`.
+/// `fr` over the application's default locale. Soli's English comes last.
 fn resolve_layered(keys: &[String], catalog_key: &str, count: Option<i64>) -> Option<String> {
     for locale in locale_chain(&get_locale()) {
         let app_hit = TRANSLATIONS.read(|guard| {
@@ -424,7 +426,7 @@ fn resolve_layered(keys: &[String], catalog_key: &str, count: Option<i64>) -> Op
             }
         }
     }
-    None
+    lookup_counted(CATALOG.get("en")?, "en", catalog_key, count)
 }
 
 /// `BlogPost` → `blog_post`, `Admin::User` → `admin/user`: the model's
@@ -1618,6 +1620,51 @@ mod tests {
         );
         set_fallbacks(HashMap::new());
         set_locale("");
+    }
+
+    /// The application's English is not a French application's fallback;
+    /// Soli's own messages still end with English (#1226).
+    #[test]
+    fn a_missing_key_stops_at_the_default_locale() {
+        let _g = GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let restore = default_locale();
+        let mut store = HashMap::new();
+        store.insert(
+            "en".to_string(),
+            serde_json::json!({
+                "code": {"none": "Unassigned", "days_one": "a day", "days_other": "days"},
+                "models": {"post": {"attributes": {"title": "Headline"}}},
+                "errors": {"messages": {"blank": "app english"}},
+            }),
+        );
+        store.insert("fr".to_string(), serde_json::json!({"only": "fr"}));
+        install_locales(store);
+        set_default_locale("fr");
+        set_locale("");
+        assert_eq!(locale_chain("fr"), vec!["fr"]);
+        assert_eq!(locale_chain("de"), vec!["de", "fr"]);
+        assert_eq!(lookup_translation("fr", "code.none"), None);
+        assert_eq!(lookup_plural("fr", "code.days", 2), None);
+        assert_eq!(human_attribute_name(Some("Post"), "title"), "Title");
+        assert_eq!(lookup_translation("de", "only").as_deref(), Some("fr"));
+        assert_eq!(
+            lookup_translation("en", "code.none").as_deref(),
+            Some("Unassigned")
+        );
+        // A language Soli ships no catalog for.
+        set_default_locale("ja");
+        assert_eq!(
+            error_message(None, "t", "blank", &[]),
+            node_at(&CATALOG["en"], "errors.messages.blank")
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+        );
+        assert_eq!(
+            lookup_translation("ja", "errors.messages.blank"),
+            catalog_lookup("en", "errors.messages.blank")
+        );
+        set_default_locale(&restore);
+        install_locales(HashMap::new());
     }
 
     #[test]

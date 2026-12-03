@@ -768,6 +768,63 @@ pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result
     result
 }
 
+/// What a process that runs an application's code without serving it
+/// (`soli test`, `soli jobs work`, `soli runner`, `soli db:seed`) needs to read
+/// its texts as `soli serve` does: `config/locales/*`, the locale settings of
+/// `config/application.sl`, and `SOLI_DEFAULT_LOCALE`, which wins.
+///
+/// Of `application.sl`, the top-level `I18n.set_default_locale` and
+/// `I18n.set_fallbacks` calls only: the rest configures a server (routes it
+/// skips, sessions) or acts (a cron it schedules).
+pub fn boot_app_locales(app_path: &Path) {
+    use crate::interpreter::builtins::i18n::helpers;
+
+    let config_dir = app_path.join("config");
+    helpers::load_locales_from_config_dir(&config_dir);
+    let application = config_dir.join("application.sl");
+    if crate::platform::fs::exists(&application) {
+        if let Err(error) = run_locale_settings(&application) {
+            eprintln!(
+                "Warning: the locale settings of config/application.sl failed: {}",
+                error
+            );
+        }
+    }
+    if let Ok(default) = crate::platform::env::var("SOLI_DEFAULT_LOCALE") {
+        if !default.trim().is_empty() {
+            helpers::set_default_locale(default.trim());
+        }
+    }
+}
+
+fn run_locale_settings(application: &Path) -> Result<(), RuntimeError> {
+    let mut program = parse_app_file(application)?;
+    program.statements.retain(sets_locale);
+    if program.statements.is_empty() {
+        return Ok(());
+    }
+    let mut interpreter = Interpreter::new();
+    interpreter.set_source_path(application.to_path_buf());
+    interpreter.interpret(&program)
+}
+
+/// `I18n.set_default_locale(…)` or `I18n.set_fallbacks(…)`, as a statement.
+fn sets_locale(statement: &crate::ast::Stmt) -> bool {
+    use crate::ast::{ExprKind, StmtKind};
+
+    let StmtKind::Expression(expr) = &statement.kind else {
+        return false;
+    };
+    let ExprKind::Call { callee, .. } = &expr.kind else {
+        return false;
+    };
+    let ExprKind::Member { object, name } = &callee.kind else {
+        return false;
+    };
+    matches!(name.as_str(), "set_default_locale" | "set_fallbacks")
+        && matches!(&object.kind, ExprKind::Variable(class) if class == "I18n")
+}
+
 /// Read, parse and module-resolve one application file.
 fn parse_app_file(path: &Path) -> Result<crate::ast::Program, RuntimeError> {
     let bytes = crate::platform::fs::read(path).map_err(|e| RuntimeError::General {
