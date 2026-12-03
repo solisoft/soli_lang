@@ -9,9 +9,9 @@ use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Class, Instance, NativeFunction, SoliStr, Value};
 
 pub use super::db_config::{
-    db_host, db_scheme_and_host, db_url, force_refresh_jwt_token, get_api_key, get_basic_auth,
-    get_cursor_url, get_database_name, get_jwt_token, init_db_config, init_jwt_token,
-    resolve_api_key, resolve_basic_auth, with_soli_db_config, DbConfig,
+    database_name, db_host, db_scheme_and_host, db_url, force_refresh_jwt_token, get_api_key,
+    get_basic_auth, get_cursor_url, get_database_name, get_jwt_token, init_db_config,
+    init_jwt_token, resolve_api_key, resolve_basic_auth, with_soli_db_config, DbConfig,
 };
 pub use super::engine_context::{
     get_model_engine_context, set_model_engine_context, EngineContextGuard,
@@ -2142,7 +2142,7 @@ impl Model {
         env.define(
             "db_cursor_url".to_string(),
             Value::NativeFunction(NativeFunction::new("db_cursor_url", Some(0), |_args| {
-                Ok(Value::String(get_cursor_url().to_string().into()))
+                Ok(Value::String(get_cursor_url()?.into()))
             })),
         );
 
@@ -2153,7 +2153,7 @@ impl Model {
         env.define(
             "db_name".to_string(),
             Value::NativeFunction(NativeFunction::new("db_name", Some(0), |_args| {
-                Ok(Value::String(get_database_name().to_string().into()))
+                Ok(Value::String(database_name()?.into()))
             })),
         );
 

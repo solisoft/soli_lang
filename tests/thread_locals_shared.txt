@@ -9,6 +9,7 @@ crates/soli-db/src/hash_filter.rs BIND_GENERATION
 crates/soli-db/src/sqlite.rs WAITING_SINCE
 crates/soli-db/src/roles.rs RESOLVED
 crates/soli-db/src/tenancy.rs RESOLVED
+crates/soli-db/src/tenancy.rs TEST_WORKER
 src/interpreter/builtins/http_class.rs WORKER_DB_CLIENT
 src/interpreter/builtins/http_class.rs WORKER_DB_RT
 src/interpreter/builtins/http_class.rs DRIVING_LOCAL_DB_REACTOR

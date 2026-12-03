@@ -84,6 +84,7 @@ x = answer()    # 42</code></pre>
     <p class="text-gray-400 mb-6">An engine&rsquo;s routes are under its mount path, and its guards run. In 2.x its <code>get("/")</code> took the application&rsquo;s <code>/</code>. A controller file of the same name in an engine and in the application stops the boot.</p>
     <h3 id="the-rest" class="text-xl font-semibold text-white mt-8 mb-4">The rest</h3>
     <ul class="list-disc pl-6 space-y-2 text-gray-400 mb-6">
+        <li>On a SoliDB connection with one database per tenant, a query with no tenant chosen raises: call <code>switch_tenant</code> or <code>with_tenant</code> first. It answered from an empty database called <code>…{tenant}…</code>, which can be deleted. Under <code>soli test</code>, tenants have databases of the run&rsquo;s own.</li>
         <li>A <code>private static</code> field is refused outside its class.</li>
         <li><code>soli check</code> refuses an unknown type name (E0303).</li>
         <li><code>where({"total": {"gt": 9.5D}})</code> raises on a document model, which stores a Decimal as text.</li>

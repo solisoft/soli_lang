@@ -782,6 +782,11 @@ pub fn serve_folder_with_options_and_hooks(
             span: Span::default(),
         });
     }
+    // Serving the specs: tenant databases are the test worker's.
+    if crate::interpreter::builtins::test_server::is_test_runner_process() {
+        let worker = crate::platform::env::var("SOLIDB_DATABASE").unwrap_or_default();
+        crate::db::tenancy::enable_test_run(&worker, folder);
+    }
     boot_trace("db connections");
 
     // Validate SOLI_DB_ADAPTER / DATABASE_URL early (missing URL, unknown

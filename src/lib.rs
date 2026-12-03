@@ -122,7 +122,7 @@ pub fn install_runtime_hooks() {
         mark_durable_write: crate::interpreter::builtins::model::crud::mark_durable_write,
         mark_if_sdbql_writes: crate::interpreter::builtins::model::crud::mark_if_sdbql_writes,
         db_scheme_and_host: crate::interpreter::builtins::model::db_config::db_scheme_and_host,
-        get_database_name: crate::interpreter::builtins::model::db_config::get_database_name,
+        database_name: || crate::interpreter::builtins::model::db_config::database_name().ok(),
         normalize_key: |k| crate::interpreter::builtins::model::crud::normalize_key(k).to_string(),
     });
     soli_metrics::span_log::set_flame_listener_hook(|on| {

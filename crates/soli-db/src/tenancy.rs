@@ -29,7 +29,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +180,69 @@ pub fn materialize(spec: &ConnectionSpec, tenant: &Tenant) -> ConnectionSpec {
     out
 }
 
+/// What a test run's tenant databases have in their names, after the worker
+/// database they belong to: `app_w1_test__tenant__site__acme`.
+pub const TEST_MARKER: &str = "__tenant__";
+
+/// Under `soli test`: the process's worker database and the application's
+/// folder. `None` everywhere else.
+static TEST_RUN: RwLock<Option<(String, std::path::PathBuf)>> = RwLock::new(None);
+static TEST_ON: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The worker database of a spec thread: one process runs several workers.
+    static TEST_WORKER: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// This process runs specs, or serves the application for them: from here on
+/// every SoliDB tenant database is one of `worker`'s own ([`test_database`]).
+pub fn enable_test_run(worker: &str, app: &std::path::Path) {
+    *TEST_RUN.write().unwrap_or_else(|e| e.into_inner()) =
+        Some((worker.to_string(), app.to_path_buf()));
+    TEST_ON.store(true, Ordering::Relaxed);
+}
+
+/// The worker database of this thread, where it is not the process's.
+pub fn set_test_worker(worker: &str) {
+    TEST_WORKER.with(|w| *w.borrow_mut() = Some(worker.to_string()));
+}
+
+/// The worker database this thread's tenant databases belong to, under
+/// `soli test`.
+pub fn test_worker() -> Option<String> {
+    if !TEST_ON.load(Ordering::Relaxed) {
+        return None;
+    }
+    TEST_WORKER.with(|w| w.borrow().clone()).or_else(|| {
+        let run = TEST_RUN.read().unwrap_or_else(|e| e.into_inner());
+        run.as_ref().map(|(worker, _)| worker.clone())
+    })
+}
+
+/// The application's folder, under `soli test`.
+pub fn test_app() -> Option<std::path::PathBuf> {
+    let run = TEST_RUN.read().unwrap_or_else(|e| e.into_inner());
+    run.as_ref().map(|(_, app)| app.clone())
+}
+
+/// The name of a tenant's SoliDB database in a test run. Built from the worker
+/// database, the connection and the key — never from the template: a spec and
+/// its server then agree on it, whatever `SOLIDB_DATABASE` each has, and
+/// neither can reach a tenant's real database. A database the tenant brought
+/// is named after it, less the `SOLIDB_DATABASE` it may start with, which is
+/// not the same in both.
+pub fn test_database(worker: &str, connection: &str, tenant: &Tenant, base: &str) -> String {
+    let rest = match tenant.database.as_deref() {
+        Some(name) => name
+            .strip_prefix(base)
+            .and_then(|rest| rest.strip_prefix('_'))
+            .unwrap_or(name)
+            .to_string(),
+        None => format!("{connection}__{}", tenant.key),
+    };
+    format!("{worker}{TEST_MARKER}{rest}")
+}
+
 /// [`materialize`] under the current tenant, reusing this thread's last
 /// result when nothing it was built from changed.
 pub fn resolve(spec: &ConnectionSpec) -> Result<Arc<ConnectionSpec>, String> {
@@ -198,7 +261,14 @@ pub fn resolve(spec: &ConnectionSpec) -> Result<Arc<ConnectionSpec>, String> {
     if let Some(spec) = cached {
         return Ok(spec);
     }
-    let resolved = Arc::new(materialize(spec, &tenant));
+    let mut resolved = materialize(spec, &tenant);
+    if spec.adapter == Adapter::Solidb {
+        if let Some(worker) = test_worker() {
+            let base = crate::platform::env::var("SOLIDB_DATABASE").unwrap_or_default();
+            resolved.solidb_database = Some(test_database(&worker, &spec.name, &tenant, &base));
+        }
+    }
+    let resolved = Arc::new(resolved);
     RESOLVED.with(|r| {
         *r.borrow_mut() = Some(Resolved {
             name: spec.name.clone(),
@@ -237,10 +307,10 @@ pub fn active_is_template() -> bool {
 
 /// The SoliDB database the active connection stands for, when it is a
 /// template SoliDB connection; `None` for any other connection, which keeps
-/// the database `SOLIDB_DATABASE` names. With no tenant chosen, the template
-/// itself comes back, so the request fails on a database named `…{tenant}…`
-/// rather than reading another tenant's data.
-pub fn active_solidb_database() -> Option<String> {
+/// the database `SOLIDB_DATABASE` names. With no tenant chosen, the error
+/// saying so: SoliDB creates the databases it is asked for, so the template's
+/// own name would be one more database, empty and shared.
+pub fn active_solidb_database() -> Option<Result<String, String>> {
     if !ANY_TEMPLATE.load(Ordering::Relaxed) {
         return None;
     }
@@ -249,8 +319,8 @@ pub fn active_solidb_database() -> Option<String> {
             return None;
         }
         match resolve(spec) {
-            Ok(resolved) => resolved.solidb_database.clone(),
-            Err(_) => spec.solidb_database.clone(),
+            Ok(resolved) => resolved.solidb_database.clone().map(Ok),
+            Err(e) => Some(Err(e)),
         }
     })
     .ok()
@@ -401,5 +471,35 @@ mod tests {
         // Reopening one moves it to the back; the next new one evicts p1.
         assert!(budget.admit("p0").is_empty());
         assert_eq!(budget.admit("new"), vec!["p1".to_string()]);
+    }
+
+    /// A spec and its server name a tenant's test database alike, whatever
+    /// `SOLIDB_DATABASE` each has, and never after a real one.
+    #[test]
+    fn a_tenant_test_database_belongs_to_the_worker() {
+        let acme = Tenant::new("acme").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            test_database("app_w1_test", "site", &acme, "app_test"),
+            "app_w1_test__tenant__site__acme"
+        );
+        let brought = |name: &str| Tenant {
+            database: Some(name.to_string()),
+            ..acme.clone()
+        };
+        for (name, base) in [
+            ("app_test_big", "app_test"),
+            ("app_w1_test_big", "app_w1_test"),
+            ("big", "app_test"),
+        ] {
+            assert_eq!(
+                test_database("app_w1_test", "site", &brought(name), base),
+                "app_w1_test__tenant__big"
+            );
+        }
+        // The base is a prefix only up to an `_`.
+        assert_eq!(
+            test_database("w_test", "site", &brought("application"), "app"),
+            "w_test__tenant__application"
+        );
     }
 }

@@ -46,7 +46,7 @@ use std::time::Duration;
 use serde_json::Value;
 use solidb_client::{DriverError, SoliDBClient};
 
-use crate::hooks::{block_on_db, current_db_timeout, db_scheme_and_host, get_database_name};
+use crate::hooks::{block_on_db, current_db_timeout, database_name, db_scheme_and_host};
 
 /// Connections per worker: one. A worker runs one request at a time and every
 /// call blocks on `block_on_db`, so it never has two commands in flight; the
@@ -318,7 +318,8 @@ fn with_client<T>(
                     .map_err(|e| {
                         DriverUnavailable::Failed(format!("driver connect failed: {e}"))
                     })?;
-                let db = get_database_name();
+                let db = database_name()
+                    .ok_or_else(|| DriverUnavailable::Failed("no tenant chosen".to_string()))?;
                 authenticate(&mut client, &db)
                     .await
                     .map_err(DriverUnavailable::Failed)?;
@@ -337,6 +338,11 @@ fn with_client<T>(
             });
             match connected {
                 Ok(client) => client,
+                // The database is not there yet (a tenant's first request): HTTP
+                // creates it, and the next call connects.
+                Err(DriverUnavailable::Failed(e)) if e.contains("Database not found") => {
+                    return None;
+                }
                 Err(e) => {
                     report_fallback(&e);
                     let message = match e {
@@ -410,7 +416,7 @@ pub fn try_bulk_insert(
     documents: Vec<Value>,
 ) -> Option<Result<usize, DriverFailure>> {
     let coll = collection.to_string();
-    let db = get_database_name();
+    let db = database_name()?;
     with_client(move |client| run(async move { client.bulk_insert(&db, &coll, documents).await }))
 }
 
@@ -425,7 +431,7 @@ pub fn try_insert(
         document.clone(),
         key.map(document_key),
     );
-    let db = get_database_name();
+    let db = database_name()?;
     with_client(move |client| {
         run(async move { client.insert(&db, &coll, key.as_deref(), doc).await })
     })
@@ -437,7 +443,7 @@ pub fn try_update(
     document: &Value,
 ) -> Option<Result<Value, DriverFailure>> {
     let (coll, k, doc) = (collection.to_string(), document_key(key), document.clone());
-    let db = get_database_name();
+    let db = database_name()?;
     with_client(move |client| {
         run(async move {
             // `merge` is passed false to mirror the HTTP path's PUT, but the two
@@ -457,7 +463,7 @@ pub fn try_update(
 
 pub fn try_delete(collection: &str, key: &str) -> Option<Result<Value, DriverFailure>> {
     let (coll, k) = (collection.to_string(), document_key(key));
-    let db = get_database_name();
+    let db = database_name()?;
     with_client(move |client| {
         run(async move { client.delete(&db, &coll, &k).await.map(|()| Value::Null) })
     })
@@ -465,7 +471,7 @@ pub fn try_delete(collection: &str, key: &str) -> Option<Result<Value, DriverFai
 
 pub fn try_get(collection: &str, key: &str) -> Option<Result<Value, DriverFailure>> {
     let (coll, k) = (collection.to_string(), document_key(key));
-    let db = get_database_name();
+    let db = database_name()?;
     read_or_http(with_client(move |client| {
         run(async move { client.get(&db, &coll, &k).await })
     }))
@@ -491,7 +497,7 @@ pub fn try_query(
         return None;
     }
     let q = sdbql.to_string();
-    let db = get_database_name();
+    let db = database_name()?;
     // Honour SOLI_DB_NO_QUERY_CACHE on the driver path the same way the HTTP
     // cursor payload does — otherwise the diagnostic only uncached one arm.
     let cache = !no_query_cache();
@@ -512,7 +518,7 @@ pub fn try_query_values(
         return None;
     }
     let q = sdbql.to_string();
-    let db = get_database_name();
+    let db = database_name()?;
     let cache = !no_query_cache();
     read_or_http(with_client(move |client| {
         run(async move {

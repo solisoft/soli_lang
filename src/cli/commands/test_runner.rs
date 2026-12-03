@@ -651,6 +651,13 @@ pub fn run_test(
     // read them in English.
     solilang::serve::app_loader::boot_app_locales(&app_dir);
 
+    // The named connections, as `soli serve` loads them: from the application's
+    // folder, not from wherever the command was run.
+    if let Err(e) = solilang::db::init_from_app_path(&app_dir) {
+        eprintln!("Error: {}", e.message());
+        solilang::debug::session::exit(1);
+    }
+
     solilang::interpreter::builtins::model::init_db_config();
 
     // Specs call services, and services send mail: a mailer renders
@@ -880,6 +887,11 @@ pub fn run_test(
     // leaves `{stem}_w{N}` databases nothing will ever reuse. The post-suite
     // drop cannot catch those — it only knows the names of the run it ends.
     sweep_orphaned_worker_databases(&worker_databases);
+    // An interrupted run leaves its tenant databases too. They go at both ends
+    // of a run: the first use of a tenant creates its database and migrates it.
+    let base_worker = worker_databases.first().cloned().unwrap_or_default();
+    solilang::db::tenancy::enable_test_run(&base_worker, &app_dir);
+    drop_tenant_test_databases(&worker_databases);
     let mut database_errors = ensure_test_databases(&worker_databases, &app_dir);
 
     #[derive(Clone)]
@@ -1283,6 +1295,7 @@ pub fn run_test(
                 solilang::interpreter::builtins::model::db_config::set_database_override(
                     env.database.clone(),
                 );
+                solilang::db::tenancy::set_test_worker(&env.database);
                 if let Some(port) = env.port {
                     solilang::interpreter::builtins::test_server::set_thread_test_server_port(port);
                 }
@@ -1405,6 +1418,11 @@ pub fn run_test(
                     };
                     if truncate_each_file {
                         empty_worker_database(&env.database);
+                        for tenant in
+                            tenant_databases_on_server(std::slice::from_ref(&env.database))
+                        {
+                            empty_worker_database(&tenant);
+                        }
                     }
 
                     // Drawn on this thread while the file ran (#694).
@@ -1846,6 +1864,7 @@ pub fn run_test(
     } else {
         database_errors.extend(truncate_test_databases(&worker_databases));
     }
+    drop_tenant_test_databases(&worker_databases);
 
     println!();
 
@@ -2863,6 +2882,65 @@ fn list_databases(host: &str, auth_header: &Option<String>) -> Option<Vec<String
     )
 }
 
+/// The tenant databases of this app's test runs, out of `all`: the names
+/// [`solilang::db::tenancy::test_database`] makes under this run's workers, or
+/// under those of a run that had more of them. Nothing else can have such a
+/// name — this feeds an irreversible delete.
+fn tenant_test_databases(all: &[String], workers: &[String]) -> Vec<String> {
+    use solilang::db::tenancy::TEST_MARKER;
+    let owners: Vec<String> = all
+        .iter()
+        .filter_map(|name| name.split_once(TEST_MARKER))
+        .map(|(owner, _)| owner.to_string())
+        .collect();
+    let stranded = orphaned_worker_databases(&owners, workers);
+    all.iter()
+        .filter(|name| {
+            name.split_once(TEST_MARKER).is_some_and(|(owner, rest)| {
+                !rest.is_empty()
+                    && (owner.ends_with("_test") || owner.ends_with("_spec"))
+                    && (workers.iter().any(|w| w == owner) || stranded.iter().any(|w| w == owner))
+            })
+        })
+        .cloned()
+        .collect()
+}
+
+/// [`tenant_test_databases`], of the ones the server holds. An application with
+/// no SoliDB database per tenant has none, and the server is not asked.
+fn tenant_databases_on_server(workers: &[String]) -> Vec<String> {
+    use solilang::db::{tenancy, Adapter};
+    let templates = solilang::db::registry()
+        .connections
+        .values()
+        .any(|spec| spec.adapter == Adapter::Solidb && tenancy::is_template(spec));
+    if !templates {
+        return Vec::new();
+    }
+    let all = list_databases(&test_db_host(), &test_db_auth_header()).unwrap_or_default();
+    tenant_test_databases(&all, workers)
+}
+
+/// Drop the tenant databases of this app's test runs.
+fn drop_tenant_test_databases(workers: &[String]) {
+    let tenants = tenant_databases_on_server(workers);
+    let host = test_db_host();
+    let auth_header = test_db_auth_header();
+    let errors: Vec<String> = tenants
+        .iter()
+        .filter_map(|database| drop_database(&host, &auth_header, database).err())
+        .collect();
+    if let Some(first) = errors.iter().find(|err| !is_missing_credentials(err)) {
+        println!(
+            "⚠ tenant database drop had {} error(s); first: {}",
+            errors.len(),
+            first
+        );
+    } else if !tenants.is_empty() && errors.is_empty() {
+        println!("Dropped {} tenant test database(s)", tenants.len());
+    }
+}
+
 /// Drop this app's stranded worker databases from earlier runs.
 ///
 /// The post-suite drop only knows the databases of the run it is ending, so
@@ -3789,6 +3867,33 @@ mod tests {
         let all = vec!["myapp_w1_test".to_string()];
         assert!(orphaned_worker_databases(&all, &["myapp".to_string()]).is_empty());
         assert!(orphaned_worker_databases(&all, &[]).is_empty());
+    }
+
+    #[test]
+    fn tenant_test_databases_are_only_the_marked_ones_of_this_apps_workers() {
+        let all: Vec<String> = [
+            "app_test__tenant__site__acme",
+            "app_w1_test__tenant__site__acme",
+            // A run that had more workers.
+            "app_w7_test__tenant__site__acme",
+            // Real data and other applications, some of which start the same way.
+            "app_test",
+            "app_test_backup",
+            "app_test_site_acme",
+            "app_site_acme",
+            "app__tenant__site__acme",
+            "app_test_app__tenant__site__acme",
+            "app_wx_test__tenant__site__acme",
+            "other_test__tenant__site__acme",
+            "app_test__tenant__",
+        ]
+        .map(str::to_string)
+        .to_vec();
+        let workers = ["app_test", "app_w1_test"].map(str::to_string);
+        assert_eq!(tenant_test_databases(&all, &workers), all[..3]);
+        // A worker name without the test suffix never qualifies.
+        assert!(tenant_test_databases(&all, &["app".to_string()]).is_empty());
+        assert!(tenant_test_databases(&all, &[]).is_empty());
     }
 
     #[test]

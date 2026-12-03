@@ -106,6 +106,7 @@ An engine's routes are under its mount path, and its guards run. In 2.x its `get
 
 ### The rest
 
+- On a SoliDB connection with one database per tenant, a query with no tenant chosen raises: call `switch_tenant` or `with_tenant` first. It answered from an empty database called `…{tenant}…`, which can be deleted. Under `soli test`, tenants have databases of the run's own.
 - A `private static` field is refused outside its class.
 - `soli check` refuses an unknown type name (E0303).
 - `where({"total": {"gt": 9.5D}})` raises on a document model, which stores a Decimal as text.

@@ -451,6 +451,22 @@ fn solidb_auth() -> String {
     )
 }
 
+fn solidb_databases(host: &str) -> Vec<String> {
+    let Ok(response) = ureq::get(&format!("http://{host}/_api/databases"))
+        .set("Authorization", &solidb_auth())
+        .call()
+    else {
+        return Vec::new();
+    };
+    let body: serde_json::Value = response.into_json().unwrap_or_default();
+    body["databases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|name| name.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Documents in `collection` of `database`, or 0 when either is missing.
 fn solidb_count(host: &str, database: &str, collection: &str) -> i64 {
     let url = format!("http://{host}/_api/database/{database}/collection");
@@ -529,9 +545,31 @@ check("globex", TenancyPost.count, 1)
 with_tenant("acme") do
   check("acme", TenancyPost.count, 2)
 end
+chain = TenancyPost.where({"title": "g1"})
 switch_tenant(nil)
 check("sites", TenancySite.count, 1)
+
+def refused(label, &block)
+  raised = ""
+  begin
+    block()
+  rescue e
+    raised = str(e)
+  end
+  throw "#{label}: raised #{raised}" unless raised.include?("choose one first")
+end
+
+refused("count") { TenancyPost.count }
+refused("a chain") { TenancyPost.where({"title": "g1"}).all }
+refused("a chain built under a tenant") { chain.all }
+refused("find") { TenancyPost.find("x") }
+refused("create") { TenancyPost.create({"title": "none"}) }
+refused("transaction") { TenancyPost.transaction { 1 } }
 "##);
+    let template = solidb_databases(&host)
+        .into_iter()
+        .filter(|name| name.starts_with(&prefix) && name.contains("{tenant}"))
+        .collect::<Vec<_>>();
     solilang::db::tenancy::clear();
     clear_registry_override();
 
@@ -551,11 +589,187 @@ check("sites", TenancySite.count, 1)
             .call();
     }
     result.expect("the Soli script failed against SoliDB");
+    assert!(
+        template.is_empty(),
+        "no tenant, yet a database: {template:?}"
+    );
     assert_eq!(
         counts,
         (1, 0, 2, 1),
         "(main sites, main posts, acme posts, globex posts)"
     );
+}
+
+const TENANT_SPEC: &str = r##"
+describe("tenants") do
+  before_each(fn() {
+    ["lome", "kara"].each do |site|
+      with_tenant(site) do
+        Probe.delete_all
+      end
+    end
+  })
+
+  test("a spec and its server share a tenant, and tenants nothing") do
+    with_tenant("lome") do
+      Probe.create({"code": "a"})
+    end
+    with_tenant("kara") do
+      assert_eq(Probe.count, 0)
+    end
+    assert_eq(res_json(get("/probes/lome"))["count"], 1)
+    assert_eq(res_json(get("/probes/kara"))["count"], 0)
+  end
+
+  test("the tenant's migrations ran") do
+    with_tenant("lome") do
+      Probe.create({"code": "a"})
+      Probe.create({"code": "a"})
+      assert_eq(Probe.count, 1)
+    end
+  end
+
+  test("a database the tenant brings is not the real one") do
+    with_tenant("lome", {"database": "PREFIX_real"}) do
+      Probe.create({"code": "b"})
+      assert_eq(Probe.count, 1)
+      Probe.delete_all
+    end
+  end
+
+  test("no tenant raises, on the server too") do
+    assert_raises("choose one first") do
+      Probe.count
+    end
+    allow_server_errors()
+    assert_eq(res_status(get("/probes_bare")), 500)
+  end
+end
+"##;
+
+/// `soli test` on an application with a SoliDB database per tenant: its specs
+/// reach databases of the test run's own, which go at its end, and no other.
+#[test]
+fn a_test_run_keeps_its_tenant_databases_to_itself() {
+    let Some(host) = solidb_server() else { return };
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let root = dir.path();
+    let prefix = format!("soli_tenant_specs_{}", std::process::id());
+    let user = std::env::var("SOLIDB_USERNAME").unwrap_or_else(|_| "admin".into());
+    let pass = std::env::var("SOLIDB_PASSWORD").unwrap_or_else(|_| "admin".into());
+    write(
+        root,
+        ".env.test",
+        &format!(
+            "SOLIDB_HOST=http://{host}\nSOLIDB_DATABASE={prefix}_test\n\
+             SOLIDB_USERNAME={user}\nSOLIDB_PASSWORD={pass}\n"
+        ),
+    );
+    write(
+        root,
+        "soli.toml",
+        "[package]\nname = \"tenantspecs\"\nversion = \"0.1.0\"\n",
+    );
+    // One template derives from SOLIDB_DATABASE, the other names real databases.
+    write(
+        root,
+        "config/database.toml",
+        &format!(
+            "default = \"primary\"\n\n[connections.primary]\nadapter = \"solidb\"\n\
+             database = \"${{SOLIDB_DATABASE}}\"\n\n[connections.diocese]\n\
+             adapter = \"solidb\"\ndatabase = \"{prefix}_{{tenant}}\"\n"
+        ),
+    );
+    write(
+        root,
+        "config/routes.sl",
+        "get(\"/probes/:site\", \"probes#index\")\nget(\"/probes_bare\", \"probes#bare\")\n",
+    );
+    write(
+        root,
+        "app/models/probe.sl",
+        "class Probe < Model\n  connection \"diocese\"\nend\n",
+    );
+    write(
+        root,
+        "app/controllers/probes_controller.sl",
+        "class ProbesController < Controller\n  # GET /probes/:site\n  def index\n    \
+         switch_tenant(params[\"site\"])\n    render_json({\"count\": Probe.count})\n  end\n\n  \
+         # GET /probes_bare\n  def bare\n    render_json({\"count\": Probe.count})\n  end\nend\n",
+    );
+    write(
+        root,
+        "db/migrations/20260101000000_probes.sl",
+        "connection \"diocese\"\n\ndef up(db)\n  db.create_collection(\"probes\")\n  \
+         db.create_index(\"probes\", \"idx_probes_code\", [\"code\"], {\"unique\": true})\nend\n\n\
+         def down(db)\n  db.drop_collection(\"probes\")\nend\n",
+    );
+    let spec = TENANT_SPEC.replace("PREFIX", &prefix);
+    write(root, "tests/one_spec.sl", &spec);
+    write(root, "tests/two_spec.sl", &spec);
+
+    // What a cleanup by prefix would take, and what an interrupted run left.
+    let kept = [
+        format!("{prefix}_lome"),
+        format!("{prefix}_real"),
+        format!("{prefix}_test_backup"),
+        format!("{prefix}_test_app__tenant__diocese__lome"),
+    ];
+    let stale = format!("{prefix}_w5_test__tenant__diocese__old");
+    for name in kept.iter().chain([&stale]) {
+        ureq::post(&format!("http://{host}/_api/database"))
+            .set("Authorization", &solidb_auth())
+            .send_json(serde_json::json!({ "name": name }))
+            .expect("a database is created");
+    }
+
+    let mut runs = Vec::new();
+    for args in [
+        &["--jobs", "1"][..],
+        &["--jobs", "2"],
+        &["--jobs", "1", "--engine", "vm"],
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
+            .args(["test", "tests", "--no-coverage"])
+            .args(args)
+            .current_dir(root)
+            .env("SOLI_TEST_DROP_DB", "1")
+            .env_remove("SOLI_TEST_SOLIDB_HOST")
+            .env_remove("SOLIDB_HOST")
+            .env_remove("SOLIDB_DATABASE")
+            .output()
+            .expect("soli test runs");
+        runs.push((
+            args,
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned()
+                + &String::from_utf8_lossy(&output.stderr),
+        ));
+    }
+
+    let mut left: Vec<String> = solidb_databases(&host)
+        .into_iter()
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    left.sort();
+    let touched: Vec<i64> = kept
+        .iter()
+        .map(|name| solidb_count(&host, name, "probes"))
+        .collect();
+    for name in &left {
+        let _ = ureq::delete(&format!("http://{host}/_api/database/{name}"))
+            .set("Authorization", &solidb_auth())
+            .call(); // ignored: the tidying of a test
+    }
+
+    for (args, passed, output) in runs {
+        assert!(passed && output.contains("8 tests"), "{args:?}:\n{output}");
+        assert!(!output.contains("falling back"), "{args:?}:\n{output}");
+    }
+    let mut expected = kept.to_vec();
+    expected.sort();
+    assert_eq!(left, expected);
+    assert_eq!(touched, [0; 4]);
 }
 
 /// A free port no other test of this binary was given: the tests run side

@@ -16,7 +16,9 @@ pub struct SolidbHooks {
     pub mark_durable_write: fn(),
     pub mark_if_sdbql_writes: fn(&str),
     pub db_scheme_and_host: fn() -> (String, String),
-    pub get_database_name: fn() -> String,
+    /// `None` with no tenant chosen on a connection with one database per
+    /// tenant: the HTTP path then says so.
+    pub database_name: fn() -> Option<String>,
     pub normalize_key: fn(&str) -> String,
 }
 
@@ -97,11 +99,10 @@ pub(crate) fn db_scheme_and_host() -> (String, String) {
 
 #[cfg(feature = "solidb-driver")]
 #[inline]
-pub(crate) fn get_database_name() -> String {
+pub(crate) fn database_name() -> Option<String> {
     HOOKS
         .get()
-        .map(|h| (h.get_database_name)())
-        .unwrap_or_else(|| "default".to_string())
+        .map_or_else(|| Some("default".to_string()), |h| (h.database_name)())
 }
 
 #[cfg(feature = "solidb-driver")]

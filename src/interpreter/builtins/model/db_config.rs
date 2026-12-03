@@ -9,6 +9,12 @@ thread_local! {
     static DB_OVERRIDE: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+crate::request_local! {
+    /// Set inside [`with_base_database`]: the application's own database, even
+    /// where the active connection holds one database per tenant.
+    static FORCE_BASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Install a per-thread DB name. Subsequent `get_database_name()` /
 /// `get_cursor_url()` calls on this thread will use `name` instead of
 /// the value cached from `SOLIDB_DATABASE`.
@@ -27,18 +33,19 @@ fn override_database() -> Option<String> {
 /// (`_live_bus`, `_rt_bus`) live there, so a publish and every subscriber
 /// agree on one database.
 pub fn with_base_database<R>(f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<String>);
+    struct Restore(Option<String>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
             let previous = self.0.take();
             DB_OVERRIDE.with(|o| *o.borrow_mut() = previous);
+            FORCE_BASE.with(|f| f.set(self.1));
         }
     }
     let previous = override_database();
     let base = previous
         .clone()
         .unwrap_or_else(|| with_db_config(|cfg| cfg.database.clone()));
-    let _restore = Restore(previous);
+    let _restore = Restore(previous, FORCE_BASE.with(|f| f.replace(true)));
     DB_OVERRIDE.with(|o| *o.borrow_mut() = Some(base));
     f()
 }
@@ -587,15 +594,32 @@ fn db_config_from_env() -> CachedDbConfig {
     }
 }
 
+/// The database the cached config does not name: the current tenant's, on a
+/// connection with one database per tenant, then this thread's override. The
+/// tenant's comes first: a test worker's override is its *base* database.
+fn other_database() -> Result<Option<String>, String> {
+    if !FORCE_BASE.with(|f| f.get()) {
+        if let Some(name) = crate::db::tenancy::active_solidb_database() {
+            return name.map(Some);
+        }
+    }
+    Ok(override_database())
+}
+
+/// The database a request goes to. An error on a connection with one database
+/// per tenant and no tenant chosen.
+pub fn database_name() -> Result<String, String> {
+    Ok(match other_database()? {
+        Some(name) => name,
+        None => with_db_config(|cfg| cfg.database.clone()),
+    })
+}
+
+/// [`database_name`] as a label, for what sends no request there: a cache
+/// scope, a comparison. `{tenant}`, which no database is called, where there is
+/// none.
 pub fn get_database_name() -> String {
-    if let Some(name) = override_database() {
-        return name;
-    }
-    // A connection with one database per tenant: this request's tenant's.
-    if let Some(name) = crate::db::tenancy::active_solidb_database() {
-        return name;
-    }
-    with_db_config(|cfg| cfg.database.clone())
+    database_name().unwrap_or_else(|_| crate::db::tenancy::PLACEHOLDER.to_string())
 }
 
 /// Cursor endpoint for the current query.
@@ -605,14 +629,14 @@ pub fn get_database_name() -> String {
 /// so that its writes roll back with the block. Reads there, as here, see
 /// committed data, not the block's own uncommitted writes; `find` (a key
 /// lookup) does.
-pub fn get_cursor_url() -> String {
-    if let Some(name) = override_database().or_else(crate::db::tenancy::active_solidb_database) {
+pub fn get_cursor_url() -> Result<String, String> {
+    if let Some(name) = other_database()? {
         // SEC-027: per-thread DB-name override still uses the same
         // scheme `DbConfig::from_env` picked, not a hard-coded http://.
         let (scheme, host) = db_scheme_and_host();
-        return format!("{}{}/_api/database/{}/cursor", scheme, host, name);
+        return Ok(format!("{}{}/_api/database/{}/cursor", scheme, host, name));
     }
-    with_db_config(|cfg| cfg.cursor_url.clone())
+    Ok(with_db_config(|cfg| cfg.cursor_url.clone()))
 }
 
 /// Owned rather than `&'static str`: a per-application value cannot be lent
@@ -719,7 +743,8 @@ pub fn spawn_db_keep_warm(handle: &tokio::runtime::Handle) {
         let mut was_ok = true;
         loop {
             interval.tick().await;
-            let url = get_cursor_url();
+            // No request, so no tenant: the main database, for the connection.
+            let url = with_db_config(|cfg| cfg.cursor_url.clone());
             let client = crate::interpreter::builtins::http_class::get_http_client();
             let mut request = client
                 .post(&url)
@@ -1316,7 +1341,7 @@ mod cursor_url_tests {
     /// Outside a transaction the URL is unchanged.
     #[test]
     fn a_plain_cursor_url_has_no_transaction_segment() {
-        let url = get_cursor_url();
+        let url = get_cursor_url().unwrap_or_default();
         assert!(url.ends_with("/cursor"), "{url}");
         assert!(!url.contains("/transaction/"), "{url}");
     }

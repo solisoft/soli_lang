@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::core::{
-    db_url, force_refresh_jwt_token, get_cursor_url, get_database_name, get_jwt_token,
-    resolve_api_key, resolve_basic_auth,
+    database_name, db_url, force_refresh_jwt_token, get_cursor_url, get_jwt_token, resolve_api_key,
+    resolve_basic_auth,
 };
 pub use crate::interpreter::value_json::{
     json_ref_to_value_or_null as json_to_value, json_to_value_or_null as json_to_value_owned,
@@ -448,7 +448,7 @@ pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String
         return crate::db::sql::begin_transaction(isolation_level);
     }
     let host = super::db_config::db_host();
-    let database = get_database_name().to_string();
+    let database = database_name()?;
     // SEC-027: use the configured scheme; was forcing http:// regardless.
     let url = db_url(&format!("/_api/database/{}/transaction/begin", database));
 
@@ -527,7 +527,7 @@ fn commit_transaction_inner() -> Result<(), String> {
 
     let tx_id = get_current_tx_id().ok_or_else(|| "No active transaction".to_string())?;
 
-    let database = get_database_name().to_string();
+    let database = database_name()?;
     // SEC-027: use the configured scheme.
     let url = db_url(&format!(
         "/_api/database/{}/transaction/{}/commit",
@@ -586,7 +586,7 @@ fn rollback_transaction_inner() -> Result<(), String> {
 
     let tx_id = get_current_tx_id().ok_or_else(|| "No active transaction".to_string())?;
 
-    let database = get_database_name().to_string();
+    let database = database_name()?;
     // SEC-027: use the configured scheme.
     let url = db_url(&format!(
         "/_api/database/{}/transaction/{}/rollback",
@@ -874,7 +874,7 @@ pub fn exec_async_query_with_binds(
         return result;
     }
     // Get cached values (initialized on first use after .env is loaded)
-    let url = get_cursor_url();
+    let url = get_cursor_url()?;
 
     let client = crate::interpreter::builtins::http_class::db_http_client();
 
@@ -1026,7 +1026,7 @@ fn exec_query_in_transaction(
 ) -> Result<Vec<serde_json::Value>, String> {
     let url = db_url(&format!(
         "/_api/database/{}/transaction/{}/query",
-        get_database_name(),
+        database_name()?,
         tx_id
     ));
     let mut payload = serde_json::json!({ "query": sdbql });
@@ -1158,7 +1158,7 @@ pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
         ));
     }
     // Get cached values (initialized on first use after .env is loaded)
-    let url = get_cursor_url();
+    let url = get_cursor_url()?;
     // SEC-036: build the JSON body with serde_json so the SDBQL value is
     // escaped correctly. The previous `format!` used a `r#"\"#` replacement
     // (a single backslash), which produced malformed JSON for any quoted
@@ -1292,7 +1292,7 @@ fn is_missing_collection_or_database_error(error: &str) -> bool {
 /// (already exists) is treated as success so concurrent first-callers race
 /// cleanly, and the database is created on first use the same way collections
 /// are created on demand.
-fn create_database_sync(name: &str) -> Result<(), String> {
+fn create_database_sync(name: &str) -> Result<bool, String> {
     // SEC-027: preserve the operator-set scheme (or pick https for
     // remote, http for loopback) instead of forcing http://.
     let (scheme, host) = solidb_scheme_host();
@@ -1318,7 +1318,7 @@ fn create_database_sync(name: &str) -> Result<(), String> {
             let status = resp.status();
             // 409 = database already exists — exactly the state we want.
             if status == reqwest::StatusCode::CONFLICT {
-                return Ok(());
+                return Ok(false);
             }
             let body = crate::interpreter::builtins::http_class::read_capped_text_async(resp)
                 .await
@@ -1326,8 +1326,47 @@ fn create_database_sync(name: &str) -> Result<(), String> {
             return Err(format!("Create database failed: {} - {}", status, body));
         }
 
-        Ok(())
+        Ok(true)
     })
+}
+
+/// A tenant database of a test run was just created: run the migrations that
+/// declare its connection, as `soli db:migrate --tenant` does for a real one —
+/// its unique indexes and typed collections are part of what specs check. On a
+/// thread of its own: a spec's request state is not a migration's.
+#[cfg(not(target_arch = "wasm32"))]
+fn migrate_test_tenant(database: &str) -> Result<(), String> {
+    use crate::db::tenancy;
+    let (Some(worker), Some(app), Some(tenant)) = (
+        tenancy::test_worker(),
+        tenancy::test_app(),
+        tenancy::current(),
+    ) else {
+        return Ok(());
+    };
+    if !database.contains(tenancy::TEST_MARKER) {
+        return Ok(());
+    }
+    let connection = crate::db::active_connection_name();
+    let app_id = crate::serve::tenant::current_id();
+    let run = move || {
+        tenancy::set_test_worker(&worker);
+        tenancy::set(Some(tenant));
+        crate::db::with_connection(&connection, || {
+            let config = crate::migration::DbConfig::from_env(&app);
+            crate::migration::MigrationRunner::new(config, &app)
+                .quiet(true)
+                .migrate_up()
+                .map(|_| ())
+        })
+    };
+    std::thread::Builder::new()
+        .stack_size(crate::serve::server_constants::worker_stack_bytes())
+        .spawn(move || crate::serve::tenant::scoped(app_id, run))
+        .map_err(|e| format!("tenant test database: {e}"))?
+        .join()
+        .unwrap_or_else(|_| Err("the migration panicked".to_string()))
+        .map_err(|e| format!("migrating the tenant test database {database}: {e}"))
 }
 
 /// Make sure `name` exists, creating it (and its database) if not.
@@ -1363,7 +1402,14 @@ pub fn ensure_index(collection: &str, field: &str) -> Result<(), String> {
 fn create_collection_sync(name: &str) -> Result<(), String> {
     let result = match try_create_collection_once(name) {
         Err(e) if is_database_not_found_error(&e) => {
-            create_database_sync(&get_database_name())?;
+            let database = database_name()?;
+            let created = create_database_sync(&database)?;
+            #[cfg(not(target_arch = "wasm32"))]
+            if created {
+                migrate_test_tenant(&database)?;
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _: bool = created;
             try_create_collection_once(name)
         }
         other => other,
@@ -1420,7 +1466,7 @@ pub fn ensure_sorted_index(collection: &str, name: &str, fields: &[&str]) -> Res
 
 fn post_index_sync(collection: &str, index: serde_json::Value) -> Result<(), String> {
     let (scheme, host) = solidb_scheme_host();
-    let database = get_database_name();
+    let database = database_name()?;
     let url = format!(
         "{}{}/_api/database/{}/index/{}",
         scheme, host, database, collection
@@ -1463,7 +1509,7 @@ fn try_create_collection_once(name: &str) -> Result<(), String> {
     // SEC-027: preserve the operator-set scheme (or pick https for
     // remote, http for loopback) instead of forcing http://.
     let (scheme, host) = solidb_scheme_host();
-    let database = get_database_name();
+    let database = database_name()?;
     let url = format!("{}{}/_api/database/{}/collection", scheme, host, database);
 
     // Send the declared collection type ("edge", "timeseries", ...) when the
@@ -1565,7 +1611,7 @@ pub fn exec_db_api_request(
         ));
     }
     let (scheme, host) = solidb_scheme_host();
-    let database = get_database_name();
+    let database = database_name()?;
     let url = format!(
         "{}{}/_api/database/{}{}",
         scheme, host, database, path_suffix
@@ -1612,7 +1658,7 @@ pub fn exec_prune(collection: &str, older_than_iso: &str) -> Result<i64, String>
     }
     mark_durable_write();
     let (scheme, host) = solidb_scheme_host();
-    let database = get_database_name();
+    let database = database_name()?;
     let url = format!(
         "{}{}/_api/database/{}/collection/{}/prune",
         scheme, host, database, collection
@@ -1866,12 +1912,12 @@ fn no_query_cache() -> bool {
 
 /// Build the base URL for document operations: {scheme}{host}/_api/database/{db}/document/{collection}.
 /// SEC-027: use the configured scheme; was forcing http:// regardless.
-fn document_base_url(collection: &str) -> String {
-    db_url(&format!(
+fn document_base_url(collection: &str) -> Result<String, String> {
+    Ok(db_url(&format!(
         "/_api/database/{}/document/{}",
-        get_database_name(),
+        database_name()?,
         collection
-    ))
+    )))
 }
 
 /// Execute a single SDBQL query in transactional context.
@@ -2122,7 +2168,7 @@ fn exec_insert_inner(
             obj.insert("_key".to_string(), serde_json::json!(k));
         }
     }
-    let url = document_base_url(collection);
+    let url = document_base_url(collection)?;
     let result = match driver::insert(collection, &document, key, &url) {
         Some(r) => r,
         None => exec_document_request(reqwest::Method::POST, url.clone(), Some(document.clone())),
@@ -2225,7 +2271,7 @@ pub(crate) fn habtm_targets_sql(
 fn exec_get_committed(collection: &str, key: &str) -> Result<serde_json::Value, String> {
     let url = format!(
         "{}/{}",
-        document_base_url(collection),
+        document_base_url(collection)?,
         encode_key_for_url(key)?
     );
     let result = match driver::get(collection, key, &url) {
@@ -2315,7 +2361,7 @@ fn exec_update_inner(
     }
     let url = format!(
         "{}/{}",
-        document_base_url(collection),
+        document_base_url(collection)?,
         encode_key_for_url(key)?
     );
     let result = match driver::update(collection, key, &document, &url) {
@@ -2484,7 +2530,7 @@ fn exec_update_if_match_inner(
 ) -> Result<serde_json::Value, String> {
     let url = format!(
         "{}/{}",
-        document_base_url(collection),
+        document_base_url(collection)?,
         encode_key_for_url(key)?
     );
     let headers = [("If-Match", expected_rev.to_string())];
@@ -2641,7 +2687,7 @@ fn exec_delete_inner(collection: &str, key: &str) -> Result<serde_json::Value, S
     }
     let url = format!(
         "{}/{}",
-        document_base_url(collection),
+        document_base_url(collection)?,
         encode_key_for_url(key)?
     );
     let result = match driver::delete(collection, key, &url) {
@@ -2693,7 +2739,7 @@ pub fn exec_insert_tx(
     }
 
     if let Some(tx_id) = get_current_tx_id() {
-        let database = get_database_name().to_string();
+        let database = database_name()?;
         // SEC-027: use the configured scheme.
         let url = db_url(&format!(
             "/_api/database/{}/transaction/{}/document/{}",
@@ -2728,7 +2774,7 @@ pub fn exec_insert_tx(
 /// read as missing).
 pub fn exec_get_tx(collection: &str, key: &str) -> Result<serde_json::Value, String> {
     if let Some(tx_id) = get_current_tx_id() {
-        let database = get_database_name().to_string();
+        let database = database_name()?;
         // SEC-027: use the configured scheme.
         let url = db_url(&format!(
             "/_api/database/{}/transaction/{}/document/{}/{}",
@@ -2754,7 +2800,7 @@ pub fn exec_update_tx(
     document: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     if let Some(tx_id) = get_current_tx_id() {
-        let database = get_database_name().to_string();
+        let database = database_name()?;
         // SEC-027: use the configured scheme.
         let url = db_url(&format!(
             "/_api/database/{}/transaction/{}/document/{}/{}",
@@ -2778,7 +2824,7 @@ pub fn exec_update_tx(
 /// If a transaction is active, uses the transaction endpoint.
 pub fn exec_delete_tx(collection: &str, key: &str) -> Result<serde_json::Value, String> {
     if let Some(tx_id) = get_current_tx_id() {
-        let database = get_database_name().to_string();
+        let database = database_name()?;
         // SEC-027: use the configured scheme.
         let url = db_url(&format!(
             "/_api/database/{}/transaction/{}/document/{}/{}",

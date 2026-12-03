@@ -548,7 +548,7 @@ What to know:
   database. Store a key on the site row rather than using the host itself.
 - **No tenant, no data.** A query on a tenant connection before
   `switch_tenant` fails with an error saying so; it never falls back to another
-  site's database. Each request starts and ends with no tenant, so a worker
+  site's database, and on SoliDB creates none. Each request starts and ends with no tenant, so a worker
   that last served one site cannot answer the next request with its data —
   WebSocket and LiveView events start with none too.
 - **Jobs run under the tenant they were enqueued under.** `perform_later`
@@ -599,6 +599,35 @@ done
 
 `--tenant` is refused on a connection without `{tenant}`, so it cannot act on
 the main database by mistake.
+
+### Tenants in specs
+
+On SoliDB, a spec reaches tenants as the application does, with `with_tenant`,
+and shares their data with the server its requests go to:
+
+```soli
+test("a site sees its own posts") do
+  with_tenant("acme") do
+    Post.create({"title": "Hello"})
+  end
+
+  assert_eq(res_json(get("/sites/acme/posts")).length, 1)
+end
+```
+
+- **`soli test` never reaches a site's real database.** A tenant's database is
+  named after the test worker, the connection and the key, whatever the
+  template says: `app_test__tenant__site__acme`, and
+  `app_w1_test__tenant__site__acme` for the second worker. So is one given as
+  `{"database": name}`.
+- **It is migrated on first use,** by the migrations that declare its
+  connection. Rows a migration inserts are there.
+- **It is dropped at the end of the run,** and at the start of the next when a
+  run was interrupted, kept databases (the default) or not. Rows stay from one
+  spec file to the next, as in the main database;
+  `SOLI_TEST_TRUNCATE_EACH_FILE=1` empties both.
+- **SQL adapters and D1 are not concerned:** their specs use the URL
+  `database.toml` gives. Read it from a variable `.env.test` sets.
 
 ## Read replicas
 

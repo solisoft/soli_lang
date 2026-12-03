@@ -732,7 +732,7 @@ end</code></pre>
     </div>
     <ul class="list-disc list-inside space-y-2 text-gray-400 mb-8">
         <li><strong class="text-white">The key goes into URLs, file names and database names</strong>, so it is held to 1&ndash;63 letters, digits, <code>_</code> and <code>-</code>, starting with a letter or digit. Anything else raises &mdash; a key taken from a host name cannot reach another directory or database. Store a key on the site row rather than using the host itself.</li>
-        <li><strong class="text-white">No tenant, no data.</strong> A query on a tenant connection before <code>switch_tenant</code> fails with an error saying so; it never falls back to another site's database. Each request starts and ends with no tenant, so a worker that last served one site cannot answer the next request with its data &mdash; WebSocket and LiveView events start with none too.</li>
+        <li><strong class="text-white">No tenant, no data.</strong> A query on a tenant connection before <code>switch_tenant</code> fails with an error saying so; it never falls back to another site's database, and on SoliDB creates none. Each request starts and ends with no tenant, so a worker that last served one site cannot answer the next request with its data &mdash; WebSocket and LiveView events start with none too.</li>
         <li><strong class="text-white">Jobs run under the tenant they were enqueued under</strong>, with the explicit URL if the site had one (stored in the job row, in the main database). Cron jobs have no tenant: loop over the sites with <code>with_tenant</code>.</li>
         <li><strong class="text-white">Keep the default connection the main database.</strong> Jobs, sessions and the error tracker live on the default connection; a default connection with <code>{tenant}</code> in it would scatter them across sites.</li>
         <li><strong class="text-white">Pools.</strong> Each site's database gets its own pool. Soli keeps at most <code>SOLI_TENANT_POOLS</code> (32) site pools open per adapter and closes the oldest when one more is needed; that site's next request reopens it. Set <code>pool</code> on the <code>site</code> connection to size each one.</li>
@@ -754,6 +754,24 @@ soli db:drop --tenant acme</code></pre>
     <p class="text-gray-400 mb-12">
         Migrations name their connection (<code>connection "site"</code> as their first line). A plain <code>soli db:migrate up</code> runs the main database's and reports the site ones it left for <code>--tenant</code>; <code>--tenant KEY</code> runs only the site ones, on that site's database, which keeps its own <code>_migrations</code> table. Migrating every site is a loop over the keys. <code>--tenant</code> is refused on a connection without <code>{tenant}</code>, so it cannot act on the main database by mistake.
     </p>
+
+    <h3 id="tenant-specs" class="text-xl font-bold text-white mb-4 scroll-mt-24">Tenants in specs</h3>
+    <p class="text-gray-400 mb-4">On SoliDB, a spec reaches tenants as the application does, with <code>with_tenant</code>, and shares their data with the server its requests go to:</p>
+    <div class="code-block bg-black/40 border border-white/10 rounded-xl overflow-x-auto mb-6 p-4">
+<pre><code class="language-soli text-sm">test("a site sees its own posts") do
+  with_tenant("acme") do
+    Post.create({"title": "Hello"})
+  end
+
+  assert_eq(res_json(get("/sites/acme/posts")).length, 1)
+end</code></pre>
+    </div>
+    <ul class="list-disc list-inside text-gray-400 space-y-2 mb-10">
+        <li><strong class="text-white"><code>soli test</code> never reaches a site's real database.</strong> A tenant's database is named after the test worker, the connection and the key, whatever the template says: <code>app_test__tenant__site__acme</code>, and <code>app_w1_test__tenant__site__acme</code> for the second worker. So is one given as <code>{"database": name}</code>.</li>
+        <li><strong class="text-white">It is migrated on first use,</strong> by the migrations that declare its connection. Rows a migration inserts are there.</li>
+        <li><strong class="text-white">It is dropped at the end of the run,</strong> and at the start of the next when a run was interrupted, kept databases (the default) or not. Rows stay from one spec file to the next, as in the main database; <code>SOLI_TEST_TRUNCATE_EACH_FILE=1</code> empties both.</li>
+        <li><strong class="text-white">SQL adapters and D1 are not concerned:</strong> their specs use the URL <code>database.toml</code> gives. Read it from a variable <code>.env.test</code> sets.</li>
+    </ul>
 
     <h2 id="replicas" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Read replicas</h2>
     <p class="text-gray-400 mb-4">

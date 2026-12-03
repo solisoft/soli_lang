@@ -136,9 +136,14 @@ impl DbConfig {
         // the operator's https:// configuration.
         // `soli db:migrate --tenant KEY` on a SoliDB connection with one
         // database per tenant migrates that tenant's.
-        let database = crate::db::tenancy::active_solidb_database().unwrap_or_else(|| {
-            crate::platform::env::var("SOLIDB_DATABASE").unwrap_or_else(|_| "default".to_string())
-        });
+        // With no tenant chosen, the runner leaves that connection's migrations
+        // out, and its own table is in the main database.
+        let database = crate::db::tenancy::active_solidb_database()
+            .and_then(Result::ok)
+            .unwrap_or_else(|| {
+                crate::platform::env::var("SOLIDB_DATABASE")
+                    .unwrap_or_else(|_| "default".to_string())
+            });
         let username = crate::platform::env::var("SOLIDB_USERNAME").ok();
         let password = crate::platform::env::var("SOLIDB_PASSWORD").ok();
 
