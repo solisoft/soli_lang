@@ -11,6 +11,13 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
 - Keywords are case-insensitive (`for e in emp filter … return …` works).
 - Comments: `-- to end of line` only. `//`, `/* */` and `#` are parse errors.
 - Strings: `"double"` or `'single'`. Numbers, `true`/`false`/`null`.
+- Numbers with an exponent (`1e3`, `1.5E-3`, `2e+2`) are floats on a build of
+  main after 3.3.0 (card #1176); 3.3.0 and earlier refuse them
+  (`Unexpected token after query: Identifier("e3")`), so write `1000.0` or
+  `TO_NUMBER("1e3")` there. `3e` (no digit after the `e`) is still an error.
+  Observed 2026-12-03. A float sent in an HTTP JSON body is now stored to the
+  last bit; through 3.3.0 some came back one bit off
+  (`1.6433118438340684e+215` → `…686e+215`).
 - Arrays `[1, 2]`, objects `{a: 1, "b-c": 2, name}` (shorthand `{name}` =
   `{name: name}`). Computed keys `{[k]: v}`, beside plain ones
   (`{id: 1, [u._key]: u.age}`): from commit `0e02365d`, after 2.13.0 (observed
