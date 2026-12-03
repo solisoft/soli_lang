@@ -69,7 +69,11 @@ involved).
 10. **Numbers:** math/aggregates return floats (`FLOOR(4.8)` → `4.0`;
     through 2.9.4 also `SUM([1,2,3])` → `6.0` and `SUM` over nothing →
     `-0.0`; after it `6` and `0`, in the function, `COLLECT … AGGREGATE` and
-    `SUM(…) OVER`, a float among the values giving a float); `1 / 0` → `null`;
+    `SUM(…) OVER`, a float among the values giving a float). The columnar
+    `POST …/columnar/{c}/aggregate` kept answering a float `SUM` for an
+    `int64` column (`45.0`) through 3.3.0; on a build of main after it `45`,
+    summed exactly as the rows are (observed 2026-12-03, card #1229);
+    `1 / 0` → `null`;
     `TO_NUMBER("x")` → `0`; `1 == "1"` → `false`.
 11. **`[1..10]` is `[[1,…,10]]`.** The range literal is `1..10` (inclusive).
 12. **Empty arrays are truthy** in `FILTER` (`FILTER u.tags` keeps `tags: []`).
