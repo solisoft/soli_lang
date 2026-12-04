@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-04
+
 ### Added
 - **[Upgrading to 3.0](www/docs/upgrading.md):** what changes from 2.x, how to find it in an application, and what to write instead.
 - **`soli-pdf` for Python.** `python/soli-pdf` is the Python counterpart of the `soli-pdf` Ruby gem: `soli_pdf.render(template=…, data=…)` takes dicts, lists or JSON text and returns the PDF bytes, `render_with_warnings` also returns the renderer's warnings, and a failed render raises `soli_pdf.RenderError` with its message. It takes the gem's options, plus `timeout`; `Decimal` and `date` values are sent as strings. On first use it downloads `render-pdf-<os>-<arch>.tar.gz` from the 2.46.0 release, checks its SHA-256, extracts it without following links or leaving the cache directory, and caches it. Standard library only, Python 3.9+: `pip install "soli-pdf @ git+https://github.com/solisoft/soli_lang#subdirectory=python/soli-pdf"`. [Docs](www/docs/builtins/pdf.md#from-python-soli-pdf-package)
