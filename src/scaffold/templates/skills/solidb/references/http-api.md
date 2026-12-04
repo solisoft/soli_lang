@@ -215,6 +215,17 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 - Next batch: `PUT /_api/cursor/{id}` → `{"result":[3,4],"count":2,"has_more":true,"id":…}`;
   after the last batch the cursor is gone (`404 "Cursor not found or expired"`).
 - Drop early: `DELETE /_api/cursor/{id}` → `204`.
+- **Running queries** (on a build of main from 2026-12-04, card #1228):
+  `GET /_api/database/{db}/query/current` (Read) →
+  `{"result":[{"id":"1","query":"FOR i IN …","user":"admin","via":"http","mutates":false,"started":"2026-12-04T01:01:55…Z","runTime":0.99,"killed":false}]}`
+  — the queries that scan (`/cursor` and the driver; a point read is not
+  listed), longest running first. `DELETE /_api/database/{db}/query/{id}`
+  (Write) → `{"id":"1","killed":true}`; the query answers
+  `400 ExecutionError "Query execution error: Query cancelled: its client went away, or it was killed"`
+  within a moment (0.25 s observed); an id no longer running → `404`, a
+  non-numeric one → `400`, a write → `409` (a write runs to its end). A read
+  also stops when its HTTP client or driver connection goes away, and its
+  sub-queries on other shard nodes with it.
 - **Cache:** a second identical query answers from the query cache with
   `"cached": true`, **all rows, no `id`, `batchSize` ignored**. Pass
   `"cache": false` when paging.
