@@ -71,7 +71,7 @@ involved).
     `-0.0`; after it `6` and `0`, in the function, `COLLECT … AGGREGATE` and
     `SUM(…) OVER`, a float among the values giving a float). The columnar
     `POST …/columnar/{c}/aggregate` kept answering a float `SUM` for an
-    `int64` column (`45.0`) through 3.3.0; on a build of main after it `45`,
+    `int64` column (`45.0`) through 3.3.0; from 3.4.0 `45`,
     summed exactly as the rows are (observed 2026-12-03, card #1229);
     `1 / 0` → `null`;
     `TO_NUMBER("x")` → `0`; `1 == "1"` → `false`.
@@ -255,7 +255,7 @@ builds of the tree released as 3.1.0.
     values.** A unique index accepts both `0` and `-0.0`, and refuses a second
     integer beyond 2^53 (`9007199254740993` after `9007199254740992`: two
     snowflake ids, one key); `FILTER d.x >= [9]` through an index misses
-    `[10]`; a string holding `\u0000` sorts before its prefix. After 3.3.0
+    `[10]`; a string holding `\u0000` sorts before its prefix. From 3.4.0
     (key codec version 2) each answers as a scan does, and an index holding
     such values is rebuilt when the server starts. On an older server, keep
     ids beyond 2^53 as strings.

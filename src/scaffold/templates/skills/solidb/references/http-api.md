@@ -215,7 +215,7 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 - Next batch: `PUT /_api/cursor/{id}` → `{"result":[3,4],"count":2,"has_more":true,"id":…}`;
   after the last batch the cursor is gone (`404 "Cursor not found or expired"`).
 - Drop early: `DELETE /_api/cursor/{id}` → `204`.
-- **Running queries** (on a build of main from 2026-12-04, card #1228):
+- **Running queries** (from 3.4.0, card #1228):
   `GET /_api/database/{db}/query/current` (Read) →
   `{"result":[{"id":"1","query":"FOR i IN …","user":"admin","via":"http","mutates":false,"started":"2026-12-04T01:01:55…Z","runTime":0.99,"killed":false}]}`
   — the queries that scan (`/cursor` and the driver; a point read is not
@@ -237,8 +237,8 @@ var, arity, a wrong argument type, a range or row bound passed: the query's
 own mistake; 3.3.0 and earlier answer these 500), `404 CollectionNotFound`,
 `409 ConflictError`, `400 InvalidDocument` (unique-index violation). A 500 is
 now the server failing (`InternalError`), and an LLM provider failing behind
-`NL`/embeddings answers 503. Observed on a build of main, 2026-12-03 (card
-#1225).
+`NL`/embeddings answers 503. From 3.4.0 (observed on a build of main,
+2026-12-03, card #1225).
 
 ### Explain
 
@@ -355,7 +355,7 @@ over many rows. Not a document collection: it has its own routes, no `_key`
 | `POST …/columnar/{c}/index` | `{"column":"host","index_type":"bitmap"}` — `sorted` (default), `hash`, `bitmap`, `bloom` (`minmax` existed through 2.11.0; from 2.12.0 → `400 "The minmax index type was removed…"`, and a stored one is dropped when its collection is loaded) | `{"status":"created","column","index_type"}` once built; already indexed → `400`. From 2.12.1 (observed on a build of it, 2026-11-16): `?wait=false` → `202 {"status":"building","job","column","index_type","rows_done","rows_total","started_at"}`, built on a server thread and resumed after a restart; `?rebuild=true` builds it again over the rows as they are (200, or 202 with `wait=false`) |
 | `GET …/columnar/{c}/index/{column}` (from 2.12.1) | | while building: the `202` body with `rows_done` moving (`status` `building`, or `failed` + `error`); then `{"status":"created","column","index_type","created_at","rows","size_bytes"}` (+ `job` if built in the background by this process); neither → `404` |
 | `GET …/columnar/{c}/indexes` · `DELETE …/columnar/{c}/index/{column}` | | `{"indexes":[{column, index_type, created_at}],"count"}` — from 2.12.1 each index also has `rows` (how many rows it answers for) and `size_bytes` (after 2.13.0 also `collection_rows` and `missing`, the rows inserted since its build: rebuild with `POST …/index?rebuild=true` when it grows; after `2ecd4982` an insert that leaves an index with under half of the rows, and 4,096 or more outside it, starts that rebuild itself in the background, on the node that took the insert — from the test suite), and the body a `builds` array of unfinished background builds · `{"status":"deleted","column"}` (from 2.12.1 also calls off a running build) |
-| `POST …/columnar/{c}/indexes/check` | | on a build of main from 2026-12-04 (card #1223); read-only, needs Read. `{"rows":4,"consistent":true,"indexes":[{"column":"host","index_type":"hash","rows":4,"covered":3,"not_covered":1,"entries":3,"missing":0,"stale":0,"sample":[]}]}` — `covered` rows are those present when the index was built; `not_covered` ones were written after and are read in their blocks (not a fault). `missing`: covered rows the index does not name under their value (sample `{"value","missing"}`); `stale`: positions it names under a value their row does not hold. A bloom index reports only `missing` (observed on a throwaway server) |
+| `POST …/columnar/{c}/indexes/check` | | from 3.4.0 (card #1223); read-only, needs Read. `{"rows":4,"consistent":true,"indexes":[{"column":"host","index_type":"hash","rows":4,"covered":3,"not_covered":1,"entries":3,"missing":0,"stale":0,"sample":[]}]}` — `covered` rows are those present when the index was built; `not_covered` ones were written after and are read in their blocks (not a fault). `missing`: covered rows the index does not name under their value (sample `{"value","missing"}`); `stale`: positions it names under a value their row does not hold. A bloom index reports only `missing` (observed on a throwaway server) |
 
 - **Deleting rows** (from 2.11.0; observed on a build of `main`,
   2026-11-15; through 2.10.4 these routes do not exist and the only way to
@@ -709,13 +709,13 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
 - Triggers (`POST …/triggers`): through 3.3.0 only the HTTP document
   endpoints fired them — an `INSERT` in SDBQL, a driver or Lua write, an
   import or a transaction's commit created no `_jobs` row (observed on a
-  build of `main`, 2026-12-02). After 3.3.0 (card #1215, from the test
+  build of `main`, 2026-12-02). From 3.4.0 (card #1215, from the test
   suite) every committed write fires once whatever its path; a rollback and
   a replicated write fire nothing; a trigger script's own writes fire one
   level deeper (`params.depth`), stopping after 8.
 - Import timestamps: an import stamps `_created_at` / `_updated_at` with
   the time of the import, whatever the documents carry — so through 3.3.0
-  a `solidb-restore` gave every document the restore's time. After 3.3.0
+  a `solidb-restore` gave every document the restore's time. From 3.4.0
   (card #1185, from the test suite) `…/import?timestamps=keep` keeps the
   RFC 3339 times a document has (insert only; `mode=upsert` stamps now),
   and `solidb-restore` sends it.
@@ -904,7 +904,7 @@ or earlier: the routes answer 404.
     not reach nX …"` while a copy is unreachable, until the writer node
     drops it, ~10 s; a copy back sooner is refilled from its primary
     with what it missed, deletions included: through 3.3.0 it kept its
-    older documents for good, observed fixed after 3.3.0 with `faults
+    older documents for good, observed fixed in 3.4.0 with `faults
     shards` shard-rolling-upgrade, 2026-12-04, card #1240); `rebalance`
     and `remove-node` work from any node
     and move data first; `numShards` is applied as asked (writes to the

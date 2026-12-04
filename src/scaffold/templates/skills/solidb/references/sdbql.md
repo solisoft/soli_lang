@@ -11,8 +11,8 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
 - Keywords are case-insensitive (`for e in emp filter … return …` works).
 - Comments: `-- to end of line` only. `//`, `/* */` and `#` are parse errors.
 - Strings: `"double"` or `'single'`. Numbers, `true`/`false`/`null`.
-- Numbers with an exponent (`1e3`, `1.5E-3`, `2e+2`) are floats on a build of
-  main after 3.3.0 (card #1176); 3.3.0 and earlier refuse them
+- Numbers with an exponent (`1e3`, `1.5E-3`, `2e+2`) are floats from
+  3.4.0 (card #1176); 3.3.0 and earlier refuse them
   (`Unexpected token after query: Identifier("e3")`), so write `1000.0` or
   `TO_NUMBER("1e3")` there. `3e` (no digit after the `e`) is still an error.
   Observed 2026-12-03. A float sent in an HTTP JSON body is now stored to the
@@ -565,7 +565,7 @@ From 2.10.4 (observed on servers built from its code, 2026-11-14):
 `SHORTEST_PATH` (also `ALL_SHORTEST_PATHS`, `K_SHORTEST_PATHS`, `K_PATHS`)
 gives **one row per path**, not one per vertex as in AQL: `v` is the target,
 `p` is `{vertices: [ids], edges: [edge docs], weight}`. The direction goes
-after the target (`SHORTEST_PATH "a/1" TO "a/9" OUTBOUND e`), or, after 3.3.0,
+after the target (`SHORTEST_PATH "a/1" TO "a/9" OUTBOUND e`), or, from 3.4.0,
 before the keyword as in AQL (`OUTBOUND SHORTEST_PATH "a/1" TO "a/9" e`):
 ```sdbql
 FOR v, e, p IN OUTBOUND SHORTEST_PATH "users/alice" TO "users/charlie" follows
@@ -615,7 +615,7 @@ REPLACE "c1" WITH {n: 1} IN counters RETURN NEW                       -- other f
 REMOVE "c2" IN counters RETURN OLD.n
 REMOVE {_key: "c1"} IN counters
 FOR c IN counters REMOVE c IN counters RETURN OLD._key
-FOR c IN counters SORT c.n LIMIT 2 REMOVE c IN counters RETURN OLD._key   -- after 3.3.0: the 2 lowest, in order
+FOR c IN counters SORT c.n LIMIT 2 REMOVE c IN counters RETURN OLD._key   -- from 3.4.0: the 2 lowest, in order
 -- through 3.3.0 a mutation after SORT/LIMIT did not parse; use
 -- FOR c IN (FOR x IN counters SORT x.n LIMIT 2 RETURN x) REMOVE c IN counters
 UPDATE "nope" WITH {n: 1} IN counters                        -- error "nope" (DocumentNotFound)

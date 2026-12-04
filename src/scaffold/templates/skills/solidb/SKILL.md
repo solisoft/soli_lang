@@ -6,7 +6,7 @@ description: Use when working with SoliDB (the Soli framework's document databas
 # SoliDB and SDBQL
 
 SoliDB is a document database (Rust; stored on solistore. A new data
-directory was RocksDB's through 2.14.0; after 3.3.0 a RocksDB directory is
+directory was RocksDB's through 2.14.0; from 3.4.0 a RocksDB directory is
 refused and must first be converted with `solidb-migrate-engine` from 3.3 or
 earlier) that speaks HTTP/JSON
 (plus a binary MessagePack driver protocol on the same port). Queries are
@@ -149,7 +149,7 @@ must be validated against a whitelist and spliced into the query text.
    returned `[]`, not an error. Since 2.9.5 those two fail the query, as in
    `RETURN` (`Unknown function: X`, `Bind variable '@x' not found`). In a
    `SORT` they sorted every row as null (storage order, no error) through
-   3.3.0; after it they fail the query too. A row error in `SORT` still
+   3.3.0; from 3.4.0 they fail the query too. A row error in `SORT` still
    sorts that row as null (first in `ASC`).
 2. **`UPSERT` only finds documents by `_key`/`_id`.** `UPSERT { email: @e } …`
    never matches anything and **inserts a duplicate every time**. Also `OLD`
