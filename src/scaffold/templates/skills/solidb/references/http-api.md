@@ -902,7 +902,11 @@ or earlier: the routes answer 404.
     query read only the first 1,000 rows of each shard held on another
     node. After: a write is answered once every copy has it (`503 "… did
     not reach nX …"` while a copy is unreachable, until the writer node
-    drops it, ~10 s); `rebalance` and `remove-node` work from any node
+    drops it, ~10 s; a copy back sooner is refilled from its primary
+    with what it missed, deletions included: through 3.3.0 it kept its
+    older documents for good, observed fixed after 3.3.0 with `faults
+    shards` shard-rolling-upgrade, 2026-12-04, card #1240); `rebalance`
+    and `remove-node` work from any node
     and move data first; `numShards` is applied as asked (writes to the
     collection `503 "… is being resharded"` while documents move);
     `replicationFactor` above the node count → `400`.
