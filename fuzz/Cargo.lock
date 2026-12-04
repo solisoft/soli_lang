@@ -5749,7 +5749,7 @@ dependencies = [
 
 [[package]]
 name = "solilang"
-version = "2.46.0"
+version = "3.0.0"
 dependencies = [
  "aes-gcm",
  "ahash",
