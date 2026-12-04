@@ -40,6 +40,12 @@ echo "::group::instrumented build"
 # placed before it. Through RUSTFLAGS and never CARGO_PROFILE_DIST_*: cargo hashes
 # the profile's settings into every symbol's name, and a profile whose names are
 # not the final build's is ignored without a word. Measured: no gain at all.
+# CC and CXX named: the `cc` crate picks clang when RUSTFLAGS contain the words
+# "linker-plugin-lto", even "=no", and then instruments the C (mimalloc, SQLite)
+# with the system clang's profile format. Against rustc 1.100's runtime (LLVM 23)
+# that format crashed the binary at its first allocation; gcc, as in the final
+# build, leaves the C uninstrumented.
+CC=${CC:-cc} CXX=${CXX:-c++} \
 RUSTFLAGS="-Cprofile-generate=$work/raw -Clto=off -Clinker-plugin-lto=no" CARGO_TARGET_DIR=$work/target \
   build "$work/generate.log" --bin soli
 echo "::endgroup::"
