@@ -5119,6 +5119,62 @@ end
         assert_eq!(field_of(&early, "x"), Some(Value::Int(7)));
     }
 
+    /// A method the tree-walker defined that assigns a local named like itself
+    /// (`static def lignes … lignes = []`) leaves no global on the VM, so the
+    /// methods compiled after it keep their own `lignes` (#1262, compta's
+    /// general ledger: `tous` saw the lines `compte` had just assigned).
+    #[test]
+    fn a_method_named_like_its_local_leaves_no_global_for_others_to_share() -> Result<(), String> {
+        use crate::lexer::Scanner;
+        use crate::parser::Parser;
+        use crate::vm::Compiler;
+
+        let mut vm = vm_with_app_classes(
+            r#"
+class Saisie
+  static def lignes(data)
+    lignes = []
+    lignes.push(data)
+    lignes
+  end
+end
+
+class GrandLivre
+  static def tous(numeros)
+    lignes = [1, 2, 3, 4]
+    numeros.map(fn(numero) {
+      du_compte = lignes.filter(fn(l) l % 2 == numero)
+      GrandLivre.compte(du_compte)
+    })
+  end
+
+  static def compte(deja_lues)
+    lignes = deja_lues.map(fn(l) l * 10)
+    lignes.length
+  end
+end
+"#,
+        );
+        let source = "let first = Saisie.lignes(7)\nlet x = GrandLivre.tous([0, 1])";
+        let tokens = Scanner::new(source)
+            .scan_tokens()
+            .map_err(|e| e.to_string())?;
+        let program = Parser::new(tokens).parse().map_err(|e| e.to_string())?;
+        let module = Compiler::compile(&program).map_err(|e| e.to_string())?;
+        vm.execute(&module.main).map_err(|e| e.to_string())?;
+        assert!(
+            !vm.globals.contains_key("lignes"),
+            "a method's local became a global"
+        );
+        let got = vm.globals.get("x").map(|v| v.to_string());
+        assert_eq!(
+            got.as_deref(),
+            Some("[2, 2]"),
+            "each call of compte its own"
+        );
+        Ok(())
+    }
+
     #[test]
     fn jit_compile_function_caches_proto() {
         // An empty-bodied function is enough to exercise the compile path.

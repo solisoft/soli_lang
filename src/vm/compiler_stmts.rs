@@ -724,7 +724,16 @@ impl Compiler {
         // A top-level function declaration defines a global of that name. Record
         // it before compiling the body so the body (and any nested functions)
         // resolve a bare assignment to this name as the global, not a new local.
-        if self.scope_depth == 0 {
+        //
+        // Not for the declaration a function of the tree-walker is wrapped in
+        // to be compiled (`vm_calls::compile_function_proto`, the only
+        // top-level statement of a compile with a `def_scope`): that one is
+        // never run, and the function is often a method, whose name is no
+        // global. Recording it made `lignes = []` in `static def lignes`
+        // assign — and so create — a global `lignes`, which every function
+        // compiled after it then shared as one variable (#1262). A function
+        // that is a global is among the globals the compile was handed.
+        if self.scope_depth == 0 && self.def_scope.is_none() {
             self.known_globals.borrow_mut().insert(name.clone());
             self.program_globals.borrow_mut().insert(name.clone());
         }
