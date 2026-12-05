@@ -194,7 +194,9 @@ involved).
     name a keyword did not parse through 2.9.4 (`RETURN {on: 1}`, `{to: x}`,
     `d.to`: quote it or use `d["to"]`), and `{sort: 1}` made a field `order`
     while `d.order` read `sort`; since 2.9.5 any keyword is a field name as
-    written, in an object and after a dot.
+    written, in an object and after a dot. After `[*].` it took through
+    3.4.0: `a[*].order` read `sort` (every row `null`); written as is
+    after 3.4.0 (card #1248).
 
 43. **Through 2.10.0 a statement of up to 100 rows is not atomic.** Outside
     a transaction, `FOR k IN ["a","b","taken"] INSERT {_key: k} INTO c`
