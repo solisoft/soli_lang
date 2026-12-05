@@ -162,16 +162,39 @@ fn a_scenario_is_listed_replayed_alone_and_drawn() -> Outcome {
 
     let (status, index) = get(&server, "/__soli/tests")?;
     assert_eq!(status, 200, "{index}");
-    assert!(index.contains("Paying twice"), "{index}");
     assert!(
-        index.contains("Given a call of 450"),
-        "planned steps: {index}"
+        index.contains("<b>payment</b>"),
+        "a theme, from the file name: {index}"
     );
-    assert!(index.contains("https://tracker.example/PROJ-9"), "{index}");
-    assert!(index.contains("not run"), "never run yet: {index}");
+    assert!(
+        index.contains("href=\"/__soli/tests/file?file=tests%2Fpayment_spec.sl\""),
+        "{index}"
+    );
+    assert!(index.contains("2 not run"), "never run yet: {index}");
+    assert!(
+        !index.contains("Given a call of 450"),
+        "the index lists files, not steps: {index}"
+    );
     assert!(
         index.contains("soli test --reporter=json"),
         "where the last results come from: {index}"
+    );
+
+    let (status, file) = get(&server, "/__soli/tests/file?file=tests%2Fpayment_spec.sl")?;
+    assert_eq!(status, 200, "{file}");
+    assert!(file.contains("Paying twice"), "{file}");
+    assert!(
+        file.contains("Given a call of 450"),
+        "planned steps: {file}"
+    );
+    assert!(file.contains("https://tracker.example/PROJ-9"), "{file}");
+
+    let (_, found) = get(&server, "/__soli/tests?q=paid+twice")?;
+    assert!(found.contains("1 test found"), "{found}");
+    assert!(found.contains("Given a paid call"), "{found}");
+    assert!(
+        !found.contains("Given a call of 450"),
+        "only what the search kept: {found}"
     );
 
     let page = replay(&server, "tests/payment_spec.sl", "Paying › Paying")?;
@@ -193,11 +216,17 @@ fn a_scenario_is_listed_replayed_alone_and_drawn() -> Outcome {
     );
 
     let (_, index) = get(&server, "/__soli/tests")?;
-    let paying = index
+    assert!(index.contains("1 passed"), "{index}");
+    let (_, passed) = get(&server, "/__soli/tests?status=passed")?;
+    let paying = passed
         .split("<div class=\"tscen\">")
         .find(|part| part.contains("<h3>Paying</h3>"))
         .ok_or("no Paying scenario")?;
     assert!(paying.contains("st passed"), "its last result: {paying}");
+    assert!(
+        !passed.contains("Paying twice<"),
+        "only the passed ones: {passed}"
+    );
 
     let (status, feature) = get(
         &server,

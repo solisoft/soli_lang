@@ -156,6 +156,14 @@ from the spec files without running them, each with its steps, its `ref:` links 
 result it had: from `tmp/test-report/report.json` or from a replay, whichever is newer. It is
 also in the dev bar's **tools** menu.
 
+- **By theme.** The page lists the spec files by theme: their folder under `tests/`, or for a
+  file right in `tests/` the first word of its name (`dossier_fees_spec.sl` goes with the
+  other `dossier_` files). Each file shows how many tests passed, failed or did not run; a
+  theme with a failure is open. A file's page shows its scenarios and their steps.
+- **Search.** Words find the tests holding all of them in their file, their suites, their
+  name, a step or a ref; the tabs keep the tests that failed, passed or did not run. A search
+  shows the first 200 tests it finds.
+
 - **Replay** runs one scenario, or **Replay all** a whole feature, with
   `soli test <file> --only "<path>"` in the application's folder, on the test database that
   `.env.test` names. The variables the server read from `.env` are left out of its

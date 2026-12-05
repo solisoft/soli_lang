@@ -50,7 +50,11 @@ pub(crate) fn handle(method: &str, path: &str, query: Option<&str>) -> Response<
         .unwrap_or_default();
     let param = |name: &str| params.get(name).cloned().unwrap_or_default();
     match (method, path) {
-        ("GET", "/__soli/tests") => html_ok(index_page(&app_root())),
+        ("GET", "/__soli/tests") => html_ok(index_page(
+            &app_root(),
+            &Filter::new(&param("q"), &param("status")),
+        )),
+        ("GET", "/__soli/tests/file") => html_ok(file_page(&app_root(), &param("file"))),
         ("GET", "/__soli/tests/feature") => {
             html_ok(feature_page(&app_root(), &param("file"), &param("name")))
         }
@@ -88,6 +92,7 @@ fn app_root() -> PathBuf {
 // --- what the specs declare ----------------------------------------------
 
 /// A test as its file declares it.
+#[derive(Clone)]
 struct Scenario {
     /// Its suites, then its name.
     path: Vec<String>,
@@ -106,6 +111,7 @@ impl Scenario {
 }
 
 /// An outermost suite of a spec file.
+#[derive(Clone)]
 struct Group {
     file: String,
     name: String,
@@ -168,35 +174,75 @@ fn collect(suite: &TestSuite, outer: &[String], refs: &[String], out: &mut Vec<S
     }
 }
 
+/// What a spec file declared when it had this size and date: its suites, or
+/// why it could not be read.
+type Outlined = (SystemTime, u64, Result<Vec<Group>, String>);
+
+/// Each spec file's outline, kept until the file changes: an application with
+/// hundreds of spec files would otherwise parse them all for every page.
+static OUTLINES: Mutex<Option<HashMap<PathBuf, Outlined>>> = Mutex::new(None);
+
+fn outline_file(root: &Path, path: &Path) -> Result<Vec<Group>, String> {
+    let file = relative(root, path);
+    let source = std::fs::read_to_string(path).map_err(|error| format!("{file}: {error}"))?;
+    let suites =
+        crate::spec_outline(&source).map_err(|why| format!("{file}: {}", why.join("; ")))?;
+    Ok(suites
+        .iter()
+        .map(|suite| {
+            let mut scenarios = Vec::new();
+            collect(suite, &[], &[], &mut scenarios);
+            Group {
+                file: file.clone(),
+                name: suite.name.clone(),
+                is_feature: suite.is_feature,
+                scenarios,
+            }
+        })
+        .collect())
+}
+
 /// Every group of every spec file, and the files that could not be read.
 fn outline(root: &Path) -> (Vec<Group>, Vec<String>) {
     let mut files = Vec::new();
     spec_files(&root.join("tests"), &mut files);
     let mut groups = Vec::new();
     let mut problems = Vec::new();
+    let mut cache = OUTLINES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = cache.get_or_insert_with(HashMap::new);
+    cache.retain(|path, _| files.contains(path));
     for path in files {
-        let file = relative(root, &path);
-        let source = match std::fs::read_to_string(&path) {
-            Ok(source) => source,
-            Err(error) => {
-                problems.push(format!("{file}: {error}"));
-                continue;
-            }
+        let stamp = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        let fresh = match (stamp, cache.get(&path)) {
+            (Some((modified, len)), Some((at, size, _))) => *at == modified && *size == len,
+            _ => false,
         };
-        match crate::spec_outline(&source) {
-            Ok(suites) => {
-                for suite in suites {
-                    let mut scenarios = Vec::new();
-                    collect(&suite, &[], &[], &mut scenarios);
-                    groups.push(Group {
-                        file: file.clone(),
-                        name: suite.name.clone(),
-                        is_feature: suite.is_feature,
-                        scenarios,
-                    });
+        if !fresh {
+            let outlined = outline_file(root, &path);
+            match stamp {
+                Some((modified, len)) => {
+                    cache.insert(path.clone(), (modified, len, outlined));
+                }
+                None => {
+                    // Gone or unreadable since it was listed: not kept.
+                    cache.remove(&path);
+                    match outlined {
+                        Ok(found) => groups.extend(found),
+                        Err(problem) => problems.push(problem),
+                    }
+                    continue;
                 }
             }
-            Err(why) => problems.push(format!("{file}: {}", why.join("; "))),
+        }
+        if let Some((_, _, outlined)) = cache.get(&path) {
+            match outlined {
+                Ok(found) => groups.extend(found.iter().cloned()),
+                Err(problem) => problems.push(problem.clone()),
+            }
         }
     }
     (groups, problems)
@@ -291,6 +337,13 @@ const CSS: &str = "<style>\
 .diagram svg{display:block}\
 .mermaid{width:100%;height:220px;padding:10px;font:12px var(--mono)}\
 .edges td:first-child{width:2em;font-weight:700}\
+.ttheme{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:0 0 10px}\
+.ttheme>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 14px}\
+.ttheme>summary b{font-size:15px}\
+.ttheme .table-wrap{margin:0 14px 12px}\
+.counts{display:inline-flex;gap:6px}\
+.tfind{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}\
+.tfind input{flex:1 1 320px}\
 .edges .covered td:first-child{color:var(--green)}.edges .missing td:first-child,.edges .missing td:last-child{color:var(--red)}.edges .to-check{color:var(--muted)}\
 </style>";
 
@@ -361,9 +414,255 @@ fn running_notice() -> String {
     }
 }
 
-fn index_page(root: &Path) -> String {
+/// What the index is asked for: words a test must hold, a result it must have.
+struct Filter {
+    words: Vec<String>,
+    query: String,
+    status: String,
+}
+
+impl Filter {
+    fn new(query: &str, status: &str) -> Filter {
+        let status = match status {
+            "passed" | "failed" | "not-run" => status.to_string(),
+            _ => String::new(),
+        };
+        Filter {
+            words: query.split_whitespace().map(str::to_lowercase).collect(),
+            query: query.trim().to_string(),
+            status,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.words.is_empty() && self.status.is_empty()
+    }
+
+    /// A test is kept when each word is in its file, its suites, its name, a
+    /// step or a ref, and its last result is the one asked for.
+    fn keeps(&self, group: &Group, scenario: &Scenario, record: &TestRecord) -> bool {
+        if !self.status.is_empty() && status_class(&record.status).0 != self.status {
+            return false;
+        }
+        if self.words.is_empty() {
+            return true;
+        }
+        let mut text = format!("{} {}", group.file, scenario.key());
+        for step in &record.steps {
+            text.push(' ');
+            text.push_str(&step.text);
+        }
+        for reference in &record.refs {
+            text.push(' ');
+            text.push_str(reference);
+        }
+        let text = text.to_lowercase();
+        self.words.iter().all(|word| text.contains(word.as_str()))
+    }
+}
+
+/// The most tests a search shows: past it, the page asks for a narrower one.
+const SHOWN: usize = 200;
+
+/// Where a spec file belongs on the index: its folder under `tests/`, or for
+/// a file right in `tests/`, the first word of its name (`dossier_fees_spec.sl`
+/// is with the other `dossier_` files).
+fn theme_of(file: &str) -> String {
+    let inner = file.strip_prefix("tests/").unwrap_or(file);
+    match inner.rsplit_once('/') {
+        Some((folder, _)) => folder.to_string(),
+        None => {
+            let stem = inner.strip_suffix("_spec.sl").unwrap_or(inner);
+            stem.split('_').next().unwrap_or(stem).to_string()
+        }
+    }
+}
+
+/// How many passed, failed, and did not run.
+#[derive(Default, Clone, Copy)]
+struct Counts {
+    passed: usize,
+    failed: usize,
+    not_run: usize,
+}
+
+impl Counts {
+    fn add(&mut self, record: &TestRecord) {
+        match record.status {
+            TestStatus::Passed => self.passed += 1,
+            TestStatus::Failed => self.failed += 1,
+            TestStatus::NotRun(_) => self.not_run += 1,
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.passed + self.failed + self.not_run
+    }
+
+    fn html(&self) -> String {
+        let mut out = String::from("<span class=\"counts\">");
+        if self.failed > 0 {
+            out.push_str(&format!(
+                "<span class=\"tag failed\">{} failed</span>",
+                self.failed
+            ));
+        }
+        if self.passed > 0 {
+            out.push_str(&format!(
+                "<span class=\"tag done\">{} passed</span>",
+                self.passed
+            ));
+        }
+        if self.not_run > 0 {
+            out.push_str(&format!(
+                "<span class=\"tag\">{} not run</span>",
+                self.not_run
+            ));
+        }
+        out.push_str("</span>");
+        out
+    }
+}
+
+fn file_link(file: &str) -> String {
+    format!("/__soli/tests/file?file={}", urlencoding::encode(file))
+}
+
+/// The search box, and one tab per result with its count.
+fn finder_html(filter: &Filter, all: Counts) -> String {
+    let option = |value: &str, label: &str| {
+        format!(
+            "<option value=\"{value}\"{}>{label}</option>",
+            if filter.status == value {
+                " selected"
+            } else {
+                ""
+            }
+        )
+    };
+    let mut out = format!(
+        "<form class=\"tfind\" method=\"get\" action=\"/__soli/tests\">\
+<input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"Find a test: words of its name, a step, its file, a ref\" autofocus>\
+<select name=\"status\">{}{}{}{}</select><button type=\"submit\">Find</button></form>",
+        html_escape(&filter.query),
+        option("", "Any result"),
+        option("failed", "Failed"),
+        option("passed", "Passed"),
+        option("not-run", "Not run"),
+    );
+    let query = if filter.query.is_empty() {
+        String::new()
+    } else {
+        format!("q={}&amp;", urlencoding::encode(&filter.query))
+    };
+    let tab = |status: &str, label: &str, n: usize| {
+        format!(
+            "<a class=\"tab{}\" href=\"/__soli/tests?{query}status={status}\">{label} <span class=\"n\">{n}</span></a>",
+            if filter.status == status { " on" } else { "" }
+        )
+    };
+    out.push_str("<div class=\"tabs\">");
+    out.push_str(&tab("", "All", all.total()));
+    out.push_str(&tab("failed", "Failed", all.failed));
+    out.push_str(&tab("passed", "Passed", all.passed));
+    out.push_str(&tab("not-run", "Not run", all.not_run));
+    out.push_str("</div>");
+    out
+}
+
+/// A suite of a spec file, with the scenarios given (all of them, or those a
+/// search kept), their steps and their replay buttons.
+fn group_html(
+    group: &Group,
+    shown: &[(&Scenario, &TestRecord)],
+    counts: Counts,
+    url: Option<&str>,
+) -> String {
+    let mut refs: Vec<String> = Vec::new();
+    for reference in group.scenarios.iter().flat_map(|s| &s.refs) {
+        if !refs.contains(reference) {
+            refs.push(reference.clone());
+        }
+    }
+    let feature_link = format!(
+        "/__soli/tests/feature?file={}&amp;name={}",
+        urlencoding::encode(&group.file),
+        urlencoding::encode(&group.name)
+    );
+    let mut body = format!(
+        "<section class=\"tfeat\"><div class=\"row\"><h2>{name}</h2>{refs}\
+<span class=\"muted\">{passed} of {total} pass · <a href=\"{file_link}\"><code>{file}</code></a></span>\
+<a class=\"btn ghost\" href=\"{feature_link}\">Diagram{edges}</a>{replay}</div>",
+        name = html_escape(&group.name),
+        refs = refs_html(&refs, url),
+        passed = counts.passed,
+        total = counts.total(),
+        file_link = file_link(&group.file),
+        file = html_escape(&group.file),
+        edges = if group.is_feature {
+            " and edge cases"
+        } else {
+            ""
+        },
+        replay = replay_form(&group.file, &group.name, "Replay all", false, false),
+    );
+    for (scenario, record) in shown {
+        let (class, mark, word) = status_class(&record.status);
+        body.push_str(&format!(
+            "<div class=\"tscen\"><div class=\"row\"><span class=\"st {class}\">{mark}</span>\
+<h3>{title}</h3>{refs}<span class=\"muted\">{word}</span>{replay}{headed}</div>",
+            title = html_escape(&scenario.title()),
+            refs = refs_html(&record.refs, url),
+            replay = replay_form(&group.file, &scenario.key(), "Replay", true, false),
+            headed = if is_browser_spec(&group.file) {
+                replay_form(
+                    &group.file,
+                    &scenario.key(),
+                    "Replay, browser shown",
+                    true,
+                    true,
+                )
+            } else {
+                String::new()
+            },
+        ));
+        body.push_str(&steps_html(record));
+        body.push_str("</div>");
+    }
+    body.push_str("</section>");
+    body
+}
+
+/// Every suite with the last result of each of its tests.
+fn with_records(root: &Path) -> (Vec<(Group, Vec<TestRecord>)>, Vec<String>) {
     let (groups, problems) = outline(root);
     let results = last_results(root);
+    let groups = groups
+        .into_iter()
+        .map(|group| {
+            let records = group
+                .scenarios
+                .iter()
+                .map(|s| record_of(&group, s, &results))
+                .collect();
+            (group, records)
+        })
+        .collect();
+    (groups, problems)
+}
+
+fn counts_of(records: &[TestRecord]) -> Counts {
+    let mut counts = Counts::default();
+    for record in records {
+        counts.add(record);
+    }
+    counts
+}
+
+/// The tests by theme and file, each file a line with its counts; or, for a
+/// search or a result asked for, the tests it kept with their steps.
+fn index_page(root: &Path, filter: &Filter) -> String {
+    let (groups, problems) = with_records(root);
     let url = ref_url(root);
     let mut body = String::from(CSS);
     body.push_str(&running_notice());
@@ -386,69 +685,178 @@ this page reads.</p>",
 <code>feature</code>, <code>scenario</code> and <code>step</code>: \
 <a href=\"https://solilang.com/docs/testing-acceptance\">Acceptance Specs</a>.</span></div>",
         );
+        return operator_shell::page(Section::Tests, "Tests", INTRO, &body);
     }
-    for group in &groups {
-        let records: Vec<TestRecord> = group
-            .scenarios
-            .iter()
-            .map(|s| record_of(group, s, &results))
-            .collect();
-        let passed = records
-            .iter()
-            .filter(|r| r.status == TestStatus::Passed)
-            .count();
-        let mut refs: Vec<String> = Vec::new();
-        for reference in group.scenarios.iter().flat_map(|s| &s.refs) {
-            if !refs.contains(reference) {
-                refs.push(reference.clone());
-            }
+    let mut all = Counts::default();
+    for (_, records) in &groups {
+        for record in records {
+            all.add(record);
         }
-        let feature_link = format!(
-            "/__soli/tests/feature?file={}&amp;name={}",
-            urlencoding::encode(&group.file),
-            urlencoding::encode(&group.name)
-        );
-        body.push_str(&format!(
-            "<section class=\"tfeat\"><div class=\"row\"><h2>{name}</h2>{refs}\
-<span class=\"muted\">{passed} of {total} pass · <code>{file}</code></span>\
-<a class=\"btn ghost\" href=\"{feature_link}\">Diagram{edges}</a>{replay}</div>",
-            name = html_escape(&group.name),
-            refs = refs_html(&refs, url.as_deref()),
-            total = records.len(),
-            file = html_escape(&group.file),
-            edges = if group.is_feature {
-                " and edge cases"
+    }
+    body.push_str(&finder_html(filter, all));
+    if filter.is_empty() {
+        body.push_str(&themes_html(&groups));
+    } else {
+        body.push_str(&found_html(&groups, filter, url.as_deref()));
+    }
+    operator_shell::page(Section::Tests, "Tests", INTRO, &body)
+}
+
+/// A file of a theme: its path, its suites by name, how its tests did.
+type FileLine = (String, Vec<String>, Counts);
+
+/// One folded block per theme, its files in a table. A theme with a failure
+/// is open; so is the only one.
+fn themes_html(groups: &[(Group, Vec<TestRecord>)]) -> String {
+    let mut themes: Vec<(String, Vec<FileLine>)> = Vec::new();
+    for (group, records) in groups {
+        let theme = theme_of(&group.file);
+        let at = match themes.iter().position(|(name, _)| *name == theme) {
+            Some(at) => at,
+            None => {
+                themes.push((theme, Vec::new()));
+                themes.len() - 1
+            }
+        };
+        let files = &mut themes[at].1;
+        let line = match files.iter().position(|(file, _, _)| *file == group.file) {
+            Some(line) => line,
+            None => {
+                files.push((group.file.clone(), Vec::new(), Counts::default()));
+                files.len() - 1
+            }
+        };
+        let (_, suites, counts) = &mut files[line];
+        suites.push(group.name.clone());
+        for record in records {
+            counts.add(record);
+        }
+    }
+    let only_one = themes.len() == 1;
+    let mut out = String::new();
+    for (theme, files) in &themes {
+        let mut counts = Counts::default();
+        for (_, _, c) in files {
+            counts.passed += c.passed;
+            counts.failed += c.failed;
+            counts.not_run += c.not_run;
+        }
+        out.push_str(&format!(
+            "<details class=\"ttheme\"{open}><summary><b>{theme}</b>\
+<span class=\"muted\">{files} file{s} · {tests} test{ts}</span>{counts}</summary>\
+<div class=\"table-wrap\"><table><thead><tr><th>File</th><th>Suites</th><th class=\"num\">Tests</th>\
+<th>Last result</th></tr></thead><tbody>",
+            open = if counts.failed > 0 || only_one {
+                " open"
             } else {
                 ""
             },
-            replay = replay_form(&group.file, &group.name, "Replay all", false, false),
+            theme = html_escape(theme),
+            files = files.len(),
+            s = if files.len() == 1 { "" } else { "s" },
+            tests = counts.total(),
+            ts = if counts.total() == 1 { "" } else { "s" },
+            counts = counts.html(),
         ));
-        for (scenario, record) in group.scenarios.iter().zip(&records) {
-            let (class, mark, word) = status_class(&record.status);
-            body.push_str(&format!(
-                "<div class=\"tscen\"><div class=\"row\"><span class=\"st {class}\">{mark}</span>\
-<h3>{title}</h3>{refs}<span class=\"muted\">{word}</span>{replay}{headed}</div>",
-                title = html_escape(&scenario.title()),
-                refs = refs_html(&record.refs, url.as_deref()),
-                replay = replay_form(&group.file, &scenario.key(), "Replay", true, false),
-                headed = if is_browser_spec(&group.file) {
-                    replay_form(
-                        &group.file,
-                        &scenario.key(),
-                        "Replay, browser shown",
-                        true,
-                        true,
-                    )
-                } else {
-                    String::new()
-                },
+        for (file, suites, c) in files {
+            let name = file
+                .strip_prefix("tests/")
+                .unwrap_or(file)
+                .strip_suffix("_spec.sl")
+                .unwrap_or(file);
+            let mut names: Vec<String> = suites.iter().take(3).map(|n| html_escape(n)).collect();
+            if suites.len() > 3 {
+                names.push(format!("and {} more", suites.len() - 3));
+            }
+            out.push_str(&format!(
+                "<tr><td><a href=\"{}\">{}</a></td><td class=\"muted\">{}</td><td class=\"num\">{}</td><td>{}</td></tr>",
+                file_link(file),
+                html_escape(name),
+                names.join(" · "),
+                c.total(),
+                c.html()
             ));
-            body.push_str(&steps_html(record));
-            body.push_str("</div>");
         }
-        body.push_str("</section>");
+        out.push_str("</tbody></table></div></details>");
     }
-    operator_shell::page(Section::Tests, "Tests", INTRO, &body)
+    out
+}
+
+/// The tests a search kept, by suite, the first `SHOWN` of them.
+fn found_html(groups: &[(Group, Vec<TestRecord>)], filter: &Filter, url: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut found = 0;
+    for (group, records) in groups {
+        let kept: Vec<(&Scenario, &TestRecord)> = group
+            .scenarios
+            .iter()
+            .zip(records)
+            .filter(|(scenario, record)| filter.keeps(group, scenario, record))
+            .collect();
+        if kept.is_empty() {
+            continue;
+        }
+        let room = SHOWN.saturating_sub(found);
+        found += kept.len();
+        if room > 0 {
+            let shown = &kept[..kept.len().min(room)];
+            out.push_str(&group_html(group, shown, counts_of(records), url));
+        }
+    }
+    let head = match found {
+        0 => "<p class=\"notice\">No test found. <a href=\"/__soli/tests\">All tests</a>.</p>"
+            .to_string(),
+        n if n > SHOWN => format!(
+            "<p class=\"notice\">{n} tests found; the first {SHOWN} are shown: add a word to \
+narrow the search.</p>"
+        ),
+        n => format!(
+            "<p class=\"muted\">{n} test{} found. <a href=\"/__soli/tests\">All tests</a>.</p>",
+            if n == 1 { "" } else { "s" }
+        ),
+    };
+    head + &out
+}
+
+/// Every suite of one spec file, its scenarios and their steps.
+fn file_page(root: &Path, file: &str) -> String {
+    let (groups, _) = with_records(root);
+    let url = ref_url(root);
+    let mine: Vec<&(Group, Vec<TestRecord>)> = groups
+        .iter()
+        .filter(|(group, _)| group.file == file)
+        .collect();
+    if mine.is_empty() {
+        return operator_shell::page(
+            Section::Tests,
+            "Tests",
+            INTRO,
+            "<p class=\"notice bad\">No spec file by that name: it may have been renamed. \
+<a href=\"/__soli/tests\">Back to the tests</a>.</p>",
+        );
+    }
+    let mut body = String::from(CSS);
+    body.push_str(&running_notice());
+    body.push_str(&format!(
+        "<div class=\"bar\"><a href=\"/__soli/tests\">← All tests</a><span class=\"grow\"></span>\
+<code>{}</code></div>",
+        html_escape(file)
+    ));
+    for (group, records) in mine {
+        let shown: Vec<(&Scenario, &TestRecord)> = group.scenarios.iter().zip(records).collect();
+        body.push_str(&group_html(
+            group,
+            &shown,
+            counts_of(records),
+            url.as_deref(),
+        ));
+    }
+    let title = file
+        .strip_prefix("tests/")
+        .unwrap_or(file)
+        .strip_suffix("_spec.sl")
+        .unwrap_or(file);
+    operator_shell::page(Section::Tests, title, INTRO, &body)
 }
 
 fn steps_html(record: &TestRecord) -> String {
@@ -936,6 +1344,37 @@ mod tests {
             strip_ansi("\u{1b}[31m\u{1b}[1m✗\u{1b}[0m 1 failed"),
             "✗ 1 failed"
         );
+    }
+
+    #[test]
+    fn a_file_belongs_to_its_folder_or_to_the_first_word_of_its_name() {
+        assert_eq!(theme_of("tests/dossier_fees_spec.sl"), "dossier");
+        assert_eq!(theme_of("tests/owner_spec.sl"), "owner");
+        assert_eq!(theme_of("tests/browser/login_spec.sl"), "browser");
+        assert_eq!(theme_of("tests/models/admin/role_spec.sl"), "models/admin");
+    }
+
+    #[test]
+    fn a_search_keeps_a_test_holding_every_word_with_the_result_asked_for() {
+        let group = Group {
+            file: "tests/payment_spec.sl".to_string(),
+            name: "Paying".to_string(),
+            is_feature: true,
+            scenarios: vec![Scenario {
+                path: vec!["Paying".to_string(), "twice".to_string()],
+                refs: vec!["PROJ-9".to_string()],
+                planned: vec!["Given a paid call".to_string()],
+            }],
+        };
+        let scenario = &group.scenarios[0];
+        let record = record_of(&group, scenario, &HashMap::new());
+        let keeps = |q: &str, status: &str| Filter::new(q, status).keeps(&group, scenario, &record);
+        assert!(keeps("TWICE paid", ""), "name and step, any case");
+        assert!(keeps("payment proj-9", ""), "file and ref");
+        assert!(!keeps("twice refund", ""), "every word");
+        assert!(keeps("", "not-run"));
+        assert!(!keeps("twice", "failed"));
+        assert!(Filter::new("", "bogus").is_empty());
     }
 
     #[test]
