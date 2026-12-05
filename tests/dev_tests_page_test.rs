@@ -169,6 +169,10 @@ fn a_scenario_is_listed_replayed_alone_and_drawn() -> Outcome {
     );
     assert!(index.contains("https://tracker.example/PROJ-9"), "{index}");
     assert!(index.contains("not run"), "never run yet: {index}");
+    assert!(
+        index.contains("soli test --reporter=json"),
+        "where the last results come from: {index}"
+    );
 
     let page = replay(&server, "tests/payment_spec.sl", "Paying › Paying")?;
     assert!(page.starts_with("/__soli/tests/runs/"), "{page}");

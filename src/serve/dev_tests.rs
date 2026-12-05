@@ -367,6 +367,13 @@ fn index_page(root: &Path) -> String {
     let url = ref_url(root);
     let mut body = String::from(CSS);
     body.push_str(&running_notice());
+    if !groups.is_empty() && !root.join("tmp/test-report/report.json").exists() {
+        body.push_str(
+            "<p class=\"notice\">No last result for the scenarios not replayed here: \
+<code>soli test --reporter=json</code> writes <code>tmp/test-report/report.json</code>, which \
+this page reads.</p>",
+        );
+    }
     for problem in &problems {
         body.push_str(&format!(
             "<p class=\"notice bad\">{}</p>",
