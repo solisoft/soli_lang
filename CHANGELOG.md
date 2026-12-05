@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.1.0] - 2026-12-05
+
 ### Added
 - **Acceptance specs and reports.** `feature` / `scenario` are `describe` / `test` under the names acceptance specs use, and `step("Given …") do … end` runs one sentence of a test: when its block fails, the console names the step before the error. `ref: "PROJ-42"` (or an array) ties a suite or a test to a ticket in any tracker; `[test] ref_url` in `soli.toml` turns it into a link. `soli test --reporter=html,markdown,junit,json` writes every test of the run to `tmp/test-report/` (`--report-dir` to move it): an HTML page with no code for people who do not read specs, with a screenshot of the browser at the step that failed; Markdown for an issue; JUnit XML for GitLab, GitHub Actions, Jenkins and Jira imports; JSON. Without `--reporter`, nothing is collected or written. [Docs](www/docs/testing-acceptance.md)
 - **Edge cases, deduced.** For each `feature`, the report lists which cases its passing scenarios proved, from what they observed while they ran: a 422 or 400 (invalid input), a 401, a 403 or a redirect to sign in (not allowed), a 404 (not found), an error `assert_raises` caught, a number checked unchanged after a refused request. A case none showed is listed as missing; boundaries are always left to check by hand. In the HTML, the Markdown and `report.json` (`features`), where an agent can read what to write next. The Markdown report draws each feature as a Mermaid flowchart, which GitHub and GitLab render. [Docs](www/docs/testing-acceptance.md#edge-cases)
@@ -10,6 +12,9 @@
 
 ### Fixed
 - **`soli test --reporter=json`**, which the testing guide showed, was refused as an unknown option; it now writes `tmp/test-report/report.json`.
+
+### Security
+- **EUI's score engraver runs on wasmtime 50.0.4** (RUSTSEC-2026-0633 to 0648: fourteen advisories against wasmtime 49, among them a guest able to overflow the host's stack). The native JIT's cranelift moves to 0.137 with it.
 
 ## [3.0.0] - 2026-12-04
 

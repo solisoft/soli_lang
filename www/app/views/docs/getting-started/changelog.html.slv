@@ -20,14 +20,23 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.0.0.</p>
-        <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
-        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.1.0.</p>
+    </section>
+
+    <section id="v3-1-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.1.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-05</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Acceptance specs: tests written in sentences, a report for the people who asked for the feature, and a page that replays a scenario.</p>
+        <h3 id="v3-1-0-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-10">
             <li><strong class="text-white">Acceptance specs and reports</strong>: <code class="text-cyan-400">feature</code> / <code class="text-cyan-400">scenario</code> are <code class="text-cyan-400">describe</code> / <code class="text-cyan-400">test</code> under the names acceptance specs use, and <code class="text-cyan-400">step("Given …") do … end</code> runs one sentence of a test, named before the error when it fails. <code class="text-cyan-400">ref: "PROJ-42"</code> ties a suite or a test to a ticket in any tracker (<code class="text-cyan-400">[test] ref_url</code> makes it a link). <code class="text-cyan-400">soli test --reporter=html,markdown,junit,json</code> writes the run to <code class="text-cyan-400">tmp/test-report/</code>: a page with no code for people who do not read specs, with a screenshot at the step that failed, Markdown for an issue, JUnit XML for CI and trackers. <a class="text-cyan-400" href="/docs/testing-acceptance">Acceptance Specs and Reports</a></li>
             <li><strong class="text-white">Edge cases, deduced</strong>: for each <code class="text-cyan-400">feature</code>, the report lists which cases its passing scenarios proved, from what they observed &mdash; a 422 (invalid input), a 401, 403 or redirect to sign in (not allowed), a 404, an error <code class="text-cyan-400">assert_raises</code> caught, a number unchanged after a refusal &mdash; and which none did. In the HTML, the Markdown (with a Mermaid flowchart of the feature) and <code class="text-cyan-400">report.json</code>. <a class="text-cyan-400" href="/docs/testing-acceptance#section-edge-cases">Edge cases</a></li>
             <li><strong class="text-white"><code class="text-cyan-400">/__soli/tests</code></strong> (<code class="text-cyan-400">soli serve --dev</code>): every feature and scenario of <code class="text-cyan-400">tests/</code>, with their steps, <code class="text-cyan-400">ref:</code> links and last result. <strong>Replay</strong> runs a scenario or a feature on the test database, its steps shown as they run; each feature has its SVG diagram, the same in Mermaid to copy, and its edge cases. <a class="text-cyan-400" href="/docs/testing-acceptance#section-dev-page">In the browser</a></li>
             <li><strong class="text-white"><code class="text-cyan-400">soli test --only "Feature › Scenario"</code></strong> runs exactly that test, or every test of the suite it names; <code class="text-cyan-400">--filter</code> matches part of a name.</li>
             <li><strong class="text-white">Fixed: <code class="text-cyan-400">soli test --reporter=json</code></strong>, shown in the testing guide, was refused as an unknown option; it now writes <code class="text-cyan-400">tmp/test-report/report.json</code>.</li>
+        </ul>
+        <h3 id="v3-1-0-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">EUI&rsquo;s score engraver runs on wasmtime 50.0.4</strong> (RUSTSEC-2026-0633 to 0648: fourteen advisories against wasmtime 49, among them a guest able to overflow the host&rsquo;s stack). The native JIT moves to cranelift 0.137 with it.</li>
         </ul>
     </section>
 
