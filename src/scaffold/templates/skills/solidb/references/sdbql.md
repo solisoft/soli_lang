@@ -191,6 +191,32 @@ scalar `APPROX_PERCENTILE(array, p)` stays exact. All
 of them merge exactly (parallel scans, ROLLUP / CUBE); the DEC_ ones are
 also sent by shards.
 
+After 3.4.0 (observed 2026-12-05 on a build of `main`) AGGREGATE also takes
+the statistics of two expressions, `CORR(y, x)`, `COVAR_POP(y, x)`,
+`COVAR_SAMP(y, x)`, `REGR_SLOPE(y, x)`, `REGR_INTERCEPT(y, x)`,
+`REGR_R2(y, x)` (the dependent one first, as in SQL; a row counts when both
+are numbers; null when there are too few rows or nothing varies), and
+`VECTOR_AVG(expr)`, the mean of the group's vectors (null rows skipped; a
+value that is not an array of numbers, or vectors of several dimensions,
+fail the query):
+
+```sdbql
+FOR r IN [{g: "a", x: 1, y: 2}, {g: "a", x: 2, y: 4}, {g: "a", x: 3, y: 6.5},
+          {g: "b", x: 1, y: 5}, {g: "b", x: 2, y: 3}, {g: "b", x: null, y: 3}]
+  COLLECT g = r.g AGGREGATE c = CORR(r.y, r.x), slope = REGR_SLOPE(r.y, r.x),
+    at0 = REGR_INTERCEPT(r.y, r.x), n = COUNT()
+  RETURN {g, c, slope, at0, n}
+-- [{"g":"a","c":0.9979487157886733,"slope":2.25,"at0":-0.3333333333333333,"n":3},
+--  {"g":"b","c":-1.0,"slope":-2.0,"at0":7.0,"n":3}]
+FOR r IN [{g: 1, v: [1, 2]}, {g: 1, v: [3, 6]}, {g: 2, v: null}]
+  COLLECT g = r.g AGGREGATE centre = VECTOR_AVG(r.v) RETURN {g, centre}
+-- [{"g":1,"centre":[2.0,4.0]},{"g":2,"centre":null}]
+```
+
+`CORR(r.y)` → `400 "The aggregate CORR takes two arguments"`. Their sums
+are exact, so a parallel scan, a ROLLUP subtotal and the array functions of
+the same name (`CORR(ys, xs)`, `VECTOR_AVG(vectors)`) give the same digits.
+
 `ARRAY_AGG(x ORDER BY k [DESC], … [LIMIT n])` (after 3.1.2, card #1136;
 observed 2026-12-01; `ARRAY_AGG` without ORDER BY = `COLLECT_LIST`, which
 takes the same clause, as does `STRING_AGG(x, sep ORDER BY k)`) keeps the
