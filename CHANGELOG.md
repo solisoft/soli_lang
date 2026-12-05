@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **`/__soli/tests` with hundreds of spec files**: the page lists the files by theme (their folder, or the first word of their name), with how many tests passed, failed or did not run, and shows a file's scenarios on its own page. A search box finds tests by words of their name, steps, file or ref, and tabs keep the failed, passed or not run ones. Each spec file is parsed once until it changes: on an application with 488 spec files the page went from 3.6 MB and 4.6 s to 196 KB and 15 ms.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added
