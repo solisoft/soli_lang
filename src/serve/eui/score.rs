@@ -15,13 +15,17 @@
 //!   one canvas each (`score_bands`), with `opts["marks"]` lighting items.
 //! - `eui_score_midi(src, opts)` and `eui_score_pdf(src, title)` write the
 //!   files.
+//! - `eui_score_parse(src)` reads a source back for an editor: its header,
+//!   staves (events, props, lyrics), groups and the first staff's events,
+//!   under the names the catalogue's reader gave them.
 //!
 //! A source the engraver cannot set is refused with the engraver's message,
 //! "score: … (at character N)": `eui_score_layout` answers it as
 //! `{"error": message}`, which the catalogue throws as the Soli engraver
 //! throws it — a native function's error would carry the call's position
 //! after it, and the editor shows the message to the person. The other
-//! three fail with it as an error.
+//! three fail with it as an error; `eui_score_parse` answers it as `eui_score_layout`
+//! does.
 
 use std::collections::HashMap;
 
@@ -229,4 +233,22 @@ pub fn pdf(args: &[Value]) -> Result<Value, String> {
     };
     let file = engraver::call(&json!({"fn": "pdf", "src": src, "title": title}))?;
     Ok(Value::String(file.as_str().unwrap_or_default().into()))
+}
+
+/// `eui_score_parse(src)`: what the source says, or `{"error": message}` for
+/// what the engraver refuses. A module older than the door's `parse` says
+/// so, rather than "no function".
+pub fn parse(args: &[Value]) -> Result<Value, String> {
+    let src = string_arg(args, 0, "eui_score_parse()")?;
+    let answer = engraver::call(&json!({"fn": "parse", "src": src})).map_err(|e| {
+        if e.contains("no function") {
+            "eui_score_parse(): this engraver module cannot read a source back (eui-score-server before `parse`); rebuild it at a newer eui".to_string()
+        } else {
+            e
+        }
+    })?;
+    if let Some(message) = answer.get("error").and_then(Json::as_str) {
+        return Ok(hash_from_pairs([("error", Value::String(message.into()))]));
+    }
+    json_to_value(answer)
 }

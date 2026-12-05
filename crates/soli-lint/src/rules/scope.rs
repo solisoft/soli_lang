@@ -298,6 +298,7 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "eui_score_bands",
     "eui_score_midi",
     "eui_score_pdf",
+    "eui_score_parse",
     // Streaming responses
     "sse",
     "stream",

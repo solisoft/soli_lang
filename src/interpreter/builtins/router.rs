@@ -1303,7 +1303,8 @@ pub fn register_router_builtins(env: &mut Environment) {
         })),
     );
 
-    // eui_score_layout / eui_score_bands / eui_score_midi / eui_score_pdf —
+    // eui_score_layout / eui_score_bands / eui_score_midi / eui_score_pdf /
+    // eui_score_parse —
     // the catalogue's score engraver, native (`serve::eui::score`). The
     // catalogue's `score()` and the score editor call them when they are
     // here and engrave in Soli when they are not; the two draw the same.
@@ -1339,6 +1340,14 @@ pub fn register_router_builtins(env: &mut Environment) {
                 "eui_score_pdf",
                 Some(2),
                 crate::serve::eui::score::pdf,
+            )),
+        );
+        env.define(
+            "eui_score_parse".to_string(),
+            Value::NativeFunction(NativeFunction::new(
+                "eui_score_parse",
+                Some(1),
+                crate::serve::eui::score::parse,
             )),
         );
     }

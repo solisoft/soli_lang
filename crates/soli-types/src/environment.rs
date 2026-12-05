@@ -1511,12 +1511,13 @@ impl TypeEnvironment {
                 },
             );
             // The native score engraver: a hash, the bands, the MIDI
-            // file's bytes and the PDF.
+            // file's bytes, the PDF and a source read back.
             for (name, arity) in [
                 ("eui_score_layout", 3),
                 ("eui_score_bands", 4),
                 ("eui_score_midi", 2),
                 ("eui_score_pdf", 2),
+                ("eui_score_parse", 1),
             ] {
                 self.functions.insert(
                     name.to_string(),

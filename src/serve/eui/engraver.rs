@@ -13,7 +13,11 @@
 //!
 //! and `eui_score_*` (`score.rs`) and an older EUI client's pictures
 //! (`tree.rs`) ask it. An application that names none engraves with the
-//! module this Soli was released with (`BUILT_IN`). The module's door is one function and JSON, no
+//! module this Soli pins (`PINNED`): eui publishes it as a release asset,
+//! and Soli downloads it the first time it is needed, holds it to the
+//! digest pinned here and keeps it in `~/.cache/soli/engraver/`. The
+//! engraver is eui's, under eui's licence (AGPL or commercial): it is not
+//! part of this binary. The module's door is one function and JSON, no
 //! bindings (ABI 1): `eui_alloc(len) -> ptr` for the request, `eui_call(ptr,
 //! len) -> (ptr << 32 | len)` for the answer, `eui_free(ptr, len)` for both,
 //! and `eui_abi() -> 1`. An answer is `{"ok": …}` or `{"err": message}`.
@@ -89,38 +93,183 @@ fn configured(root: &Path) -> Option<PathBuf> {
     named
 }
 
-/// The engraver this Soli was released with (`www/engraver`, eui at the
-/// revision `www/engraver/REVISION` names): what an application that names
-/// none of its own engraves with — `score()` in an EUI app works as it did.
+/// The engraver this Soli engraves with for an application that names none
+/// of its own: eui's `eui_score_server.wasm`, published under the tag
+/// `tag` (eui's `.github/workflows/engraver.yml`), held to its sha256.
 /// An application that ships its engraver names it, and moves its pin
 /// without waiting for Soli.
-const BUILT_IN: &[u8] = include_bytes!("../../../www/engraver/eui_score_server.wasm");
+pub struct Pin {
+    /// The eui release tag, `engraver-<short sha>`.
+    pub tag: &'static str,
+    /// The module's sha256, hex.
+    pub sha256: &'static str,
+}
 
-/// The name the built-in module goes by among the compiled and the running.
-const BUILT_IN_NAME: &str = "<soli's built-in eui-score-server>";
+/// The engraver this Soli downloads.
+pub const PINNED: Pin = Pin {
+    tag: "engraver-PENDING",
+    sha256: "PENDING",
+};
+
+/// Where eui publishes it; `SOLI_ENGRAVER_BASE_URL` names a mirror (the
+/// digest is checked whichever host answers).
+const RELEASES: &str = "https://github.com/solisoft/eui/releases/download";
+
+/// The name the pinned module goes by among the compiled and the running.
+const PINNED_NAME: &str = "<eui-score-server, downloaded>";
 
 /// The engraver module of the application on this thread: the one its
-/// `soli.toml` names, or the built-in one.
+/// `soli.toml` names, or the pinned one.
 pub fn module_path() -> PathBuf {
     module_for(&crate::serve::tenant::app_root())
 }
 
 /// The engraver module of the application at `root`.
 pub fn module_for(root: &Path) -> PathBuf {
-    configured(root).unwrap_or_else(|| PathBuf::from(BUILT_IN_NAME))
+    configured(root).unwrap_or_else(default_module)
 }
 
-fn built_in(path: &Path) -> bool {
-    path.as_os_str() == BUILT_IN_NAME
+/// What an application that names no module engraves with: the pinned
+/// module — in this crate's unit tests, the docs site's, so that they
+/// engrave without the network (the download has tests of its own).
+fn default_module() -> PathBuf {
+    #[cfg(test)]
+    {
+        PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/www/engraver/eui_score_server.wasm"
+        ))
+    }
+    #[cfg(not(test))]
+    {
+        PathBuf::from(PINNED_NAME)
+    }
+}
+
+fn pinned(path: &Path) -> bool {
+    path.as_os_str() == PINNED_NAME
 }
 
 fn stamp_of(path: &Path) -> Result<Stamp, String> {
-    if built_in(path) {
-        return Ok((None, BUILT_IN.len() as u64));
+    if pinned(path) {
+        return Ok((None, 0));
     }
     let meta = std::fs::metadata(path)
         .map_err(|e| format!("score: the engraver {} cannot be read: {e}", path.display()))?;
     Ok((meta.modified().ok(), meta.len()))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// `~/.cache/soli/engraver/` (`$XDG_CACHE_HOME/soli/engraver/`).
+fn cache_dir() -> Result<PathBuf, String> {
+    let base = match std::env::var("XDG_CACHE_HOME") {
+        Ok(x) if !x.is_empty() => PathBuf::from(x),
+        _ => PathBuf::from(
+            std::env::var("HOME").map_err(|e| format!("no HOME to keep the engraver in: {e}"))?,
+        )
+        .join(".cache"),
+    };
+    Ok(base.join("soli").join("engraver"))
+}
+
+/// The pinned module's bytes: from the cache, else downloaded once — one
+/// download for every thread that wants it at the same time.
+fn pinned_bytes() -> Result<Vec<u8>, String> {
+    let base = std::env::var("SOLI_ENGRAVER_BASE_URL")
+        .ok()
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| RELEASES.to_string());
+    let url = format!("{base}/{}/eui_score_server.wasm", PINNED.tag);
+    let dir = cache_dir().map_err(|e| format!("score: {e}"))?;
+    // One download at a time, and a failed one not tried again for a
+    // minute: offline, every score would otherwise wait for the timeout.
+    static FETCHING: Mutex<Option<(std::time::Instant, String)>> = Mutex::new(None);
+    let mut failed = FETCHING.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((when, why)) = failed.as_ref() {
+        if when.elapsed() < std::time::Duration::from_secs(60) {
+            return Err(why.clone());
+        }
+    }
+    let got = fetch_pinned(&url, PINNED.sha256, &dir);
+    *failed = got
+        .as_ref()
+        .err()
+        .map(|why| (std::time::Instant::now(), why.clone()));
+    got
+}
+
+/// The module at `url` whose sha256 is `sha256`, kept in `dir`: read from
+/// there when it holds those bytes, else downloaded, checked and put there.
+fn fetch_pinned(url: &str, sha256: &str, dir: &Path) -> Result<Vec<u8>, String> {
+    let short = sha256.get(..16).unwrap_or(sha256);
+    let kept = dir.join(format!("eui_score_server-{short}.wasm"));
+    if let Ok(bytes) = std::fs::read(&kept) {
+        if sha256_hex(&bytes) == sha256 {
+            return Ok(bytes);
+        }
+    }
+    let offline = |why: String| {
+        format!(
+            "score: the engraver is downloaded on first use and this one could not be: {why}. \
+             Offline, put eui's eui_score_server.wasm ({}) at {}, or name a module in soli.toml \
+             ([eui] score_wasm)",
+            PINNED.tag,
+            kept.display()
+        )
+    };
+    let bytes = download(url).map_err(offline)?;
+    let got = sha256_hex(&bytes);
+    if got != sha256 {
+        return Err(format!(
+            "score: the engraver downloaded from {url} is not the one this Soli pins \
+             (sha256 {got}, expected {sha256}): refused"
+        ));
+    }
+    std::fs::create_dir_all(dir)
+        .map_err(|e| offline(format!("{} cannot be made: {e}", dir.display())))?;
+    let tmp = dir.join(format!(".eui_score_server-{short}.{}", std::process::id()));
+    let kept_ok = std::fs::write(&tmp, &bytes).and_then(|()| std::fs::rename(&tmp, &kept));
+    if let Err(e) = kept_ok {
+        // ignored: the module is in hand; it is fetched again next time.
+        let _ = std::fs::remove_file(&tmp);
+        eprintln!(
+            "soli: the score engraver could not be kept in {}: {e}",
+            dir.display()
+        );
+    }
+    Ok(bytes)
+}
+
+/// A GET, off any async runtime: a blocking client inside a Tokio worker
+/// panics, and the first score may be engraved on one.
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    let url = url.to_string();
+    eprintln!("soli: downloading the score engraver from {url}");
+    std::thread::spawn(move || -> Result<Vec<u8>, String> {
+        let client = reqwest::blocking::Client::builder()
+            .user_agent("soli-engraver-fetch")
+            .min_tls_version(reqwest::tls::Version::TLS_1_2)
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .get(&url)
+            .send()
+            .and_then(reqwest::blocking::Response::error_for_status)
+            .map_err(|e| e.to_string())?;
+        resp.bytes().map(|b| b.to_vec()).map_err(|e| e.to_string())
+    })
+    .join()
+    // ignored: a panic's payload says no more than that the download panicked.
+    .map_err(|_| "the download thread panicked".to_string())?
 }
 
 fn compile(path: &Path, stamp: Stamp) -> Result<Arc<Compiled>, String> {
@@ -129,8 +278,8 @@ fn compile(path: &Path, stamp: Stamp) -> Result<Arc<Compiled>, String> {
             return Ok(hit);
         }
     }
-    let bytes = if built_in(path) {
-        BUILT_IN.to_vec()
+    let bytes = if pinned(path) {
+        pinned_bytes()?
     } else {
         std::fs::read(path)
             .map_err(|e| format!("score: the engraver {} cannot be read: {e}", path.display()))?
@@ -242,23 +391,121 @@ mod tests {
     use serde_json::json;
 
     fn www_module() -> PathBuf {
-        PathBuf::from(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/www/engraver/eui_score_server.wasm"
-        ))
+        default_module()
+    }
+
+    type Res = Result<(), Box<dyn std::error::Error>>;
+
+    /// A server on 127.0.0.1 that answers every request with `body`, its
+    /// URL, and how many requests it has had.
+    fn serving(body: Vec<u8>) -> std::io::Result<(String, Arc<std::sync::atomic::AtomicUsize>)> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!(
+            "http://{}/engraver-x/eui_score_server.wasm",
+            listener.local_addr()?
+        );
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut req = [0u8; 2048];
+                // ignored: the client is answered whatever it sent.
+                let _ = stream.read(&mut req);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                // ignored: a client that left needs no answer.
+                let _ = stream
+                    .write_all(head.as_bytes())
+                    .and_then(|()| stream.write_all(&body));
+            }
+        });
+        Ok((url, hits))
     }
 
     #[test]
-    fn an_app_that_names_no_engraver_engraves_with_the_built_in_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let module = module_for(dir.path());
-        assert!(built_in(&module));
+    fn an_app_that_names_no_engraver_engraves_with_the_default_one() -> Res {
+        let dir = tempfile::tempdir()?;
+        assert_eq!(module_for(dir.path()), default_module());
         let laid = call_module(
-            &module,
+            &module_for(dir.path()),
             &json!({"fn": "layout", "src": "{ c'4 d' }", "width": 40}),
-        )
-        .unwrap();
-        assert!(laid["height"].as_f64().unwrap() > 0.0);
+        )?;
+        assert!(laid["height"].as_f64().unwrap_or(0.0) > 0.0);
+        Ok(())
+    }
+
+    #[test]
+    fn the_pin_names_an_engraver_tag_and_a_sha256() {
+        assert!(PINNED.tag.starts_with("engraver-") && PINNED.tag.len() > "engraver-".len());
+        assert!(
+            PINNED.sha256.len() == 64
+                && PINNED
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{}",
+            PINNED.sha256
+        );
+    }
+
+    #[test]
+    fn the_pinned_module_is_downloaded_once_held_to_its_digest_and_kept() -> Res {
+        let module = std::fs::read(www_module())?;
+        let digest = sha256_hex(&module);
+        let (url, hits) = serving(module.clone())?;
+        let cache = tempfile::tempdir()?;
+        assert_eq!(fetch_pinned(&url, &digest, cache.path())?, module);
+        assert_eq!(fetch_pinned(&url, &digest, cache.path())?, module);
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the second is read from the cache"
+        );
+        let kept = std::fs::read_dir(cache.path())?.count();
+        assert_eq!(kept, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_module_that_is_not_the_pinned_one_is_refused_and_not_kept() -> Res {
+        let (url, _) = serving(b"another module".to_vec())?;
+        let cache = tempfile::tempdir()?;
+        let digest = sha256_hex(b"the pinned module");
+        let err = fetch_pinned(&url, &digest, cache.path())
+            .err()
+            .unwrap_or_default();
+        assert!(
+            err.contains("not the one this Soli pins") && err.contains(&digest),
+            "{err}"
+        );
+        assert_eq!(
+            std::fs::read_dir(cache.path())
+                .map(Iterator::count)
+                .unwrap_or(0),
+            0
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn offline_the_error_says_where_to_put_the_module() -> Res {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/x.wasm", closed.local_addr()?);
+        drop(closed);
+        let cache = tempfile::tempdir()?;
+        let err = fetch_pinned(&url, &sha256_hex(b"m"), cache.path())
+            .err()
+            .unwrap_or_default();
+        assert!(
+            err.contains("score_wasm") && err.contains(&cache.path().display().to_string()),
+            "{err}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -294,6 +541,16 @@ mod tests {
         assert!(refused.starts_with("score:"), "{refused}");
         // The instance goes on after a refusal: it was an answer, not a fault.
         assert!(call_module(&www_module(), &json!({"fn": "protocol", "src": "{ c'4 }"})).is_ok());
+    }
+
+    #[test]
+    fn eui_score_parse_says_a_module_before_parse_cannot_read_a_source_back() {
+        // The docs site's module (eui 372e1ac) predates the door's `parse`.
+        let src = crate::interpreter::value::Value::String("{ c'4 }".into());
+        let err = crate::serve::eui::score::parse(&[src])
+            .err()
+            .unwrap_or_default();
+        assert!(err.contains("cannot read a source back"), "{err}");
     }
 
     #[test]

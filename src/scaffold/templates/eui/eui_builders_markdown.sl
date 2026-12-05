@@ -437,11 +437,12 @@ def md_heading_size(level)
   size < 2 ? 2 : size
 end
 
-# The cells of a table row, the outer pipes dropped. Counted in characters,
-# as `substring` cuts: a row with an em dash in it keeps its last pipe off.
+# The cells of a table row, the outer pipes dropped. Counted in characters:
+# `length()` counts bytes, and a row with an em dash in it kept its last
+# pipe, split into one cell too many, and drew a third column.
 def md_table_cells(line)
   trimmed = line.strip()
-  cells_wide = trimmed.length
+  cells_wide = trimmed.chars().length()
   if md_starts(trimmed, "|")
     trimmed = trimmed.substring(1, cells_wide)
     cells_wide = cells_wide - 1
@@ -630,6 +631,7 @@ def md_blocks(source, width = 640, em_font = "")
       code = body.join("\n")
       out = out.concat([code_viewer(code, {
         "line_numbers": false,
+        "spans": code_spans(code, lang),
         "language": lang
       })])
       next
