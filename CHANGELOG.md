@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **A music score inside a PDF.** EUI's `score_pdf_images(src, opts)` gives a template the score as SVG images, one per system: the music sits between paragraphs, as vectors, and a system that does not fit starts the next page. `score_svg(src, opts)` draws the score as one SVG picture, and `score_svgs` as the titles and then a picture per system. The glyphs are paths, so no font is involved. (#1260)
+- **`"flow": true` on a PDF `image`** lays it out as a paragraph is laid out: on the next page when it does not fit, capped to the width left, with the cursor moved below it. Without it an image is placed and moves nothing, as before.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added

@@ -626,9 +626,10 @@ impl<'a> Engine<'a> {
                             src: img.value.clone(),
                         });
                     }
-                    if self.columns.is_some() {
-                        // Inside columns an image is a FLOW element: cap it to the
-                        // remaining column width and advance the cursor below it.
+                    if self.columns.is_some() || img.flow {
+                        // Inside columns, or asked to (`flow`), an image is a FLOW
+                        // element: cap it to the remaining width, start a new
+                        // region when it does not fit, advance the cursor below it.
                         let avail = (self.region_right() - self.cursor.x).max(1.0);
                         if w > avail {
                             h *= avail / w;

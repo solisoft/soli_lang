@@ -3568,6 +3568,133 @@ def score_pdf_hex4(u)
   range(0, 4).map { |j| digits.chars()[(u / [4096, 256, 16, 1][j]) % 16] }.join("")
 end
 
+# ---- SVG -------------------------------------------------------------------
+#
+# The screen's engraving as SVG: for a page, a mail, and a PDF template,
+# which keeps an SVG image as vectors. The document `eui-score-web` draws
+# for a browser: a `<rect>` a rectangle, a `<path>` a fill — two glyphs'
+# contours in one would wind against each other where they overlap and cut
+# a hole the engraver never drew — no `<text>` and no font, and
+# `currentColor`, so the ink is the colour around it (black in a PDF). Drawn
+# from `score_bands`, whichever engraver laid the music out.
+#
+# `opts`: "width" (px, default 600), "staff_space" (px, default 8), "fill"
+# (default "currentColor").
+
+# The whole score as one picture.
+def score_svg(src, opts = {})
+  score_svg_picture(opts, score_svg_bands(src, opts))
+end
+
+# A picture for its titles, if it has any, then one a system: what a PDF
+# breaks between pages, as LilyPond breaks a score between systems. A
+# system of several staves is a band a staff on a screen, and one picture
+# here, its brace across them.
+def score_svgs(src, opts = {})
+  groups = []
+  for bd in score_svg_bands(src, opts)
+    groups.push([]) if bd["starts"] || groups.length == 0
+    groups[-1].push(bd)
+  end
+  # A score with no titles has nothing over its first system.
+  groups.filter { |bands| bands.any? { |bd| bd["body"] != "" } }.map { |bands| score_svg_picture(opts, bands) }
+end
+
+# Bands as one picture, as tall as their bands or as their ink, whichever
+# reaches further: a clef or a slur may stand out of the band it is in.
+def score_svg_picture(opts, bands)
+  top = bands.length > 0 ? bands[0]["y"] : 0
+  lo = 0.0
+  hi = 0.0
+  body = []
+  for bd in bands
+    at = bd["y"] - top
+    lo = score_min(lo, at + bd["lo"])
+    hi = score_max(hi, at + score_max(float(bd["h"]), bd["hi"]))
+    body.push("<g transform=\"translate(0 " + str(at) + ")\">" + bd["body"] + "</g>") if bd["body"] != ""
+  end
+  y = Math.floor(lo)
+  w = score_pdf_num(opts["width"] ?? 600)
+  h = str(int(Math.ceil(hi) - y))
+  "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 " + str(int(y)) + " " + w + " " + h + "\" width=\"" + w + "\" height=\"" + h + "\" fill=\"" + (opts["fill"] ?? "currentColor") + "\" role=\"img\">" + body.join("") + "</svg>"
+end
+
+# The score as elements of a PDF template: a flow image a system, each
+# moving the cursor down and starting a new page when it does not fit.
+# `opts` as `score_svg`'s, "width" and "staff_space" in points (default 500
+# and 5, LilyPond's 1.75 mm), and "alt", said of the first.
+def score_pdf_images(src, opts = {})
+  sized = {"width": opts["width"] ?? 500, "staff_space": opts["staff_space"] ?? 5}
+  images = []
+  for svg, k in score_svgs(src, opts.merge(sized))
+    image = {"type": "image", "value": "data:image/svg+xml;base64," + Base64.encode(svg), "width": sized["width"], "flow": true}
+    images.push(k == 0 && opts.has_key("alt") ? image.merge({"alt": opts["alt"]}) : image)
+  end
+  images
+end
+
+# The bands, each `{y, h, lo, hi, body, starts}`: its `<rect>`s and
+# `<path>`s with its top at 0, how far up and down their ink reaches, and
+# whether a system starts with it.
+def score_svg_bands(src, opts)
+  width = opts["width"] ?? 600
+  sp = opts["staff_space"] ?? 8
+  engraved = score_layout(src, float(width) / sp, {})
+  total = int(Math.ceil(engraved["height"] * sp))
+  # Where `score_bands` starts a system: its top line, less the room its
+  # highest ink takes.
+  starts = engraved["systems"].filter { |sys| (sys["page"] ?? 0) == 0 }.map { |sys|
+    score_max(int(Math.floor(sys["top"] * sp + 0.5)) - int(Math.ceil(-sys["reach_hi"] * sp)) - 2, 0)
+  }
+  score_bands(engraved, sp, {}, total).filter { |bd| bd["h"] > 0 }.map { |bd|
+    ext = [0.0, 0.0]
+    body = bd["paths"].map { |pa| score_svg_path(pa, ext) }.join("")
+    {"y": bd["y"], "h": bd["h"], "lo": ext[0], "hi": ext[1], "starts": starts.include?(bd["y"]), "body": body}
+  }
+end
+
+# One path: `[1, ink, x, y, w, h]` a rectangle, `[5, ink, commands…]` a fill
+# whose commands are `0` move, `1` line, `2` quadratic and `3` cubic curves
+# with their points, `4` close (03 §1.1). `ext`, `[lo, hi]`, is widened to
+# the y of every point: a curve stays within its control points.
+def score_svg_path(pa, ext = [0.0, 0.0])
+  if pa[0] == 1
+    ext[0] = score_min(ext[0], pa[3])
+    ext[1] = score_max(ext[1], pa[3] + pa[5])
+    return "<rect x=\"" + score_pdf_num(pa[2]) + "\" y=\"" + score_pdf_num(pa[3]) + "\" width=\"" + score_pdf_num(pa[4]) + "\" height=\"" + score_pdf_num(pa[5]) + "\"/>"
+  end
+  return "" unless pa[0] == 5
+
+  d = []
+  k = 2
+  while k < pa.length
+    c = pa[k]
+    letter = "Z"
+    args = 0
+    if c == 0
+      letter = "M"
+      args = 2
+    elsif c == 1
+      letter = "L"
+      args = 2
+    elsif c == 2
+      letter = "Q"
+      args = 4
+    elsif c == 3
+      letter = "C"
+      args = 6
+    end
+    for j in range(0, args / 2)
+      y = pa[k + 2 + 2 * j]
+      ext[0] = score_min(ext[0], y)
+      ext[1] = score_max(ext[1], y)
+    end
+    d.push(letter + range(0, args).map { |j| score_pdf_num(pa[k + 1 + j]) }.join(" "))
+    k += args + 1
+  end
+  "<path d=\"" + d.join("") + "\"/>"
+end
+
 # ---- A canvas for each system ----------------------------------------------
 #
 # A page is cut into bands, one canvas each: the titles (or the page

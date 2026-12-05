@@ -625,6 +625,27 @@ A page is a column of bands, each two stacked canvases: the music in its plain i
 what `opts["marks"]` lights. Moving the playhead or the selection changes only the second — a few
 paths, not the system's quarter-megabyte. Screen pages are not numbered; A4 pages and the PDF are.
 
+### A score inside a PDF
+
+`score_svg(src, opts)` draws the engraving as one SVG picture, `score_svgs(src, opts)` as the titles
+and then one picture a system — a system of several staves whole, its brace across them. The glyphs
+are paths, `<rect>` and `<path>` in `currentColor`, with no `<text>` and no font, and each picture is
+as tall as its ink. `opts`: `"width"` and `"staff_space"` in pixels (600 and 8), `"fill"`.
+
+`score_pdf_images(src, opts)` hands those pictures to a [PDF template](/docs/builtins/pdf) as images
+with `"flow": true`, so the music sits between paragraphs, as vectors, and a system that does not fit
+starts the next page. Its `"width"` and `"staff_space"` are points (500 and 5, LilyPond's staff);
+`"alt"` describes the first image:
+
+```soli
+src = "\\relative c' { c4 d e c | c d e c | e f g2 }"
+content = [{"type": "paragraph", "value": "The round:"}] + score_pdf_images(src, {"alt": "Frère Jacques"}) + [{"type": "paragraph", "value": "Sing it in four parts."}]
+pdf = PDF.render({"fonts": ["titillium"], "content": content}.to_json, "{}")
+```
+
+`PDF.preview` draws them the same. The first movement of Beethoven's fifth, twelve staves, is fifteen
+pictures on fourteen pages.
+
 ### A score the client engraves
 
 From EUI protocol 9 a view can write the music itself as a node and leave the engraving to the

@@ -637,6 +637,12 @@ pub struct ImageEl {
     /// document has an image without it.
     #[serde(default)]
     pub alt: Option<String>,
+    /// Lay the image out as flow, as a paragraph is: start a new page when
+    /// it does not fit, and move the cursor below it. Without it an image is
+    /// placed at the cursor and nothing after it moves — a logo, a stamp.
+    /// Inside `columns` an image is always flow.
+    #[serde(default)]
+    pub flow: bool,
 }
 
 /// A horizontal rule. Spans the content width unless `width` is given.

@@ -537,3 +537,60 @@ fn linkto_jumps_to_the_anchor_page() {
         "linkTo lands on the 3rd page (the anchor's), not one page short"
     );
 }
+
+// --- an image as flow ------------------------------------------------------------
+
+/// The `y` of each image on each page, in order.
+fn image_tops(doc: &LaidOutDoc) -> Vec<Vec<f32>> {
+    doc.pages
+        .iter()
+        .map(|page| {
+            page.ops
+                .iter()
+                .filter_map(|op| match op {
+                    DrawOp::Image { y, .. } => Some(*y),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn an_image_is_placed_and_moves_nothing_unless_it_is_flow() {
+    // 200 x 300 pt: two fit on an A4 page, the third goes on the next.
+    let svg = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='300'><rect width='200' height='300'/></svg>";
+    let template = |flow: bool| {
+        let image =
+            format!(r#"{{ "type": "image", "value": "{svg}", "width": 200, "flow": {flow} }}"#);
+        format!(
+            r#"{{ "fonts": ["titillium"], "content": [{image}, {image}, {image}, {{ "type": "paragraph", "value": "After" }}] }}"#
+        )
+    };
+
+    let (placed, _) = render(template(false).as_bytes(), b"{}");
+    let tops = image_tops(&placed);
+    assert_eq!(tops.len(), 1, "placed images stay on the page: {tops:?}");
+    assert!(
+        tops[0].windows(2).all(|w| w[0] == w[1]),
+        "all at the cursor: {tops:?}"
+    );
+
+    let (flowed, _) = render(template(true).as_bytes(), b"{}");
+    let tops = image_tops(&flowed);
+    assert_eq!(tops.len(), 2, "the third did not fit: {tops:?}");
+    assert_eq!(tops[0].len(), 2);
+    assert!(
+        (tops[0][1] - tops[0][0] - 300.0).abs() < 0.01,
+        "one under the other: {tops:?}"
+    );
+    assert_eq!(tops[1].len(), 1);
+    let after = flowed.pages[1].ops.iter().find_map(|op| match op {
+        DrawOp::Text(td) if text_of(op).is_some_and(|t| t.contains("After")) => Some(td.baseline),
+        _ => None,
+    });
+    assert!(
+        after.is_some_and(|y| y >= tops[1][0] + 300.0),
+        "the text after is under the last image: {after:?}, {tops:?}"
+    );
+}
