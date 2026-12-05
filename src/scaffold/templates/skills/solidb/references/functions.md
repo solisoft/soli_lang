@@ -199,9 +199,9 @@ or nothing varies. Also COLLECT aggregates (`CORR(d.y, d.x)`, see sdbql.md).
 
 | Call | Result |
 |------|--------|
-| `CORR([2, 4, 6, 9], [1, 2, 3, 4])` | `0.9943767126843688` |
+| `CORR([2, 4, 6, 9], [1, 2, 3, 4])` | `0.9943767126843689` |
 | `COVAR_POP([2, 4, 6, 9], [1, 2, 3, 4])` / `COVAR_SAMP(…)` | `2.875` / `3.8333333333333335` |
-| `REGR_SLOPE(…)`, `REGR_INTERCEPT(…)`, `REGR_R2(…)` (same arrays) | `2.3`, `-0.5`, `0.9887850467289718` |
+| `REGR_SLOPE(…)`, `REGR_INTERCEPT(…)`, `REGR_R2(…)` (same arrays) | `2.3`, `-0.5`, `0.9887850467289719` |
 | `CORR([1, 2, null, 4], [1, "x", 3, 5])` | `1.0` (two pairs left) |
 | `CORR([1, 1, 1], [1, 2, 3])`, `CORR([1], [1])`, `CORR(null, [1])` | `null` each |
 | `CORR([1, 2], [1])` | error `CORR: the two arrays must have the same length (2 and 1)` |
