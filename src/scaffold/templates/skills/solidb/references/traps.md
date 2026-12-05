@@ -46,8 +46,8 @@ involved).
    FOR x IN (existing == null ? [1] : []) INSERT {email: @e} INTO subs RETURN NEW.email
    ```
 3. **No `@@collection` binds.** `@@c` is a parse error
-   (`Expected bind variable name after '@'`); `FOR d IN @c` iterates the
-   string and returns `[]`. Whitelist the name and splice it into the text.
+   (`Expected bind variable name after '@'`); `FOR d IN @c` with a string
+   gives one row, the string itself (3.4.0). Whitelist the name and splice it into the text.
 4. **`NOT a == b` parses as `(NOT a) == b`** → usually no rows. Use `a != b`
    or `!(a == b)`.
 5. **Comments are `--` only.** `//`, `/* */`, `#` are parse errors.

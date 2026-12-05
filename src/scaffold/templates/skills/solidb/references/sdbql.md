@@ -25,7 +25,8 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
   `TO_STRING` does (`{[1 + 1]: "two"}` → `{"2": "two"}`), a key written
   twice keeps its last value. Through 2.13.0: `Expected field name in
   object`; use `ZIP_OBJECT(keys, values)` there.
-- Identifiers in backticks are not supported.
+- A name in backticks may be a keyword (3.4.0): ``LET `size` = 3 RETURN `size` * 2`` → `6`;
+  written bare, `size`, `distinct`, `outer`, `to` and `any` are refused as names.
 - Statement must start with `FOR`, `LET`, `RETURN`, `INSERT`, `UPDATE`,
   `REMOVE` (also `UPSERT`, `REPLACE`, `WITH` CTEs, `CREATE`/`REFRESH
   MATERIALIZED VIEW`, and, since 3.1.0, `EXPLAIN`). Typos produce
@@ -544,7 +545,7 @@ FOR v, e IN 1..1 INBOUND "emp/dee" knows RETURN [v._key, e._from]       -- [["ci
 FOR v IN 1..3 ANY "emp/bob" knows SORT v._key RETURN DISTINCT v._key    -- ["ann","cid","dee"]
 FOR v, e, p IN 2..2 OUTBOUND "emp/ann" knows RETURN p.vertices[*]._key  -- [["ann","cid","dee"]]
 FOR v IN SHORTEST_PATH "emp/ann" TO "emp/dee" OUTBOUND knows RETURN v._key
--- ["dee"]   (direction comes AFTER the target; AQL's `OUTBOUND SHORTEST_PATH` is a parse error)
+-- ["dee"]   (direction after the target; since 3.4.0 AQL's `OUTBOUND SHORTEST_PATH "emp/ann" TO …` order works too)
 ```
 
 From 2.10.4 (observed on servers built from its code, 2026-11-14):
@@ -639,13 +640,13 @@ must be literals.
   (AQL defaults to merging; SoliDB does not.)
 - **Nulls:** `UPDATE … WITH {m: null}` keeps `m: null`; with
   `OPTIONS {keepNull: false}` the field is removed.
-- **UPSERT** looks the document up **only by `_key` / `_id`** (the search
-  value may also be a bare key string). Any other search object never matches,
-  so the INSERT branch runs every time (duplicates). `OLD` is not bound while
-  the UPDATE expression is evaluated (`Variable 'OLD' not found`) but is bound
-  for the `RETURN`. Counter pattern that works:
+- **UPSERT** looks the document up by `_key` / `_id` (the search value may
+  also be a bare key string), or, since 2.10.1, by exactly the fields of a
+  unique index. Any other search object never matches, so the INSERT branch
+  runs every time (duplicates). `OLD` is bound in the UPDATE expression and in
+  the `RETURN` (3.4.0). Counter:
   ```sdbql
-  UPSERT {_key: @k} INSERT {_key: @k, n: 1} UPDATE {n: DOCUMENT("c/" + @k).n + 1} IN c RETURN NEW.n
+  UPSERT {_key: @k} INSERT {_key: @k, n: 1} UPDATE {n: OLD.n + 1} IN c RETURN NEW.n
   -- 1, then 2, …
   ```
   `UPSERT … REPLACE {…} IN coll` replaces instead of merging.
@@ -663,10 +664,13 @@ FOR x IN @arr RETURN x * 2                                  -- {"arr": [1, 2]} �
 INSERT @doc INTO users OPTIONS {overwriteMode: "update"}    -- {"doc": {...}}
 ```
 
-- Missing bind var in `RETURN`: error `Bind variable '@x' not found. Did you
-  forget to pass it in bindVars?`. Missing in `FILTER`: no error, zero rows.
+- Missing bind var: error `Bind variable '@x' not found. Did you
+  forget to pass it in bindVars?`, in `RETURN` and, since 2.9.5, in `FILTER`
+  too (through 2.9.4 a `FILTER` gave zero rows). In `LIMIT @n` it is still
+  swallowed on 3.4.0: no error, zero rows.
 - `@@coll` collection binds do not exist (parse error). `FOR d IN @c` with
-  `c = "users"` iterates the string and returns `[]`.
+  `c = "users"` is one row, the string: `["users"]` (3.4.0; any non-array
+  source is one row, `FOR x IN null` gives `[null]`).
 - Unused bind vars are accepted.
 
 ## Cursor result shape

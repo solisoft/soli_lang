@@ -138,7 +138,8 @@ FOR i IN 1..3 INSERT { i } INTO counters RETURN NEW._key
 input; never concatenate it into the query.
 
 **`@@collection` is not supported** (`Expected bind variable name after '@'`),
-and `FOR d IN @c` with a string iterates nothing. A dynamic collection name
+and `FOR d IN @c` with a string is one row, the string itself (`["users"]`, 3.4.0):
+any value that is not an array is one row. A dynamic collection name
 must be validated against a whitelist and spliced into the query text.
 
 ## Top traps (full list: references/traps.md)
@@ -151,12 +152,12 @@ must be validated against a whitelist and spliced into the query text.
    `SORT` they sorted every row as null (storage order, no error) through
    3.3.0; from 3.4.0 they fail the query too. A row error in `SORT` still
    sorts that row as null (first in `ASC`).
-2. **`UPSERT` only finds documents by `_key`/`_id`.** `UPSERT { email: @e } …`
-   never matches anything and **inserts a duplicate every time**. Also `OLD`
-   is not bound inside the `UPDATE` expression (`Variable 'OLD' not found`).
-   Use a deterministic `_key`, and read the old value with `DOCUMENT()`:
-   `UPSERT { _key: @k } INSERT { _key: @k, n: 1 } UPDATE { n: DOCUMENT("c/" + @k).n + 1 } IN c`
-   (`OLD` *is* available in the trailing `RETURN`).
+2. **`UPSERT` finds its document by `_key`/`_id`, or by the fields of a unique
+   index (since 2.10.1).** `UPSERT { email: @e } …` with no unique index on
+   `email` never matches and **inserts a duplicate every time**. `OLD` is bound
+   in the `UPDATE` expression (3.4.0): `UPSERT { _key: @k } INSERT { _key: @k,
+   n: 1 } UPDATE { n: OLD.n + 1 } IN c` counts 1, 2, … Full rules:
+   references/traps.md.
 3. **`NOT a == b` is `(NOT a) == b`.** Write `a != b` or `!(a == b)`.
 4. **Soli ORM failure modes differ by terminator.** An invalid SDBQL string
    raises from `.all` / `.count` / `.first` / `.exists.first`, but an
