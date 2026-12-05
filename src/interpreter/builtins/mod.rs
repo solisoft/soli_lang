@@ -325,6 +325,7 @@ pub mod tcp;
 pub mod template;
 pub mod tenancy;
 pub mod test_dsl;
+pub mod test_edges;
 pub mod test_helpers;
 pub mod test_progress;
 pub mod test_report;

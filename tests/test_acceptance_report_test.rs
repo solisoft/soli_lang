@@ -234,3 +234,268 @@ fn an_unknown_reporter_is_refused() -> TestResult {
     assert!(text.contains("Unknown --reporter format 'pdf'"), "{text}");
     Ok(())
 }
+
+const ONLY_SPEC: &str = r#"feature("Paying") do
+  scenario("Paying") do
+    assert(true)
+  end
+  scenario("Paying twice") do
+    assert(true)
+  end
+  describe("by card") do
+    scenario("Paying") do
+      assert(true)
+    end
+  end
+end
+
+feature("Refunds") do
+  scenario("Paying") do
+    assert(true)
+  end
+end
+"#;
+
+fn names_run(report: &serde_json::Value) -> Vec<String> {
+    report["tests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| {
+            let mut path: Vec<String> = t["suites"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect();
+            path.push(t["name"].as_str().unwrap_or_default().to_string());
+            path.join(" › ")
+        })
+        .collect()
+}
+
+#[test]
+fn only_runs_the_test_or_the_suite_at_that_exact_path() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), ONLY_SPEC, "")?;
+    let cases: [(&[&str], &[&str]); 3] = [
+        (&["--only", "Paying › Paying"], &["Paying › Paying"]),
+        (
+            &["--only", "Paying › by card"],
+            &["Paying › by card › Paying"],
+        ),
+        (
+            &["--only", "Refunds", "--only", "Paying › Paying twice"],
+            &["Paying › Paying twice", "Refunds › Paying"],
+        ),
+    ];
+    for engine in ["tree", "vm"] {
+        for (only, expected) in cases {
+            let mut args = vec!["--engine", engine, "--reporter=json"];
+            args.extend_from_slice(only);
+            let (code, text) = soli_test(dir.path(), &args)?;
+            assert_eq!(code, 0, "{engine} {only:?}\n{text}");
+            let report: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+                dir.path().join("tmp/test-report/report.json"),
+            )?)?;
+            let mut run = names_run(&report);
+            run.sort();
+            assert_eq!(run, expected, "{engine} {only:?}");
+        }
+    }
+    Ok(())
+}
+
+const EDGE_ROUTES: &str = r#"get("/calls/:id", "calls#show")
+post("/calls/:id/pay", "calls#pay")
+get("/calls/:id/close", "calls#close")
+get("/login", "calls#login")
+"#;
+
+const EDGE_CONTROLLER: &str = r#"class CallsController < Controller
+  # GET /calls/:id
+  def show
+    halt(404, "No such call") if params["id"] != "q1"
+
+    render_text("call q1")
+  end
+
+  # POST /calls/:id/pay
+  def pay
+    halt(422, "Invalid amount") if float(params["amount"] ?? "0") <= 0
+
+    render_text("paid")
+  end
+
+  # GET /calls/:id/close
+  def close
+    halt(403, "Owners only") if params["as"] == "tenant"
+
+    if params["as"] == "guest"
+      redirect("/login")
+    else
+      render_text("closed")
+    end
+  end
+
+  # GET /login
+  def login
+    render_text("sign in")
+  end
+end
+"#;
+
+const EDGE_SPEC: &str = r#"feature("Paying a call", ref: "PROJ-7") do
+  scenario("A negative amount is refused and nothing is kept") do
+    before = 3
+    response = post("/calls/q1/pay", { "amount": "-5" })
+    assert_eq(res_status(response), 422)
+    assert_eq(3, before)
+  end
+
+  scenario("A tenant may not close the call") do
+    assert_eq(res_status(get("/calls/q1/close?as=tenant")), 403)
+  end
+
+  scenario("A guest is sent to sign in") do
+    assert_eq(res_status(get("/calls/q1/close?as=guest")), 302)
+  end
+
+  scenario("An unknown call does not exist") do
+    assert_eq(res_status(get("/calls/z9")), 404)
+  end
+
+  scenario("A failing scenario proves nothing") do
+    assert_eq(res_status(get("/calls/z9")), 200)
+  end
+end
+
+feature("Amounts") do
+  scenario("Parsing nonsense raises") do
+    assert_raises("cannot") do
+      throw "cannot read the amount"
+    end
+  end
+
+  scenario("A status checked is not a count") do
+    response = post("/calls/q1/pay", { "amount": "-5" })
+    assert_eq(res_status(response), 422)
+  end
+end
+
+describe("a plain describe") do
+  test("has no edge-case matrix") do
+    assert_eq(res_status(get("/calls/z9")), 404)
+  end
+end
+"#;
+
+fn edge_rows(report: &serde_json::Value, feature: &str) -> Vec<(String, String)> {
+    report["features"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["name"] == feature)
+        .flat_map(|f| f["edge_cases"].as_array().into_iter().flatten())
+        .map(|row| {
+            (
+                row["case"].as_str().unwrap_or_default().to_string(),
+                row["state"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn edge_cases_are_deduced_from_what_passing_scenarios_observed() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), EDGE_SPEC, "")?;
+    fs::create_dir_all(dir.path().join("config"))?;
+    fs::create_dir_all(dir.path().join("app/controllers"))?;
+    fs::write(dir.path().join("config/routes.sl"), EDGE_ROUTES)?;
+    fs::write(
+        dir.path().join("app/controllers/calls_controller.sl"),
+        EDGE_CONTROLLER,
+    )?;
+    for engine in ["tree", "vm"] {
+        let (code, text) = soli_test(
+            dir.path(),
+            &["--engine", engine, "--reporter=json,markdown,html"],
+        )?;
+        assert_eq!(code, 1, "{engine}: one scenario fails\n{text}");
+        let out = dir.path().join("tmp/test-report");
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("report.json"))?)?;
+        let want = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(c, s)| (c.to_string(), s.to_string()))
+                .collect()
+        };
+        assert_eq!(
+            edge_rows(&report, "Paying a call"),
+            want(&[
+                ("invalid_input", "covered"),
+                ("forbidden", "covered"),
+                ("not_found", "covered"),
+                ("raises", "missing"),
+                ("leftovers", "covered"),
+                ("boundary", "to_check"),
+            ]),
+            "{engine}"
+        );
+        assert_eq!(
+            edge_rows(&report, "Amounts"),
+            want(&[
+                ("invalid_input", "covered"),
+                ("forbidden", "missing"),
+                ("not_found", "missing"),
+                ("raises", "covered"),
+                ("leftovers", "missing"),
+                ("boundary", "to_check"),
+            ]),
+            "{engine}: a status checked after a refusal is not a count"
+        );
+        assert!(
+            edge_rows(&report, "a plain describe").is_empty(),
+            "{engine}: only a feature gets a matrix"
+        );
+        let forbidden = &report["features"][0]["edge_cases"][1];
+        assert_eq!(
+            forbidden["by"],
+            serde_json::json!([
+                "A tenant may not close the call",
+                "A guest is sent to sign in"
+            ]),
+            "{engine}"
+        );
+        assert_eq!(
+            forbidden["clues"],
+            serde_json::json!([
+                "GET /calls/q1/close → 403",
+                "GET /calls/q1/close → 302 to /login"
+            ]),
+            "{engine}"
+        );
+        assert_eq!(
+            report["features"][0]["edge_cases"][4]["clues"],
+            serde_json::json!(["3 unchanged after POST /calls/q1/pay → 422"]),
+            "{engine}"
+        );
+        assert_eq!(report["features"][0]["refs"], serde_json::json!(["PROJ-7"]));
+
+        let markdown = fs::read_to_string(out.join("report.md"))?;
+        assert!(markdown.contains("| ✓ | Not allowed | A tenant may not close the call · A guest is sent to sign in |"), "{engine}\n{markdown}");
+        assert!(
+            markdown.contains("| ! | Raises an error |  | no assert_raises |"),
+            "{engine}\n{markdown}"
+        );
+        assert!(
+            markdown.contains("```mermaid\nflowchart LR\n  F[\"Paying a call · PROJ-7\"]\n"),
+            "{engine}\n{markdown}"
+        );
+        let html = fs::read_to_string(out.join("index.html"))?;
+        assert!(html.contains("<table class=\"edges\">"), "{engine}");
+    }
+    Ok(())
+}

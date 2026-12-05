@@ -111,6 +111,44 @@ another title.
 Without `--reporter`, nothing is collected and nothing is written: `step` only names the step a
 test failed in.
 
+## Edge cases
+
+A feature proves the case that works; its other scenarios should prove the cases that must
+fail. The report lists, for each `feature`, which of those its passing scenarios covered,
+deduced from what they observed while they ran, never from their names:
+
+| Case | Covered when a passing scenario… |
+|------|----------------------------------|
+| Invalid input | received a 422 or a 400 |
+| Not allowed | received a 401 or a 403, or was redirected to a sign-in page |
+| Not found | received a 404 |
+| Raises an error | caught the error it expected with `assert_raises` |
+| What a refusal leaves | after a refused request, checked that a number did not change: `assert_eq(Payment.count, before)` |
+| Boundaries | never deduced: the report asks to check them by hand |
+
+A case no passing scenario showed is listed as *missing*, with what a run would have shown.
+A failing scenario covers nothing, whatever it received. Only the responses of the request
+helpers (`get`, `post`…) are seen, not the pages a browser spec visits, and a status that a
+scenario checks (`assert_eq(res_status(response), 422)`) is not taken for a count.
+
+The matrix is in the HTML and Markdown reports, and in `report.json` under `features`, each
+case with its state (`covered`, `missing`, `to_check`), the scenarios that covered it and what
+they received: what a person, or an agent, writes the next scenarios from.
+
+The Markdown report also draws each feature as a Mermaid flowchart (its scenarios, their
+steps, its edge cases), which GitHub and GitLab render in an issue or a merge request.
+
+## Running one scenario: `--only`
+
+```bash
+soli test tests/browser/payment_spec.sl --only "Paying a call for funds › An owner pays the call of the quarter"
+soli test --only "Paying a call for funds"     # every scenario of the feature
+```
+
+`--only` takes the path of a test, its suites then its name joined by ` › `, as the report
+writes it, and runs exactly that test, or every test of the suite it names. `--filter` matches
+part of a name: `--filter "Paying"` also runs "Paying twice".
+
 ## In CI
 
 ```yaml

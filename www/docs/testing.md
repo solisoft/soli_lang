@@ -469,6 +469,7 @@ soli test --jobs=1           # Sequential (debug)
 ```bash
 soli test --filter "creates a post"   # only tests whose full name contains the text
 soli test -n checkout                 # short form; matches describe names too
+soli test --only "Posts › creates a post"   # exactly that test (or that suite), by its path
 soli test --fail-fast                 # stop scheduling tests after the first failure
 soli test --require-assertions        # fail any test that makes no assertion
 soli test --strict                    # fail a run that passes without checking anything
@@ -480,6 +481,9 @@ soli test --profile                   # sample the specs; hottest functions on s
 
 `--filter` matches case-insensitively against the full description: the enclosing
 `describe` names followed by the test name, space-joined (`Posts creates a post`).
+`--only` takes a path, the suites then the test joined by ` › `, and runs exactly that
+test, or every test of the suite it names: `--filter "Paying"` also runs "Paying twice",
+`--only "Paying"` does not. It may be given several times.
 Files with no matching test still load, but run nothing. With `--fail-fast`, the
 remaining tests and files are skipped once one test fails, so the report lists the
 failure without a wall of follow-on noise. `--require-assertions` fails a test that

@@ -1582,6 +1582,7 @@ fn extract_suite_from_call(
         nested_suites: Vec::new(),
         viewport: None,
         refs,
+        is_feature: name == "feature",
     };
 
     extract_tests_from_block(suite_body, &mut suite, problems);
@@ -1827,11 +1828,16 @@ fn execute_test_suites(
 struct ReportTrail {
     suites: Vec<String>,
     refs: Vec<String>,
+    /// The outermost suite was declared with `feature`.
+    feature: bool,
 }
 
 impl ReportTrail {
     fn entering(&self, suite: &interpreter::builtins::test_dsl::TestSuite) -> Self {
         let mut trail = self.clone();
+        if trail.suites.is_empty() {
+            trail.feature = suite.is_feature;
+        }
         trail.suites.push(suite.name.clone());
         for reference in &suite.refs {
             if !trail.refs.contains(reference) {
@@ -1877,6 +1883,8 @@ fn report_test(
         message: message.map(str::to_string),
         millis: started.elapsed().as_secs_f64() * 1000.0,
         steps,
+        observed: interpreter::builtins::test_edges::take(),
+        feature: trail.feature,
         index: REPORT_INDEX.with(|index| {
             let next = index.get();
             index.set(next + 1);
@@ -1900,6 +1908,8 @@ fn report_suite_failure(runner: &SpecRunner, trail: &ReportTrail, what: &str, me
         message: Some(message.to_string()),
         millis: 0.0,
         steps: Vec::new(),
+        observed: Vec::new(),
+        feature: trail.feature,
         index: REPORT_INDEX.with(|index| {
             let next = index.get();
             index.set(next + 1);
@@ -1967,20 +1977,43 @@ fn suite_declares_a_test(suite: &interpreter::builtins::test_dsl::TestSuite) -> 
     !suite.tests.is_empty() || suite.nested_suites.iter().any(suite_declares_a_test)
 }
 
-/// How many tests a suite holds, nested suites included, among those the
-/// `--filter` lets through.
-fn count_selected_tests(suite: &interpreter::builtins::test_dsl::TestSuite, prefix: &str) -> usize {
+/// Whether `--filter` and `--only` let a test through: `description` is the
+/// space-joined names `--filter` searches, `suites` the names around the test.
+fn test_selected(description: &str, suites: &[String], name: &str) -> bool {
     use crate::interpreter::builtins::test_progress;
+    if !test_progress::matches_name_filter(description) {
+        return false;
+    }
+    let mut path: Vec<&str> = suites.iter().map(String::as_str).collect();
+    path.push(name);
+    test_progress::matches_only(&path)
+}
+
+/// How many tests a suite holds, nested suites included, among those
+/// `--filter` and `--only` let through. `outer` names the suites around it.
+fn count_selected_tests(
+    suite: &interpreter::builtins::test_dsl::TestSuite,
+    prefix: &str,
+    outer: &[String],
+) -> usize {
     let suite_path = format!("{} {}", prefix, suite.name).trim().to_string();
+    let mut suites = outer.to_vec();
+    suites.push(suite.name.clone());
     let own = suite
         .tests
         .iter()
-        .filter(|test| test_progress::matches_name_filter(&format!("{} {}", suite_path, test.name)))
+        .filter(|test| {
+            test_selected(
+                &format!("{} {}", suite_path, test.name),
+                &suites,
+                &test.name,
+            )
+        })
         .count();
     own + suite
         .nested_suites
         .iter()
-        .map(|nested| count_selected_tests(nested, &suite_path))
+        .map(|nested| count_selected_tests(nested, &suite_path, &suites))
         .sum::<usize>()
 }
 
@@ -2009,7 +2042,7 @@ fn execute_test_suites_in(
             break;
         }
         let suite_path = format!("{} {}", prefix, suite.name).trim().to_string();
-        if count_selected_tests(suite, prefix) == 0 {
+        if count_selected_tests(suite, prefix, &outer_trail.suites) == 0 {
             continue;
         }
         let stubs_outside_suite = crate::interpreter::builtins::mock::snapshot_stubs();
@@ -2018,7 +2051,7 @@ fn execute_test_suites_in(
         if let Some(before_all) = &suite.before_all {
             test_dsl::clear_not_run();
             if let Err(error) = runner.call_block(before_all) {
-                let skipped = count_selected_tests(suite, prefix);
+                let skipped = count_selected_tests(suite, prefix, &outer_trail.suites);
                 if let Some(reason) = test_dsl::take_not_run() {
                     test_progress::record_not_run(&reason, skipped);
                 } else {
@@ -2044,7 +2077,11 @@ fn execute_test_suites_in(
 
         for test in &suite.tests {
             if test_progress::fail_fast_tripped()
-                || !test_progress::matches_name_filter(&format!("{} {}", suite_path, test.name))
+                || !test_selected(
+                    &format!("{} {}", suite_path, test.name),
+                    &trail.suites,
+                    &test.name,
+                )
             {
                 continue;
             }
@@ -2060,6 +2097,7 @@ fn execute_test_suites_in(
             let assertions_before = assertions::assertion_count();
             let started = std::time::Instant::now();
             test_report::begin_test();
+            crate::interpreter::builtins::test_edges::begin_test();
             // The body's error as the console prints it, and as the report
             // shows it: without its source position.
             let mut plain_failure: Option<(String, String)> = None;

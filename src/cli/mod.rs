@@ -344,7 +344,9 @@ pub fn run() {
             watch,
             reporters,
             report_dir,
+            only,
         } => {
+            solilang::interpreter::builtins::test_progress::set_only(only.clone());
             solilang::interpreter::builtins::test_report::request(
                 reporters.clone(),
                 report_dir.as_ref().map(std::path::PathBuf::from),

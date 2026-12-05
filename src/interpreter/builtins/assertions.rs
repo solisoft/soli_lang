@@ -149,6 +149,7 @@ pub fn register_assertions(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("assert_eq", None, |args| {
             let message = split_message("assert_eq", args, 2)?;
             if crate::interpreter::value::enum_aware_equal(&args[0], &args[1]) {
+                crate::interpreter::builtins::test_edges::observe_equal(&args[0], &args[1]);
                 pass()
             } else {
                 Err(with_message(
@@ -545,6 +546,7 @@ error it expects (--strict): name the error, assert_raises(\"part of the message
         OPEN_BEFORE_BLOCK.with(|open| open.get()),
     );
     increment_assertion_count();
+    crate::interpreter::builtins::test_edges::observe_raised(&message);
     Ok(Value::String(message.into()))
 }
 

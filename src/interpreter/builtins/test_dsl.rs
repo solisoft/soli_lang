@@ -34,6 +34,9 @@ pub struct TestSuite {
     pub viewport: Option<crate::interpreter::builtins::browser::Viewport>,
     /// `ref:` given to `describe` / `feature`; it applies to every test in it.
     pub refs: Vec<String>,
+    /// Declared with `feature`: the report lists the edge cases its scenarios
+    /// cover.
+    pub is_feature: bool,
 }
 
 thread_local! {
@@ -206,6 +209,7 @@ pub fn register_expectation_class(env: &mut Environment) {
                 let actual = get_actual(args)?;
                 let expected = &args[1];
                 if actual == *expected {
+                    crate::interpreter::builtins::test_edges::observe_equal(&actual, expected);
                     crate::interpreter::builtins::assertions::increment_assertion_count();
                     Ok(Value::Bool(true))
                 } else {
@@ -709,6 +713,7 @@ fn suite_native(name: &'static str) -> Value {
                 nested_suites: Vec::new(),
                 viewport: None,
                 refs: Vec::new(),
+                is_feature: name == "feature",
             };
 
             TEST_SUITES.with(|suites| {

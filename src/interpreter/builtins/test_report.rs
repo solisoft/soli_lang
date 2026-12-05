@@ -12,6 +12,8 @@
 //! no step and asks for no report runs exactly as it did before.
 
 use std::cell::RefCell;
+
+use super::test_edges;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -66,6 +68,10 @@ pub struct TestRecord {
     pub message: Option<String>,
     pub millis: f64,
     pub steps: Vec<StepResult>,
+    /// What the test observed of the edge cases it covers.
+    pub observed: Vec<super::test_edges::Observation>,
+    /// The outermost suite is a `feature`: the report lists its edge cases.
+    pub feature: bool,
     /// Order of the test in its file, for a report in the order it was written.
     pub index: usize,
 }
@@ -331,6 +337,143 @@ fn features(records: &[TestRecord]) -> Vec<Feature<'_>> {
     features
 }
 
+impl Feature<'_> {
+    /// The edge-case matrix of a group declared with `feature`; `None` for a
+    /// plain `describe`, whose tests are not meant to cover them.
+    fn edge_cases(&self) -> Option<Vec<test_edges::Coverage>> {
+        if !self.tests.first().is_some_and(|t| t.feature) {
+            return None;
+        }
+        let titles: Vec<String> = self.tests.iter().map(|t| scenario_title(t)).collect();
+        Some(test_edges::matrix(self.tests.iter().zip(&titles).map(
+            |(test, title)| {
+                (
+                    title.as_str(),
+                    test.status == TestStatus::Passed,
+                    test.observed.as_slice(),
+                )
+            },
+        )))
+    }
+}
+
+fn edge_mark(state: &str) -> &'static str {
+    match state {
+        "covered" => "✓",
+        "missing" => "!",
+        _ => "?",
+    }
+}
+
+/// A Mermaid label: in quotes, with what would end it escaped.
+fn mermaid_label(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("#quot;"),
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The feature as a Mermaid flowchart: the feature, its scenarios coloured by
+/// their result, each one's steps in a chain, and its edge cases. GitHub and
+/// GitLab draw it in an issue, a merge request or a wiki page.
+pub fn feature_mermaid(name: &str, tests: &[&TestRecord]) -> String {
+    let mut out = String::from("flowchart LR\n");
+    let refs: Vec<&str> = tests
+        .iter()
+        .flat_map(|t| t.refs.iter().map(String::as_str))
+        .fold(Vec::new(), |mut seen, r| {
+            if !seen.contains(&r) {
+                seen.push(r);
+            }
+            seen
+        });
+    let title = if refs.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} · {}", refs.join(", "))
+    };
+    out.push_str(&format!("  F[{}]\n", mermaid_label(&title)));
+    let class = |status: &TestStatus| match status {
+        TestStatus::Passed => "ok",
+        TestStatus::Failed => "ko",
+        TestStatus::NotRun(_) => "na",
+    };
+    let step_class = |status: &StepStatus| match status {
+        StepStatus::Passed => "ok",
+        StepStatus::Failed => "ko",
+        _ => "na",
+    };
+    for (i, test) in tests.iter().enumerate() {
+        let mark = match test.status {
+            TestStatus::Passed => "✓",
+            TestStatus::Failed => "✗",
+            TestStatus::NotRun(_) => "–",
+        };
+        out.push_str(&format!(
+            "  F --> S{i}[{}]:::{}\n",
+            mermaid_label(&format!("{mark} {}", scenario_title(test))),
+            class(&test.status)
+        ));
+        let mut previous = format!("S{i}");
+        for (j, step) in test.steps.iter().filter(|s| s.depth == 0).enumerate() {
+            let (mark, _) = step_mark(&step.status);
+            let id = format!("S{i}_{j}");
+            let arrow = if matches!(step.status, StepStatus::NotReached | StepStatus::NotRun(_)) {
+                "-.->"
+            } else {
+                "-->"
+            };
+            out.push_str(&format!(
+                "  {previous} {arrow} {id}[{}]:::{}\n",
+                mermaid_label(&format!("{mark} {}", step.text)),
+                step_class(&step.status)
+            ));
+            previous = id;
+        }
+    }
+    let feature = Feature {
+        name,
+        tests: tests.to_vec(),
+    };
+    if let Some(rows) = feature.edge_cases() {
+        out.push_str("  subgraph E[\"Edge cases\"]\n");
+        for (k, row) in rows.iter().enumerate() {
+            let state = row.state();
+            let detail = match state {
+                "covered" => row.clues.join(", "),
+                _ => row.edge.hint().to_string(),
+            };
+            let class = match state {
+                "covered" => "ok",
+                "missing" => "ko",
+                _ => "na",
+            };
+            out.push_str(&format!(
+                "    E{k}[{}]:::{class}\n",
+                mermaid_label(&format!(
+                    "{} {}: {detail}",
+                    edge_mark(state),
+                    row.edge.title()
+                ))
+            ));
+        }
+        out.push_str("  end\n  F -.- E\n");
+    }
+    out.push_str(
+        "  classDef ok fill:#dcfce7,stroke:#15803d,color:#0f172a\n\
+  classDef ko fill:#fee2e2,stroke:#b91c1c,color:#0f172a\n\
+  classDef na fill:#f3f4f6,stroke:#6b7280,color:#0f172a,stroke-dasharray:4 4\n",
+    );
+    out
+}
+
 /// The scenario's title: the inner suites, then the test.
 fn scenario_title(record: &TestRecord) -> String {
     let mut parts: Vec<&str> = record.suites.iter().skip(1).map(String::as_str).collect();
@@ -540,6 +683,29 @@ src=\"data:image/png;base64,{}\">",
             }
             out.push_str("</details>\n");
         }
+        if let Some(rows) = feature.edge_cases() {
+            out.push_str(
+                "<h3>Edge cases</h3>\n<p class=\"meta\">Deduced from what the passing scenarios \
+observed: the answers they received, the errors they caught.</p>\n<table class=\"edges\">\n",
+            );
+            for row in &rows {
+                let state = row.state();
+                let (by, clue) = match state {
+                    "covered" => (row.by.join(" · "), row.clues.join(", ")),
+                    _ => (String::new(), row.edge.hint().to_string()),
+                };
+                out.push_str(&format!(
+                    "<tr class=\"{cls}\"><td class=\"mark\">{mark}</td><th scope=\"row\">{title}</th>\
+<td>{by}</td><td class=\"clue\">{clue}</td></tr>\n",
+                    cls = state.replace('_', "-"),
+                    mark = edge_mark(state),
+                    title = row.edge.title(),
+                    by = html_escape(&by),
+                    clue = html_escape(&clue),
+                ));
+            }
+            out.push_str("</table>\n");
+        }
         out.push_str("</section>\n");
     }
     out.push_str("</main>\n</body>\n</html>\n");
@@ -564,6 +730,10 @@ header,main{max-width:60rem;margin:0 auto;padding:1.5rem}header h1{margin:0;font
 .why{white-space:pre-wrap;font-size:.8rem;background:var(--bg);border:1px solid var(--line);border-radius:.25rem;padding:.5rem;margin:.35rem 0;color:var(--text)}
 .why-not{color:var(--na);font-size:.875rem;margin:.35rem 0 0 1.5rem}.shot{display:block;max-width:100%;margin:.5rem 0;border:1px solid var(--line);border-radius:.25rem}
 code{font-size:.8rem}
+h3{font-size:1rem;margin:1.25rem 0 0}.edges{width:100%;border-collapse:collapse;font-size:.875rem}
+.edges td,.edges th{text-align:left;padding:.35rem .5rem .35rem 0;border-top:1px solid var(--line);vertical-align:top}.edges th{font-weight:600;white-space:nowrap}
+.edges .mark{width:1.5em;font-weight:700}.edges .covered .mark{color:var(--ok)}.edges .missing .mark,.edges .missing .clue{color:var(--ko)}.edges .to-check{color:var(--na)}
+.edges .clue{font-family:ui-monospace,monospace;font-size:.8rem}
 ";
 
 fn render_markdown(records: &[TestRecord], options: &ReportOptions) -> String {
@@ -633,6 +803,28 @@ fn render_markdown(records: &[TestRecord], options: &ReportOptions) -> String {
                 _ => {}
             }
         }
+        if let Some(rows) = feature.edge_cases() {
+            out.push_str("#### Edge cases\n\n| | Case | Covered by | Seen |\n|---|---|---|---|\n");
+            for row in &rows {
+                let state = row.state();
+                let (by, clue) = match state {
+                    "covered" => (row.by.join(" · "), row.clues.join(", ")),
+                    _ => (String::new(), row.edge.hint().to_string()),
+                };
+                out.push_str(&format!(
+                    "| {} | {} | {} | {} |\n",
+                    edge_mark(state),
+                    row.edge.title(),
+                    by.replace('|', "\\|"),
+                    clue.replace('|', "\\|")
+                ));
+            }
+            out.push('\n');
+        }
+        out.push_str(&format!(
+            "```mermaid\n{}```\n\n",
+            feature_mermaid(feature.name, &feature.tests)
+        ));
     }
     out
 }
@@ -756,6 +948,11 @@ fn render_json(records: &[TestRecord]) -> String {
                 "reason": reason,
                 "message": record.message,
                 "ms": (record.millis * 1000.0).round() / 1000.0,
+                "feature": record.feature,
+                "edges": record.observed.iter().map(|o| serde_json::json!({
+                    "case": o.edge.key(),
+                    "clue": o.clue,
+                })).collect::<Vec<_>>(),
                 "steps": record.steps.iter().map(|step| {
                     let (status, reason) = match &step.status {
                         StepStatus::Passed => ("passed", None),
@@ -775,9 +972,37 @@ fn render_json(records: &[TestRecord]) -> String {
             })
         })
         .collect();
+    // Per feature, the cases its passing scenarios covered and the ones none
+    // did: what an agent, or a person, writes the next scenarios from.
+    let features: Vec<serde_json::Value> = features(records)
+        .iter()
+        .filter_map(|feature| {
+            let rows = feature.edge_cases()?;
+            let mut refs: Vec<&str> = Vec::new();
+            for reference in feature.tests.iter().flat_map(|t| &t.refs) {
+                if !refs.contains(&reference.as_str()) {
+                    refs.push(reference);
+                }
+            }
+            Some(serde_json::json!({
+                "name": feature.name,
+                "file": feature.tests[0].file,
+                "refs": refs,
+                "edge_cases": rows.iter().map(|row| serde_json::json!({
+                    "case": row.edge.key(),
+                    "title": row.edge.title(),
+                    "state": row.state(),
+                    "by": row.by,
+                    "clues": row.clues,
+                    "hint": (row.state() != "covered").then(|| row.edge.hint()),
+                })).collect::<Vec<_>>(),
+            }))
+        })
+        .collect();
     let c = counts(records);
     let report = serde_json::json!({
         "summary": { "passed": c.passed, "failed": c.failed, "not_run": c.not_run },
+        "features": features,
         "tests": tests,
     });
     serde_json::to_string_pretty(&report).unwrap_or_default() + "\n"

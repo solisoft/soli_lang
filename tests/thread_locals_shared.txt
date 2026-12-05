@@ -73,6 +73,10 @@ src/interpreter/builtins/test_dsl.rs OPEN_EXPECTATIONS
 src/interpreter/builtins/test_report.rs STEPS
 src/interpreter/builtins/test_report.rs DEPTH
 src/lib.rs REPORT_INDEX
+# What the running test observed of the edge cases it covers (`test_edges`).
+src/interpreter/builtins/test_edges.rs OBSERVED
+src/interpreter/builtins/test_edges.rs REFUSED
+src/interpreter/builtins/test_edges.rs STATUSES
 src/interpreter/builtins/test_helpers.rs SOLIDB_PROBE
 src/interpreter/builtins/test_helpers.rs SOLIKV_PROBE
 src/interpreter/builtins/test_server.rs THREAD_TEST_SERVER_PORT

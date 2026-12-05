@@ -50,6 +50,36 @@ pub fn matches_name_filter(description: &str) -> bool {
     }
 }
 
+/// `soli test --only "Feature › Scenario"`: the full paths, suites then test
+/// joined by ` › `, of the tests (or suites) to run, exactly.
+static ONLY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The separator of a test's path, as `--only` and the reports write it.
+pub const PATH_SEPARATOR: &str = " › ";
+
+pub fn set_only(paths: Vec<String>) {
+    if let Ok(mut only) = ONLY.lock() {
+        *only = paths.into_iter().map(|p| p.trim().to_string()).collect();
+    }
+}
+
+/// True when no `--only` is set, or `path` is one of them or inside one.
+pub fn matches_only(path: &[&str]) -> bool {
+    let Ok(only) = ONLY.lock() else {
+        return true;
+    };
+    if only.is_empty() {
+        return true;
+    }
+    let path = path.join(PATH_SEPARATOR);
+    only.iter().any(|wanted| {
+        path == *wanted
+            || path
+                .strip_prefix(wanted.as_str())
+                .is_some_and(|rest| rest.starts_with(PATH_SEPARATOR))
+    })
+}
+
 /// `soli test --fail-fast`: stop scheduling tests after the first failure.
 pub fn set_fail_fast(enabled: bool) {
     FAIL_FAST.store(enabled, Ordering::Relaxed);
@@ -162,7 +192,10 @@ pub fn is_known_failure(file: &std::path::Path, description: &str) -> bool {
 /// Listed tests of `file` the runner did not meet. Empty when a filter or
 /// `--fail-fast` kept it from running them all.
 pub fn unmet_known_failures(file: &std::path::Path) -> Vec<String> {
-    if fail_fast_tripped() || NAME_FILTER.lock().is_ok_and(|filter| filter.is_some()) {
+    if fail_fast_tripped()
+        || NAME_FILTER.lock().is_ok_and(|filter| filter.is_some())
+        || ONLY.lock().is_ok_and(|only| !only.is_empty())
+    {
         return Vec::new();
     }
     let Ok(known) = KNOWN_FAILURES.lock() else {

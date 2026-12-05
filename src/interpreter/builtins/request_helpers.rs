@@ -395,6 +395,12 @@ fn http_request(
         &cookies,
         body_str.as_deref(),
     )?;
+    super::test_edges::observe_response(
+        method,
+        path,
+        status,
+        response_headers.get("location").map(String::as_str),
+    );
     if body_text.len() >= LARGE_RESPONSE_BYTES {
         let note = format!(
             "{} {} answered {}",

@@ -126,6 +126,46 @@ soli test --reporter=markdown --report-dir=public/acceptance</code></pre>
 
     <p class="text-gray-400 mb-12">The report is titled after <code class="text-cyan-400">[package] name</code> in <code class="text-cyan-400">soli.toml</code>; <code class="text-cyan-400">[test] report_title = "…"</code> sets another. Without <code class="text-cyan-400">--reporter</code>, nothing is collected and nothing is written: <code class="text-cyan-400">step</code> only names the step a test failed in.</p>
 
+    <h2 id="section-edge-cases" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Edge cases</h2>
+
+    <p class="text-gray-400 mb-4">A feature proves the case that works; its other scenarios should prove the cases that must fail. The report lists, for each <code class="text-cyan-400">feature</code>, which of those its passing scenarios covered, deduced from what they observed while they ran, never from their names:</p>
+
+    <div class="overflow-x-auto mb-8">
+        <table class="w-full text-sm text-left">
+            <thead class="text-gray-300 border-b border-white/10">
+                <tr>
+                    <th class="py-2 pr-4 font-semibold">Case</th>
+                    <th class="py-2 pr-4 font-semibold">Covered when a passing scenario&hellip;</th>
+                </tr>
+            </thead>
+            <tbody class="text-gray-400">
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Invalid input</td><td class="py-2 pr-4">received a 422 or a 400</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Not allowed</td><td class="py-2 pr-4">received a 401 or a 403, or was redirected to a sign-in page</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Not found</td><td class="py-2 pr-4">received a 404</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Raises an error</td><td class="py-2 pr-4">caught the error it expected with <code class="text-cyan-400">assert_raises</code></td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">What a refusal leaves</td><td class="py-2 pr-4">after a refused request, checked that a number did not change: <code class="text-cyan-400">assert_eq(Payment.count, before)</code></td></tr>
+                <tr><td class="py-2 pr-4">Boundaries</td><td class="py-2 pr-4">never deduced: the report asks to check them by hand</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <p class="text-gray-400 mb-4">A case no passing scenario showed is listed as <em>missing</em>, with what a run would have shown. A failing scenario covers nothing, whatever it received. Only the responses of the request helpers (<code class="text-cyan-400">get</code>, <code class="text-cyan-400">post</code>&hellip;) are seen, not the pages a browser spec visits, and a status that a scenario checks (<code class="text-cyan-400">assert_eq(res_status(response), 422)</code>) is not taken for a count.</p>
+
+    <p class="text-gray-400 mb-4">The matrix is in the HTML and Markdown reports, and in <code class="text-cyan-400">report.json</code> under <code class="text-cyan-400">features</code>, each case with its state (<code class="text-cyan-400">covered</code>, <code class="text-cyan-400">missing</code>, <code class="text-cyan-400">to_check</code>), the scenarios that covered it and what they received: what a person, or an agent, writes the next scenarios from.</p>
+
+    <p class="text-gray-400 mb-12">The Markdown report also draws each feature as a Mermaid flowchart (its scenarios, their steps, its edge cases), which GitHub and GitLab render in an issue or a merge request.</p>
+
+    <h2 id="section-only" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Running one scenario: <code class="text-cyan-400">--only</code></h2>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-bash text-sm">soli test tests/browser/payment_spec.sl --only "Paying a call for funds › An owner pays the call of the quarter"
+soli test --only "Paying a call for funds"     # every scenario of the feature</code></pre>
+        </div>
+    </div>
+
+    <p class="text-gray-400 mb-12"><code class="text-cyan-400">--only</code> takes the path of a test, its suites then its name joined by <code class="text-cyan-400"> › </code>, as the report writes it, and runs exactly that test, or every test of the suite it names. <code class="text-cyan-400">--filter</code> matches part of a name: <code class="text-cyan-400">--filter "Paying"</code> also runs &ldquo;Paying twice&rdquo;.</p>
+
     <h2 id="section-ci" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In CI</h2>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">

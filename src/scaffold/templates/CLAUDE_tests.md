@@ -252,8 +252,14 @@ end
 ```
 
 `feature` / `scenario` are `describe` / `test`; `step` runs its block and names
-itself under the error when it fails. Use them where the sentences help someone;
+itself before the error when it fails. Use them where the sentences help someone;
 plain `describe` / `test` stay right for the rest.
+
+The report lists, per `feature`, the cases its passing scenarios proved (a 422, a
+403 or a redirect to sign in, a 404, an `assert_raises`, a count unchanged after a
+refusal) and the ones still **missing**: read `features[].edge_cases` in
+`tmp/test-report/report.json` (`--reporter=json`) and write a scenario for each
+missing case. Run one with `soli test --only "Feature › Scenario"`.
 
 ## Assertions
 

@@ -232,6 +232,10 @@ pub enum Command {
         reporters: Vec<String>,
         /// `--report-dir=DIR`: where they go (default `tmp/test-report`).
         report_dir: Option<String>,
+        /// `--only "Feature › Scenario"` (repeatable): run exactly that test,
+        /// or every test of that suite, by its full path. `--filter` matches a
+        /// part of a name: "Paying" also runs "Paying twice".
+        only: Vec<String>,
     },
     DbMigrate {
         action: DbMigrateAction,
@@ -848,7 +852,7 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli check [--level off|loose|standard|strict] [--no-views] [paths...]");
     eprintln!("       soli lsp");
@@ -1081,6 +1085,7 @@ pub fn print_usage() {
     eprintln!(
         "  soli test --filter TEXT       Run only tests whose describe/test names contain TEXT"
     );
+    eprintln!("  soli test --only \"A › B\"      Run exactly the test (or suite) at that path");
     eprintln!("  soli test --fail-fast         Stop after the first failing test");
     eprintln!("  soli test --require-assertions  Fail any test that makes no assertion");
     eprintln!("  soli test --strict            Fail a run that passes without checking anything");
@@ -3157,6 +3162,7 @@ pub fn parse_args() -> Options {
                 let mut watch = false;
                 let mut reporters: Vec<String> = Vec::new();
                 let mut report_dir: Option<String> = None;
+                let mut only: Vec<String> = Vec::new();
                 while i < args.len() {
                     if args[i].starts_with("--profile") {
                         parse_profile_flag(&args, &mut i, &mut options.profile);
@@ -3331,6 +3337,17 @@ pub fn parse_args() -> Options {
                                 }
                                 filter = Some(args[i].clone());
                             }
+                            "--only" => {
+                                i += 1;
+                                if i >= args.len() {
+                                    eprintln!(
+                                        "--only requires a test's path: \"Feature › Scenario\""
+                                    );
+                                    print_usage();
+                                    process::exit(64);
+                                }
+                                only.push(args[i].clone());
+                            }
                             "--browser" => {
                                 browser = true;
                             }
@@ -3388,6 +3405,7 @@ pub fn parse_args() -> Options {
                     watch,
                     reporters,
                     report_dir,
+                    only,
                 };
                 return options;
             }
