@@ -789,6 +789,12 @@ fn render_bar(ctx: &DevBarContext) -> String {
                 "preview view components",
                 ""
             ),
+            (
+                "/__soli/tests",
+                "tests",
+                "features, replay a scenario, edge cases",
+                ""
+            ),
             ("/__soli/", "overview", "what needs attention, usage", ""),
             ("/__soli/jobs", "jobs", "queue, cancel, retry", ""),
             ("/__soli/errors", "errors", "grouped failures, triage", ""),
@@ -1948,6 +1954,7 @@ mod tests {
             "/__soli/inbox",
             "/__soli/mailers",
             "/__soli/components",
+            "/__soli/tests",
             "/__soli/jobs",
             "/__soli/errors",
             "/__soli/slow_queries",

@@ -77,6 +77,7 @@ mod dev_jobs;
 mod dev_mobile;
 mod dev_query_stats;
 mod dev_routes;
+mod dev_tests;
 
 /// The dev token: the secret the dev error page's REPL requires, and the
 /// one `--inspect` asks an attaching editor for. `SOLI_DEV_REPL_SECRET`,

@@ -203,6 +203,11 @@ pub(crate) fn run_step(
         steps.len() - 1
     });
     DEPTH.with(|d| d.set(depth + 1));
+    if let Some(text) = STEPS.with(|steps| steps.borrow().get(slot).map(|s| s.text.clone())) {
+        live_event(
+            || serde_json::json!({"event": "step", "text": text, "depth": depth, "status": "running"}),
+        );
+    }
     let started = Instant::now();
     let outcome = call(block);
     let millis = started.elapsed().as_secs_f64() * 1000.0;
@@ -219,6 +224,13 @@ pub(crate) fn run_step(
     let screenshot = (status == StepStatus::Failed && enabled())
         .then(crate::interpreter::builtins::browser::screenshot_if_open)
         .flatten();
+    live_event(|| {
+        let (word, reason) = step_status_json(&status);
+        serde_json::json!({
+            "event": "step_end", "depth": depth, "status": word, "reason": reason,
+            "message": message, "ms": (millis * 1000.0).round() / 1000.0,
+        })
+    });
     STEPS.with(|steps| {
         if let Some(step) = steps.borrow_mut().get_mut(slot) {
             step.status = status;
@@ -228,6 +240,58 @@ pub(crate) fn run_step(
         }
     });
     outcome
+}
+
+/// `SOLI_TEST_STEP_LOG=<file>`: each test and step is appended to the file as
+/// a JSON line when it starts and ends, for `/__soli/tests` to show a replay
+/// as it runs. Read once; without it, nothing is written.
+static STEP_LOG: std::sync::OnceLock<Option<Mutex<std::fs::File>>> = std::sync::OnceLock::new();
+
+fn live_event(event: impl FnOnce() -> serde_json::Value) {
+    let log = STEP_LOG.get_or_init(|| {
+        let path = crate::platform::env::var("SOLI_TEST_STEP_LOG").ok()?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+            .map(Mutex::new)
+    });
+    let Some(log) = log else {
+        return;
+    };
+    let line = event().to_string() + "\n";
+    if let Ok(mut file) = log.lock() {
+        use std::io::Write as _;
+        // ignored: the page that reads the log shows what reached it
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// A test starts, for the live log.
+pub fn live_test_start(suites: &[String], name: &str) {
+    live_event(|| serde_json::json!({"event": "test", "suites": suites, "name": name}));
+}
+
+/// A test ended, for the live log.
+pub fn live_test_end(status: &TestStatus, message: Option<&str>) {
+    live_event(|| {
+        let (word, reason) = match status {
+            TestStatus::Passed => ("passed", None),
+            TestStatus::Failed => ("failed", None),
+            TestStatus::NotRun(reason) => ("not_run", Some(reason.clone())),
+        };
+        serde_json::json!({"event": "test_end", "status": word, "reason": reason, "message": message})
+    });
+}
+
+fn step_status_json(status: &StepStatus) -> (&'static str, Option<String>) {
+    match status {
+        StepStatus::Passed => ("passed", None),
+        StepStatus::Failed => ("failed", None),
+        StepStatus::NotRun(reason) => ("not_run", Some(reason.clone())),
+        StepStatus::NotReached => ("not_reached", None),
+    }
 }
 
 /// The steps of a test that did not pass, followed by the ones it declares
@@ -954,12 +1018,7 @@ fn render_json(records: &[TestRecord]) -> String {
                     "clue": o.clue,
                 })).collect::<Vec<_>>(),
                 "steps": record.steps.iter().map(|step| {
-                    let (status, reason) = match &step.status {
-                        StepStatus::Passed => ("passed", None),
-                        StepStatus::Failed => ("failed", None),
-                        StepStatus::NotRun(reason) => ("not_run", Some(reason.clone())),
-                        StepStatus::NotReached => ("not_reached", None),
-                    };
+                    let (status, reason) = step_status_json(&step.status);
                     serde_json::json!({
                         "text": step.text,
                         "status": status,
@@ -1006,6 +1065,275 @@ fn render_json(records: &[TestRecord]) -> String {
         "tests": tests,
     });
     serde_json::to_string_pretty(&report).unwrap_or_default() + "\n"
+}
+
+/// The edge-case matrix of a feature's tests, `None` unless it is a `feature`.
+pub fn edge_matrix(name: &str, tests: &[&TestRecord]) -> Option<Vec<test_edges::Coverage>> {
+    Feature {
+        name,
+        tests: tests.to_vec(),
+    }
+    .edge_cases()
+}
+
+/// The tests of a `report.json`, as the run recorded them (screenshots aside).
+pub fn records_from_json(text: &str) -> Vec<TestRecord> {
+    let Ok(report) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    let strings = |value: &serde_json::Value| -> Vec<String> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect()
+    };
+    let text_of = |value: &serde_json::Value| value.as_str().map(str::to_string);
+    report["tests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(index, test)| {
+            let reason = text_of(&test["reason"]).unwrap_or_default();
+            TestRecord {
+                file: text_of(&test["file"]).unwrap_or_default(),
+                suites: strings(&test["suites"]),
+                name: text_of(&test["name"]).unwrap_or_default(),
+                refs: strings(&test["refs"]),
+                status: match test["status"].as_str() {
+                    Some("passed") => TestStatus::Passed,
+                    Some("failed") => TestStatus::Failed,
+                    _ => TestStatus::NotRun(reason),
+                },
+                message: text_of(&test["message"]),
+                millis: test["ms"].as_f64().unwrap_or(0.0),
+                steps: test["steps"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|step| StepResult {
+                        text: text_of(&step["text"]).unwrap_or_default(),
+                        status: match step["status"].as_str() {
+                            Some("passed") => StepStatus::Passed,
+                            Some("failed") => StepStatus::Failed,
+                            Some("not_run") => {
+                                StepStatus::NotRun(text_of(&step["reason"]).unwrap_or_default())
+                            }
+                            _ => StepStatus::NotReached,
+                        },
+                        message: text_of(&step["message"]),
+                        millis: step["ms"].as_f64().unwrap_or(0.0),
+                        screenshot: None,
+                        depth: step["depth"].as_u64().unwrap_or(0) as usize,
+                    })
+                    .collect(),
+                observed: test["edges"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|edge| {
+                        Some(test_edges::Observation {
+                            edge: test_edges::Edge::from_key(edge["case"].as_str()?)?,
+                            clue: text_of(&edge["clue"])?,
+                        })
+                    })
+                    .collect(),
+                feature: test["feature"].as_bool().unwrap_or(false),
+                index,
+            }
+        })
+        .collect()
+}
+
+/// `text` in at most `lines` lines of `width` characters, the last one cut
+/// with an ellipsis when it does not all fit.
+fn wrap(text: &str, width: usize, lines: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let fits = current.chars().count() + 1 + word.chars().count() <= width;
+        if current.is_empty() || fits {
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        } else {
+            out.push(std::mem::take(&mut current));
+            current.push_str(word);
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    if out.len() > lines {
+        out.truncate(lines);
+        if let Some(last) = out.last_mut() {
+            let kept: String = last.chars().take(width.saturating_sub(1)).collect();
+            *last = kept + "…";
+        }
+    }
+    for line in &mut out {
+        if line.chars().count() > width {
+            *line = line
+                .chars()
+                .take(width.saturating_sub(1))
+                .collect::<String>()
+                + "…";
+        }
+    }
+    out
+}
+
+/// One box of the diagram: its frame, its lines of text, its full text as a
+/// tooltip.
+fn svg_box(x: i64, y: i64, w: i64, h: i64, class: &str, text: &str, width: usize) -> String {
+    let lines = wrap(text, width, 2);
+    let mut out = format!(
+        "<g class=\"{class}\"><title>{}</title><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"8\"/>",
+        xml_escape(text)
+    );
+    let first = y + h / 2 - (lines.len() as i64 - 1) * 8 + 4;
+    for (i, line) in lines.iter().enumerate() {
+        out.push_str(&format!(
+            "<text x=\"{}\" y=\"{}\">{}</text>",
+            x + 10,
+            first + i as i64 * 16,
+            xml_escape(line)
+        ));
+    }
+    out.push_str("</g>");
+    out
+}
+
+/// The feature as an SVG drawing: the same content as [`feature_mermaid`]
+/// (the feature, its scenarios coloured by their result, each one's steps in
+/// a chain, its edge cases), laid out by Soli so the page needs no script.
+pub fn feature_svg(name: &str, tests: &[&TestRecord]) -> String {
+    const ROW: i64 = 56;
+    const GAP: i64 = 16;
+    const STEP_W: i64 = 196;
+    let class = |status: &TestStatus| match status {
+        TestStatus::Passed => "ok",
+        TestStatus::Failed => "ko",
+        TestStatus::NotRun(_) => "na",
+    };
+    let step_class = |status: &StepStatus| match status {
+        StepStatus::Passed => "ok",
+        StepStatus::Failed => "ko",
+        _ => "na",
+    };
+    let max_steps = tests
+        .iter()
+        .map(|t| t.steps.iter().filter(|s| s.depth == 0).count())
+        .max()
+        .unwrap_or(0) as i64;
+    let rows = tests.len().max(1) as i64;
+    let top = 16;
+    let scenarios_h = rows * ROW + (rows - 1) * GAP;
+    let matrix = edge_matrix(name, tests);
+    let edges_h = matrix
+        .as_ref()
+        .map_or(0, |rows| 40 + (rows.len() as i64 + 2) / 3 * (44 + 12));
+    let width = (560 + max_steps * (STEP_W + 32)).max(16 + 3 * 272);
+    let height = top + scenarios_h + 16 + edges_h + 16;
+    let mut out = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"feature-diagram\" viewBox=\"0 0 {width} {height}\" width=\"{width}\" height=\"{height}\" role=\"img\" aria-label=\"{label}\">\
+<style>text{{font:13px system-ui,sans-serif;fill:#0f172a}}rect{{stroke-width:2}}.ok rect{{fill:#dcfce7;stroke:#15803d}}.ko rect{{fill:#fee2e2;stroke:#b91c1c}}.na rect{{fill:#f3f4f6;stroke:#6b7280;stroke-dasharray:5 4}}.feature rect{{fill:#e2e8f0;stroke:#0f172a}}.feature text{{font-weight:600}}path{{fill:none;stroke:#64748b;stroke-width:1.5}}path.dashed{{stroke-dasharray:5 4}}.heading{{font-weight:600}}</style>\
+<rect x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" fill=\"#ffffff\"/>",
+        label = xml_escape(&format!("Diagram of the feature {name}")),
+    );
+    let feature_y = top + scenarios_h / 2 - 32;
+    let mut refs: Vec<&str> = Vec::new();
+    for reference in tests.iter().flat_map(|t| &t.refs) {
+        if !refs.contains(&reference.as_str()) {
+            refs.push(reference);
+        }
+    }
+    let title = if refs.is_empty() {
+        name.to_string()
+    } else {
+        format!("{name} · {}", refs.join(", "))
+    };
+    let mut lines = String::new();
+    let mut boxes = svg_box(16, feature_y, 220, 64, "feature", &title, 30);
+    for (i, test) in tests.iter().enumerate() {
+        let y = top + i as i64 * (ROW + GAP);
+        let mid = y + ROW / 2;
+        lines.push_str(&format!(
+            "<path d=\"M236 {} H258 V{mid} H280\"/>",
+            feature_y + 32
+        ));
+        let mark = match test.status {
+            TestStatus::Passed => "✓",
+            TestStatus::Failed => "✗",
+            TestStatus::NotRun(_) => "–",
+        };
+        boxes.push_str(&svg_box(
+            280,
+            y,
+            248,
+            ROW,
+            class(&test.status),
+            &format!("{mark} {}", scenario_title(test)),
+            34,
+        ));
+        let mut x = 528;
+        for step in test.steps.iter().filter(|s| s.depth == 0) {
+            let dashed = if matches!(step.status, StepStatus::NotReached | StepStatus::NotRun(_)) {
+                " class=\"dashed\""
+            } else {
+                ""
+            };
+            lines.push_str(&format!("<path{dashed} d=\"M{x} {mid} H{}\"/>", x + 32));
+            let (mark, _) = step_mark(&step.status);
+            boxes.push_str(&svg_box(
+                x + 32,
+                y,
+                STEP_W,
+                ROW,
+                step_class(&step.status),
+                &format!("{mark} {}", step.text),
+                27,
+            ));
+            x += 32 + STEP_W;
+        }
+    }
+    if let Some(rows) = matrix {
+        let y0 = top + scenarios_h + 16;
+        boxes.push_str(&format!(
+            "<text class=\"heading\" x=\"16\" y=\"{}\">Edge cases</text>",
+            y0 + 20
+        ));
+        for (k, row) in rows.iter().enumerate() {
+            let state = row.state();
+            let x = 16 + (k as i64 % 3) * 272;
+            let y = y0 + 36 + (k as i64 / 3) * 56;
+            let detail = match state {
+                "covered" => row.clues.join(", "),
+                _ => row.edge.hint().to_string(),
+            };
+            let class = match state {
+                "covered" => "ok",
+                "missing" => "ko",
+                _ => "na",
+            };
+            boxes.push_str(&svg_box(
+                x,
+                y,
+                256,
+                44,
+                class,
+                &format!("{} {}: {detail}", edge_mark(state), row.edge.title()),
+                35,
+            ));
+        }
+    }
+    out.push_str(&lines);
+    out.push_str(&boxes);
+    out.push_str("</svg>");
+    out
 }
 
 /// The path a report names a spec file by: relative to the working directory.

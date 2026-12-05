@@ -39,8 +39,8 @@ use super::dev_catalog::{
 use super::pipeline;
 use super::repl_session::REPL_STORE;
 use super::{
-    add_header_checked, dev_agent_api, dev_bar, dev_inbox, dev_store, full, load_models, prod_log,
-    server_constants, RequestData, ResponseBody, WorkerResponse, WorkerSender,
+    add_header_checked, dev_agent_api, dev_bar, dev_inbox, dev_store, dev_tests, full, load_models,
+    prod_log, server_constants, RequestData, ResponseBody, WorkerResponse, WorkerSender,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,7 +78,8 @@ pub(super) async fn dispatch(
         || path == "/__soli/mailers"
         || path.starts_with("/__soli/mailers/")
         || path == "/__soli/inbox"
-        || path.starts_with("/__soli/inbox/");
+        || path.starts_with("/__soli/inbox/")
+        || dev_tests::is_tests_path(path);
     if dev_diagnostics_path && !is_trusted_dev_peer(peer_addr.ip()) {
         return Ok(not_found());
     }
@@ -121,6 +122,11 @@ pub(super) async fn dispatch(
                 "Cross-origin request to a dev endpoint refused",
             )))
             .unwrap());
+    }
+
+    // The features of `tests/`, their diagrams and edge cases, and replays.
+    if dev_tests::is_tests_path(path) {
+        return Ok(dev_tests::handle(method, path, req.uri().query()));
     }
 
     match (method, path) {

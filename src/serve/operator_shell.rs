@@ -26,6 +26,7 @@ pub(crate) enum Section {
     Inbox,
     Mailers,
     Components,
+    Tests,
 }
 
 impl Section {
@@ -40,6 +41,7 @@ impl Section {
             Section::Inbox => "/__soli/inbox",
             Section::Mailers => "/__soli/mailers",
             Section::Components => "/__soli/components",
+            Section::Tests => "/__soli/tests",
         }
     }
 
@@ -54,18 +56,19 @@ impl Section {
             Section::Inbox => "Inbox",
             Section::Mailers => "Mailers",
             Section::Components => "Components",
+            Section::Tests => "Tests",
         }
     }
 
     fn dev_only(self) -> bool {
         matches!(
             self,
-            Section::Inbox | Section::Mailers | Section::Components
+            Section::Inbox | Section::Mailers | Section::Components | Section::Tests
         )
     }
 }
 
-const SECTIONS: [Section; 9] = [
+const SECTIONS: [Section; 10] = [
     Section::Overview,
     Section::Errors,
     Section::SlowQueries,
@@ -75,6 +78,7 @@ const SECTIONS: [Section; 9] = [
     Section::Inbox,
     Section::Mailers,
     Section::Components,
+    Section::Tests,
 ];
 
 /// A whole page: `title` is the heading, `intro` the line under it (HTML,

@@ -149,6 +149,26 @@ soli test --only "Paying a call for funds"     # every scenario of the feature
 writes it, and runs exactly that test, or every test of the suite it names. `--filter` matches
 part of a name: `--filter "Paying"` also runs "Paying twice".
 
+## In the browser: `/__soli/tests`
+
+Under `soli serve --dev`, `/__soli/tests` lists every feature and scenario of `tests/`, read
+from the spec files without running them, each with its steps, its `ref:` links and the last
+result it had: from `tmp/test-report/report.json` or from a replay, whichever is newer. It is
+also in the dev bar's **tools** menu.
+
+- **Replay** runs one scenario, or **Replay all** a whole feature, with
+  `soli test <file> --only "<path>"` in the application's folder, on the test database that
+  `.env.test` names. The variables the server read from `.env` are left out of its
+  environment, as in a terminal. Its page shows each step as it passes or fails, and the
+  output of `soli test` when it ends. A browser spec's scenario can be replayed with the
+  browser shown. One replay runs at a time: the runner resets the test database first.
+- **Diagram and edge cases** draws the feature in SVG (its scenarios coloured by their last
+  result, their steps, its edge cases), lists its edge cases, and gives the same diagram in
+  Mermaid, with a button that copies it.
+
+The page exists only under `--dev`, for a request from this machine; otherwise it answers 404
+and costs nothing. Replays write under `tmp/test-report/runs/`.
+
 ## In CI
 
 ```yaml

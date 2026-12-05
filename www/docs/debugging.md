@@ -586,7 +586,8 @@ captured too, with the error.
 
 The inbox is in-memory (the last 100 messages, cleared on restart) and its routes
 exist only under `--dev`. `/__soli/mailers` previews templates with fake data
-instead, and `/__soli/components` is the component catalog.
+instead, `/__soli/components` is the component catalog, and `/__soli/tests` lists the
+specs' features and replays a scenario ([Acceptance Specs](testing-acceptance.md#in-the-browser-__solitests)).
 
 ## Development versus production
 

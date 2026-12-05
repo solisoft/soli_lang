@@ -166,6 +166,17 @@ soli test --only "Paying a call for funds"     # every scenario of the feature</
 
     <p class="text-gray-400 mb-12"><code class="text-cyan-400">--only</code> takes the path of a test, its suites then its name joined by <code class="text-cyan-400"> › </code>, as the report writes it, and runs exactly that test, or every test of the suite it names. <code class="text-cyan-400">--filter</code> matches part of a name: <code class="text-cyan-400">--filter "Paying"</code> also runs &ldquo;Paying twice&rdquo;.</p>
 
+    <h2 id="section-dev-page" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In the browser: <code class="text-cyan-400">/__soli/tests</code></h2>
+
+    <p class="text-gray-400 mb-4">Under <code class="text-cyan-400">soli serve --dev</code>, <code class="text-cyan-400">/__soli/tests</code> lists every feature and scenario of <code class="text-cyan-400">tests/</code>, read from the spec files without running them, each with its steps, its <code class="text-cyan-400">ref:</code> links and the last result it had: from <code class="text-cyan-400">tmp/test-report/report.json</code> or from a replay, whichever is newer. It is also in the dev bar&rsquo;s <strong>tools</strong> menu.</p>
+
+    <ul class="list-disc pl-6 text-gray-400 space-y-2 mb-4">
+        <li><strong class="text-white">Replay</strong> runs one scenario, or <strong class="text-white">Replay all</strong> a whole feature, with <code class="text-cyan-400">soli test &lt;file&gt; --only "&lt;path&gt;"</code> in the application&rsquo;s folder, on the test database that <code class="text-cyan-400">.env.test</code> names. The variables the server read from <code class="text-cyan-400">.env</code> are left out of its environment, as in a terminal. Its page shows each step as it passes or fails, and the output of <code class="text-cyan-400">soli test</code> when it ends. A browser spec&rsquo;s scenario can be replayed with the browser shown. One replay runs at a time: the runner resets the test database first.</li>
+        <li><strong class="text-white">Diagram and edge cases</strong> draws the feature in SVG (its scenarios coloured by their last result, their steps, its edge cases), lists its edge cases, and gives the same diagram in Mermaid, with a button that copies it.</li>
+    </ul>
+
+    <p class="text-gray-400 mb-12">The page exists only under <code class="text-cyan-400">--dev</code>, for a request from this machine; otherwise it answers 404 and costs nothing. Replays write under <code class="text-cyan-400">tmp/test-report/runs/</code>.</p>
+
     <h2 id="section-ci" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In CI</h2>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">

@@ -1460,6 +1460,15 @@ missing, call `requires_solidb()` / `requires_solikv()` (or `skip(\"why\")`) in 
     message
 }
 
+/// The suites of a spec file as the runner reads them, without running it:
+/// what `/__soli/tests` lists. The errors are why some would never run.
+pub fn spec_outline(
+    source: &str,
+) -> Result<Vec<interpreter::builtins::test_dsl::TestSuite>, Vec<String>> {
+    let program = parse(source).map_err(|error| vec![error.to_string()])?;
+    extract_test_definitions(&program)
+}
+
 /// Read the suites of a spec file out of its AST, or explain why some of them
 /// would never run.
 fn extract_test_definitions(
@@ -1859,6 +1868,7 @@ fn report_test(
     started: std::time::Instant,
 ) {
     use interpreter::builtins::test_report;
+    test_report::live_test_end(&status, message);
     if !test_report::enabled() {
         return;
     }
@@ -2098,6 +2108,7 @@ fn execute_test_suites_in(
             let started = std::time::Instant::now();
             test_report::begin_test();
             crate::interpreter::builtins::test_edges::begin_test();
+            test_report::live_test_start(&trail.suites, &test.name);
             // The body's error as the console prints it, and as the report
             // shows it: without its source position.
             let mut plain_failure: Option<(String, String)> = None;

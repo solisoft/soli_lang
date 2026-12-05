@@ -65,6 +65,11 @@ impl Edge {
         }
     }
 
+    /// The case of a JSON report's `key`.
+    pub fn from_key(key: &str) -> Option<Edge> {
+        Edge::ALL.into_iter().find(|edge| edge.key() == key)
+    }
+
     /// What a run would show of it, said when no scenario did.
     pub fn hint(self) -> &'static str {
         match self {
