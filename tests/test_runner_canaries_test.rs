@@ -337,7 +337,7 @@ fn a_spec_that_raises_fails_in_both_modes() -> TestResult {
         both(
             "a step that fails, named next to the error",
             "feature(\"x\") do\n  scenario(\"s\") do\n    step(\"Given one\") do\n      assert(true)\n    end\n    step(\"When it breaks\") do\n      assert_eq(1, 2)\n    end\n  end\nend\n",
-            "in step: When it breaks",
+            "in step \"When it breaks\": expected",
         ),
         both(
             "a step that raises inside a test",

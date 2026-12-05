@@ -2060,6 +2060,9 @@ fn execute_test_suites_in(
             let assertions_before = assertions::assertion_count();
             let started = std::time::Instant::now();
             test_report::begin_test();
+            // The body's error as the console prints it, and as the report
+            // shows it: without its source position.
+            let mut plain_failure: Option<(String, String)> = None;
             let mut failure: Option<String> = None;
             let mut not_run: Option<String> = None;
 
@@ -2085,6 +2088,7 @@ fn execute_test_suites_in(
                 // test is not a failure: it is counted apart and the file passes.
                 not_run = test_dsl::take_not_run();
                 if let (None, Err(error)) = (&not_run, result) {
+                    plain_failure = Some((error.to_string(), test_report::error_text(&error)));
                     failure = Some(note_test_failure_frame(&test.name, error));
                 }
             }
@@ -2195,7 +2199,7 @@ skip(\"why\") / pending(\"why\")"
                 // Which sentence of the test it failed in, when it is written
                 // in `step`s. Nothing is added to a test without them.
                 if let Some(step) = test_report::failed_step() {
-                    failure.push_str(&format!("\n  in step: {step}"));
+                    failure = format!("in step \"{step}\": {failure}");
                 }
                 failed_count += 1;
                 // What the application raised while this test ran: the test
@@ -2207,12 +2211,16 @@ skip(\"why\") / pending(\"why\")"
                         failure.push_str(&error.replace('\n', "\n    "));
                     }
                 }
+                let reported = match &plain_failure {
+                    Some((raw, plain)) => failure.replacen(raw.as_str(), plain, 1),
+                    None => failure.clone(),
+                };
                 report_test(
                     runner,
                     &trail,
                     test,
                     TestStatus::Failed,
-                    Some(&failure),
+                    Some(&reported),
                     started,
                 );
                 failed_tests.push(format!("{}: {}", test.name, failure));

@@ -57,12 +57,12 @@ end</code></pre>
 
     <p class="text-gray-400 mb-4"><code class="text-cyan-400">feature</code> and <code class="text-cyan-400">scenario</code> behave exactly like <code class="text-cyan-400">describe</code> and <code class="text-cyan-400">test</code> &mdash; nesting, <code class="text-cyan-400">before_each</code>, <code class="text-cyan-400">--filter</code>, <code class="text-cyan-400">pending</code>, the VM engine &mdash; and may be mixed with them. <code class="text-cyan-400">step</code> works in any test, <code class="text-cyan-400">it</code> and <code class="text-cyan-400">specify</code> included.</p>
 
-    <p class="text-gray-400 mb-4">A step runs its block and returns what the block returns. When the block fails, the test fails as it would have without the step, and the console names the step under the error:</p>
+    <p class="text-gray-400 mb-4">A step runs its block and returns what the block returns. When the block fails, the test fails as it would have without the step, and the console names the step before the error:</p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
         <div class="p-4 overflow-x-auto">
-<pre><code class="language-bash text-sm">A payment the bank refuses leaves the call open: expected "refused", got "accepted"
-  in step: When the bank refuses the payment</code></pre>
+<pre><code class="language-bash text-sm">✗ A payment the bank refuses leaves the call open
+→ in step "When the bank refuses the payment": expected "refused", got "accepted"</code></pre>
         </div>
     </div>
 

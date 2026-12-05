@@ -130,6 +130,19 @@ pub fn failed_step() -> Option<String> {
     })
 }
 
+/// An error as a reader of the report wants it: its message, without the
+/// `at 12:5` position in the spec's source the console prints for a developer.
+pub fn error_text(error: &crate::error::RuntimeError) -> String {
+    if let crate::error::RuntimeError::Thrown { value, .. } = error {
+        return crate::error::render_thrown(value);
+    }
+    let text = error.to_string();
+    let position = format!(" at {}", error.span());
+    text.strip_suffix(&position)
+        .map(str::to_string)
+        .unwrap_or(text)
+}
+
 /// Keep one test's result, when a report was asked for.
 pub fn record(record: TestRecord) {
     if !enabled() {
@@ -165,11 +178,11 @@ pub(crate) const STEP_USAGE: &str =
 /// Run a step's block through the engine's `call`, and remember how it went.
 /// The block's error goes on untouched: the test fails exactly as it would
 /// have without the step around it.
-pub(crate) fn run_step<E: std::fmt::Display>(
+pub(crate) fn run_step(
     text: String,
     block: Value,
-    call: impl FnOnce(Value) -> Result<Value, E>,
-) -> Result<Value, E> {
+    call: impl FnOnce(Value) -> Result<Value, crate::error::RuntimeError>,
+) -> Result<Value, crate::error::RuntimeError> {
     let depth = DEPTH.with(|depth| depth.get());
     let slot = STEPS.with(|steps| {
         let mut steps = steps.borrow_mut();
@@ -195,7 +208,7 @@ pub(crate) fn run_step<E: std::fmt::Display>(
             StepStatus::NotRun(crate::interpreter::builtins::test_dsl::peek_not_run()),
             None,
         ),
-        Err(error) => (StepStatus::Failed, Some(error.to_string())),
+        Err(error) => (StepStatus::Failed, Some(error_text(error))),
     };
     let screenshot = (status == StepStatus::Failed && enabled())
         .then(crate::interpreter::builtins::browser::screenshot_if_open)
@@ -484,7 +497,7 @@ scenario(s) pass · <code>{file}</code></p>\n",
                 for step in &record.steps {
                     let (mark, word) = step_mark(&step.status);
                     out.push_str(&format!("<li class=\"step {cls}\" style=\"margin-left:{indent}em\" title=\"{word}\">\
-<span class=\"mark\">{mark}</span> {text}",
+<span class=\"mark\">{mark}</span><span>{text}</span>",
                         cls = word.replace(' ', "-"),
                         indent = step.depth * 2,
                         text = html_escape(&step.text),
@@ -544,9 +557,9 @@ header,main{max-width:60rem;margin:0 auto;padding:1.5rem}header h1{margin:0;font
 .feature.failed{border-left-color:var(--ko)}.feature h2{margin:0;font-size:1.25rem}.meta{margin:.25rem 0 .75rem;color:var(--na);font-size:.875rem}
 .scenario{border-top:1px solid var(--line);padding:.5rem 0}.scenario summary{cursor:pointer;list-style:none;display:flex;gap:.5rem;align-items:baseline;flex-wrap:wrap}
 .scenario summary::-webkit-details-marker{display:none}.scenario .title{font-weight:600;flex:1}
-.scenario .mark::before{content:'✓';color:var(--ok);font-weight:700}.scenario.failed .mark::before{content:'✗';color:var(--ko)}.scenario.not-run .mark::before{content:'–';color:var(--na)}
+.scenario>summary .mark::before{content:'✓';color:var(--ok);font-weight:700}.scenario.failed>summary .mark::before{content:'✗';color:var(--ko)}.scenario.not-run>summary .mark::before{content:'–';color:var(--na)}
 .status{font-size:.8rem;color:var(--na)}.ref{font-size:.8rem;padding:0 .4rem;border:1px solid var(--line);border-radius:.25rem;color:inherit;text-decoration:none}
-.steps{list-style:none;margin:.5rem 0 0;padding:0 0 0 1.5rem}.step{padding:.15rem 0}.step .mark{display:inline-block;width:1.1em;font-weight:700}
+.steps{list-style:none;margin:.5rem 0 0;padding:0 0 0 1.5rem}.step{padding:.15rem 0;display:flex;gap:.5rem;flex-wrap:wrap}.step .mark{flex:none;width:1.1em;font-weight:700}.step .why,.step .shot{flex-basis:100%}
 .step.passed .mark{color:var(--ok)}.step.failed{color:var(--ko)}.step.not-run,.step.not-reached{color:var(--na)}
 .why{white-space:pre-wrap;font-size:.8rem;background:var(--bg);border:1px solid var(--line);border-radius:.25rem;padding:.5rem;margin:.35rem 0;color:var(--text)}
 .why-not{color:var(--na);font-size:.875rem;margin:.35rem 0 0 1.5rem}.shot{display:block;max-width:100%;margin:.5rem 0;border:1px solid var(--line);border-radius:.25rem}
@@ -840,6 +853,16 @@ mod tests {
             Some("https://tracker.example/browse/%2312%20a")
         );
         assert_eq!(ref_link("PROJ-42", &ReportOptions::default()), None);
+    }
+
+    #[test]
+    fn a_message_loses_its_own_position_and_nothing_else() {
+        let span = crate::span::Span::new(0, 1, 26, 7);
+        let error = crate::error::RuntimeError::General {
+            message: "expected the meeting at 10:30".into(),
+            span,
+        };
+        assert_eq!(error_text(&error), "expected the meeting at 10:30");
     }
 
     #[test]

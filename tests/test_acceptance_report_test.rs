@@ -112,7 +112,7 @@ fn the_report_lists_features_scenarios_steps_and_refs_on_both_engines() -> TestR
         )?;
         assert_eq!(code, 1, "{engine}: one scenario fails\n{text}");
         assert!(
-            text.contains("in step: When the bank refuses the payment"),
+            text.contains("in step \"When the bank refuses the payment\": "),
             "{engine}: the failing step is named\n{text}"
         );
         assert!(text.contains("Report: "), "{engine}: {text}");
@@ -173,6 +173,10 @@ fn the_report_lists_features_scenarios_steps_and_refs_on_both_engines() -> TestR
         assert!(html.contains("Paying a call for funds"));
         assert!(html.contains("https://tracker.example/browse/PROJ-2"));
         assert!(html.contains("When the bank refuses the payment"));
+        // The scenario's mark is drawn in its summary only: on its steps too,
+        // each step showed two marks over its sentence.
+        assert!(html.contains(".scenario>summary .mark::before"), "{engine}");
+        assert!(!html.contains(".scenario .mark::before"), "{engine}");
         assert!(
             !html.contains("assert_eq"),
             "{engine}: the report shows sentences, not code"

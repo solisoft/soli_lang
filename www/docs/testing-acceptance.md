@@ -44,11 +44,11 @@ and the code that checks it are written together, so they cannot drift apart.
 `it` and `specify` included.
 
 A step runs its block and returns what the block returns. When the block fails, the test fails
-as it would have without the step, and the console names the step under the error:
+as it would have without the step, and the console names the step before the error:
 
 ```
-A payment the bank refuses leaves the call open: expected "refused", got "accepted"
-  in step: When the bank refuses the payment
+✗ A payment the bank refuses leaves the call open
+→ in step "When the bank refuses the payment": expected "refused", got "accepted"
 ```
 
 Write the "Given / When / Then" into the sentence itself — in any language. `when`, `then` and
