@@ -222,6 +222,39 @@ Each test is skipped (counted as pending) when the service does not answer.
 Under `SOLI_REQUIRE_DB=1` — set it in CI — the skip becomes a failure.
 `solidb_available?()` / `solikv_available?()` return the answer as a Bool.
 
+## Acceptance criteria as scenarios
+
+When a ticket lists acceptance criteria, write each one as a `scenario` named
+with the criterion's own words, its sentences as `step`s, tagged with the
+ticket's `ref:`. Then add the scenarios that must fail (the list above), each
+its own. `soli test --reporter=html` writes `tmp/test-report/index.html`, which
+the person who asked can read without reading code
+(`docs/testing-acceptance.md`):
+
+```soli
+feature("Inviting a member", ref: "PROJ-42") do
+  scenario("An admin invites a member by email") do
+    step("Given an admin on the members page") do
+      as_admin()
+    end
+    step("When they invite ada@example.com") do
+      post("/members/invitations", { "email": "ada@example.com" })
+    end
+    step("Then an invitation is waiting for her") do
+      assert_eq(Invitation.where({ "email": "ada@example.com" }).count, 1)
+    end
+  end
+
+  scenario("A member who is not admin may not invite") do
+    # …
+  end
+end
+```
+
+`feature` / `scenario` are `describe` / `test`; `step` runs its block and names
+itself under the error when it fails. Use them where the sentences help someone;
+plain `describe` / `test` stay right for the rest.
+
 ## Assertions
 
 Pick the assertion that gives the **best failure message**.

@@ -236,6 +236,7 @@ def docs_nav_sections()
       "items": [
         { "path": "/docs/testing", "label": "Testing Guide" },
         { "path": "/docs/testing-browser", "label": "Browser Testing" },
+        { "path": "/docs/testing-acceptance", "label": "Acceptance Specs" },
         { "path": "/docs/testing-quick-reference", "label": "Quick Reference" }
       ]
     },

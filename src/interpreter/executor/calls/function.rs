@@ -2688,6 +2688,20 @@ impl Interpreter {
                     return self.call_xml_block_native(&native, all_args, span);
                 }
 
+                // `step("Given …") do … end` in a spec. Matched on the value, not
+                // the name: an application's own `step` is called as written.
+                if native.vm_special == crate::interpreter::value::NativeSpecial::Step {
+                    if let Some((text, block)) =
+                        crate::interpreter::builtins::test_report::step_args(all_args.clone())
+                    {
+                        return crate::interpreter::builtins::test_report::run_step(
+                            text,
+                            block,
+                            |block| self.call_value(block, Vec::new(), span),
+                        );
+                    }
+                }
+
                 if all_args.len() != native.arity.unwrap_or(all_args.len()) {
                     return Err(RuntimeError::wrong_arity(
                         native.arity.unwrap_or(0),

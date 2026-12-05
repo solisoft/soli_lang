@@ -16203,6 +16203,30 @@
       ]
     },
     {
+      "title": "Acceptance Specs and Reports",
+      "type": "guide",
+      "category": "Testing",
+      "path": "/docs/testing-acceptance",
+      "signature": "feature / scenario / step, soli test --reporter=html",
+      "description": "Specs that read as sentences, and an HTML, Markdown or JUnit report for people who do not read code",
+      "keywords": [
+        "acceptance",
+        "feature",
+        "scenario",
+        "step",
+        "given when then",
+        "cucumber",
+        "gherkin",
+        "bdd",
+        "report",
+        "reporter",
+        "junit",
+        "living documentation",
+        "jira",
+        "ref"
+      ]
+    },
+    {
       "title": "Crypto.random_hex",
       "type": "method",
       "category": "Crypto",

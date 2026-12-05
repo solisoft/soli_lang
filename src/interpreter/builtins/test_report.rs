@@ -1,0 +1,849 @@
+//! `step("…") do … end` and the reports `soli test --reporter=…` writes.
+//!
+//! A step names part of a test in a sentence ("Given an open call for funds",
+//! "When the owner pays it", "Then it reads as paid"). It runs its block and
+//! remembers how that went; when the test fails, the step it failed in is
+//! named next to the error. With `--reporter=html|markdown|junit|json`, every
+//! test the run met is written out with its suites, steps and references, for
+//! people who read what the application does rather than how it is coded.
+//!
+//! Without `--reporter`, nothing is collected but the steps of the running
+//! test, which are thrown away when the next one starts: a suite that writes
+//! no step and asks for no report runs exactly as it did before.
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use crate::interpreter::value::Value;
+
+/// How a step went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepStatus {
+    Passed,
+    Failed,
+    /// `pending()` / `skip()` stopped it, with the reason.
+    NotRun(String),
+    /// Written in the test, never reached: an earlier step failed or stopped.
+    NotReached,
+}
+
+#[derive(Clone, Debug)]
+pub struct StepResult {
+    pub text: String,
+    pub status: StepStatus,
+    /// The error the step failed with.
+    pub message: Option<String>,
+    pub millis: f64,
+    /// A PNG of the browser when the step failed in a browser spec, if a
+    /// report was asked for.
+    pub screenshot: Option<Vec<u8>>,
+    /// 0 for a step of the test itself, 1 for a step inside it, …
+    pub depth: usize,
+}
+
+/// How a test went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TestStatus {
+    Passed,
+    Failed,
+    /// `pending()`, `skip()`, a skipping service check, `--known-failures`.
+    NotRun(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct TestRecord {
+    /// The spec file, as the run names it.
+    pub file: String,
+    /// The `describe` / `feature` names around the test, outermost first.
+    pub suites: Vec<String>,
+    pub name: String,
+    /// `ref:` of the test and of every suite around it.
+    pub refs: Vec<String>,
+    pub status: TestStatus,
+    pub message: Option<String>,
+    pub millis: f64,
+    pub steps: Vec<StepResult>,
+    /// Order of the test in its file, for a report in the order it was written.
+    pub index: usize,
+}
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static RECORDS: Mutex<Vec<TestRecord>> = Mutex::new(Vec::new());
+
+thread_local! {
+    static STEPS: RefCell<Vec<StepResult>> = const { RefCell::new(Vec::new()) };
+    static DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+static REQUESTED: Mutex<Option<(Vec<String>, Option<PathBuf>)>> = Mutex::new(None);
+
+/// What `soli test --reporter=… [--report-dir=…]` asked for, set before the run.
+pub fn request(formats: Vec<String>, dir: Option<PathBuf>) {
+    if let Ok(mut requested) = REQUESTED.lock() {
+        *requested = (!formats.is_empty()).then_some((formats, dir));
+    }
+}
+
+/// The formats and directory asked for, if any.
+pub fn requested() -> Option<(Vec<String>, Option<PathBuf>)> {
+    REQUESTED
+        .lock()
+        .ok()
+        .and_then(|requested| requested.clone())
+}
+
+/// `soli test --reporter=…`: keep every test's result for the report.
+pub fn enable() {
+    ENABLED.store(true, Ordering::Relaxed);
+    if let Ok(mut records) = RECORDS.lock() {
+        records.clear();
+    }
+}
+
+pub fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// Forget the steps of the previous test. The runner calls it before each.
+pub fn begin_test() {
+    STEPS.with(|steps| steps.borrow_mut().clear());
+    DEPTH.with(|depth| depth.set(0));
+}
+
+/// The steps the running test went through.
+pub fn take_steps() -> Vec<StepResult> {
+    STEPS.with(|steps| std::mem::take(&mut *steps.borrow_mut()))
+}
+
+/// The innermost step the running test failed in, if it failed in one.
+pub fn failed_step() -> Option<String> {
+    STEPS.with(|steps| {
+        steps
+            .borrow()
+            .iter()
+            .rev()
+            .find(|step| step.status == StepStatus::Failed)
+            .map(|step| step.text.clone())
+    })
+}
+
+/// Keep one test's result, when a report was asked for.
+pub fn record(record: TestRecord) {
+    if !enabled() {
+        return;
+    }
+    if let Ok(mut records) = RECORDS.lock() {
+        records.push(record);
+    }
+}
+
+/// Split the evaluated arguments of `step`: its sentence and its block.
+/// `None` when the call is not that shape, so the caller falls through to the
+/// placeholder and its usage error.
+pub(crate) fn step_args(mut args: Vec<Value>) -> Option<(String, Value)> {
+    if args.len() != 2
+        || !matches!(
+            args[1],
+            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
+        )
+    {
+        return None;
+    }
+    let block = args.pop()?;
+    match args.pop()? {
+        Value::String(text) => Some((text.to_string(), block)),
+        _ => None,
+    }
+}
+
+pub(crate) const STEP_USAGE: &str =
+    "step expects a sentence and a block: step(\"Given an open call for funds\") do ... end";
+
+/// Run a step's block through the engine's `call`, and remember how it went.
+/// The block's error goes on untouched: the test fails exactly as it would
+/// have without the step around it.
+pub(crate) fn run_step<E: std::fmt::Display>(
+    text: String,
+    block: Value,
+    call: impl FnOnce(Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let depth = DEPTH.with(|depth| depth.get());
+    let slot = STEPS.with(|steps| {
+        let mut steps = steps.borrow_mut();
+        steps.push(StepResult {
+            text,
+            status: StepStatus::Passed,
+            message: None,
+            millis: 0.0,
+            screenshot: None,
+            depth,
+        });
+        steps.len() - 1
+    });
+    DEPTH.with(|d| d.set(depth + 1));
+    let started = Instant::now();
+    let outcome = call(block);
+    let millis = started.elapsed().as_secs_f64() * 1000.0;
+    DEPTH.with(|d| d.set(depth));
+
+    let (status, message) = match &outcome {
+        Ok(_) => (StepStatus::Passed, None),
+        Err(_) if crate::interpreter::builtins::test_dsl::not_run_marked() => (
+            StepStatus::NotRun(crate::interpreter::builtins::test_dsl::peek_not_run()),
+            None,
+        ),
+        Err(error) => (StepStatus::Failed, Some(error.to_string())),
+    };
+    let screenshot = (status == StepStatus::Failed && enabled())
+        .then(crate::interpreter::builtins::browser::screenshot_if_open)
+        .flatten();
+    STEPS.with(|steps| {
+        if let Some(step) = steps.borrow_mut().get_mut(slot) {
+            step.status = status;
+            step.message = message;
+            step.millis = millis;
+            step.screenshot = screenshot;
+        }
+    });
+    outcome
+}
+
+/// The steps of a test that did not pass, followed by the ones it declares
+/// but never reached (`planned`, read from its source).
+pub fn with_unreached(mut steps: Vec<StepResult>, planned: &[String]) -> Vec<StepResult> {
+    let reached: Vec<&str> = steps
+        .iter()
+        .filter(|step| step.depth == 0)
+        .map(|step| step.text.as_str())
+        .collect();
+    // The planned steps are the test's own, in order: those after the last one
+    // it reached were never run.
+    let mut next = 0;
+    for text in &reached {
+        if let Some(found) = planned[next..].iter().position(|p| p == text) {
+            next += found + 1;
+        }
+    }
+    let unreached: Vec<StepResult> = planned[next..]
+        .iter()
+        .map(|text| StepResult {
+            text: text.clone(),
+            status: StepStatus::NotReached,
+            message: None,
+            millis: 0.0,
+            screenshot: None,
+            depth: 0,
+        })
+        .collect();
+    steps.extend(unreached);
+    steps
+}
+
+// --- the reports ---------------------------------------------------------
+
+/// The formats `--reporter` accepts.
+pub const FORMATS: &[&str] = &["html", "markdown", "junit", "json"];
+
+/// What `--reporter` asked for.
+#[derive(Clone, Debug, Default)]
+pub struct ReportOptions {
+    pub formats: Vec<String>,
+    pub dir: PathBuf,
+    /// `[test] ref_url` in `soli.toml`: `{ref}` is replaced by a test's `ref:`.
+    pub ref_url: Option<String>,
+    /// The application's name, for the report's title.
+    pub title: String,
+}
+
+fn file_name(format: &str) -> &'static str {
+    match format {
+        "html" => "index.html",
+        "markdown" => "report.md",
+        "junit" => "junit.xml",
+        _ => "report.json",
+    }
+}
+
+/// Write the reports asked for; the paths written.
+pub fn write_reports(options: &ReportOptions) -> Result<Vec<PathBuf>, String> {
+    let mut records = RECORDS
+        .lock()
+        .map(|records| records.clone())
+        .unwrap_or_default();
+    records.sort_by(|a, b| a.file.cmp(&b.file).then(a.index.cmp(&b.index)));
+    std::fs::create_dir_all(&options.dir)
+        .map_err(|e| format!("cannot create {}: {}", options.dir.display(), e))?;
+    let mut written = Vec::new();
+    for format in &options.formats {
+        let text = match format.as_str() {
+            "html" => render_html(&records, options),
+            "markdown" => render_markdown(&records, options),
+            "junit" => render_junit(&records),
+            _ => render_json(&records),
+        };
+        let path = options.dir.join(file_name(format));
+        std::fs::write(&path, text)
+            .map_err(|e| format!("cannot write {}: {}", path.display(), e))?;
+        written.push(path);
+    }
+    Ok(written)
+}
+
+/// A feature: the outermost suite of a file, and the tests under it.
+struct Feature<'a> {
+    name: &'a str,
+    tests: Vec<&'a TestRecord>,
+}
+
+fn features(records: &[TestRecord]) -> Vec<Feature<'_>> {
+    let mut features: Vec<Feature> = Vec::new();
+    for record in records {
+        let name = record.suites.first().map(String::as_str).unwrap_or("");
+        match features.last_mut() {
+            Some(feature)
+                if feature.name == name
+                    && feature.tests.first().is_some_and(|t| t.file == record.file) =>
+            {
+                feature.tests.push(record)
+            }
+            _ => features.push(Feature {
+                name,
+                tests: vec![record],
+            }),
+        }
+    }
+    features
+}
+
+/// The scenario's title: the inner suites, then the test.
+fn scenario_title(record: &TestRecord) -> String {
+    let mut parts: Vec<&str> = record.suites.iter().skip(1).map(String::as_str).collect();
+    parts.push(&record.name);
+    parts.join(" › ")
+}
+
+struct Counts {
+    passed: usize,
+    failed: usize,
+    not_run: usize,
+}
+
+fn counts<'a>(records: impl IntoIterator<Item = &'a TestRecord>) -> Counts {
+    let mut counts = Counts {
+        passed: 0,
+        failed: 0,
+        not_run: 0,
+    };
+    for record in records {
+        match record.status {
+            TestStatus::Passed => counts.passed += 1,
+            TestStatus::Failed => counts.failed += 1,
+            TestStatus::NotRun(_) => counts.not_run += 1,
+        }
+    }
+    counts
+}
+
+fn ref_link(reference: &str, options: &ReportOptions) -> Option<String> {
+    options
+        .ref_url
+        .as_ref()
+        .map(|url| url.replace("{ref}", &url_component(reference)))
+}
+
+fn url_component(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or("")
+}
+
+fn html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn base64(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+fn now_utc() -> String {
+    chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
+}
+
+fn status_word(status: &TestStatus) -> &'static str {
+    match status {
+        TestStatus::Passed => "passed",
+        TestStatus::Failed => "failed",
+        TestStatus::NotRun(_) => "not run",
+    }
+}
+
+fn step_mark(status: &StepStatus) -> (&'static str, &'static str) {
+    match status {
+        StepStatus::Passed => ("✓", "passed"),
+        StepStatus::Failed => ("✗", "failed"),
+        StepStatus::NotRun(_) => ("–", "not run"),
+        StepStatus::NotReached => ("·", "not reached"),
+    }
+}
+
+fn render_html(records: &[TestRecord], options: &ReportOptions) -> String {
+    let total = counts(records);
+    let mut out = String::new();
+    let title = html_escape(&options.title);
+    out.push_str(&format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
+<title>{title} — what the application does</title>\n<style>{CSS}</style>\n</head>\n<body>\n\
+<header><h1>{title}</h1><p class=\"sub\">What the application does, checked on {date}</p>\n\
+<p class=\"totals\"><span class=\"pill passed\">{p} passed</span> \
+<span class=\"pill failed\">{f} failed</span> <span class=\"pill not-run\">{n} not run</span></p>\
+</header>\n<main>\n",
+        date = now_utc(),
+        p = total.passed,
+        f = total.failed,
+        n = total.not_run,
+    ));
+    for feature in features(records) {
+        let c = counts(feature.tests.iter().copied());
+        let state = if c.failed > 0 { "failed" } else { "passed" };
+        out.push_str(&format!(
+            "<section class=\"feature {state}\">\n<h2>{name}</h2>\n<p class=\"meta\">{p} of {t} \
+scenario(s) pass · <code>{file}</code></p>\n",
+            name = html_escape(feature.name),
+            p = c.passed,
+            t = feature.tests.len(),
+            file = html_escape(&feature.tests[0].file),
+        ));
+        for record in &feature.tests {
+            let class = match record.status {
+                TestStatus::Passed => "passed",
+                TestStatus::Failed => "failed",
+                TestStatus::NotRun(_) => "not-run",
+            };
+            let open = if record.status == TestStatus::Failed {
+                " open"
+            } else {
+                ""
+            };
+            out.push_str(&format!(
+                "<details class=\"scenario {class}\"{open}>\n<summary><span class=\"mark\"></span>\
+<span class=\"title\">{title}</span>",
+                title = html_escape(&scenario_title(record)),
+            ));
+            for reference in &record.refs {
+                match ref_link(reference, options) {
+                    Some(url) => {
+                        out.push_str(&format!(
+                            " <a class=\"ref\" href=\"{}\">{}</a>",
+                            html_escape(&url),
+                            html_escape(reference)
+                        ));
+                    }
+                    None => {
+                        out.push_str(&format!(
+                            " <span class=\"ref\">{}</span>",
+                            html_escape(reference)
+                        ));
+                    }
+                }
+            }
+            out.push_str(&format!(
+                " <span class=\"status\">{}</span></summary>\n",
+                status_word(&record.status)
+            ));
+            if !record.steps.is_empty() {
+                out.push_str("<ol class=\"steps\">\n");
+                for step in &record.steps {
+                    let (mark, word) = step_mark(&step.status);
+                    out.push_str(&format!("<li class=\"step {cls}\" style=\"margin-left:{indent}em\" title=\"{word}\">\
+<span class=\"mark\">{mark}</span> {text}",
+                        cls = word.replace(' ', "-"),
+                        indent = step.depth * 2,
+                        text = html_escape(&step.text),
+                    ));
+                    if let Some(message) = &step.message {
+                        out.push_str(&format!(
+                            "<pre class=\"why\">{}</pre>",
+                            html_escape(message)
+                        ));
+                    }
+                    if let Some(png) = &step.screenshot {
+                        out.push_str(&format!(
+                            "<img class=\"shot\" alt=\"The page when this step failed\" \
+src=\"data:image/png;base64,{}\">",
+                            base64(png)
+                        ));
+                    }
+                    out.push_str("</li>\n");
+                }
+                out.push_str("</ol>\n");
+            }
+            let step_failed = record
+                .steps
+                .iter()
+                .any(|step| step.status == StepStatus::Failed);
+            match (&record.status, &record.message) {
+                (TestStatus::NotRun(reason), _) => {
+                    out.push_str(&format!(
+                        "<p class=\"why-not\">{}</p>\n",
+                        html_escape(reason)
+                    ));
+                }
+                (TestStatus::Failed, Some(message)) if !step_failed => {
+                    out.push_str(&format!(
+                        "<pre class=\"why\">{}</pre>\n",
+                        html_escape(message)
+                    ));
+                }
+                _ => {}
+            }
+            out.push_str("</details>\n");
+        }
+        out.push_str("</section>\n");
+    }
+    out.push_str("</main>\n</body>\n</html>\n");
+    out
+}
+
+const CSS: &str = "
+:root{--ok:#15803d;--ko:#b91c1c;--na:#6b7280;--bg:#f8fafc;--card:#fff;--line:#e2e8f0;--text:#0f172a}
+@media (prefers-color-scheme:dark){:root{--ok:#4ade80;--ko:#f87171;--na:#9ca3af;--bg:#0b1120;--card:#111827;--line:#1f2937;--text:#e5e7eb}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+header,main{max-width:60rem;margin:0 auto;padding:1.5rem}header h1{margin:0;font-size:1.75rem}.sub{margin:.25rem 0 1rem;color:var(--na)}
+.pill{display:inline-block;padding:.15rem .6rem;border-radius:999px;font-size:.875rem;font-weight:600;border:1px solid currentColor}
+.pill.passed{color:var(--ok)}.pill.failed{color:var(--ko)}.pill.not-run{color:var(--na)}
+.feature{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:.5rem;padding:1rem 1.25rem;margin:0 0 1rem}
+.feature.failed{border-left-color:var(--ko)}.feature h2{margin:0;font-size:1.25rem}.meta{margin:.25rem 0 .75rem;color:var(--na);font-size:.875rem}
+.scenario{border-top:1px solid var(--line);padding:.5rem 0}.scenario summary{cursor:pointer;list-style:none;display:flex;gap:.5rem;align-items:baseline;flex-wrap:wrap}
+.scenario summary::-webkit-details-marker{display:none}.scenario .title{font-weight:600;flex:1}
+.scenario .mark::before{content:'✓';color:var(--ok);font-weight:700}.scenario.failed .mark::before{content:'✗';color:var(--ko)}.scenario.not-run .mark::before{content:'–';color:var(--na)}
+.status{font-size:.8rem;color:var(--na)}.ref{font-size:.8rem;padding:0 .4rem;border:1px solid var(--line);border-radius:.25rem;color:inherit;text-decoration:none}
+.steps{list-style:none;margin:.5rem 0 0;padding:0 0 0 1.5rem}.step{padding:.15rem 0}.step .mark{display:inline-block;width:1.1em;font-weight:700}
+.step.passed .mark{color:var(--ok)}.step.failed{color:var(--ko)}.step.not-run,.step.not-reached{color:var(--na)}
+.why{white-space:pre-wrap;font-size:.8rem;background:var(--bg);border:1px solid var(--line);border-radius:.25rem;padding:.5rem;margin:.35rem 0;color:var(--text)}
+.why-not{color:var(--na);font-size:.875rem;margin:.35rem 0 0 1.5rem}.shot{display:block;max-width:100%;margin:.5rem 0;border:1px solid var(--line);border-radius:.25rem}
+code{font-size:.8rem}
+";
+
+fn render_markdown(records: &[TestRecord], options: &ReportOptions) -> String {
+    let total = counts(records);
+    let mut out = String::new();
+    out.push_str(&format!("# {}\n\n", options.title));
+    out.push_str(&format!(
+        "What the application does, checked on {}: **{} passed**, **{} failed**, {} not run.\n\n",
+        now_utc(),
+        total.passed,
+        total.failed,
+        total.not_run
+    ));
+    for feature in features(records) {
+        let c = counts(feature.tests.iter().copied());
+        out.push_str(&format!("## {}\n\n", feature.name));
+        out.push_str(&format!(
+            "{} of {} scenario(s) pass · `{}`\n\n",
+            c.passed,
+            feature.tests.len(),
+            feature.tests[0].file
+        ));
+        for record in &feature.tests {
+            let mark = match record.status {
+                TestStatus::Passed => "✅",
+                TestStatus::Failed => "❌",
+                TestStatus::NotRun(_) => "⏸️",
+            };
+            let mut refs = String::new();
+            for reference in &record.refs {
+                match ref_link(reference, options) {
+                    Some(url) => {
+                        refs.push_str(&format!(" [{reference}]({url})"));
+                    }
+                    None => {
+                        refs.push_str(&format!(" `{reference}`"));
+                    }
+                }
+            }
+            out.push_str(&format!("### {mark} {}{refs}\n\n", scenario_title(record)));
+            for step in &record.steps {
+                let (mark, word) = step_mark(&step.status);
+                let indent = "  ".repeat(step.depth);
+                let text = match step.status {
+                    StepStatus::Passed => step.text.clone(),
+                    _ => format!("{} _({word})_", step.text),
+                };
+                out.push_str(&format!("{indent}- {mark} {text}\n"));
+                if let Some(message) = &step.message {
+                    out.push_str(&format!("{indent}  > {}\n", first_line(message)));
+                }
+            }
+            if !record.steps.is_empty() {
+                out.push('\n');
+            }
+            let step_failed = record
+                .steps
+                .iter()
+                .any(|step| step.status == StepStatus::Failed);
+            match (&record.status, &record.message) {
+                (TestStatus::NotRun(reason), _) => {
+                    out.push_str(&format!("_Not run: {reason}_\n\n"));
+                }
+                (TestStatus::Failed, Some(message)) if !step_failed => {
+                    out.push_str(&format!("> {}\n\n", first_line(message)));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // Not allowed in XML 1.0 at all.
+            c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// JUnit XML: what GitLab's merge request widget, GitHub Actions test
+/// reporters, Jenkins and Jira test-management imports read.
+fn render_junit(records: &[TestRecord]) -> String {
+    let total = counts(records);
+    let total_seconds: f64 = records.iter().map(|r| r.millis).sum::<f64>() / 1000.0;
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out.push_str(&format!(
+        "<testsuites tests=\"{}\" failures=\"{}\" skipped=\"{}\" time=\"{:.3}\">\n",
+        records.len(),
+        total.failed,
+        total.not_run,
+        total_seconds
+    ));
+    let mut files: Vec<&str> = records.iter().map(|r| r.file.as_str()).collect();
+    files.dedup();
+    for file in files {
+        let tests: Vec<&TestRecord> = records.iter().filter(|r| r.file == file).collect();
+        let c = counts(tests.iter().copied());
+        let seconds: f64 = tests.iter().map(|r| r.millis).sum::<f64>() / 1000.0;
+        out.push_str(&format!("  <testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" skipped=\"{}\" time=\"{:.3}\">\n",
+            xml_escape(file),
+            tests.len(),
+            c.failed,
+            c.not_run,
+            seconds
+        ));
+        for record in tests {
+            out.push_str(&format!(
+                "    <testcase classname=\"{}\" name=\"{}\" file=\"{}\" time=\"{:.3}\">",
+                xml_escape(&record.suites.join(" › ")),
+                xml_escape(&record.name),
+                xml_escape(&record.file),
+                record.millis / 1000.0
+            ));
+            if !record.refs.is_empty() {
+                out.push_str("\n      <properties>");
+                for reference in &record.refs {
+                    out.push_str(&format!(
+                        "\n        <property name=\"ref\" value=\"{}\"/>",
+                        xml_escape(reference)
+                    ));
+                }
+                out.push_str("\n      </properties>");
+            }
+            match (&record.status, &record.message) {
+                (TestStatus::Failed, message) => {
+                    let message = message.as_deref().unwrap_or("failed");
+                    out.push_str(&format!(
+                        "\n      <failure message=\"{}\">{}</failure>",
+                        xml_escape(first_line(message)),
+                        xml_escape(message)
+                    ));
+                }
+                (TestStatus::NotRun(reason), _) => {
+                    out.push_str(&format!(
+                        "\n      <skipped message=\"{}\"/>",
+                        xml_escape(reason)
+                    ));
+                }
+                _ => {}
+            }
+            if !record.steps.is_empty() {
+                let mut lines = String::new();
+                for step in &record.steps {
+                    let (mark, _) = step_mark(&step.status);
+                    lines.push_str(&format!(
+                        "{}{mark} {}\n",
+                        "  ".repeat(step.depth),
+                        step.text
+                    ));
+                }
+                out.push_str(&format!(
+                    "\n      <system-out>{}</system-out>",
+                    xml_escape(&lines)
+                ));
+            }
+            out.push_str("\n    </testcase>\n");
+        }
+        out.push_str("  </testsuite>\n");
+    }
+    out.push_str("</testsuites>\n");
+    out
+}
+
+fn render_json(records: &[TestRecord]) -> String {
+    let tests: Vec<serde_json::Value> = records
+        .iter()
+        .map(|record| {
+            let (status, reason) = match &record.status {
+                TestStatus::Passed => ("passed", None),
+                TestStatus::Failed => ("failed", None),
+                TestStatus::NotRun(reason) => ("not_run", Some(reason.clone())),
+            };
+            serde_json::json!({
+                "file": record.file,
+                "suites": record.suites,
+                "name": record.name,
+                "refs": record.refs,
+                "status": status,
+                "reason": reason,
+                "message": record.message,
+                "ms": (record.millis * 1000.0).round() / 1000.0,
+                "steps": record.steps.iter().map(|step| {
+                    let (status, reason) = match &step.status {
+                        StepStatus::Passed => ("passed", None),
+                        StepStatus::Failed => ("failed", None),
+                        StepStatus::NotRun(reason) => ("not_run", Some(reason.clone())),
+                        StepStatus::NotReached => ("not_reached", None),
+                    };
+                    serde_json::json!({
+                        "text": step.text,
+                        "status": status,
+                        "reason": reason,
+                        "message": step.message,
+                        "depth": step.depth,
+                        "ms": (step.millis * 1000.0).round() / 1000.0,
+                    })
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let c = counts(records);
+    let report = serde_json::json!({
+        "summary": { "passed": c.passed, "failed": c.failed, "not_run": c.not_run },
+        "tests": tests,
+    });
+    serde_json::to_string_pretty(&report).unwrap_or_default() + "\n"
+}
+
+/// The path a report names a spec file by: relative to the working directory.
+pub fn display_file(file: &Path) -> String {
+    std::env::current_dir()
+        .ok()
+        .and_then(|dir| file.strip_prefix(dir).ok().map(Path::to_path_buf))
+        .unwrap_or_else(|| file.to_path_buf())
+        .display()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(text: &str, status: StepStatus) -> StepResult {
+        StepResult {
+            text: text.into(),
+            status,
+            message: None,
+            millis: 0.0,
+            screenshot: None,
+            depth: 0,
+        }
+    }
+
+    #[test]
+    fn steps_after_the_last_one_reached_are_listed_as_not_reached() {
+        let planned = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let steps = with_unreached(
+            vec![step("a", StepStatus::Passed), step("b", StepStatus::Failed)],
+            &planned,
+        );
+        let shown: Vec<(&str, &StepStatus)> =
+            steps.iter().map(|s| (s.text.as_str(), &s.status)).collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("a", &StepStatus::Passed),
+                ("b", &StepStatus::Failed),
+                ("c", &StepStatus::NotReached)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_step_run_twice_or_out_of_plan_adds_nothing_unreached() {
+        let planned = vec!["a".to_string()];
+        let steps = with_unreached(
+            vec![step("a", StepStatus::Passed), step("z", StepStatus::Passed)],
+            &planned,
+        );
+        assert_eq!(steps.len(), 2);
+        assert!(steps.iter().all(|s| s.status == StepStatus::Passed));
+    }
+
+    #[test]
+    fn a_reference_is_put_in_the_url_encoded() {
+        let options = ReportOptions {
+            ref_url: Some("https://tracker.example/browse/{ref}".into()),
+            ..ReportOptions::default()
+        };
+        assert_eq!(
+            ref_link("PROJ-42", &options).as_deref(),
+            Some("https://tracker.example/browse/PROJ-42")
+        );
+        assert_eq!(
+            ref_link("#12 a", &options).as_deref(),
+            Some("https://tracker.example/browse/%2312%20a")
+        );
+        assert_eq!(ref_link("PROJ-42", &ReportOptions::default()), None);
+    }
+
+    #[test]
+    fn junit_escapes_and_drops_what_xml_cannot_hold() {
+        assert_eq!(xml_escape("a<b & \"c\"\u{1}"), "a&lt;b &amp; &quot;c&quot;");
+    }
+}

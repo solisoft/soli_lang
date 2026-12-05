@@ -1355,8 +1355,10 @@ const SUITE_BODY_CALLS: &[&str] = &[
     "test",
     "it",
     "specify",
+    "scenario",
     "describe",
     "context",
+    "feature",
     "before_each",
     "after_each",
     "before_all",
@@ -1416,7 +1418,10 @@ fn report_buried_suites(stmt: &ast::Stmt, problems: &mut Vec<String>) {
     for inner in nested {
         match dsl_call_name(inner) {
             Some((name, _))
-                if matches!(name, "describe" | "context" | "test" | "it" | "specify") =>
+                if matches!(
+                    name,
+                    "describe" | "context" | "feature" | "test" | "it" | "specify" | "scenario"
+                ) =>
             {
                 problems.push(format!(
                     "line {}: `{}` inside an `if`, loop or `try` is never registered",
@@ -1464,7 +1469,7 @@ fn extract_test_definitions(
     let mut problems = Vec::new();
     for stmt in &program.statements {
         match dsl_call_name(stmt) {
-            Some((name @ ("describe" | "context"), arguments)) => {
+            Some((name @ ("describe" | "context" | "feature"), arguments)) => {
                 if let Some(mut suite) =
                     extract_suite_from_call(name, arguments, stmt.span, &mut problems)
                 {
@@ -1472,7 +1477,7 @@ fn extract_test_definitions(
                     suites.push(suite);
                 }
             }
-            Some((name @ ("test" | "it" | "specify"), _)) => problems.push(format!(
+            Some((name @ ("test" | "it" | "specify" | "scenario"), _)) => problems.push(format!(
                 "line {}: `{}` outside a `describe` is never run — wrap it in `describe(\"...\") do ... end`.",
                 stmt.span.line, name
             )),
@@ -1553,7 +1558,7 @@ fn extract_suite_from_call(
     span: span::Span,
     problems: &mut Vec<String>,
 ) -> Option<interpreter::builtins::test_dsl::TestSuite> {
-    let (suite_name, suite_body) = match dsl_name_and_body(arguments) {
+    let (suite_name, suite_body, refs) = match dsl_name_and_body(arguments) {
         Ok(parts) => parts,
         Err(why) => {
             problems.push(format!("line {}: `{}` {}", span.line, name, why));
@@ -1576,6 +1581,7 @@ fn extract_suite_from_call(
         after_all: None,
         nested_suites: Vec::new(),
         viewport: None,
+        refs,
     };
 
     extract_tests_from_block(suite_body, &mut suite, problems);
@@ -1584,12 +1590,30 @@ fn extract_suite_from_call(
 }
 
 /// The literal name and the body block of a `describe`/`test` call: either
-/// `describe("X", fn() { ... })` or `describe("X") do ... end`.
+/// `describe("X", fn() { ... })` or `describe("X") do ... end`, and the
+/// references of an optional `ref: "PROJ-42"` (or `ref: ["A-1", "A-2"]`).
 ///
 /// The name has to be a literal because the suite tree is read from the AST
 /// before the file runs, so there is nothing to evaluate an expression with.
-fn dsl_name_and_body(arguments: &[Argument]) -> Result<(String, &ast::Expr), &'static str> {
-    let name = match arguments.first() {
+fn dsl_name_and_body(
+    arguments: &[Argument],
+) -> Result<(String, &ast::Expr, Vec<String>), &'static str> {
+    let mut refs = Vec::new();
+    let mut rest: Vec<&Argument> = Vec::with_capacity(arguments.len());
+    for argument in arguments {
+        match argument {
+            Argument::Named(named) if named.name == "ref" => {
+                refs = literal_refs(&named.value).ok_or(
+                    "takes `ref:` as a string literal or an array of them: `ref: \"PROJ-42\"`",
+                )?;
+            }
+            Argument::Named(_) => {
+                return Err("takes a name, an optional `ref:` and a block, nothing else")
+            }
+            other => rest.push(other),
+        }
+    }
+    let name = match rest.first() {
         Some(Argument::Positional(expr)) => match &expr.kind {
             ast::ExprKind::StringLiteral(name) => name.clone(),
             _ => return Err(
@@ -1599,7 +1623,7 @@ interpolated or computed name is never registered",
         },
         _ => return Err("needs a name and a block: `(\"name\") do ... end`"),
     };
-    let body = match arguments.get(1) {
+    let body = match rest.get(1) {
         Some(Argument::Positional(expr)) | Some(Argument::Block(expr))
             if matches!(expr.kind, ast::ExprKind::Lambda { .. }) =>
         {
@@ -1609,10 +1633,41 @@ interpolated or computed name is never registered",
             return Err("needs a block body: `(\"name\") do ... end` or `(\"name\", fn() { ... })`")
         }
     };
-    if arguments.len() > 2 {
+    if rest.len() > 2 {
         return Err("takes a name and a block, nothing else");
     }
-    Ok((name, body))
+    Ok((name, body, refs))
+}
+
+/// `ref: "PROJ-42"` or `ref: ["PROJ-42", "PROJ-43"]`, literals only.
+fn literal_refs(expr: &ast::Expr) -> Option<Vec<String>> {
+    match &expr.kind {
+        ast::ExprKind::StringLiteral(reference) => Some(vec![reference.clone()]),
+        ast::ExprKind::Array(items) => items
+            .iter()
+            .map(|item| match &item.kind {
+                ast::ExprKind::StringLiteral(reference) => Some(reference.clone()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
+    }
+}
+
+/// The sentences of the `step("…")` calls written directly in a test body.
+fn planned_steps(body: &[ast::Stmt]) -> Vec<String> {
+    body.iter()
+        .filter_map(|stmt| match dsl_call_name(stmt) {
+            Some(("step", arguments)) => match arguments.first() {
+                Some(Argument::Positional(expr)) => match &expr.kind {
+                    ast::ExprKind::StringLiteral(text) => Some(text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// Pull the first argument out of a `before_each`/`after_each`/`before_all`/
@@ -1643,8 +1698,8 @@ fn extract_tests_from_block(
         };
         let line = stmt.span.line;
         match name {
-            "test" | "it" | "specify" => match dsl_name_and_body(arguments) {
-                Ok((test_name, body)) => {
+            "test" | "it" | "specify" | "scenario" => match dsl_name_and_body(arguments) {
+                Ok((test_name, body, refs)) => {
                     let ast::ExprKind::Lambda {
                         params,
                         return_type,
@@ -1653,6 +1708,7 @@ fn extract_tests_from_block(
                     else {
                         unreachable!("dsl_name_and_body only returns lambdas");
                     };
+                    let steps = planned_steps(body);
                     suite
                         .tests
                         .push(interpreter::builtins::test_dsl::TestDefinition {
@@ -1663,11 +1719,13 @@ fn extract_tests_from_block(
                                 body.clone(),
                                 stmt.span,
                             ),
+                            refs,
+                            steps,
                         });
                 }
                 Err(why) => problems.push(format!("line {line}: `{name}` {why}")),
             },
-            "describe" | "context" => {
+            "describe" | "context" | "feature" => {
                 if let Some(nested) = extract_suite_from_call(name, arguments, stmt.span, problems)
                 {
                     suite.nested_suites.push(nested);
@@ -1761,7 +1819,98 @@ fn execute_test_suites(
     runner: &mut SpecRunner,
     suites: &[interpreter::builtins::test_dsl::TestSuite],
 ) -> Result<(i64, Vec<String>), error::RuntimeError> {
-    execute_test_suites_in(runner, suites, "", &[], &[])
+    execute_test_suites_in(runner, suites, "", &[], &[], &ReportTrail::default())
+}
+
+/// The suites around a test, and the references they carry, for the report.
+#[derive(Clone, Default)]
+struct ReportTrail {
+    suites: Vec<String>,
+    refs: Vec<String>,
+}
+
+impl ReportTrail {
+    fn entering(&self, suite: &interpreter::builtins::test_dsl::TestSuite) -> Self {
+        let mut trail = self.clone();
+        trail.suites.push(suite.name.clone());
+        for reference in &suite.refs {
+            if !trail.refs.contains(reference) {
+                trail.refs.push(reference.clone());
+            }
+        }
+        trail
+    }
+}
+
+/// Keep a test's result for `soli test --reporter=…`. Free when no report was
+/// asked for.
+fn report_test(
+    runner: &SpecRunner,
+    trail: &ReportTrail,
+    test: &interpreter::builtins::test_dsl::TestDefinition,
+    status: interpreter::builtins::test_report::TestStatus,
+    message: Option<&str>,
+    started: std::time::Instant,
+) {
+    use interpreter::builtins::test_report;
+    if !test_report::enabled() {
+        return;
+    }
+    let mut refs = trail.refs.clone();
+    for reference in &test.refs {
+        if !refs.contains(reference) {
+            refs.push(reference.clone());
+        }
+    }
+    let steps = test_report::take_steps();
+    let steps = if status == test_report::TestStatus::Passed {
+        steps
+    } else {
+        test_report::with_unreached(steps, &test.steps)
+    };
+    test_report::record(test_report::TestRecord {
+        file: test_report::display_file(&runner.file),
+        suites: trail.suites.clone(),
+        name: test.name.clone(),
+        refs,
+        status,
+        message: message.map(str::to_string),
+        millis: started.elapsed().as_secs_f64() * 1000.0,
+        steps,
+        index: REPORT_INDEX.with(|index| {
+            let next = index.get();
+            index.set(next + 1);
+            next
+        }),
+    });
+}
+
+/// Where a suite's own failure (`before_all`, `after_all`) goes in the report.
+fn report_suite_failure(runner: &SpecRunner, trail: &ReportTrail, what: &str, message: &str) {
+    use interpreter::builtins::test_report;
+    if !test_report::enabled() {
+        return;
+    }
+    test_report::record(test_report::TestRecord {
+        file: test_report::display_file(&runner.file),
+        suites: trail.suites.clone(),
+        name: format!("({what})"),
+        refs: trail.refs.clone(),
+        status: test_report::TestStatus::Failed,
+        message: Some(message.to_string()),
+        millis: 0.0,
+        steps: Vec::new(),
+        index: REPORT_INDEX.with(|index| {
+            let next = index.get();
+            index.set(next + 1);
+            next
+        }),
+    });
+}
+
+thread_local! {
+    /// Declaration order of the tests a worker reported, across its files.
+    static REPORT_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The engine a spec file's hooks and test bodies run on.
@@ -1848,7 +1997,9 @@ fn execute_test_suites_in(
     prefix: &str,
     outer_before_each: &[Value],
     outer_after_each: &[Value],
+    outer_trail: &ReportTrail,
 ) -> Result<(i64, Vec<String>), error::RuntimeError> {
+    use crate::interpreter::builtins::test_report::{self, TestStatus};
     use crate::interpreter::builtins::{assertions, request_helpers, test_dsl, test_progress};
     let mut failed_count = 0i64;
     let mut failed_tests = Vec::new();
@@ -1862,6 +2013,7 @@ fn execute_test_suites_in(
             continue;
         }
         let stubs_outside_suite = crate::interpreter::builtins::mock::snapshot_stubs();
+        let trail = outer_trail.entering(suite);
 
         if let Some(before_all) = &suite.before_all {
             test_dsl::clear_not_run();
@@ -1872,6 +2024,7 @@ fn execute_test_suites_in(
                 } else {
                     test_progress::record_test(false);
                     failed_count += 1;
+                    report_suite_failure(runner, &trail, "before_all", &error.to_string());
                     failed_tests.push(format!(
                         "{} (before_all, {} test(s) not run): {}",
                         suite_path, skipped, error
@@ -1905,6 +2058,8 @@ fn execute_test_suites_in(
             crate::interpreter::builtins::browser::reset_browser_state();
 
             let assertions_before = assertions::assertion_count();
+            let started = std::time::Instant::now();
+            test_report::begin_test();
             let mut failure: Option<String> = None;
             let mut not_run: Option<String> = None;
 
@@ -1961,6 +2116,14 @@ with commit or rollback"
 
             if let Some(reason) = not_run {
                 test_progress::record_not_run(&reason, 1);
+                report_test(
+                    runner,
+                    &trail,
+                    test,
+                    TestStatus::NotRun(reason),
+                    None,
+                    started,
+                );
                 continue;
             }
             if let Some((value, count)) = test_dsl::take_open_expectation() {
@@ -1989,9 +2152,17 @@ skip(\"why\") / pending(\"why\")"
                 let description = format!("{} {}", suite_path, test.name);
                 let listed = test_progress::is_known_failure(&runner.file, &description);
                 match (&mut failure, listed) {
-                    (Some(_), true) => {
+                    (Some(text), true) => {
                         test_progress::record_not_run("known failure (--known-failures)", 1);
                         request_helpers::take_server_errors();
+                        report_test(
+                            runner,
+                            &trail,
+                            test,
+                            TestStatus::NotRun("known failure (--known-failures)".to_string()),
+                            Some(text.as_str()),
+                            started,
+                        );
                         continue;
                     }
                     (None, true) => {
@@ -2017,7 +2188,15 @@ skip(\"why\") / pending(\"why\")"
             // never how many tests.
             test_progress::record_test(failure.is_none());
             let server_errors = request_helpers::take_server_errors();
+            if failure.is_none() {
+                report_test(runner, &trail, test, TestStatus::Passed, None, started);
+            }
             if let Some(mut failure) = failure {
+                // Which sentence of the test it failed in, when it is written
+                // in `step`s. Nothing is added to a test without them.
+                if let Some(step) = test_report::failed_step() {
+                    failure.push_str(&format!("\n  in step: {step}"));
+                }
                 failed_count += 1;
                 // What the application raised while this test ran: the test
                 // fails on a status or a missing element, and the reason is in
@@ -2028,6 +2207,14 @@ skip(\"why\") / pending(\"why\")"
                         failure.push_str(&error.replace('\n', "\n    "));
                     }
                 }
+                report_test(
+                    runner,
+                    &trail,
+                    test,
+                    TestStatus::Failed,
+                    Some(&failure),
+                    started,
+                );
                 failed_tests.push(format!("{}: {}", test.name, failure));
             }
         }
@@ -2038,6 +2225,7 @@ skip(\"why\") / pending(\"why\")"
             &suite_path,
             &before_each,
             &after_each,
+            &trail,
         )?;
         failed_count += nested_failed;
         failed_tests.append(&mut nested_errors);
@@ -2048,6 +2236,7 @@ skip(\"why\") / pending(\"why\")"
                 if test_dsl::take_not_run().is_none() {
                     test_progress::record_test(false);
                     failed_count += 1;
+                    report_suite_failure(runner, &trail, "after_all", &error.to_string());
                     failed_tests.push(format!("{} (after_all): {}", suite_path, error));
                 }
             }

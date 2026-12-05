@@ -327,6 +327,7 @@ pub mod tenancy;
 pub mod test_dsl;
 pub mod test_helpers;
 pub mod test_progress;
+pub mod test_report;
 pub mod test_server;
 pub use soli_stdlib::toml_yaml;
 pub use soli_stdlib::trust_proxy;

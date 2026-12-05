@@ -76,6 +76,7 @@ current_user
 describe
 destroy_session
 expect
+feature
 it
 login
 logout
@@ -90,6 +91,7 @@ render_template?
 request
 requires_solidb
 requires_solikv
+scenario
 sign_in
 signed_in
 signed_in?
@@ -99,6 +101,7 @@ skip
 solidb_available?
 solikv_available?
 specify
+step
 test
 test_server_running
 test_server_start

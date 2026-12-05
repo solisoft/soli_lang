@@ -68,6 +68,11 @@ src/interpreter/builtins/test_dsl.rs TEST_SUITES
 src/interpreter/builtins/test_dsl.rs EXPECTATION_CLASS
 src/interpreter/builtins/test_dsl.rs NOT_RUN
 src/interpreter/builtins/test_dsl.rs OPEN_EXPECTATIONS
+# The steps of the test the thread is running, and how deep in them it is
+# (`step`); the order of the tests it reported. Spec runner only.
+src/interpreter/builtins/test_report.rs STEPS
+src/interpreter/builtins/test_report.rs DEPTH
+src/lib.rs REPORT_INDEX
 src/interpreter/builtins/test_helpers.rs SOLIDB_PROBE
 src/interpreter/builtins/test_helpers.rs SOLIKV_PROBE
 src/interpreter/builtins/test_server.rs THREAD_TEST_SERVER_PORT

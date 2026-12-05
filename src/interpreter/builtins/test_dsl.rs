@@ -12,6 +12,11 @@ use std::rc::Rc;
 pub struct TestDefinition {
     pub name: String,
     pub body: Value,
+    /// `ref:` given to `test` / `scenario`: the ticket or requirement it checks.
+    pub refs: Vec<String>,
+    /// The `step("…")` sentences written directly in the body, in order, so a
+    /// report can list those a failure kept from running.
+    pub steps: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -27,6 +32,8 @@ pub struct TestSuite {
     /// every test in it (and every suite nested in it) starts in. `None` means
     /// the default size.
     pub viewport: Option<crate::interpreter::builtins::browser::Viewport>,
+    /// `ref:` given to `describe` / `feature`; it applies to every test in it.
+    pub refs: Vec<String>,
 }
 
 thread_local! {
@@ -97,6 +104,11 @@ pub fn clear_not_run() {
 /// Whether `pending()` / `skip()` marked the running test, without clearing it.
 pub fn not_run_marked() -> bool {
     NOT_RUN.with(|n| n.borrow().is_some())
+}
+
+/// The reason `pending()` / `skip()` marked the running test with, kept.
+pub fn peek_not_run() -> String {
+    NOT_RUN.with(|n| n.borrow().clone().unwrap_or_default())
 }
 
 /// The mark `pending()` / `skip()` left on the test that just ran, if any.
@@ -503,85 +515,16 @@ pub fn register_expectation_class(env: &mut Environment) {
 pub fn register_test_builtins(env: &mut Environment) {
     register_expectation_class(env);
 
-    env.define(
-        "test".to_string(),
-        Value::NativeFunction(NativeFunction::new("test", Some(2), |args| {
-            if args.len() >= 2 {
-                let test_name = match &args[0] {
-                    Value::String(s) => s.clone(),
-                    _ => return Err("test requires string name".to_string()),
-                };
-                let test_body = args[1].clone();
-
-                TEST_SUITES.with(|suites| {
-                    let mut suites = suites.borrow_mut();
-                    if let Some(current) = suites.last_mut() {
-                        current.tests.push(TestDefinition {
-                            name: test_name.to_string(),
-                            body: test_body,
-                        });
-                    }
-                });
-            }
-            Ok(Value::Null)
-        })),
-    );
-
-    env.define(
-        "describe".to_string(),
-        Value::NativeFunction(NativeFunction::new("describe", Some(2), |args| {
-            if args.len() >= 2 {
-                let suite_name = match &args[0] {
-                    Value::String(s) => s.clone(),
-                    _ => return Err("describe requires string name".to_string()),
-                };
-
-                let new_suite = TestSuite {
-                    name: suite_name.clone().to_string(),
-                    tests: Vec::new(),
-                    before_each: None,
-                    after_each: None,
-                    before_all: None,
-                    after_all: None,
-                    nested_suites: Vec::new(),
-                    viewport: None,
-                };
-
-                TEST_SUITES.with(|suites| {
-                    suites.borrow_mut().push(new_suite);
-                });
-            }
-            Ok(Value::Null)
-        })),
-    );
-
-    env.define(
-        "context".to_string(),
-        Value::NativeFunction(NativeFunction::new("context", Some(2), |args| {
-            if args.len() >= 2 {
-                let suite_name = match &args[0] {
-                    Value::String(s) => s.clone(),
-                    _ => return Err("context requires string name".to_string()),
-                };
-
-                let new_suite = TestSuite {
-                    name: suite_name.clone().to_string(),
-                    tests: Vec::new(),
-                    before_each: None,
-                    after_each: None,
-                    before_all: None,
-                    after_all: None,
-                    nested_suites: Vec::new(),
-                    viewport: None,
-                };
-
-                TEST_SUITES.with(|suites| {
-                    suites.borrow_mut().push(new_suite);
-                });
-            }
-            Ok(Value::Null)
-        })),
-    );
+    // The runner reads these out of the spec's AST before the file runs
+    // (`extract_test_definitions`); the natives are what a call made at run
+    // time meets. `feature` / `scenario` are `describe` / `test` under the
+    // names acceptance specs use.
+    for name in ["test", "it", "specify", "scenario"] {
+        env.define(name.to_string(), test_native(name));
+    }
+    for name in ["describe", "context", "feature"] {
+        env.define(name.to_string(), suite_native(name));
+    }
 
     env.define(
         "before_each".to_string(),
@@ -661,51 +604,13 @@ pub fn register_test_builtins(env: &mut Environment) {
         })),
     );
 
+    // `step("Given …") do … end`: the engines run the block themselves
+    // (`test_report::run_step`), as they do for `assert_raises`; this is what a
+    // call of another shape meets.
     env.define(
-        "it".to_string(),
-        Value::NativeFunction(NativeFunction::new("it", Some(2), |args| {
-            if args.len() >= 2 {
-                let test_name = match &args[0] {
-                    Value::String(s) => s.clone(),
-                    _ => return Err("it requires string name".to_string()),
-                };
-                let test_body = args[1].clone();
-
-                TEST_SUITES.with(|suites| {
-                    let mut suites = suites.borrow_mut();
-                    if let Some(current) = suites.last_mut() {
-                        current.tests.push(TestDefinition {
-                            name: test_name.to_string(),
-                            body: test_body,
-                        });
-                    }
-                });
-            }
-            Ok(Value::Null)
-        })),
-    );
-
-    env.define(
-        "specify".to_string(),
-        Value::NativeFunction(NativeFunction::new("specify", Some(2), |args| {
-            if args.len() >= 2 {
-                let test_name = match &args[0] {
-                    Value::String(s) => s.clone(),
-                    _ => return Err("specify requires string name".to_string()),
-                };
-                let test_body = args[1].clone();
-
-                TEST_SUITES.with(|suites| {
-                    let mut suites = suites.borrow_mut();
-                    if let Some(current) = suites.last_mut() {
-                        current.tests.push(TestDefinition {
-                            name: test_name.to_string(),
-                            body: test_body,
-                        });
-                    }
-                });
-            }
-            Ok(Value::Null)
+        "step".to_string(),
+        Value::NativeFunction(NativeFunction::new("step", None, |_args| {
+            Err(crate::interpreter::builtins::test_report::STEP_USAGE.to_string())
         })),
     );
 
@@ -733,6 +638,85 @@ pub fn register_test_builtins(env: &mut Environment) {
             Err("Expectation class not initialized".to_string())
         })),
     );
+}
+
+/// The arguments of `describe` / `test` & co. without the hash a `ref: "…"`
+/// becomes at run time (the runner reads it from the AST), held to the two
+/// they always took.
+fn without_ref(args: &[Value]) -> Result<Vec<Value>, String> {
+    let is_ref = |value: &Value| match value {
+        Value::Hash(pairs) => {
+            let pairs = pairs.borrow();
+            pairs.len() == 1 && pairs.get(&HashKey::String("ref".into())).is_some()
+        }
+        _ => false,
+    };
+    let args: Vec<Value> = match args {
+        [name, options, body] if is_ref(options) => vec![name.clone(), body.clone()],
+        _ => args.to_vec(),
+    };
+    if args.len() != 2 {
+        return Err(format!(
+            "Wrong number of arguments: expected 2, got {}",
+            args.len()
+        ));
+    }
+    Ok(args)
+}
+
+fn test_native(name: &'static str) -> Value {
+    Value::NativeFunction(NativeFunction::new(name, None, move |args| {
+        let args = &without_ref(args)?;
+        if args.len() >= 2 {
+            let test_name = match &args[0] {
+                Value::String(s) => s.clone(),
+                _ => return Err(format!("{name} requires string name")),
+            };
+            let test_body = args[1].clone();
+
+            TEST_SUITES.with(|suites| {
+                let mut suites = suites.borrow_mut();
+                if let Some(current) = suites.last_mut() {
+                    current.tests.push(TestDefinition {
+                        name: test_name.to_string(),
+                        body: test_body,
+                        refs: Vec::new(),
+                        steps: Vec::new(),
+                    });
+                }
+            });
+        }
+        Ok(Value::Null)
+    }))
+}
+
+fn suite_native(name: &'static str) -> Value {
+    Value::NativeFunction(NativeFunction::new(name, None, move |args| {
+        let args = &without_ref(args)?;
+        if args.len() >= 2 {
+            let suite_name = match &args[0] {
+                Value::String(s) => s.clone(),
+                _ => return Err(format!("{name} requires string name")),
+            };
+
+            let new_suite = TestSuite {
+                name: suite_name.clone().to_string(),
+                tests: Vec::new(),
+                before_each: None,
+                after_each: None,
+                before_all: None,
+                after_all: None,
+                nested_suites: Vec::new(),
+                viewport: None,
+                refs: Vec::new(),
+            };
+
+            TEST_SUITES.with(|suites| {
+                suites.borrow_mut().push(new_suite);
+            });
+        }
+        Ok(Value::Null)
+    }))
 }
 
 pub fn clear_test_suites() {

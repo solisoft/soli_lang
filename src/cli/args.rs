@@ -227,6 +227,11 @@ pub enum Command {
         known_failures: Option<String>,
         /// `--watch`: rerun the suite whenever a `.sl`/`.slv` file changes.
         watch: bool,
+        /// `--reporter=html,markdown,junit,json`: the reports the run writes,
+        /// with every test's suites, steps and `ref:`s.
+        reporters: Vec<String>,
+        /// `--report-dir=DIR`: where they go (default `tmp/test-report`).
+        report_dir: Option<String>,
     },
     DbMigrate {
         action: DbMigrateAction,
@@ -3150,6 +3155,8 @@ pub fn parse_args() -> Options {
                 let mut known_failures: Option<String> = None;
                 let mut max_pending: Option<usize> = None;
                 let mut watch = false;
+                let mut reporters: Vec<String> = Vec::new();
+                let mut report_dir: Option<String> = None;
                 while i < args.len() {
                     if args[i].starts_with("--profile") {
                         parse_profile_flag(&args, &mut i, &mut options.profile);
@@ -3182,6 +3189,36 @@ pub fn parse_args() -> Options {
                                     coverage_formats.push(normalized);
                                 }
                             }
+                            i += 1;
+                            continue;
+                        }
+                        // `--reporter=html,junit`: what the run also writes,
+                        // in `--report-dir` (default `tmp/test-report`).
+                        if let Some(rest) = args[i].strip_prefix("--reporter=") {
+                            for format in rest.split(',').map(str::trim).filter(|f| !f.is_empty()) {
+                                let format = match format.to_ascii_lowercase().as_str() {
+                                    "md" => "markdown".to_string(),
+                                    "xml" => "junit".to_string(),
+                                    other => other.to_string(),
+                                };
+                                if !solilang::interpreter::builtins::test_report::FORMATS
+                                    .contains(&format.as_str())
+                                {
+                                    eprintln!(
+                                        "Unknown --reporter format '{}'. Valid: html, markdown, junit, json",
+                                        format
+                                    );
+                                    process::exit(64);
+                                }
+                                if !reporters.contains(&format) {
+                                    reporters.push(format);
+                                }
+                            }
+                            i += 1;
+                            continue;
+                        }
+                        if let Some(rest) = args[i].strip_prefix("--report-dir=") {
+                            report_dir = Some(rest.to_string());
                             i += 1;
                             continue;
                         }
@@ -3349,6 +3386,8 @@ pub fn parse_args() -> Options {
                     engine,
                     known_failures,
                     watch,
+                    reporters,
+                    report_dir,
                 };
                 return options;
             }

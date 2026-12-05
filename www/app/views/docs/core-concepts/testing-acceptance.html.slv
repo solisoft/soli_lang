@@ -1,0 +1,159 @@
+<div>
+    <div class="mb-16">
+        <h1 class="text-4xl font-bold tracking-tight text-white sm:text-5xl mb-6">
+            <span class="bg-gradient-to-r from-teal-400 via-cyan-400 to-emerald-400 bg-clip-text text-transparent">Acceptance Specs and Reports</span>
+        </h1>
+        <p class="text-xl text-gray-300 leading-8">
+            Specs that say what the application does in sentences, and a report people who do not read code can follow.
+        </p>
+    </div>
+
+    <p class="text-gray-400 mb-6">A spec proves the application does what was asked. An acceptance spec also says so in words that the person who asked can follow &mdash; a product owner, a client validating a ticket &mdash; and <code class="text-cyan-400">soli test --reporter=html</code> turns the run into a page they read: each feature, its scenarios, the steps of each one, what passed, what failed and where, with a picture of the browser when a step fails.</p>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">tests/browser/payment_spec.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">feature("Paying a call for funds", ref: "PROJ-42") do
+  scenario("An owner pays the call of the quarter") do
+    step("Given an owner with an open call of 450 €") do
+      CallForFunds.create({ "owner_email": "ada@example.com", "amount": 450 })
+      login("ada@example.com", "secret")
+    end
+    step("When they press Pay on their dashboard") do
+      visit("/dashboard")
+      click_button("Pay")
+    end
+    step("Then the call reads as paid") do
+      assert_text("Paid")
+    end
+  end
+
+  scenario("A payment the bank refuses leaves the call open", ref: "PROJ-43") do
+    # …
+  end
+end</code></pre>
+        </div>
+    </div>
+
+    <p class="text-gray-400 mb-12">There is no second file and no matching of sentences to code, as in Cucumber: the sentence and the code that checks it are written together, so they cannot drift apart.</p>
+
+    <h2 id="section-words" class="text-2xl font-bold text-white mb-6 scroll-mt-24">The three words</h2>
+
+    <div class="overflow-x-auto mb-8">
+        <table class="w-full text-sm text-left">
+            <thead class="text-gray-300 border-b border-white/10">
+                <tr>
+                    <th class="py-2 pr-4 font-semibold">Word</th>
+                    <th class="py-2 pr-4 font-semibold">What it is</th>
+                </tr>
+            </thead>
+            <tbody class="text-gray-400">
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code class="text-cyan-400">feature(name) do … end</code></td><td class="py-2 pr-4"><code class="text-cyan-400">describe</code> under another name: a group of scenarios, with the same hooks</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code class="text-cyan-400">scenario(name) do … end</code></td><td class="py-2 pr-4"><code class="text-cyan-400">test</code> under another name: one case of the feature</td></tr>
+                <tr><td class="py-2 pr-4"><code class="text-cyan-400">step(sentence) do … end</code></td><td class="py-2 pr-4">one sentence of a test, and the code that makes it true</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">feature</code> and <code class="text-cyan-400">scenario</code> behave exactly like <code class="text-cyan-400">describe</code> and <code class="text-cyan-400">test</code> &mdash; nesting, <code class="text-cyan-400">before_each</code>, <code class="text-cyan-400">--filter</code>, <code class="text-cyan-400">pending</code>, the VM engine &mdash; and may be mixed with them. <code class="text-cyan-400">step</code> works in any test, <code class="text-cyan-400">it</code> and <code class="text-cyan-400">specify</code> included.</p>
+
+    <p class="text-gray-400 mb-4">A step runs its block and returns what the block returns. When the block fails, the test fails as it would have without the step, and the console names the step under the error:</p>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-bash text-sm">A payment the bank refuses leaves the call open: expected "refused", got "accepted"
+  in step: When the bank refuses the payment</code></pre>
+        </div>
+    </div>
+
+    <p class="text-gray-400 mb-12">Write the &ldquo;Given / When / Then&rdquo; into the sentence itself, in any language: <code class="text-cyan-400">when</code>, <code class="text-cyan-400">then</code> and <code class="text-cyan-400">and</code> are reserved words, so they cannot be the names of functions. Steps may be nested; the report indents them. A step needs a literal sentence to be listed as <em>not reached</em> when an earlier one fails &mdash; the runner reads those from the source.</p>
+
+    <h2 id="section-refs" class="text-2xl font-bold text-white mb-6 scroll-mt-24">References: <code class="text-cyan-400">ref:</code></h2>
+
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">ref:</code> ties a feature or a scenario to what it checks &mdash; a ticket, a user story, a requirement &mdash; in whatever tracker the team uses. A feature's references apply to every scenario in it. It works on <code class="text-cyan-400">describe</code>, <code class="text-cyan-400">context</code>, <code class="text-cyan-400">test</code>, <code class="text-cyan-400">it</code> and <code class="text-cyan-400">specify</code> too, and, like the names, must be a string literal or an array of them.</p>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">feature("Invoices", ref: "PROJ-12") do
+  scenario("A credit note cancels an invoice", ref: ["PROJ-31", "PROJ-32"]) do
+    # …
+  end
+end</code></pre>
+        </div>
+    </div>
+
+    <p class="text-gray-400 mb-4">To turn references into links, give the tracker's URL in <code class="text-cyan-400">soli.toml</code>, with <code class="text-cyan-400">{ref}</code> where the reference goes:</p>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">soli.toml</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-toml text-sm">[test]
+ref_url = "https://yourcompany.atlassian.net/browse/{ref}"   # Jira
+# ref_url = "https://github.com/acme/shop/issues/{ref}"      # GitHub, with ref: "123"
+# ref_url = "https://gitlab.com/acme/shop/-/issues/{ref}"    # GitLab</code></pre>
+        </div>
+    </div>
+
+    <h2 id="section-reports" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Reports: <code class="text-cyan-400">--reporter</code></h2>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-bash text-sm">soli test --reporter=html                    # tmp/test-report/index.html
+soli test --browser --reporter=html,junit    # with the browser specs, and JUnit XML
+soli test --reporter=markdown --report-dir=public/acceptance</code></pre>
+        </div>
+    </div>
+
+    <div class="overflow-x-auto mb-8">
+        <table class="w-full text-sm text-left">
+            <thead class="text-gray-300 border-b border-white/10">
+                <tr>
+                    <th class="py-2 pr-4 font-semibold">Format</th>
+                    <th class="py-2 pr-4 font-semibold">File</th>
+                    <th class="py-2 pr-4 font-semibold">For</th>
+                </tr>
+            </thead>
+            <tbody class="text-gray-400">
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code class="text-cyan-400">html</code></td><td class="py-2 pr-4"><code>index.html</code></td><td class="py-2 pr-4">people: one page, no code, failures open, screenshots inline; works offline and as an attachment</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code class="text-cyan-400">markdown</code> (<code>md</code>)</td><td class="py-2 pr-4"><code>report.md</code></td><td class="py-2 pr-4">pasting into an issue, a merge request, a wiki page</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code class="text-cyan-400">junit</code> (<code>xml</code>)</td><td class="py-2 pr-4"><code>junit.xml</code></td><td class="py-2 pr-4">CI: GitLab's merge request widget, GitHub Actions test reporters, Jenkins, Jira test-management imports</td></tr>
+                <tr><td class="py-2 pr-4"><code class="text-cyan-400">json</code></td><td class="py-2 pr-4"><code>report.json</code></td><td class="py-2 pr-4">your own tooling</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <p class="text-gray-400 mb-4">Every test of the run is in the report, steps or not: a <code class="text-cyan-400">describe</code>/<code class="text-cyan-400">it</code> suite appears as scenarios without steps. Pending and skipped tests are listed as <em>not run</em>, with their reason. In a browser spec, a failing step is captured as a PNG of the page at that moment, embedded in the HTML report.</p>
+
+    <p class="text-gray-400 mb-12">The report is titled after <code class="text-cyan-400">[package] name</code> in <code class="text-cyan-400">soli.toml</code>; <code class="text-cyan-400">[test] report_title = "…"</code> sets another. Without <code class="text-cyan-400">--reporter</code>, nothing is collected and nothing is written: <code class="text-cyan-400">step</code> only names the step a test failed in.</p>
+
+    <h2 id="section-ci" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In CI</h2>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">.gitlab-ci.yml</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-yaml text-sm">test:
+  script: soli test --browser --reporter=html,junit
+  artifacts:
+    when: always
+    paths: [tmp/test-report/]
+    reports:
+      junit: tmp/test-report/junit.xml</code></pre>
+        </div>
+    </div>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">.github/workflows/test.yml</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-yaml text-sm">- run: soli test --browser --reporter=html,junit
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: acceptance-report
+    path: tmp/test-report/</code></pre>
+        </div>
+    </div>
+
+    <h2 id="section-tickets" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Writing a ticket's acceptance criteria as scenarios</h2>
+
+    <p class="text-gray-400 mb-12">One scenario per criterion of the ticket, named with the criterion's own words, tagged with the ticket's reference. Then the cases that must fail &mdash; invalid input, someone who may not do it, something that does not exist, the boundaries &mdash; each a scenario of its own (see <a href="/docs/testing" class="text-cyan-400 hover:underline">What a spec must prove</a>). The report then answers the question the ticket asked, criterion by criterion. See also <a href="/docs/testing-browser" class="text-cyan-400 hover:underline">Browser Testing</a>.</p>
+</div>

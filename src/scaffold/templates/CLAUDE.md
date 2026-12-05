@@ -92,7 +92,8 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 `docs/native-bridge.md`, `docs/desktop.md`, `docs/auto-update.md`, `docs/encoding.md`, `docs/base64.md`,
 `docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
 `docs/testing.md`, `docs/testing-guide.md`, `docs/testing-e2e.md`, `docs/testing-assertions.md`,
-`docs/testing-browser.md`, `docs/testing-quick-reference.md`; subfolders
+`docs/testing-browser.md`, `docs/testing-acceptance.md` (feature/scenario/step, `--reporter`),
+`docs/testing-quick-reference.md`; subfolders
 `docs/builtins/*.md`, `docs/security/*.md`; tutorials in `docs/blog/`.
 
 ## Ruby / JS habits that break

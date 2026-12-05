@@ -1479,6 +1479,18 @@ impl Vm {
                 return Ok(());
             }
         }
+        if native.vm_special == NativeSpecial::Step {
+            if let Some((text, block)) =
+                crate::interpreter::builtins::test_report::step_args(args.clone())
+            {
+                let value =
+                    crate::interpreter::builtins::test_report::run_step(text, block, |block| {
+                        self.invoke_callable(block, &[], span)
+                    })?;
+                self.push(value);
+                return Ok(());
+            }
+        }
         if native.vm_special == NativeSpecial::AssertRaises {
             if let Some((fragment, block)) =
                 crate::interpreter::builtins::assertions::assert_raises_args(args.clone())
@@ -5601,6 +5613,7 @@ result = [a, out, b, len("xyz")]
             ("across_tenants", NativeSpecial::AcrossTenants),
             ("render_json", NativeSpecial::RenderJson),
             ("assert_raises", NativeSpecial::AssertRaises),
+            ("step", NativeSpecial::Step),
             ("respond_to", NativeSpecial::RespondTo),
             ("Cache.fetch", NativeSpecial::CacheFetch),
             ("Cache.get", NativeSpecial::None),

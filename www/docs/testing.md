@@ -687,8 +687,9 @@ soli test --coverage
 # Sequential execution
 soli test --jobs=1
 
-# JSON output for CI
-soli test --reporter=json
+# Reports in tmp/test-report/: html, markdown, junit, json
+# (see testing-acceptance.md)
+soli test --reporter=html,junit
 ```
 
 ### Password hashing under test

@@ -1149,6 +1149,9 @@ pub fn run_test(
     // One suite is one accumulation. Nothing else resets these, so a second
     // run in the same process would otherwise keep counting from the first.
     solilang::interpreter::builtins::test_progress::reset();
+    if solilang::interpreter::builtins::test_report::requested().is_some() {
+        solilang::interpreter::builtins::test_report::enable();
+    }
     let progress = Arc::new(Mutex::new(ProgressState {
         passed: 0,
         failed: 0,
@@ -1680,6 +1683,8 @@ pub fn run_test(
         );
     }
 
+    write_test_reports(&app_dir);
+
     if enable_coverage {
         // Fetch coverage from the subprocess test server (controllers,
         // middleware, helpers, routes all execute there — not in this
@@ -1910,6 +1915,50 @@ pub fn run_test(
     }
     if gate_failed {
         solilang::debug::session::exit(1);
+    }
+}
+
+/// `--reporter=…`: write what the run met, and say where.
+fn write_test_reports(app_dir: &Path) {
+    use solilang::interpreter::builtins::test_report;
+    let Some((formats, dir)) = test_report::requested() else {
+        return;
+    };
+    let toml = fs::read_to_string(app_dir.join("soli.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Value>().ok());
+    let ref_url = toml
+        .as_ref()
+        .and_then(|toml| toml.get("test")?.get("ref_url")?.as_str())
+        .map(str::to_string);
+    let title = toml
+        .as_ref()
+        .and_then(|toml| {
+            let title = toml.get("test").and_then(|test| test.get("report_title"));
+            title.or_else(|| toml.get("package")?.get("name"))?.as_str()
+        })
+        .map(str::to_string)
+        .or_else(|| {
+            app_dir
+                .canonicalize()
+                .ok()?
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "Application".to_string());
+    let options = test_report::ReportOptions {
+        formats,
+        dir: dir.unwrap_or_else(|| app_dir.join("tmp/test-report")),
+        ref_url,
+        title,
+    };
+    match test_report::write_reports(&options) {
+        Ok(paths) => {
+            for path in paths {
+                println!("  Report: {}", test_report::display_file(&path));
+            }
+        }
+        Err(error) => eprintln!("⚠ Report not written: {error}"),
     }
 }
 

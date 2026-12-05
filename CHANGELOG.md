@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **Acceptance specs and reports.** `feature` / `scenario` are `describe` / `test` under the names acceptance specs use, and `step("Given …") do … end` runs one sentence of a test: when its block fails, the console names the step under the error. `ref: "PROJ-42"` (or an array) ties a suite or a test to a ticket in any tracker; `[test] ref_url` in `soli.toml` turns it into a link. `soli test --reporter=html,markdown,junit,json` writes every test of the run to `tmp/test-report/` (`--report-dir` to move it): an HTML page with no code for people who do not read specs, with a screenshot of the browser at the step that failed; Markdown for an issue; JUnit XML for GitLab, GitHub Actions, Jenkins and Jira imports; JSON. Without `--reporter`, nothing is collected or written. [Docs](www/docs/testing-acceptance.md)
+
+### Fixed
+- **`soli test --reporter=json`**, which the testing guide showed, was refused as an unknown option; it now writes `tmp/test-report/report.json`.
+
 ## [3.0.0] - 2026-12-04
 
 ### Added

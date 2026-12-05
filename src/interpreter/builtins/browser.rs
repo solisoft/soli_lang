@@ -369,6 +369,16 @@ pub fn reset_browser_state() {
     });
 }
 
+/// A PNG of the page this thread's browser shows, when it has one: for the
+/// report of a step that failed. Never launches a browser.
+pub fn screenshot_if_open() -> Option<Vec<u8>> {
+    BROWSER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        // ignored: a page that cannot be captured leaves the report without a picture
+        slot.as_mut().and_then(|browser| browser.screenshot().ok())
+    })
+}
+
 /// The origin this worker's test server is listening on.
 fn base_url() -> Result<String, String> {
     get_test_server_port()

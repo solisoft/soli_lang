@@ -1832,6 +1832,8 @@ pub enum NativeSpecial {
     AcrossTenants,
     RenderJson,
     AssertRaises,
+    /// `step("Given …") do … end` in a spec.
+    Step,
     RespondTo,
     /// `Factory.create`, `.create_with`, `.create_list`, `.insert`.
     Factory,
@@ -1857,6 +1859,7 @@ impl NativeSpecial {
             "across_tenants" => Self::AcrossTenants,
             "render_json" => Self::RenderJson,
             "assert_raises" => Self::AssertRaises,
+            "step" => Self::Step,
             "respond_to" => Self::RespondTo,
             "Cache.fetch" => Self::CacheFetch,
             "Factory.create" | "Factory.create_with" | "Factory.create_list" | "Factory.insert" => {

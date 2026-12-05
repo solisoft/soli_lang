@@ -166,6 +166,12 @@ fn a_sound_spec_passes_in_both_modes() -> TestResult {
             Passes,
         ),
         canary(
+            "an acceptance spec in feature, scenario and steps",
+            "feature(\"x\", ref: \"PROJ-1\") do\n  scenario(\"s\", ref: [\"PROJ-2\"]) do\n    step(\"Given one\") do\n      assert_eq(1, 1)\n    end\n    step(\"Then two\") do\n      assert_eq(2, 2)\n    end\n  end\nend\n",
+            Passes,
+            Passes,
+        ),
+        canary(
             "one matcher per expect, kept in a variable",
             "describe(\"x\") do\n  test(\"t\") do\n    kept = expect(3)\n    expect(4).to_be_greater_than(3)\n    kept.to_equal(3)\n  end\nend\n",
             Passes,
@@ -327,6 +333,31 @@ fn a_spec_that_raises_fails_in_both_modes() -> TestResult {
             "syntax error",
             "describe(\"x\") do\n  test(\"t\") do\n    assert(true\n  end\nend\n",
             "✗",
+        ),
+        both(
+            "a step that fails, named next to the error",
+            "feature(\"x\") do\n  scenario(\"s\") do\n    step(\"Given one\") do\n      assert(true)\n    end\n    step(\"When it breaks\") do\n      assert_eq(1, 2)\n    end\n  end\nend\n",
+            "in step: When it breaks",
+        ),
+        both(
+            "a step that raises inside a test",
+            "describe(\"x\") do\n  test(\"t\") do\n    step(\"Given a throw\") do\n      throw \"step down\"\n    end\n  end\nend\n",
+            "step down",
+        ),
+        both(
+            "a step without a block",
+            "describe(\"x\") do\n  test(\"t\") do\n    step(\"Given nothing\")\n    assert(true)\n  end\nend\n",
+            "step expects a sentence and a block",
+        ),
+        both(
+            "a scenario outside a feature",
+            "scenario(\"s\") do\n  assert(true)\nend\n",
+            "outside a `describe`",
+        ),
+        both(
+            "a ref that is not a literal",
+            "describe(\"x\") do\n  test(\"t\", ref: 1) do\n    assert(true)\n  end\nend\n",
+            "`ref:`",
         ),
         both(
             "failed assertion inside assert_raises",

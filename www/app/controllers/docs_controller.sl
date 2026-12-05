@@ -911,6 +911,11 @@ def testing_browser
   render_docs("docs/core-concepts/testing-browser", "Browser Testing", "testing", "testing_browser")
 end
 
+# GET /docs/testing-acceptance
+def testing_acceptance
+  render_docs("docs/core-concepts/testing-acceptance", "Acceptance Specs and Reports", "testing", "testing_acceptance")
+end
+
 def testing_quick_reference
   render_docs(
     "docs/core-concepts/testing-quick-reference",
