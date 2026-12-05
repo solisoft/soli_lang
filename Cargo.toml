@@ -445,9 +445,10 @@ eui-client = { git = "https://github.com/solisoft/eui", rev = "a6222fd", optiona
 # The score engraver is not compiled in: the application ships it as a
 # WebAssembly module (`soli.toml`, `[eui] score_wasm`), built at its own
 # eui-score pin, and `serve::eui::engraver` runs it with wasmtime — a fix to
-# the engraver no longer waits for a Soli release (Score #1090). wasmtime 49
-# compiles with cranelift 0.136, the one `native` already brings.
-wasmtime = { version = "49.0.7", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"], optional = true }
+# the engraver no longer waits for a Soli release (Score #1090). wasmtime 50
+# compiles with cranelift 0.137, the one `native` already brings: move both
+# together. 50.0.4 is the first 50 without RUSTSEC-2026-0633…0648.
+wasmtime = { version = "50.0.4", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"], optional = true }
 # The blocking binary-protocol client of es, pinned like eui. To work on it
 # locally, patch it in the untracked .cargo/config.toml rather than here:
 #   [patch."https://github.com/solisoft/event_stream"]

@@ -21,8 +21,8 @@ soli-platform = { path = "../soli-platform" }
 soli-syntax = { path = "../soli-syntax" }
 web-time = "1"
 # Pinned together: the five crates ship in lockstep and mix badly.
-cranelift-codegen = { version = "=0.136.7", optional = true }
-cranelift-frontend = { version = "=0.136.7", optional = true }
-cranelift-module = { version = "=0.136.7", optional = true }
-cranelift-jit = { version = "=0.136.7", optional = true }
-cranelift-native = { version = "=0.136.7", optional = true }
+cranelift-codegen = { version = "=0.137.4", optional = true }
+cranelift-frontend = { version = "=0.137.4", optional = true }
+cranelift-module = { version = "=0.137.4", optional = true }
+cranelift-jit = { version = "=0.137.4", optional = true }
+cranelift-native = { version = "=0.137.4", optional = true }
