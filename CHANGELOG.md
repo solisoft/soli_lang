@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Optional builtin modules load on first use.** The ~70 optional modules (PDF, S3, SAML, Markdown, UUID, Imap, …) are no longer registered in every interpreter, template scope and worker: the first lookup of one of their names registers its module on that thread, on both engines. A `soli new` app with 16 workers boots in 6.8 MB less memory (−5.7 %) and holds 13 MB less after serving pages (−8.9 %), at unchanged throughput (`dist` build, same binary A/B). `SOLI_LAZY_BUILTINS=0` registers them all up front, as before.
 - **Named binary profiles (`core` and `web`) and unified CLI app boot.**
   - Added `core` (`solidb-driver`, `native`) and `web` (`core`, `sql`, `mail`, `cloud`, `paseto`) Cargo feature profiles for slimmer production binaries without PDF/SVG, Office, AI/LLM, EUI/Wasmtime, LSP, SSH, or ES, gated SQLite-only test targets behind `feature = "sqlite"`, added CI checks for `core` and `web` across `--all-targets` with `-D warnings`, and registered explicit disabled-feature stubs (`PDF`, `Spreadsheet`, `S3`, `Mailer`, `Imap`, `Pop3`, `Paseto`, `ES`, `eui_window`, `score_svg`, …) so missing features report the exact Cargo flag to enable instead of `Undefined variable`.
   - Centralized non-server application boot (`.env`, `init_db_config`, locales) behind `serve::app_loader::boot_app_env` across `soli runner`, `soli db:seed`, `soli db:indexes`, and `soli graph`.
