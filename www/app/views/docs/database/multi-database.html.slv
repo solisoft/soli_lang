@@ -890,11 +890,11 @@ soli db:migrate up --tenant acme      # one database per tenant: see above</code
         <div class="p-4 overflow-x-auto">
 <pre><code class="language-bash text-sm"># SoliDB only (no SQL client crates)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 
 # Postgres only (no MySQL, no SQLite)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres</code></pre>
+  --features embedding,llm,postgres</code></pre>
         </div>
     </div>
     <p class="text-gray-400 mb-12">

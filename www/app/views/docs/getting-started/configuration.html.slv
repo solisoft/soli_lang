@@ -276,7 +276,6 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
                 <tbody class="divide-y divide-white/5 text-gray-400">
                     <tr><td class="py-3 px-4"><code>embedding</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4">Vector / embedding helpers</td></tr>
                     <tr><td class="py-3 px-4"><code>llm</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4"><code>llm_generate</code> (OpenAI-compatible chat)</td></tr>
-                    <tr><td class="py-3 px-4"><code>codegraph</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4"><code>soli graph build</code> on non-Soli repos (tree-sitter + grammars)</td></tr>
                     <tr><td class="py-3 px-4"><code>paseto</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4"><code>Paseto</code> class (<code>pasetors</code> crate)</td></tr>
                     <tr><td class="py-3 px-4"><code>postgres</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4">PostgreSQL document adapter + client pool</td></tr>
                     <tr><td class="py-3 px-4"><code>mysql</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4">MySQL / MariaDB document adapter + client pool</td></tr>
@@ -298,13 +297,13 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
         </div>
         <p class="text-gray-400 mb-3">SoliDB (HTTP) always stays linked. SoliDB-only install without PASETO or SQL clients:</p>
         <pre class="bg-black/40 border border-white/10 rounded-xl p-4 text-sm text-cyan-300 overflow-x-auto mb-4"><code>cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph</code></pre>
+  --features embedding,llm</code></pre>
         <p class="text-gray-400 mb-3">Postgres only (no MySQL or SQLite client, no PASETO):</p>
         <pre class="bg-black/40 border border-white/10 rounded-xl p-4 text-sm text-cyan-300 overflow-x-auto mb-4"><code>cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres</code></pre>
+  --features embedding,llm,postgres</code></pre>
         <p class="text-gray-400 mb-3">SQLite only &mdash; the client is compiled in, so the host needs no <code>libsqlite3</code>:</p>
         <pre class="bg-black/40 border border-white/10 rounded-xl p-4 text-sm text-cyan-300 overflow-x-auto mb-4"><code>cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,sqlite</code></pre>
+  --features embedding,llm,sqlite</code></pre>
         <p class="text-gray-400 mb-4">
             If the binary was built without an adapter and you set <code>SOLI_DB_ADAPTER=postgres</code>
             (or a <code>database.toml</code> entry for it), boot fails with a rebuild hint rather than a

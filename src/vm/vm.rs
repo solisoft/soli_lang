@@ -10877,7 +10877,9 @@ let x = Mailer.welcome()
     /// means, and this pins it.
     #[test]
     fn sentinel_builtins_survive_a_seeded_global_table() {
-        fn compile_seeded(source: &str) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
+        fn compile_seeded(
+            source: &str,
+        ) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
             let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
             let program = Parser::new(tokens).parse().expect("parser error");
             // Mimic serve: seed with a global table that contains the builtins.
@@ -10915,7 +10917,9 @@ let x = Mailer.welcome()
     /// cost speed for nothing.
     #[test]
     fn test_vm_refuses_sentinel_builtin_but_not_user_globals() {
-        fn compile_src(source: &str) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
+        fn compile_src(
+            source: &str,
+        ) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
             let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
             let program = Parser::new(tokens).parse().expect("parser error");
             Compiler::compile(&program)
@@ -10928,8 +10932,8 @@ let x = Mailer.welcome()
         assert!(dbg_mod.main.chunk.code.contains(&Op::DebugBreak));
 
         // `next` in expression position is still refused.
-        let err = compile_src("let x = next")
-            .expect_err("`next` in expression position must be refused");
+        let err =
+            compile_src("let x = next").expect_err("`next` in expression position must be refused");
         assert!(err.to_string().contains("next"), "got: {err}");
 
         // A user-declared global or local of the same name is not the builtin.

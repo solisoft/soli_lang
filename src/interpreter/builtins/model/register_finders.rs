@@ -568,7 +568,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                 }
             };
             let func = match args.get(2) {
-                Some(Value::Function(f)) => f.clone(),
+                Some(f @ (Value::Function(_) | Value::VmClosure(_))) => f.clone(),
                 _ => {
                     return Err("scope(name, fn) expects a function as second argument".to_string())
                 }

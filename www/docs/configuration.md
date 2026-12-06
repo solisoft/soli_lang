@@ -292,7 +292,6 @@ The levers, cheapest first:
 |---------|---------|------------------|
 | `embedding` | on | Vector / embedding helpers |
 | `llm` | on | `llm_generate` (OpenAI-compatible chat) |
-| `codegraph` | on | `soli graph build` on non-Soli repos (tree-sitter + grammars) |
 | `paseto` | on | `Paseto` class (`pasetors` crate) |
 | `postgres` | on | PostgreSQL document adapter + client pool |
 | `mysql` | on | MySQL / MariaDB document adapter + client pool |
@@ -314,21 +313,21 @@ SoliDB (HTTP) and the rest of the runtime always stay linked. A SoliDB-only inst
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 ```
 
 Postgres only (no MySQL or SQLite client, no PASETO):
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres
+  --features embedding,llm,postgres
 ```
 
 SQLite only — the client is compiled in, so the host needs no `libsqlite3`:
 
 ```bash
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,sqlite
+  --features embedding,llm,sqlite
 ```
 
 A packaged application is the case these six exist for. `soli desktop

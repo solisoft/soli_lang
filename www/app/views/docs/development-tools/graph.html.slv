@@ -156,27 +156,16 @@ soli graph build /path/to/rails-app --ext rb,erb,slim
 soli graph build</code></pre>
         </div>
         <p class="text-gray-400 mb-4">
-            <strong class="text-white">Structural extraction (tree-sitter):</strong> Ruby, Python, JavaScript/JSX,
-            TypeScript/TSX, Rust and C# get real <code>class</code>/<code>module</code>/<code>method</code>/<code>function</code>
-            nodes plus <code>inherits</code>, <code>implements</code> and <code>imports</code> edges; an import lands on the
-            project file it names (Python&rsquo;s <code>a.b.c</code> and <code>..b.c</code>, packages&rsquo; <code>__init__.py</code>,
-            relative <code>require</code>s and JS/TS imports), on an <code>external</code> stub otherwise.
-            <strong class="text-white">Python gets a call graph</strong>: <code>self.m()</code> / <code>cls.m()</code> through the
-            class's bases, <code>super().m()</code>, <code>Class.m()</code>, <code>x.m()</code> when <code>x</code>'s class is certain
-            (a typed parameter, <code>x = Class(&hellip;)</code>, <code>x = Registry.get(Class)</code>), a bare call to the one project
-            function of that name, and <code>Class(&hellip;)</code> &rarr; <code>instantiates</code>; an ambiguous class name or an
-            unknown receiver stays unlinked. <strong class="text-white">Flask and SQLAlchemy</strong> are read like Soli's routes and
-            models: <code>@bp.route(&hellip;)</code> on a function or a <code>MethodView</code> gives <code>route</code> nodes (with the
-            blueprint's own <code>url_prefix</code>), <code>__tablename__</code> a <code>collection</code>, and <code>select(M)</code>,
-            <code>.join(M)</code>, <code>M.query</code>, <code>session.query/get(M)</code> &rarr; <code>reads</code>;
-            <code>insert/update/delete(M)</code> and <code>session.add/delete/merge(x)</code> on a known class &rarr; <code>writes</code>. <strong class="text-white">C# also gets a call graph</strong>
-            &mdash; method-body <code>calls</code> and <code>new</code>&nbsp;&rarr;&nbsp;<code>instantiates</code> edges, attributed to
-            the enclosing method. Every other extension (<code>.erb</code>, <code>.slim</code>, config, &hellip;) is
-            <strong class="text-white">chunk-embedded</strong> &mdash; split into windows and embedded &mdash; so semantic
-            search still covers it, without structural edges.
+            When you pass <code>--ext</code> (or commit a <code>.soligraph.toml</code>), matched files are
+            <strong class="text-white">chunk-embedded</strong> &mdash; split into line windows (<code>chunk_lines</code>)
+            and embedded into <code>soli_graph_nodes</code> with <code>defines</code> edges from each <code>file</code> node &mdash;
+            so semantic search and <code>soli graph query</code> still cover non-Soli files (docs, templates, config, scripts).
+            Full structural extraction (classes, methods, routes, views, calls, ORM collections) is Soli-only.
+            <code>--fresh</code>, <code>--dry-run</code>, <code>--no-embed</code>, incremental MD5 skipping and
+            non-destructive sync all work the same as for Soli apps.
         </p>
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-6">
-            <pre data-filename=".soligraph.toml"><code class="language-toml text-sm">extensions  = ["rb", "erb", "slim"]    # what to index
+            <pre data-filename=".soligraph.toml"><code class="language-toml text-sm">extensions  = ["md", "toml", "sql"]    # what to index
 exclude     = ["spec/", "db/migrate/"] # path substrings to skip
 chunk_lines = 50                       # window for chunk-embedded files</code></pre>
         </div>
@@ -185,21 +174,6 @@ chunk_lines = 50                       # window for chunk-embedded files</code><
             directories are skipped by default (<code>.git</code>, <code>node_modules</code>, <code>vendor</code>,
             <code>tmp</code>, <code>target</code>, dot-dirs, &hellip;).
         </p>
-        <div class="my-6 p-5 rounded-xl bg-amber-500/10 border border-amber-500/20">
-            <h4 class="text-base font-semibold text-amber-400 mb-2">Call graph</h4>
-            <p class="text-amber-200/80 text-sm">
-                Cross-language resolution is <strong class="text-amber-200">precision-first</strong>. For C#, method
-                bodies are walked for <code>calls</code> and <code>new X()</code> <code>instantiates</code> references;
-                an <code>instantiates</code> edge lands only on a <em>project</em> class (framework types like
-                <code>new List&lt;T&gt;()</code> are skipped, never stubbed), and a <code>calls</code> edge lands only
-                when exactly one project method carries that name &mdash; C#'s heavy overloading means shared names
-                (<code>ToString</code>, <code>Add</code>&hellip;) are dropped rather than mis-linked. Treat it as a
-                high-confidence subset, not exhaustive; the other foreign languages emit structure only
-                (<code>inherits</code>/<code>implements</code>/<code>imports</code>). <code>--fresh</code>,
-                <code>--dry-run</code>, <code>--no-embed</code>, incremental MD5 skipping and non-destructive sync all
-                work the same as for Soli apps.
-            </p>
-        </div>
     </section>
 
     <!-- Schema -->

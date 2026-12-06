@@ -763,15 +763,15 @@ compiled in.
 ```bash
 # SoliDB only (no SQL client crates)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 
 # Postgres only (no MySQL, no SQLite)
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,postgres
+  --features embedding,llm,postgres
 
 # SQLite only — the client is bundled, so nothing to install on the host
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph,sqlite
+  --features embedding,llm,sqlite
 ```
 
 Full table: [Configuration → Slim binary](configuration.md#slim-binary-cargo-features).

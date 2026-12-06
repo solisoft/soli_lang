@@ -2,6 +2,6 @@
 # vendored, or has a suite or a lockfile of its own. A mutant that changes
 # nothing is not excluded here: it is listed, with its reason, in tests/mutants/.
 exclude_globs = [
-  "pdf/**", "yaml/**", "codegraph/**", "vendor/**", "edge/**", "fuzz/**",
+  "pdf/**", "yaml/**", "vendor/**", "edge/**", "fuzz/**",
   "build.rs", "benches/**",
 ]

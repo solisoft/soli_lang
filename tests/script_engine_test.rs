@@ -322,15 +322,13 @@ fn a_function_read_without_parentheses_is_called_unless_it_is_a_lambda() {
     assert_eq!(run.stdout, "called\nFunction\n");
     assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 
-    // A builtin of no parameter read bare still keeps the tree-walker.
-    let dir = script("x = session_id\nprint(x)\n");
+    // A builtin of no parameter read bare runs on the VM too via `Op::AutoInvoke`
+    // and agrees with the tree-walker.
+    let source = "x = session_id\nprint(x)\n";
+    assert_same(source);
+    let dir = script(source);
     let run = soli(dir.path(), &["s.sl"], true);
-    assert!(
-        run.stderr
-            .contains("engine: tree-walker — the script calls `session_id` without parentheses"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 }
 
 /// A function body longer than a 16-bit jump can span: the VM refuses to

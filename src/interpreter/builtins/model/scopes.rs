@@ -9,12 +9,12 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use crate::interpreter::value::Function;
+use crate::interpreter::value::Value;
 
-/// One model class's scopes, by scope name.
-type ClassScopes = HashMap<String, Rc<Function>, ahash::RandomState>;
+/// One model class's scopes, by scope name (either a tree-walker `Function`
+/// or a compiled `VmClosure`).
+type ClassScopes = HashMap<String, Value, ahash::RandomState>;
 
 /// The registry is keyed class -> (scope -> closure) so a lookup borrows both
 /// `&str` keys (`String: Borrow<str>`): probing it allocates nothing. The VM
@@ -26,14 +26,14 @@ struct Registry {
 }
 
 impl Registry {
-    fn get(&self, class_name: &str, scope_name: &str) -> Option<&Rc<Function>> {
+    fn get(&self, class_name: &str, scope_name: &str) -> Option<&Value> {
         if self.classes.is_empty() {
             return None;
         }
         self.classes.get(class_name)?.get(scope_name)
     }
 
-    fn insert(&mut self, class_name: &str, scope_name: &str, func: Rc<Function>) {
+    fn insert(&mut self, class_name: &str, scope_name: &str, func: Value) {
         if let Some(scopes) = self.classes.get_mut(class_name) {
             scopes.insert(scope_name.to_string(), func);
             return;
@@ -49,13 +49,13 @@ thread_local! {
 }
 
 /// Register a named scope for a model class. Re-registration overwrites.
-pub fn register_scope(class_name: &str, scope_name: &str, func: Rc<Function>) {
+pub fn register_scope(class_name: &str, scope_name: &str, func: Value) {
     SCOPES.with(|s| s.borrow_mut().insert(class_name, scope_name, func));
 }
 
 /// Look up a scope closure on `(class_name, scope_name)`. Returns `None` if
 /// no scope is registered.
-pub fn lookup_scope(class_name: &str, scope_name: &str) -> Option<Rc<Function>> {
+pub fn lookup_scope(class_name: &str, scope_name: &str) -> Option<Value> {
     SCOPES.with(|s| s.borrow().get(class_name, scope_name).cloned())
 }
 
@@ -84,8 +84,18 @@ pub fn copy_scopes(parent: &str, child: &str) {
 mod tests {
     use super::*;
 
-    fn func() -> Rc<Function> {
-        Rc::new(Function::default())
+    use crate::interpreter::value::Function;
+    use std::rc::Rc;
+
+    fn func() -> Value {
+        Value::Function(Rc::new(Function::default()))
+    }
+
+    fn same_fn(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Function(x), Value::Function(y)) => Rc::ptr_eq(x, y),
+            _ => false,
+        }
     }
 
     #[test]
@@ -102,13 +112,13 @@ mod tests {
         let first = func();
         register_scope("ScopeTestArticle", "recent", first.clone());
         let found = lookup_scope("ScopeTestArticle", "recent").unwrap();
-        assert!(Rc::ptr_eq(&found, &first));
+        assert!(same_fn(&found, &first));
         assert!(has_scope("ScopeTestArticle", "recent"));
 
         let second = func();
         register_scope("ScopeTestArticle", "recent", second.clone());
         let found = lookup_scope("ScopeTestArticle", "recent").unwrap();
-        assert!(Rc::ptr_eq(&found, &second));
+        assert!(same_fn(&found, &second));
     }
 
     #[test]
@@ -118,22 +128,22 @@ mod tests {
         register_scope("ScopeTestUser", "recent", recent.clone());
         register_scope("ScopeTestUser", "active", active.clone());
         copy_scopes("ScopeTestUser", "ScopeTestAdmin");
-        assert!(Rc::ptr_eq(
+        assert!(same_fn(
             &lookup_scope("ScopeTestAdmin", "recent").unwrap(),
             &recent
         ));
-        assert!(Rc::ptr_eq(
+        assert!(same_fn(
             &lookup_scope("ScopeTestAdmin", "active").unwrap(),
             &active
         ));
 
         let admin_recent = func();
         register_scope("ScopeTestAdmin", "recent", admin_recent.clone());
-        assert!(Rc::ptr_eq(
+        assert!(same_fn(
             &lookup_scope("ScopeTestAdmin", "recent").unwrap(),
             &admin_recent
         ));
-        assert!(Rc::ptr_eq(
+        assert!(same_fn(
             &lookup_scope("ScopeTestUser", "recent").unwrap(),
             &recent
         ));

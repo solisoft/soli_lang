@@ -1718,11 +1718,7 @@ impl Vm {
         Ok(())
     }
 
-    fn call_sm_event_block(
-        &mut self,
-        args: Vec<Value>,
-        span: Span,
-    ) -> Result<(), RuntimeError> {
+    fn call_sm_event_block(&mut self, args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
         use crate::interpreter::builtins::model::state_machine as sm;
         if !sm::builder_active() {
             return Err(RuntimeError::General {
@@ -1733,7 +1729,10 @@ impl Vm {
         }
         if args.len() != 2 {
             return Err(RuntimeError::type_error(
-                format!("event takes a name and a block, got {} arguments", args.len()),
+                format!(
+                    "event takes a name and a block, got {} arguments",
+                    args.len()
+                ),
                 span,
             ));
         }
@@ -1766,8 +1765,8 @@ impl Vm {
         if args.len() != 2 {
             return Err(RuntimeError::wrong_arity(2, args.len(), span));
         }
-        let snapshot = matches!(args.get(1), Some(Value::VmClosure(_)))
-            .then(|| self.globals.clone());
+        let snapshot =
+            matches!(args.get(1), Some(Value::VmClosure(_))).then(|| self.globals.clone());
         let val = crate::interpreter::events::subscribe_with_globals(&args, snapshot)
             .map_err(|e| RuntimeError::from_native(e, span))?;
         self.push(val);
@@ -2433,9 +2432,8 @@ impl Vm {
                     vm.push_method_frame(vm_closure.clone(), 0, Some(class))
                 })
             }
-            Value::Function(_) => {
-                crate::interpreter::Interpreter::for_bound_body().run_sm_closure(inst, closure, span)
-            }
+            Value::Function(_) => crate::interpreter::Interpreter::for_bound_body()
+                .run_sm_closure(inst, closure, span),
             other => Err(RuntimeError::type_error(
                 format!(
                     "state machine closure must be a function, got {}",
@@ -3897,7 +3895,7 @@ impl Vm {
     /// defaults. `class` is the frame's class (`None` for a plain function).
     /// The span is computed only on the cold error branches.
     #[inline]
-    pub(super) fn push_method_frame(
+    pub(crate) fn push_method_frame(
         &mut self,
         closure: Rc<VmClosure>,
         argc: usize,
@@ -5379,7 +5377,7 @@ end
             "for i in [1, 2] { debug }",                     // sentinel builtin
             "for i in [1, 2] { try { break } catch e { } }", // break under a try
             "let r = [[y for y in [1, 2]]]",                 // comprehension as a sub-expression
-            "let x = next",                                  // sentinel builtin in expression position
+            "let x = next", // sentinel builtin in expression position
         ];
         let body_src = candidates
             .iter()

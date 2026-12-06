@@ -538,20 +538,20 @@ N did not run.
 
 ## Choosing the Engine
 
-Specs run on the tree-walking interpreter; `soli serve` runs actions on the bytecode VM in
-production. `soli test --engine vm` runs the `before_each`, `test` and `after_each` blocks on
-the VM as well (the file itself is loaded by the interpreter, as an application is):
+Specs run on the bytecode VM by default — the same engine `soli serve` uses in development and
+production. Pass `--engine tree` to run the `before_each`, `test` and `after_each` blocks on
+the legacy tree-walking interpreter instead:
 
 ```bash
-soli test                             # the tree-walker
-soli test --engine vm                 # the VM: a second CI step catches what differs
+soli test                             # the bytecode VM (default)
+soli test --engine tree               # the tree-walking interpreter
 soli test --strict --engine vm --known-failures tests/vm-known-failures.txt
 ```
 
 A server started by `soli test` uses the VM either way. When an action fails there and
 succeeds on the interpreter, production answers with the interpreter's result and nothing
-shows; under `--strict --engine vm` the request raises in the spec, with the VM's error.
-Doubles, stubs and spies work on both.
+shows; under `--strict` (which defaults to the VM) the request raises in the spec, with the
+VM's error. Doubles, stubs and spies work on both.
 
 `--known-failures FILE` lists the tests allowed to fail, one `file :: describe names test name`
 a line, `#` for comments:

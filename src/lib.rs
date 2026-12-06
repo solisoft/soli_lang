@@ -381,9 +381,12 @@ impl MigrationSession {
             let mut vm_instance = vm::Vm::new();
             vm_instance.check_return_types = true;
             vm_instance.globals = self.preamble_globals.clone();
+            interpreter::builtins::model::crud::clear_durable_commit();
             match vm_instance.execute(&module.main) {
                 Ok(_) => return Ok(()),
-                Err(err) if err.is_engine_fallback() => {}
+                Err(err)
+                    if err.is_engine_fallback()
+                        && !interpreter::builtins::model::crud::had_durable_commit() => {}
                 Err(err) => return Err(err.into()),
             }
         }
@@ -925,9 +928,13 @@ fn run_app_script_on_vm_inner(
                 vm_instance.globals.insert(name, value);
             }
             crate::template::vm_template::set_worker_globals(&vm_instance.globals);
+            interpreter::builtins::model::crud::clear_durable_commit();
             match vm_instance.execute(&module.main) {
                 Ok(_) => Ok(()),
-                Err(err) if err.is_engine_fallback() => {
+                Err(err)
+                    if err.is_engine_fallback()
+                        && !interpreter::builtins::model::crud::had_durable_commit() =>
+                {
                     if let Some(path) = source_path {
                         interpreter.set_source_path(path.to_path_buf());
                     }

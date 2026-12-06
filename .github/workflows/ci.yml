@@ -329,7 +329,7 @@ jobs:
         # `--all-targets` so the test code is linted too: without it the unit
         # tests and integration suites — the majority of the tree by file count —
         # are never seen by clippy, and lints there rot indefinitely. `--all-features`
-        # because `llm`, `embedding` and `codegraph` are default-on, and a
+        # because `llm` and `embedding` are default-on, and a
         # `--no-default-features` build path exists for lean standalone runtimes
         # that should not be the only thing to discover a broken cfg.
         # `--workspace`: from the root, clippy lints the root package only, and
@@ -367,7 +367,7 @@ jobs:
           components: rustfmt
 
       - name: Check formatting
-        # `--all`: every workspace member (crates/*, pdf, yaml, codegraph).
+        # `--all`: every workspace member (crates/*, pdf, yaml).
         run: cargo fmt --all --check
 
       - name: Check formatting (edge runtime)

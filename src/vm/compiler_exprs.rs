@@ -478,9 +478,7 @@ impl Compiler {
                 // flow. `debug()` as an expression returns `Value::Breakpoint`
                 // directly via the builtin, and as a statement emits
                 // `Op::DebugBreak`.
-                if name == "next"
-                    && !self.program_globals.borrow().contains(name.as_str())
-                {
+                if name == "next" && !self.program_globals.borrow().contains(name.as_str()) {
                     return Err(CompileError::new(
                         format!("`{name}` is not supported in compiled mode"),
                         crate::span::Span::new(0, 0, line, 1),

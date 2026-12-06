@@ -99,7 +99,7 @@ subsystems at build time — see [Configuration → Slim binary](configuration.m
 ```bash
 # SoliDB-only: no Postgres/MySQL/SQLite clients, no PASETO
 cargo install --path . --locked --no-default-features \
-  --features embedding,llm,codegraph
+  --features embedding,llm
 ```
 
 ## Docker

@@ -24,10 +24,10 @@ use super::crud::exec_with_auto_collection;
 /// own copies when it loads the model files.
 #[derive(Clone, Default, Debug)]
 pub struct RuleConditions {
-    pub if_fn: Option<Rc<Function>>,
-    pub unless_fn: Option<Rc<Function>>,
+    pub if_fn: Option<Value>,
+    pub unless_fn: Option<Value>,
     /// `custom: fn(value, record) { ... }` — the closure form of `custom:`.
-    pub custom_fn: Option<Rc<Function>>,
+    pub custom_fn: Option<Value>,
 }
 
 impl RuleConditions {
@@ -75,24 +75,60 @@ pub fn copy_rule_conditions(parent: &str, child: &str, rules: &[ValidationRule])
     });
 }
 
+fn run_vm_closure(
+    closure: &Rc<crate::vm::VmClosure>,
+    args: &[Value],
+    what: &str,
+) -> Result<Value, String> {
+    let mut vm = crate::vm::Vm::new();
+    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
+        vm.globals = worker_globals;
+    } else {
+        let interp = crate::interpreter::Interpreter::new();
+        for (name, value) in interp.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+    }
+    let argc = args.len().min(usize::from(closure.proto.arity));
+    vm.call_value_direct(
+        Value::VmClosure(closure.clone()),
+        &args[..argc],
+        crate::span::Span::default(),
+    )
+    .map_err(|e| format!("{what} error: {e}"))
+}
+
 /// Run a validator closure — it receives the field value and the full record
 /// hash — and return what it returned. An error inside the closure
 /// short-circuits validation with that error message.
 fn invoke_validator_value(
-    func: &Function,
+    func: &Value,
     field_value: &Value,
     record: &Value,
 ) -> Result<Value, String> {
-    let mut env_inner = Environment::for_call_of(func);
-    // Bind positional params: (value), (value, record), or fewer.
-    let mut params = func.params.iter();
-    if let Some(p) = params.next() {
-        env_inner.define(p.name.clone(), field_value.clone());
+    match func {
+        Value::VmClosure(closure) => run_vm_closure(
+            closure,
+            &[field_value.clone(), record.clone()],
+            "custom validator",
+        ),
+        Value::Function(func) => {
+            let mut env_inner = Environment::for_call_of(func);
+            // Bind positional params: (value), (value, record), or fewer.
+            let mut params = func.params.iter();
+            if let Some(p) = params.next() {
+                env_inner.define(p.name.clone(), field_value.clone());
+            }
+            if let Some(p) = params.next() {
+                env_inner.define(p.name.clone(), record.clone());
+            }
+            run_validator_body(func, env_inner, "custom validator")
+        }
+        other => Err(format!(
+            "custom validator expected a function, got {}",
+            other.type_name()
+        )),
     }
-    if let Some(p) = params.next() {
-        env_inner.define(p.name.clone(), record.clone());
-    }
-    run_validator_body(func, env_inner, "custom validator")
 }
 
 /// Execute a validator's body in `env` on a fresh interpreter.
@@ -157,7 +193,12 @@ fn run_vm_validator_method(
         }
     }
     vm.run_to_completion(|vm| {
-        vm.call_closure_in_class(vm_method, argc, crate::span::Span::default(), Some(defining))
+        vm.call_closure_in_class(
+            vm_method,
+            argc,
+            crate::span::Span::default(),
+            Some(defining),
+        )
     })
     .map_err(|e| format!("{what} failed: {e}"))
 }
@@ -550,8 +591,8 @@ pub fn parse_validates_options(
             },
             "custom" => match value {
                 Value::String(s) | Value::Symbol(s) => rule.custom = Some(s.to_string()),
-                Value::Function(f) => {
-                    conditions.custom_fn = Some(f.clone());
+                Value::Function(_) | Value::VmClosure(_) => {
+                    conditions.custom_fn = Some(value.clone());
                     rule.has_custom_fn = true;
                 }
                 other => {
@@ -590,7 +631,7 @@ pub fn parse_validates_options(
                 }
             },
             "if" => match value {
-                Value::Function(f) => conditions.if_fn = Some(f.clone()),
+                Value::Function(_) | Value::VmClosure(_) => conditions.if_fn = Some(value.clone()),
                 other => {
                     return Err(format!(
                         "validates() `if:` expects a function, got {}",
@@ -599,7 +640,9 @@ pub fn parse_validates_options(
                 }
             },
             "unless" => match value {
-                Value::Function(f) => conditions.unless_fn = Some(f.clone()),
+                Value::Function(_) | Value::VmClosure(_) => {
+                    conditions.unless_fn = Some(value.clone())
+                }
                 other => {
                     return Err(format!(
                         "validates() `unless:` expects a function, got {}",
@@ -929,12 +972,26 @@ pub fn build_unique_violation_errors(class_name: &str, err: &str) -> Vec<Validat
 /// Invoke an `if:`/`unless:` condition closure. The record hash is bound to
 /// the closure's first parameter (if it declares one); the closure's
 /// truthiness decides.
-fn invoke_condition(func: &Function, record: &Value) -> Result<bool, String> {
-    let mut env = Environment::for_call_of(func);
-    if let Some(p) = func.params.first() {
-        env.define(p.name.clone(), record.clone());
+fn invoke_condition(func: &Value, record: &Value) -> Result<bool, String> {
+    match func {
+        Value::VmClosure(closure) => run_vm_closure(
+            closure,
+            std::slice::from_ref(record),
+            "validation condition",
+        )
+        .map(|v| v.is_truthy()),
+        Value::Function(func) => {
+            let mut env = Environment::for_call_of(func);
+            if let Some(p) = func.params.first() {
+                env.define(p.name.clone(), record.clone());
+            }
+            run_validator_body(func, env, "validation condition").map(|v| v.is_truthy())
+        }
+        other => Err(format!(
+            "validation condition expected a function, got {}",
+            other.type_name()
+        )),
     }
-    run_validator_body(func, env, "validation condition").map(|v| v.is_truthy())
 }
 
 /// Decide whether a rule applies to this run: `on:` must match the operation

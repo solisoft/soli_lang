@@ -20,7 +20,7 @@ crates/soli-core                 Value, Environment, RuntimeError, value JSON/st
 crates/soli-stdlib, soli-crypto  pure builtins (no interpreter access)
 crates/soli-db, soli-solidb      adapters, pool, SQL compiler, tenancy; SoliDB clients
 crates/soli-types, soli-lint, soli-fmt, soli-template-parser, soli-xml, soli-platform, …
-pdf/  yaml/  codegraph/          workspace members too (one root Cargo.lock)
+pdf/  yaml/                      workspace members too (one root Cargo.lock)
 edge/  fuzz/                     excluded from the workspace, each with its own Cargo.lock
 tests/*.rs                       Rust integration tests;  tests/**/*_spec.sl  Soli specs
 www/                             docs site (a Soli app), www/docs/*.md shipped into every app

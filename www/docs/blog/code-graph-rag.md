@@ -105,18 +105,16 @@ Saving a `.sl` / `.slv` reindexes on a background thread (debounced file watcher
 
 That closes the loop for agentic workflows: the human edits, the map updates, the next `soli graph query` sees reality — not last week’s index.
 
-## Not only Soli apps
+## Beyond `.sl` files
 
-Point the same tool at any repo:
+Point the same tool at docs, templates, SQL, or config files with `--ext` or a `.soligraph.toml`:
 
 ```bash
-soli graph build /path/to/rails-app --ext rb,erb,slim
+soli graph build /path/to/repo --ext md,sql,toml
 # or commit .soligraph.toml and run soli graph build
 ```
 
-Tree-sitter extractors cover Ruby, Python, JS/TS, Rust, and C# (structure +, for C#, a precision-first call/`new` graph). Other extensions are chunk-embedded so semantic search still covers templates and config. Storage, incremental sync, and `soli graph query` stay the same.
-
-So the Soli CLI becomes a **polyglot code-graph indexer** that still lands in SolidB — useful for mono-repos and for teams adopting Soli next to existing services.
+Matched non-Soli files are chunk-embedded so semantic search still covers docs, templates, and config alongside your Soli app's structural graph. Storage, incremental sync, and `soli graph query` stay the same.
 
 ## How this differs from product RAG
 

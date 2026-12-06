@@ -132,7 +132,9 @@ pub(crate) fn subscribe_with_globals(
     };
     let handler = match args.get(1) {
         Some(Value::Function(f)) => Handler::Block(f.clone()),
-        Some(Value::VmClosure(closure)) => Handler::VmBlock(closure.clone(), vm_globals.map(Rc::new)),
+        Some(Value::VmClosure(closure)) => {
+            Handler::VmBlock(closure.clone(), vm_globals.map(Rc::new))
+        }
         Some(Value::Class(c)) => Handler::Job(c.name.clone()),
         Some(Value::String(s)) => Handler::Job(s.to_string()),
         Some(Value::Hash(options)) => stream_handler(&options.borrow())?,

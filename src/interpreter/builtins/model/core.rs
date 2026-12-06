@@ -3588,7 +3588,7 @@ pub fn register_model_builtins(env: &mut Environment) {
                 }
             };
             let func = match args.get(2) {
-                Some(Value::Function(f)) => f.clone(),
+                Some(f @ (Value::Function(_) | Value::VmClosure(_))) => f.clone(),
                 _ => {
                     return Err("scope(name, fn) expects a function as second argument".to_string())
                 }

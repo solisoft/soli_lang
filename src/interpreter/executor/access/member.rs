@@ -107,6 +107,41 @@ fn run_bound_body(
     }
 }
 
+pub(crate) fn bind_scope_to_receiver(receiver: Value, scope: Value) -> Value {
+    match scope {
+        Value::Function(func) => bind_user_method_to_receiver(receiver, func),
+        Value::VmClosure(closure) => {
+            let name = format!("scope::{}", closure.proto.name);
+            let arity = Some(usize::from(closure.proto.arity));
+            Value::NativeFunction(NativeFunction::new(
+                name,
+                arity,
+                move |args: &[Value]| -> Result<Value, String> {
+                    let mut vm = crate::vm::Vm::new();
+                    if let Some(worker_globals) =
+                        crate::template::vm_template::copy_worker_globals()
+                    {
+                        vm.globals = worker_globals;
+                    } else {
+                        let interp = Interpreter::new();
+                        for (k, v) in interp.environment.borrow().get_all_bindings() {
+                            vm.globals.insert(k, v);
+                        }
+                    }
+                    let argc = args.len().min(usize::from(closure.proto.arity));
+                    vm.push(receiver.clone());
+                    for arg in &args[..argc] {
+                        vm.push(arg.clone());
+                    }
+                    vm.run_to_completion(|vm| vm.push_method_frame(closure.clone(), argc, None))
+                        .map_err(|e| e.to_string())
+                },
+            ))
+        }
+        other => other,
+    }
+}
+
 pub(crate) fn bind_user_method_to_receiver(receiver: Value, func: Rc<Function>) -> Value {
     let name = format!("primitive::{}", func.name);
     // Arity is set from the user function's param count so the auto-invoke
@@ -1971,7 +2006,7 @@ impl Interpreter {
                     Rc::new(class.clone()),
                 );
                 let qb_val = Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(qb));
-                return Ok(bind_user_method_to_receiver(qb_val, scope_fn));
+                return Ok(bind_scope_to_receiver(qb_val, scope_fn));
             }
         }
 
@@ -2498,7 +2533,7 @@ impl Interpreter {
                 if let Some(scope_fn) =
                     crate::interpreter::builtins::model::scopes::lookup_scope(class_name, name)
                 {
-                    return Ok(bind_user_method_to_receiver(obj_val.clone(), scope_fn));
+                    return Ok(bind_scope_to_receiver(obj_val.clone(), scope_fn));
                 }
             }
         }

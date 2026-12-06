@@ -857,17 +857,16 @@ thread_local! {
         RefCell::new(ahash::AHashMap::new());
 }
 
-/// Whether views render on the VM: in production, unless `SOLI_VM_VIEWS=0`.
-/// `--dev` keeps the tree-walker, as it does for actions.
+/// Whether views render on the VM: enabled in both production and `--dev`,
+/// unless `SOLI_VM_VIEWS=0`.
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    !crate::interpreter::builtins::template::is_dev_mode()
-        && *ON.get_or_init(|| {
-            !matches!(
-                crate::platform::env::var("SOLI_VM_VIEWS").as_deref(),
-                Ok("0") | Ok("off") | Ok("false")
-            )
-        })
+    *ON.get_or_init(|| {
+        !matches!(
+            crate::platform::env::var("SOLI_VM_VIEWS").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
 }
 
 /// How [`render_view`] rendered a view.
