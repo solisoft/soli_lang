@@ -1625,7 +1625,7 @@ def __mail_send(mail) {
 static MAILER_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
     std::sync::OnceLock::new();
 
-fn mailer_program() -> Result<&'static crate::ast::Program, String> {
+pub(crate) fn mailer_program() -> Result<&'static crate::ast::Program, String> {
     MAILER_PROGRAM
         .get_or_init(|| {
             let tokens = crate::lexer::Scanner::new(MAILER_PRELUDE)

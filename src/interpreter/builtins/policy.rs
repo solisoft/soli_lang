@@ -49,7 +49,7 @@ end
 static POLICY_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
     std::sync::OnceLock::new();
 
-fn policy_program() -> Result<&'static crate::ast::Program, String> {
+pub(crate) fn policy_program() -> Result<&'static crate::ast::Program, String> {
     POLICY_PROGRAM
         .get_or_init(|| {
             let tokens = crate::lexer::Scanner::new(POLICY_PRELUDE)

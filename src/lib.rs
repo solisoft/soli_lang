@@ -668,26 +668,60 @@ fn script_interpreter() -> interpreter::Interpreter {
 /// Soli preludes (`Mailer`, `EventSourced`, `Policy`, `Retry`, `Metrics`, …)
 /// when `program` never mentions them (and never calls `const_get`/`defined`).
 fn script_interpreter_for(program: &ast::Program) -> interpreter::Interpreter {
-    let needed = collect_needed_builtins(program);
+    use interpreter::builtins::wants;
+
+    const MAILER: &[&str] = &[
+        "Mailer",
+        "Message",
+        "__MailDelivery",
+        "__mailer_deliver_via_hook",
+    ];
+    const EVENTS: &[&str] = &["EventSourced", "SoliEventStoreRecord", "SoliEventSnapshot"];
+    const POLICY: &[&str] = &["Policy"];
+
+    let mut needed = collect_needed_builtins(program);
+    // A prelude's methods run in the script's globals: what they call
+    // (`EventSourced#save` calls `uuid_v4`) must be registered even when the
+    // script never names it. Until no prelude adds a name (one may name
+    // another's class).
+    type PreludeProgram = fn() -> Result<&'static ast::Program, String>;
+    let preludes: [(&[&str], PreludeProgram); 3] = [
+        (MAILER, interpreter::builtins::mailer::mailer_program),
+        (EVENTS, crate::interpreter::events::event_sourced_program),
+        (POLICY, interpreter::builtins::policy::policy_program),
+    ];
+    let mut added = vec![false; preludes.len()];
+    while let Some(names) = needed.as_mut() {
+        let mut grew = false;
+        for (i, (triggers, prelude)) in preludes.iter().enumerate() {
+            if added[i] || !triggers.iter().any(|t| names.contains(*t)) {
+                continue;
+            }
+            added[i] = true;
+            grew = true;
+            // A prelude that does not parse installs nothing: it needs nothing.
+            let Ok(prelude) = prelude() else { continue };
+            match collect_needed_builtins(prelude) {
+                Some(more) => names.extend(more),
+                None => {
+                    needed = None;
+                    break;
+                }
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+
     let mut interpreter = interpreter::Interpreter::new_for_script(needed.as_ref());
-    if interpreter::builtins::wants(
-        needed.as_ref(),
-        &[
-            "Mailer",
-            "Message",
-            "__MailDelivery",
-            "__mailer_deliver_via_hook",
-        ],
-    ) {
+    if wants(needed.as_ref(), MAILER) {
         interpreter::builtins::mailer::ensure_prelude(&mut interpreter);
     }
-    if interpreter::builtins::wants(
-        needed.as_ref(),
-        &["EventSourced", "SoliEventStoreRecord", "SoliEventSnapshot"],
-    ) {
+    if wants(needed.as_ref(), EVENTS) {
         crate::interpreter::events::ensure_prelude(&mut interpreter);
     }
-    if interpreter::builtins::wants(needed.as_ref(), &["Policy"]) {
+    if wants(needed.as_ref(), POLICY) {
         interpreter::builtins::policy::ensure_prelude(&mut interpreter);
     }
     interpreter
@@ -3317,5 +3351,24 @@ mod spec_file_release_tests {
             assert_eq!(filtered_vm, full_vm, "VM mismatch for `{source}`");
             assert_eq!(filtered_vm, filtered_tree, "engine mismatch for `{source}`");
         }
+    }
+
+    /// A prelude's methods run in the script's globals: `EventSourced#save`
+    /// calls `uuid_v4`, which a script naming only `EventSourced` never
+    /// names. The filtered interpreter must still bind it.
+    #[test]
+    fn a_filtered_script_binds_what_its_preludes_call() -> Result<(), SolilangError> {
+        let program = parse_and_resolve(
+            "class Account < EventSourced\n  balance: Int = 0\nend\n",
+            None,
+        )?;
+        let interp = script_interpreter_for(&program);
+        let globals = interp.global_env();
+        assert!(globals.borrow().get("EventSourced").is_some());
+        assert!(
+            globals.borrow().get("uuid_v4").is_some(),
+            "uuid_v4, called by EventSourced#save, is not bound"
+        );
+        Ok(())
     }
 }

@@ -242,6 +242,11 @@ pub mod mailer {
     /// No prelude to install.
     pub fn ensure_prelude(_interpreter: &mut Interpreter) {}
 
+    /// No prelude program, so no builtin it would need.
+    pub(crate) fn mailer_program() -> Result<&'static crate::ast::Program, String> {
+        Err("this soli was built without the `mail` feature".to_string())
+    }
+
     /// No builtins to register.
     pub fn register_mailer_builtins(_env: &mut Environment) {}
 

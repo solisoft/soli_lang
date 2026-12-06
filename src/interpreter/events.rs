@@ -900,7 +900,7 @@ end
 static EVENT_SOURCED_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
     std::sync::OnceLock::new();
 
-fn event_sourced_program() -> Result<&'static crate::ast::Program, String> {
+pub(crate) fn event_sourced_program() -> Result<&'static crate::ast::Program, String> {
     EVENT_SOURCED_PROGRAM
         .get_or_init(|| {
             let tokens = crate::lexer::Scanner::new(EVENT_SOURCED_PRELUDE)
