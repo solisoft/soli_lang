@@ -1779,7 +1779,6 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
         "<% for row in rows %><%= render \"home/row\", {\"row\": row} %><% end %>|<%= (clock - started) >= 0 %>",
     );
     write("app/views/home/_row.html.slv", "[<%= row %>]");
-    let check_path = root.join("vm_views_check.log");
     let stderr_path = root.join("stderr.log");
 
     let port = pick_port();
@@ -1791,8 +1790,6 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
         .arg("--workers")
         .arg("1")
         .env("SOLI_ENGINE_LOG", "1")
-        // Each compiled render is checked against the tree-walker's.
-        .env("SOLI_VM_VIEWS_CHECK", &check_path)
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(&stderr_path).expect("stderr file"))
         .spawn()
@@ -1809,9 +1806,6 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
     }
     drop(server);
 
-    let check = std::fs::read_to_string(&check_path).unwrap_or_default();
-    assert!(check.contains("home/timing.html.slv: same"), "{check}");
-    assert!(!check.contains("render failed"), "{check}");
     // Every template renders on the VM, however small: the log names none.
     let log = std::fs::read_to_string(&stderr_path).expect("server stderr");
     assert!(!log.contains("renders on the interpreter"), "{log}");
@@ -1819,10 +1813,8 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
 
 /// A list page whose rows are includes, served in production. Each include
 /// reads the controller's `@ivars` and the app's helpers — one named like the
-/// form builder's `button_to`, as once-campfire's is — on the interpreter and
-/// on the VM alike (`SOLI_VM_VIEWS_CHECK` renders every compiled view and
-/// partial on both and compares), and the hash a view passes is left as it
-/// was. `partial()` used to copy every helper and every controller field into
+/// form builder's `button_to`, as once-campfire's is — on the VM, and the
+/// hash a view passes is left as it was. `partial()` used to copy every helper and every controller field into
 /// that hash, and the render tag called the framework's `button_to`.
 #[test]
 fn includes_read_ivars_and_helpers_through_their_scope_on_both_engines() {
@@ -1890,7 +1882,6 @@ fn includes_read_ivars_and_helpers_through_their_scope_on_both_engines() {
         "app/views/components/badge.html.slv",
         "(<%= label %>:<%= @heading %>)",
     );
-    let check_path = root.join("vm_views_check.log");
 
     let port = pick_port();
     let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_soli")))
@@ -1900,8 +1891,6 @@ fn includes_read_ivars_and_helpers_through_their_scope_on_both_engines() {
         .arg(port.to_string())
         .arg("--workers")
         .arg("1")
-        // Each compiled render is checked against the tree-walker's.
-        .env("SOLI_VM_VIEWS_CHECK", &check_path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -1917,12 +1906,6 @@ fn includes_read_ivars_and_helpers_through_their_scope_on_both_engines() {
         assert!(body.contains(expected), "{body}");
     }
     drop(server);
-
-    let check = std::fs::read_to_string(&check_path).unwrap_or_default();
-    assert!(check.contains("rows/list.html.slv: same"), "{check}");
-    assert!(check.contains("rows/_wide.html.slv: same"), "{check}");
-    assert!(!check.contains("differs"), "{check}");
-    assert!(!check.contains("render failed"), "{check}");
 }
 
 /// Nothing a view or an action renders writes into the hash it is handed. A
@@ -2010,7 +1993,6 @@ fn views_and_actions_leave_the_callers_hash_alone_across_requests() {
         "app/views/leak/_fragment.html.slv",
         "q=<%= req[\"query\"][\"q\"] %> sid=<%= cookies[\"sid\"] %>",
     );
-    let check_path = root.join("vm_views_check.log");
 
     let port = pick_port();
     let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_soli")))
@@ -2021,7 +2003,6 @@ fn views_and_actions_leave_the_callers_hash_alone_across_requests() {
         // One worker: every request meets the consts the first one saw.
         .arg("--workers")
         .arg("1")
-        .env("SOLI_VM_VIEWS_CHECK", &check_path)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -2058,11 +2039,6 @@ fn views_and_actions_leave_the_callers_hash_alone_across_requests() {
     }
     assert_eq!(get("/kept", "carol"), "title|title");
     drop(server);
-
-    let check = std::fs::read_to_string(&check_path).unwrap_or_default();
-    assert!(check.contains("leak/compiled.html.slv: same"), "{check}");
-    assert!(!check.contains("differs"), "{check}");
-    assert!(!check.contains("render failed"), "{check}");
 }
 
 #[test]

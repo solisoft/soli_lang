@@ -13,8 +13,7 @@
 //!
 //! A helper whose behavior on the VM could differ stays on the tree-walker:
 //! see [`compile`]. A call whose arguments the tree-walker would treat
-//! differently goes there too: see [`ViewHelper::bind`]. Neither is an
-//! `EngineFallback`, which would demote the whole view. `SOLI_ENGINE_LOG=1`
+//! differently goes there too: see [`ViewHelper::bind`]. `SOLI_ENGINE_LOG=1`
 //! names a view helper kept there and what kept it.
 
 use std::cell::RefCell;
@@ -761,7 +760,6 @@ mod tests {
         };
         assert!(tree.to_string().contains("req"), "{tree}");
         assert!(on_vm.to_string().contains("req"), "{on_vm}");
-        assert!(!on_vm.is_engine_fallback());
         assert_eq!(decided(&who), Some(true));
         env.borrow_mut()
             .define("req".to_string(), Value::str("Ada"));
@@ -813,9 +811,7 @@ mod tests {
     /// bare is called, as the tree-walker calls it — in a helper's `if` and
     /// in a compiled view's `<% if signed_in? %>` alike. `signed_in?` read as
     /// the function itself is always truthy: the signed-in branch rendered
-    /// for every visitor. A lambda follows the tree-walker too: called when
-    /// a helper reads its parameter bare (on the tree-walker), not called by
-    /// a compiled view, which refuses to write it.
+    /// for every visitor. A lambda a compiled view writes bare is called.
     #[test]
     fn a_bare_zero_argument_helper_is_called_as_on_the_tree_walker() {
         let env = builtins_env();
@@ -878,9 +874,7 @@ mod tests {
         let rendered = compiled.render(&mut vm, &data).expect("renders");
         assert_eq!(rendered.html, "guest|guest");
 
-        // A lambda the view reads bare is not a helper: the VM does not call
-        // it, and writing a function refuses the render, which then goes to
-        // the tree-walker.
+        // A lambda the view writes bare is called, and its result written.
         let nodes = crate::template::parser::parse_template("<%= callback %>").expect("parses");
         let compiled = crate::template::vm_template::VmTemplate::compile(&nodes).expect("compiles");
         let mut data = crate::interpreter::value::HashPairs::default();
@@ -889,8 +883,8 @@ mod tests {
             callback,
         );
         let data = Value::Hash(Rc::new(RefCell::new(data)));
-        let refused = compiled.render(&mut vm, &data).err().expect("refused");
-        assert!(refused.is_engine_fallback(), "{refused}");
+        let rendered = compiled.render(&mut vm, &data).expect("renders");
+        assert_eq!(rendered.html, "called");
     }
 
     /// A function declared in the body, or a lambda kept in a local, is a
@@ -1016,7 +1010,6 @@ mod tests {
             on_vm.to_string().contains("expected to return String"),
             "{on_vm}"
         );
-        assert!(!on_vm.is_engine_fallback());
     }
 
     /// `inner(x, sep: …)` called with `labels` on the tree-walker, the way
@@ -1112,7 +1105,6 @@ mod tests {
                 "{err:?}"
             );
         }
-        assert!(!on_vm.is_engine_fallback());
     }
 
     /// A named call the VM does not run itself — a helper `compile` refuses,

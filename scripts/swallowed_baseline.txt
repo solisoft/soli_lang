@@ -30,7 +30,7 @@ src/live 3
 src/lsp 1
 src/mobile 2
 src/scaffold 4
-src/serve 126
+src/serve 124
 src/template 1
 src/types 1
 src/vm 7

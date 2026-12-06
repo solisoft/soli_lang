@@ -814,9 +814,9 @@ impl Vm {
     /// Mirrors the tree-walking interpreter's `call_value_with_named`, which
     /// applies two different conventions depending on what the callee turns out
     /// to be — hence the dispatch happens here, at call time, rather than in the
-    /// compiler. Callee shapes the VM has no binding rule for surface as
-    /// `EngineFallback` so serve mode re-runs the request on the interpreter
-    /// instead of failing the request.
+    /// compiler. A callee with no binding rule of its own (a native
+    /// constructor, a function value) gets the named arguments as a trailing
+    /// hash.
     pub(crate) fn call_value_named(
         &mut self,
         argc: usize,
@@ -854,10 +854,7 @@ impl Vm {
                 let func = func.clone();
                 let proto =
                     jit_compile_function(&func, self.globals.keys().cloned()).map_err(|e| {
-                        RuntimeError::EngineFallback(
-                            format!("a function the VM cannot compile ({})", e),
-                            span,
-                        )
+                        RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
                     })?;
                 let closure = Rc::new(VmClosure::new(proto, Vec::new()));
                 self.stack[callee_idx] = Value::VmClosure(closure.clone());
@@ -1092,17 +1089,36 @@ impl Vm {
                     self.push(Value::Instance(instance));
                     Ok(())
                 } else {
-                    Err(RuntimeError::EngineFallback(
-                        format!("named arguments to {}'s constructor", class.name),
-                        span,
-                    ))
+                    self.call_with_named_hash(callee_idx, positional, named, span)
                 }
             }
-            _ => Err(RuntimeError::EngineFallback(
-                "named arguments to this callee".to_string(),
-                span,
-            )),
+            _ => self.call_with_named_hash(callee_idx, positional, named, span),
         }
+    }
+
+    /// A labelled call to a callee that takes no labels (a native
+    /// constructor, a native function): its named arguments go last, as one
+    /// hash, as the interpreter passed them.
+    fn call_with_named_hash(
+        &mut self,
+        callee_idx: usize,
+        mut positional: Vec<Value>,
+        named: Vec<(crate::interpreter::value::SoliStr, Value)>,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        self.stack.truncate(callee_idx + 1);
+        if !named.is_empty() {
+            let mut hash = crate::interpreter::value::HashPairs::default();
+            for (name, value) in named {
+                hash.insert(crate::interpreter::value::HashKey::String(name), value);
+            }
+            positional.push(Value::Hash(Rc::new(RefCell::new(hash))));
+        }
+        let argc = positional.len();
+        for value in positional {
+            self.push(value);
+        }
+        self.call_value(argc, span)
     }
 
     /// Bind a labelled call to a compiled `closure` in place: the arguments
@@ -2015,8 +2031,8 @@ impl Vm {
         }
         let compiled = Compiler::compile_method_standalone(method, self.globals.keys().cloned())
             .map_err(|e| {
-                RuntimeError::EngineFallback(
-                    format!("a model callback the VM cannot compile ({})", e),
+                RuntimeError::new(
+                    format!("the VM cannot compile model callback ({})", e),
                     span,
                 )
             })?;
@@ -2117,7 +2133,7 @@ impl Vm {
     }
 
     /// Call a Model instance native, firing lifecycle callbacks when any are
-    /// registered. No `EngineFallback`: handlers stay on the VM.
+    /// registered.
     pub(crate) fn call_model_instance_native(
         &mut self,
         inst: Rc<RefCell<Instance>>,
@@ -2548,25 +2564,14 @@ impl Vm {
             Value::VmClosure(vm_closure) => {
                 self.run_sm_vm_closure(vm_closure.clone(), inst.clone())
             }
-            // A closure the interpreter made, as it loads a model: compiled
-            // here as a method whose `this` is the record, as a model callback
-            // is. One that reads a local of the scope it closed over, which
-            // the VM would read as a global, stays on the tree-walker.
-            Value::Function(func) if !reads_captured_local(func) => {
-                match self.callback_proto(func, span) {
-                    Ok(proto) => {
-                        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-                        self.run_sm_vm_closure(closure, inst.clone())
-                    }
-                    Err(RuntimeError::EngineFallback(..)) => {
-                        crate::interpreter::Interpreter::for_bound_body()
-                            .run_sm_closure(inst, closure, span)
-                    }
-                    Err(e) => Err(e),
-                }
+            // A closure parsed from source (not one a VM-loaded model
+            // made): compiled here as a method whose `this` is the record, as
+            // a model callback is.
+            Value::Function(func) => {
+                let proto = self.callback_proto(func, span)?;
+                let closure = Rc::new(VmClosure::new(proto, Vec::new()));
+                self.run_sm_vm_closure(closure, inst.clone())
             }
-            Value::Function(_) => crate::interpreter::Interpreter::for_bound_body()
-                .run_sm_closure(inst, closure, span),
             other => Err(RuntimeError::type_error(
                 format!(
                     "state machine closure must be a function, got {}",
@@ -2782,18 +2787,12 @@ impl Vm {
         // function. `jit_compile_function` returns the cached proto on a hit
         // and compiles+caches on the first call.
         //
-        // A compile failure is an `EngineFallback`, never a general error: the
-        // callee is fine, only *this engine* can't run it, so serve mode must
-        // re-run the request on the tree-walker. A general error would be
-        // routed through user-level `try`/`rescue`, and a handler that wrapped
-        // the call would swallow the VM's internal limitation as if it were an
-        // application error — returning a rescue value instead of demoting.
+        // A compile failure is an error naming the function.
         //
         // A view sets this flag. A view helper compiles and runs here, its
         // closure's names bound for this call (`vm_view_helpers`); every other
         // function still takes the interpreter below, and so does a helper the
-        // compiler refuses or a call its arguments keep there — an
-        // `EngineFallback` from a view helper would demote the whole view.
+        // compiler refuses or a call its arguments keep there.
         if self.tree_walk_functions {
             let callee_idx = self.stack.len() - 1 - argc;
             if let Some(helper) = super::vm_view_helpers::view_helper(func) {
@@ -2813,7 +2812,7 @@ impl Vm {
             return Ok(());
         }
         let proto = jit_compile_function(func, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::EngineFallback(format!("a function the VM cannot compile ({})", e), span)
+            RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
         })?;
         self.call_compiled_function(func, proto, argc, span)
     }
@@ -2947,10 +2946,7 @@ impl Vm {
         }
         let proto = Compiler::compile_constructor_standalone(ctor, self.globals.keys().cloned())
             .map_err(|e| {
-                RuntimeError::EngineFallback(
-                    format!("a function the VM cannot compile ({})", e),
-                    span,
-                )
+                RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
             })?;
         let closure = Rc::new(VmClosure::new(Arc::new(proto), Vec::new()));
         *declaring.vm_constructor.borrow_mut() = Some((ctor.clone(), closure.clone()));
@@ -3214,10 +3210,7 @@ impl Vm {
                 self.globals.keys().cloned(),
             )
             .map_err(|e| {
-                RuntimeError::EngineFallback(
-                    format!("a field default the VM cannot compile ({})", e),
-                    span,
-                )
+                RuntimeError::new(format!("the VM cannot compile field default ({})", e), span)
             })?;
             Some(Rc::new(VmClosure::new(Arc::new(proto), Vec::new())))
         };
@@ -3355,7 +3348,7 @@ impl Vm {
         class: Rc<Class>,
     ) -> Result<Value, RuntimeError> {
         let proto = jit_compile_method(method, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::EngineFallback(format!("a function the VM cannot compile ({})", e), span)
+            RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
         })?;
         let closure = Rc::new(VmClosure::new(proto, Vec::new()));
         let saved_depth = self.return_depth;
@@ -4013,8 +4006,8 @@ impl Vm {
             Some((InstanceMethodDef::Source(method), defining)) => (method, defining),
         };
         let proto = jit_compile_method(&method, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::EngineFallback(
-                format!("a method the VM cannot compile ({})", e),
+            RuntimeError::new(
+                format!("the VM cannot compile method ({})", e),
                 self.current_span(),
             )
         })?;
@@ -4077,8 +4070,8 @@ impl Vm {
         name: &str,
     ) -> Result<Rc<VmClosure>, RuntimeError> {
         let proto = jit_compile_method(func, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::EngineFallback(
-                format!("a method the VM cannot compile ({})", e),
+            RuntimeError::new(
+                format!("the VM cannot compile method ({})", e),
                 self.current_span(),
             )
         })?;
@@ -4104,8 +4097,8 @@ impl Vm {
         own: bool,
     ) -> Result<Rc<VmClosure>, RuntimeError> {
         let proto = jit_compile_function(func, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::EngineFallback(
-                format!("a function the VM cannot compile ({})", e),
+            RuntimeError::new(
+                format!("the VM cannot compile function ({})", e),
                 self.current_span(),
             )
         })?;
@@ -4306,8 +4299,8 @@ impl Vm {
                 let compiled =
                     Compiler::compile_method_standalone(method, self.globals.keys().cloned())
                         .map_err(|e| {
-                            RuntimeError::EngineFallback(
-                                format!("a function the VM cannot compile ({})", e),
+                            RuntimeError::new(
+                                format!("the VM cannot compile function ({})", e),
                                 span,
                             )
                         })?;
@@ -5482,91 +5475,6 @@ end
         let fresh = jit_compile_function(&Function::default(), std::iter::empty()).unwrap();
         *add.jit_cache.borrow_mut() = Some(fresh);
         assert!(cached_function_closure(&add).is_none());
-    }
-
-    #[test]
-    fn jit_compile_failure_is_uncatchable_fallback() {
-        // A tree-walker function the VM cannot compile (here: its body makes a
-        // named-argument call) must surface as an EngineFallback, so serve mode
-        // demotes the handler to the interpreter. A general error would be
-        // routed through user-level try/rescue, letting a handler that wrapped
-        // the call swallow the VM's own limitation as an application error and
-        // silently return a rescue value instead.
-        use crate::lexer::Scanner;
-        use crate::parser::Parser;
-        use crate::vm::Compiler;
-
-        // `helper` is a tree-walking Function whose body cannot be compiled.
-        //
-        // The construct does not matter — this test is about EngineFallback's
-        // routing — but every hard-coded choice so far has been overtaken by
-        // the compiler learning to handle it: `break`, then `next`, then safe
-        // navigation, each breaking this test's premise in turn. So rather than
-        // name a fourth, take the first candidate the compiler still refuses.
-        // The test then keeps testing what it means to test, and only fails for
-        // real if NOTHING is refused any more — at which point EngineFallback
-        // has no callers left and this test should be deleted, which is exactly
-        // what the message says.
-        let candidates = [
-            "let x = `echo hi`",                             // command substitution
-            "for i in [1, 2] { debug }",                     // sentinel builtin
-            "for i in [1, 2] { try { break } catch e { } }", // break under a try
-            "let r = [[y for y in [1, 2]]]",                 // comprehension as a sub-expression
-            "let x = next", // sentinel builtin in expression position
-        ];
-        let body_src = candidates
-            .iter()
-            .copied()
-            .find(|src| {
-                let toks = match Scanner::new(src).scan_tokens() {
-                    Ok(t) => t,
-                    Err(_) => return false,
-                };
-                let prog = match Parser::new(toks).parse() {
-                    Ok(p) => p,
-                    Err(_) => return false,
-                };
-                Compiler::compile(&prog).is_err()
-            })
-            .expect(
-                "no candidate is refused by the compiler any more — if nothing \
-                 is, EngineFallback has no callers and this test should go",
-            );
-        let body_tokens = Scanner::new(body_src).scan_tokens().expect("lexer error");
-        let body = Parser::new(body_tokens)
-            .parse()
-            .expect("parser error")
-            .statements;
-        let helper = Value::Function(Rc::new(Function {
-            name: "helper".to_string(),
-            body: Rc::new(body.into()),
-            ..Function::default()
-        }));
-
-        // Confirm the premise: this function really is uncompilable.
-        let Value::Function(ref f) = helper else {
-            unreachable!()
-        };
-        assert!(
-            jit_compile_function(f, std::iter::empty()).is_err(),
-            "test premise broken: `helper` should fail to compile"
-        );
-
-        for source in [
-            "let x = helper();",
-            "let x = \"start\"\ntry { helper() } catch (e) { x = \"caught\" }",
-            "let x = helper() rescue \"caught\";",
-        ] {
-            let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
-            let program = Parser::new(tokens).parse().expect("parser error");
-            let module = Compiler::compile(&program).expect("compile error");
-            let mut vm = Vm::new();
-            vm.globals.insert("helper".to_string(), helper.clone());
-            match vm.execute(&module.main) {
-                Err(err) => assert!(err.is_engine_fallback(), "{}: {}", source, err),
-                Ok(_) => panic!("{}: expected EngineFallback, got Ok", source),
-            }
-        }
     }
 
     // --- Static calls on classes the tree-walker loaded (`soli serve`) ---

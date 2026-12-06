@@ -96,7 +96,7 @@ Scripts have no filesystem jail. `soli serve` turns on `File` / `Image` jails un
 ## How to add something (junior checklist)
 
 1. Find the **existing** similar feature. Copy its shape, don’t invent a third pattern.
-2. If it is language semantics, implement **interpreter + VM** or document an `EngineFallback`.
+2. If it is language semantics, implement it in the **VM** compiler and dispatch loop (the tree-walker's answers are frozen in `tests/fixtures/tree_oracle/` and `bench/engine-parity/expressions.expected`).
 3. Unit test next to the module (`#[cfg(test)]`) plus a `.sl` test in `tests/` when it is user-visible.
 4. `cargo fmt` and `cargo clippy --all-targets -- -D warnings`.
 5. User-facing behavior: `CHANGELOG.md` + `www/docs/*.md` + matching `.html.slv`.

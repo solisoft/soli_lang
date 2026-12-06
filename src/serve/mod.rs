@@ -2125,11 +2125,6 @@ fn worker_loop(
             || current_models != last_models_version
             || current_jobs != last_jobs_version;
         let routes_changed = current_routes != last_routes_version;
-        // A failure settled as the app's own was about the old code: the
-        // new code is re-run once before it is trusted to fail the same way.
-        if code_changed {
-            forget_settled_app_errors();
-        }
 
         // An edit that declares a name another file already declares: the
         // reload below would let one silently replace the other. Said once
@@ -2262,7 +2257,6 @@ fn worker_loop(
                 for (name, value) in all_globals {
                     vm.globals.insert(name, value);
                 }
-                vm.failed_handlers.clear();
                 crate::template::vm_template::set_worker_globals(&vm.globals);
                 if !dev_mode {
                     warm_vm_handlers(worker_id, vm);
@@ -4597,248 +4591,6 @@ fn render_and_send_patch(
     Ok(())
 }
 
-/// Which kind of handler failed on the VM. Each kind has its own demotion set
-/// (`Vm::failed_handlers`, `middleware::DEMOTED_MIDDLEWARE`)
-/// and its own settled verdicts, so a middleware and an action that share a
-/// name cannot answer for each other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum HandlerKind {
-    Action,
-    Middleware,
-}
-
-/// What a VM failure does to the handler that failed and to the request, once
-/// the failure is known not to be the request's answer (a raised
-/// 404/403/halt/`DomainError`, which the caller maps first).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum VmFailure {
-    /// The VM refused the handler before it wrote anything: it leaves the VM,
-    /// and the tree-walker answers this request.
-    DemoteAndRerun,
-    /// It failed after a durable write: it leaves the VM, and its error is
-    /// the answer — a re-run would repeat the write.
-    DemoteAndAnswer,
-    /// The same failure was settled before as the app's own error (both
-    /// engines raised it): the error is the answer, with no re-run.
-    Answer,
-    /// Not known yet: the tree-walker re-runs the handler, and its outcome
-    /// settles the failure ([`settle_engine_divergence`]).
-    Rerun,
-}
-
-impl VmFailure {
-    pub(super) fn demotes(self) -> bool {
-        matches!(self, VmFailure::DemoteAndRerun | VmFailure::DemoteAndAnswer)
-    }
-
-    pub(super) fn reruns(self) -> bool {
-        matches!(self, VmFailure::DemoteAndRerun | VmFailure::Rerun)
-    }
-}
-
-/// Decide what a VM failure of `handler` does ([`VmFailure`]):
-///
-/// * the VM refused it ([`RuntimeError::EngineFallback`]): it leaves the VM
-///   for the rest of the worker's life — the code is the reason, and the next
-///   request would be refused again;
-/// * it failed after a durable write (`crud::had_durable_commit`: a model
-///   write, an `increment`, a bulk write, a raw write query, a job enqueue, a
-///   mail sent): it is not re-run (`no_retry_after_commit`), so nothing can
-///   tell a VM gap from the app's own error, and it leaves the VM too — a VM
-///   gap must cost one 500 per worker, not one per request;
-/// * the same error was settled before as the app's own: answered as it is,
-///   without a re-run;
-/// * anything else is noted for the re-run to settle: the handler leaves the
-///   VM only if the tree-walker then succeeds where the VM failed. An error
-///   both engines raise — a `throw`, a nil read from a missing parameter, a
-///   `JSON.parse` of a bad body — belongs to the app or its data: the handler
-///   stays on the VM, as a view does (`template::vm_template`), and the
-///   verdict is remembered ([`settle_app_error`]).
-///
-/// Remembering the verdict is what bounds the re-runs. Without it every
-/// failing request ran the handler twice, once per engine, for the worker's
-/// life — and with it every side effect before the error that the tripwire
-/// above does not see (outbound HTTP, a cache write, a push notification).
-pub(super) fn vm_failure_verdict(
-    kind: HandlerKind,
-    handler: &str,
-    err: &RuntimeError,
-) -> VmFailure {
-    let wrote = crate::interpreter::builtins::model::crud::had_durable_commit();
-    if err.is_engine_fallback() || wrote {
-        record_vm_demotion(handler, err);
-        return if wrote {
-            VmFailure::DemoteAndAnswer
-        } else {
-            VmFailure::DemoteAndRerun
-        };
-    }
-    if raised_response(err).is_some() {
-        return VmFailure::Answer;
-    }
-    let vm_error = err.to_string();
-    if is_settled_app_error(kind, handler, &vm_error) {
-        return VmFailure::Answer;
-    }
-    PENDING_DIVERGENCE.with(|p| {
-        *p.borrow_mut() = Some(PendingDivergence {
-            kind,
-            handler: handler.to_string(),
-            vm_error,
-        })
-    });
-    VmFailure::Rerun
-}
-
-/// How many distinct VM errors of one handler are remembered as the app's
-/// own before every error of that handler is: a message that carries request
-/// data (`"no user 42"`) would otherwise re-run each new value once.
-const MAX_SETTLED_ERRORS_PER_HANDLER: usize = 8;
-
-/// The VM errors of one handler that both engines raised.
-#[derive(Default)]
-struct SettledErrors {
-    messages: ahash::AHashSet<String>,
-    /// More than [`MAX_SETTLED_ERRORS_PER_HANDLER`] were settled: every
-    /// error of the handler is its own.
-    every: bool,
-}
-
-thread_local! {
-    /// Failures the tree-walker's re-run settled as the app's own, per
-    /// handler, for this worker's life (or until the code reloads,
-    /// [`forget_settled_app_errors`]). A worker thread serves one tenant, and
-    /// the coroutines of a worker share its thread, so they share this too.
-    static SETTLED_APP_ERRORS: RefCell<ahash::AHashMap<(HandlerKind, String), SettledErrors>> =
-        RefCell::new(ahash::AHashMap::new());
-}
-
-fn is_settled_app_error(kind: HandlerKind, handler: &str, vm_error: &str) -> bool {
-    SETTLED_APP_ERRORS.with(|settled| {
-        let settled = settled.borrow();
-        if settled.is_empty() {
-            return false;
-        }
-        settled
-            .get(&(kind, handler.to_string()))
-            .is_some_and(|errors| errors.every || errors.messages.contains(vm_error))
-    })
-}
-
-/// Remember that `handler`'s `vm_error` is the app's own: both engines raised
-/// an error for it. Later requests failing the same way are answered from the
-/// VM, without the tree-walker's re-run.
-fn settle_app_error(kind: HandlerKind, handler: String, vm_error: String) {
-    SETTLED_APP_ERRORS.with(|settled| {
-        let mut settled = settled.borrow_mut();
-        let errors = settled.entry((kind, handler)).or_default();
-        if errors.every {
-            return;
-        }
-        if errors.messages.len() >= MAX_SETTLED_ERRORS_PER_HANDLER {
-            errors.every = true;
-            errors.messages = ahash::AHashSet::new();
-            return;
-        }
-        errors.messages.insert(vm_error);
-    });
-}
-
-/// Forget every settled verdict: the code they were about changed (a hot
-/// reload of controllers, middleware, helpers, models or jobs).
-pub(super) fn forget_settled_app_errors() {
-    SETTLED_APP_ERRORS.with(|settled| settled.borrow_mut().clear());
-}
-
-/// Whether the tree-walker's re-run answered the request: it returned, or it
-/// raised a deliberate response (a 404, a 403, a `halt`, a `DomainError`).
-/// Either way it did what the VM failed to do — an engine divergence, not the
-/// app's own error.
-pub(super) fn tree_walker_answered<T>(outcome: &Result<T, RuntimeError>) -> bool {
-    match outcome {
-        Ok(_) => true,
-        Err(err) => raised_response(err).is_some(),
-    }
-}
-
-/// Record a VM→interpreter handler demotion ([`count_vm_demotion`]) and, under
-/// `SOLI_FAIL_ON_VM_DEMOTION=1`, stop on a refusal.
-///
-/// There is deliberately no `--dev` branch: the worker only builds a VM when
-/// `!dev_mode` (see the `Option<Vm>` in `worker_loop`), so nothing here is
-/// reachable under `--dev`, nor in a `soli test` run with
-/// `SOLI_TEST_SERVER_DEV=1` (an ordinary `soli test` serves in production).
-///
-/// `SOLI_FAIL_ON_VM_DEMOTION=1` turns a *refusal* into a hard stop so CI cannot
-/// ship one silently. Two details matter for that to work:
-///
-/// * It fires only on [`RuntimeError::EngineFallback`] — the VM saying "I can't
-///   compile/run this". A failure after a durable write also demotes, but it is
-///   the handler's own error as often as not; a failure the tree-walker does
-///   not reproduce stops the run in [`settle_engine_divergence`] instead.
-/// * It exits the process rather than panicking. A panic here is swallowed by
-///   the per-request `catch_unwind` in `run_caught` into a 500, so the run
-///   would look like a flaky request instead of a failure — and it would unwind
-///   past the `failed_handlers` insert, making *every* later request to the
-///   handler 500 as well.
-fn record_vm_demotion(handler: &str, err: &RuntimeError) {
-    crate::tree_log::note("fallback", || format!("handler {handler}: {err}"));
-    count_vm_demotion(handler, err);
-    if !matches!(err, RuntimeError::EngineFallback(..)) {
-        return;
-    }
-    engine_events::record(
-        engine_events::EngineKind::Refused,
-        handler,
-        &err.to_string(),
-    );
-    static FAIL: OnceLock<bool> = OnceLock::new();
-    let fail = *FAIL.get_or_init(|| {
-        crate::platform::env::var("SOLI_FAIL_ON_VM_DEMOTION")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    });
-    if fail {
-        eprintln!(
-            "[soli engine] SOLI_FAIL_ON_VM_DEMOTION: handler '{handler}' was refused by the VM: {err}"
-        );
-        let _ = std::io::Write::flush(&mut std::io::stderr());
-        std::process::exit(70);
-    }
-}
-
-/// Count a VM→interpreter handler demotion (`soli_vm_handler_demotions_total`
-/// on `/_metrics`) and, when `SOLI_ENGINE_LOG=1`, log which handler was
-/// demoted and why. A demoted handler is not offered to the VM again on this
-/// worker, so this fires once per handler per worker.
-fn count_vm_demotion(handler: &str, reason: &dyn std::fmt::Display) {
-    crate::metrics::Metrics::global()
-        .vm_handler_demotions_total
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    static ENGINE_LOG: OnceLock<bool> = OnceLock::new();
-    let log = *ENGINE_LOG.get_or_init(|| {
-        crate::platform::env::var("SOLI_ENGINE_LOG")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false)
-    });
-    if log {
-        eprintln!("[soli engine] handler '{handler}' demoted to the interpreter: {reason}");
-    }
-}
-
-crate::request_local! {
-    /// The VM's error for the handler being re-run on the tree-walker, until
-    /// the re-run's outcome is known (`settle_engine_divergence`).
-    static PENDING_DIVERGENCE: RefCell<Option<PendingDivergence>> = const { RefCell::new(None) };
-}
-
-/// A VM failure waiting for the tree-walker's re-run to settle it.
-struct PendingDivergence {
-    kind: HandlerKind,
-    handler: String,
-    vm_error: String,
-}
-
 /// Dev hot reload: when a `config/locales/*.yml` file changed, reload the
 /// translations. The store is per application (tenant), so each worker does
 /// it for its own; `config/` is where `routes.sl` lives. The watcher also
@@ -4857,114 +4609,6 @@ fn reload_locales_if_changed(
     if let Some(config_dir) = routes_file.parent() {
         crate::interpreter::builtins::i18n::helpers::load_locales_from_config_dir(config_dir);
     }
-}
-
-/// The tree-walker's re-run is done. Returns `true` when the handler must
-/// leave the VM: a failure was noted for it ([`vm_failure_verdict`]) and the
-/// re-run answered — it succeeded, or raised a deliberate response
-/// ([`tree_walker_answered`]). The caller then demotes it, each kind of
-/// handler in its own set. When the re-run fails too, the error is the app's
-/// own: the handler stays on the VM, and the verdict is remembered so the
-/// next request failing the same way is not re-run ([`settle_app_error`]) —
-/// unless the re-run ran out of the request's time budget, which says nothing
-/// about the error.
-///
-/// Success where the VM failed means the two engines disagree on the same
-/// code: a VM bug, whatever the error said — or a transient error the re-run
-/// did not hit. The fallback used to hide exactly this — a model scope the VM
-/// could not resolve (`Measure.t`) was re-run silently until an action wrote
-/// first, and then answered 500 in production (2.6.3). Logged under
-/// `SOLI_ENGINE_LOG=1`, counted on `/_metrics` (as a divergence and as a
-/// demotion), and a hard stop under `SOLI_FAIL_ON_VM_DEMOTION=1` so a test
-/// suite cannot pass over it.
-fn settle_engine_divergence(tree_walker_answered: bool) -> bool {
-    let Some(PendingDivergence {
-        kind,
-        handler,
-        vm_error,
-    }) = PENDING_DIVERGENCE.with(|p| p.borrow_mut().take())
-    else {
-        return false;
-    };
-    if !tree_walker_answered {
-        if !crate::interpreter::deadline::exhausted() {
-            settle_app_error(kind, handler, vm_error);
-        }
-        return false;
-    }
-    crate::metrics::Metrics::global()
-        .vm_engine_divergences_total
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    count_vm_demotion(&handler, &vm_error);
-    engine_events::record(engine_events::EngineKind::Divergence, &handler, &vm_error);
-    let message = format!(
-        "handler '{handler}' failed on the VM and succeeded on the interpreter — engine divergence: {vm_error}"
-    );
-    if engine_flag("SOLI_ENGINE_LOG") || engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
-        eprintln!("[soli engine] {message}");
-    }
-    // The re-run answered the request, so nothing else tells the spec.
-    crate::interpreter::builtins::test_server::note_engine_divergence(|| message.clone());
-    if engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
-        eprintln!("[soli engine] SOLI_FAIL_ON_VM_DEMOTION: {message}");
-        let _ = std::io::Write::flush(&mut std::io::stderr());
-        std::process::exit(70);
-    }
-    true
-}
-
-/// Drop a failure noted for a re-run that never settled: a panic in the
-/// re-run ends the request with the note still set, and the next request's
-/// re-run would read it as its own divergence. Run at the start of each
-/// request (`request_scope::forget_unfinished_request`).
-fn forget_possible_divergence() {
-    PENDING_DIVERGENCE.with(|p| p.borrow_mut().take());
-}
-
-fn engine_flag(name: &str) -> bool {
-    crate::platform::env::var(name)
-        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}
-
-/// Decide whether a failed VM handler may be retried on the tree-walker.
-///
-/// Normally it may: the VM either refused the code or blew up before doing
-/// anything observable, and re-running on the interpreter is what makes the
-/// fallback invisible. The exception is a handler that already **committed a
-/// transaction** — `Model.transaction { ... }` and the `grouped` block form now
-/// run on the VM, so a commit can land and a later `EngineFallback` in the same
-/// handler can still demote it. Re-running then repeats the committed writes
-/// (the order is created twice). Returns `Some(response)` when the retry must
-/// be suppressed; the handler is blacklisted by the caller, so the *next*
-/// request runs on the interpreter from a clean slate.
-fn no_retry_after_commit(
-    handler: &str,
-    err: &RuntimeError,
-    request_data: &RequestData,
-) -> Option<ResponseData> {
-    if !crate::interpreter::builtins::model::crud::had_durable_commit() {
-        return None;
-    }
-    // A raised 404/403/halt is a deliberate outcome, not a failure to re-drive.
-    if let Some(resp) = raised_response(err) {
-        return Some(resp);
-    }
-    let request_id = Uuid::new_v4().to_string();
-    let error_msg = err.to_string();
-    eprintln!(
-        "[soli engine] handler '{handler}' failed after committing a transaction on the VM \
-         — not retrying on the interpreter (that would repeat the committed writes)"
-    );
-    error_logging::log_production_error(
-        &request_id,
-        request_data,
-        &error_msg,
-        &[],
-        None,
-        Some(&err.exception_type()),
-    );
-    Some(panic_response())
 }
 
 /// Listen for `SIGTERM`/`SIGINT` and drive the drain sequence.
@@ -5406,217 +5050,80 @@ fn call_handler(
         _ => true,
     };
 
-    // Reserved for handlers that must never run on the VM. Job code no longer
-    // arrives over HTTP (the engine runs it on the pool's interpreters), so no
-    // handler currently needs the override.
-    let force_interpreter = false;
-
-    // Try VM execution in production mode for function-based handlers
-    if let Some(ref mut vm) = vm {
-        if !force_interpreter && !vm.failed_handlers.contains(handler_name) {
-            if let Ok(ref handler_value) = handler_result {
-                // Arm the durable-commit tripwire for this attempt: if the VM
-                // run commits a transaction and *then* fails, the fallback
-                // below must not re-run the handler.
-                crate::interpreter::builtins::model::crud::clear_durable_commit();
-                let call_result = if handler_wants_request {
-                    vm.call_value_direct_one(
-                        handler_value.clone(),
-                        request_hash.clone(),
-                        Span::default(),
-                    )
-                } else {
-                    vm.call_value_direct(handler_value.clone(), &[], Span::default())
-                };
-                match call_result {
-                    Ok(result) => {
-                        vm.reset();
-                        let (status, headers, body) = extract_response(result);
-                        return ResponseData {
-                            status,
-                            headers,
-                            body,
-                        };
-                    }
-                    Err(err) => {
-                        // A deliberate 404/403/halt is the answer, not a VM
-                        // failure: demoting the handler would move it to the
-                        // tree-walker for good, and re-running it would repeat
-                        // whatever it did before raising.
-                        if let Some(resp) = raised_response(&err) {
-                            vm.reset();
-                            return resp;
-                        }
-                        // A `debug()` breakpoint is intentional: render the
-                        // debug page directly without demoting or re-running.
-                        if err.is_breakpoint() {
-                            vm.reset();
-                            let stack_trace: Vec<String> = err
-                                .breakpoint_stack_trace()
-                                .map(|st| st.to_vec())
-                                .unwrap_or_default();
-                            let request_id = Uuid::new_v4().to_string();
-                            return error_response::handler_failure(
-                                dev_mode,
-                                interpreter,
-                                request_data,
-                                &err.to_string(),
-                                &stack_trace,
-                                err.breakpoint_env_json(),
-                                &request_id,
-                                true,
-                                Some(&err.exception_type()),
-                                err.code(),
-                            );
-                        }
-                        // The handler budget ran out: not a VM gap. A re-run
-                        // on the tree-walker would start the request over
-                        // past its deadline, and demoting would move the
-                        // handler there for good. Answer the timeout.
-                        let timed_out = crate::interpreter::deadline::exhausted();
-                        // A handler the VM loaded has no tree-walker body:
-                        // its error is the answer, as a timeout's is.
-                        let bytecode = matches!(handler_value, Value::VmClosure(_));
-                        let verdict = if timed_out || bytecode {
-                            VmFailure::Answer
-                        } else {
-                            vm_failure_verdict(HandlerKind::Action, handler_name, &err)
-                        };
-                        if verdict.demotes() {
-                            vm.failed_handlers.insert(handler_name.to_string());
-                        }
-                        let vm_error_ctx = if !verdict.reruns() {
-                            let stack_trace = err
-                                .breakpoint_stack_trace()
-                                .map(|st| st.to_vec())
-                                .unwrap_or_else(|| vm.debug_stack_trace());
-                            let env_json = err
-                                .breakpoint_env_json()
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| vm.serialize_environment_for_debug());
-                            Some((stack_trace, env_json))
-                        } else {
-                            None
-                        };
-                        vm.reset();
-                        if !timed_out {
-                            if let Some(resp) =
-                                no_retry_after_commit(handler_name, &err, request_data)
-                            {
-                                return resp;
-                            }
-                        }
-                        // A timeout, or an error both engines were seen to
-                        // raise: the VM's error is the answer.
-                        if let Some((stack_trace, env_json)) = vm_error_ctx {
-                            let request_id = Uuid::new_v4().to_string();
-                            return error_response::handler_failure(
-                                dev_mode,
-                                interpreter,
-                                request_data,
-                                &err.to_string(),
-                                &stack_trace,
-                                Some(&env_json),
-                                &request_id,
-                                false,
-                                Some(&err.exception_type()),
-                                err.code(),
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Push stack frame for the handler (source path will be set from the function when called)
-    interpreter.push_frame(handler_name, crate::span::Span::new(0, 0, 1, 1), None);
-
-    match handler_result {
-        Ok(handler_value) => {
-            let args = if handler_wants_request {
-                vec![request_hash]
-            } else {
-                Vec::new()
-            };
-            let outcome = interpreter.call_value(handler_value, args, Span::default());
-            // The VM failed where the tree-walker succeeds: the VM's gap, so
-            // the handler leaves it. A failure both engines share does not.
-            if settle_engine_divergence(tree_walker_answered(&outcome)) {
-                if let Some(vm) = vm {
-                    vm.failed_handlers.insert(handler_name.to_string());
-                }
-            }
-            match outcome {
-                Ok(result) => {
-                    interpreter.pop_frame();
-                    let (status, headers, body) = extract_response(result);
-                    ResponseData {
-                        status,
-                        headers,
-                        body,
-                    }
-                }
-                Err(e) => {
-                    if let Some(resp) = raised_response(&e) {
-                        interpreter.pop_frame();
-                        return resp;
-                    }
-                    // Capture environment BEFORE popping the frame so local
-                    // variables of the failing call are still visible.
-                    let captured_env = if e.breakpoint_env_json().is_none() {
-                        Some(interpreter.serialize_environment_for_debug())
-                    } else {
-                        None
-                    };
-                    interpreter.pop_frame();
-                    let stack_trace: Vec<String> = e
-                        .breakpoint_stack_trace()
-                        .map(|st| st.to_vec())
-                        .unwrap_or_else(|| interpreter.get_stack_trace());
-                    let env_json: Option<String> = e
-                        .breakpoint_env_json()
-                        .map(|s| s.to_string())
-                        .or(captured_env);
-                    let request_id = Uuid::new_v4().to_string();
-                    error_response::handler_failure(
-                        dev_mode,
-                        interpreter,
-                        request_data,
-                        &e.to_string(),
-                        &stack_trace,
-                        env_json.as_deref(),
-                        &request_id,
-                        e.is_breakpoint(),
-                        Some(&e.exception_type()),
-                        e.code(),
-                    )
-                }
-            }
-        }
+    let handler_value = match handler_result {
+        Ok(handler_value) => handler_value,
         Err(e) => {
-            let captured_env = Some(interpreter.serialize_environment_for_debug());
-            interpreter.pop_frame();
-            // This error is a String from resolve_handler, no captured
-            // stack trace — use whatever the interpreter still holds.
-            let stack_trace = interpreter.get_stack_trace();
             let request_id = Uuid::new_v4().to_string();
-            error_response::handler_failure(
+            return error_response::handler_failure(
                 dev_mode,
                 interpreter,
                 request_data,
                 &e.to_string(),
-                &stack_trace,
-                captured_env.as_deref(),
+                &[],
+                None,
                 &request_id,
                 // `e` is the `String` `resolve_handler` returns; a breakpoint
                 // cannot arrive through it.
                 false,
                 None,
                 None,
-            )
+            );
         }
+    };
+    crate::interpreter::builtins::model::crud::clear_durable_commit();
+    let call = |vm: &mut crate::vm::Vm| {
+        let call_result = if handler_wants_request {
+            vm.call_value_direct_one(handler_value.clone(), request_hash.clone(), Span::default())
+        } else {
+            vm.call_value_direct(handler_value.clone(), &[], Span::default())
+        };
+        let context = call_result.as_ref().err().map(|err| {
+            let stack_trace = err
+                .breakpoint_stack_trace()
+                .map(|st| st.to_vec())
+                .unwrap_or_else(|| vm.debug_stack_trace());
+            let env_json = err
+                .breakpoint_env_json()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| vm.serialize_environment_for_debug());
+            (stack_trace, env_json)
+        });
+        vm.reset();
+        (call_result, context)
+    };
+    let (call_result, context) = match vm {
+        Some(vm) => call(vm),
+        None => crate::vm::ambient::with_vm(call),
+    };
+    let err = match call_result {
+        Ok(result) => {
+            let (status, headers, body) = extract_response(result);
+            return ResponseData {
+                status,
+                headers,
+                body,
+            };
+        }
+        Err(err) => err,
+    };
+    // A deliberate 404/403/halt is the answer.
+    if let Some(resp) = raised_response(&err) {
+        return resp;
     }
+    let (stack_trace, env_json) = context.unwrap_or_default();
+    let request_id = Uuid::new_v4().to_string();
+    error_response::handler_failure(
+        dev_mode,
+        interpreter,
+        request_data,
+        &err.to_string(),
+        &stack_trace,
+        Some(&env_json),
+        &request_id,
+        err.is_breakpoint(),
+        Some(&err.exception_type()),
+        err.code(),
+    )
 }
 
 /// Call an OOP controller action (controller#action).
@@ -5845,12 +5352,6 @@ fn call_oop_controller_action(
     Some(response)
 }
 
-thread_local! {
-    /// Scratch buffer for the "Class#method" key probed against
-    /// `Vm::failed_handlers` in [`call_class_method`].
-    static HANDLER_KEY_BUF: RefCell<String> = RefCell::new(String::with_capacity(64));
-}
-
 /// A VM error that is the action's answer, given the stack the tree-walker's
 /// run of the action would have reported: the action's frame
 /// (`Class#action at <file>:<line>`) and the environment the caller would
@@ -5886,7 +5387,7 @@ fn with_action_frame(
 /// Call a method on a class instance.
 fn call_class_method(
     interpreter: &mut Interpreter,
-    mut vm: Option<&mut crate::vm::Vm>,
+    vm: Option<&mut crate::vm::Vm>,
     class: &Rc<crate::interpreter::value::Class>,
     instance: &Value,
     method_name: &str,
@@ -5920,180 +5421,31 @@ fn call_class_method(
         vm.reset();
         return result;
     }
-    // Look up the method in the class (walks inheritance chain)
+    // A method parsed from source (not compiled with its file): compiled on
+    // first call and run on the VM, its error the answer.
     if let Some(method) = class.find_method(method_name) {
-        let method_span = method
-            .span
-            .unwrap_or_else(|| crate::span::Span::new(0, 0, 1, 1));
-
-        // Try VM execution in production mode
-        if let Some(vm) = vm.as_deref_mut() {
-            // Probe the demotion set without allocating the "Class#method"
-            // key on every request: the set is empty on a healthy worker, and
-            // otherwise the key is built into a reused per-thread buffer.
-            let demoted = !vm.failed_handlers.is_empty()
-                && HANDLER_KEY_BUF.with(|buf| {
-                    let mut buf = buf.borrow_mut();
-                    buf.clear();
-                    buf.push_str(&class.name);
-                    buf.push('#');
-                    buf.push_str(method_name);
-                    vm.failed_handlers.contains(buf.as_str())
-                });
-            // Every action runs on the VM, with or without a `(req)` parameter;
-            // a zero-parameter action (`def index`) reads the request through
-            // the `req` global the worker publishes. 2.4.0 tried this and
-            // actions failed in production: an action that errors on the VM is
-            // re-run on the tree-walker below, *unless it has already written*
-            // (`clear_durable_commit`), and then it answers 500. Zero-parameter
-            // actions are most of an app and write early, so every VM gap after
-            // a write surfaced — a bare `name = value` (optional `let`, now
-            // compiled), then model-instance members the VM did not resolve
-            // (relations, an unset `_errors`, now delegated to the tree-walker's
-            // resolver).
-            if !demoted {
-                crate::interpreter::builtins::model::crud::clear_durable_commit();
-                let action_arg = (!method.params.is_empty()).then(|| request_hash.clone());
-                match vm.call_method_bound(&method, instance.clone(), action_arg, Span::default()) {
-                    Ok(result) => {
-                        vm.reset();
-                        return Ok(result);
-                    }
-                    Err(err) => {
-                        // Deliberate 404/403/halt or `debug()` breakpoint: the
-                        // caller renders it directly. No demotion, no re-run.
-                        if raised_response(&err).is_some() || err.is_breakpoint() {
-                            vm.reset();
-                            return Err(err);
-                        }
-                        // The handler budget ran out (see `call_handler`):
-                        // no demotion, no re-run on the tree-walker.
-                        if crate::interpreter::deadline::exhausted() {
-                            let vm_env = Some(vm.serialize_environment_for_debug());
-                            vm.reset();
-                            return Err(with_action_frame(
-                                interpreter,
-                                err,
-                                class,
-                                method_name,
-                                &method,
-                                vm_env,
-                            ));
-                        }
-                        // Demoted now only when the VM refused the action or
-                        // it wrote first; otherwise the re-run below decides.
-                        let handler_key = format!("{}#{}", class.name, method_name);
-                        let verdict = vm_failure_verdict(HandlerKind::Action, &handler_key, &err);
-                        if verdict.demotes() {
-                            vm.failed_handlers.insert(handler_key);
-                        }
-                        let vm_env = if !verdict.reruns() {
-                            Some(vm.serialize_environment_for_debug())
-                        } else {
-                            None
-                        };
-                        vm.reset();
-                        // Written already — re-running the action on the
-                        // tree-walker would repeat the write (see
-                        // `no_retry_after_commit`) — or an error both engines
-                        // were seen to raise: the VM's error is the answer.
-                        if !verdict.reruns() {
-                            return Err(with_action_frame(
-                                interpreter,
-                                err,
-                                class,
-                                method_name,
-                                &method,
-                                vm_env,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Interpreter fallback path
-        interpreter.push_frame(
-            &format!("{}#{}", class.name, method_name),
-            method_span,
-            method.source_path.clone(),
-        );
-
-        // Set current source path for proper error location tracking
-        if let Some(ref source_path) = method.source_path {
-            interpreter.set_source_path(std::path::PathBuf::from(source_path));
-        }
-
-        // Bind `this` to the instance by wrapping the method's closure.
-        // Mirrors the dispatch pattern in interpreter/executor/access/member.rs.
-        let bound_method = {
-            let mut bound_env =
-                crate::interpreter::environment::Environment::for_call(method.closure.clone());
-            bound_env.define("this".to_string(), instance.clone());
-            Rc::new(crate::interpreter::value::Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: true,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: method.defining_superclass.clone(),
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            })
+        crate::interpreter::builtins::model::crud::clear_durable_commit();
+        let action_arg = (!method.params.is_empty()).then(|| request_hash.clone());
+        let call = |vm: &mut crate::vm::Vm| {
+            let result =
+                vm.call_method_bound(&method, instance.clone(), action_arg, Span::default());
+            let vm_env = result
+                .is_err()
+                .then(|| vm.serialize_environment_for_debug());
+            vm.reset();
+            (result, vm_env)
         };
-
-        // Only pass the request hash if the action expects a parameter (e.g. `def index(req)`).
-        // Zero-arg actions get `req` implicitly via the global, so don't pass it as an argument.
-        let action_args: Vec<Value> = if method.params.is_empty() {
-            vec![]
-        } else {
-            vec![request_hash.clone()]
+        let (result, vm_env) = match vm {
+            Some(vm) => call(vm),
+            None => crate::vm::ambient::with_vm(call),
         };
-        let result =
-            interpreter.call_value(Value::Function(bound_method), action_args, method_span);
-        // The VM failed where the tree-walker succeeds: the VM's gap, so the
-        // action leaves it. A failure both engines share leaves it there.
-        if settle_engine_divergence(tree_walker_answered(&result)) {
-            if let Some(vm) = vm {
-                vm.failed_handlers
-                    .insert(format!("{}#{}", class.name, method_name));
+        result.map_err(|err| {
+            if raised_response(&err).is_some() || err.is_breakpoint() {
+                err
+            } else {
+                with_action_frame(interpreter, err, class, method_name, &method, vm_env)
             }
-        }
-
-        // Capture environment BEFORE popping frame so we preserve local variables for debugging
-        let result = match result {
-            Ok(v) => Ok(v),
-            Err(e) => {
-                // If error already has env (breakpoint or WithEnv), keep it; otherwise capture.
-                //
-                // A `Thrown` is deliberately NOT exempt here, unlike at the two
-                // interpreter sites that preserve a throw in flight. This is the
-                // controller-action boundary: an error arriving here escaped every
-                // `catch` in user code, so nothing downstream will unwrap the value,
-                // and flattening it to its message is what the dev error page wants.
-                // Exempting it would cost those locals and buy nothing.
-                // A `DomainError` is kept whole too: it is a response (422),
-                // not a failure to debug.
-                if e.breakpoint_env_json().is_some() || domain_error_parts(&e).is_some() {
-                    Err(e)
-                } else {
-                    let env_json = interpreter.serialize_environment_for_debug();
-                    let stack_trace = interpreter.get_stack_trace();
-                    Err(RuntimeError::with_env_from(&e, env_json, stack_trace))
-                }
-            }
-        };
-
-        interpreter.pop_frame();
-
-        result
+        })
     } else {
         Err(RuntimeError::General {
             message: format!(
@@ -7633,388 +6985,6 @@ end
 
         assert_eq!(result, Value::Int(99));
     }
-
-    /// `class_name` from `source`, an instance of it, and a production
-    /// worker's VM: the natives in `globals` are defined first, then every
-    /// global of the interpreter is copied into the VM, as `worker_loop` does.
-    fn served_class(
-        source: &str,
-        class_name: &str,
-        globals: Vec<(&str, Value)>,
-    ) -> (
-        Interpreter,
-        Rc<crate::interpreter::value::Class>,
-        Value,
-        crate::vm::Vm,
-    ) {
-        use crate::interpreter::value::Instance;
-        let mut interpreter = Interpreter::new();
-        for (name, value) in globals {
-            interpreter
-                .environment
-                .borrow_mut()
-                .define(name.to_string(), value);
-        }
-        let tokens = crate::lexer::Scanner::new(source).scan_tokens().unwrap();
-        let program = crate::parser::Parser::new(tokens).parse().unwrap();
-        interpreter.interpret(&program).unwrap();
-        let Some(Value::Class(class_rc)) = interpreter.environment.borrow().get(class_name) else {
-            panic!("{class_name} did not resolve to a class");
-        };
-        let mut vm = crate::vm::Vm::new();
-        for (name, value) in interpreter.environment.borrow().get_all_bindings() {
-            vm.globals.insert(name, value);
-        }
-        let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class_rc.clone()))));
-        (interpreter, class_rc, instance, vm)
-    }
-
-    /// A native that fails on its first call and answers 7 after, and how
-    /// many times it was called.
-    fn fails_once() -> (Value, Rc<std::cell::Cell<u32>>) {
-        let calls = Rc::new(std::cell::Cell::new(0));
-        let counter = calls.clone();
-        let native = crate::interpreter::value::NativeFunction::new("flaky", Some(0), move |_| {
-            counter.set(counter.get() + 1);
-            if counter.get() == 1 {
-                Err("the first call fails".to_string())
-            } else {
-                Ok(Value::Int(7))
-            }
-        });
-        (Value::NativeFunction(native), calls)
-    }
-
-    fn empty_request() -> Value {
-        Value::Hash(Rc::new(RefCell::new(HashPairs::default())))
-    }
-
-    /// An error both engines raise is the app's own: a `throw`, a nil read
-    /// from a missing parameter. It used to demote the action for the rest of
-    /// the worker's life, so one bad request moved it to the slower engine for
-    /// good (3.2x on a compute-heavy action). The re-run still answers the
-    /// request; the action stays on the VM.
-    #[test]
-    fn an_error_both_engines_raise_keeps_the_action_on_the_vm() {
-        for (body, message) in [
-            ("throw \"bad input\"", "bad input"),
-            ("let q = null\n        return q.length", "length"),
-        ] {
-            let source =
-                format!("class Boom {{\n    fn action(req) {{\n        {body}\n    }}\n}}");
-            let (mut interpreter, class_rc, instance, mut vm) =
-                served_class(&source, "Boom", Vec::new());
-            let err = call_class_method(
-                &mut interpreter,
-                Some(&mut vm),
-                &class_rc,
-                &instance,
-                "action",
-                &empty_request(),
-            )
-            .expect_err("the action fails on both engines");
-            assert!(err.to_string().contains(message), "{body}: {err}");
-            assert!(
-                !vm.failed_handlers.contains("Boom#action"),
-                "{body}: an app error must not move the action off the VM"
-            );
-        }
-    }
-
-    /// A failure the tree-walker does not reproduce is the VM's own — a gap,
-    /// or a transient error the re-run did not hit. The re-run answers the
-    /// request, and the action leaves the VM, as before.
-    #[test]
-    fn a_failure_only_the_vm_hits_demotes_the_action() {
-        // A divergence is a hard stop under the strict flag: it would end
-        // this test binary.
-        if engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
-            return;
-        }
-        let (flaky, calls) = fails_once();
-        let source = "class Flaky {\n    fn action(req) {\n        return flaky()\n    }\n}";
-        let (mut interpreter, class_rc, instance, mut vm) =
-            served_class(source, "Flaky", vec![("flaky", flaky)]);
-        let result = call_class_method(
-            &mut interpreter,
-            Some(&mut vm),
-            &class_rc,
-            &instance,
-            "action",
-            &empty_request(),
-        )
-        .expect("the tree-walker's re-run answers");
-        assert_eq!(result, Value::Int(7));
-        assert_eq!(calls.get(), 2, "once on the VM, once on the re-run");
-        assert!(vm.failed_handlers.contains("Flaky#action"));
-    }
-
-    /// An action that wrote before failing is not re-run (the write would
-    /// happen twice), so nothing tells a VM gap from the app's error. It is
-    /// demoted, as before: a VM gap after a write costs one 500 per worker,
-    /// not one per request.
-    #[test]
-    fn an_action_that_wrote_before_failing_is_demoted_without_a_rerun() {
-        let writes = Rc::new(std::cell::Cell::new(0));
-        let counter = writes.clone();
-        let write = crate::interpreter::value::NativeFunction::new("record", Some(0), move |_| {
-            counter.set(counter.get() + 1);
-            crate::interpreter::builtins::model::crud::mark_durable_write();
-            Ok(Value::Null)
-        });
-        let source =
-            "class Writer {\n    fn action(req) {\n        record()\n        throw \"after the write\"\n    }\n}";
-        let (mut interpreter, class_rc, instance, mut vm) = served_class(
-            source,
-            "Writer",
-            vec![("record", Value::NativeFunction(write))],
-        );
-        let err = call_class_method(
-            &mut interpreter,
-            Some(&mut vm),
-            &class_rc,
-            &instance,
-            "action",
-            &empty_request(),
-        )
-        .expect_err("the VM's error is the answer");
-        assert!(err.to_string().contains("after the write"), "{err}");
-        assert_eq!(writes.get(), 1, "a re-run would have repeated the write");
-        assert!(vm.failed_handlers.contains("Writer#action"));
-    }
-
-    /// The rule itself, without a construct the compiler still has to refuse:
-    /// a refusal demotes at once; any other error is noted and demotes only
-    /// when the re-run answers; a note is settled once, and an error the
-    /// re-run raised too is answered from the VM the next time.
-    #[test]
-    fn a_refusal_demotes_at_once_and_other_errors_wait_for_the_rerun() {
-        // A refusal and a divergence are both hard stops under the strict
-        // flag: they would end this test binary.
-        if engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
-            return;
-        }
-        forget_settled_app_errors();
-        crate::interpreter::builtins::model::crud::clear_durable_commit();
-        let refusal = RuntimeError::EngineFallback(
-            "a construct the VM cannot run".to_string(),
-            Span::default(),
-        );
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#refused", &refusal),
-            VmFailure::DemoteAndRerun
-        );
-        assert!(
-            !settle_engine_divergence(true),
-            "a refusal leaves nothing for the re-run to settle"
-        );
-
-        let thrown = RuntimeError::Thrown {
-            value: Value::String("bad input".into()),
-            span: Span::default(),
-        };
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#thrown", &thrown),
-            VmFailure::Rerun
-        );
-        assert!(
-            !settle_engine_divergence(false),
-            "the re-run failed too: the app's own error"
-        );
-        assert!(!settle_engine_divergence(true), "a note is settled once");
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#thrown", &thrown),
-            VmFailure::Answer,
-            "the same error again is answered without a re-run"
-        );
-        let other = RuntimeError::Thrown {
-            value: Value::String("another error".into()),
-            span: Span::default(),
-        };
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#thrown", &other),
-            VmFailure::Rerun,
-            "a new error of the handler is re-run: it may be a VM gap"
-        );
-        assert!(!settle_engine_divergence(false));
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Middleware, "Probe#thrown", &thrown),
-            VmFailure::Rerun,
-            "a middleware of the same name has verdicts of its own"
-        );
-        let _ = settle_engine_divergence(false);
-
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#flaky", &thrown),
-            VmFailure::Rerun
-        );
-        assert!(
-            settle_engine_divergence(true),
-            "the re-run succeeded where the VM failed"
-        );
-
-        forget_settled_app_errors();
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Probe#thrown", &thrown),
-            VmFailure::Rerun,
-            "a code reload forgets the verdicts"
-        );
-        let _ = settle_engine_divergence(false);
-        forget_settled_app_errors();
-    }
-
-    /// A handler whose errors carry request data (`"no user 42"`) settles one
-    /// message at a time; past a handful, every error of it is its own, so
-    /// each new value does not cost a re-run.
-    #[test]
-    fn a_handler_with_many_distinct_app_errors_settles_as_a_whole() {
-        forget_settled_app_errors();
-        crate::interpreter::builtins::model::crud::clear_durable_commit();
-        let error = |n: usize| RuntimeError::Thrown {
-            value: Value::String(format!("no user {n}").into()),
-            span: Span::default(),
-        };
-        for n in 0..=MAX_SETTLED_ERRORS_PER_HANDLER {
-            assert_eq!(
-                vm_failure_verdict(HandlerKind::Action, "Users#show", &error(n)),
-                VmFailure::Rerun,
-                "message {n}"
-            );
-            assert!(!settle_engine_divergence(false));
-        }
-        assert_eq!(
-            vm_failure_verdict(HandlerKind::Action, "Users#show", &error(1000)),
-            VmFailure::Answer
-        );
-        forget_settled_app_errors();
-    }
-
-    /// The failure the review found (#643): an error both engines raise kept
-    /// the action on the VM — and re-ran it on the tree-walker on *every*
-    /// failing request, repeating whatever it did before the error. The
-    /// first failure is re-run and settles the error as the app's own; the
-    /// next ones are answered from the VM, the side effect running once each.
-    #[test]
-    fn an_app_error_is_rerun_once_then_answered_from_the_vm() {
-        forget_settled_app_errors();
-        let effects = Rc::new(std::cell::Cell::new(0));
-        let counter = effects.clone();
-        let effect = crate::interpreter::value::NativeFunction::new("effect", Some(0), move |_| {
-            counter.set(counter.get() + 1);
-            Ok(Value::Null)
-        });
-        let source =
-            "class Boom {\n    fn action(req) {\n        effect()\n        throw \"bad input\"\n    }\n}";
-        let (mut interpreter, class_rc, instance, mut vm) = served_class(
-            source,
-            "Boom",
-            vec![("effect", Value::NativeFunction(effect))],
-        );
-        for request in 1..=4 {
-            let err = call_class_method(
-                &mut interpreter,
-                Some(&mut vm),
-                &class_rc,
-                &instance,
-                "action",
-                &empty_request(),
-            )
-            .expect_err("the action fails on both engines");
-            assert!(err.to_string().contains("bad input"), "{request}: {err}");
-        }
-        assert_eq!(
-            effects.get(),
-            5,
-            "four requests on the VM, one re-run on the tree-walker for the first"
-        );
-        assert!(
-            !vm.failed_handlers.contains("Boom#action"),
-            "an app error must not move the action off the VM"
-        );
-        forget_settled_app_errors();
-    }
-
-    /// A settled app error answered from the VM is reported with the stack
-    /// its first occurrence (re-run on the tree-walker) had: the action's
-    /// frame. It was answered with no frame at all, so the log said
-    /// `<no stack frames captured>` and the error tracker, which groups by
-    /// message and innermost frame, filed one bug as two.
-    #[test]
-    fn a_settled_app_error_answered_from_the_vm_keeps_its_stack() {
-        forget_settled_app_errors();
-        let source = "class Boom {\n    fn action(req) {\n        throw \"bad input\"\n    }\n}";
-        let (mut interpreter, class_rc, instance, mut vm) = served_class(source, "Boom", vec![]);
-        let mut fingerprints = Vec::new();
-        for request in 1..=3 {
-            let err = call_class_method(
-                &mut interpreter,
-                Some(&mut vm),
-                &class_rc,
-                &instance,
-                "action",
-                &empty_request(),
-            )
-            .expect_err("the action fails on both engines");
-            let stack = err.breakpoint_stack_trace().unwrap_or(&[]).to_vec();
-            let frame = stack
-                .iter()
-                .rev()
-                .find(|frame| !frame.starts_with("Error:"))
-                .cloned()
-                .unwrap_or_default();
-            assert!(
-                frame.starts_with("Boom#action at "),
-                "request {request}: no action frame in {stack:?} ({err})"
-            );
-            fingerprints.push(error_tracker::fingerprint(&err.to_string(), &frame));
-        }
-        assert!(
-            fingerprints.iter().all(|fp| *fp == fingerprints[0]),
-            "one error, one group: {fingerprints:?}"
-        );
-        assert!(!vm.failed_handlers.contains("Boom#action"));
-        forget_settled_app_errors();
-    }
-
-    /// A re-run that answers with a deliberate response (`halt`, a `find`
-    /// miss, `forbidden()`) where the VM raised an error did what the VM
-    /// could not: an engine divergence, as a plain success is. It was read
-    /// as "both failed", so the VM gap stayed hidden, uncounted, and every
-    /// such request ran twice.
-    #[test]
-    fn a_rerun_that_halts_where_the_vm_failed_is_a_divergence() {
-        if engine_flag("SOLI_FAIL_ON_VM_DEMOTION") {
-            return;
-        }
-        forget_settled_app_errors();
-        let (flaky, calls) = fails_once();
-        let source =
-            "class Halter {\n    fn action(req) {\n        flaky()\n        halt(403, \"denied\")\n    }\n}";
-        let (mut interpreter, class_rc, instance, mut vm) =
-            served_class(source, "Halter", vec![("flaky", flaky)]);
-        let err = call_class_method(
-            &mut interpreter,
-            Some(&mut vm),
-            &class_rc,
-            &instance,
-            "action",
-            &empty_request(),
-        )
-        .expect_err("the re-run halts");
-        assert_eq!(
-            raised_response(&err).map(|r| r.status),
-            Some(403),
-            "the halt is the answer: {err}"
-        );
-        assert_eq!(calls.get(), 2, "once on the VM, once on the re-run");
-        assert!(
-            vm.failed_handlers.contains("Halter#action"),
-            "the VM failed where the tree-walker answered"
-        );
-        forget_settled_app_errors();
-    }
-
-    // SEC-014 — `check_csrf_origin` regression coverage.
 
     pub(super) fn make_headers(pairs: &[(&str, &str)]) -> hyper::HeaderMap {
         let mut h = hyper::HeaderMap::new();

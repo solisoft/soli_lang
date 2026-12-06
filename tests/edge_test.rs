@@ -457,8 +457,8 @@ fn boots_a_mounted_app_and_answers_requests() {
             assert!(mounted.get("error").is_none(), "{mounted}");
             let instance = mounted["instance"].clone();
             // Mounting renders the initial state ({id}) without calling the handler,
-            // as under `soli serve`.
-            assert!(instance["last_html"].as_str().unwrap().contains(r#"<span id="count"></span>"#), "{mounted}");
+            // as under `soli serve`: `count || 0` writes 0.
+            assert!(instance["last_html"].as_str().unwrap().contains(r#"<span id="count">0</span>"#), "{mounted}");
             assert!(mounted["messages"][0].as_str().unwrap().contains(r#""type":"Render""#), "{mounted}");
             let mut instance = instance;
             for expected in [1, 2] {

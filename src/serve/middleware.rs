@@ -705,45 +705,41 @@ fn invoke_middleware_with_frame(
         _ => true,
     };
 
-    let vm_attempt = match vm {
-        Some(vm) if !middleware_demoted(name) => call_on_vm(
+    let result = match vm {
+        Some(vm) => call_on_vm(
             vm,
             interpreter,
-            name,
             &handler,
             &request_hash,
             wants_request,
             span,
         ),
-        _ => VmAttempt::NotTried,
+        None => crate::vm::ambient::with_vm(|vm| {
+            call_on_vm(
+                vm,
+                interpreter,
+                &handler,
+                &request_hash,
+                wants_request,
+                span,
+            )
+        }),
     };
-    let result = match vm_attempt {
-        VmAttempt::Done(result) => result,
-        VmAttempt::NotTried | VmAttempt::FellBack => {
-            let fell_back = matches!(vm_attempt, VmAttempt::FellBack);
-            interpreter.push_frame(name, span, source_path.map(|s| s.to_string()));
-            if let Some(path) = source_path {
-                interpreter.set_source_path(PathBuf::from(path));
-            }
-            let args = if wants_request {
-                vec![request_hash]
-            } else {
-                interpreter
-                    .global_env()
-                    .borrow_mut()
-                    .define_or_update("req", request_hash);
-                Vec::new()
-            };
-            let result = interpreter.call_value(handler, args, span);
-            interpreter.pop_frame();
-            // The VM failed where the tree-walker succeeds: the VM's gap, so
-            // the middleware leaves it. A failure both engines share does not.
-            if fell_back && super::settle_engine_divergence(super::tree_walker_answered(&result)) {
-                demote_middleware(name);
-            }
-            result
+    // The VM's error carries no frame: give it the middleware's, with its
+    // file, as the error page and the log show it.
+    let result = result.map_err(|err| {
+        if err.breakpoint_stack_trace().is_some()
+            || super::raised_response(&err).is_some()
+            || err.is_breakpoint()
+        {
+            return err;
         }
-    };
+        interpreter.push_frame(name, span, source_path.map(str::to_string));
+        let stack_trace = interpreter.get_stack_trace();
+        interpreter.pop_frame();
+        let env_json = interpreter.serialize_environment_for_debug();
+        RuntimeError::with_env_from(&err, env_json, stack_trace)
+    });
 
     if let Some(start) = mw_start {
         let elapsed = start.elapsed();
@@ -757,62 +753,19 @@ fn invoke_middleware_with_frame(
     result
 }
 
-/// What running a middleware on the VM came to.
-enum VmAttempt {
-    /// No VM (dev mode), or this middleware was demoted earlier.
-    NotTried,
-    /// The VM's answer — including a raised `halt`/404/403, and a failure
-    /// after a durable commit, which must not run a second time.
-    Done(Result<Value, RuntimeError>),
-    /// The VM failed before doing anything durable: run it on the tree-walker.
-    FellBack,
-}
+/// Clear per-worker middleware VM caches on hot reload. Nothing is cached
+/// per worker since the tree-walker fallback went away.
+pub(super) fn reset_vm_state() {}
 
-thread_local! {
-    /// Middleware this worker moved off the VM — the VM refused it, failed
-    /// where the tree-walker then succeeded, or failed after a durable write
-    /// (`super::vm_failure_verdict`): run on the tree-walker from then on,
-    /// like a demoted action (`Vm::failed_handlers`). Kept apart so a
-    /// middleware and an action that share a name cannot demote each other.
-    static DEMOTED_MIDDLEWARE: std::cell::RefCell<ahash::AHashSet<String>> =
-        std::cell::RefCell::new(ahash::AHashSet::new());
-}
-
-fn middleware_demoted(name: &str) -> bool {
-    DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow().contains(name))
-}
-
-fn demote_middleware(name: &str) {
-    DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow_mut().insert(name.to_string()));
-}
-
-/// Clear per-worker middleware VM caches on hot reload so edited middleware
-/// is retried on the VM.
-pub(super) fn reset_vm_state() {
-    DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow_mut().clear());
-}
-
-/// Run a middleware on the VM, as production runs actions.
-///
-/// It used to go through the tree-walker every time: a one-line middleware
-/// (`req["started_at"] = DateTime.utc.to_unix`) cost 8% of a plaintext
-/// route's CPU, more than the action itself on the VM. The fallback rules are
-/// the action's (`call_handler`): a raised response is the answer, anything
-/// else re-runs the middleware on the tree-walker — unless the VM run already
-/// committed a transaction, where a re-run would repeat the write. It leaves
-/// the VM for good when the VM refused it, when it wrote before failing, or
-/// when the re-run answers (`super::vm_failure_verdict`); an error both
-/// engines raise (a `throw` on a bad header) keeps it on the VM, and is
-/// answered from the VM, without a re-run, the next time it happens.
+/// Run a middleware on the VM: its error is the answer.
 fn call_on_vm(
     vm: &mut crate::vm::Vm,
     interpreter: &mut Interpreter,
-    name: &str,
     handler: &Value,
     request_hash: &Value,
     wants_request: bool,
     span: Span,
-) -> VmAttempt {
+) -> Result<Value, RuntimeError> {
     crate::interpreter::builtins::model::crud::clear_durable_commit();
     let outcome = if wants_request {
         vm.call_value_direct_one(handler.clone(), request_hash.clone(), span)
@@ -825,29 +778,7 @@ fn call_on_vm(
         vm.call_value_direct(handler.clone(), &[], span)
     };
     vm.reset();
-    match outcome {
-        Ok(value) => VmAttempt::Done(Ok(value)),
-        Err(err) if super::raised_response(&err).is_some() || err.is_breakpoint() => {
-            VmAttempt::Done(Err(err))
-        }
-        // The handler budget ran out: no demotion, no re-run on the
-        // tree-walker (see `call_handler`).
-        Err(err) if crate::interpreter::deadline::exhausted() => VmAttempt::Done(Err(err)),
-        // A middleware the VM loaded has no tree-walker body: its error is
-        // the answer.
-        Err(err) if matches!(handler, Value::VmClosure(_)) => VmAttempt::Done(Err(err)),
-        Err(err) => {
-            let verdict = super::vm_failure_verdict(super::HandlerKind::Middleware, name, &err);
-            if verdict.demotes() {
-                demote_middleware(name);
-            }
-            // It wrote first, or both engines were seen to raise this error.
-            if !verdict.reruns() {
-                return VmAttempt::Done(Err(err));
-            }
-            VmAttempt::FellBack
-        }
-    }
+    outcome
 }
 
 /// Build a production 500 response for a middleware that returned an
@@ -1347,10 +1278,6 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("vm".into())));
-        assert!(
-            !middleware_demoted("mw"),
-            "a passing middleware stays on the VM"
-        );
     }
 
     #[test]
@@ -1376,7 +1303,6 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("global".into())));
-        assert!(!middleware_demoted("mw"));
     }
 
     #[test]
@@ -1400,10 +1326,6 @@ end
             false,
         );
         assert_eq!(body_of(&step), "slow down");
-        assert!(
-            !middleware_demoted("mw"),
-            "halt is an answer, not a VM failure"
-        );
 
         let (mut interpreter, handler, request) = middleware_from(
             r#"
@@ -1425,7 +1347,6 @@ end
             Step::Halt(response) => assert_eq!(response.status, 401),
             Step::Continue(_) => panic!("render_json must answer"),
         }
-        assert!(!middleware_demoted("mw"));
     }
 
     /// `Op::AutoInvoke` invokes zero-argument defs read without `()` natively
@@ -1455,7 +1376,6 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("called".into())));
-        assert!(!middleware_demoted("mw"));
     }
 
     #[test]
@@ -1486,7 +1406,6 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("called".into())));
-        assert!(!middleware_demoted("mw"));
     }
 
     /// A failure both engines share is the app's own: the re-run answers with
@@ -1542,61 +1461,10 @@ end
             Step::Halt(response) => assert_eq!(response.status, 500),
             Step::Continue(_) => panic!("an undefined function cannot pass"),
         }
-        assert!(
-            !middleware_demoted("mw"),
-            "an error both engines raise keeps the middleware on the VM"
-        );
     }
 
     /// A failure the tree-walker's re-run does not reproduce is the VM's: the
     /// re-run's answer goes on, and the middleware leaves the VM.
-    #[test]
-    fn a_middleware_only_the_vm_fails_is_demoted() {
-        // A divergence is a hard stop under the strict flag: it would end
-        // this test binary.
-        if crate::platform::env::var("SOLI_FAIL_ON_VM_DEMOTION")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        {
-            return;
-        }
-        let (mut interpreter, handler, request) = middleware_from(
-            r#"
-            fn mw(req) {
-                req["stamp"] = flaky()
-                return req
-            }
-        "#,
-        );
-        let calls = Rc::new(std::cell::Cell::new(0));
-        let counter = calls.clone();
-        let flaky = crate::interpreter::value::NativeFunction::new("flaky", Some(0), move |_| {
-            counter.set(counter.get() + 1);
-            if counter.get() == 1 {
-                Err("the first call fails".to_string())
-            } else {
-                Ok(Value::Int(7))
-            }
-        });
-        interpreter
-            .environment
-            .borrow_mut()
-            .define("flaky".to_string(), Value::NativeFunction(flaky));
-        let mut vm = vm_for(&interpreter);
-        let data = request_data();
-        let step = run(
-            &mut interpreter,
-            Some(&mut vm),
-            &data,
-            handler,
-            None,
-            request,
-            false,
-        );
-        assert_eq!(stamp_of(&step), Some(Value::Int(7)));
-        assert_eq!(calls.get(), 2, "once on the VM, once on the re-run");
-        assert!(middleware_demoted("mw"), "the VM's gap demotes it");
-    }
-
     fn body_of(step: &Step) -> String {
         match step {
             Step::Halt(response) => String::from_utf8_lossy(&response.body).to_string(),

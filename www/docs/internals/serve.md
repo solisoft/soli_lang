@@ -16,32 +16,14 @@ File: `src/serve/mod.rs`. Read it top-to-bottom once; it is the map.
 6. **DB** — `db::init_from_app_path`, `ensure_runtime_ready`.
 7. **Jail** — `File` and `Image` rooted at the app directory, on the [tenant](#tenants) rather than in a process-wide `OnceLock`.
 8. **Boot interpreter** — `Interpreter::new_for_serve()`, load models, controllers, routes, middleware. Then that interpreter is **dropped**; workers get their own copies.
-9. **Worker pool** — Hyper + tokio; each worker owns an engine (VM in production, interpreter in `--dev`).
+9. **Worker pool** — Hyper + tokio; each worker owns a VM.
 10. **Accept loop** — CSRF, static files, router, handler, `finish_response`.
 
-## Dual engine on the server
+## One engine on the server
 
-| Flag | Engine per worker |
-|---|---|
-| `--dev` | Tree-walk `Interpreter` (hot reload) |
-| production | Bytecode `Vm` after `warm_vm_handlers` |
+Every worker runs the bytecode `Vm`, in production and under `--dev` alike. `src/serve/engine_loader.rs` copies the builtin globals into it; app files load on it (`app_loader::load_on_vm`), and the framework's Soli preludes (routes DSL, mailer, policy, events, uploads, the job runners) load the same way.
 
-`src/serve/engine_loader.rs` copies builtin globals into the VM. A handler the compiler refuses is demoted to the interpreter (`SOLI_ENGINE_LOG=1` logs it). Any other VM error re-runs the request on the interpreter, unless the handler wrote first. The handler is demoted only if that re-run answers (it succeeds, or raises a deliberate 404/403/`halt`/`DomainError` — an engine divergence) or if it wrote first; an error both engines raise leaves it on the VM.
-
-### The demotion rule (`vm_failure_verdict`, `settle_engine_divergence`)
-
-Every kind of handler — an action (`call_handler`, `call_class_method`), a controller hook (`run_hook_on_vm`), a middleware (`middleware::call_on_vm`) — takes the same path when the VM fails it. A raised 404/403/`halt`/`DomainError` is the answer, and a request past its time budget (`deadline::exhausted()`) answers the timeout: neither is re-run nor demoted, ahead of everything below. Otherwise `vm_failure_verdict` returns one of four outcomes:
-
-| VM failure | Demoted | Re-run on the tree-walker |
-|---|---|---|
-| a refusal (`EngineFallback`), nothing written | yes | yes — it answers the request |
-| anything after a durable write (`crud::had_durable_commit`) | yes | no — the VM's error is the answer |
-| an error settled earlier as the app's own | no | no — the VM's error is the answer |
-| anything else | only if the re-run answers | yes — `settle_engine_divergence` decides |
-
-**The tripwire.** `crud::clear_durable_commit` arms it before each VM attempt; every write the framework makes on the app's behalf sets it: each write of the SQL facade (`db::sql`: insert, update, delete, `increment_field`, `execute_raw`, the bulk writes) and of the column facade (`db::columns`), SoliDB document writes, an SDBQL statement that writes (`crud::mark_if_sdbql_writes`, the scan `grouped` already used: `update_all`, `delete_all`, `db.query("INSERT …")`), a `Solidb` client write, a columnar insert, a prune, a job enqueue (`jobs::enqueue_doc`, any backend) and a delivered mail. A write inside a transaction marks at the commit; a job and a mail mark at once (`mark_durable_effect`), since a rollback takes neither back. The framework's own bookkeeping (the error tracker's and slow-query log's collections, the dev inbox, the operator notifier's mail, the `solidb` session driver's writes) runs `without_durable_mark`: a re-run writes the same session again, so `Session.set` before an app error must not demote the handler. Before, only model saves and bulk inserts marked, so an `increment` or a `perform_later` followed by an error was repeated by the re-run.
-
-**Settled verdicts.** When the re-run fails too, the error is the app's own: `settle_app_error` remembers the VM's error message for that handler (per kind, in a worker thread-local the coroutines share), and the next request failing with the same message is answered from the VM without a re-run. Without it every failing request ran the handler twice, once per engine, for the worker's life — repeating whatever it did before the error that no tripwire sees (outbound HTTP, a cache write, a push). A message that carries request data would re-run each new value once, so past eight messages every error of the handler counts as its own. A new message is re-run (below the cap), so a VM gap on another path of a settled handler is still caught; past the cap such a gap answers 500 from the VM where 2.29.3 would have demoted it. An error answered from the VM is reported with the action's frame (`with_action_frame`), the frame the tree-walker's run would have pushed, so the log has a location and the error tracker files every occurrence in one group. The verdicts are forgotten on a code reload (`forget_settled_app_errors`), and a re-run that ran out of time settles nothing.
+An action (`call_class_method`), a controller hook (`run_hook_on_vm`) and a middleware (`middleware::call_on_vm`) run on the worker's VM, or on the thread's ambient VM (`vm::ambient::with_vm`) where there is none (the edge, a test). A raised 404/403/`halt`/`DomainError` is the answer; any other error is the request's 500, reported with the handler's frame (`with_action_frame`, and the middleware's own frame with its file), so the log has a location and the error tracker files every occurrence in one group. Nothing is re-run on another engine and nothing is demoted: what the compiler refuses is an ordinary error ("the VM cannot compile …"), fixed in the compiler.
 
 ## Builtins: one registry per consumer, on purpose
 

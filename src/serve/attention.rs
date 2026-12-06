@@ -996,22 +996,6 @@ pub(crate) fn engine_items(events: &[EngineEvent], now: i64) -> Vec<Item> {
                     "the request got a 500 and the worker survived; the backtrace is on stderr",
                     if event.count == 1 { "panic" } else { "panics" },
                 ),
-                EngineKind::Refused => (
-                    Tier::Info,
-                    "A handler runs on the slower engine",
-                    "refused by the VM, it still answers on the interpreter",
-                    if event.count == 1 {
-                        "worker"
-                    } else {
-                        "workers"
-                    },
-                ),
-                EngineKind::Divergence => (
-                    Tier::Info,
-                    "The two engines disagree on a handler",
-                    "failed on the VM, then succeeded on the interpreter: a VM bug worth reporting",
-                    if event.count == 1 { "time" } else { "times" },
-                ),
             };
             let detail = if event.detail.is_empty() {
                 event.subject.clone()
@@ -1564,17 +1548,13 @@ mod tests {
             &[
                 event(EngineKind::Panic, NOW - 60),
                 event(EngineKind::Panic, NOW - 7_200),
-                event(EngineKind::Refused, NOW - 60),
                 event(EngineKind::Panic, NOW - 2 * 86_400),
             ],
             NOW,
         );
         assert_eq!(items[0].tier, Tier::Critical);
         assert_eq!(items[1].tier, Tier::Warning);
-        assert_eq!(items[2].title, "A handler runs on the slower engine");
-        assert_eq!(items[2].tier, Tier::Info, "the framework's to fix");
-        assert_eq!(items[2].detail, "reports#export \u{b7} unsupported opcode");
-        assert_eq!(items[3].tier, Tier::Info, "a panic two days ago is history");
+        assert_eq!(items[2].tier, Tier::Info, "a panic two days ago is history");
     }
 
     #[test]

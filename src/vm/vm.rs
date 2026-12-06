@@ -251,11 +251,6 @@ pub struct Vm {
     /// callbacks as they were.
     pub(crate) model_bodies:
         Vec<Option<crate::interpreter::builtins::model::callbacks::Declaration>>,
-    /// Handlers moved off the VM on this worker — skip VM for these and use
-    /// interpreter directly. The VM refused them, failed where the
-    /// tree-walker's re-run then succeeded, or failed after a durable write
-    /// (`serve::vm_failure_verdict`); an error both engines raise is not one.
-    pub failed_handlers: ahash::AHashSet<String>,
     /// Frame depth at which `run()` should stop. Bumped by native methods that
     /// need to synchronously invoke a user closure (e.g. array.map); `Op::Return`
     /// treats frames shrinking back to this depth as the exit condition.
@@ -825,7 +820,6 @@ impl Vm {
             tree_walk_env: None,
             template_names: None,
             model_bodies: Vec::new(),
-            failed_handlers: ahash::AHashSet::new(),
             return_depth: 0,
             check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
             publish_globals: false,
@@ -1198,7 +1192,7 @@ impl Vm {
                 .exception_handlers
                 .last()
                 .is_some_and(|handler| handler.frame_depth > self.return_depth);
-            if !catchable || err.is_engine_fallback() {
+            if !catchable {
                 // The frame that raised it is still on top: note its file for
                 // the code frame `soli run` draws (VM spans carry no file).
                 if let Some(frame) = self.frames.last() {
@@ -6141,9 +6135,9 @@ impl Vm {
                     }
                 }
                 Op::TemplateWrite(escaped) => {
-                    let value = self.stack.pop().unwrap();
-                    // A function written bare (`<%= current_user %>`) is called
-                    // by the tree-walker's renderer; leave that to it.
+                    let mut value = self.stack.pop().unwrap();
+                    // A function written bare (`<%= current_user %>`) is
+                    // called with no arguments, and its result written.
                     if matches!(
                         value,
                         Value::Function(_)
@@ -6151,10 +6145,11 @@ impl Vm {
                             | Value::VmClosure(_)
                             | Value::Method(_)
                     ) {
-                        return Err(RuntimeError::EngineFallback(
-                            "template wrote a function".to_string(),
-                            self.current_span(),
-                        ));
+                        let span = self.current_span();
+                        value = self.run_to_completion(|vm| {
+                            vm.push(value);
+                            vm.call_value(0, span)
+                        })?;
                     }
                     let value = self.text_of(value)?;
                     crate::template::renderer::write_value_to_output(
@@ -10226,8 +10221,7 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
         let module = Compiler::compile(&program).expect("compile error");
         let mut vm = Vm::new();
         vm.globals.insert("record".to_string(), owner);
-        vm.execute(&module.main)
-            .expect("try/rescue must not see EngineFallback");
+        vm.execute(&module.main).expect("the deletes run on the VM");
         crate::interpreter::executor::calls::cascade::clear_test_cascade_children();
         assert_eq!(vm.globals.get("x"), Some(&Value::String("start".into())));
         assert_eq!(vm.globals.get("y"), Some(&Value::Bool(true)));

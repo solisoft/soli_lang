@@ -43,7 +43,7 @@ impl ServedApp {
         };
         let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class.clone()))));
         let request = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
-        let result = call_class_method(
+        call_class_method(
             &mut self.interpreter,
             Some(&mut self.vm),
             &class,
@@ -51,13 +51,7 @@ impl ServedApp {
             action,
             &request,
         )
-        .unwrap_or_else(|e| panic!("{class_name}#{action} failed: {e}"));
-        assert!(
-            self.vm.failed_handlers.is_empty(),
-            "{class_name}#{action} was demoted to the tree-walker: {:?}",
-            self.vm.failed_handlers
-        );
-        result
+        .unwrap_or_else(|e| panic!("{class_name}#{action} failed: {e}"))
     }
 }
 
@@ -320,11 +314,6 @@ end
     };
     let err = result.expect_err("the action ran past its budget");
     assert!(err.to_string().contains("handler budget"), "{err}");
-    assert!(
-        app.vm.failed_handlers.is_empty(),
-        "a timeout demoted the action: {:?}",
-        app.vm.failed_handlers
-    );
     let hits = app.interpreter.environment.borrow().get("hits").unwrap();
     let Value::Array(hits) = hits else {
         panic!("hits is not an array: {hits:?}")

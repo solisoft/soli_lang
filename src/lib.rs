@@ -360,9 +360,8 @@ impl MigrationSession {
     }
 
     /// Run one migration's source in a fresh scope over the preamble on the
-    /// bytecode VM (falling back to the tree-walker only on compile refusal or
-    /// `EngineFallback`). With a `source_path`, its `import`s resolve against
-    /// the migration's directory.
+    /// bytecode VM. With a `source_path`, its `import`s resolve against the
+    /// migration's directory.
     pub(crate) fn run(
         &mut self,
         source: &str,
@@ -2129,9 +2128,6 @@ impl<'a> SpecRunner<'a> {
         };
         let result = vm.call_value_direct(rebound, &[], span);
         vm.reset();
-        if let Err(error::RuntimeError::EngineFallback(..)) = &result {
-            interpreter::builtins::test_progress::record_vm_refusal();
-        }
         result
     }
 }
@@ -3127,20 +3123,17 @@ blank = VmFinderMiss.find_by_()
 
     #[test]
     fn a_bad_dynamic_finder_call_is_an_error_not_a_demotion() {
-        let err = run_vm_err("class VmFinderArity < Model\nend\nVmFinderArity.find_by_email()\n");
-        assert!(!err.is_engine_fallback(), "{err}");
+        run_vm_err("class VmFinderArity < Model\nend\nVmFinderArity.find_by_email()\n");
 
         let err =
             run_vm_err("class VmFinderField < Model\nend\nVmFinderField.find_by_1email(\"a\")\n");
-        assert!(!err.is_engine_fallback(), "{err}");
         let message = err.to_string();
         assert!(message.contains("field name"), "{message}");
     }
 
     #[test]
     fn find_by_sql_runs_on_the_vm() {
-        let err = run_vm_err("class VmFinderSql < Model\nend\nVmFinderSql.find_by_sql(1)\n");
-        assert!(!err.is_engine_fallback(), "{err}");
+        run_vm_err("class VmFinderSql < Model\nend\nVmFinderSql.find_by_sql(1)\n");
     }
 }
 

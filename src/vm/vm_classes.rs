@@ -35,8 +35,7 @@ fn this_scans() -> usize {
 /// Members the tree-walker implements on a class value itself, rather than
 /// looking them up in the class's own method tables.
 ///
-/// Kept beside the `EngineFallback` that uses it so the two are read together;
-/// the authoritative implementations are in
+/// The authoritative implementations are in
 /// `interpreter::executor::access::member`'s `Value::Class` arm.
 /// `Class.define_method(name, body)` for both engines.
 ///
@@ -753,8 +752,7 @@ impl Vm {
             // `.count`, a scope) resolves through the tree-walker's
             // `query_builder_member_access`, the single definition of what a
             // builder answers, then auto-invokes zero-argument members as the
-            // tree-walker does. This used to be an `EngineFallback`: harmless
-            // before a write, a 500 after one.
+            // tree-walker does.
             Value::QueryBuilder(_) => self.query_builder_property(object, name, span),
             _ => Err(RuntimeError::no_such_property(
                 object.type_name().to_string(),

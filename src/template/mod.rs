@@ -28,7 +28,6 @@ use web_time::Instant;
 use crate::interpreter::value::{SoliStr, Value};
 use crate::serve::{vfs_exists, vfs_read_to_string};
 use parser::parse_template;
-use renderer::render_with_interpreter;
 use std::rc::Rc;
 use vm_template::ViewRender;
 
@@ -103,8 +102,6 @@ pub(crate) struct IncludeEntry {
     /// The app/views-relative name: `components/card`, `posts/_row`.
     pub(crate) resolved_name: String,
     pub(crate) path: Arc<PathBuf>,
-    /// `path` as the renderer's error messages print it.
-    path_str: String,
     pub(crate) nodes: Arc<Vec<parser::TemplateNode>>,
     pub(crate) is_component: bool,
     pub(crate) markdown: bool,
@@ -460,20 +457,13 @@ impl TemplateCache {
         // Get template from cache
         let nodes = self.get_or_load_template(template_path)?;
 
-        // Create partial renderer closure
-        let partial_renderer =
-            |name: &str, ctx: &Value| -> Result<String, String> { self.render_partial(name, ctx) };
-
         // One interpreter for the view and the layout. It goes back to the
         // pool when this render returns — the layout still reads it until then.
         // A view has the controller's `@ivars` in its data already.
         let mut interpreter = core_eval::template_interpreter(data, None);
 
-        // Render the view: compiled to the VM in production when it can be
-        // (`vm_template`), else on the tree-walker with the shared interpreter.
-        // What the compiled view assigned goes into that interpreter, where the
-        // layout reads it.
-        let content_before = vm_template::check_enabled().then(content_store::snapshot);
+        // Render the view on the VM. What it assigned goes into that
+        // interpreter's scope, where the layout reads it.
         let content = match vm_template::render_view(
             &nodes,
             data,
@@ -482,26 +472,6 @@ impl TemplateCache {
             self,
             template_path,
         ) {
-            ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
-                // The tree-walker renders the view again: its `content_for`
-                // blocks must not be captured a second time.
-                content_store::restore(content_before.flatten());
-                // Diagnostic (`SOLI_VM_VIEWS_CHECK=1`): render on the
-                // tree-walker too, report any difference, serve its output.
-                let tree = render_with_interpreter(
-                    &mut interpreter,
-                    &nodes,
-                    data,
-                    Some(&partial_renderer),
-                    Some(&template_path.to_string_lossy()),
-                )?;
-                vm_template::report_difference(
-                    &template_path.to_string_lossy(),
-                    &rendered.html,
-                    &tree,
-                );
-                tree
-            }
             ViewRender::Rendered(rendered) => {
                 for (name, value) in rendered.assigned {
                     core_eval::define_var(&mut interpreter, &name, value);
@@ -509,20 +479,6 @@ impl TemplateCache {
                 rendered.html
             }
             ViewRender::Failed(message) => return Err(message),
-            ViewRender::TreeWalker(vm_failure) => {
-                let html = render_with_interpreter(
-                    &mut interpreter,
-                    &nodes,
-                    data,
-                    Some(&partial_renderer),
-                    Some(&template_path.to_string_lossy()),
-                )?;
-                // It rendered where the VM failed: it keeps the tree-walker.
-                if let Some(vm_failure) = vm_failure {
-                    vm_failure.tree_walker_rendered();
-                }
-                html
-            }
         };
 
         // If the template is a markdown file, convert to HTML. Use the
@@ -551,7 +507,6 @@ impl TemplateCache {
                 &mut content,
                 data,
                 layout_name,
-                &partial_renderer,
             ),
             None => Ok(content),
         };
@@ -695,17 +650,9 @@ impl TemplateCache {
         let props_frame = (is_component && crate::serve::template_warnings::is_enabled())
             .then(crate::template::declared_props::push_frame);
 
-        let partial_renderer =
-            |n: &str, ctx: &Value| -> Result<String, String> { self.render_partial(n, ctx) };
-
-        // On the VM like a view (`vm_template`). Outside a view's lenient
-        // scope, `render_view` checks that every free variable is bound before
-        // running bytecode so undefined-variable errors still match the
-        // tree-walker.
-        let mut interpreter = core_eval::template_interpreter(data, inherited.clone());
-        let mut vm_failure = None;
-        let content_before = vm_template::check_enabled().then(content_store::snapshot);
-        let on_vm = match vm_template::render_view(
+        // On the VM like a view (`vm_template`).
+        let interpreter = core_eval::template_interpreter(data, inherited.clone());
+        let content = match vm_template::render_view(
             nodes,
             data,
             inherited.as_ref(),
@@ -713,41 +660,8 @@ impl TemplateCache {
             self,
             template_path,
         ) {
-            ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
-                content_store::restore(content_before.flatten());
-                let tree = render_with_interpreter(
-                    &mut interpreter,
-                    nodes,
-                    data,
-                    Some(&partial_renderer),
-                    Some(&entry.path_str),
-                )?;
-                vm_template::report_difference(&entry.path_str, &rendered.html, &tree);
-                Some(tree)
-            }
-            ViewRender::Rendered(rendered) => Some(rendered.html),
+            ViewRender::Rendered(rendered) => rendered.html,
             ViewRender::Failed(message) => return Err(message),
-            ViewRender::TreeWalker(failure) => {
-                vm_failure = failure;
-                None
-            }
-        };
-        let content = match on_vm {
-            Some(html) => html,
-            None => {
-                let html = render_with_interpreter(
-                    &mut interpreter,
-                    nodes,
-                    data,
-                    Some(&partial_renderer),
-                    Some(&entry.path_str),
-                )?;
-                // It rendered where the VM failed: it keeps the tree-walker.
-                if let Some(vm_failure) = vm_failure {
-                    vm_failure.tree_walker_rendered();
-                }
-                html
-            }
         };
 
         // Diff declared props against the data the component received; a declared
@@ -848,7 +762,6 @@ impl TemplateCache {
         let nodes = self.get_or_load_template(&path)?;
         let entry = Rc::new(IncludeEntry {
             markdown: is_markdown_template(&path),
-            path_str: path.to_string_lossy().into_owned(),
             reads_data: reads_its_data(&nodes),
             resolved_name,
             path,
@@ -906,7 +819,6 @@ impl TemplateCache {
         content: &mut String,
         data: &Value,
         layout_name: &str,
-        partial_renderer: &dyn Fn(&str, &Value) -> Result<String, String>,
     ) -> Result<String, String> {
         // Strip "layouts/" prefix if present to avoid double prefixing
         let layout_name = layout_name.trim_start_matches("layouts/");
@@ -938,44 +850,16 @@ impl TemplateCache {
         let result = match self.resolve_template_path(layout_key) {
             Ok(layout_path) => {
                 let layout_nodes = self.get_or_load_template(&layout_path)?;
-                let layout_path_str = layout_path.to_string_lossy();
-                let content_before = vm_template::check_enabled().then(content_store::snapshot);
-                let on_vm = vm_template::render_layout(
+                match vm_template::render_layout(
                     &layout_nodes,
                     data,
                     &interpreter.environment,
                     self,
                     &layout_path,
                     content,
-                );
-                let mut walk = || {
-                    layout::render_layout_with_interpreter(
-                        interpreter,
-                        &layout_nodes,
-                        content,
-                        data,
-                        Some(partial_renderer),
-                        Some(&layout_path_str),
-                    )
-                };
-                match on_vm {
-                    ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
-                        content_store::restore(content_before.flatten());
-                        let tree = walk()?;
-                        vm_template::report_difference(&layout_path_str, &rendered.html, &tree);
-                        Ok(tree)
-                    }
+                ) {
                     ViewRender::Rendered(rendered) => Ok(rendered.html),
                     ViewRender::Failed(message) => Err(message),
-                    ViewRender::TreeWalker(vm_failure) => {
-                        let html = walk()?;
-                        // It rendered where the VM failed: it keeps the
-                        // tree-walker.
-                        if let Some(vm_failure) = vm_failure {
-                            vm_failure.tree_walker_rendered();
-                        }
-                        Ok(html)
-                    }
                 }
             }
             Err(_) => {

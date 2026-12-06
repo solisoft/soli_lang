@@ -7,7 +7,6 @@ use crate::interpreter::builtins::template::inject_template_helpers;
 use crate::interpreter::value::{json_to_value_ref, value_to_json, HashKey, NativeFunction, Value};
 use crate::template::is_safe_template_name;
 use crate::template::parser::parse_template;
-use crate::template::renderer::render_nodes;
 use uuid::Uuid;
 
 use crate::serve::tenant::app_root as get_app_root;
@@ -154,7 +153,7 @@ pub fn render_component(component_name: &str, state: &JsonValue) -> Result<Strin
     // resolves assigns from *this* parent — and pop it when we leave so a
     // sibling `live_component` on the caller does not see our spec.
     push_live_parent(state.clone());
-    let rendered = render_nodes(&nodes, &data, None);
+    let rendered = crate::template::vm_template::render_nodes_on_vm(&nodes, &data);
     pop_live_parent();
     rendered
 }

@@ -116,7 +116,7 @@ Important `ExprKind` families (not exhaustive):
 
 `Argument` is `Positional(Expr) | Named(NamedArgument) | Block(Expr)` — named params and `do` blocks are first-class in the tree.
 
-The tree-walker **matches on `ExprKind`**. The VM **compiles** each variant to `Op`s. A new `ExprKind` without a compiler arm becomes an `EngineFallback` (handler silently runs on the interpreter in production after a failed compile). Prefer implementing both.
+The VM **compiles** each `ExprKind` variant to `Op`s. A new `ExprKind` without a compiler arm is a compile error ("the VM cannot compile …") wherever it is used: give it an arm.
 
 ---
 

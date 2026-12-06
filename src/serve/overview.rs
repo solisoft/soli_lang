@@ -1069,7 +1069,7 @@ mod tests {
             usage_stored: true,
             engine: vec![EngineEvent {
                 tenant: crate::serve::tenant::TenantId::PRIMARY,
-                kind: EngineKind::Refused,
+                kind: EngineKind::Panic,
                 subject: "reports#export".into(),
                 detail: "unsupported opcode".into(),
                 count: 1,
@@ -1189,7 +1189,7 @@ mod tests {
         assert!(!html.contains("Open errors"));
         assert!(!html.contains("id=\"usage-h\""));
         assert!(
-            !html.contains("slower engine"),
+            !html.contains("A handler panicked"),
             "engine events are the overview's own"
         );
         assert!(!html.contains("NoMethodError"));
@@ -1268,7 +1268,7 @@ mod tests {
             "<form method=\"post\" action=\"/__soli/jobs/job-1/retry\"><button class=\"ghost\" type=\"submit\">Retry</button></form>"
         ));
         assert!(html.contains("href=\"/__soli/slow_queries/fedcba9876543210\""));
-        assert!(html.contains("A handler runs on the slower engine"));
+        assert!(html.contains("A handler panicked"));
         assert!(
             html.contains("<span class=\"chip\">Traffic</span>"),
             "a slow route"

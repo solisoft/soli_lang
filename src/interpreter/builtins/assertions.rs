@@ -514,7 +514,6 @@ pub(crate) fn judge_raised(
     if assertion_failed()
         || crate::interpreter::builtins::test_dsl::not_run_marked()
         || error.is_breakpoint()
-        || error.is_engine_fallback()
     {
         return Err(error);
     }

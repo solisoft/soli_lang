@@ -53,8 +53,7 @@ impl Drop for ContentForFrame {
 /// concatenate in document order (Rails semantics). No-op when no frame is
 /// active (node-level rendering outside a `TemplateCache` render).
 /// The store's current contents, to put back with [`restore`].
-/// `SOLI_VM_VIEWS_CHECK` renders a view twice and must not capture its
-/// `content_for` blocks twice.
+/// A view that fails puts back what it captured.
 pub(crate) fn snapshot() -> Option<HashMap<String, String>> {
     CONTENT_FOR.with(|c| c.borrow().clone())
 }

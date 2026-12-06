@@ -17,10 +17,6 @@ const MAX_DETAIL_CHARS: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EngineKind {
-    /// The VM refused the handler; it runs on the tree-walker from now on.
-    Refused,
-    /// The handler failed on the VM and succeeded on the tree-walker.
-    Divergence,
     /// The handler panicked; the request got a 500 and the worker survived.
     Panic,
 }
@@ -118,16 +114,9 @@ mod tests {
     #[test]
     fn repeats_count_on_one_entry() {
         let mut events = Vec::new();
-        add(&mut events, T, EngineKind::Refused, "posts#show", "a", 10);
-        add(&mut events, T, EngineKind::Refused, "posts#show", "b", 20);
-        add(
-            &mut events,
-            T,
-            EngineKind::Divergence,
-            "posts#show",
-            "c",
-            30,
-        );
+        add(&mut events, T, EngineKind::Panic, "posts#show", "a", 10);
+        add(&mut events, T, EngineKind::Panic, "posts#show", "b", 20);
+        add(&mut events, T, EngineKind::Panic, "posts#index", "c", 30);
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].count, 2);
         assert_eq!((events[0].first_at, events[0].last_at), (10, 20));

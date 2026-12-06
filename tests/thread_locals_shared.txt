@@ -111,7 +111,6 @@ crates/soli-core/src/interpreter/value_stringify.rs SCRATCH
 src/serve/edge.rs APP
 src/serve/eui/tree.rs SCRATCH
 src/serve/mod.rs TOKIO_HANDLE
-src/serve/mod.rs HANDLER_KEY_BUF
 src/template/core_eval.rs BUILTINS_RC
 src/template/core_eval.rs INTERPRETER_POOL
 src/template/core_eval.rs INTERPRETER_POOL_GEN
@@ -134,8 +133,6 @@ crates/soli-core/src/regex_cache.rs LOCAL_CACHE
 crates/soli-core/src/error/mod.rs NATIVE_CAUSE
 src/serve/eui/tree.rs MEMOS
 src/serve/eui/tree.rs SWEEP
-src/serve/middleware.rs DEMOTED_MIDDLEWARE
-src/serve/mod.rs SETTLED_APP_ERRORS
 src/serve/mod.rs PASCAL_CASE_CACHE
 src/serve/static_files.rs STATIC_MISSES
 src/serve/static_files.rs CANONICAL

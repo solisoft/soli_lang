@@ -260,14 +260,6 @@ pub enum RuntimeError {
     #[error("Cannot instantiate '{0}' at {1}")]
     NotAClass(String, Span),
 
-    /// The VM deliberately refuses this operation so the serve-mode
-    /// interpreter fallback handles it (e.g. Model instance mutators, whose
-    /// lifecycle callbacks only fire in the tree-walker). NOT routed through
-    /// `try`/`rescue` handlers — a user-level catch must never swallow it,
-    /// or the fallback (and the callbacks) would be skipped.
-    #[error("{0} requires the interpreter at {1}")]
-    EngineFallback(String, Span),
-
     /// `break` in a block, leaving the block's call. The iterator that called
     /// the block (`each`, `map`, `times`…) stops and answers `nil`, as in
     /// Ruby (#651); it used to carry on with the next element, as `next`
@@ -552,7 +544,6 @@ impl RuntimeError {
             Self::IndexOutOfBounds { span, .. } => *span,
             Self::NoSuchProperty(info) => info.span,
             Self::NotAClass(_, span) => *span,
-            Self::EngineFallback(_, span) => *span,
             Self::BlockBreak(span) => *span,
             Self::Thrown { span, .. } => *span,
             Self::General { span, .. } => *span,
@@ -618,12 +609,6 @@ impl RuntimeError {
     /// is work thrown away — see the sites that call this.
     pub fn is_thrown(&self) -> bool {
         matches!(self, Self::Thrown { .. })
-    }
-
-    /// True when the VM deliberately punted this operation to the
-    /// tree-walking interpreter. Must bypass `try`/`rescue` routing.
-    pub fn is_engine_fallback(&self) -> bool {
-        matches!(self, Self::EngineFallback(..))
     }
 
     /// Get the environment JSON from a breakpoint or WithEnv error.
@@ -694,7 +679,7 @@ impl RuntimeError {
                 .exception_type
                 .clone()
                 .unwrap_or_else(|| classify_error_message(&capture.message).to_string()),
-            Self::EngineFallback(..) | Self::BlockBreak(_) | Self::General { .. } => {
+            Self::BlockBreak(_) | Self::General { .. } => {
                 classify_error_message(&self.to_string()).to_string()
             }
         }
@@ -729,7 +714,7 @@ impl RuntimeError {
                     }
                 })
             }
-            Self::EngineFallback(..) | Self::BlockBreak(_) | Self::Breakpoint(_) => None,
+            Self::BlockBreak(_) | Self::Breakpoint(_) => None,
         }
     }
 

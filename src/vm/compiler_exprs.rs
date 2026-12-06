@@ -655,7 +655,7 @@ impl Compiler {
         let ExprKind::StringLiteral(name) = &argument.kind else {
             return Ok(false);
         };
-        if self.template_mode || !matches!(function.as_str(), "defined" | "const_get") {
+        if !matches!(function.as_str(), "defined" | "const_get") {
             return Ok(false);
         }
         // Slots the compiler keeps for itself have no name, or one of these.
@@ -672,7 +672,9 @@ impl Compiler {
         };
         let hoisted = local.hoisted;
         let defined = function == "defined";
-        if defined && !hoisted {
+        // A view's names are its parameters, nil when its data lacks them:
+        // asked about, one is defined when it holds a value.
+        if defined && !hoisted && !self.template_mode {
             self.emit(Op::True, line);
             return Ok(true);
         }
