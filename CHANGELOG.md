@@ -7,6 +7,11 @@
 - **`"flow": true` on a PDF `image`** lays it out as a paragraph is laid out: on the next page when it does not fit, capped to the width left, with the cursor moved below it. Without it an image is placed and moves nothing, as before.
 
 ### Changed
+- **Execution is unified on the bytecode VM across development, tests, jobs, and CLI commands.**
+  - `soli serve --dev` runs handlers, middleware, hooks, and views on the VM (compiling lazily on first hit so boot and hot-reload stay instant, resyncing globals on reload, and capturing redacted VM locals and stack frames for `debug()` breakpoints, dev error pages, and `--inspect`).
+  - `soli test` defaults to `--engine vm` (`--engine tree` remains available as an explicit option), with `tests/vm-known-failures.txt` down to zero entries.
+  - Background job workers, `soli runner`, `soli db:seed`, `soli db:migrate`, `soli repl`, and standalone `render_partial` templates now run on the VM as well.
+  - Class-body DSL directives (`validates`, `column`, `enum_field`, `translate`, `table`, `timeseries`, `fulltext_index`, `state_machine`, `event`), `subscribe`/`publish` block handlers, `debug`/`Breakpoint`, model invariants and custom validation methods, and out-of-order named constructor arguments all execute natively on the VM; bare zero-argument helper/builtin reads in scripts and middleware no longer bypass the VM.
 - **`/__soli/tests` with hundreds of spec files**: the page lists the files by theme (their folder, or the first word of their name), with how many tests passed, failed or did not run, and shows a file's scenarios on its own page. A search box finds tests by words of their name, steps, file or ref, and tabs keep the failed, passed or not run ones. Each spec file is parsed once until it changes: on an application with 488 spec files the page went from 3.6 MB and 4.6 s to 196 KB and 15 ms.
 
 ## [3.1.0] - 2026-12-05
