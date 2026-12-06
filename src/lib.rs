@@ -114,6 +114,13 @@ pub fn install_runtime_hooks() {
         },
     });
     crate::db::install_hooks();
+    #[cfg(not(target_arch = "wasm32"))]
+    soli_platform::coop::set_hooks(soli_platform::coop::CoopHooks {
+        can_yield: crate::serve::coroutine::can_yield,
+        note_blocking_wait: crate::serve::coroutine::note_blocking_wait,
+        sleep: crate::serve::coroutine::sleep,
+        run_blocking: crate::serve::coroutine::run_blocking_boxed,
+    });
     soli_solidb::hooks::set(soli_solidb::hooks::SolidbHooks {
         block_on_unit: |fut| crate::interpreter::builtins::http_class::block_on_db(fut),
         db_http_client: crate::interpreter::builtins::http_class::db_http_client,

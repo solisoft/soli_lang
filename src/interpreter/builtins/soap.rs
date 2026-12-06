@@ -92,7 +92,7 @@ pub fn register_soap_class(env: &mut Environment) {
             match get_tokio_handle() {
                 Some(rt) => {
                     let client = get_user_http_client().clone();
-                    match rt.block_on(async move {
+                    let fut = async move {
                         let mut request = client.post(&*url);
 
                         for (key, value) in &headers {
@@ -131,10 +131,13 @@ pub fn register_soap_class(env: &mut Environment) {
                         result.insert(HashKey::String("body".into()), Value::String(body.into()));
                         result.insert(HashKey::String("parsed".into()), parsed_xml);
 
-                        Ok(Value::Hash(Rc::new(RefCell::new(result))))
-                    }) {
-                        Ok(v) => Ok(v),
-                        Err(e) => Err(e),
+                        Ok::<Value, String>(Value::Hash(Rc::new(RefCell::new(result))))
+                    };
+                    if crate::serve::coroutine::can_yield() {
+                        crate::serve::coroutine::drive(&rt, fut)
+                    } else {
+                        crate::serve::coroutine::note_blocking_wait();
+                        rt.block_on(fut)
                     }
                 }
                 _ => Ok(spawn_soap_future(

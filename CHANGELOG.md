@@ -7,6 +7,7 @@
 - **`"flow": true` on a PDF `image`** lays it out as a paragraph is laid out: on the next page when it does not fit, capped to the width left, with the cursor moved below it. Without it an image is placed and moves nothing, as before.
 
 ### Changed
+- **Cooperative I/O coroutines are enabled by default in production (`SOLI_COROUTINES`, opt out with `=0`).** In addition to outbound `HTTP.*` and SoliDB queries, `sleep()`, `S3`, `SOAP.call`, `llm_generate`, `embed`, `Fcm`, and `Apns` now suspend the request's coroutine and hand the worker to other in-flight requests — with no `async`/`await` syntax changes and zero overhead for routes that never wait.
 - **Execution is unified on the bytecode VM across development, tests, jobs, and CLI commands.**
   - `soli serve --dev` runs handlers, middleware, hooks, and views on the VM (compiling lazily on first hit so boot and hot-reload stay instant, resyncing globals on reload, and capturing redacted VM locals and stack frames for `debug()` breakpoints, dev error pages, and `--inspect`).
   - `soli test` defaults to `--engine vm` (`--engine tree` remains available as an explicit option), with `tests/vm-known-failures.txt` down to zero entries.

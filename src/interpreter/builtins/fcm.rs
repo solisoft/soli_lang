@@ -146,21 +146,24 @@ fn access_token(account: &ServiceAccount) -> Result<String, String> {
         token_uri: &account.token_uri,
     })?;
 
-    let client = reqwest::blocking::Client::new();
-    let response = client
-        .post(&account.token_uri)
-        .form(&[
-            (
-                "grant_type",
-                "urn:ietf:params:oauth:grant-type:jwt-bearer".to_string(),
-            ),
-            ("assertion", assertion),
-        ])
-        .send()
-        .map_err(|e| format!("Fcm: token exchange failed: {}", e))?;
-
-    let status = response.status();
-    let body = response.text().unwrap_or_default();
+    let token_uri = account.token_uri.clone();
+    let (status, body) = soli_platform::coop::run_blocking(move || {
+        let client = reqwest::blocking::Client::new();
+        let response = client
+            .post(&token_uri)
+            .form(&[
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:jwt-bearer".to_string(),
+                ),
+                ("assertion", assertion),
+            ])
+            .send()
+            .map_err(|e| format!("Fcm: token exchange failed: {}", e))?;
+        let status = response.status();
+        let body = response.text().unwrap_or_default();
+        Ok::<_, String>((status, body))
+    })?;
     if !status.is_success() {
         // Google's error body names the cause ("invalid_grant" for a clock skew
         // or a revoked key), so pass it through rather than flattening it.
@@ -290,16 +293,18 @@ pub fn send(device_token: &str, payload: &Value, options: &Value) -> Result<Valu
         account.project_id
     );
 
-    let client = reqwest::blocking::Client::new();
-    let response = client
-        .post(&url)
-        .bearer_auth(token)
-        .json(&message)
-        .send()
-        .map_err(|e| format!("Fcm.send(): HTTP request failed: {}", e))?;
-
-    let status = response.status().as_u16();
-    let text = response.text().unwrap_or_default();
+    let (status, text) = soli_platform::coop::run_blocking(move || {
+        let client = reqwest::blocking::Client::new();
+        let response = client
+            .post(&url)
+            .bearer_auth(token)
+            .json(&message)
+            .send()
+            .map_err(|e| format!("Fcm.send(): HTTP request failed: {}", e))?;
+        let status = response.status().as_u16();
+        let text = response.text().unwrap_or_default();
+        Ok::<_, String>((status, text))
+    })?;
 
     // Success is a `{"name": "projects/.../messages/..."}`; failure carries
     // `error.status`, e.g. UNREGISTERED for a token to prune.

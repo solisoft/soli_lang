@@ -279,29 +279,37 @@ pub fn send(device_token: &str, payload: &Value, options: &Value) -> Result<Valu
 
     // Blocking client, as `vapid_send` uses. HTTP/2 is negotiated over ALPN;
     // APNs speaks nothing else, which is why the `http2` feature is enabled.
-    let client = reqwest::blocking::Client::new();
-    let mut request = client
-        .post(&url)
-        .header("authorization", format!("bearer {}", token))
-        .header("apns-topic", &options.topic)
-        .header("apns-push-type", &options.push_type)
-        .header("apns-priority", options.priority.to_string())
-        .header("content-type", "application/json")
-        .body(body);
+    let topic = options.topic.clone();
+    let push_type = options.push_type.clone();
+    let priority = options.priority.to_string();
+    let collapse_id = options.collapse_id.clone();
+    let expiration = options.expiration;
+    let (status, text) = soli_platform::coop::run_blocking(move || {
+        let client = reqwest::blocking::Client::new();
+        let mut request = client
+            .post(&url)
+            .header("authorization", format!("bearer {}", token))
+            .header("apns-topic", &topic)
+            .header("apns-push-type", &push_type)
+            .header("apns-priority", &priority)
+            .header("content-type", "application/json")
+            .body(body);
 
-    if let Some(collapse_id) = &options.collapse_id {
-        request = request.header("apns-collapse-id", collapse_id);
-    }
-    if let Some(expiration) = options.expiration {
-        request = request.header("apns-expiration", expiration.to_string());
-    }
+        if let Some(collapse_id) = &collapse_id {
+            request = request.header("apns-collapse-id", collapse_id);
+        }
+        if let Some(expiration) = expiration {
+            request = request.header("apns-expiration", expiration.to_string());
+        }
 
-    let response = request
-        .send()
-        .map_err(|e| format!("Apns.send(): HTTP request failed: {}", e))?;
+        let response = request
+            .send()
+            .map_err(|e| format!("Apns.send(): HTTP request failed: {}", e))?;
 
-    let status = response.status().as_u16();
-    let text = response.text().unwrap_or_default();
+        let status = response.status().as_u16();
+        let text = response.text().unwrap_or_default();
+        Ok::<_, String>((status, text))
+    })?;
 
     // Apple answers a failure with `{"reason": "..."}`; success is 200, empty.
     let reason = if text.trim().is_empty() {

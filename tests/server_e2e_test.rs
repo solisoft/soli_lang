@@ -3208,3 +3208,73 @@ end
     assert_eq!(ask(&mut bob), "user=nobody");
     assert_eq!(ask(&mut alice), "user=alice");
 }
+
+/// Cooperative coroutines are enabled by default in production: on a single
+/// worker (`SOLI_WORKERS=1`), four concurrent requests that each `sleep(0.25)`
+/// multiplex on that one worker, preserve isolated per-request params across
+/// yields, and finish well under the 1.0s sequential sum.
+#[test]
+fn cooperative_coroutines_multiplex_sleep_on_one_worker_by_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = &[
+        (
+            "config/routes.sl",
+            r#"get("/ping", "nap#ping")
+get("/nap", "nap#wait")
+"#,
+        ),
+        (
+            "app/controllers/nap_controller.sl",
+            r#"class NapController < Controller
+  def ping(req)
+    return render_text("ok")
+  end
+
+  def wait(req)
+    let id = req["query"]["id"]
+    sleep(0.25)
+    return render_text("id=" + id)
+  end
+end
+"#,
+        ),
+    ];
+    let server = serve_app_with_args(dir.path(), files, &[("SOLI_WORKERS", "1")], &[]);
+
+    // First hit warms the route and promotes it into `waiting_routes`.
+    let warm = body_string(
+        ureq::get(&server.url("/nap?id=0"))
+            .timeout(Duration::from_secs(10))
+            .call()
+            .expect("warmup GET /nap"),
+    );
+    assert_eq!(warm, "id=0");
+
+    // Four concurrent 250ms sleeps on ONE worker must overlap and finish in
+    // ~250-500ms, never >= 1.0s, with each request receiving its own `id`.
+    let start = std::time::Instant::now();
+    let handles: Vec<_> = (1..=4)
+        .map(|i| {
+            let url = server.url(&format!("/nap?id={i}"));
+            thread::spawn(move || {
+                let body = body_string(
+                    ureq::get(&url)
+                        .timeout(Duration::from_secs(10))
+                        .call()
+                        .expect("concurrent GET /nap"),
+                );
+                (i, body)
+            })
+        })
+        .collect();
+    for handle in handles {
+        let (i, body) = handle.join().unwrap();
+        assert_eq!(body, format!("id={i}"), "request state crossed coroutines");
+    }
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(800),
+        "expected 4 concurrent 250ms sleeps on 1 worker to multiplex, took {:?}",
+        elapsed
+    );
+}

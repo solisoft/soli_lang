@@ -279,17 +279,20 @@ rather than a stage of the pipeline.
 
 ## Coroutines (`SOLI_COROUTINES`)
 
-`serve/coroutine.rs`. With `SOLI_COROUTINES=1` (never under `--dev`) an HTTP
-worker runs each request on a stackful coroutine (`corosensei`) instead of
-calling `dispatch_http_request` directly. The pieces:
+`serve/coroutine.rs`. Enabled by default in production (`SOLI_COROUTINES=0` to
+disable; always off under `--dev`), an HTTP worker runs waiting requests on a
+stackful coroutine (`corosensei`) instead of calling `dispatch_http_request`
+directly. The pieces:
 
 - **`Scheduler`**, one per worker: the coroutines started and not finished,
   a pool of stacks (each `SOLI_WORKER_STACK_MB`, reserved not committed) and of
   VMs (a pooled VM keeps the worker's globals; a new one copies them). The
   worker loop stops taking requests at `SOLI_WORKER_CONCURRENCY` and selects on
   the wakers' channel as well as the request queue.
-- **`drive`**, the yield point, called by `block_on_user_http(_local)` and
-  `block_on_db` when `can_yield()`. It polls the call's future *from the coroutine*, on the worker
+- **`drive`**, the yield point, called by `block_on_user_http(_local)`,
+  `block_on_db`, `s3_client`, `soap`, and the `soli_platform::coop` hooks
+  (`sleep`, `run_blocking` for `llm_generate`/`embed`, `Fcm`, `Apns`) when
+  `can_yield()`. It polls the call's future *from the coroutine*, on the worker
   thread, with the user HTTP runtime entered only for the poll — so a future
   holding `Value`s still works, and `send_logged` writes this request's dev
   log. While the future is pending it takes the request state out
