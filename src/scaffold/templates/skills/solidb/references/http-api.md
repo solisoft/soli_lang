@@ -1060,8 +1060,7 @@ statement that cannot be translated faithfully → `400 {"error": "SQL parse err
   `NEW`/`OLD` documents). `SET address.city = 'Lyon'` merges into `address`.
 - **Differs from PostgreSQL**: `7 / 2` is `3.5`; nulls sort first ascending (`ORDER BY age` puts
   a null age first; write `NULLS LAST`); `SELECT *` over a join `MERGE`s the documents (the
-  last table wins on `_key`)); `GROUP BY ROLLUP (x)` over an empty table → `[]` where PostgreSQL
-  gives the grand total (`GROUPING SETS ((x), ())` gives it).
+  last table wins on `_key`)).
 - **Refused**: `NATURAL JOIN`, `RIGHT`/`FULL JOIN` in the `FROM` of an `UPDATE` or `DELETE`,
   `WITH TOTALS`, several statements, DDL (`CREATE`/`DROP`…).
 

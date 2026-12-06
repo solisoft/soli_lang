@@ -330,9 +330,11 @@ the country subtotals, then the grand total):
   0 and the subtotal `(US, null, 3)` has bit 1.
 - `WITH COUNT INTO n` is rolled up like an aggregate (`FR 1`, `US 2`,
   `null 3`).
-- Empty input with group variables: **no rows**, no grand total. No group
-  variables: the one ordinary row (`ROLLUP` adds nothing), including over
-  `[]`. More than 31 group variables: `500` `ROLLUP and CUBE accept at most
+- Empty input with group variables: the grand total alone, as in SQL
+  (from the release after 3.4.0; through 3.4.0 no row): keys `null`,
+  `GROUPING` bits all 1, `COUNT()` / `WITH COUNT` 0, `SUM` 0, `INTO` `[]`.
+  No group variables: the one ordinary row (`ROLLUP` adds nothing),
+  including over `[]`. More than 31 group variables: `500` `ROLLUP and CUBE accept at most
   31 group variables`, even when the input is empty.
 - Super-group aggregates are merged from the detail groups, in the order
   those groups were created. `COLLECT_LIST` / `PUSH` concatenate (`[10, 5]`
