@@ -239,7 +239,7 @@ or nothing varies. Also COLLECT aggregates (`CORR(d.y, d.x)`, see sdbql.md).
 | `GEOHASH_DECODE("u09tvw0")` | `{lat: 48.856887…, lon: 2.351760…, bbox: [min_lon, min_lat, max_lon, max_lat]}` |
 | `GEO_CENTROID({type: "Polygon", coordinates: [[[0,0],[4,0],[4,2],[0,2],[0,0]]]})` | `{"type": "Point", "coordinates": [2.0, 1.0]}` |
 | `GEO_BBOX({type: "LineString", coordinates: [[-3, 5], [4, -2], [1, 9]]})` | `[-3.0, -2.0, 4.0, 9.0]` |
-| `GEO_LENGTH(<Paris–Lyon–Marseille LineString>)` | `669117.68…` metres; a polygon gives its perimeter, a point `0.0` |
+| `GEO_LENGTH(<Paris–Lyon–Marseille LineString>)` | `669117.68…` metres; a polygon gives its perimeter, a point `0.0`, a position off the globe (lat 95) `null` as in `GEO_DISTANCE` |
 | `GEO_BEARING([0, 0], [10, 0])`, `GEO_BEARING([2.3522, 48.8566], [4.8357, 45.764])` | `90.0`, `150.51…` (degrees clockwise from north) |
 
 **Text**
