@@ -255,7 +255,7 @@ or nothing varies. Also COLLECT aggregates (`CORR(d.y, d.x)`, see sdbql.md).
 | `FORMAT("%s has %d items (%.1f%%), id %05d, %x", "Ada", 3, 42.55, 42, 255)` | `"Ada has 3 items (42.5%), id 00042, ff"` |
 | `FORMAT("%2$s %1$s", "world", "hello")`, `FORMAT("x%sy", null)` | `"hello world"`, `"xy"` (a null writes nothing) |
 | `FORMAT("%d", "x")` | error `FORMAT: %d takes a number, not string` |
-| `FORMAT("%.4x", 255)` | `"00ff"` (a precision on `%d %x %X %o %b` is the least number of digits) |
+| `FORMAT("%.4x", 255)` | `"00ff"` (a precision on `%d %x %X %o %b` is the least number of digits; as in C it turns the `0` flag off, `%08.4x` gives `"    00ff"`, and `%.0d` of 0 gives `""`) |
 | `REGEX_COUNT("a1b22c333", "[0-9]+")`, `REGEX_COUNT("Hello hello", "hello", true)` | `3`, `2` |
 | `REGEX_COUNT("abc", "")` | `4`: as many as `REGEX_MATCHES` returns, empty matches included |
 | `NUMBER_TO_WORDS(1234)` | `"one thousand two hundred thirty-four"` |
