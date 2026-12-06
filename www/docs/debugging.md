@@ -95,9 +95,6 @@ request fails and the visitor gets the generic production error page with
 status `500` (the breakpoint is kept out of the error log). Under `--dev` the
 debug page answers `200`.
 
-The VM does not compile `debug()`; a handler that calls it runs on the
-tree-walker instead, with the same result.
-
 > The builtin was once named `break()`. It was renamed because `break` is now a
 > loop keyword.
 
@@ -223,8 +220,7 @@ dap.configurations.soli = vim.list_extend(dap.configurations.soli or {}, {
 **For now:**
 
 - Native kernels (typed functions compiled to machine code) are off while
-  debugging: no debugger stops inside machine code. Specs run on the
-  tree-walker.
+  debugging: no debugger stops inside machine code.
 - An outer frame's Locals are as they were at its last statement, the call
   it is waiting on.
 - On Windows the program's output is not captured, and can disturb the

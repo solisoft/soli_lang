@@ -1,7 +1,11 @@
 # Engine parity sweep
 
-Runs one expression at a time through both engines and reports any whose output
-differs. `differential_engines_test.rs` pins specific programs as a regression
+Runs one expression at a time on the VM and reports any whose output differs
+from what the tree-walking interpreter printed for it. The interpreter was removed
+in 3.2: its answers are frozen in `expressions.expected`, line for line with
+`expressions.txt`, recorded with the last binary that had it
+(`soli --tree -e "print(expr)"`, normalised as `sweep.sh` does). A line added to
+the corpus needs its answer added there: what the VM prints, once checked by hand. `differential_engines_test.rs` pins specific programs as a regression
 gate; this is the wide net you cast when looking for *new* divergences.
 
 ```bash

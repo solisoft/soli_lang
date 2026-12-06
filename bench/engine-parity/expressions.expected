@@ -1,0 +1,4009 @@
+5 
+Error: Runtime error: Cannot access property 'sign' on int  --> <eval>:1:7 
+true 
+true 
+true 
+0 
+null 
+false 
+false 
+[48] 
+1 
+0 
+0 
+-1 
+false 
+  0   
+[0] 
+0 
+ 
+string 
+array 
+[0] 
+[0] 
+[0, 1] 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+false 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:17 
+0 
+[] 
+0 
+0 
+[0] 
+0 
+0 
+[] 
+[0] 
+[0] 
+false 
+false 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+false 
+[] 
+[0] 
+null 
+0 
+[0] 
+[0] 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+0 
+0 
+0 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+false 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+false 
+{null => 0} 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+-1 
+"0" 
+[0] 
+[] 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:10 
+0 
+[0] 
+1 
+1 
+1 
+1 
+[0] 
+0     
+0 
+    0 
+0 
+[0] 
+null 
+0 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+0 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+1 
+false 
+false 
+true 
+0 
+true 
+48 
+0 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:21 
+null 
+[null] 
+>0 
+true 
+true 
+0 
+[0] 
+0 
+0 
+0 
+[0] 
+    0 
+[0] 
+0     
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+0 
+[] 
+[0] 
+1 
+1 
+[0] 
+0 
+[0] 
+[0] 
+[0] 
+0 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+false 
+0 
+0 
+0 
+1 
+0 
+0 
+0 
+[0] 
+{0 => 1} 
+0 
+0 
+null 
+0 
+0 
+[0] 
+0 
+[0] 
+0 
+[0] 
+:0 
+0 
+0 
+0 
+[0, 1] 
+[0] 
+[0] 
+0 
+0 
+[0] 
+true 
+[[0, 1]] 
+Error: Runtime error: Cannot access property 'digits' on int  --> <eval>:1:7 
+520 
+null 
+5 
+2 
+Error: Type error: cannot perform arithmetic on Int[] and Int  --> <eval>:1:7 
+Error: Type error: cannot add array and Int  --> <eval>:1:7 
+Error: Type error: cannot subtract Int from array  --> <eval>:1:7 
+Error: Type error: cannot perform arithmetic on Int[] and Int  --> <eval>:1:7 
+Error: Type error: cannot compare Int[] and Int  --> <eval>:1:7 
+Error: Type error: cannot compare Int[] and Int  --> <eval>:1:7 
+Error: Type error: cannot compare Int and Int[]  --> <eval>:1:7 
+{1 => 1, 2 => 2, 3 => 1} 
+[1, 2, 3] 
+3 
+2 
+[1, 3] 
+Error: Type error: Cannot access member 'partition' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'to_h' on type 'Int[][]' (did you mean 'to_s'?)  --> <eval>:1:7 
+Error: Runtime error: Index out of bounds: 99 (length 3)  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+true 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+true 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+2 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got null  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `avg_by` expects a field name as a string, got bool  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'chunk' on type 'Int[]'  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+[1, 2, 3, 1] 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Runtime error: Type error: Array.concat() argument must be an Array  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:24 
+0 
+1 
+0 
+0 
+0 
+0 
+0 
+0 
+null 
+null 
+[2, 3] 
+[1, 2] 
+[2, 3] 
+[2, 3] 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+[1, 3] 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+null 
+null 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_at expects an integer index  --> <eval>:1:7 
+null 
+null 
+null 
+null 
+null 
+[2, 3] 
+Error: Type error: Type mismatch: expected Int[], found Float  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int[], found Hash<String, Int>  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int[], found Null  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int[], found String  --> <eval>:1:31 
+Error: Type error: Type mismatch: expected Int[], found Symbol  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int[], found Bool  --> <eval>:1:26 
+1 
+3 
+null 
+null 
+null 
+2 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+[1, 2, 3] 
+Error: Runtime error: Type error: drop expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: drop expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: drop expects a non-negative integer  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:20 
+[2, 3] 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:20 
+[] 
+[] 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:20 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+[1, 2, 3] 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Type error: Cannot access member 'each_slice' on type 'Int[]'  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+[1, 2, 3] 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_with_index expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+[2, 3] 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+2 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: find expects a function argument  --> <eval>:1:7 
+1 
+[] 
+Error: Runtime error: Type error: first(-1): the count must not be negative  --> <eval>:1:7 
+Error: Runtime error: Type error: first(-9223372036854775807): the count must not be negative  --> <eval>:1:7 
+Error: Runtime error: Type error: first(-99): the count must not be negative  --> <eval>:1:7 
+[1] 
+[1, 2, 3] 
+[1, 2, 3] 
+[1, 2, 3] 
+[1, 2, 3] 
+Error: Runtime error: Type error: flatten expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: flatten expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: flatten expects a non-negative integer  --> <eval>:1:7 
+[1, 2, 3] 
+[1, 2, 3] 
+[1, 2, 3] 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: fold expects a function argument  --> <eval>:1:7 
+1 
+3 
+null 
+null 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+2 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+null 
+null 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got null  --> <eval>:1:7 
+{null => [1, 2, 3]} 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` expects a field name as a string, got bool  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:24 
+false 
+false 
+false 
+false 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:25 
+true 
+true 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:25 
+false 
+false 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:30 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:24 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got null  --> <eval>:1:7 
+{null => 3} 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `index_by` expects a field name as a string, got bool  --> <eval>:1:7 
+-1 
+-1 
+-1 
+-1 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:24 
+0 
+1 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:24 
+-1 
+-1 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:24 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+[1, 9, 2, 3] 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+[1, 2, 3] 
+[1] 
+Error: Type error: Type mismatch: expected Int[], found Float  --> <eval>:1:28 
+Error: Type error: Type mismatch: expected Int[], found Hash<String, Int>  --> <eval>:1:28 
+Error: Type error: Type mismatch: expected Int[], found Null  --> <eval>:1:28 
+Error: Type error: Type mismatch: expected Int[], found String  --> <eval>:1:33 
+Error: Type error: Type mismatch: expected Int[], found Symbol  --> <eval>:1:28 
+Error: Type error: Type mismatch: expected Int[], found Bool  --> <eval>:1:28 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:21 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:21 
+1-2-3 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:20 
+1str2str3 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:20 
+3 
+[] 
+Error: Runtime error: Type error: last(-1): the count must not be negative  --> <eval>:1:7 
+Error: Runtime error: Type error: last(-9223372036854775807): the count must not be negative  --> <eval>:1:7 
+Error: Runtime error: Type error: last(-99): the count must not be negative  --> <eval>:1:7 
+[3] 
+[1, 2, 3] 
+[1, 2, 3] 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+[2, 4, 6] 
+6 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+3 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got null  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `max_by` expects a field name as a string, got bool  --> <eval>:1:7 
+1 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got null  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `min_by` expects a field name as a string, got bool  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+true 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: none? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: one? expects a function argument  --> <eval>:1:7 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+[null, null, null] 
+[null, null, null] 
+[null, null, null] 
+[null, null, null] 
+[null, null, null] 
+[null, null, null] 
+[null, null, null] 
+3 
+[1, 2, 3, [1]] 
+[1, 2, 3, 3.7] 
+[1, 2, 3, {k => 1}] 
+[1, 2, 3, null] 
+[1, 2, 3, str] 
+[1, 2, 3, :sym] 
+[1, 2, 3, true] 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+6 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reduce expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+[1, 2, 3] 
+[3, 1, 2] 
+[3, 1, 2] 
+[1, 2, 3] 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+[2, 3, 1] 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+[2, 3, 1] 
+[1, 2, 3] 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+Error: Runtime error: Type error: rotate expects an integer  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+[] 
+[1, 2] 
+[] 
+[] 
+[] 
+[3] 
+[1, 2] 
+[1, 2] 
+[] 
+[1, 2] 
+[1, 2] 
+[1, 2, 3] 
+[1, 2, 3] 
+[] 
+[1, 2] 
+[1, 2] 
+[1, 2, 3] 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:21 
+[] 
+[2] 
+[2] 
+[2, 3] 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:21 
+[] 
+[] 
+[] 
+[] 
+[] 
+[] 
+[] 
+[] 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:21 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+[1, 2, 3] 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: sort_by expects a string key or a function argument  --> <eval>:1:7 
+6 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got null  --> <eval>:1:7 
+0 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `sum_by` expects a field name as a string, got bool  --> <eval>:1:7 
+[] 
+Error: Runtime error: Type error: take expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: take expects a non-negative integer  --> <eval>:1:7 
+Error: Runtime error: Type error: take expects a non-negative integer  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:20 
+[1] 
+[1, 2] 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:20 
+[1, 2, 3] 
+[1, 2, 3] 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:20 
+[1,2,3] 
+[1, 2, 3] 
+[1, 2, 3] 
+Error: Type error: Type mismatch: expected Int[], found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int[], found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int[], found Null  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int[], found String  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int[], found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int[], found Bool  --> <eval>:1:21 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got array  --> <eval>:1:7 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got float  --> <eval>:1:7 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got hash  --> <eval>:1:7 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got null  --> <eval>:1:7 
+[1] 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got symbol  --> <eval>:1:7 
+Error: Runtime error: Type error: `uniq_by` expects a field name as a string, got bool  --> <eval>:1:7 
+[0, 1, 2, 3] 
+[[1], 1, 2, 3] 
+[3.7, 1, 2, 3] 
+[{k => 1}, 1, 2, 3] 
+[null, 1, 2, 3] 
+[str, 1, 2, 3] 
+[:sym, 1, 2, 3] 
+[true, 1, 2, 3] 
+[1] 
+[3] 
+[1] 
+[1] 
+[2] 
+[2] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[[1, 1]] 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+[[1, 4], [2, 5], [3, 6]] 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+Error: Runtime error: Type error: zip expects an array argument  --> <eval>:1:7 
+true 
+true 
+null 
+null 
+false 
+array 
+[[1], [2]] 
+[[1], [2]] 
+[[1], [2], 1] 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:27 
+0 
+[[2]] 
+Error: Type error: Type mismatch: expected Int[][], found Int[]  --> <eval>:1:29 
+[1] 
+[1] 
+[[2]] 
+[[1], [2]] 
+[[1], [2]] 
+false 
+[] 
+[[1], [2]] 
+null 
+[1] 
+[[1]] 
+[1, 2] 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:28 
+{null => [2]} 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:27 
+[[1], [2]] 
+Error: Type error: Type mismatch: expected Int[][], found Int[]  --> <eval>:1:31 
+[2] 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+[1],[2] 
+[[2]] 
+2 
+2 
+[[1], [2]] 
+[2] 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+[1] 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+false 
+null 
+[null, null] 
+true 
+0 
+[[1], [2]] 
+[[2], [1]] 
+[[2], [1]] 
+[[1], [2]] 
+2 
+[[1]] 
+[[1], [2]] 
+[[1], [2]] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+0 
+[[1]] 
+{null => 2} 
+[[1],[2]] 
+[[1], [2]] 
+[[1], [2]] 
+Error: Type error: Type mismatch: expected Int[][], found Int[]  --> <eval>:1:24 
+[1, 2, 3] 
+[[1], [2]] 
+[[1]] 
+[[1]] 
+[[[1], 1]] 
+true 
+true 
+true 
+1 
+null 
+false 
+array 
+[1, a, true] 
+[1, a, true] 
+[1, a, null, true, 1] 
+true 
+1 
+[a, null, true] 
+[a, null, true] 
+1 
+[a, null, true] 
+[1, a, null, true] 
+[1, a, null, true] 
+false 
+[] 
+[1, a, null, true] 
+null 
+1 
+[1] 
+[1, a, null, true] 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+true 
+true 
+{null => true} 
+0 
+[1, "a", null, true] 
+[1] 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+1,a,null,true 
+[true] 
+4 
+4 
+[1, a, null, true] 
+1 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+1 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+false 
+null 
+[null, null, null, null] 
+true 
+0 
+[1, a, null, true] 
+[true, null, a, 1] 
+[a, null, true, 1] 
+[1, a, null, true] 
+4 
+[1] 
+[1, a, null, true] 
+[1, a, null, true] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+0 
+[1] 
+{1 => 1, a => 1, null => 1, true => 1} 
+[1,"a",null,true] 
+[1, a, null, true] 
+[1, a, null, true] 
+[1, a, null, true] 
+[1, a, null, true] 
+[1] 
+[1] 
+[[1, 1]] 
+true 
+1 
+null 
+false 
+array 
+[1] 
+[1] 
+[1, 1] 
+true 
+1 
+[] 
+[] 
+1 
+[] 
+[1] 
+[1] 
+false 
+[] 
+[1] 
+null 
+1 
+[1] 
+[1] 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+true 
+true 
+{null => 1} 
+0 
+[1] 
+[1] 
+true 
+true 
+null 
+false 
+hash 
+{1 => int-key} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+{1 => int-key} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[[1, int-key]] 
+Error: Type error: Type mismatch: expected Int[], found String[]  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:31 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+{1 => int-key} 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:33 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:33 
+{1: "int-key"} 
+{int-key => 1} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:26 
+[1] 
+1 
+1 
+{1 => int-key} 
+Error: Type error: Type mismatch: expected Hash<Int, String>, found Hash<String, Int>  --> <eval>:1:28 
+false 
+true 
+null 
+{1 => int-key} 
+{1 => int-key} 
+1 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+{1 => int-key} 
+{"1":"int-key"} 
+{1 => int-key} 
+{1 => int-key} 
+{1 => int-key} 
+{1 => int-key} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:29 
+[int-key] 
+[null] 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+1 
+[1] 
+1 
+1 
+[1] 
+1 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+1 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+[1, 2] 
+true 
+null 
+[null] 
+true 
+0 
+[1] 
+[1] 
+[1] 
+[1] 
+1 
+[1] 
+[1] 
+[1] 
+1 
+0 
+[1] 
+{1 => 1} 
+[1] 
+[1] 
+[1] 
+[1] 
+[1] 
+[1] 
+[1] 
+[[1, 1]] 
+ff 
+1024 
+256 
+true 
+true 
+2 
+null 
+false 
+array 
+[3, 1, 2] 
+2 
+[3, 1, 2] 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+[3, 1, 2, 9] 
+3.75 
+array 
+[3, 1, 2, 9] 
+{null => 4} 
+[1, 2, 9] 
+false 
+3 
+[3, 1, 2, 9] 
+3 
+{null => [3, 1, 2, 9]} 
+true 
+{null => 9} 
+1 
+[3, 1, 2, 9] 
+3,1,2,9 
+9 
+4 
+9 
+1 
+9 
+[9, 2, 1, 3] 
+[1, 2, 9, 3] 
+[1, 2, 9] 
+[1, 2, 3, 9] 
+15 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1, 9 => 1} 
+[3,1,2,9] 
+[3, 1, 2, 9] 
+[3, 1, 2, 9] 
+true 
+1 
+[3, 1] 
+[1, 2] 
+[3, 1] 
+2 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+3 
+[1, 2] 
+1.5 
+array 
+[1, 2] 
+{null => 2} 
+[2] 
+false 
+1 
+[1, 2] 
+1 
+{null => [1, 2]} 
+true 
+{null => 2} 
+0 
+[1, 2] 
+1,2 
+2 
+2 
+2 
+1 
+2 
+[2, 1] 
+[2, 1] 
+[2] 
+[1, 2] 
+3 
+[1, 2] 
+{1 => 1, 2 => 1} 
+[1,2] 
+[1, 2] 
+[1, 2] 
+[3, 1, 2] 
+[3, 1, 2] 
+false 
+[] 
+2 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+[3, 2] 
+null 
+3 
+[3, 1] 
+[3, 1, 2] 
+2 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+6 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+true 
+true 
+{null => 2} 
+2 
+[3, 9, 1, 2] 
+[3, 1, 2] 
+1 
+array 
+[1] 
+{null => 1} 
+[] 
+false 
+1 
+[1] 
+1 
+{null => [1]} 
+true 
+{null => 1} 
+0 
+[1] 
+1 
+1 
+1 
+1 
+1 
+1 
+[1] 
+[1] 
+[] 
+[1] 
+1 
+[1] 
+{1 => 1} 
+[1] 
+[1] 
+[1] 
+[2] 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+3,1,2 
+[1, 2] 
+3 
+3 
+[6, 2, 4] 
+2 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+3 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+1 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+true 
+null 
+[null, null, null] 
+true 
+[3, 1, 2, 9] 
+3.75 
+array 
+[3, 1, 2, 9] 
+{null => 4} 
+[1, 2, 9] 
+false 
+3 
+[3, 1, 2, 9] 
+3 
+{null => [3, 1, 2, 9]} 
+true 
+{null => 9} 
+1 
+[3, 1, 2, 9] 
+3,1,2,9 
+9 
+4 
+9 
+1 
+9 
+[9, 2, 1, 3] 
+[1, 2, 9, 3] 
+[1, 2, 9] 
+[1, 2, 3, 9] 
+15 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1, 9 => 1} 
+[3,1,2,9] 
+[3, 1, 2, 9] 
+[3, 1, 2, 9] 
+6 
+[1] 
+[2, 1, 3] 
+2 
+array 
+[2, 1, 3] 
+{null => 3} 
+[1, 3] 
+false 
+2 
+[2, 1, 3] 
+2 
+{null => [2, 1, 3]} 
+true 
+{null => 3} 
+1 
+[2, 1, 3] 
+2,1,3 
+3 
+3 
+3 
+1 
+3 
+[3, 1, 2] 
+[1, 3, 2] 
+[1, 3] 
+[1, 2, 3] 
+6 
+[2, 1] 
+{2 => 1, 1 => 1, 3 => 1} 
+[2,1,3] 
+[2, 1, 3] 
+[2, 1, 3] 
+[1, 2, 3] 
+2 
+array 
+[1, 2, 3] 
+{null => 3} 
+[2, 3] 
+false 
+1 
+[1, 2, 3] 
+1 
+{null => [1, 2, 3]} 
+true 
+{null => 3} 
+0 
+[1, 2, 3] 
+1,2,3 
+3 
+3 
+3 
+1 
+3 
+[3, 2, 1] 
+[2, 3, 1] 
+[2, 3] 
+[1, 2, 3] 
+6 
+[1, 2] 
+{1 => 1, 2 => 1, 3 => 1} 
+[1,2,3] 
+[1, 2, 3] 
+[1, 2, 3] 
+[3, 2] 
+3 
+[3, 1] 
+[1, 2, 3] 
+2 
+[3, 2, 1] 
+[3, 1, 2] 
+array 
+[1, 2, 3] 
+{null => 3} 
+[2, 3] 
+false 
+1 
+[1, 2, 3] 
+1 
+{null => [1, 2, 3]} 
+true 
+{null => 3} 
+0 
+[1, 2, 3] 
+1,2,3 
+3 
+3 
+3 
+1 
+3 
+[3, 2, 1] 
+[2, 3, 1] 
+[2, 3] 
+[1, 2, 3] 
+6 
+[1, 2] 
+{1 => 1, 2 => 1, 3 => 1} 
+[1,2,3] 
+[1, 2, 3] 
+[1, 2, 3] 
+6 
+0 
+[3, 1] 
+2 
+array 
+[3, 1] 
+{null => 2} 
+[1] 
+false 
+3 
+[3, 1] 
+3 
+{null => [3, 1]} 
+true 
+{null => 1} 
+1 
+[3, 1] 
+3,1 
+1 
+2 
+3 
+1 
+1 
+[1, 3] 
+[1, 3] 
+[1] 
+[1, 3] 
+4 
+[3, 1] 
+{3 => 1, 1 => 1} 
+[3,1] 
+[3, 1] 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+[3, 1, 2, 9] 
+3.75 
+array 
+[3, 1, 2, 9] 
+{null => 4} 
+[1, 2, 9] 
+false 
+3 
+[3, 1, 2, 9] 
+3 
+{null => [3, 1, 2, 9]} 
+true 
+{null => 9} 
+1 
+[3, 1, 2, 9] 
+3,1,2,9 
+9 
+4 
+9 
+1 
+9 
+[9, 2, 1, 3] 
+[1, 2, 9, 3] 
+[1, 2, 9] 
+[1, 2, 3, 9] 
+15 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1, 9 => 1} 
+[3,1,2,9] 
+[3, 1, 2, 9] 
+[3, 1, 2, 9] 
+[3, 1, 2] 
+2 
+[3] 
+3 
+array 
+[3] 
+{null => 1} 
+[] 
+false 
+3 
+[3] 
+3 
+{null => [3]} 
+false 
+{null => 3} 
+-1 
+[3] 
+3 
+3 
+1 
+3 
+3 
+3 
+[3] 
+[3] 
+[] 
+[3] 
+3 
+[3] 
+{3 => 1} 
+[3] 
+[3] 
+[3] 
+array 
+[3, 1, 2] 
+{null => 3} 
+[1, 2] 
+false 
+3 
+[3, 1, 2] 
+3 
+{null => [3, 1, 2]} 
+true 
+{null => 2} 
+1 
+[3, 1, 2] 
+3,1,2 
+2 
+3 
+3 
+1 
+2 
+[2, 1, 3] 
+[1, 2, 3] 
+[1, 2] 
+[1, 2, 3] 
+6 
+[3, 1] 
+{3 => 1, 1 => 1, 2 => 1} 
+[3,1,2] 
+[3, 1, 2] 
+[3, 1, 2] 
+[0, 3, 1, 2] 
+[3, 1] 
+3 
+array 
+[3] 
+{null => 1} 
+[] 
+false 
+3 
+[3] 
+3 
+{null => [3]} 
+false 
+{null => 3} 
+-1 
+[3] 
+3 
+3 
+1 
+3 
+3 
+3 
+[3] 
+[3] 
+[] 
+[3] 
+3 
+[3] 
+{3 => 1} 
+[3] 
+[3] 
+[3] 
+null 
+array 
+[[3, 1]] 
+{null => 1} 
+[] 
+false 
+[3, 1] 
+[3, 1] 
+[3, 1] 
+{null => [[3, 1]]} 
+Error: Type error: Type mismatch: expected Any[], found Int  --> <eval>:1:34 
+{null => [3, 1]} 
+Error: Type error: Type mismatch: expected Any[], found Int  --> <eval>:1:33 
+[[3, 1]] 
+[3, 1] 
+[3, 1] 
+1 
+[3, 1] 
+[3, 1] 
+[3, 1] 
+[[3, 1]] 
+[[3, 1]] 
+[] 
+[[3, 1]] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+[[3, 1]] 
+{null => 1} 
+[[3,1]] 
+[[3, 1]] 
+[[3, 1]] 
+[[3, 9], [1, 9], [2, 9]] 
+4 
+3 
+4 
+    3 
+    3 
+3     
+4 
+Error: Runtime error: Division by zero  --> <eval>:1:7 
+Error: Runtime error: Division by zero  --> <eval>:1:7 
+5 
+5.5 
+5.5 
+5 
+true 
+false 
+5 
+15 
+true 
+5 
+5 
+5 
+5 
+101 
+false 
+511 
+1 
+true 
+true 
+[a, 2] 
+false 
+hash 
+{a => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+{a => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[[a, 2]] 
+{} 
+2 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+{a => 2} 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+2 
+true 
+false 
+{"a": 2} 
+{2 => a} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+[a] 
+1 
+1 
+{a => 2} 
+{a => 2, z => 1} 
+false 
+true 
+null 
+{a => 2} 
+{a => 2} 
+1 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+{a => 2} 
+{"a":2} 
+{a => 2} 
+{a => 2} 
+{a => 2} 
+{a => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[2] 
+[null] 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+true 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: all? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+true 
+true 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: any? expects a function argument  --> <eval>:1:7 
+null 
+null 
+[a, [1]] 
+null 
+null 
+null 
+null 
+null 
+Error: Runtime error: Type error: Cannot compare array and int  --> <eval>:1:32 
+Error: Runtime error: Type error: Cannot compare array and int  --> <eval>:1:32 
+[a, 1] 
+false 
+hash 
+{a => 1, b => 2} 
+hash 
+false 
+{"a": 1, "b": 2} 
+2 
+{a => 1, b => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+{a => 1, b => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[[a, 1], [b, 2]] 
+null 
+array 
+[[a, 1], [b, 2]] 
+false 
+[a, 1] 
+[a, 1, b, 2] 
+[["a", 1], ["b", 2]] 
+[a, 1],[b, 2] 
+[b, 2] 
+2 
+[b, 2] 
+[a, 1] 
+[[b, 2], [a, 1]] 
+[[a, 1], [b, 2]] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+[[a, 1], [b, 2]] 
+[[a, 1], [b, 2]] 
+[[a, 1], [b, 2]] 
+{b => 2} 
+1 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: Cannot compare array and int  --> <eval>:1:34 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+1 
+true 
+true 
+{"a": 1, "b": 2} 
+{1 => a, 2 => b} 
+hash 
+false 
+{1: "a", 2: "b"} 
+2 
+{1 => a, 2 => b} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+a 
+[a, b] 
+null 
+array 
+[a, b] 
+false 
+a 
+[a, b] 
+["a", "b"] 
+a,b 
+b 
+2 
+b 
+a 
+[b, a] 
+[a, b] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+[a, b] 
+[a, b] 
+[a, b] 
+2 
+2 
+Error: Runtime error: Type error: Cannot multiply array and int  --> <eval>:1:31 
+hash 
+false 
+{"a": 1, "b": 2, "z": 1} 
+3 
+{a => 1, b => 2, z => 1} 
+{a => 1, b => 2, z => 9} 
+false 
+true 
+[a, 1] 
+{a => 1} 
+Error: Runtime error: Type error: Cannot compare array and int  --> <eval>:1:34 
+{b => 2} 
+Error: Runtime error: Type error: Cannot compare array and int  --> <eval>:1:34 
+2 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+{a => 1} 
+{a => 1, b => 2} 
+{"a":1,"b":2} 
+{a => 1, b => 2} 
+{a => 1, b => 2} 
+{a => 1, b => 2} 
+{a => 1, b => 2} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+true 
+[1, 2] 
+[null, null] 
+1.5 
+array 
+[1, 2] 
+false 
+1 
+[1, 2] 
+[1, 2] 
+1,2 
+2 
+2 
+2 
+1 
+[2, 1] 
+[1, 2] 
+3 
+[1, 2] 
+[1, 2] 
+[1, 2] 
+false 
+false 
+{a => 1} 
+hash 
+hash 
+{a => [1]} 
+Error: Runtime error: Cannot access property 'count' on Hash  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:22 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: delete_if expects a function argument  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:22 
+null 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:22 
+null 
+null 
+null 
+1 
+null 
+null 
+null 
+null 
+null 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+{a => 1} 
+{a => [1]} 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_key expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: each_value expects a function argument  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+false 
+false 
+[[a, [1]]] 
+Error: Type error: Type mismatch: expected String[], found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String[], found Float  --> <eval>:1:22 
+{} 
+Error: Type error: Type mismatch: expected String[], found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String[], found Null  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String[], found String  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String[], found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String[], found Bool  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:21 
+[1] 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:21 
+Error: Runtime error: Type error: key not found: str  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:21 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Array(RefCell { value: [Int(1)] })  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Float(3.7)  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Hash(RefCell { value: {String("k"): Int(1)} })  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Null  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: String("str")  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Symbol("sym")  --> <eval>:1:7 
+Error: Runtime error: Type error: key not found: Bool(true)  --> <eval>:1:7 
+0 
+99 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+{a => [1]} 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: filter expects a function argument  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int[]'  --> <eval>:1:7 
+Error: Runtime error: Cannot access property 'freeze' on Hash  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:19 
+[1] 
+1 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:19 
+null 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:19 
+null 
+0 
+9 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:23 
+true 
+true 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:23 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:31 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:26 
+{"a": [1]} 
+{"a": 1} 
+Error: Runtime error: Type error: Cannot use array as hash key  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:21 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:21 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: keep_if expects a function argument  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:19 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:19 
+[a] 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:19 
+1 
+1 
+1 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+{} 
+{a => [1]} 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Float  --> <eval>:1:21 
+{a => 1, b => 2} 
+{a => 1, k => 1} 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Null  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found String  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Bool  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Hash<String, Int[]>, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+false 
+false 
+true 
+true 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+null 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+{a => [1]} 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: reject expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+{a => [1]} 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: select expects a function argument  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:19 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:19 
+[a, 1] 
+1 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected String[], found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String[], found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String[], found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String[], found Null  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String[], found String  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String[], found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String[], found Bool  --> <eval>:1:21 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Runtime error: Cannot access property 'to_a' on Hash (did you mean 'to_h'?)  --> <eval>:1:7 
+{a => [1]} 
+{"a":[1]} 
+{"a":1} 
+{a => [1]} 
+{a => 1} 
+{a => [1]} 
+{a => 1} 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+{a => [1]} 
+{a => 1} 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_keys expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+{a => [1]} 
+{a => 2} 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Type error: transform_values expects a function argument  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'Int'  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Int[], found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:22 
+true 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:22 
+[[1]] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+[null] 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:22 
+ab 
+abbb 
+[a, a, a] 
+true 
+false 
+[97, 97, 98, 98, 99] 
+5 
+Aabbc 
+Aabbc 
+[65, 97, 98, 98, 99] 
+Aabbc 
+[A, a, b, b, c] 
+string 
+1 
+aabbc 
+false 
+1 
+"Aabbc" 
+5 
+[Aabbc] 
+[A, a, bbc] 
+cbbaA 
+[a] 
+aabbc 
+[Aabbc] 
+Aabc 
+aABBC 
+0 
+0 
+:Aabbc 
+Aabbc 
+AABBC 
+1 
+false 
+   aabbc    
+[32, 32, 97, 97, 98, 98, 99, 32, 32] 
+  aabbc   
+[ ,  , a, a, b, b, c,  ,  ] 
+string 
+2 
+  aabbc   
+false 
+2 
+"  aabbc  " 
+9 
+[  aabbc  ] 
+[  , a, abbc  ] 
+  cbbaa   
+[a, a] 
+aabbc 
+[, , aabbc, , ] 
+ abc  
+  AABBC   
+0 
+0 
+:  aabbc   
+aabbc 
+  AABBC   
+[a, a, b, b, c] 
+aabbc 
+aabb 
+string 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+abc 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:14 
+abbc 
+[97, 98, 98, 99] 
+Abbc 
+[a, b, b, c] 
+string 
+1 
+abbc 
+false 
+0 
+"abbc" 
+4 
+[abbc] 
+[, a, bbc] 
+cbba 
+[a] 
+abbc 
+[abbc] 
+abc 
+ABBC 
+0 
+0 
+:abbc 
+abbc 
+ABBC 
+aabb 
+aabbc 
+[97, 97, 98, 98, 99] 
+Aabbc 
+[a, a, b, b, c] 
+string 
+2 
+aabbc 
+false 
+0 
+"aabbc" 
+5 
+[aabbc] 
+[, a, abbc] 
+cbbaa 
+[a, a] 
+aabbc 
+[aabbc] 
+abc 
+AABBC 
+0 
+0 
+:aabbc 
+aabbc 
+AABBC 
+false 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:14 
+true 
+zzbbc 
+699324 
+aabbc 
+[97, 97, 98, 98, 99] 
+Aabbc 
+[a, a, b, b, c] 
+string 
+2 
+aabbc 
+false 
+0 
+"aabbc" 
+5 
+[aabbc] 
+[, a, abbc] 
+cbbaa 
+[a, a] 
+aabbc 
+[aabbc] 
+abc 
+AABBC 
+0 
+0 
+:aabbc 
+aabbc 
+AABBC 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:24 
+Error: Runtime error: Type error: insert string expects a string argument  --> <eval>:1:14 
+"aabbc" 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:14 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:14 
+5 
+5 
+[aabbc] 
+aabbc     
+[97, 97, 98, 98, 99, 32, 32, 32, 32] 
+Aabbc     
+[a, a, b, b, c,  ,  ,  ,  ] 
+string 
+2 
+aabbc     
+false 
+0 
+"aabbc    " 
+9 
+[aabbc    ] 
+[, a, abbc    ] 
+    cbbaa 
+[a, a] 
+aabbc 
+[aabbc, , , , ] 
+abc  
+AABBC     
+0 
+0 
+:aabbc     
+aabbc 
+AABBC     
+aabbc 
+aabbc 
+    aabbc 
+aabbc 
+[a] 
+aabbd 
+false 
+Error: Runtime error: Type error: invalid octal: invalid digit found in string  --> <eval>:1:14 
+97 
+{} 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:25 
+>aabbc 
+[62, 97, 97, 98, 98, 99] 
+>aabbc 
+[>, a, a, b, b, c] 
+string 
+2 
+>aabbc 
+false 
+1 
+">aabbc" 
+6 
+[>aabbc] 
+[>, a, abbc] 
+cbbaa> 
+[a, a] 
+aabbc 
+[>aabbc] 
+>abc 
+>AABBC 
+0 
+0 
+:>aabbc 
+>aabbc 
+>AABBC 
+true 
+zzbbc 
+zzbbc 
+cbbaa 
+[99, 98, 98, 97, 97] 
+Cbbaa 
+[c, b, b, a, a] 
+string 
+2 
+cbbaa 
+false 
+3 
+"cbbaa" 
+5 
+[cbbaa] 
+[cbb, a, a] 
+aabbc 
+[a, a] 
+cbbaa 
+[cbbaa] 
+cba 
+CBBAA 
+0 
+0 
+:cbbaa 
+cbbaa 
+CBBAA 
+    aabbc 
+aabbc     
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:14 
+aabbc 
+[a, a] 
+5 
+aabbc 
+[97, 97, 98, 98, 99] 
+Aabbc 
+[a, a, b, b, c] 
+string 
+2 
+aabbc 
+false 
+0 
+"aabbc" 
+5 
+[aabbc] 
+[, a, abbc] 
+cbbaa 
+[a, a] 
+aabbc 
+[aabbc] 
+abc 
+AABBC 
+0 
+0 
+:aabbc 
+aabbc 
+AABBC 
+[aabbc] 
+abbc 
+[97, 98, 99] 
+Abc 
+[a, b, c] 
+string 
+1 
+abc 
+false 
+0 
+"abc" 
+3 
+[abc] 
+[, a, bc] 
+cba 
+[a] 
+abc 
+[abc] 
+abc 
+ABC 
+0 
+0 
+:abc 
+abc 
+ABC 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:14 
+true 
+aabbc 
+zabbc 
+[122, 97, 98, 98, 99] 
+Zabbc 
+[z, a, b, b, c] 
+string 
+1 
+zabbc 
+false 
+1 
+"zabbc" 
+5 
+[zabbc] 
+[z, a, bbc] 
+cbbaz 
+[a] 
+zabbc 
+[zabbc] 
+zabc 
+ZABBC 
+0 
+0 
+:zabbc 
+zabbc 
+ZABBC 
+aa 
+aabbd 
+[97, 97, 98, 98, 100] 
+Aabbd 
+[a, a, b, b, d] 
+string 
+2 
+aabbd 
+false 
+0 
+"aabbd" 
+5 
+[aabbd] 
+[, a, abbd] 
+dbbaa 
+[a, a] 
+aabbd 
+[aabbd] 
+abd 
+AABBD 
+0 
+0 
+:aabbd 
+aabbd 
+AABBD 
+AABBC 
+[65, 65, 66, 66, 67] 
+Aabbc 
+[A, A, B, B, C] 
+string 
+0 
+aabbc 
+false 
+-1 
+"AABBC" 
+5 
+[AABBC] 
+[AABBC, , ] 
+CBBAA 
+[] 
+aabbc 
+[AABBC] 
+ABC 
+aabbc 
+0 
+0 
+:AABBC 
+AABBC 
+AABBC 
+0 
+0 
+null 
+699324 
+0 
+aabbc 
+[97, 97, 98, 98, 99] 
+Aabbc 
+[a, a, b, b, c] 
+string 
+2 
+aabbc 
+false 
+0 
+"aabbc" 
+5 
+[aabbc] 
+[, a, abbc] 
+cbbaa 
+[a, a] 
+aabbc 
+[aabbc] 
+abc 
+AABBC 
+0 
+0 
+:aabbc 
+aabbc 
+aabbc 
+AABBC 
+:aabbc 
+zzbbc 
+aabbc 
+[97, 97, 98, 98, 99] 
+Aabbc 
+[a, a, b, b, c] 
+string 
+2 
+aabbc 
+false 
+0 
+"aabbc" 
+5 
+[aabbc] 
+[, a, abbc] 
+cbbaa 
+[a, a] 
+aabbc 
+[aabbc] 
+abc 
+AABBC 
+0 
+0 
+:aabbc 
+aabbc 
+AABBC 
+... 
+[46, 46, 46] 
+... 
+[., ., .] 
+string 
+0 
+... 
+false 
+-1 
+"..." 
+3 
+[...] 
+[..., , ] 
+... 
+[] 
+ 
+[...] 
+. 
+... 
+0 
+0 
+:... 
+... 
+... 
+AABBC 
+[65, 65, 66, 66, 67] 
+Aabbc 
+[A, A, B, B, C] 
+string 
+0 
+aabbc 
+false 
+-1 
+"AABBC" 
+5 
+[AABBC] 
+[AABBC, , ] 
+CBBAA 
+[] 
+aabbc 
+[AABBC] 
+ABC 
+aabbc 
+0 
+0 
+:AABBC 
+AABBC 
+AABBC 
+AABBC 
+true 
+true 
+[a, {b => 1}] 
+false 
+hash 
+{a => {b => 1}} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+1 
+{a => {b => 1}} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[[a, {b => 1}]] 
+{} 
+{b => 1} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+{a => {b => 1}} 
+Error: Type error: Cannot call non-function type 'Hash<String, Int>'  --> <eval>:1:7 
+{b => 1} 
+true 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Int  --> <eval>:1:34 
+{"a": {"b": 1}} 
+Error: Runtime error: Type error: Cannot use hash as hash key  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Int  --> <eval>:1:27 
+[a] 
+1 
+1 
+{a => {b => 1}} 
+Error: Type error: Type mismatch: expected Hash<String, Hash<String, Int>>, found Hash<String, Int>  --> <eval>:1:29 
+false 
+true 
+null 
+{a => {b => 1}} 
+{a => {b => 1}} 
+1 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+{a => {b => 1}} 
+{"a":{"b":1}} 
+{a => {b => 1}} 
+{a => {b => 1}} 
+{a => {b => 1}} 
+{a => {b => 1}} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Hash<String, Int>, found Int  --> <eval>:1:30 
+[{b => 1}] 
+[null] 
+b 
+Error: Runtime error: Index out of bounds: 99 (length 3)  --> <eval>:1:12 
+true 
+3 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+Error: Runtime error: Type error: camelize expects a boolean argument (true for PascalCase)  --> <eval>:1:12 
+ABC 
+Abc 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:22 
+true 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:22 
+-1 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:20 
+***abc*** 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:22 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:19 
+0 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:19 
+1 
+false 
+1 
+false 
+1 
+false 
+-1 
+false 
+Error: Runtime error: Type error: center expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: center expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: center expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: center expects a positive integer width  --> <eval>:1:15 
+abcdef 
+Error: Runtime error: Type error: center width 9223372036854775807 exceeds the maximum of 1048576  --> <eval>:1:15 
+                                              abcdef                                                
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:15 
+7 
+1 
+0 
+0 
+abcdef 
+bcdef 
+abcdef 
+abcdef 
+bcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+true 
+false 
+false 
+false 
+abcdef 
+aaabacadaeafa 
+bcdef 
+aaaaabaacaadaaeaafaa 
+abcdef 
+abcdef 
+aabcdef 
+abcdef 
+abcdef 
+abcdef 
+日bcdef 
+日a日b日c日d日e日f日 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+0 
+0 
+-1 
+-1 
+Error: Runtime error: Type error: insert expects a non-negative integer index  --> <eval>:1:15 
+Error: Runtime error: Type error: insert expects a non-negative integer index  --> <eval>:1:15 
+Error: Runtime error: Type error: insert expects a non-negative integer index  --> <eval>:1:15 
+xabcdef 
+axbcdef 
+Error: Runtime error: Type error: insert index out of bounds  --> <eval>:1:15 
+Error: Runtime error: Type error: insert index out of bounds  --> <eval>:1:15 
+Error: Runtime error: Type error: ljust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: ljust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: ljust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: ljust expects a positive integer width  --> <eval>:1:15 
+abcdef 
+Error: Runtime error: Type error: ljust width 9223372036854775807 exceeds the maximum of 1048576  --> <eval>:1:15 
+abcdef                                                                                              
+abcdef 
+Error: Runtime error: Type error: lpad expects non-negative integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: lpad expects non-negative integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: lpad expects non-negative integer width  --> <eval>:1:15 
+abcdef 
+Error: Runtime error: Type error: lpad width 9223372036854775807 exceeds the maximum of 1048576  --> <eval>:1:15 
+                                                                                             abcdef 
+[] 
+[a] 
+null 
+null 
+[, , abcdef] 
+[, a, bcdef] 
+[abcdef, , ] 
+[abcdef, , ] 
+abcdef 
+aabcdef 
+aaabcdef 
+日abcdef 
+abcdef 
+aaabacadaeafa 
+bcdef 
+aaaaabaacaadaaeaafaa 
+abcdef 
+abcdef 
+aabcdef 
+abcdef 
+abcdef 
+abcdef 
+日bcdef 
+日a日b日c日d日e日f日 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+Error: Runtime error: Type error: rjust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: rjust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: rjust expects a positive integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: rjust expects a positive integer width  --> <eval>:1:15 
+abcdef 
+Error: Runtime error: Type error: rjust width 9223372036854775807 exceeds the maximum of 1048576  --> <eval>:1:15 
+                                                                                             abcdef 
+abcdef 
+Error: Runtime error: Type error: rpad expects non-negative integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: rpad expects non-negative integer width  --> <eval>:1:15 
+Error: Runtime error: Type error: rpad expects non-negative integer width  --> <eval>:1:15 
+abcdef 
+Error: Runtime error: Type error: rpad width 9223372036854775807 exceeds the maximum of 1048576  --> <eval>:1:15 
+abcdef                                                                                              
+[abcdef, , ] 
+[, a, bcdef] 
+[, , abcdef] 
+[, , abcdef] 
+[, , , , , , ] 
+[a] 
+[] 
+[] 
+[a, b, c, d, e, f] 
+[, bcdef] 
+[abcdef] 
+[abcdef] 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+true 
+true 
+false 
+false 
+abcdef 
+aabcdef 
+bcdef 
+aaabcdef 
+abcdef 
+abcdef 
+aabcdef 
+abcdef 
+abcdef 
+abcdef 
+日bcdef 
+ 
+ 
+ 
+ 
+ab 
+abcdef 
+ab 
+ 
+ 
+ab 
+abcdef 
+abcdef 
+ 
+ 
+ab 
+abcdef 
+ 
+ 
+b 
+bcdef 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+日abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 0  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 4294967295  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 1  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 4294967197  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 1  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 4294967295  --> <eval>:1:15 
+Error: Runtime error: Type error: to_i base must be between 2 and 36, got 99  --> <eval>:1:15 
+abcdef 
+abcdef 
+bcdef 
+abcdef 
+abcdef 
+bcdef 
+abcdef 
+abcdef 
+abcdef 
+日bcdef 
+日bcdef 
+Error: Runtime error: Type error: truncate expects a positive integer length  --> <eval>:1:15 
+Error: Runtime error: Type error: truncate expects a positive integer length  --> <eval>:1:15 
+Error: Runtime error: Type error: truncate expects a positive integer length  --> <eval>:1:15 
+Error: Runtime error: Type error: truncate expects a positive integer length  --> <eval>:1:15 
+... 
+abc… 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+abcdef 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:27 
+abc 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:27 
+abc 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:27 
+abc 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:27 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: delete expects a string argument  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:24 
+false 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:18 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:23 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:23 
+false 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:22 
+-1 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:22 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:19 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:19 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:19 
+abc****** 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:19 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:18 
+000abc 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:18 
+97 
+[a, ,, b,c] 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:23 
+[abc, , ] 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:23 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+strabc 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+Error: Runtime error: Type error: prepend expects a string argument  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:25 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:21 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:19 
+******abc 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:18 
+[a,b, ,, c] 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:24 
+[, , abc] 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:24 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:18 
+[] 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:18 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:19 
+[abc] 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:26 
+false 
+false 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:25 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:26 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:17 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Runtime error: Type error: substring expects integer start  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Int[]  --> <eval>:1:16 
+Error: Type error: Type mismatch: expected String, found Float  --> <eval>:1:16 
+Error: Type error: Type mismatch: expected String, found Hash<String, Int>  --> <eval>:1:16 
+Error: Type error: Type mismatch: expected String, found Null  --> <eval>:1:16 
+Error: Runtime error: Wrong number of arguments: expected 2, got 1  --> <eval>:1:12 
+Error: Type error: Type mismatch: expected String, found Symbol  --> <eval>:1:16 
+Error: Type error: Type mismatch: expected String, found Bool  --> <eval>:1:16 
+Error: Type error: Type mismatch: expected Int, found Int[]  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Float  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Hash<String, Int>  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Null  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found String  --> <eval>:1:27 
+Error: Type error: Type mismatch: expected Int, found Symbol  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:22 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:12 
+true 
+true 
+true 
+[a, b] 
+true 
+true 
+[a, null] 
+false 
+hash 
+{} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+{a => null} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+false 
+[[a, null]] 
+{} 
+null 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+{a => null} 
+Error: Type error: Cannot call non-function type 'Null'  --> <eval>:1:7 
+null 
+true 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:30 
+{"a": null} 
+{null => a} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:23 
+[a] 
+1 
+1 
+{a => null} 
+Error: Type error: Type mismatch: expected Hash<String, Null>, found Hash<String, Int>  --> <eval>:1:25 
+false 
+true 
+null 
+{a => null} 
+{a => null} 
+1 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+{a => null} 
+{"a":null} 
+{a => null} 
+{a => null} 
+{a => null} 
+{a => null} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:26 
+[null] 
+[null] 
+true 
+false 
+false 
+true 
+true 
+null 
+null 
+null 
+null 
+null 
+<b>&</b> 
+true 
+true 
+false 
+true 
+true 
+[32] 
+[] 
+1 
+0 
+false 
+[c, a, f, é] 
+éfac 
+  
+ 
+  
+ 
+-1 
+false 
+-1 
+false 
+      
+      
+[ ] 
+[] 
+  
+ 
+ 
+ 
+string 
+string 
+array 
+array 
+hash 
+[[]] 
+[] 
+{} 
+[] 
+[] 
+[[], 1] 
+[1] 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected unknown[], found Int  --> <eval>:1:21 
+false 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:17 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:16 
+0 
+0 
+1970-01-01T00:00:00+00:00 
+1966 
+1900 
+1969 
+2026-06-18T12:30:45+00:00 
+2026-06-15T17:30:45+00:00 
+2026-06-01T00:00:00+00:00 
+15 
+2026-06-30T23:59:59.999+00:00 
+2026-06-15 
+12 
+30 
+6 
+45 
+2026-06-12T12:30:45+00:00 
+2026-06-15T12:30:45+00:00 
+1781526645 
+2026 
+[] 
+null 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+  
+ 
+  
+ 
+Error: Type error: Type mismatch: expected unknown[][], found Int[]  --> <eval>:1:23 
+[] 
+[] 
+null 
+null 
+  
+ 
+[] 
+[] 
+3600 
+259200 
+7200 
+[[]] 
+[] 
+{} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+[[]] 
+[] 
+false 
+false 
+[195, 169] 
+2 
+É 
+É 
+1 
+false 
+  é   
+[é] 
+é 
+ 
+string 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:17 
+é 
+é 
+é 
+false 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+false 
+é 
+Error: Runtime error: Type error: invalid hex: invalid digit found in string  --> <eval>:1:10 
+&#233; 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+"é" 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:10 
+1 
+1 
+[é] 
+é     
+é 
+    é 
+é 
+null 
+false 
+true 
+false 
+true 
+true 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:9 
+false 
+false 
+Aé 
+false 
+[] 
+Error: Runtime error: Type error: invalid octal: invalid digit found in string  --> <eval>:1:10 
+233 
+{} 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:21 
+>é 
+true 
+é 
+é 
+é 
+    é 
+é     
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+é 
+[] 
+1 
+e 
+[é] 
+é 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+false 
+é 
+é 
+é 
+Aé 
+É 
+0 
+0 
+null 
+0 
+0 
+é 
+é 
+:é 
+é 
+é 
+é 
+É 
+É 
+{} 
+0 
+Error: Runtime error: Type error: key not found: a  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+255 
+-255 
+255 
+[] 
+[] 
+[[]] 
+[] 
+{} 
+null 
+null 
+[] 
+null 
+null 
+[[]] 
+[] 
+[] 
+[] 
+Error: Runtime error: Wrong number of arguments: expected 0, got 1  --> <eval>:1:7 
+0 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+  
+ 
+false 
+false 
+0 
+   Hello    
+hell 
+heo 
+true 
+Error: Runtime error: Type error: invalid hex: invalid digit found in string  --> <eval>:1:14 
+heXXllo 
+Hello     
+hello 
+>hello 
+true 
+el 
+hellp 
+:Hello 
+hippo 
+... 
+[72, 101, 108, 108, 111, 32, 87, 111, 114, 108, 100] 
+hello World 
+Hello world 
+[H, e, l, l, o,  , W, o, r, l, d] 
+3 
+hello world 
+6 
+11 
+HeLLo WorLd 
+dlroW olleH 
+hello-world 
+helloworld 
+[Hello, World] 
+HeLlo World 
+hELLO wORLD 
+Hello World 
+hello... 
+HELLO WORLD 
+Error: Runtime error: Type error: invalid hex: invalid digit found in string  --> <eval>:1:10 
+Error: Runtime error: Type error: invalid hex: cannot parse integer from empty string  --> <eval>:1:9 
+  
+ 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected unknown[], found Int  --> <eval>:1:21 
+false 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected unknown[], found Int  --> <eval>:1:22 
+false 
+{null => []} 
+{} 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:20 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:19 
+Error: Type error: Type mismatch: expected unknown[], found Int  --> <eval>:1:21 
+-1 
+" " 
+"" 
+[[]] 
+[] 
+{} 
+Error: Type error: Type mismatch: expected unknown[][], found Int[]  --> <eval>:1:25 
+[] 
+{} 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:9 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:10 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:9 
+[] 
+ 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+[] 
+null 
+[[]] 
+[] 
+1 
+0 
+1 
+0 
+0 
+1 
+0 
+1 
+0 
+0 
+[ ] 
+[] 
+      
+      
+  
+ 
+      
+      
+ 
+ 
+[[]] 
+[] 
+{} 
+null 
+null 
+[] 
+null 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+{z => 1} 
+[] 
+null 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+1.5 
+[{n => 1}] 
+{n => 1} 
+{n => 2} 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+{1 => {n => 1}, 2 => {n => 2}} 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+{n => 2} 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+{n => 1} 
+1 
+[1, 2] 
+Error: Runtime error: Type error: Cannot subtract hash from int  --> <eval>:1:39 
+3 
+[{n => 1}, {n => 2}] 
+true 
+true 
+[10] 
+1 
+  
+  
+-1 
+false 
+      
+[ ] 
+ 
+ 
+string 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:18 
+  
+  
+  
+false 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+false 
+  
+ 
+  
+Error: Runtime error: Type error: invalid hex: invalid digit found in string  --> <eval>:1:11 
+  
+false 
+false 
+false 
+false 
+false 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+" " 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:11 
+1 
+1 
+[] 
+      
+  
+      
+ 
+null 
+  
+false 
+Error: Runtime error: Type error: invalid octal: invalid digit found in string  --> <eval>:1:11 
+true 
+true 
+10 
+{} 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:22 
+>  
+false 
+  
+  
+  
+      
+      
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+ 
+[] 
+1 
+ 
+[ ] 
+  
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+false 
+ 
+  
+  
+  
+  
+0 
+0 
+null 
+0 
+0 
+  
+  
+:  
+  
+ 
+  
+true 
+true 
+null 
+null 
+false 
+array 
+[] 
+[] 
+[null, 1] 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:23 
+0 
+[] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:25 
+null 
+[] 
+[null] 
+[null] 
+false 
+[] 
+[null] 
+null 
+null 
+[null] 
+[null] 
+0 
+Error: Runtime error: Cannot access property 'foo' on null  --> <eval>:1:7 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:23 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:24 
+{null => null} 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:23 
+[null] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:27 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null 
+[null] 
+1 
+1 
+[null] 
+null 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+true 
+true 
+null 
+null 
+false 
+array 
+[] 
+[] 
+[null, null, 1] 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:29 
+0 
+[null] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:31 
+null 
+[null] 
+[null, null] 
+[null, null] 
+false 
+[] 
+[null, null] 
+null 
+null 
+[null] 
+[null, null] 
+0 
+Error: Runtime error: Type error: get expects an integer index  --> <eval>:1:7 
+Error: Runtime error: Type error: `group_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `map(fn(x) ...)` if you need a block.  --> <eval>:1:7 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:29 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:30 
+{null => null} 
+Error: Type error: Type mismatch: expected Null, found Int  --> <eval>:1:29 
+[null, null] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:33 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+null,null 
+[null] 
+2 
+2 
+[null, null] 
+null 
+Error: Runtime error: Type error: `max_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).last()` if you need a block.  --> <eval>:1:7 
+null 
+Error: Runtime error: Type error: `min_by` takes a field name as a string, not a function — keeping the field as data is what lets it run entirely in Rust. Use `sort_by(fn(x) ...).first()` if you need a block.  --> <eval>:1:7 
+false 
+true 
+false 
+null 
+[null, null] 
+true 
+0 
+[null, null] 
+[null, null] 
+[null, null] 
+[null, null] 
+2 
+[null] 
+[null, null] 
+[null, null] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+0 
+[null] 
+{null => 2} 
+[null,null] 
+[null, null] 
+[null, null] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:26 
+[null] 
+[null] 
+[null] 
+[[null, 1]] 
+true 
+null 
+[null] 
+true 
+0 
+[null] 
+[null] 
+[null] 
+[null] 
+1 
+[null] 
+[null] 
+[null] 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+0 
+[null] 
+{null => 1} 
+[] 
+[null] 
+[null] 
+ 
+[null] 
+Error: Type error: Type mismatch: expected Null[], found Int[]  --> <eval>:1:20 
+[null] 
+[null] 
+[null] 
+[[null, 1]] 
+  
+  
+Error: Runtime error: Type error: invalid octal: invalid digit found in string  --> <eval>:1:10 
+Error: Runtime error: Type error: invalid octal: cannot parse integer from empty string  --> <eval>:1:9 
+true 
+false 
+32 
+Error: Runtime error: Type error: ord on empty string  --> <eval>:1:9 
+pad   
+  pad 
+{} 
+{} 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:20 
+null 
+null 
+[null] 
+[] 
+null 
+>  
+> 
+false 
+false 
+true 
+false 
+false 
+null 
+0 
+0 
+[[]] 
+[] 
+{} 
+  
+ 
+  
+ 
+  
+ 
+[[]] 
+[] 
+      
+      
+[[]] 
+[] 
+      
+      
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:9 
+ 
+ 
+[] 
+[] 
+[[]] 
+[] 
+{} 
+1 
+0 
+1 
+0 
+0 
+[[]] 
+[] 
+Error: Type error: Wrong number of arguments: expected 1, got 2  --> <eval>:1:7 
+ 
+ 
+[[]] 
+[] 
+[[]] 
+[] 
+[, ] 
+[] 
+  
+ 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:10 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:9 
+false 
+false 
+sTRASSE 
+ 
+ 
+  
+ 
+  
+ 
+  
+ 
+Error: Runtime error: Type error: sum expects numeric array  --> <eval>:1:7 
+0 
+0 
+0 
+  
+ 
+sym 
+[[]] 
+[] 
+{null => 1} 
+{} 
+{a => 2} 
+{a => [{t => a}], b => [{t => b}]} 
+{a => {t => a}, b => {t => b}} 
+[{t => a}, {t => b}] 
+0 
+0 
+0 
+0 
+null 
+null 
+{} 
+0 
+0 
+0 
+0 
+[[]] 
+[] 
+{} 
+  
+ 
+[[]] 
+[] 
+{} 
+  
+ 
+[[]] 
+[] 
+{} 
+:  
+: 
+{} 
+{} 
+  
+ 
+ 
+ 
+1 
+true 
+  
+ 
+Error: Type error: Type mismatch: expected unknown[][], found Int[]  --> <eval>:1:18 
+[1] 
+[[]] 
+[] 
+[[]] 
+[] 
+  
+ 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:7 
+  
+ 
+false 
+[] 
+[[]] 
+[null] 
+[null] 
+x1 
+[[[], 1]] 
+[] 
+false 
+false 
+[230, 151, 165, 230, 156, 172] 
+6 
+日本 
+日本 
+1 
+false 
+ 日本   
+[日, 本] 
+日本 
+日 
+string 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:18 
+日本 
+日本 
+日本 
+false 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+false 
+日本 
+Error: Runtime error: Type error: invalid hex: invalid digit found in string  --> <eval>:1:11 
+&#26085;&#26412; 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:22 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:21 
+"日本" 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+Error: Type error: Cannot call non-function type 'String'  --> <eval>:1:11 
+2 
+2 
+[日本] 
+日本    
+日本 
+   日本 
+日本 
+null 
+A日本 
+false 
+Error: Runtime error: Type error: invalid octal: invalid digit found in string  --> <eval>:1:11 
+26085 
+{} 
+Error: Type error: Type mismatch: expected String, found (Any) -> Any  --> <eval>:1:22 
+>日本 
+true 
+日本 
+日本 
+本日 
+   日本 
+日本    
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+日本 
+[] 
+2 
+ 
+[日本] 
+日本 
+Error: Runtime error: Wrong number of arguments: expected 1, got 0  --> <eval>:1:11 
+false 
+日本 
+日本 
+日 
+A日本 
+日本 
+0 
+0 
+null 
+0 
+0 
+日本 
+日本 
+:日本 
+日本 
+日本 
+日本 
+日本 
+日本 
+a 
+ 
+é 
+[{n => 1}, {n => 2}] 
+[{n => 2}, {n => 1}] 
+[1, 2] 
+[1, 2] 
+a 
+1 
+1 
+[<b>t</b>] 
+1 
+t 
+ 
+<b>t</b> 
+{k => 1} 
+/a 
+element 
+null 
+1 
+{a => {@k => 1, b => t}} 
+<a k="1"><b>t</b></a> 
+<a k="1">   <b>t</b> 
+null 
+<a k="1"><b>t</b></a> 
+Error: Type error: Cannot access member 'has_key' on type 'XmlNode'  --> <eval>:1:7 
+false 
+<a x="1">t</a> 
+<b id="1"/> 
+<?xml version="1.0" encoding="UTF-8"?> <rss version="2.0"/> 
+&lt;&amp;&gt; 
+false 
+Error: Runtime error: Xml.parse: line 1, column 7: expected </b>, found </a>  --> <eval>:1:7 
+"<a/>" 
+<i id="1"><t>x</t></i> 
+null 
+[1, 2] 
+[<i id="2"/>] 
+x 
+null 
+[<t>x</t>, <i id="2"/>] 
+[<i id="2"/>] 
+1 
+[] 
+1 
+1 
+1 
+1 
+Error: Type error: Xml.xpath: unsupported XPath at column 1: function 'sum'  --> <eval>:1:41 
+Error: Runtime error: Xml.xpath: unbound prefix 'q'  --> <eval>:1:7 
+Error: Type error: Xml.find: invalid XPath at column 1: unterminated string literal  --> <eval>:1:36 
+Error: Type error: Type mismatch: expected String, found Int  --> <eval>:1:30 
+Error: Runtime error: Xml.find: missing the expression  --> <eval>:1:7 
+Error: Runtime error: Xml.xpath takes (expression, namespaces = nil), got 3 arguments  --> <eval>:1:7 
+<a/> 
+<item xmlns:dc="http://purl.org/dc/elements/1.1/" id="1">       <title>First</title> 
+0 
+2 
+http://purl.org/dc/elements/1.1/ 
+First 
+null 
+<XmlReader tests/builtins/_fixtures/xml/feed.rss> 
+Error: Runtime error: Xml.reader: unsupported match at column 6: only [@a], [@a='v'] and [@a!='v'] are supported while streaming  --> <eval>:1:7 
+Error: Runtime error: Xml.reader: cannot open tests/builtins/_fixtures/xml/missing.xml: No such file or directory (os error 2)  --> <eval>:1:7 
+Error: Runtime error: Xml.reader(path, match, ns = nil, opts = nil) takes 2 to 4 arguments, got 1  --> <eval>:1:7 
+Error: Runtime error: Xml.each expects a block: Xml.each(path, "item") do |node| … end  --> <eval>:1:7 
+2 
+3 

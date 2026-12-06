@@ -127,7 +127,7 @@ end</code></pre>
                 <div>
                     <h4 class="text-blue-400 font-semibold mb-1">A stop, not a pause</h4>
                     <p class="text-sm text-gray-300">
-                        The request unwinds at <code class="text-amber-400">debug()</code> and cannot be resumed or stepped; the REPL runs against the snapshot, not the live frame. Only <code class="text-amber-400">debug()</code> on a line of its own is a breakpoint &mdash; <code class="text-amber-400">x = debug()</code> just stores a marker value. The VM does not compile <code class="text-amber-400">debug()</code>: a handler that calls it runs on the tree-walker instead, with the same result.
+                        The request unwinds at <code class="text-amber-400">debug()</code> and cannot be resumed or stepped; the REPL runs against the snapshot, not the live frame. Only <code class="text-amber-400">debug()</code> on a line of its own is a breakpoint &mdash; <code class="text-amber-400">x = debug()</code> just stores a marker value.
                     </p>
                     <p class="text-sm text-gray-300 mt-2">
                         <strong class="text-white">Remove it before you deploy.</strong> Outside <code>--dev</code>, <code class="text-amber-400">debug()</code> is not ignored: the request fails and the visitor gets the generic production error page with status <code>500</code> (the breakpoint is kept out of the error log). Under <code>--dev</code> the debug page answers <code>200</code>.
@@ -205,7 +205,7 @@ dap.configurations.soli = vim.list_extend(dap.configurations.soli or {}, {
         <div class="rounded-xl bg-amber-500/5 border border-amber-500/20 p-5">
             <p class="text-gray-300 text-sm leading-relaxed mb-2"><strong class="text-white">For now:</strong></p>
             <ul class="list-disc list-inside text-gray-400 text-sm space-y-1">
-                <li>Native kernels (typed functions compiled to machine code) are off while debugging: no debugger stops inside machine code. Specs run on the tree-walker.</li>
+                <li>Native kernels (typed functions compiled to machine code) are off while debugging: no debugger stops inside machine code.</li>
                 <li>An outer frame&rsquo;s Locals are as they were at its last statement, the call it is waiting on.</li>
                 <li>On Windows the program&rsquo;s output is not captured, and can disturb the protocol.</li>
             </ul>

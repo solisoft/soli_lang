@@ -1,0 +1,16 @@
+[202401, 202406, 202501]
+[202401, 202406, 202501]
+202401 202501
+[1.25, 2.00, 3.5] 1.25 3.5
+raised
+[3, 2, 1]
+divmod raised
+succ raised
+pred raised
+abs raised
+pow raised
+pow huge raised
+lcm raised
+gcd raised
+1024 -1 1 0.25
+4 24 2 [-4, -1] 7 42 42

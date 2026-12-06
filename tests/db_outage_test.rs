@@ -107,11 +107,6 @@ fn every_call_raises(engine: &[&str]) -> TestResult {
 }
 
 #[test]
-fn an_outage_raises_on_the_tree_walker() -> TestResult {
-    every_call_raises(&["--tree"])
-}
-
-#[test]
 fn an_outage_raises_on_the_vm() -> TestResult {
     every_call_raises(&["--vm"])
 }
@@ -138,7 +133,8 @@ fn a_query_is_indexed_and_iterated_on_both_engines() -> TestResult {
     let dir = tempfile::tempdir()?;
     let script = dir.path().join("rows.sl");
     std::fs::write(&script, ROWS)?;
-    for engine in ["--tree", "--vm"] {
+    {
+        let engine = "--vm";
         let output = Command::new(env!("CARGO_BIN_EXE_soli"))
             .arg(engine)
             .arg(&script)

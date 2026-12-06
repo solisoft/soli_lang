@@ -7099,7 +7099,7 @@ The script's own command-line arguments, as an Array of Strings (empty when ther
 
 - with the CLI, every argument after the script path, as with `python` or `ruby`: `soli tool.sl 32 fast`
   gives `["32", "fast"]`, and so does `./tool.sl 32 fast` for a script that starts with
-  `#!/usr/bin/env soli`. The runner's own options (`--vm`, `--tree`, `--no-type-check`, `--no-native`)
+  `#!/usr/bin/env soli`. The runner's own options (`--vm`, `--no-type-check`, `--no-native`)
   are still read up to the first argument that is not one of them — `soli tool.sl --tree --verbose`
   gives `["--verbose"]`; `--` hands them to the script too: `soli tool.sl -- --tree` gives `["--tree"]`.
   `soli -e "…" -- a b` still needs the `--`;

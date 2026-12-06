@@ -1,0 +1,8 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: Invalid decimal literal: 99999999999999999999999999999999.5 at 1:9
+ --> s.sl:1:9
+  |
+1 | price = 99999999999999999999999999999999.5D
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

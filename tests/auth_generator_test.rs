@@ -625,7 +625,8 @@ print("after the reset: #{auth_credential_kept?(visitor, late)}")
 after = User.find_by("email", "ada@example.com")
 print("#{ApiToken.where({"user_id": after._key}).count} #{after.current_session_version} #{after.authenticate("another long password")} #{after.authenticate("correct horse battery")} #{after.name}")"##;
     let database = format!("sqlite://{}/app.sqlite3", root.display());
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let _ = fs::remove_file(root.join("app.sqlite3"));
         let (ok, output) = soli(
             root,
@@ -676,7 +677,8 @@ user = User.find_by("email", "ada@example.com")
 gone = ApiToken.where({"user_id": user._key}).count
 print("#{user.password_digest.nil?} #{user.remember_token_digest.nil?} #{user.current_session_version} #{user.authenticate("correct horse battery")} #{gone} #{ApiToken.count}")"##;
     let database = format!("sqlite://{}/app.sqlite3", root.display());
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let _ = fs::remove_file(root.join("app.sqlite3"));
         let (ok, output) = soli(
             root,

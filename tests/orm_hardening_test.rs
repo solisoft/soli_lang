@@ -292,7 +292,8 @@ check("find", fn() {{ Line.find("no-such-key") }})
     // the script does not compile — a class body with `has_many` is the
     // interpreter's to declare — so the VM's twin of the delete interceptor
     // is not reached from a script; it shares `in_band_if_gone`.)
-    for engine in ["tree", "auto"] {
+    {
+        let engine = "auto";
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
             .arg("script.sl")
             .current_dir(dir.path())

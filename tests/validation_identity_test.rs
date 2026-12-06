@@ -77,13 +77,10 @@ print("save clash", again.save, fields(again._errors))
 print("create clash", fields(Site.create({"slug": "a", "host": "a.test", "code": "A", "title": "C"})._errors))
 "#;
 
-// The tree-walker only: under `--vm` no class-body DSL (`validates`, …)
-// receives its class (see vm_model_scope_test.rs), while `soli serve` loads
-// model files on the tree-walker — and validators run there on every engine.
 #[test]
 fn every_update_path_hands_validators_the_record_identity() {
     {
-        let engine = "--tree";
+        let engine = "--vm";
         let dir = tempfile::tempdir().unwrap();
         let lines = sqlite_script(dir.path(), engine, DOCUMENT_SCRIPT);
         assert_eq!(
@@ -116,7 +113,7 @@ fn a_column_mode_row_keeps_its_own_id() {
     drop(conn);
     let lines = sqlite_script(
         dir.path(),
-        "--tree",
+        "--vm",
         r#"class Monitor < Model
   table "monitors"
   validates("url", {"custom": "_url_free"})

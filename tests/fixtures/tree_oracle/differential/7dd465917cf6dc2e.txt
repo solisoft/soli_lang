@@ -1,0 +1,6 @@
+A & B null null
+[1, 2] 2
+true
+[A & B, 2]
+XmlDocument [1]
+[<item id="2"/>] null

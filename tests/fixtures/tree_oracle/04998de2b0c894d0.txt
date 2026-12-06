@@ -1,0 +1,13 @@
+code: Some(0)
+--- stdout
+6765
+true
+true
+21
+6
+9
+[-1, 0, 1]
+10
+0
+4
+--- stderr

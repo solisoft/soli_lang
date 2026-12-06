@@ -1,0 +1,8 @@
+XmlDocument document rss
+channel 3 3
+[1, 2]
+/rss/channel/item[1] x A & B
+true false true
+1
+[channel, rss]
+null {v => 2} true

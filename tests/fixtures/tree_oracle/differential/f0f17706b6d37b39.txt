@@ -1,0 +1,4 @@
+E Type error: cannot reassign constant 'V' at 3:3
+[1, 2]
+E Type error: cannot reassign constant 'S' at 23:3
+E Type error: cannot reassign constant 'V' at 33:3

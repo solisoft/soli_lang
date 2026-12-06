@@ -1,0 +1,14 @@
+h o o h
+h é l ö 😀
+[h, é, l, l, o]
+é😀
+{h => 1}
+oob
+ok11
+oob2
+40 42 42 true
+ABC ABC école ÉCOLE mixed
+line line 1 abc
+[a, b, , c] [a, b] [a, b, c] [x]
+[one, two] ab ab***   ab --ab--
+ab 00ab ab.. éééé

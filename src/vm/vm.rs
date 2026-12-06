@@ -264,6 +264,10 @@ pub struct Vm {
     /// what the tree-walker raises. On for scripts; off under `soli serve`,
     /// where applications have always run without the check.
     pub check_return_types: bool,
+    /// A script's VM: a class or function it defines at the top level is
+    /// published to the thread's worker globals, so a builtin calling back
+    /// into Soli (a custom validator, a callback) on a pooled VM sees it.
+    pub publish_globals: bool,
     /// `SOLI_METRICS` is on: time this VM's outermost `run` for
     /// `soli_vm_execution_seconds`. Read once, when the VM is made.
     pub(crate) time_runs: bool,
@@ -824,6 +828,7 @@ impl Vm {
             failed_handlers: ahash::AHashSet::new(),
             return_depth: 0,
             check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
+            publish_globals: false,
             time_runs: metrics_enabled(),
             timed_run_open: false,
             debug_open: Vec::new(),
@@ -2531,7 +2536,12 @@ impl Vm {
                 Op::DefineGlobal(idx) => {
                     let name = self.read_string_constant_owned(idx);
                     let val = self.stack.pop().unwrap();
+                    let publish = self.publish_globals
+                        && matches!(val, Value::Class(_) | Value::VmClosure(_));
                     self.globals.insert(name, val);
+                    if publish {
+                        crate::template::vm_template::set_worker_globals(self.globals.as_map());
+                    }
                 }
 
                 Op::GetUpvalue(idx) => {
@@ -4788,6 +4798,13 @@ impl Vm {
                             *top = value;
                         }
                     }
+                }
+                Op::Raise(idx) => {
+                    let message = self.read_string_constant_owned(idx);
+                    return Err(RuntimeError::General {
+                        message,
+                        span: self.current_span(),
+                    });
                 }
                 Op::Throw => {
                     let value = self.stack.pop().unwrap();
@@ -10292,18 +10309,15 @@ let x = Mailer.welcome()
         );
     }
 
-    /// Text that is no decimal does not compile, where the VM used to load
-    /// a silent 0. The tree-walker then runs the code, and raises "Invalid
-    /// decimal literal" where the literal is evaluated.
+    /// Text that is no decimal raises "Invalid decimal literal" where it is
+    /// evaluated, as on the tree-walker, where the VM used to load a silent 0.
     #[test]
-    fn an_invalid_decimal_literal_does_not_compile() {
+    fn an_invalid_decimal_literal_raises_where_it_is_evaluated() {
         for source in [
             "big = 99999999999999999999999999999999.5D",
             "h = {99999999999999999999999999999999.5D: 1}",
         ] {
-            let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
-            let program = Parser::new(tokens).parse().expect("parser error");
-            let err = Compiler::compile(&program).expect_err(source);
+            let err = compile_and_run(source).expect_err(source);
             assert!(
                 err.to_string().contains("Invalid decimal literal: "),
                 "{source}: {err}"

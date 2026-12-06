@@ -56,7 +56,8 @@ fn run(engine: &str, dir: &Path, env: &[(&str, &str)]) -> Result<Output, String>
 
 /// Both engines, one after the other: they share the tables.
 fn conforms(adapter: &str, env: &[(&str, &str)]) -> Result<(), String> {
-    for engine in ["", "--tree"] {
+    {
+        let engine = "";
         let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
         std::fs::write(
             dir.path().join("script.sl"),

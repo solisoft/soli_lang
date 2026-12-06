@@ -1,0 +1,10 @@
+[2, 2, false, [a, b], [1, [2]], true, false, false, hash]
+[11,   HI THERE ,   hi there , Hi There, false, true,   Hi There ,  erehT iH  , [ ,  , H, i,  , T, h, e, r, e,  ], false]
+[3, 3, 2, false, 6, true, false, array]
+[42, 42, 42, false, int, 42, 2.5, 2, 3, 2, 1.25, 1]
+[, true, true, 0, null, true, true]
+[2,   HI THERE , 3, 42, 3, 1, ]
+<method hash.len>
+[2, [3, 1], null, true, true, -7, ff, 2.57]
+140
+[null, [x], false, string]

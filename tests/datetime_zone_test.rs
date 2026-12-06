@@ -20,7 +20,7 @@ fn run(source: &str, tz: &str, vm: bool, tag: &str) -> String {
     std::fs::write(&path, source).expect("write temp source");
     let output = Command::new(env!("CARGO_BIN_EXE_soli"))
         .arg(&path)
-        .arg(if vm { "--vm" } else { "--tree" })
+        .arg("--vm")
         .env("TZ", tz)
         .output()
         .expect("run soli");

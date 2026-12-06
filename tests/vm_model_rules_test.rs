@@ -29,7 +29,8 @@ fn run(engine: &str, source: &str) -> String {
 
 /// Both engines print `expected`.
 fn assert_both(source: &str, expected: &str) {
-    for engine in ["--tree", "--vm"] {
+    {
+        let engine = "--vm";
         assert_eq!(run(engine, source), expected, "engine {engine}");
     }
 }
@@ -110,10 +111,7 @@ print(page.title, page.body, note.title)
 I18n.set_locale("en")
 print(page.title, page.body, note.title)
 "##;
-    assert_eq!(
-        run("--tree", source),
-        "Bonjour Texte Salut\nHello Text Hi\n"
-    );
+    assert_eq!(run("--vm", source), "Bonjour Texte Salut\nHello Text Hi\n");
 }
 
 #[test]

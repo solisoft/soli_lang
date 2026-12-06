@@ -31,9 +31,7 @@ Error: Type error: Undefined variable 'nme' (did you mean 'name'?) at 3:7
 - ` --> file:line:column` names the file. In a program with imports, an error
   raised inside an imported module is framed in **that module**, not in the
   file you ran.
-- The underline covers the name or token at the error's column. Both engines
-  draw the same frame: `soli x.sl` and `soli --tree x.sl` print the same
-  error.
+- The underline covers the name or token at the error's column.
 - `= help:` repeats the "did you mean" suggestion, when there is one.
 - `= note:` names the code and the command that explains it.
 

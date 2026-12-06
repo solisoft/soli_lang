@@ -336,7 +336,6 @@ fn run_script_payload(payload: &[u8], script: &ScriptDescriptor, argv: Option<Ve
     }
     let engine = match script.engine.as_str() {
         "vm" => solilang::Engine::Vm,
-        "tree" => solilang::Engine::Tree,
         _ => solilang::Engine::Auto,
     };
     let result = solilang::execute_program(&program, engine);

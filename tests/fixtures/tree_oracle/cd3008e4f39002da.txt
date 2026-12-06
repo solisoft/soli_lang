@@ -1,0 +1,5 @@
+code: Some(0)
+--- stdout
+null
+--- stderr
+warning: session_id() is deprecated; use Session.id() instead

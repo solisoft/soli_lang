@@ -1,0 +1,4 @@
+local
+the global
+abb
+global text untouched

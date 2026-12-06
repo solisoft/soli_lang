@@ -1,0 +1,9 @@
+plain map: Type error: hash key must be hashable at 3:5
+capturing map: Type error: hash key must be hashable at 11:5
+capturing local map: Type error: hash key must be hashable at 22:5
+plain keys: Type error: transformed key must be hashable at 34:5
+capturing keys: Type error: transformed key must be hashable at 42:5
+template: Type error: hash key must be hashable at 53:5
+top level: Type error: hash key must be hashable at 61:3
+capturing map: Type error: hash key must be hashable at 11:5
+after null [2, 4]

@@ -1,0 +1,1 @@
+[false,"","Error: Runtime error: Type error: range (..) expects two integers, got int and string at 2:28\n --> /tmp/soli_diff_611610_range_bound_4_false.sl:2:28\n  |\n2 |   print({(i): i for i in ((a..b))})\n  |                            ^\n  |\n  = note: error[E0401] type-mismatch — `soli explain E0401`\n"]

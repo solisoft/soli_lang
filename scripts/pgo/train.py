@@ -184,7 +184,7 @@ def main():
     soli, raw = str(Path(sys.argv[1]).resolve()), sys.argv[2]
     for app, once, pages, times in APPS:
         train_app(soli, raw, app, once, pages, times)
-    for flags in ([], ["--tree"]):
+    for flags in ([],):
         started = time.time()
         subprocess.run(
             [soli, *flags, "bench_all.sl"],

@@ -1,0 +1,12 @@
+XmlDocument
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="urn:a">
+  <title>T</title>
+  <entry id="1">
+    <n>10</n>
+  </entry>
+  <entry id="2">
+    <n>20</n>
+  </entry>
+</feed>
+<c xmlns="urn:a" k="v" at="1"/>

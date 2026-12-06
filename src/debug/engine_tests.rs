@@ -41,7 +41,8 @@ fn fn_spans(engine: Engine) -> Vec<(String, Option<String>)> {
 
 #[test]
 fn flamegraph_sees_user_functions_on_both_engines() {
-    for engine in [Engine::Vm, Engine::Tree] {
+    {
+        let engine = Engine::Vm;
         let spans = fn_spans(engine);
         let names: Vec<&str> = spans.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
@@ -92,7 +93,8 @@ fn profiler_names_the_hot_function_on_both_engines() {
     let _serial = super::profiler::TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    for (engine, iterations) in [(Engine::Vm, 3_000_000), (Engine::Tree, 300_000)] {
+    {
+        let (engine, iterations) = (Engine::Vm, 3_000_000);
         let report = std::thread::spawn(move || {
             let profiler = super::profiler::start(1000).expect("no other profile runs");
             crate::run_script(&burn_script(iterations), None, false, engine).expect("script runs");
@@ -135,7 +137,8 @@ fn profiler_names_the_hot_function_on_both_engines() {
 
 #[test]
 fn an_uncaught_error_leaves_no_frame_open_on_either_engine() {
-    for engine in [Engine::Vm, Engine::Tree] {
+    {
+        let engine = Engine::Vm;
         std::thread::spawn(move || {
             span_log::set_enabled(true);
             span_log::begin_request(web_time::Instant::now());

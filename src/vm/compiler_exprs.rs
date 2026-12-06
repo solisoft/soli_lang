@@ -43,9 +43,18 @@ impl Compiler {
             ExprKind::FloatLiteral(n) => {
                 self.emit_constant(Constant::Float(*n), line);
             }
-            ExprKind::DecimalLiteral(s) => {
-                self.emit_constant(Constant::Decimal(decimal_literal(s, expr.span)?), line);
-            }
+            ExprKind::DecimalLiteral(s) => match decimal_literal(s, expr.span) {
+                Ok(decimal) => self.emit_constant(Constant::Decimal(decimal), line),
+                // Raised where the literal is evaluated, so a `rescue`
+                // around it catches it, as the tree-walker did.
+                Err(_) => {
+                    let message =
+                        self.add_string_constant(&format!("Invalid decimal literal: {s}"));
+                    self.emit(Op::Raise(message), line);
+                    // Never reached: the expression's value for the stack count.
+                    self.emit(Op::Null, line);
+                }
+            },
             ExprKind::StringLiteral(s) => {
                 self.emit_constant(Constant::String(s.clone().into()), line);
             }
@@ -2044,9 +2053,9 @@ impl Compiler {
 }
 
 /// The value of a Decimal literal, parsed here once so that loading it is a
-/// copy. Text that does not parse is refused, which hands the code to the
-/// tree-walker: it raises "Invalid decimal literal" where the literal is
-/// evaluated. The VM used to load a silent 0.
+/// copy. Text that does not parse is an error: an expression raises it where
+/// the literal is evaluated, a pattern refuses to compile. The VM used to
+/// load a silent 0.
 pub(super) fn decimal_literal(
     text: &str,
     span: crate::span::Span,

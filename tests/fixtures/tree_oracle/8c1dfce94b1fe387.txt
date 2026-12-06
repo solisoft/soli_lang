@@ -1,0 +1,16 @@
+code: Some(0)
+--- stdout
+4495.5
+6.5
+0.3333333333333333
+-3.75
+1.5
+-1.5
+NaN
+true
+false
+true
+false
+false
+25
+--- stderr

@@ -1,0 +1,2 @@
+E Type error: cannot reassign constant 'G' at 3:3
+1

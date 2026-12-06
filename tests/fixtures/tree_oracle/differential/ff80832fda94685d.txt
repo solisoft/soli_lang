@@ -1,0 +1,13 @@
+1325
+4
+42
+null
+3
+{"a":[1,2]}
+arity
+err cannot convert 'abc' to int at 23:7
+[1, -1, 3]
+true
+false
+true
+[1, 3, 2]

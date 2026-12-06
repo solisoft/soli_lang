@@ -1,0 +1,2 @@
+inherited by <class Child>
+hi

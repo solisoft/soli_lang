@@ -1,0 +1,4 @@
+code: Some(0)
+--- stdout
+7
+--- stderr

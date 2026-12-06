@@ -34,7 +34,7 @@ end
 
 print(fib(32))   # 2178309</code></pre>
         <p class="text-gray-400 mt-4">
-            <code class="text-amber-400">fib</code> is compiled with <a href="https://cranelift.dev" class="text-amber-400 hover:underline">Cranelift</a> before the first line runs. Compiling takes about a millisecond for a script's functions (0.4–1.2 ms measured), on both engines (<code class="text-amber-400">soli script.sl</code>, which runs on the bytecode VM unless the script needs the tree-walker, <code class="text-amber-400">soli --tree script.sl</code> and <code class="text-amber-400">soli --vm script.sl</code>).
+            <code class="text-amber-400">fib</code> is compiled with <a href="https://cranelift.dev" class="text-amber-400 hover:underline">Cranelift</a> before the first line runs. Compiling takes about a millisecond for a script's functions (0.4–1.2 ms measured) (<code class="text-amber-400">soli script.sl</code> and <code class="text-amber-400">soli --vm script.sl</code>).
         </p>
     </section>
 
@@ -307,7 +307,7 @@ overflow</code></pre>
     <section id="section-scope" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Where It Applies</h2>
         <p class="text-gray-400 mb-4">
-            Kernels are compiled for scripts, on whichever engine runs them: <code class="text-amber-400">soli script.sl</code>, <code class="text-amber-400">soli --tree script.sl</code>, <code class="text-amber-400">soli --vm script.sl</code>, <code class="text-amber-400">soli -e "&hellip;"</code>, and executables built with <code class="text-amber-400">soli build script.sl</code> (see <a href="/docs/development-tools/deploy#script-executables" class="text-amber-400 hover:underline">Deployment</a>), which compile them when they start, on the machine they run on.
+            Kernels are compiled for scripts, on whichever engine runs them: <code class="text-amber-400">soli script.sl</code>, <code class="text-amber-400">soli --vm script.sl</code>, <code class="text-amber-400">soli -e "&hellip;"</code>, and executables built with <code class="text-amber-400">soli build script.sl</code> (see <a href="/docs/development-tools/deploy#script-executables" class="text-amber-400 hover:underline">Deployment</a>), which compile them when they start, on the machine they run on.
         </p>
         <p class="text-gray-400">
             They are not compiled, yet, under <code class="text-amber-400">soli serve</code>, <code class="text-amber-400">soli test</code>, the REPL, or a coverage run.

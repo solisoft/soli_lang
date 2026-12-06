@@ -1,0 +1,6 @@
+code: Some(0)
+--- stdout
+flag=true
+paid handler ran
+done
+--- stderr

@@ -46,7 +46,8 @@ fn soli(dir: &Path, args: &[&str]) -> (bool, String, String) {
 
 #[test]
 fn folded_profile_names_the_hot_function_on_both_engines() {
-    for (engine, iterations) in [("--vm", 3_000_000), ("--tree", 300_000)] {
+    {
+        let (engine, iterations) = ("--vm", 3_000_000);
         let dir = tempfile::tempdir().unwrap();
         script(dir.path(), iterations);
         let (ok, stdout, stderr) = soli(
@@ -156,7 +157,8 @@ print(small(20000))
 /// carries far more than the one that only adds integers, on both engines.
 #[test]
 fn an_allocation_profile_names_the_allocating_function() {
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("alloc.sl"), ALLOC_SCRIPT).unwrap();
         let (ok, stdout, stderr) = soli(

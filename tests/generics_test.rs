@@ -118,7 +118,8 @@ fn hash_and_array_take_type_arguments() {
 fn class_b_lt_a_is_still_inheritance() {
     let source = "class A\n  def hi\n    \"hi\"\n  end\nend\nclass B<A\nend\nprint(B.new.hi)\n";
     check(source).unwrap();
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         assert_eq!(run(source, engine).trim(), "hi");
     }
 }
@@ -128,7 +129,8 @@ fn both_engines_run_a_generic_class_erased() {
     let source = format!(
         "{BOX}class Base\nend\nclass Pair<K, V> < Base\n  new(key: K, value: V)\n    @key = key\n  end\n\n  def key -> K\n    @key\n  end\nend\nb = Box.new(41)\nprint(b.get + 1)\nprint(b.map(fn(x) {{ x * 2 }}).get)\nprint(first([3, 4]))\nprint(Pair.new(\"k\", 2).key)\n"
     );
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         assert_eq!(run(&source, engine), "42\n82\n3\nk\n", "{engine}");
     }
 }

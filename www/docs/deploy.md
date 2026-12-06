@@ -398,7 +398,7 @@ script** — a command-line tool, not a server. The target machine needs no `sol
 ```bash
 soli build tool.sl
 #   Building tool from tool.sl...
-#     Built tool (79.0 MB, linux-x86_64, runs on the VM, or the tree-walker if it needs it)
+#     Built tool (79.0 MB, linux-x86_64, runs on the VM)
 
 ./tool 32
 ```
@@ -420,7 +420,7 @@ end
 Every argument after the program name reaches the script as [`System.argv`](builtins.md#systemargv),
 an Array of Strings. Run through the CLI, the script gets the same arguments, as with `python` or
 `ruby`: `soli tool.sl 32`. Once the script path is given, the first argument that is not one of the
-runner's own options (`--vm`, `--tree`, `--no-type-check`, `--no-native`) starts the script's
+runner's own options (`--vm`, `--no-type-check`, `--no-native`) starts the script's
 arguments, and everything after it goes to the script — `soli tool.sl --verbose x` gives
 `["--verbose", "x"]`, and `soli tool.sl --vm a` runs on the VM and gives `["a"]`. `--` hands even
 those options to the script: `soli tool.sl -- --vm` gives `["--vm"]`. `soli -e "…"` still needs it:
@@ -440,8 +440,7 @@ chmod +x tool.sl
 | `-o`, `--output FILE` | Output path. Default: the script's name without `.sl`, plus `-<target>` for a cross build and `.exe` for Windows (no suffix with `--thin`). |
 | `--thin` | Write a [thin build](#thin-builds): the program without the runtime, run by the installed `soli`. |
 | `--target T` | Embed another platform's runtime, as for [`--standalone`](#cross-platform-builds): `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64`. Refused with `--thin` (exit 64). |
-| `--vm` | Always run the script on the bytecode VM, with no fallback to the tree-walker. |
-| `--tree` | Always run the script on the tree-walking interpreter. |
+| `--vm` | Run the script on the bytecode VM (the only engine; `--tree` is accepted and says so). |
 | `--no-type-check` | Skip the type check at build time. |
 
 What the executable contains, and what it does not:
@@ -455,10 +454,8 @@ What the executable contains, and what it does not:
 - **Native kernels are compiled when the executable starts**, on the machine it runs on, like
   `soli tool.sl` does (see [Native Kernels](native-kernels.md)) — load-time compilation, not an
   ahead-of-time object file.
-- **The engine is chosen as for `soli tool.sl`**: the bytecode VM, unless the script needs the
-  tree-walker (see [Configuration → Script Engine](configuration.md#script-engine)). The choice is
-  made when the executable starts, from the program it carries; `--vm` or `--tree` at build time
-  fixes it instead, and `SOLI_ENGINE` does not change it. `SOLI_ENGINE_LOG=1` prints it.
+- **It runs on the bytecode VM**, as `soli tool.sl` does (see
+  [Configuration → Script Engine](configuration.md#script-engine)).
 - **It starts as fast as `soli` does**: one that prints a line runs in about 3 ms on Linux.
 - It exits `0`, or `70` after printing `Error: …` to stderr, like `soli tool.sl`.
 
@@ -492,7 +489,7 @@ soli build tool.sl --thin
   on it.
 - **One file, no sources.** Imports are resolved at build time, as for a full executable; the
   `lib/` folder does not ship.
-- The file is made executable (mode `755`) and has no `.exe` suffix. `--vm`, `--tree` and
+- The file is made executable (mode `755`) and has no `.exe` suffix. `--vm` and
   `--no-type-check` work as above; `--target` is refused (exit `64`), since no runtime is
   embedded.
 - Native kernels compile when it starts, as usual. It starts slightly faster than `soli tool.sl`,

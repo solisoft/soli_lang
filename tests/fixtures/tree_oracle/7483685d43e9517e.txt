@@ -1,0 +1,10 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: Division by zero at 2:7
+ --> s.sl:2:7
+  |
+2 | print(x / 0)
+  |       ^
+  |
+  = note: error[E0501] division-by-zero — `soli explain E0501`

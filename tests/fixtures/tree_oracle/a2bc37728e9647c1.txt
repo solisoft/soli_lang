@@ -1,0 +1,8 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: integer overflow: 2 * 9223372036854775807 does not fit in an Int (range -9223372036854775808..9223372036854775807) at 2:3
+ --> s.sl:2:3
+  |
+2 |   n * 9223372036854775807
+  |   ^

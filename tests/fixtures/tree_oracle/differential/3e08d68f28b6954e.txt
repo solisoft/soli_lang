@@ -1,0 +1,3 @@
+{stdout => hi, stderr => , exit_code => 0}
+{stdout => hi, stderr => , exit_code => 0} 1
+{stdout => yo, stderr => , exit_code => 0}

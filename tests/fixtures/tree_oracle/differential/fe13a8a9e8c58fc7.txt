@@ -1,0 +1,7 @@
+policy-1
+[path-2, path-3]
+policy-4
+policy-5
+policy-6
+global-7
+<class Policy>

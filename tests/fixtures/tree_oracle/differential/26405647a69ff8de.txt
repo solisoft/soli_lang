@@ -1,0 +1,3 @@
+GET /x set k 2 true
+GET /top
+1 true 2 {a => 1, b => 2}

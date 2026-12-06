@@ -588,37 +588,30 @@ Read by the [`ES` class](builtins.md#es-class), per application; `ES.configure` 
 
 ## Script Engine
 
-`soli script.sl`, `soli -e "…"` and executables from `soli build tool.sl` run on the bytecode VM —
-the engine `soli serve` uses in production — unless the script needs the tree-walking interpreter.
-That is decided from the source before the first line runs. The interpreter takes a script that
-uses the model DSL in a class body (`validates`, `has_many`, `before_save`, `state_machine`, …) or
-`subscribe` with a block; one that reads a builtin with no parameter without parentheses
-(`x = session_id`: the interpreter calls it, the VM would hand over the function); and one the VM
-cannot compile. `subscribe` counts wherever it appears, even where the script defines one itself
-(a `def subscribe(topic)`), since the same name may be the builtin elsewhere in the script. A bare
-`clock`, which both engines call, stays on the VM. `soli test`, the REPL and `soli serve --dev`
-always use the interpreter. See [Running Soli Code](soli-language.md#running-soli-code).
+`soli script.sl`, `soli -e "…"`, `soli test` and executables from `soli build tool.sl` run on the
+bytecode VM, the engine `soli serve` uses. A script the VM cannot compile stops with the compile
+error before its first line runs. The tree-walking interpreter that used to take such scripts (and
+`--tree`) was removed in 3.2. See [Running Soli Code](soli-language.md#running-soli-code).
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|
-| `--tree` | Run the script on the tree-walking interpreter: `soli --tree script.sl`. | unset |
-| `--vm` | Run it on the VM with no fallback. A script that needs the interpreter stops with an error where the VM cannot go on, and a builtin of no parameter read without `()` stays a function. | unset |
-| `SOLI_ENGINE` | `tree` (or `interpreter`), `vm` or `auto`: the engine `soli script.sl` and `soli -e` use when no flag is given. A flag wins; any other value means `auto`. An executable from `soli build` keeps the engine it was built with (`soli build tool.sl --tree` or `--vm`; `auto` by default) and ignores it. | `auto` |
-| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script and why — `engine: vm`, `` engine: tree-walker — the script uses a class-body `validates` ``, `` engine: tree-walker — the script calls `session_id` without parentheses `` — when the choice is automatic (a forced engine prints nothing). Under `soli serve` it logs each action or middleware demoted from the VM to the interpreter (see [Observability](observability.md)), and, once each, the views, partials, components and layouts the interpreter renders and the view helpers it runs, with the reason (see [Views](views.md#which-engine-renders-a-view)). | unset |
+| `--vm` | Run the script on the VM, with the script's typed numeric functions as native kernels: the default, named. | unset |
+| `--tree` | Accepted, for scripts that still pass it: it prints that the tree-walking interpreter was removed, and runs on the VM. | unset |
+| `SOLI_ENGINE` | `vm` or `auto` (the same since 3.2); `tree` prints that the tree-walking interpreter was removed, and runs on the VM. | `auto` |
+| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script (`engine: vm`). Under `soli serve` it logs each controller hook demoted from the VM to the interpreter (see [Observability](observability.md)), and, once each, the views, partials, components and layouts the interpreter renders and the view helpers it runs, with the reason (see [Views](views.md#which-engine-renders-a-view)). | unset |
 | `SOLI_LAZY_BUILTINS` | `0` / `off` / `false` registers every optional builtin module (PDF, S3, SAML, Markdown, UUID, …) in every interpreter and worker up front. By default a module is registered on a thread the first time one of its names is looked up, which saved about 0.4–0.8 MB per worker on a `soli new` app. | on |
-| `SOLI_VM_LOAD` | `0` / `off` / `false` loads the app's files (models, controllers, middleware, jobs, helpers…) on the tree-walking interpreter, as before 3.2. By default `soli serve`, the job pool and the edge load them on the bytecode VM: their classes and functions are bytecode from the start, and an action, a middleware or a job that fails answers its error rather than being re-run on the interpreter (see [Observability](observability.md)). A file the VM cannot compile is loaded on the interpreter. | on |
 | `SOLI_VM_VIEWS` | `0` / `off` renders every view on the tree-walking interpreter instead of compiling it to the VM (production only; `--dev` always uses the interpreter). See [Views](views.md#which-engine-renders-a-view). | on |
 | `SOLI_VM_VIEWS_CHECK` | A file path: each compiled view is also rendered on the interpreter, whose output is served, and every view whose two renders differ is appended to the file. A diagnostic; it doubles a render's cost. | unset |
 
 ## Native Kernels
 
-Scripts (`soli script.sl`, `--tree`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
+Scripts (`soli script.sl`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
 their typed numeric top-level functions to machine code when they load. See
 [Native Kernels](native-kernels.md).
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|
-| `SOLI_NATIVE` | `0`, `off`, `false` or `no` turns native kernels off: every function runs on the tree-walker or the VM. | on |
+| `SOLI_NATIVE` | `0`, `off`, `false` or `no` turns native kernels off: every function runs on the VM. | on |
 | `--no-native` | The same, as a CLI flag: `soli --no-native script.sl`. | unset |
 | `SOLI_NATIVE_LOG` | `1` prints to stderr which functions were compiled, which were refused and why, and the first decline of each kernel. `2` also prints each kernel's Cranelift IR. | `0` |
 

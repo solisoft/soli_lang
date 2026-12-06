@@ -269,18 +269,8 @@ fn run_preamble_files(
         }
 
         interpreter.set_source_path(preamble_path.clone());
-        // On the VM when the specs run there, as `soli serve` loads the same
-        // files; with the tests on the interpreter (`--engine tree`, a
-        // migration), on the interpreter too.
-        let loaded = if interpreter::builtins::test_progress::on_vm() {
-            serve::app_loader::load_on_vm(interpreter, &program, preamble_path)
-        } else {
-            None
-        };
-        match loaded {
-            Some(result) => result?,
-            None => interpreter.interpret(&program)?,
-        }
+        // On the VM, as `soli serve` loads the same files.
+        serve::app_loader::load_on_vm(interpreter, &program, preamble_path)?;
         inject_job_facade(interpreter, preamble_path);
     }
     Ok(())
@@ -343,7 +333,6 @@ fn inject_job_facade(interpreter: &mut interpreter::Interpreter, path: &std::pat
 /// application code the migration merely borrows, and `soli check` is where
 /// it gets checked.
 pub(crate) struct MigrationSession {
-    interpreter: interpreter::Interpreter,
     preamble_globals: ahash::AHashMap<String, Value>,
 }
 
@@ -367,10 +356,7 @@ impl MigrationSession {
             .get_all_bindings()
             .into_iter()
             .collect();
-        Ok(Self {
-            interpreter,
-            preamble_globals,
-        })
+        Ok(Self { preamble_globals })
     }
 
     /// Run one migration's source in a fresh scope over the preamble on the
@@ -392,33 +378,19 @@ impl MigrationSession {
         }
 
         let entry_path = source_path.map(|p| std::sync::Arc::new(p.to_path_buf()));
-        if let Ok(module) = vm::Compiler::compile_with_globals_from(
+        let module = vm::Compiler::compile_with_globals_from(
             &program,
             self.preamble_globals.keys().cloned(),
             entry_path,
-        ) {
-            let mut vm_instance = vm::Vm::new();
-            vm_instance.check_return_types = true;
-            vm_instance.globals = self.preamble_globals.clone().into();
-            // Once bytecode execution has started, never rerun on the
-            // tree-walker: non-model side effects (create_collection,
-            // create_index, HTTP calls, file writes) would execute twice.
-            vm_instance.execute(&module.main)?;
-            return Ok(());
-        }
-
-        if let Some(path) = source_path {
-            self.interpreter.set_source_path(path.to_path_buf());
-        }
-
-        let root = self.interpreter.environment.clone();
-        let scope = interpreter::environment::Environment::with_enclosing(root.clone());
-        self.interpreter.environment = std::rc::Rc::new(std::cell::RefCell::new(scope));
-        let result = self.interpreter.interpret(&program);
-        // Back on the preamble's scope whatever happened: a failed migration
-        // must not leave its bindings visible to the next one.
-        self.interpreter.environment = root;
-        result?;
+        )
+        .map_err(|e| error::RuntimeError::General {
+            message: format!("Compile error: {}", e),
+            span: span::Span::new(0, 0, 1, 1),
+        })?;
+        let mut vm_instance = vm::Vm::new();
+        vm_instance.check_return_types = true;
+        vm_instance.globals = self.preamble_globals.clone().into();
+        vm_instance.execute(&module.main)?;
         Ok(())
     }
 }
@@ -753,55 +725,44 @@ fn script_kernels(
     native::analyze_and_compile(program, &is_builtin)
 }
 
-/// Run a parsed, resolved and checked program on the tree-walking
-/// interpreter, its typed numeric functions compiled to native kernels.
-pub fn execute_program_tree(program: &ast::Program) -> Result<(), SolilangError> {
-    #[cfg(feature = "eui")]
-    serve::eui::script::remember_script(program);
-    let mut interpreter = script_interpreter_for(program);
-    let kernels = script_kernels(program, &interpreter);
-    interpreter.set_kernels(kernels);
-    interpreter.interpret(program)?;
-    Ok(())
-}
-
-/// Run the script at `path` for the step debugger (`soli dap`): on the
-/// tree-walker, with the script's path known to every statement (a
-/// breakpoint is a file and a line), and without native kernels, whose
-/// machine code no debugger can stop in.
-///
-/// `vm` runs it on the VM instead: compiled with a debugger attached, its
-/// bytecode carries the statement markers and slot names the debugger needs.
+/// Run the script at `path` for the step debugger (`soli dap`), without
+/// native kernels, whose machine code no debugger can stop in: compiled with
+/// a debugger attached, its bytecode carries the statement markers and slot
+/// names the debugger needs.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn debug_script_file(path: &std::path::Path, vm: bool) -> Result<(), String> {
+pub fn debug_script_file(path: &std::path::Path) -> Result<(), String> {
     let source = std::fs::read_to_string(path)
         .map_err(|e| format!("Failed to read file '{}': {}", path.display(), e))?;
     let program = parse_resolve_check(&source, Some(path), false).map_err(|e| e.to_string())?;
-    if vm {
-        let entry = Some(std::sync::Arc::new(path.to_path_buf()));
-        let interpreter = script_interpreter();
-        let env = interpreter.environment.clone();
-        let is_builtin = |name: &str| env.borrow().get(name).is_some();
-        let module = vm::Compiler::compile_entry_script_from(&program, None, &is_builtin, entry)
-            .map_err(|e| format!("the VM cannot compile it: {e}"))?;
-        return run_compiled_on_vm(&module, &interpreter).map_err(|e| e.to_string());
-    }
-    let mut interpreter = script_interpreter();
-    interpreter.set_source_path(path.to_path_buf());
-    interpreter.interpret(&program).map_err(|e| e.to_string())
+    let entry = Some(std::sync::Arc::new(path.to_path_buf()));
+    let interpreter = script_interpreter();
+    let env = interpreter.environment.clone();
+    let is_builtin = |name: &str| env.borrow().get(name).is_some();
+    let module = vm::Compiler::compile_entry_script_from(&program, None, &is_builtin, entry)
+        .map_err(|e| format!("the VM cannot compile it: {e}"))?;
+    run_compiled_on_vm(&module, &interpreter).map_err(|e| e.to_string())
 }
 
 /// Which engine runs a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
-    /// The bytecode VM, unless the script needs the tree-walker: it uses a
-    /// construct the VM hands back at run time ([`tree_walker_reason`]), or it
-    /// does not compile to bytecode. The default for `soli script.sl`.
+    /// The bytecode VM, the script's typed numeric functions compiled to
+    /// native kernels. The default for `soli script.sl`.
     Auto,
-    /// The tree-walking interpreter (`--tree`).
-    Tree,
     /// The VM, and an error where it cannot run the script (`--vm`).
     Vm,
+}
+
+/// `--tree`, `SOLI_ENGINE=tree`, `soli test --engine tree`: the tree-walking
+/// interpreter is gone. Say so once, and run on the VM.
+pub fn note_tree_engine_removed(flag: &str) {
+    static NOTED: std::sync::Once = std::sync::Once::new();
+    NOTED.call_once(|| {
+        eprintln!(
+            "warning: {flag}: the tree-walking interpreter was removed in 3.2; \
+             running on the bytecode VM"
+        )
+    });
 }
 
 impl Engine {
@@ -813,7 +774,10 @@ impl Engine {
             .to_ascii_lowercase()
             .as_str()
         {
-            "tree" | "interpreter" => Some(Engine::Tree),
+            "tree" | "interpreter" => {
+                note_tree_engine_removed("SOLI_ENGINE=tree");
+                Some(Engine::Vm)
+            }
             "vm" => Some(Engine::Vm),
             "auto" => Some(Engine::Auto),
             _ => None,
@@ -861,13 +825,8 @@ pub fn execute_program_from(
     serve::eui::script::remember_script(program);
     let entry_path = source_path.map(|p| std::sync::Arc::new(p.to_path_buf()));
     match engine {
-        Engine::Tree => execute_program_tree(program),
         Engine::Vm => execute_program_vm_from(program, entry_path),
         Engine::Auto => {
-            if let Some(reason) = tree_walker_reason(program) {
-                log_engine(&format!("tree-walker — the script uses {reason}"));
-                return execute_program_tree(program);
-            }
             let interpreter = script_interpreter_for(program);
             let kernels = script_kernels(program, &interpreter);
             let env = interpreter.environment.clone();
@@ -878,14 +837,11 @@ pub fn execute_program_from(
                     log_engine("vm");
                     run_compiled_on_vm(&module, &interpreter)
                 }
-                // Nothing has run yet, so the tree-walker can take it whole.
-                Err(e) => {
-                    crate::tree_log::note("fallback", || {
-                        format!("script: the VM cannot compile it ({e})")
-                    });
-                    log_engine(&format!("tree-walker — the VM cannot compile it ({e})"));
-                    execute_program_tree(program)
+                Err(e) => Err(error::RuntimeError::General {
+                    message: format!("Compile error: {}", e),
+                    span: span::Span::new(0, 0, 1, 1),
                 }
+                .into()),
             }
         }
     }
@@ -907,15 +863,6 @@ fn log_engine(choice: &str) {
     if crate::platform::env::var("SOLI_ENGINE_LOG").is_ok_and(|v| !v.is_empty() && v != "0") {
         eprintln!("engine: {choice}");
     }
-}
-
-/// Why `program` must run on the tree-walker, if it must.
-///
-/// Every Soli construct — including class-body DSLs, `state_machine`,
-/// `debug`, and `subscribe` with a block — now runs natively on the bytecode
-/// VM, so this returns `None`.
-pub fn tree_walker_reason(_program: &ast::Program) -> Option<String> {
-    None
 }
 
 /// A bare name the tree-walker would call and the VM would not: a builtin
@@ -1034,10 +981,12 @@ fn run_compiled_on_vm(
 ) -> Result<(), SolilangError> {
     let mut vm_instance = vm::Vm::new();
     vm_instance.check_return_types = true;
+    vm_instance.publish_globals = true;
     let all_globals = interpreter.environment.borrow().get_all_bindings();
     for (name, value) in all_globals {
         vm_instance.globals.insert(name, value);
     }
+    crate::template::vm_template::set_worker_globals(vm_instance.globals.as_map());
     vm_instance.execute(&module.main)?;
     Ok(())
 }
@@ -1091,6 +1040,7 @@ fn run_app_script_on_vm_inner(
         Ok(module) => {
             let mut vm_instance = vm::Vm::new();
             vm_instance.check_return_types = true;
+            vm_instance.publish_globals = true;
             for (name, value) in interpreter.environment.borrow().get_all_bindings() {
                 vm_instance.globals.insert(name, value);
             }
@@ -1100,13 +1050,11 @@ fn run_app_script_on_vm_inner(
             vm_instance.execute(&module.main)?;
             Ok(())
         }
-        Err(_) => {
-            if let Some(path) = source_path {
-                interpreter.set_source_path(path.to_path_buf());
-            }
-            interpreter.interpret(&program)?;
-            Ok(())
+        Err(e) => Err(error::RuntimeError::General {
+            message: format!("Compile error: {}", e),
+            span: span::Span::new(0, 0, 1, 1),
         }
+        .into()),
     }
 }
 
@@ -1446,6 +1394,8 @@ fn run_with_path_and_coverage_inner(
     tree_log::mark_loading();
     if let Some(tracker) = coverage_tracker {
         interpreter.set_coverage_tracker(tracker.clone());
+        // What the VM compiles and runs records its hits there.
+        coverage::tracker::set_global_coverage_tracker(tracker.clone());
     }
     interpreter::builtins::mailer::ensure_prelude(interpreter);
     crate::interpreter::events::ensure_prelude(interpreter);
@@ -1505,16 +1455,11 @@ fn run_with_path_and_coverage_inner(
         *sources.borrow_mut() =
             Some(error::source_map::SourceSet::new(source, source_path).with_program(&program))
     });
-    // On the VM, as the test bodies run (`--engine tree`: on the interpreter).
-    let on_vm = interpreter::builtins::test_progress::on_vm();
-    let loaded = match (on_vm, source_file_path) {
-        (true, Some(path)) => serve::app_loader::load_on_vm(interpreter, &program, path),
-        _ => None,
-    };
-    match loaded {
-        Some(result) => result?,
-        None => interpreter.interpret(&program)?,
-    }
+    // On the VM, as the test bodies run.
+    let path = source_file_path
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(|| std::path::PathBuf::from("<spec>"));
+    serve::app_loader::load_on_vm(interpreter, &program, &path)?;
 
     let mut runner = SpecRunner::new(interpreter, source_path);
     let outcome = execute_test_suites(&mut runner, &test_suites);
@@ -3013,15 +2958,6 @@ too_many = record.pic_url(1, 2) rescue "refused"
         assert_eq!(global("too_many"), Some(Value::str("refused")));
     }
 
-    #[test]
-    fn a_dynamic_finder_does_not_choose_the_tree_walker() {
-        let finder = program("class User < Model\nend\nUser.find_by_email(\"a@b.c\")\n");
-        assert_eq!(tree_walker_reason(&finder), None);
-        // `find_by_sql` shares the prefix and is a real static. It stays too.
-        let sql = program("class User < Model\nend\nUser.find_by_sql(\"SELECT 1\")\n");
-        assert_eq!(tree_walker_reason(&sql), None);
-    }
-
     /// What the VM used to refuse runs there: reflection, batches,
     /// `method_missing`, a lambda read bare.
     #[test]
@@ -3036,7 +2972,6 @@ too_many = record.pic_url(1, 2) rescue "refused"
             "f = fn() { 1 }\ng = f\n",
         ] {
             let program = program(source);
-            assert_eq!(tree_walker_reason(&program), None, "{source}");
             assert_eq!(script_bare_call_reason(&program, &interp), None, "{source}");
         }
     }
@@ -3047,7 +2982,6 @@ too_many = record.pic_url(1, 2) rescue "refused"
         // `clock` and other zero-argument builtins read bare run natively on
         // the VM via `Op::AutoInvoke`.
         let clock = program("start = clock\nacc = 0\nprint(clock - start)\n");
-        assert_eq!(tree_walker_reason(&clock), None);
         assert_eq!(script_bare_call_reason(&clock, &interp), None);
         let session = program("x = session_id\nprint(x)\n");
         assert_eq!(script_bare_call_reason(&session, &interp), None);
@@ -3057,12 +2991,6 @@ too_many = record.pic_url(1, 2) rescue "refused"
     /// `publish` and post-commit dispatch), so scripts using it stay on the VM.
     #[test]
     fn subscribe_runs_natively_on_the_vm() {
-        for source in [
-            "def describe(subscribe)\n  subscribe\nend\nsubscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
-            "subscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
-        ] {
-            assert_eq!(tree_walker_reason(&program(source)), None, "{source}");
-        }
         crate::interpreter::events::clear_subscribers();
         let vm = run_vm(
             r#"

@@ -38,7 +38,8 @@ fn run(dir: &Path, engine: &str, script: &str) -> Result<Vec<String>, Box<dyn st
 }
 
 fn on_both_engines(script: &str, expected: &[&str]) -> Outcome {
-    for engine in ["default", "--tree"] {
+    {
+        let engine = "default";
         let dir = tempfile::tempdir()?;
         assert_eq!(
             run(dir.path(), engine, script)?,
@@ -134,7 +135,8 @@ print(Item.update(ok._key, {{"views": "nope"}}))
 /// A row written before its field was typed reads as the type it has now.
 #[test]
 fn a_row_stored_untyped_reads_typed() -> Outcome {
-    for engine in ["default", "--tree"] {
+    {
+        let engine = "default";
         let dir = tempfile::tempdir()?;
         run(
             dir.path(),
@@ -170,7 +172,8 @@ fn an_sti_subclass_has_its_parents_types_and_its_own() -> Outcome {
 /// clear. `reload` reads such a field decrypted, as `find` does.
 #[test]
 fn an_encrypted_field_stays_an_encrypted_string() -> Outcome {
-    for engine in ["default", "--tree"] {
+    {
+        let engine = "default";
         let dir = tempfile::tempdir()?;
         let lines = run(
             dir.path(),

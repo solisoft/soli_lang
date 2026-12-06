@@ -1,0 +1,7 @@
+1 null Ada 3
+2 null Grace 2
+2 [First, Second]
+3
+<dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Ada</dc:creator> http://purl.org/dc/elements/1.1/
+<dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">Grace</dc:creator> http://purl.org/dc/elements/1.1/
+2

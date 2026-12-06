@@ -1,0 +1,9 @@
+float % 0 NaN
+float % 0.0 NaN
+int % 0.0 NaN
+decimal % 0 Type error: Cannot modulo decimal by int at 2:3
+string / 0 Type error: Cannot divide string by int at 6:3
+nil % 0 Type error: Cannot modulo null by int at 2:3
+float / 0 Division by zero at 6:3
+decimal / 0 Division by zero at 6:3
+decimal / float Type error: Cannot divide decimal by float at 6:3

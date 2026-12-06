@@ -1,0 +1,12 @@
+true
+false
+true
+2
+{cents => 500, currency => EUR}
+Type error: cannot set Amount.cents: value objects are immutable — build a changed copy with with(cents: …) at 15:3
+Amount: cents must not be negative
+Amount
+Amount takes 2 fields (cents, currency), got 3 arguments at 26:7
+Amount(cents: 500, currency: "EUR")
+Amount(cents: 500, currency: "EUR")
+Amount(cents: 700, currency: "USD")

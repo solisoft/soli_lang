@@ -1,0 +1,5 @@
+a direct call stays strict
+too many stays strict
+a hash entry call stays strict
+[2, 4]
+[3, 7]

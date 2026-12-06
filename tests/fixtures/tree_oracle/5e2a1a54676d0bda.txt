@@ -1,0 +1,6 @@
+code: Some(0)
+--- stdout
+instance: Insufficient
+class: Insufficient
+direct: Insufficient
+--- stderr

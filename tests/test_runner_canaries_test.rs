@@ -408,8 +408,13 @@ fn the_engine_flag_runs_the_specs_on_that_engine() -> TestResult {
     let (code, text) = soli_test(dir.path(), &["--strict"])?;
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("2 tests, 1 failed"), "{text}");
+    // The tree-walker is gone: `--engine tree` says so and runs on the VM.
     let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "tree"])?;
-    assert_eq!(code, 0, "{text}");
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("the tree-walking interpreter was removed"),
+        "{text}"
+    );
     let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("2 tests, 1 failed"), "{text}");
@@ -581,7 +586,8 @@ fn a_recursion_without_end_fails_its_test_alone() -> TestResult {
         dir.path(),
         "def again(n)\n  again(n + 1)\nend\n\ndescribe(\"x\") do\n  test(\"endless\") do\n    again(1)\n  end\n  test(\"sound\") do\n    assert_eq(1, 1)\n  end\nend\n",
     )?;
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let (code, text) = soli_test(dir.path(), &["--engine", engine])?;
         assert_eq!(code, 1, "{engine}: {text}");
         assert!(text.contains("call stack too deep"), "{engine}: {text}");

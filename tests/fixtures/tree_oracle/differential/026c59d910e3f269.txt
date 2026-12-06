@@ -1,0 +1,4 @@
+caught stop 1 1
+no block Xml.each expects a block: Xml.each(path, "item") do |node| … end at 12:3
+bad match Xml.each: unsupported match at column 6: only [@a], [@a='v'] and [@a!='v'] are supported while streaming at 17:3
+2

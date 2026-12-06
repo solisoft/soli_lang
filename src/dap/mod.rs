@@ -100,8 +100,6 @@ struct Launch {
     test: bool,
     /// `soli test --filter`.
     filter: Option<String>,
-    /// Run a script on the VM rather than the tree-walker.
-    vm: bool,
 }
 
 /// Runs specs for `launch` in test mode: `soli test` lives in the CLI, which
@@ -276,12 +274,13 @@ impl Adapter {
             stop_on_entry: args["stopOnEntry"].as_bool().unwrap_or(false),
             test,
             filter: args["filter"].as_str().map(str::to_string),
-            vm: match args["engine"].as_str().unwrap_or("vm") {
-                "tree" => false,
-                "vm" => true,
-                other => return Err(format!("engine is \"tree\" or \"vm\", not \"{other}\"")),
-            },
         });
+        // `engine: "tree"` is accepted and runs on the VM, the only engine.
+        match args["engine"].as_str().unwrap_or("vm") {
+            "vm" => {}
+            "tree" => crate::note_tree_engine_removed("engine \"tree\""),
+            other => return Err(format!("engine is \"vm\", not \"{other}\"")),
+        }
         Ok(json!({}))
     }
 
@@ -313,8 +312,7 @@ impl Adapter {
                     return;
                 }
                 crate::debug::set_thread_listener(crate::debug::DEBUGGEE, true);
-                let result =
-                    crate::debug_script_file(std::path::Path::new(&launch.program), launch.vm);
+                let result = crate::debug_script_file(std::path::Path::new(&launch.program));
                 let _ = std::io::stdout().flush();
                 session::send(Event::Finished {
                     error: result.err(),

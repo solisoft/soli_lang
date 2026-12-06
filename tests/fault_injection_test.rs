@@ -85,7 +85,8 @@ fn every_call_raises(
 ) -> TestResult {
     let mut wrong = Vec::new();
     for fault in faults {
-        for engine in ["--tree", "--vm"] {
+        {
+            let engine = "--vm";
             let server = FaultServer::start(*fault)?;
             let prelude = prelude.replace("{port}", &server.port.to_string());
             let lines = outcomes(&prelude, calls, engine, &env(server.port))?;
@@ -261,7 +262,8 @@ const S3_CALLS: &[&str] = &[
 /// A cached `nil` is an answer; a TTL that is not one is refused.
 #[test]
 fn a_cached_nil_is_a_hit() -> TestResult {
-    for engine in ["--tree", "--vm"] {
+    {
+        let engine = "--vm";
         let server = small_solikv()?;
         let env = [
             ("SOLIKV_RESP_HOST", "127.0.0.1".to_string()),
@@ -370,7 +372,8 @@ const HTTP_CALLS: &[&str] = &[
 fn an_http_answer_that_is_cut_raises() -> TestResult {
     let mut wrong = Vec::new();
     for fault in [Fault::Reset, Fault::Close, Fault::Garbage, Fault::Cut] {
-        for engine in ["--tree", "--vm"] {
+        {
+            let engine = "--vm";
             let server = FaultServer::start(fault)?;
             let calls: Vec<String> = HTTP_CALLS
                 .iter()
@@ -433,7 +436,7 @@ fn a_sql_server_that_never_answers_times_out() -> TestResult {
         let lines = outcomes(
             "class Item < Model\nend",
             &["Item.all"],
-            "--tree",
+            "--vm",
             &sql_env(adapter, url),
         )?;
         assert!(lines[0].starts_with("RAISED "), "{adapter}: {lines:?}");
@@ -514,7 +517,8 @@ fn a_sql_connection_cut_under_a_query_raises() -> TestResult {
             format!("{authority}:{default_port}")
         };
         for answered in [false, true] {
-            for engine in ["--tree", "--vm"] {
+            {
+                let engine = "--vm";
                 let proxy = cutting_proxy(target.clone(), "cut_here", answered)?;
                 let mut through = url.replacen(authority, &format!("127.0.0.1:{}", proxy.port), 1);
                 // The proxy looks for a word in clear.
@@ -551,7 +555,8 @@ fn a_sql_connection_cut_under_a_query_raises() -> TestResult {
 /// A server that never answers ends at the timeout it was given.
 #[test]
 fn a_server_that_never_answers_times_out() -> TestResult {
-    for engine in ["--tree", "--vm"] {
+    {
+        let engine = "--vm";
         let server = FaultServer::start(Fault::Hang)?;
         let calls = [
             format!(

@@ -1,0 +1,6 @@
+null []
+<XmlReader tests/builtins/_fixtures/xml/feed.rss> XmlReader
+next 1 First
+1
+null 1
+News & views First Second null 3

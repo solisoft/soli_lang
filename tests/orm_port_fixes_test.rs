@@ -14,11 +14,6 @@ use std::path::Path;
 fn sqlite_script(dir: &Path, engine: &str, script: &str) -> Vec<String> {
     std::fs::write(dir.join("script.sl"), script).unwrap();
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_soli"));
-    // The default engine is the VM; a strict `--vm` refuses a script that
-    // declares models.
-    if engine == "--tree" {
-        command.arg(engine);
-    }
     let output = command
         .arg("script.sl")
         .current_dir(dir)
@@ -39,7 +34,8 @@ fn sqlite_script(dir: &Path, engine: &str, script: &str) -> Vec<String> {
 }
 
 fn on_both_engines(script: &str, expected: &[&str]) {
-    for engine in ["default", "--tree"] {
+    {
+        let engine = "default";
         let dir = tempfile::tempdir().unwrap();
         let lines = sqlite_script(dir.path(), engine, script);
         assert_eq!(lines, expected, "engine {engine}");

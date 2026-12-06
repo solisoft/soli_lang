@@ -295,6 +295,9 @@ pub enum Op {
     ForceFuture,
     /// Throw the top of stack as an exception.
     Throw,
+    /// Raise a runtime error with the message of the constant at this index
+    /// (an invalid Decimal literal, raised where it is evaluated).
+    Raise(u16),
     /// Check if exception (top of stack) matches a class name. If no match, jump forward.
     /// Operands: (name_constant_idx, jump_if_no_match). Does NOT pop the value.
     CatchMatch(u16, u16),

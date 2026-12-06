@@ -1699,6 +1699,7 @@ fn stack_effect(op: Op) -> i32 {
         // Exceptions.
         TryBegin(_, _) | TryEnd | ForceFuture | CatchMatch(_, _) | PopHandler => 0,
         Throw | Rethrow => -1,
+        Raise(_) => 0,
         // Iterators (GetIter/GetIterRange consume from the value stack; ForIter
         // pushes the element on the continue path — loops resync regardless).
         GetIter => -1,

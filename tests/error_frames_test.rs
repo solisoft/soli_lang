@@ -35,7 +35,8 @@ fn stdout(output: &Output) -> String {
 fn a_runtime_error_is_framed_the_same_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "a.sl", "name = \"Alice\"\nprint(nme)\n");
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let output = soli(dir.path(), &[engine, "--no-type-check", "a.sl"]);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(70), "{engine}: {text}");
@@ -97,7 +98,8 @@ fn an_error_inside_an_imported_module_frames_that_module() {
         "main.sl",
         "import \"./lib/helper.sl\"\n\nprint(1)\nhelper(2)\n",
     );
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let output = soli(dir.path(), &[engine, "--no-type-check", "main.sl"]);
         let text = stderr(&output);
         assert!(
@@ -124,7 +126,8 @@ fn an_error_in_the_entry_file_of_a_program_with_imports_frames_the_entry() {
         "main.sl",
         "import \"./lib/helper.sl\"\nhelper(1)\nprint(10 / 0)\n",
     );
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let output = soli(dir.path(), &[engine, "--no-type-check", "main.sl"]);
         let text = stderr(&output);
         assert!(text.contains(" --> main.sl:3:7\n"), "{engine}: {text}");
@@ -271,7 +274,8 @@ fn an_error_in_a_module_reached_through_a_block_frames_the_module() {
         "main.sl",
         "import \"./lib/helper.sl\"\n[1, 2].each do |x|\n  helper(x)\nend\n",
     );
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let output = soli(dir.path(), &[engine, "--no-type-check", "main.sl"]);
         let text = stderr(&output);
         assert_eq!(output.status.code(), Some(70), "{engine}: {text}");
@@ -323,7 +327,7 @@ fn soli_test_frames_a_failing_assertion() {
 /// enclosing function's local gets the same "did you mean" on the VM as on
 /// the tree-walker — the compiler keeps the names bytecode slots lack.
 #[test]
-fn the_vm_suggests_locals_like_the_tree_walker() {
+fn the_vm_suggests_locals() {
     let cases = [
         ("def f\n  total = 2\n  print(totl)\nend\nf()\n", "'total'"),
         ("def k(price)\n  print(prise)\nend\nk(1)\n", "'price'"),
@@ -355,7 +359,6 @@ fn the_vm_suggests_locals_like_the_tree_walker() {
             vm.contains(&format!("did you mean {expected}?")),
             "{source}: {vm}"
         );
-        assert_eq!(vm, first_line("--tree"), "{source}");
     }
 }
 

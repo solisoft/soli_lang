@@ -749,18 +749,6 @@ fn cached_app_file(path: &Path) -> Result<std::sync::Arc<crate::ast::Program>, R
     Ok(program)
 }
 
-/// Whether app files load on the VM (`SOLI_VM_LOAD=0` loads them on the
-/// interpreter, as before).
-fn vm_load_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            crate::platform::env::var("SOLI_VM_LOAD").as_deref(),
-            Ok("0") | Ok("off") | Ok("false")
-        )
-    })
-}
-
 /// Whether `a` and `b` are the same value: the same object for what is
 /// shared by reference, equal otherwise.
 fn same_value(a: &Value, b: &Value) -> bool {
@@ -777,17 +765,12 @@ fn same_value(a: &Value, b: &Value) -> bool {
 }
 
 /// Run an app file on a VM that starts from `interpreter`'s globals, then
-/// bind in its scope what the file defined or changed. `None` when the file
-/// is the interpreter's to run: it does not compile, or the VM gave up
-/// before the file ran a statement.
+/// bind in its scope what the file defined or changed.
 pub(crate) fn load_on_vm(
     interpreter: &mut Interpreter,
     program: &crate::ast::Program,
     path: &Path,
-) -> Option<Result<(), RuntimeError>> {
-    if !vm_load_enabled() {
-        return None;
-    }
+) -> Result<(), RuntimeError> {
     let before = interpreter.environment.borrow().get_all_bindings();
     let consts: std::collections::HashSet<String> = {
         let env = interpreter.environment.borrow();
@@ -806,10 +789,10 @@ pub(crate) fn load_on_vm(
     ) {
         Ok(module) => module,
         Err(err) => {
-            crate::tree_log::note("fallback", || {
-                format!("{}: the VM cannot compile it ({err})", path.display())
-            });
-            return None;
+            return Err(RuntimeError::General {
+                message: format!("Compile error: {err}"),
+                span: err.span(),
+            })
         }
     };
     let mut vm = crate::vm::Vm::new();
@@ -817,9 +800,7 @@ pub(crate) fn load_on_vm(
     for (name, value) in &before {
         vm.globals.insert(name.clone(), value.clone());
     }
-    if let Err(err) = vm.execute(&module.main) {
-        return Some(Err(err));
-    }
+    vm.execute(&module.main)?;
     let mut env = interpreter.environment.borrow_mut();
     let mut classes = Vec::new();
     for (name, value) in vm.globals.as_map() {
@@ -843,7 +824,7 @@ pub(crate) fn load_on_vm(
     for class in classes {
         class.loaded_at.set(loaded_at);
     }
-    Some(Ok(()))
+    Ok(())
 }
 
 /// Execute a Soli file with the given interpreter.
@@ -852,10 +833,7 @@ pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result
     let program = cached_app_file(path)?;
     let run_started = web_time::Instant::now();
     interpreter.set_source_path(path.to_path_buf());
-    let result = match load_on_vm(interpreter, &program, path) {
-        Some(result) => result,
-        None => interpreter.interpret(&program),
-    };
+    let result = load_on_vm(interpreter, &program, path);
     let finished = web_time::Instant::now();
     LOAD_STATS.with(|stats| {
         let (parse, run, files) = stats.get();
@@ -914,31 +892,20 @@ fn run_locale_settings(application: &Path) -> Result<(), RuntimeError> {
     if program.statements.is_empty() {
         return Ok(());
     }
-    let mut interpreter = Interpreter::new();
+    let interpreter = Interpreter::new();
     let entry_path = Some(std::sync::Arc::new(application.to_path_buf()));
-    let globals: Vec<String> = interpreter
-        .environment
-        .borrow()
-        .get_all_bindings()
-        .into_keys()
-        .collect();
-    if let Ok(module) =
-        crate::vm::Compiler::compile_with_globals_from(&program, globals, entry_path)
-    {
-        let mut vm = crate::vm::Vm::new();
-        for (name, value) in interpreter.environment.borrow().get_all_bindings() {
-            vm.globals.insert(name, value);
-        }
-        match vm.execute(&module.main) {
-            Ok(_) => return Ok(()),
-            Err(err) if err.is_engine_fallback() => {
-                crate::tree_log::note("fallback", || format!("config/application.sl: {err}"));
-            }
-            Err(err) => return Err(err),
-        }
+    let bindings = interpreter.environment.borrow().get_all_bindings();
+    let globals: Vec<String> = bindings.keys().cloned().collect();
+    let module = crate::vm::Compiler::compile_with_globals_from(&program, globals, entry_path)
+        .map_err(|err| RuntimeError::General {
+            message: format!("Compile error: {err}"),
+            span: err.span(),
+        })?;
+    let mut vm = crate::vm::Vm::new();
+    for (name, value) in bindings {
+        vm.globals.insert(name, value);
     }
-    interpreter.set_source_path(application.to_path_buf());
-    interpreter.interpret(&program)
+    vm.execute(&module.main).map(|_| ())
 }
 
 /// `I18n.set_default_locale(…)` or `I18n.set_fallbacks(…)`, as a statement.

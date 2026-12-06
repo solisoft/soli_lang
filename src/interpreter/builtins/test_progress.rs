@@ -26,8 +26,8 @@ static TESTS_PENDING: AtomicUsize = AtomicUsize::new(0);
 static TESTS_EMPTY: AtomicUsize = AtomicUsize::new(0);
 static REQUIRE_ASSERTIONS: AtomicBool = AtomicBool::new(false);
 static STRICT: AtomicBool = AtomicBool::new(false);
-/// Set by `soli test --engine vm`.
-static ON_VM: AtomicBool = AtomicBool::new(false);
+/// The specs run on the VM, the only engine.
+static ON_VM: AtomicBool = AtomicBool::new(true);
 static VM_REFUSALS: AtomicUsize = AtomicUsize::new(0);
 /// How many tests each `pending()` / `skip()` reason stopped.
 static NOT_RUN_REASONS: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());

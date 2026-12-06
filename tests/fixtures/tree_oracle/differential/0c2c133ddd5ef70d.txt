@@ -1,0 +1,8 @@
+bare XmlNode has no constructor: use Xml.parse, Xml.element or node.add at 9:24
+empty XmlNode has no constructor: use Xml.parse, Xml.element or node.add at 10:25
+positional XmlNode has no constructor: use Xml.parse, Xml.element or node.add at 11:30
+named XmlNode has no constructor: use Xml.parse, Xml.element or node.add at 12:25
+call XmlNode has no constructor: use Xml.parse, Xml.element or node.add at 13:24
+doc bare XmlDocument has no constructor: use Xml.parse, Xml.element or node.add at 14:28
+doc empty XmlDocument has no constructor: use Xml.parse, Xml.element or node.add at 15:29
+doc named XmlDocument has no constructor: use Xml.parse, Xml.element or node.add at 16:29

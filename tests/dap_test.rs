@@ -166,16 +166,17 @@ impl Drop for Client {
     }
 }
 
-#[test]
-fn a_script_stops_steps_and_shows_its_variables() {
-    script_scenario("tree");
-}
-
-/// The same stops, stack, locals and steps on the VM, which a debugger
+/// A script stops, steps and shows its variables on the VM, which a debugger
 /// stops through the statement markers it compiles in.
 #[test]
-fn the_vm_stops_where_the_tree_walker_does() {
+fn a_script_stops_steps_and_shows_its_variables() {
     script_scenario("vm");
+}
+
+/// `engine: "tree"` (the tree-walker is gone) runs on the VM all the same.
+#[test]
+fn the_tree_engine_name_runs_on_the_vm() {
+    script_scenario("tree");
 }
 
 fn script_scenario(engine: &str) {
@@ -215,16 +216,10 @@ fn script_scenario(engine: &str) {
     let globals = client.variables(&scopes["scopes"][1]["variablesReference"]);
     let names: Vec<&str> = globals.iter().map(|(n, _)| n.as_str()).collect();
     // The VM keeps a script's top-level variables in the `<main>` frame's
-    // slots: `user` is a local of that frame there, a global on the
-    // tree-walker.
-    let user_scope = if engine == "vm" {
-        assert_eq!(names, ["add"], "builtins stay out of Globals");
-        let main = client.request("scopes", json!({"frameId": 0}));
-        main["scopes"][0]["variablesReference"].clone()
-    } else {
-        assert_eq!(names, ["add", "user"], "builtins stay out of Globals");
-        scopes["scopes"][1]["variablesReference"].clone()
-    };
+    // slots: `user` is a local of that frame.
+    assert_eq!(names, ["add"], "builtins stay out of Globals");
+    let main = client.request("scopes", json!({"frameId": 0}));
+    let user_scope = main["scopes"][0]["variablesReference"].clone();
 
     // Expand the hash.
     let globals_raw = client.request("variables", json!({"variablesReference": user_scope}));
@@ -406,7 +401,8 @@ print("total #{total}")
 /// pass with its `{i}` and never stops.
 #[test]
 fn conditional_breakpoints_hit_counts_and_logpoints() {
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("loop.sl");
         std::fs::write(&program, LOOP).unwrap();

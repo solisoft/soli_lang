@@ -1,0 +1,6 @@
+<a k="1">t</a>
+<a k="1">t</a>
+<a k="1">t</a>
+{"n":"<a k=\"1\">t</a>"}
+false true
+true

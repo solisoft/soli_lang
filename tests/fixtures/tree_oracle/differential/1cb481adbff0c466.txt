@@ -1,0 +1,6 @@
+s3 7 v1 s3 7 v1
+hi!
+10
+{list => [1, [2, 3, 4]], n => null} {list => [1, [2, 3]], n => null}
+caught boom
+2 42

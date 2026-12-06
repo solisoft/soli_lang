@@ -1,0 +1,9 @@
+code: Some(70)
+--- stdout
+1
+--- stderr
+Error: Runtime error: function 'f' expected to return Int, got null at 1:1
+ --> s.sl:1:1
+  |
+1 | def f(n: Int) -> Int
+  | ^^^

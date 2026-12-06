@@ -1,0 +1,8 @@
+500 600 EUR
+{cents => 500, currency => USD}
+true
+ada@example.com
+bob@x.io
+Amount: cents must not be negative cents
+Amount.with: no field or constructor parameter `cent` at 32:3
+Email: must contain @

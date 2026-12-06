@@ -1,0 +1,10 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Type error: Type mismatch: expected Pt, found String at 4:6
+ --> s.sl:4:6
+  |
+4 |   "x"
+  |      ^
+  |
+  = note: error[E0401] type-mismatch — `soli explain E0401`

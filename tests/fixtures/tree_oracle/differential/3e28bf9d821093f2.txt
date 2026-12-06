@@ -1,0 +1,7 @@
+hi []
+_key refused cannot assign to read-only field '_key' at 19:24
+@_id refused cannot assign to read-only field '_id' at 20:24
+const ivar refused cannot reassign const field 'kind' at 21:30
+const field refused Type error: cannot reassign const field 'kind' at 22:31
+static const refused Type error: cannot reassign static const field 'MAX' at 23:32
+box 3 3

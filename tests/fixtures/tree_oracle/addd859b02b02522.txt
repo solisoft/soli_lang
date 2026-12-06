@@ -1,0 +1,8 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: function 'f' expected to return Hash, got array at 1:1
+ --> s.sl:1:1
+  |
+1 | def f -> Hash
+  | ^^^

@@ -1,0 +1,10 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Type error: Undefined variable 'send' at 7:5
+ --> s.sl:7:5
+  |
+7 |     send("hi")
+  |     ^^^^
+  |
+  = note: error[E0301] undefined-variable — `soli explain E0301`

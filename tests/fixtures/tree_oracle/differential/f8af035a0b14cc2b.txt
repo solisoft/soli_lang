@@ -1,0 +1,3 @@
+Outer's own
+Outer's own
+a global named current

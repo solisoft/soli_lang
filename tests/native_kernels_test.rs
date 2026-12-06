@@ -33,10 +33,10 @@ struct Outcome {
     code: Option<i32>,
 }
 
-fn run(path: &Path, vm: bool, native: bool, log: bool) -> Outcome {
+fn run(path: &Path, native: bool, log: bool) -> Outcome {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_soli"));
     cmd.arg(path);
-    cmd.arg(if vm { "--vm" } else { "--tree" });
+    cmd.arg("--vm");
     if path.file_stem().is_some_and(|s| s == "no_type_check") {
         cmd.arg("--no-type-check");
     }
@@ -82,10 +82,10 @@ fn kernels_do_not_change_what_a_script_does() {
     let mut failures = Vec::new();
     for path in fixtures() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        for vm in [false, true] {
-            let engine = if vm { "vm" } else { "tree" };
-            let off = run(&path, vm, false, false);
-            let on = run(&path, vm, true, false);
+        {
+            let engine = "vm";
+            let off = run(&path, false, false);
+            let on = run(&path, true, false);
             if off.stdout != on.stdout {
                 failures.push(format!(
                     "{name} [{engine}] stdout differs\n  without kernels: {:?}\n  with kernels:    {:?}",
@@ -116,16 +116,13 @@ fn each_fixture_compiles_the_kernels_it_names() {
     for path in fixtures() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let want = expected_kernels(&path);
-        for vm in [false, true] {
-            let logged = run(&path, vm, true, true);
-            let got = compiled_kernels(&logged.stderr);
-            if got != want {
-                failures.push(format!(
-                    "{name} [{}]: expected kernels {want:?}, compiled {got:?}\n{}",
-                    if vm { "vm" } else { "tree" },
-                    logged.stderr
-                ));
-            }
+        let logged = run(&path, true, true);
+        let got = compiled_kernels(&logged.stderr);
+        if got != want {
+            failures.push(format!(
+                "{name}: expected kernels {want:?}, compiled {got:?}\n{}",
+                logged.stderr
+            ));
         }
     }
     assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -135,7 +132,7 @@ fn each_fixture_compiles_the_kernels_it_names() {
 #[cfg_attr(not(feature = "native"), ignore = "built without the `native` feature")]
 fn the_log_says_why_a_function_was_refused() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/_native/binding.sl");
-    let logged = run(&path, false, true, true);
+    let logged = run(&path, true, true);
     assert!(
         logged
             .stderr

@@ -1,0 +1,4 @@
+stored x
+got x=1
+true false
+stored y got y=2 true

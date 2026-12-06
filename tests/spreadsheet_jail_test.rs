@@ -47,7 +47,8 @@ fn spreadsheet_paths_honour_the_app_root_jail_on_both_engines() {
 
     set_file_jail(app.clone());
 
-    for engine in [Engine::Tree, Engine::Vm] {
+    {
+        let engine = Engine::Vm;
         // Inside the jail: write, then read back through both readers.
         let inside = r#"
 Spreadsheet.excel_write([{"name": "Ada", "age": 36}], "exports/people.xlsx")
@@ -126,18 +127,18 @@ Spreadsheet.csv_write([{"name": "Ada"}], "exports/people.csv")
     std::env::set_var("SOLI_SPREADSHEET_MAX_BYTES", "64");
     refused(
         "Spreadsheet.excel(\"exports/people.xlsx\")",
-        Engine::Tree,
+        Engine::Vm,
         "SOLI_SPREADSHEET_MAX_BYTES",
     );
     std::env::remove_var("SOLI_SPREADSHEET_MAX_BYTES");
     std::env::set_var("SOLI_SPREADSHEET_MAX_INFLATED_BYTES", "64");
     refused(
         "Spreadsheet.excel_sheets(\"exports/people.xlsx\")",
-        Engine::Tree,
+        Engine::Vm,
         "SOLI_SPREADSHEET_MAX_INFLATED_BYTES",
     );
     std::env::remove_var("SOLI_SPREADSHEET_MAX_INFLATED_BYTES");
-    run("Spreadsheet.excel(\"exports/people.xlsx\")", Engine::Tree)
+    run("Spreadsheet.excel(\"exports/people.xlsx\")", Engine::Vm)
         .expect("back under the default caps");
 
     let _ = fs::remove_dir_all(&base);

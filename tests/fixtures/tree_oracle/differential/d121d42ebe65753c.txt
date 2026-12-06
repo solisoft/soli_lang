@@ -1,0 +1,25 @@
+[1, 2, 3, 4, 5, 0, 0, 6, 0]
+[true, false, true, false, false, true, false, true, false, false]
+[false, true, false, true, false, true, false, true, false, false]
+[false, true, true, false, true, false, false, true, false, false]
+[false, true, false, true, true, false, false, true, false, false]
+[false, true, true, false, false, true, true, false, false, false]
+[false, true, true, false, false, true, true, false, false, false]
+[false, true, true, false, false, true, false, true, true, false]
+[false, true, false, true, false, true, false, true, false, true]
+[false, true, false, true, false, true, false, true, false, false]
+[false, true, true, false, false, true, false, true, false, false]
+[eq, ll]
+[ne, nil, loop]
+[ne, ll, zero]
+true false true false
+hash condition
+[5, 5]
+[1, 2]
+[b]
+{b => 5}
+true false
+true
+[true, false]
+[false, true]
+true true true false

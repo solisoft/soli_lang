@@ -1,0 +1,7 @@
+[true, true, true, false]
+[true, true, true, false]
+[true, true, true, true]
+[true, true, true, false]
+239
+[12, 40]
+true

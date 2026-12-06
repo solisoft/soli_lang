@@ -1,0 +1,6 @@
+five
+true false
+Amount(cents: 500, currency: "EUR") true
+2 replaced
+2 2
+{Amount(cents: 500, currency: "EUR") => replaced, Amount(cents: 700, currency: "USD") => seven}

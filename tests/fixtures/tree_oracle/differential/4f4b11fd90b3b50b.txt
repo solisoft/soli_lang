@@ -1,0 +1,1 @@
+[false,"","Error: Runtime error: a comprehension over a range (..) would build more than 100 elements, over the 100 limit. Iterate lazily or raise SOLI_MAX_RANGE_LEN if you really need it. at 2:24\n --> /tmp/soli_diff_611610_compr_refused_4_false.sl:2:24\n  |\n2 |   h = {(i): 1 for i in 0...n}\n  |                        ^\n"]

@@ -1,0 +1,4 @@
+84
+42
+Type error: Billing::Ledger is private to Billing — use it from code in Billing, or declare it without `private` at 22:3
+Type error: Billing::Ledger is private to Billing — use it from code in Billing, or declare it without `private` at 27:3

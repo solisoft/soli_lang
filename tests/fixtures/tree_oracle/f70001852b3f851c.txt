@@ -1,0 +1,8 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: call stack too deep (256 frames) in "down" — unbounded recursion? at 1:1
+ --> s.sl:1:1
+  |
+1 | def down(n)
+  | ^^^

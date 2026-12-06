@@ -1,0 +1,10 @@
+Alice
+42
+AliceAlice
+Hi Alice!
+Dear Alice-the-quite-long-name-of-a-user, you have 3 new messages
+0.30000000000000004|1|2.5|-0|19.99|0.3333333333333333|100000000000000000
+true-false-null-:sym
+a=[1, 2.5, x] h={k => 1}
+outer hi Alice and 5 / hi Alice-the-quite-long-name-of-a-user and 35 end
+5

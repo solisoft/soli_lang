@@ -100,7 +100,8 @@ fn fields_and_lets_take_unions() {
 fn both_engines_check_a_union_return() {
     let ok = "def pick(flag: Bool) -> Int | nil\n  flag ? 1 : nil\nend\nprint(pick(true))\nprint(pick(false))\n";
     let bad = "def pick(flag) -> Int | nil\n  \"no\"\nend\nprint(pick(true))\n";
-    for engine in ["--vm", "--tree"] {
+    {
+        let engine = "--vm";
         let (success, text) = run(ok, engine);
         assert!(success, "{engine}: {text}");
         assert!(

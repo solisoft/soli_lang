@@ -1,0 +1,8 @@
+x null 3
+3 3
+false false true class
+false class true
+<Note views: 3>
+own 1
+hash: new() expects a Hash of attributes, got int at 20:3
+count: new() expects 0 or 1 arguments, got 2 at 25:3

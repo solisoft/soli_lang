@@ -152,7 +152,8 @@ fn streaming_200_mib_keeps_the_peak_rss_growth_under_50_mib() {
         file.flush().expect("flush");
     }
     let path_str = path.display().to_string();
-    for engine in [Engine::Vm, Engine::Tree] {
+    {
+        let engine = Engine::Vm;
         let each = format!(
             r#"
 total = 0
@@ -229,7 +230,8 @@ while i < 200
 end
 "#
     );
-    for engine in [Engine::Vm, Engine::Tree] {
+    {
+        let engine = Engine::Vm;
         let before = open_fds();
         run(&churn, engine);
         let after = open_fds();

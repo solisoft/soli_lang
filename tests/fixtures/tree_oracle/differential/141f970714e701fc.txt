@@ -1,0 +1,8 @@
+o l é h o é
+本 日 b 😀 😀 本
+日 é a é
+Index out of bounds: 5 (length 5) at 2:3
+Index out of bounds: -6 (length 5) at 2:3
+Index out of bounds: -6 (length 5) at 2:3
+Index out of bounds: 5 (length 5) at 2:3
+Index out of bounds: -1 (length 0) at 2:3

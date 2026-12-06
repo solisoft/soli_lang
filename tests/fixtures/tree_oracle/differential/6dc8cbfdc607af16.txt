@@ -1,0 +1,6 @@
+<class Commerce::Product>
+Book: 12.5
+Mug: 3
+0 2
+Commerce::Product
+Dot: 2

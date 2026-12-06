@@ -1,0 +1,6 @@
+code: Some(0)
+--- stdout
+bob
+hi world
+caught: bad thing
+--- stderr

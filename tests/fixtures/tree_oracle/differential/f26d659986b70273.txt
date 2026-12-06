@@ -1,0 +1,8 @@
+2048 abc [1, 2] x 99 btn null
+[2048, abc, [1, 2], 99, 2048]
+2048 2048
+2 [a, b] hash 2 <method hash.select>
+7 key 7 hash
+2048 100 set
+{size => 7}
+[3, 4]

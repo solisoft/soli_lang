@@ -7340,20 +7340,48 @@ fn run(source: &str, idx: usize, vm: bool) -> String {
     run_as(source, &idx.to_string(), vm, true)
 }
 
+/// What the tree-walker answered for `key`. It is gone: its answers are
+/// frozen in `tests/fixtures/tree_oracle/differential/`, recorded with the
+/// last binary that had it (`SOLI_TREE_ORACLE=/path/to/that/soli`, which
+/// `record` runs with `--tree`).
+fn tree_oracle(key: &str, record: impl FnOnce(&str) -> String) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tree_oracle/differential")
+        .join(format!("{hash:016x}.txt"));
+    if let Ok(bin) = std::env::var("SOLI_TREE_ORACLE") {
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("oracle dir");
+        std::fs::write(&path, record(&bin)).expect("write the oracle");
+    }
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("no tree-walker answer at {}: {e}\n{key}", path.display()))
+}
+
 /// `run`, with the temp file named after `tag` (tests run in parallel, so
 /// each needs its own names) and `--no-type-check` unless `type_check`.
+/// `vm: false` is the tree-walker's frozen answer.
 fn run_as(source: &str, tag: &str, vm: bool, type_check: bool) -> String {
+    if !vm {
+        let key = format!("run type_check={type_check}\n{source}");
+        return tree_oracle(&key, |bin| run_bin(bin, source, tag, false, type_check));
+    }
+    run_bin(env!("CARGO_BIN_EXE_soli"), source, tag, true, type_check)
+}
+
+fn run_bin(bin: &str, source: &str, tag: &str, vm: bool, type_check: bool) -> String {
     let mut path = std::env::temp_dir();
     path.push(format!("soli_diff_{}_{}.sl", std::process::id(), tag));
     std::fs::write(&path, source).expect("write temp source");
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soli"));
+    let mut cmd = Command::new(bin);
     cmd.arg(&path);
     if vm {
         cmd.arg("--vm").env("SOLI_VM_OPTIONAL_LET", "1");
     } else {
-        // Scripts run on the VM by default now; the reference is the
-        // tree-walker, by name.
         cmd.arg("--tree");
     }
     if !type_check {
@@ -7426,11 +7454,38 @@ fn tree_walker_and_vm_agree_without_the_type_checker() {
 /// environment. Returns whether it exited successfully, its stdout and its
 /// stderr.
 fn run_with_env(source: &str, tag: &str, vm: bool, env: &[(&str, &str)]) -> (bool, String, String) {
+    if !vm {
+        let key = format!("run_with_env {env:?}\n{source}");
+        let frozen = tree_oracle(&key, |bin| {
+            let (ok, stdout, stderr) = run_with_env_bin(bin, source, tag, false, env);
+            serde_json::json!([ok, stdout, stderr]).to_string()
+        });
+        let (ok, stdout, stderr): (bool, String, String) =
+            serde_json::from_str(&frozen).expect("a frozen answer");
+        return (
+            ok,
+            stdout,
+            stderr.replace(
+                &std::env::temp_dir().to_string_lossy().into_owned(),
+                "<tmp>",
+            ),
+        );
+    }
+    run_with_env_bin(env!("CARGO_BIN_EXE_soli"), source, tag, true, env)
+}
+
+fn run_with_env_bin(
+    bin: &str,
+    source: &str,
+    tag: &str,
+    vm: bool,
+    env: &[(&str, &str)],
+) -> (bool, String, String) {
     let mut path = std::env::temp_dir();
     path.push(format!("soli_diff_{}_{}.sl", std::process::id(), tag));
     std::fs::write(&path, source).expect("write temp source");
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soli"));
+    let mut cmd = Command::new(bin);
     cmd.arg(&path).envs(env.iter().copied());
     if vm {
         cmd.arg("--vm").env("SOLI_VM_OPTIONAL_LET", "1");

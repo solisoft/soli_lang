@@ -1,10 +1,13 @@
-//! Which engine runs `soli script.sl`, and that the choice does not show.
+//! `soli script.sl` on the VM gives what the tree-walker gave: the same
+//! output, and on a script that fails, the same error at the same line and
+//! column.
 //!
-//! Scripts run on the VM unless they need the tree-walker. On a script that
-//! works, both give the same output; on one that fails, the same error, at the
-//! same line and column.
+//! The tree-walker is gone. What it answered is frozen in
+//! `tests/fixtures/tree_oracle/`, recorded with the last binary that had it:
+//! `SOLI_TREE_ORACLE=/path/to/that/soli cargo test --test script_engine_test`
+//! (re)writes the files.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Run {
@@ -14,7 +17,11 @@ struct Run {
 }
 
 fn soli(dir: &Path, args: &[&str], log: bool) -> Run {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_soli"));
+    soli_bin(env!("CARGO_BIN_EXE_soli"), dir, args, log)
+}
+
+fn soli_bin(bin: &str, dir: &Path, args: &[&str], log: bool) -> Run {
+    let mut cmd = Command::new(bin);
     cmd.current_dir(dir).args(args).env_remove("SOLI_ENGINE");
     if log {
         cmd.env("SOLI_ENGINE_LOG", "1");
@@ -42,9 +49,15 @@ fn a_script_runs_on_the_vm_by_default() {
     assert_eq!(run.stdout, "2\n");
     assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 
+    // `--tree` names an engine that is gone: it says so, and runs on the VM.
     let tree = soli(dir.path(), &["--tree", "s.sl"], true);
     assert_eq!(tree.stdout, "2\n");
-    assert!(!tree.stderr.contains("engine: vm"), "{}", tree.stderr);
+    assert!(
+        tree.stderr
+            .contains("the tree-walking interpreter was removed"),
+        "{}",
+        tree.stderr
+    );
 }
 
 #[test]
@@ -172,15 +185,46 @@ print(P.new().list())
     }
 }
 
-/// Same stdout, same stderr, same exit code on the default engine and on
-/// `--tree`.
+/// Same stdout, same stderr, same exit code as the tree-walker gave.
 fn assert_same(source: &str) {
     let dir = script(source);
-    let auto = soli(dir.path(), &["s.sl"], false);
-    let tree = soli(dir.path(), &["--tree", "s.sl"], false);
-    assert_eq!(auto.stdout, tree.stdout, "stdout for:\n{source}");
-    assert_eq!(auto.stderr, tree.stderr, "stderr for:\n{source}");
-    assert_eq!(auto.code, tree.code, "exit code for:\n{source}");
+    assert_as_the_tree_walker(source, dir.path(), &["s.sl"]);
+}
+
+/// `soli args…` in `dir` against the tree-walker's frozen answer for `key`.
+fn assert_as_the_tree_walker(key: &str, dir: &Path, args: &[&str]) {
+    let shown = |run: &Run| {
+        format!(
+            "code: {:?}\n--- stdout\n{}--- stderr\n{}",
+            run.code,
+            run.stdout,
+            run.stderr
+                .replace(&dir.to_string_lossy().into_owned(), "<dir>")
+        )
+    };
+    let path = oracle_path(key);
+    if let Ok(bin) = std::env::var("SOLI_TREE_ORACLE") {
+        let mut tree_args = vec!["--tree"];
+        tree_args.extend(args);
+        let tree = soli_bin(&bin, dir, &tree_args, false);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("oracle dir");
+        std::fs::write(&path, shown(&tree)).expect("write the oracle");
+    }
+    let want = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("no tree-walker answer at {}: {e}\n{key}", path.display()));
+    assert_eq!(shown(&soli(dir, args, false)), want, "for:\n{key}");
+}
+
+/// FNV-1a of `key`: the oracle file's name.
+fn oracle_path(key: &str) -> PathBuf {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tree_oracle")
+        .join(format!("{hash:016x}.txt"))
 }
 
 #[test]
@@ -208,20 +252,15 @@ fn decimal_and_array_difference_scripts_stay_on_the_vm() {
 
 #[test]
 fn an_invalid_decimal_literal_raises_as_on_the_tree_walker() {
-    // An integer part past Decimal's range. The VM loaded a silent 0. The
-    // compiler refuses it, so the tree-walker runs the script and raises
-    // "Invalid decimal literal" where it is evaluated.
+    // An integer part past Decimal's range. The VM loaded a silent 0; it
+    // raises "Invalid decimal literal" where it is evaluated, as the
+    // tree-walker did.
     let source = "x = 99999999999999999999999999999999.5D rescue \"invalid\"\nprint(x)\n";
     assert_same(source);
     let dir = script(source);
     let run = soli(dir.path(), &["s.sl"], true);
     assert_eq!(run.stdout, "invalid\n", "{}", run.stderr);
-    assert!(
-        run.stderr
-            .contains("the VM cannot compile it (Invalid decimal literal: 9999"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
     // Text that is no number at all is a parse error.
     let dir = script("x = %n[abcD] rescue \"invalid\"\nprint(x)\n");
     let run = soli(dir.path(), &["s.sl"], true);
@@ -294,13 +333,11 @@ fn the_native_fixtures_agree_across_engines() {
         if path.file_stem().is_some_and(|s| s == "no_type_check") {
             args.push("--no-type-check");
         }
-        let auto = soli(&dir, &args, false);
-        let mut tree_args = vec!["--tree"];
-        tree_args.extend(&args);
-        let tree = soli(&dir, &tree_args, false);
-        assert_eq!(auto.stdout, tree.stdout, "{file}");
-        assert_eq!(auto.stderr, tree.stderr, "{file}");
-        assert_eq!(auto.code, tree.code, "{file}");
+        let key = format!(
+            "native fixture {}",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        assert_as_the_tree_walker(&key, &dir, &args);
     }
 }
 
@@ -331,14 +368,14 @@ fn a_function_read_without_parentheses_is_called_unless_it_is_a_lambda() {
     assert!(run.stderr.contains("engine: vm"), "{}", run.stderr);
 }
 
-/// A function body longer than a 16-bit jump can span: the VM refuses to
-/// compile it, and the script runs on the tree-walker, with the same output.
-/// Jump and loop offsets were truncated to 16 bits, so the `if` jumped into
-/// the middle of its own body (`f(false)` answered 65535, not 0) and the loop
-/// back to the wrong instruction, where the VM's unchecked stack reads could
-/// read past the stack.
+/// A function body longer than a 16-bit jump can span is refused with a
+/// clear error. Jump and loop offsets were truncated to 16 bits, so the `if`
+/// jumped into the middle of its own body (`f(false)` answered 65535, not 0)
+/// and the loop back to the wrong instruction, where the VM's unchecked stack
+/// reads could read past the stack. (The tree-walker used to run such a
+/// script; it is gone.)
 #[test]
-fn a_body_too_long_for_a_jump_runs_on_the_tree_walker() {
+fn a_body_too_long_for_a_jump_is_refused() {
     let body = "    x = x + 1\n".repeat(20_000);
     let branch = format!(
         "def f(flag)\n  x = 0\n  if flag\n{body}  end\n  x\nend\nprint(f(false), f(true))\n"
@@ -346,16 +383,11 @@ fn a_body_too_long_for_a_jump_runs_on_the_tree_walker() {
     let looped = format!(
         "def g(n)\n  i = 0\n  x = 0\n  while i < n\n{body}    i = i + 1\n  end\n  x\nend\nprint(g(3))\n"
     );
-    for (source, expected) in [(branch, "0 20000\n"), (looped, "60000\n")] {
+    for source in [branch, looped] {
         let dir = script(&source);
-        let run = soli(dir.path(), &["s.sl"], true);
-        assert_eq!(run.stdout, expected, "{}", run.stderr);
-        assert!(
-            run.stderr.contains("the VM cannot compile it")
-                && run.stderr.contains("too long for the VM"),
-            "{}",
-            run.stderr
-        );
-        assert_same(&source);
+        let run = soli(dir.path(), &["s.sl"], false);
+        assert_eq!(run.stdout, "", "{}", run.stderr);
+        assert_eq!(run.code, Some(70), "{}", run.stderr);
+        assert!(run.stderr.contains("too long for the VM"), "{}", run.stderr);
     }
 }

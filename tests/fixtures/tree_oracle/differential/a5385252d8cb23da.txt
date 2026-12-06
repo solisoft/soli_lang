@@ -1,0 +1,3 @@
+{a => 6, b => 3, a_key_longer_than_fifteen => 4, c => 5, another_key_longer_than_15 => 7}
+{first => 0, second => 6, from_block_key_long_name => 2, k0 => 0, k1 => 1, k2 => 2, k3 => 3, k4 => 4, k5 => 5, k6 => 6, k7 => 7, k8 => 8, k9 => 9, after_promotion => true}
+{inner => {x => 9, y => 2, z => 3}}

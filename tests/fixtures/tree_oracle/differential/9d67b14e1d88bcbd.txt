@@ -1,0 +1,1 @@
+[false,"","Error: Runtime error: range (...) would build 1000 elements, over the 100 limit. Iterate lazily or raise SOLI_MAX_RANGE_LEN if you really need it. at 1:12\n --> /tmp/soli_diff_611610_range_built_3_false.sl:1:12\n  |\n1 | print([...(0...1000)].length)\n  |            ^\n"]

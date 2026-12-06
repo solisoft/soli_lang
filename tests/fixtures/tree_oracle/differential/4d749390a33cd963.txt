@@ -1,0 +1,33 @@
+true
+false
+true
+true
+true
+2
+-1
+2
+2
+null
+null
+[1, 2]
+[]
+[1, 2, 3, a, null, 2]
+[null, 2]
+[]
+1-b-null-2.5
+
+true
+false
+true
+true
+Type error: get expects an integer index at 28:7
+Type error: take expects a non-negative integer at 29:7
+Type error: drop expects a non-negative integer at 30:7
+Type error: join expects a string delimiter at 31:7
+Type error: includes? expects a string argument at 32:7
+Type error: include? expects a string argument at 33:7
+Type error: contains? expects a string argument at 34:7
+Type error: contains expects a string argument at 35:7
+Cannot access property 'includes?' on Hash at 37:13
+Cannot access property 'contains' on Hash at 38:13
+Cannot access property 'includes?' on int at 39:13

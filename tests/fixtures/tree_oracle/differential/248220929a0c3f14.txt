@@ -1,0 +1,8 @@
+16
+6
+7 5
+-3
+ab
+5
+reduce of an empty array raises
+6 [1, 2, 3, 1, 2]

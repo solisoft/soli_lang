@@ -1,0 +1,6 @@
+true init-value
+1
+5
+init-ran ann [1, 2]
+bo []
+cy [] init-ran

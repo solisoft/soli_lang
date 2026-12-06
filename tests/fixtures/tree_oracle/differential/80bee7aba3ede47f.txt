@@ -1,0 +1,19 @@
+base:t:1:s:s
+[t!1s, t!2s]
+bumped:t!:2:s:s
+bumped
+outside
+refused
+refused
+refused
+refused
+refused
+2
+false
+child-name
+base-name
+hello
+changed
+2
+base
+index refused

@@ -1,0 +1,10 @@
+true
+svc
+11
+3
+13
+120
+base 4
+42
+2
+arity

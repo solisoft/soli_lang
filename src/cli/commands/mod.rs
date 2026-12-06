@@ -178,8 +178,7 @@ pub fn run_build_script(
         crate::cli::standalone::target_label(target),
         match engine {
             "vm" => "the VM",
-            "tree" => "the tree-walker",
-            _ => "the VM, or the tree-walker if it needs it",
+            _ => "the VM",
         }
     );
 }

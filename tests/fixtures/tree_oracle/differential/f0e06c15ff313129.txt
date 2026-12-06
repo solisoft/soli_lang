@@ -1,0 +1,3 @@
+caught boom
+<r><a><before/></a></r>
+caught doc boom

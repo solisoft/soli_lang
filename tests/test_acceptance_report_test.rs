@@ -99,7 +99,8 @@ fn test_named<'a>(report: &'a serde_json::Value, name: &str) -> &'a serde_json::
 
 #[test]
 fn the_report_lists_features_scenarios_steps_and_refs_on_both_engines() -> TestResult {
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let dir = tempfile::tempdir()?;
         write_app(
             dir.path(),
@@ -218,7 +219,8 @@ fn a_local_named_step_hides_the_function() -> TestResult {
         "def step(n)\n  n * 2\nend\n\ndescribe(\"x\") do\n  test(\"an app's own step is called\") do\n    assert_eq(step(3), 6)\n  end\n  test(\"a local named step\") do\n    step = 5\n    assert_eq(step + 1, 6)\n  end\nend\n",
         "",
     )?;
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let (code, text) = soli_test(dir.path(), &["--engine", engine])?;
         assert_eq!(code, 0, "{engine}\n{text}");
     }
@@ -289,7 +291,8 @@ fn only_runs_the_test_or_the_suite_at_that_exact_path() -> TestResult {
             &["Paying › Paying twice", "Refunds › Paying"],
         ),
     ];
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         for (only, expected) in cases {
             let mut args = vec!["--engine", engine, "--reporter=json"];
             args.extend_from_slice(only);
@@ -417,7 +420,8 @@ fn edge_cases_are_deduced_from_what_passing_scenarios_observed() -> TestResult {
         dir.path().join("app/controllers/calls_controller.sl"),
         EDGE_CONTROLLER,
     )?;
-    for engine in ["tree", "vm"] {
+    {
+        let engine = "vm";
         let (code, text) = soli_test(
             dir.path(),
             &["--engine", engine, "--reporter=json,markdown,html"],

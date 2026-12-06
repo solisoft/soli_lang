@@ -43,17 +43,15 @@ pub struct ServeOptions {
 /// What `soli test` runs hooks and test bodies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TestEngine {
-    /// The tree-walking interpreter.
+    /// The bytecode VM, as `soli serve` runs an application in production
+    /// (the only engine since the tree-walker was removed).
     #[default]
-    Tree,
-    /// The bytecode VM, as `soli serve` runs an application in production.
     Vm,
 }
 
 impl TestEngine {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Tree => "tree",
             Self::Vm => "vm",
         }
     }
@@ -2765,7 +2763,10 @@ pub fn parse_args() -> Options {
             }
             "--no-type-check" => options.no_type_check = true,
             "--vm" => options.engine = solilang::Engine::Vm,
-            "--tree" => options.engine = solilang::Engine::Tree,
+            "--tree" => {
+                solilang::note_tree_engine_removed("--tree");
+                options.engine = solilang::Engine::Vm
+            }
             // Native kernels are process-wide: no option to carry around.
             "--no-native" => solilang::native::set_enabled(false),
             "lsp" => {
@@ -3314,11 +3315,14 @@ pub fn parse_args() -> Options {
                             "--engine" => {
                                 i += 1;
                                 engine = match args.get(i).map(String::as_str) {
-                                    Some("tree") => TestEngine::Tree,
+                                    Some("tree") => {
+                                        solilang::note_tree_engine_removed("--engine tree");
+                                        TestEngine::Vm
+                                    }
                                     Some("vm") => TestEngine::Vm,
                                     other => {
                                         eprintln!(
-                                            "--engine takes tree or vm (got '{}')",
+                                            "--engine takes vm (got '{}')",
                                             other.unwrap_or_default()
                                         );
                                         process::exit(64);
@@ -3825,7 +3829,10 @@ pub fn parse_args() -> Options {
                 while i < args.len() {
                     match args[i].as_str() {
                         "--vm" => script_engine = Some("vm"),
-                        "--tree" => script_engine = Some("tree"),
+                        "--tree" => {
+                            solilang::note_tree_engine_removed("--tree");
+                            script_engine = Some("vm")
+                        }
                         "--no-type-check" => script_no_type_check = true,
                         "--thin" => script_thin = true,
                         "--output" | "-o" => {

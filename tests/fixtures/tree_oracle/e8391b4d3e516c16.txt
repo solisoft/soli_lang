@@ -1,0 +1,10 @@
+code: Some(70)
+--- stdout
+--- stderr
+Error: Runtime error: Wrong number of arguments: expected 0, got 1 at 6:7
+ --> s.sl:6:7
+  |
+6 | print(A.new().send("hi", 1))
+  |       ^
+  |
+  = note: error[E0403] wrong-arity — `soli explain E0403`

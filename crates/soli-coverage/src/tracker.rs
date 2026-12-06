@@ -5,30 +5,42 @@ use crate::parser::Parser;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 thread_local! {
     static CURRENT_COVERAGE: RefCell<Option<TestCoverage>> = const { RefCell::new(None) };
 }
 
-static GLOBAL_COVERAGE_TRACKER: OnceLock<Arc<Mutex<CoverageTracker>>> = OnceLock::new();
+/// The tracker line hits go to. Replaceable: a library caller handing its
+/// own tracker to `run_with_path_and_coverage` installs it for that run.
+static GLOBAL_COVERAGE_TRACKER: RwLock<Option<Arc<Mutex<CoverageTracker>>>> = RwLock::new(None);
+static INSTALLED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_global_coverage_tracker(tracker: Arc<Mutex<CoverageTracker>>) {
-    let _ = GLOBAL_COVERAGE_TRACKER.set(tracker);
+    *GLOBAL_COVERAGE_TRACKER
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tracker);
+    INSTALLED.store(true, Ordering::Release);
 }
 
 pub fn get_global_coverage_tracker() -> Option<Arc<Mutex<CoverageTracker>>> {
-    GLOBAL_COVERAGE_TRACKER.get().cloned()
+    if !INSTALLED.load(Ordering::Acquire) {
+        return None;
+    }
+    GLOBAL_COVERAGE_TRACKER
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
-/// Whether a global tracker is installed. A load, with no `Arc` clone: the
-/// interpreter asks this on every expression it evaluates.
+/// Whether a global tracker is installed: a load, with no `Arc` clone.
 pub fn global_coverage_tracker_installed() -> bool {
-    GLOBAL_COVERAGE_TRACKER.get().is_some()
+    INSTALLED.load(Ordering::Acquire)
 }
 
 pub fn clear_global_coverage_tracker() {
-    if let Some(global) = GLOBAL_COVERAGE_TRACKER.get() {
+    if let Some(global) = get_global_coverage_tracker() {
         if let Ok(mut tracker) = global.lock() {
             tracker.reset();
         }

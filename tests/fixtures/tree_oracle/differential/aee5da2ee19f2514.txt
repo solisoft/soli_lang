@@ -1,0 +1,4 @@
+user-1 1 false
+true
+WebAuthn.verify_registration(): challenge mismatch at 7:3
+rescued

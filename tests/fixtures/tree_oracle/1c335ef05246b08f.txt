@@ -1,0 +1,9 @@
+code: Some(0)
+--- stdout
+before later exists: Undefined variable 'later' at 3:3
+11
+42
+calling shout
+1
+3
+--- stderr

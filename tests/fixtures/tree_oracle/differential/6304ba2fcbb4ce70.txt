@@ -1,0 +1,26 @@
+one one other t nil other
+[i, i]
+[h, é, l, l, o]
+[a, b]
+a
+b
+a
+b
+[1, 2, 3]
+5 x
+7 y
+<Shape __variant: "Rect",
+ width: 1.5,
+ height: 2.5,
+ label: "a",
+ depth: 3>
+{"s":{"variant":"Rect","width":1.5,"height":2.5,"label":"a","depth":3}}
+3 3 4 4 4
+null 6 6
+[1]
+v v {k => v}
+10 10
+7
+one 1.5
+[recv, rhs, recv]
+true false false true

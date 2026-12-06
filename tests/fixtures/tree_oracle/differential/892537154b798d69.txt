@@ -1,0 +1,5 @@
+n=1 n=-42 n=1 n=-0 n=0.30000000000000004
+n=10000000000000000 1658206780088562.3! nan:NaN
+btrue falseb nullx :symx a[1, 2.5, s] h{k => 1}
+a prefix longer than the inline limit: 12345 3.25a prefix longer than the inline limit: 
+x71.5

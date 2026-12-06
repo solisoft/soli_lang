@@ -247,6 +247,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::TryEnd => out.push_str("TRY_END"),
         Op::ForceFuture => out.push_str("FORCE_FUTURE"),
         Op::Throw => out.push_str("THROW"),
+        Op::Raise(idx) => out.push_str(&format!("RAISE {idx}")),
         Op::CatchMatch(idx, offset) => {
             let name = constant_string(chunk, *idx);
             out.push_str(&format!(

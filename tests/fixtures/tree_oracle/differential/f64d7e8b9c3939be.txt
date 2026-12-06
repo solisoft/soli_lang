@@ -1,0 +1,5 @@
+open other symbol small flag other other
+true false
+true false true
+true
+dropped

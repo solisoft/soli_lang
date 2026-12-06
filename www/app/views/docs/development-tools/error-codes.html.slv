@@ -42,7 +42,7 @@ Error: Type error: Undefined variable 'nme' (did you mean 'name'?) at 3:7
         <ul class="text-gray-400 space-y-2 mb-4 list-disc list-inside">
             <li>The <strong class="text-white">first line is unchanged</strong>: <code>Error: &lt;message&gt; at line:column</code>, as it always read. A script or CI step that greps it keeps working; the frame is added below it.</li>
             <li><code>--&gt; file:line:column</code> names the file. In a program with imports, an error raised inside an imported module is framed in <strong class="text-white">that module</strong>, not in the file you ran.</li>
-            <li>The underline covers the name or token at the error's column. Both engines draw the same frame: <code>soli x.sl</code> and <code>soli --tree x.sl</code> print the same error.</li>
+            <li>The underline covers the name or token at the error's column.</li>
             <li><code>= help:</code> repeats the &ldquo;did you mean&rdquo; suggestion, when there is one; <code>= note:</code> names the code and the command that explains it.</li>
         </ul>
         <p class="text-gray-400 mb-4">

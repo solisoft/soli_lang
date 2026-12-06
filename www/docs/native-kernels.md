@@ -17,9 +17,7 @@ print(fib(32))   # 2178309
 ```
 
 `fib` above is compiled with [Cranelift](https://cranelift.dev) before the first line runs. It
-takes about a millisecond for a script's functions (0.4–1.2 ms measured), on both engines (`soli script.sl`,
-which runs on the bytecode VM unless the script needs the tree-walker, `soli --tree script.sl` and
-`soli --vm script.sl`).
+takes about a millisecond for a script's functions (0.4–1.2 ms measured), (`soli script.sl` and `soli --vm script.sl`).
 
 ## What it changes
 
@@ -274,8 +272,7 @@ catches.
 
 ## Where it applies
 
-Kernels are compiled for scripts, on whichever engine runs them: `soli script.sl`,
-`soli --tree script.sl`, `soli --vm script.sl`, `soli -e "…"`, and
+Kernels are compiled for scripts: `soli script.sl`, `soli --vm script.sl`, `soli -e "…"`, and
 executables built with `soli build script.sl` (see [Deployment](deploy.md#script-executables)), which
 compile them when they start, on the machine they run on.
 

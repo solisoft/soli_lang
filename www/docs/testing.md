@@ -538,20 +538,17 @@ N did not run.
 
 ## Choosing the Engine
 
-Specs run on the bytecode VM by default — the same engine `soli serve` uses in development and
-production. Pass `--engine tree` to run the `before_each`, `test` and `after_each` blocks on
-the legacy tree-walking interpreter instead:
+Specs run on the bytecode VM, the engine `soli serve` uses in development and production: the
+app's files, each spec file and the `before_each`, `test` and `after_each` blocks. The
+tree-walking interpreter was removed in 3.2; `--engine tree` says so and runs on the VM.
 
 ```bash
-soli test                             # the bytecode VM (default)
-soli test --engine tree               # the tree-walking interpreter
+soli test                             # the bytecode VM
 soli test --strict --engine vm --known-failures tests/vm-known-failures.txt
 ```
 
-A server started by `soli test` uses the VM either way. When an action fails there and
-succeeds on the interpreter, production answers with the interpreter's result and nothing
-shows; under `--strict` (which defaults to the VM) the request raises in the spec, with the
-VM's error. Doubles, stubs and spies work on both.
+A server started by `soli test` uses the VM too. An action that fails there answers its error,
+as in production; under `--strict` the request raises in the spec, with that error.
 
 `--known-failures FILE` lists the tests allowed to fail, one `file :: describe names test name`
 a line, `#` for comments:
@@ -563,7 +560,7 @@ tests/models/order_spec.sl :: Order totals rounds half up
 
 They count as not run. The list only shrinks: a listed test that passes, or that its file no
 longer has, fails the run until the line is removed. A failing test prints its line. The flag
-works with either engine, and replaces nothing in an application whose suite is green.
+replaces nothing in an application whose suite is green.
 
 ## Coverage Reporting
 

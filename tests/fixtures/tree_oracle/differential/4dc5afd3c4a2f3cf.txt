@@ -1,0 +1,6 @@
+[{a => 1}, mine]
+3 &lt;b&gt;
+shadow
+Function
+6
+hi!

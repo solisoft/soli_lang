@@ -1,0 +1,4 @@
+[brace, do, fn]
+true
+OrderPaid(number: "A")
+refused

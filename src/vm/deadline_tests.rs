@@ -122,12 +122,6 @@ fn xml_each_stops_at_the_budget_on_both_engines() {
                 .map_err(|e| RuntimeError::new(e.to_string(), crate::span::Span::default()));
             assert_timed_out("vm", &source, result);
         }
-        {
-            let _budget = spent_budget();
-            let result = crate::run_script(&source, None, false, crate::Engine::Tree)
-                .map_err(|e| RuntimeError::new(e.to_string(), crate::span::Span::default()));
-            assert_timed_out("tree-walker", &source, result);
-        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
