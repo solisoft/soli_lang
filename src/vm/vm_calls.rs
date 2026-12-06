@@ -40,6 +40,39 @@ pub(crate) enum Constructor {
 /// cache it in `func.jit_cache`. Returns the cached proto on a hit, otherwise
 /// compiles, stores, and returns it. Pure compilation — no execution, no side
 /// effects — so it is safe to call ahead of time to warm a worker's handlers.
+/// Whether `func` reads a name bound in a scope it closed over below the
+/// globals: a local of the class body, the block or the function around it.
+/// The VM compiles a free name as a global, so such a function cannot be
+/// compiled on its own; `this` and `self` are the receiver's either way.
+pub(crate) fn reads_captured_local(func: &Function) -> bool {
+    let mut captured = std::collections::HashSet::new();
+    let mut env = Some(func.closure.clone());
+    while let Some(scope) = env {
+        let scope = scope.borrow();
+        if scope.is_global() {
+            break;
+        }
+        for (name, _) in scope.own_bindings() {
+            if name != "this" && name != "self" {
+                captured.insert(name);
+            }
+        }
+        env = scope.enclosing();
+    }
+    if captured.is_empty() {
+        return false;
+    }
+    let reads = std::cell::Cell::new(false);
+    crate::ast::walk::walk_stmts(&func.body, &mut |_| {}, &mut |expr| {
+        if let crate::ast::expr::ExprKind::Variable(name) = &expr.kind {
+            if captured.contains(name.as_str()) {
+                reads.set(true);
+            }
+        }
+    });
+    reads.get()
+}
+
 pub(crate) fn jit_compile_function<I: IntoIterator<Item = String>>(
     func: &Function,
     globals: I,
@@ -2469,6 +2502,23 @@ impl Vm {
         match closure {
             Value::VmClosure(vm_closure) => {
                 self.run_sm_vm_closure(vm_closure.clone(), inst.clone())
+            }
+            // A closure the interpreter made, as it loads a model: compiled
+            // here as a method whose `this` is the record, as a model callback
+            // is. One that reads a local of the scope it closed over, which
+            // the VM would read as a global, stays on the tree-walker.
+            Value::Function(func) if !reads_captured_local(func) => {
+                match self.callback_proto(func, span) {
+                    Ok(proto) => {
+                        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
+                        self.run_sm_vm_closure(closure, inst.clone())
+                    }
+                    Err(RuntimeError::EngineFallback(..)) => {
+                        crate::interpreter::Interpreter::for_bound_body()
+                            .run_sm_closure(inst, closure, span)
+                    }
+                    Err(e) => Err(e),
+                }
             }
             Value::Function(_) => crate::interpreter::Interpreter::for_bound_body()
                 .run_sm_closure(inst, closure, span),

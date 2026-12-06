@@ -1,0 +1,55 @@
+//! A VM a builtin borrows to call back into Soli code: a validation
+//! condition, a custom validator, a state machine hook run from outside a
+//! VM. Pooled per thread, its globals copied once from the worker's (or,
+//! outside a worker, from a fresh interpreter's): each call used to build a
+//! VM and copy every global into it.
+//!
+//! The pool is emptied whenever the worker's globals are published again or
+//! the views reset (`vm_template::empty_pool`), so a borrowed VM never sees
+//! the globals of an app before its reload.
+
+use std::cell::{Cell, RefCell};
+
+use super::Vm;
+
+thread_local! {
+    // Boxed on purpose: taking a VM out and putting it back moves a pointer,
+    // not the whole `Vm` (the view VM pool learned it the hard way).
+    #[allow(clippy::vec_box)]
+    static POOL: RefCell<Vec<Box<Vm>>> = const { RefCell::new(Vec::new()) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Run `f` on one of this thread's pooled VMs. Reentrant: a call made from
+/// inside `f` that borrows again gets another VM.
+pub(crate) fn with_vm<R>(f: impl FnOnce(&mut Vm) -> R) -> R {
+    let generation = GENERATION.with(Cell::get);
+    let mut vm = POOL
+        .with(|pool| pool.borrow_mut().pop())
+        .unwrap_or_else(new_vm);
+    let result = f(&mut vm);
+    vm.reset();
+    if generation == GENERATION.with(Cell::get) {
+        POOL.with(|pool| pool.borrow_mut().push(vm));
+    }
+    result
+}
+
+fn new_vm() -> Box<Vm> {
+    let mut vm = Box::new(Vm::new());
+    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
+        vm.globals = worker_globals.into();
+    } else {
+        let interp = crate::interpreter::Interpreter::new();
+        for (name, value) in interp.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+    }
+    vm
+}
+
+/// Drop this thread's pooled VMs; one borrowed now is not put back.
+pub(crate) fn reset_thread() {
+    GENERATION.with(|generation| generation.set(generation.get() + 1));
+    POOL.with(|pool| pool.borrow_mut().clear());
+}

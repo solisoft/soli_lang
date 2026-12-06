@@ -1270,6 +1270,12 @@ pub fn set_worker_globals(globals: &ahash::AHashMap<String, Value>) {
     empty_pool();
 }
 
+/// Whether this thread is a serve or job worker that published its VM
+/// globals: the app's classes and functions are then among them.
+pub(crate) fn has_worker_globals() -> bool {
+    WORKER_GLOBALS.with(|g| g.borrow().is_some())
+}
+
 /// Snapshot of this worker's published VM globals, if running in a serve or
 /// job worker.
 pub(crate) fn copy_worker_globals() -> Option<ahash::AHashMap<String, Value>> {
@@ -1367,6 +1373,7 @@ impl ViewVm {
 }
 
 fn empty_pool() {
+    crate::vm::ambient::reset_thread();
     POOL_GENERATION.with(|g| g.set(g.get() + 1));
     VIEW_VMS.with(|pool| pool.borrow_mut().clear());
 }

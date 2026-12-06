@@ -4,6 +4,7 @@
 //! Tree-walking interpreter remains for `--dev` mode and REPL.
 
 pub use soli_core::vm::chunk;
+pub(crate) mod ambient;
 pub mod compiler;
 pub mod compiler_classes;
 pub mod compiler_exprs;

@@ -80,22 +80,57 @@ fn run_vm_closure(
     args: &[Value],
     what: &str,
 ) -> Result<Value, String> {
-    let mut vm = crate::vm::Vm::new();
-    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
-        vm.globals = worker_globals.into();
-    } else {
-        let interp = crate::interpreter::Interpreter::new();
-        for (name, value) in interp.environment.borrow().get_all_bindings() {
-            vm.globals.insert(name, value);
-        }
-    }
     let argc = args.len().min(usize::from(closure.proto.arity));
-    vm.call_value_direct(
-        Value::VmClosure(closure.clone()),
-        &args[..argc],
-        crate::span::Span::default(),
-    )
+    crate::vm::ambient::with_vm(|vm| {
+        vm.call_value_direct(
+            Value::VmClosure(closure.clone()),
+            &args[..argc],
+            crate::span::Span::default(),
+        )
+    })
     .map_err(|e| format!("{what} error: {e}"))
+}
+
+/// A validator or condition the interpreter made, as it loaded the model,
+/// compiled for the VM: `None` when it then runs on the interpreter, as it
+/// does outside a serve or job worker (a pooled VM there knows only the
+/// builtins, not the script's classes), when it reads a local of the scope it
+/// closed over (the VM would read it as a global), or does not compile.
+fn compiled_closure(func: &Function) -> Option<Rc<crate::vm::VmClosure>> {
+    if !crate::template::vm_template::has_worker_globals()
+        || crate::vm::vm_calls::reads_captured_local(func)
+    {
+        return None;
+    }
+    let proto = crate::vm::ambient::with_vm(|vm| {
+        crate::vm::vm_calls::jit_compile_function(func, vm.globals.keys().cloned())
+    })
+    .ok()?;
+    Some(Rc::new(crate::vm::VmClosure::new(proto, Vec::new())))
+}
+
+/// [`compiled_closure`] for a model's instance method (`custom: "name"`),
+/// whose `this` is the record.
+fn compiled_method(func: &Function) -> Option<Rc<crate::vm::VmClosure>> {
+    if !crate::template::vm_template::has_worker_globals()
+        || crate::vm::vm_calls::reads_captured_local(func)
+    {
+        return None;
+    }
+    let cached = func.jit_cache.borrow().clone();
+    let proto = match cached {
+        Some(proto) => proto,
+        None => {
+            let proto = crate::vm::ambient::with_vm(|vm| {
+                crate::vm::Compiler::compile_method_standalone(func, vm.globals.keys().cloned())
+            })
+            .ok()?;
+            let proto = std::sync::Arc::new(proto);
+            *func.jit_cache.borrow_mut() = Some(proto.clone());
+            proto
+        }
+    };
+    Some(Rc::new(crate::vm::VmClosure::new(proto, Vec::new())))
 }
 
 /// Run a validator closure — it receives the field value and the full record
@@ -112,18 +147,25 @@ fn invoke_validator_value(
             &[field_value.clone(), record.clone()],
             "custom validator",
         ),
-        Value::Function(func) => {
-            let mut env_inner = Environment::for_call_of(func);
-            // Bind positional params: (value), (value, record), or fewer.
-            let mut params = func.params.iter();
-            if let Some(p) = params.next() {
-                env_inner.define(p.name.clone(), field_value.clone());
+        Value::Function(func) => match compiled_closure(func) {
+            Some(closure) => run_vm_closure(
+                &closure,
+                &[field_value.clone(), record.clone()],
+                "custom validator",
+            ),
+            None => {
+                let mut env_inner = Environment::for_call_of(func);
+                // Bind positional params: (value), (value, record), or fewer.
+                let mut params = func.params.iter();
+                if let Some(p) = params.next() {
+                    env_inner.define(p.name.clone(), field_value.clone());
+                }
+                if let Some(p) = params.next() {
+                    env_inner.define(p.name.clone(), record.clone());
+                }
+                run_validator_body(func, env_inner, "custom validator")
             }
-            if let Some(p) = params.next() {
-                env_inner.define(p.name.clone(), record.clone());
-            }
-            run_validator_body(func, env_inner, "custom validator")
-        }
+        },
         other => Err(format!(
             "custom validator expected a function, got {}",
             other.type_name()
@@ -173,33 +215,26 @@ fn run_vm_validator_method(
     arg: Option<Value>,
     what: &str,
 ) -> Result<Value, String> {
-    let mut vm = crate::vm::Vm::new();
-    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
-        vm.globals = worker_globals.into();
-    } else {
-        let interp = crate::interpreter::Interpreter::new();
-        for (name, value) in interp.environment.borrow().get_all_bindings() {
-            vm.globals.insert(name, value);
-        }
-    }
     let argc = if arg.is_some() && vm_method.proto.arity > 0 {
         1
     } else {
         0
     };
-    vm.push(Value::Instance(record));
-    if argc == 1 {
-        if let Some(val) = arg {
-            vm.push(val);
+    crate::vm::ambient::with_vm(|vm| {
+        vm.push(Value::Instance(record));
+        if argc == 1 {
+            if let Some(val) = arg {
+                vm.push(val);
+            }
         }
-    }
-    vm.run_to_completion(|vm| {
-        vm.call_closure_in_class(
-            vm_method,
-            argc,
-            crate::span::Span::default(),
-            Some(defining),
-        )
+        vm.run_to_completion(|vm| {
+            vm.call_closure_in_class(
+                vm_method,
+                argc,
+                crate::span::Span::default(),
+                Some(defining),
+            )
+        })
     })
     .map_err(|e| format!("{what} failed: {e}"))
 }
@@ -248,6 +283,20 @@ fn run_custom_method(
     let outcome = if let Some((vm_closure, defining)) = vm_method {
         run_vm_validator_method(
             vm_closure,
+            defining,
+            record.clone(),
+            Some(field_val),
+            "custom validation method",
+        )?
+    } else if let Some(closure) = tree_method.as_ref().and_then(|func| compiled_method(func)) {
+        // Run as the class that declares it: a `super` in it goes past that
+        // class, not back to it.
+        let defining = match class.find_instance_method_level(method) {
+            Some((_, defining)) => defining,
+            None => class.clone(),
+        };
+        run_vm_validator_method(
+            closure,
             defining,
             record.clone(),
             Some(field_val),
@@ -981,13 +1030,21 @@ fn invoke_condition(func: &Value, record: &Value) -> Result<bool, String> {
             "validation condition",
         )
         .map(|v| v.is_truthy()),
-        Value::Function(func) => {
-            let mut env = Environment::for_call_of(func);
-            if let Some(p) = func.params.first() {
-                env.define(p.name.clone(), record.clone());
+        Value::Function(func) => match compiled_closure(func) {
+            Some(closure) => run_vm_closure(
+                &closure,
+                std::slice::from_ref(record),
+                "validation condition",
+            )
+            .map(|v| v.is_truthy()),
+            None => {
+                let mut env = Environment::for_call_of(func);
+                if let Some(p) = func.params.first() {
+                    env.define(p.name.clone(), record.clone());
+                }
+                run_validator_body(func, env, "validation condition").map(|v| v.is_truthy())
             }
-            run_validator_body(func, env, "validation condition").map(|v| v.is_truthy())
-        }
+        },
         other => Err(format!(
             "validation condition expected a function, got {}",
             other.type_name()

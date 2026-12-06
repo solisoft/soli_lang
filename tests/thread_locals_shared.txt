@@ -120,6 +120,8 @@ src/template/renderer.rs RENDER_BUFFERS
 src/template/vm_template.rs VIEW_VMS
 src/template/vm_template.rs POOL_GENERATION
 src/template/vm_template.rs WORKER_GLOBALS
+src/vm/ambient.rs POOL
+src/vm/ambient.rs GENERATION
 
 # Caches and memos
 crates/soli-stdlib/src/env.rs GETENV_CACHE
