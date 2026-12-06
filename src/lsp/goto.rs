@@ -1,6 +1,6 @@
 //! Go-to definition provider for LSP.
 use super::project::{IndexedSymbol, Namespace, ProjectIndex};
-use super::receiver::{member_access, Receiver};
+use super::receiver::{member_access_with_project, Receiver};
 use super::util::{identifier_occurrences, position_to_offset, range_of, word_bounds};
 use crate::lsp::symbols::{ScopedSymbol, SymbolKind, SymbolTable};
 use tower_lsp_server::ls_types::{GotoDefinitionResponse, Location, Position, Uri};
@@ -89,7 +89,7 @@ pub(super) fn project_targets<'a>(
     namespace: Option<Namespace>,
 ) -> Vec<&'a IndexedSymbol> {
     let word = &source[word_start..word_end];
-    let Some(access) = member_access(source, word_end) else {
+    let Some(access) = member_access_with_project(source, word_end, Some(index)) else {
         return index.top_level(word, namespace);
     };
     match &access.receiver {

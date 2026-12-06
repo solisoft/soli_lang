@@ -35,11 +35,14 @@ what the receiver is:
 
 | Receiver | Members offered |
 |---|---|
-| A class: `Post.` | Its `static def`s and its `scope("…")`s, inherited ones included, `new`, and — for a model — `Model`'s class methods (`where`, `find_by`, `create`…). |
-| An instance: `post.` after `post = Post.find(id)` (or `Post.new(…)`, `find_by`, `first_by`, `first`, `last`, `create`), or a parameter typed `post: Post` | The class's methods, fields and `has_many` / `has_one` / `belongs_to` relations, inherited ones included, and — for a model — `Model`'s instance methods (`save`, `update`, `errors`…). |
-| `@` or `this.` inside a class | The same, for the enclosing class. |
+| A class: `Post.` (or chained scope `Post.published.`, `Post.where(…).`) | Its `static def`s and its `scope("…")`s, inherited ones included, `new`, and — for a model — `Model`'s class methods (`where`, `find_by`, `create`…). |
+| An instance: `post.` after `let post = Post.find(id)` (or `Post.new(…)`, `find_by`, `first_by`, `first`, `last`, `create`), or a parameter typed `post: Post` | The class's methods, declared fields, schema DSL fields (`column`, `enum_field` + `<val>?` predicates, `translate`, `validates`), `state_machine` events (`pay`, `pay!`, `can_pay?`) and state predicates (`draft?`, `paid?`), relations (`has_many` / `has_one` / `belongs_to` / `has_and_belongs_to_many` / `has_*_attached`), inherited ones included, and — for a model — `Model`'s instance methods (`save`, `update`, `errors`…). |
+| Chained relations & typed fields: `post.author.`, `post.title.`, `post.comments.` | Follows `belongs_to` / `has_one` (including `class_name:`), typed fields, `column` types, and `has_many` up to 8 steps deep to offer the target class's or builtin's members. |
+| `@` or `this.` / `self.` inside a class | The same, for the enclosing class. |
 | A literal, or a local assigned one: `"x".`, `[1, 2].`, `{…}.`, `42.` | The built-in methods of a string, an array, a hash, a number. |
-| Anything else (`a.b.`, a local of unknown origin) | Every method name declared in the application, marked *receiver not resolved*. |
+| Anything else (a local of unknown origin) | Every method name declared in the application, marked *receiver not resolved*. |
+
+Named route helpers (`*_path` and `*_url`) declared in `config/routes.sl` via `name: "about"`, `resources("posts")`, or `resource("profile")` are also indexed globally for completions, hover (showing the HTTP verb, path, and controller action), and go-to-definition.
 
 The application is indexed once, on the first request that needs it, then
 kept current file by file: an open buffer on every change (a buffer that does
@@ -50,8 +53,9 @@ supports watching files — a file changed, added or deleted outside the editor.
 two variables called `count` in two functions count as one name, and across
 the application `post.title` counts for a `title` field even when `post` is a
 hash. A name in a string — `permit(params, {"title": true})`,
-`has_many("comments")` — is not renamed. Member completion follows one step: `post.` is resolved,
-`post.author.` is not.
+`has_many("comments")` — is not renamed. Chained member completion follows typed
+fields, `belongs_to`/`has_one`/`has_many` relations, and model scopes up to 8
+steps deep.
 
 ### Instance variables in views
 

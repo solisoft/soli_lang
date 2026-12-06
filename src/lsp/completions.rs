@@ -100,13 +100,14 @@ pub fn get_completions(
     let offset = position_to_offset(source, position)?;
     let (leading, _) = split_at_offset(source, offset);
 
-    if let Some(access) = super::receiver::member_access(leading, leading.len()) {
+    let index = project.map(|(index, _)| index);
+    if let Some(access) = super::receiver::member_access_with_project(leading, leading.len(), index)
+    {
         // A `.` that ends a sentence in a comment, or an `@` in a string
         // (`"me@"`), is not a member access: no list of every method.
         if in_comment_or_string(current_code_line(leading)) {
             return None;
         }
-        let index = project.map(|(index, _)| index);
         return Some(CompletionResponse::Array(member_completions(
             &access, index,
         )));

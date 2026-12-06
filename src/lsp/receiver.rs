@@ -8,6 +8,12 @@
 //! `this` inside a class, a literal — and says [`Receiver::Unknown`]
 //! otherwise. It never guesses a type.
 
+use super::project::{IndexedKind, ProjectIndex};
+
+/// Maximum chain depth (`a.b.c.d...`) resolved to prevent unbounded recursion
+/// on adversarial input.
+const MAX_CHAIN_DEPTH: usize = 8;
+
 /// The receiver of a member access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Receiver {
@@ -48,6 +54,16 @@ fn is_member_char(c: char) -> bool {
 /// The member access whose name ends at byte `offset` of `source` (the
 /// cursor), or `None` when the cursor is not after a `.` or an `@`.
 pub fn member_access(source: &str, offset: usize) -> Option<MemberAccess> {
+    member_access_with_project(source, offset, None)
+}
+
+/// Like [`member_access`], but also follows chained member/relation/scope
+/// accesses (`post.author.`, `post.title.`, `Post.published.`) using `project`.
+pub fn member_access_with_project(
+    source: &str,
+    offset: usize,
+    project: Option<&ProjectIndex>,
+) -> Option<MemberAccess> {
     let offset = offset.min(source.len());
     if !source.is_char_boundary(offset) {
         return None;
@@ -72,13 +88,15 @@ pub fn member_access(source: &str, offset: usize) -> Option<MemberAccess> {
             })
         }
         '.' => {
-            let receiver_text = &head[..head.len() - 1];
+            let receiver_text = head[..head.len() - 1]
+                .strip_suffix('&')
+                .unwrap_or(&head[..head.len() - 1]);
             // `1..5` or `...rest`: not a member access.
             if receiver_text.ends_with('.') {
                 return None;
             }
             Some(MemberAccess {
-                receiver: resolve(receiver_text, receiver_text),
+                receiver: resolve(receiver_text, receiver_text, project, 0),
                 prefix,
                 at_sign: false,
             })
@@ -89,7 +107,10 @@ pub fn member_access(source: &str, offset: usize) -> Option<MemberAccess> {
 
 /// The receiver that ends at the end of `text`; `context` is the source
 /// before it, searched for the assignment of a local.
-fn resolve(text: &str, context: &str) -> Receiver {
+fn resolve(text: &str, context: &str, project: Option<&ProjectIndex>, depth: usize) -> Receiver {
+    if depth >= MAX_CHAIN_DEPTH {
+        return Receiver::Unknown;
+    }
     let trimmed = text.trim_end();
     let Some(last) = trimmed.chars().next_back() else {
         return Receiver::Unknown;
@@ -114,7 +135,33 @@ fn resolve(text: &str, context: &str) -> Receiver {
             let Some(open) = matching_open(trimmed, '(', ')') else {
                 return Receiver::Unknown;
             };
-            call_result(&trimmed[..open]).unwrap_or(Receiver::Unknown)
+            let callee = trimmed[..open].trim_end();
+            if let Some(res) = call_result(callee) {
+                return res;
+            }
+            // Only follow a call's callee when it is a chained member call
+            // (`Post.published().`, `Post.where("…").`, `post.author().`), or
+            // a top-level function with a declared return type (`post_path(1).`).
+            if callee.contains('.') {
+                return resolve(callee, context, project, depth + 1);
+            }
+            if let Some(index) = project {
+                let fname_start = callee
+                    .char_indices()
+                    .rev()
+                    .take_while(|&(_, c)| is_word(c))
+                    .last()
+                    .map_or(callee.len(), |(i, _)| i);
+                let fname = &callee[fname_start..];
+                if !fname.is_empty() && !fname.starts_with(|c: char| c.is_ascii_uppercase()) {
+                    if let Some(sym) = index.top_level(fname, None).into_iter().next() {
+                        if let Some(ty) = &sym.target_type {
+                            return type_receiver(ty);
+                        }
+                    }
+                }
+            }
+            Receiver::Unknown
         }
         c if c.is_ascii_digit() => {
             let number: String = trimmed
@@ -125,7 +172,7 @@ fn resolve(text: &str, context: &str) -> Receiver {
             let start = trimmed.len() - number.len();
             if trimmed[..start].chars().next_back().is_some_and(is_word) {
                 // `x2.`: the tail of an identifier, not a number.
-                return resolve_identifier(trimmed, context);
+                return resolve_identifier(trimmed, context, project, depth);
             }
             if number.contains('.') {
                 Receiver::Builtin("float")
@@ -133,12 +180,17 @@ fn resolve(text: &str, context: &str) -> Receiver {
                 Receiver::Builtin("int")
             }
         }
-        c if is_word(c) => resolve_identifier(trimmed, context),
+        c if is_word(c) => resolve_identifier(trimmed, context, project, depth),
         _ => Receiver::Unknown,
     }
 }
 
-fn resolve_identifier(text: &str, context: &str) -> Receiver {
+fn resolve_identifier(
+    text: &str,
+    context: &str,
+    project: Option<&ProjectIndex>,
+    depth: usize,
+) -> Receiver {
     let name_start = text
         .char_indices()
         .rev()
@@ -147,12 +199,22 @@ fn resolve_identifier(text: &str, context: &str) -> Receiver {
         .map_or(text.len(), |(i, _)| i);
     let name = &text[name_start..];
     let before = &text[..name_start];
-    // `a.b.` — a chain this resolver does not follow; `X::Y.` — a nested
-    // class, known by its own name.
-    if before.ends_with('.') || before.ends_with("&.") {
-        return Receiver::Unknown;
+    // `a.b.` or `a&.b.` — follow the chain via `project` when available.
+    if let Some(parent_text) = before
+        .strip_suffix("&.")
+        .or_else(|| before.strip_suffix('.'))
+    {
+        // Guard against range operator (`1..b.`).
+        if parent_text.ends_with('.') {
+            return Receiver::Unknown;
+        }
+        let Some(index) = project else {
+            return Receiver::Unknown;
+        };
+        let parent = resolve(parent_text, context, project, depth + 1);
+        return resolve_member_on(parent, name, index);
     }
-    if name == "this" {
+    if name == "this" || name == "self" {
         return Receiver::SelfInstance(enclosing_class(before));
     }
     if name.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -161,14 +223,75 @@ fn resolve_identifier(text: &str, context: &str) -> Receiver {
     local_type(name, context)
 }
 
+fn resolve_member_on(parent: Receiver, member: &str, index: &ProjectIndex) -> Receiver {
+    match parent {
+        Receiver::Class(class) => {
+            if let Some(sym) = index
+                .member(&class, member)
+                .into_iter()
+                .find(|s| s.kind.is_static_member())
+            {
+                if sym.kind == IndexedKind::Scope {
+                    return Receiver::Class(class);
+                }
+                if let Some(ty) = &sym.target_type {
+                    return type_receiver(ty);
+                }
+            }
+            if index.is_model(&class) && is_model_chain_method(member) {
+                return Receiver::Class(class);
+            }
+            Receiver::Unknown
+        }
+        Receiver::Instance(class) | Receiver::SelfInstance(Some(class)) => {
+            if let Some(sym) = index
+                .member(&class, member)
+                .into_iter()
+                .find(|s| !s.kind.is_static_member())
+            {
+                if let Some(ty) = &sym.target_type {
+                    return type_receiver(ty);
+                }
+            }
+            Receiver::Unknown
+        }
+        _ => Receiver::Unknown,
+    }
+}
+
+fn is_model_chain_method(name: &str) -> bool {
+    matches!(
+        name,
+        "where"
+            | "order"
+            | "limit"
+            | "offset"
+            | "includes"
+            | "preload"
+            | "select"
+            | "distinct"
+            | "joins"
+            | "group"
+            | "having"
+            | "unscoped"
+            | "with_deleted"
+    )
+}
+
 /// What a local called `name` holds, from its last assignment or its typed
 /// parameter before the cursor.
 fn local_type(name: &str, context: &str) -> Receiver {
     let mut found = Receiver::Unknown;
     for line in context.lines() {
         let trimmed = line.trim_start();
-        // `name = value` (not `==`, not `name.x = …`).
-        if let Some(rest) = strip_word(trimmed, name) {
+        let binding = trimmed
+            .strip_prefix("let ")
+            .or_else(|| trimmed.strip_prefix("var "))
+            .or_else(|| trimmed.strip_prefix("const "))
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        // `name = value` / `let name = value` (not `==`, not `name.x = …`).
+        if let Some(rest) = strip_word(binding, name) {
             let rest = rest.trim_start();
             if let Some(value) = rest.strip_prefix('=').filter(|v| !v.starts_with('=')) {
                 found = value_type(value.trim());
