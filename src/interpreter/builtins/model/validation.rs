@@ -129,6 +129,39 @@ fn push_custom_outcome(errors: &mut Vec<ValidationError>, field: &str, outcome: 
     }
 }
 
+fn run_vm_validator_method(
+    vm_method: Rc<crate::vm::VmClosure>,
+    defining: Rc<Class>,
+    record: Rc<RefCell<Instance>>,
+    arg: Option<Value>,
+    what: &str,
+) -> Result<Value, String> {
+    let mut vm = crate::vm::Vm::new();
+    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
+        vm.globals = worker_globals;
+    } else {
+        let interp = crate::interpreter::Interpreter::new();
+        for (name, value) in interp.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+    }
+    let argc = if arg.is_some() && vm_method.proto.arity > 0 {
+        1
+    } else {
+        0
+    };
+    vm.push(Value::Instance(record));
+    if argc == 1 {
+        if let Some(val) = arg {
+            vm.push(val);
+        }
+    }
+    vm.run_to_completion(|vm| {
+        vm.call_closure_in_class(vm_method, argc, crate::span::Span::default(), Some(defining))
+    })
+    .map_err(|e| format!("{what} failed: {e}"))
+}
+
 /// `custom: "method"`: call the model's instance method on a record built
 /// from `data`, with `this` bound — `@field` reads work, and the method can
 /// push `{"field": …, "message": …}` onto `@_errors` or return `false` / a
@@ -147,12 +180,17 @@ fn run_custom_method(
             rule.field, method, class_name
         )
     })?;
-    let func = class.find_method(method).ok_or_else(|| {
-        format!(
-            "validates(\"{}\", {{\"custom\": \"{}\"}}): {} has no method `{}`",
-            rule.field, method, class_name, method
-        )
-    })?;
+    let vm_method = class.find_vm_method_with_class(method);
+    let tree_method = if vm_method.is_none() {
+        Some(class.find_method(method).ok_or_else(|| {
+            format!(
+                "validates(\"{}\", {{\"custom\": \"{}\"}}): {} has no method `{}`",
+                rule.field, method, class_name, method
+            )
+        })?)
+    } else {
+        None
+    };
     let mut record = Instance::new(class.clone());
     if let Value::Hash(hash) = data {
         for (key, value) in hash.borrow().iter() {
@@ -164,15 +202,24 @@ fn run_custom_method(
     // The list `@_errors.push` adds to: a saved record's own is nil.
     record.set("_errors", Value::Array(Rc::new(RefCell::new(Vec::new()))));
     let record = Rc::new(RefCell::new(record));
-    let mut env = Environment::for_call_of(&func);
-    env.define("this".to_string(), Value::Instance(record.clone()));
-    if let Some(p) = func.params.first() {
-        env.define(
-            p.name.clone(),
-            lookup_field(data, &rule.field).unwrap_or(Value::Null),
-        );
-    }
-    let outcome = run_validator_body(&func, env, "custom validation method")?;
+    let field_val = lookup_field(data, &rule.field).unwrap_or(Value::Null);
+    let outcome = if let Some((vm_closure, defining)) = vm_method {
+        run_vm_validator_method(
+            vm_closure,
+            defining,
+            record.clone(),
+            Some(field_val),
+            "custom validation method",
+        )?
+    } else {
+        let func = tree_method.expect("checked above");
+        let mut env = Environment::for_call_of(&func);
+        env.define("this".to_string(), Value::Instance(record.clone()));
+        if let Some(p) = func.params.first() {
+            env.define(p.name.clone(), field_val);
+        }
+        run_validator_body(&func, env, "custom validation method")?
+    };
 
     // Whatever the method pushed onto `@_errors`.
     let pushed = record.borrow().get("_errors");
@@ -1324,16 +1371,20 @@ fn run_model_invariants(
     }
     let record = Rc::new(RefCell::new(record));
     for invariant in invariants {
-        let func = class.find_method(&invariant.method).ok_or_else(|| {
-            format!(
-                "{class_name}: the invariant \"{}\" can only be checked on a model loaded by \
-                 the interpreter (app/models)",
-                invariant.message
-            )
-        })?;
-        let mut env = Environment::for_call_of(&func);
-        env.define("this".to_string(), Value::Instance(record.clone()));
-        let held = run_validator_body(&func, env, "invariant")?;
+        let held = if let Some((vm_method, defining)) =
+            class.find_vm_method_with_class(&invariant.method)
+        {
+            run_vm_validator_method(vm_method, defining, record.clone(), None, "invariant")?
+        } else if let Some(func) = class.find_method(&invariant.method) {
+            let mut env = Environment::for_call_of(&func);
+            env.define("this".to_string(), Value::Instance(record.clone()));
+            run_validator_body(&func, env, "invariant")?
+        } else {
+            return Err(format!(
+                "{class_name}: invariant method '{}' not found for \"{}\"",
+                invariant.method, invariant.message
+            ));
+        };
         if !held.is_truthy() {
             errors.push(ValidationError::new(
                 invariant.field.as_deref().unwrap_or("_base"),

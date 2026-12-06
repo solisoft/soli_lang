@@ -179,6 +179,11 @@ fn run_pool_worker(id: usize, rx: channel::Receiver<BackgroundJob>, config: Pool
         let result = catch_unwind(AssertUnwindSafe(|| {
             let mut interpreter = Interpreter::new_for_serve();
             build_job_interpreter(id, &mut interpreter, &config);
+            let mut vm = crate::vm::Vm::new();
+            for (name, value) in interpreter.environment.borrow().get_all_bindings() {
+                vm.globals.insert(name, value);
+            }
+            crate::template::vm_template::set_worker_globals(&vm.globals);
             // Idle until the first job: give back what loading freed.
             crate::platform::release_freed_memory();
 
@@ -187,7 +192,7 @@ fn run_pool_worker(id: usize, rx: channel::Receiver<BackgroundJob>, config: Pool
                 eprintln!("Background job worker {}: runner not defined; exiting", id);
                 return;
             };
-            worker_recv_loop(&rx, &mut interpreter, runner);
+            worker_recv_loop(&rx, &mut interpreter, &mut vm, runner);
         }));
 
         match result {
@@ -314,6 +319,7 @@ fn define_bg_runner(id: usize, interpreter: &mut Interpreter) {
 fn worker_recv_loop(
     rx: &channel::Receiver<BackgroundJob>,
     interpreter: &mut Interpreter,
+    vm: &mut crate::vm::Vm,
     runner: Value,
 ) {
     while let Ok(job) = rx.recv() {
@@ -338,8 +344,9 @@ fn worker_recv_loop(
             attempt: job.record.as_ref().map(|r| r.attempts),
             enqueued_by: job.traceparent.as_deref(),
         });
-        let outcome =
-            crate::db::tenancy::scoped(job.tenant.clone(), || run_one(&job, interpreter, &runner));
+        let outcome = crate::db::tenancy::scoped(job.tenant.clone(), || {
+            run_one(&job, interpreter, vm, &runner)
+        });
         super::otel_jobs::finish(trace, outcome.as_deref());
         if let Some(record) = &job.record {
             crate::jobs::engine::mark_finished(&record.key);
@@ -354,7 +361,12 @@ fn worker_recv_loop(
 ///
 /// A panicking handler is caught here (not just at the thread level) so the
 /// queue row is failed and retried rather than lost when the worker restarts.
-fn run_one(job: &BackgroundJob, interpreter: &mut Interpreter, runner: &Value) -> Option<String> {
+fn run_one(
+    job: &BackgroundJob,
+    interpreter: &mut Interpreter,
+    vm: &mut crate::vm::Vm,
+    runner: &Value,
+) -> Option<String> {
     let args = match crate::interpreter::value::parse_json(&job.args_json) {
         Ok(value) => value,
         Err(e) => return Some(format!("invalid args JSON: {e}")),
@@ -365,15 +377,26 @@ fn run_one(job: &BackgroundJob, interpreter: &mut Interpreter, runner: &Value) -
     crate::interpreter::builtins::template::clear_helper_request_context();
     let start = Instant::now();
     let call_args = vec![Value::String(job.class_name.clone().into()), args];
-    // A panic unwinds past the scope swaps and frame pops of the job's code;
-    // without the mark the next job on this thread would run inside the dead
-    // job's innermost scope, a few frames deeper each time.
-    let engine_mark = interpreter.engine_mark();
     let _transaction = crate::interpreter::builtins::model::crud::UnfinishedTransactionGuard;
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        interpreter.call_value(runner.clone(), call_args, Span::default())
+    let vm_result = catch_unwind(AssertUnwindSafe(|| {
+        vm.call_value_direct(runner.clone(), &call_args, Span::default())
     }));
-    interpreter.restore_engine_mark(engine_mark);
+    vm.reset();
+
+    let result = match vm_result {
+        Ok(Err(ref e)) if e.is_engine_fallback() => {
+            // A panic unwinds past the scope swaps and frame pops of the job's code;
+            // without the mark the next job on this thread would run inside the dead
+            // job's innermost scope, a few frames deeper each time.
+            let engine_mark = interpreter.engine_mark();
+            let fallback = catch_unwind(AssertUnwindSafe(|| {
+                interpreter.call_value(runner.clone(), call_args, Span::default())
+            }));
+            interpreter.restore_engine_mark(engine_mark);
+            fallback
+        }
+        other => other,
+    };
     super::slow_queries::end_unit();
 
     let error = match result {

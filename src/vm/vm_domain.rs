@@ -101,20 +101,28 @@ impl Vm {
                     // as the class that declares it, for the `super(...)` in
                     // it.
                     Some((ctor, defining)) => {
-                        let positional = if named.is_empty() {
-                            positional
-                        } else {
-                            named_to_positional(&ctor, positional, named, span)?
-                        };
-                        let argc = positional.len();
                         let closure = self.compiled_constructor(&ctor, &defining, span)?;
-                        self.push(instance_val.clone());
-                        for value in positional {
-                            self.push(value);
+                        if named.is_empty() {
+                            let argc = positional.len();
+                            self.push(instance_val.clone());
+                            for value in positional {
+                                self.push(value);
+                            }
+                            self.run_to_completion(|vm| {
+                                vm.call_closure_in_class(closure, argc, span, Some(defining))
+                            })?;
+                        } else {
+                            let (slots, supplied) = super::vm_calls::bind_named_arguments(
+                                &closure.proto,
+                                positional,
+                                named,
+                                span,
+                            )?;
+                            self.push(instance_val.clone());
+                            self.run_to_completion(|vm| {
+                                vm.call_closure_with_slots(closure, slots, supplied, Some(defining))
+                            })?;
                         }
-                        self.run_to_completion(|vm| {
-                            vm.call_closure_in_class(closure, argc, span, Some(defining))
-                        })?;
                     }
                     None => bind_to_fields(&instance, positional, named, span)?,
                 },
@@ -308,33 +316,6 @@ impl Vm {
         }
         Ok(())
     }
-}
-
-/// Named arguments to a tree-walker constructor, in its parameter order —
-/// the compiled form takes positional ones. A parameter left out before one
-/// given cannot be expressed positionally: the handler runs on the
-/// interpreter instead.
-fn named_to_positional(
-    ctor: &crate::interpreter::value::Function,
-    mut positional: Vec<Value>,
-    named: Vec<(SoliStr, Value)>,
-    span: Span,
-) -> Result<Vec<Value>, RuntimeError> {
-    let mut named: HashMap<String, Value> =
-        named.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    for param in ctor.params.iter().skip(positional.len()) {
-        match named.remove(&param.name) {
-            Some(value) => positional.push(value),
-            None => break,
-        }
-    }
-    if let Some(name) = named.keys().next() {
-        return Err(RuntimeError::EngineFallback(
-            format!("named argument `{name}` out of order for a compiled constructor"),
-            span,
-        ));
-    }
-    Ok(positional)
 }
 
 fn bind_to_fields(

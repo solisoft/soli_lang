@@ -1848,6 +1848,10 @@ pub enum NativeSpecial {
     Text,
     /// `event :name do … end` inside a `state_machine` DSL block.
     StateMachineEvent,
+    /// `subscribe(EventClass) do |event| … end` domain event subscription.
+    Subscribe,
+    /// `publish(event)` domain event dispatch.
+    Publish,
 }
 
 impl NativeSpecial {
@@ -1871,6 +1875,8 @@ impl NativeSpecial {
             "const_get" => Self::ConstGet,
             "str" | "print" | "puts" | "println" => Self::Text,
             "event" => Self::StateMachineEvent,
+            "subscribe" => Self::Subscribe,
+            "publish" => Self::Publish,
             _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,
             _ => Self::None,
         }

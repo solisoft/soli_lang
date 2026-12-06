@@ -1424,6 +1424,8 @@ impl Vm {
             NativeSpecial::WithRole => return self.call_with_role_block(args, span),
             NativeSpecial::AcrossTenants => return self.call_across_tenants_block(args, span),
             NativeSpecial::StateMachineEvent => return self.call_sm_event_block(args, span),
+            NativeSpecial::Subscribe => return self.call_subscribe_block(args, span),
+            NativeSpecial::Publish => return self.call_publish_block(args, span),
             _ => {}
         }
         // `Xml.build(…) do |root| … end`, `node.add(…) do |child| … end`.
@@ -1746,6 +1748,35 @@ impl Vm {
         sm::begin_event(event_name).map_err(|e| RuntimeError::General { message: e, span })?;
         self.invoke_callable(block, &[], span)?;
         sm::end_event().map_err(|e| RuntimeError::General { message: e, span })?;
+        self.push(Value::Null);
+        Ok(())
+    }
+
+    fn call_subscribe_block(&mut self, args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
+        if args.len() != 2 {
+            return Err(RuntimeError::wrong_arity(2, args.len(), span));
+        }
+        let snapshot = matches!(args.get(1), Some(Value::VmClosure(_)))
+            .then(|| self.globals.clone());
+        let val = crate::interpreter::events::subscribe_with_globals(&args, snapshot)
+            .map_err(|e| RuntimeError::from_native(e, span))?;
+        self.push(val);
+        Ok(())
+    }
+
+    fn call_publish_block(&mut self, args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
+        if args.len() != 1 {
+            return Err(RuntimeError::wrong_arity(1, args.len(), span));
+        }
+        crate::interpreter::events::publish_on_vm(&args[0], &mut |closure, ev| {
+            let call_args: &[Value] = if closure.proto.arity == 0 {
+                &[]
+            } else {
+                std::slice::from_ref(ev)
+            };
+            self.invoke_callable(Value::VmClosure(closure.clone()), call_args, span)?;
+            Ok(())
+        })?;
         self.push(Value::Null);
         Ok(())
     }

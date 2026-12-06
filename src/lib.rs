@@ -673,12 +673,6 @@ pub fn execute_program_from(
                 return execute_program_tree(program);
             }
             let interpreter = script_interpreter();
-            if let Some(name) = script_bare_call_reason(program, &interpreter) {
-                log_engine(&format!(
-                    "tree-walker — the script calls `{name}` without parentheses"
-                ));
-                return execute_program_tree(program);
-            }
             let kernels = script_kernels(program, &interpreter);
             let env = interpreter.environment.clone();
             let is_builtin = |name: &str| env.borrow().get(name).is_some();
@@ -699,20 +693,14 @@ pub fn execute_program_from(
 }
 
 /// [`bare_call_reason`] for a script about to run with `interpreter`'s
-/// builtins: the first bare name the tree-walker would call and the VM would
-/// not. `clock`, which both engines call bare, is not one.
+/// builtins. Because `Op::AutoInvoke` now calls zero-argument builtins read
+/// bare on the VM just as the tree-walker does, no bare builtin read requires
+/// falling back to the tree-walker.
 pub fn script_bare_call_reason(
-    program: &ast::Program,
-    interpreter: &interpreter::Interpreter,
+    _program: &ast::Program,
+    _interpreter: &interpreter::Interpreter,
 ) -> Option<String> {
-    let env = interpreter.environment.clone();
-    let zero_arg_builtin = |name: &str| match env.borrow().get(name) {
-        Some(Value::NativeFunction(native)) => {
-            interpreter::builtins::bare_read_differs_between_engines(name, &native)
-        }
-        _ => false,
-    };
-    bare_call_reason(program, &zero_arg_builtin)
+    None
 }
 
 /// `SOLI_ENGINE_LOG=1`: say which engine runs the script, and why.
@@ -722,36 +710,13 @@ fn log_engine(choice: &str) {
     }
 }
 
-/// Why `program` must run on the tree-walker, if it must: it uses a construct
-/// the VM hands back to the interpreter at run time (`EngineFallback`).
+/// Why `program` must run on the tree-walker, if it must.
 ///
-/// Only `soli serve` can take a request back and replay it on the
-/// interpreter; a script that hit one halfway would stop with an error after
-/// doing half its work. So it is decided before anything runs, from the
-/// source: `subscribe` with a block. The name counts whether the program uses
-/// it after a `.` or bare, and whether or not the program binds it somewhere
-/// itself.
-pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
-    use ast::expr::ExprKind;
-
-    let mut on_stmt = |_stmt: &ast::Stmt| {};
-    let mut found: Option<String> = None;
-    let mut on_expr = |expr: &ast::Expr| {
-        if found.is_some() {
-            return;
-        }
-        let name = match &expr.kind {
-            ExprKind::Member { name, .. }
-            | ExprKind::SafeMember { name, .. }
-            | ExprKind::Variable(name) => name,
-            _ => return,
-        };
-        if name == "subscribe" {
-            found = Some(format!("`{name}`"));
-        }
-    };
-    ast::walk::walk_program(program, &mut on_stmt, &mut on_expr);
-    found
+/// Every Soli construct — including class-body DSLs, `state_machine`,
+/// `debug`, and `subscribe` with a block — now runs natively on the bytecode
+/// VM, so this returns `None`.
+pub fn tree_walker_reason(_program: &ast::Program) -> Option<String> {
+    None
 }
 
 /// A bare name the tree-walker would call and the VM would not: a builtin
@@ -876,6 +841,81 @@ fn run_compiled_on_vm(
     }
     vm_instance.execute(&module.main)?;
     Ok(())
+}
+
+/// Run an application script (`soli runner`, `soli db:seed`) on the bytecode
+/// VM with the app's preloaded models, services, policies, mailers, jobs, and
+/// subscribers seeded into the VM's globals.
+pub fn run_app_script_on_vm(
+    source: &str,
+    source_path: Option<&std::path::Path>,
+    preamble_files: &[(std::path::PathBuf, String)],
+) -> Result<(), SolilangError> {
+    let mut interpreter = interpreter::Interpreter::new();
+    let result = run_app_script_on_vm_inner(&mut interpreter, source, source_path, preamble_files);
+    interpreter::environment::release_global_scope(interpreter.global_env());
+    drop(interpreter);
+    result
+}
+
+fn run_app_script_on_vm_inner(
+    interpreter: &mut interpreter::Interpreter,
+    source: &str,
+    source_path: Option<&std::path::Path>,
+    preamble_files: &[(std::path::PathBuf, String)],
+) -> Result<(), SolilangError> {
+    interpreter::builtins::mailer::ensure_prelude(interpreter);
+    crate::interpreter::events::ensure_prelude(interpreter);
+    interpreter::builtins::policy::ensure_prelude(interpreter);
+    crate::interpreter::events::clear_subscribers();
+
+    run_preamble_files(interpreter, preamble_files, false)?;
+
+    let tokens = lexer::Scanner::new(source).scan_tokens()?;
+    let mut program = parser::Parser::new(tokens).parse()?;
+
+    let has_imports = source_path.is_some() && has_imports(&program);
+    if let Some(path) = source_path.filter(|_| has_imports) {
+        let base_dir = import_base_dir(path);
+        let mut resolver = module::ModuleResolver::new(base_dir);
+        program = resolver
+            .resolve(program, path)
+            .map_err(module_resolution_error)?;
+    }
+
+    let entry_path = source_path.map(|p| std::sync::Arc::new(p.to_path_buf()));
+    let kernels = script_kernels(&program, interpreter);
+    let env = interpreter.environment.clone();
+    let is_builtin = |name: &str| env.borrow().get(name).is_some();
+
+    match vm::Compiler::compile_entry_script_from(&program, kernels, &is_builtin, entry_path) {
+        Ok(module) => {
+            let mut vm_instance = vm::Vm::new();
+            vm_instance.check_return_types = true;
+            for (name, value) in interpreter.environment.borrow().get_all_bindings() {
+                vm_instance.globals.insert(name, value);
+            }
+            crate::template::vm_template::set_worker_globals(&vm_instance.globals);
+            match vm_instance.execute(&module.main) {
+                Ok(_) => Ok(()),
+                Err(err) if err.is_engine_fallback() => {
+                    if let Some(path) = source_path {
+                        interpreter.set_source_path(path.to_path_buf());
+                    }
+                    interpreter.interpret(&program)?;
+                    Ok(())
+                }
+                Err(err) => Err(err.into()),
+            }
+        }
+        Err(_) => {
+            if let Some(path) = source_path {
+                interpreter.set_source_path(path.to_path_buf());
+            }
+            interpreter.interpret(&program)?;
+            Ok(())
+        }
+    }
 }
 
 /// Type-check a program without executing it. Resolves imports (when a path is
@@ -2795,28 +2835,47 @@ too_many = record.pic_url(1, 2) rescue "refused"
     #[test]
     fn auto_selection_keeps_on_the_vm_what_the_vm_runs() {
         let interp = script_interpreter();
-        // `clock` read bare is the time on both engines.
+        // `clock` and other zero-argument builtins read bare run natively on
+        // the VM via `Op::AutoInvoke`.
         let clock = program("start = clock\nacc = 0\nprint(clock - start)\n");
         assert_eq!(tree_walker_reason(&clock), None);
         assert_eq!(script_bare_call_reason(&clock, &interp), None);
-        // Another zero-argument builtin read bare still differs.
         let session = program("x = session_id\nprint(x)\n");
-        assert_eq!(
-            script_bare_call_reason(&session, &interp).as_deref(),
-            Some("session_id")
-        );
+        assert_eq!(script_bare_call_reason(&session, &interp), None);
     }
 
-    /// A name the program binds in one place does not make another use of it
-    /// the program's own: such a script ran on the VM and stopped halfway.
+    /// `subscribe` with a block now runs natively on the VM (both direct
+    /// `publish` and post-commit dispatch), so scripts using it stay on the VM.
     #[test]
-    fn subscribe_picks_the_tree_walker_wherever_it_appears() {
+    fn subscribe_runs_natively_on_the_vm() {
         for source in [
             "def describe(subscribe)\n  subscribe\nend\nsubscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
             "subscribe(\"OrderPaid\") do |e|\n  print(e)\nend\n",
         ] {
-            assert!(tree_walker_reason(&program(source)).is_some(), "{source}");
+            assert_eq!(tree_walker_reason(&program(source)), None, "{source}");
         }
+        crate::interpreter::events::clear_subscribers();
+        let vm = run_vm(
+            r#"
+class DomainEvent
+end
+class OrderPaid < DomainEvent
+  order_id: String
+end
+seen = []
+count = 0
+subscribe(OrderPaid) do |e|
+  seen.push(e.order_id)
+  count = count + 1
+end
+publish(OrderPaid.new(order_id: "ord-42"))
+result = seen[0]
+"#,
+        )
+        .expect("subscribe with block runs on the VM");
+        crate::interpreter::events::clear_subscribers();
+        assert_eq!(vm.globals.get("result"), Some(&Value::str("ord-42")));
+        assert_eq!(vm.globals.get("count"), Some(&Value::Int(1)));
     }
 
     /// `Klass.send(...)` is the call it names, defaults and thrown values

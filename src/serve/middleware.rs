@@ -702,19 +702,15 @@ fn invoke_middleware_with_frame(
     let wants_request = !matches!(&handler, Value::Function(f) if f.full_arity() == 0);
 
     let vm_attempt = match vm {
-        Some(vm)
-            if !middleware_demoted(name) && !stays_on_tree_walker(name, &handler, interpreter) =>
-        {
-            call_on_vm(
-                vm,
-                interpreter,
-                name,
-                &handler,
-                &request_hash,
-                wants_request,
-                span,
-            )
-        }
+        Some(vm) if !middleware_demoted(name) => call_on_vm(
+            vm,
+            interpreter,
+            name,
+            &handler,
+            &request_hash,
+            wants_request,
+            span,
+        ),
         _ => VmAttempt::NotTried,
     };
     let result = match vm_attempt {
@@ -787,98 +783,9 @@ fn demote_middleware(name: &str) {
 }
 
 /// Clear per-worker middleware VM caches on hot reload so edited middleware
-/// is freshly classified and retried on the VM.
+/// is retried on the VM.
 pub(super) fn reset_vm_state() {
     DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow_mut().clear());
-    TREE_WALKER_ONLY.with(|only| only.borrow_mut().clear());
-}
-
-thread_local! {
-    /// Per middleware, whether it must keep running on the tree-walker (see
-    /// `stays_on_tree_walker`). Worked out on its first request in a worker.
-    static TREE_WALKER_ONLY: std::cell::RefCell<ahash::AHashMap<String, bool>> =
-        std::cell::RefCell::new(ahash::AHashMap::new());
-}
-
-/// Whether a middleware must stay on the tree-walker because it — or a
-/// function it calls — reads a zero-argument function without parentheses
-/// (`user = current_user`).
-///
-/// The tree-walker calls such a function; the VM hands over the function
-/// itself, and nothing fails, so the fallback never fires: the middleware
-/// would just see a truthy function where it used to see a user. Middleware
-/// has always run on the tree-walker, so it may rely on this — scripts get the
-/// same treatment (`bare_call_reason`).
-fn stays_on_tree_walker(name: &str, handler: &Value, interpreter: &Interpreter) -> bool {
-    if let Some(known) = TREE_WALKER_ONLY.with(|cache| cache.borrow().get(name).copied()) {
-        return known;
-    }
-    let reason = bare_call_in(handler, interpreter);
-    if let Some(ref reason) = reason {
-        if crate::platform::env::var("SOLI_ENGINE_LOG")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-        {
-            eprintln!("[soli engine] middleware '{name}' runs on the interpreter: {reason}");
-        }
-    }
-    let stays = reason.is_some();
-    TREE_WALKER_ONLY.with(|cache| cache.borrow_mut().insert(name.to_string(), stays));
-    stays
-}
-
-/// The first bare call to a zero-argument function in `handler` or in a
-/// global function it calls, transitively, as "`fn` calls `name` without
-/// parentheses".
-fn bare_call_in(handler: &Value, interpreter: &Interpreter) -> Option<String> {
-    use crate::ast::expr::ExprKind;
-
-    let Value::Function(root) = handler else {
-        return None;
-    };
-    let env = interpreter.environment.clone();
-    let mut visited: ahash::AHashSet<String> = ahash::AHashSet::new();
-    let mut pending = vec![root.clone()];
-    while let Some(function) = pending.pop() {
-        if !visited.insert(function.name.clone()) {
-            continue;
-        }
-        let program = crate::ast::Program::new(function.body.to_vec());
-        let params: Vec<&str> = function.params.iter().map(|p| p.name.as_str()).collect();
-        let zero_arg = |candidate: &str| {
-            !params.contains(&candidate)
-                && match env.borrow().get(candidate) {
-                    Some(Value::Function(f)) => f.params.iter().all(|p| p.default_value.is_some()),
-                    Some(Value::NativeFunction(native)) => {
-                        crate::interpreter::builtins::bare_read_differs_between_engines(
-                            candidate, &native,
-                        )
-                    }
-                    _ => false,
-                }
-        };
-        if let Some(bare) = crate::bare_call_reason(&program, &zero_arg) {
-            let caller = if function.name.is_empty() {
-                "it"
-            } else {
-                function.name.as_str()
-            };
-            return Some(format!("{caller} calls `{bare}` without parentheses"));
-        }
-        let mut callees = Vec::new();
-        crate::ast::walk::walk_program(&program, &mut |_| {}, &mut |expr| {
-            if let ExprKind::Call { callee, .. } = &expr.kind {
-                if let ExprKind::Variable(callee_name) = &callee.kind {
-                    callees.push(callee_name.clone());
-                }
-            }
-        });
-        for callee_name in callees {
-            if let Some(Value::Function(callee)) = env.borrow().get(&callee_name) {
-                pending.push(callee);
-            }
-        }
-    }
-    None
 }
 
 /// Run a middleware on the VM, as production runs actions.
@@ -1514,11 +1421,10 @@ end
         assert!(!middleware_demoted("mw"));
     }
 
-    /// The VM hands over a zero-argument function read without `()`; the
-    /// tree-walker calls it. Such a middleware keeps the tree-walker, which is
-    /// what it was written against.
+    /// `Op::AutoInvoke` invokes zero-argument defs read without `()` natively
+    /// on the VM, so middleware using bare helper calls stays on the VM.
     #[test]
-    fn a_middleware_reading_a_function_bare_stays_on_the_tree_walker() {
+    fn a_middleware_reading_a_function_bare_runs_on_the_vm() {
         let (mut interpreter, handler, request) = middleware_from(
             r#"
             def current_flag
@@ -1542,11 +1448,11 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("called".into())));
-        assert!(stays_on_tree_walker("mw", &Value::Null, &interpreter));
+        assert!(!middleware_demoted("mw"));
     }
 
     #[test]
-    fn a_bare_call_in_a_function_the_middleware_calls_counts_too() {
+    fn a_bare_call_in_a_function_the_middleware_calls_runs_on_the_vm() {
         let (mut interpreter, handler, request) = middleware_from(
             r#"
             def current_flag
@@ -1573,22 +1479,7 @@ end
             false,
         );
         assert_eq!(stamp_of(&step), Some(Value::String("called".into())));
-    }
-
-    #[test]
-    fn reading_the_request_parameter_bare_keeps_the_vm() {
-        let (interpreter, handler, _) = middleware_from(
-            r#"
-            def stamp_value
-              "x"
-            end
-            fn mw(req) {
-                req["stamp"] = stamp_value()
-                return req
-            }
-        "#,
-        );
-        assert!(bare_call_in(&handler, &interpreter).is_none());
+        assert!(!middleware_demoted("mw"));
     }
 
     /// A failure both engines share is the app's own: the re-run answers with
@@ -1605,7 +1496,6 @@ end
             }
         "#,
         );
-        assert!(bare_call_in(&handler, &interpreter).is_none());
         let mut vm = vm_for(&interpreter);
         let data = request_data();
         let step = run(

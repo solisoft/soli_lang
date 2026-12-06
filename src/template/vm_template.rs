@@ -41,6 +41,10 @@ use crate::vm::{Compiler, Vm, VmClosure};
 pub struct VmTemplate {
     closure: Value,
     params: Vec<String>,
+    /// Names the template reads as free variables (not merely assigned
+    /// locally). Outside a view's lenient scope, any missing free read defers
+    /// to the tree-walker so undefined-variable errors stay exact.
+    free_reads: HashSet<String>,
     /// The bare-call builtins (`clock`) the template reads. They are not
     /// parameters: the bytecode reads each as a global and calls it where it
     /// is read bare (see [`VmTemplate::bare_call_unresolved`]).
@@ -121,6 +125,7 @@ impl VmTemplate {
                     && !all_assigned.contains(name)
             });
         bare_calls.sort();
+        let free_reads: HashSet<String> = params.iter().cloned().collect();
         // A name the view assigns is a parameter too: `<% errors = @errors ?? {} %>`
         // reads the data's `errors` before replacing it, as the tree-walker
         // does. As a plain local it would read nil.
@@ -135,6 +140,7 @@ impl VmTemplate {
         Ok(Self {
             closure: Value::VmClosure(Rc::new(VmClosure::new(proto, Vec::new()))),
             params,
+            free_reads,
             bare_calls,
             exports,
         })
@@ -199,6 +205,30 @@ impl VmTemplate {
                 || !is_builtin(names.get(name), name)
                 || !is_builtin(globals.get(name), name)
         })
+    }
+
+    /// Whether `self` can render under strict undefined-variable checking:
+    /// every free read in the template resolves in `assigned`, `data`,
+    /// `inherited`, or `names`.
+    fn first_missing_free_read(
+        &self,
+        data: &Value,
+        inherited: Option<&Rc<RefCell<Instance>>>,
+        assigned: &[(String, Value)],
+        names: &ahash::AHashMap<String, Value>,
+    ) -> Option<&str> {
+        self.params
+            .iter()
+            .filter(|name| self.free_reads.contains(*name))
+            .map(String::as_str)
+            .find(|&name| {
+                !assigned.iter().any(|(n, _)| n == name)
+                    && !data_binds(data, name)
+                    && !inherited.is_some_and(|controller| {
+                        inherited_field(&controller.borrow(), name).is_some()
+                    })
+                    && !names.contains_key(name)
+            })
     }
 
     /// The template's arguments: each free name's value in `assigned` (what a
@@ -1072,6 +1102,21 @@ fn render_on_vm(
         });
         return ViewRender::TreeWalker(None);
     }
+    if !layout && !crate::interpreter::executor::template_lenient_vars_enabled() {
+        if let Some(missing) =
+            compiled.first_missing_free_read(data, inherited, &assigned, &view_vm.names)
+        {
+            view_vm.put_back();
+            engine_log(|| {
+                format!(
+                    "{} '{}' renders on the interpreter: unbound `{missing}` outside a view",
+                    kind_name(layout),
+                    view_name(path, cache)
+                )
+            });
+            return ViewRender::TreeWalker(None);
+        }
+    }
     // A read that failed inside `grouped` and reaches the view unread is an
     // error here, not the nil the page would be rendered on. The request's
     // failure, not the view's: it is not rendered again on the tree-walker
@@ -1201,6 +1246,12 @@ pub fn report_difference(path: &str, on_vm: &str, tree: &str) {
 pub fn set_worker_globals(globals: &ahash::AHashMap<String, Value>) {
     WORKER_GLOBALS.with(|g| *g.borrow_mut() = Some(globals.clone()));
     empty_pool();
+}
+
+/// Snapshot of this worker's published VM globals, if running in a serve or
+/// job worker.
+pub(crate) fn copy_worker_globals() -> Option<ahash::AHashMap<String, Value>> {
+    WORKER_GLOBALS.with(|g| g.borrow().clone())
 }
 
 /// One of this thread's view VMs, with the names a view resolves past its

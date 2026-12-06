@@ -698,44 +698,39 @@ impl TemplateCache {
         let partial_renderer =
             |n: &str, ctx: &Value| -> Result<String, String> { self.render_partial(n, ctx) };
 
-        // On the VM like a view (`vm_template`), but only inside a view's
-        // render: there an undefined name reads nil on both engines, while a
-        // partial rendered on its own (a controller's `render_partial`) raises
-        // for it on the tree-walker.
+        // On the VM like a view (`vm_template`). Outside a view's lenient
+        // scope, `render_view` checks that every free variable is bound before
+        // running bytecode so undefined-variable errors still match the
+        // tree-walker.
         let mut interpreter = core_eval::template_interpreter(data, inherited.clone());
         let mut vm_failure = None;
-        let on_vm = if crate::interpreter::executor::template_lenient_vars_enabled() {
-            let content_before = vm_template::check_enabled().then(content_store::snapshot);
-            match vm_template::render_view(
-                nodes,
-                data,
-                inherited.as_ref(),
-                &interpreter.environment,
-                self,
-                template_path,
-            ) {
-                ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
-                    content_store::restore(content_before.flatten());
-                    let tree = render_with_interpreter(
-                        &mut interpreter,
-                        nodes,
-                        data,
-                        Some(&partial_renderer),
-                        Some(&entry.path_str),
-                    )?;
-                    vm_template::report_difference(&entry.path_str, &rendered.html, &tree);
-                    Some(tree)
-                }
-                ViewRender::Rendered(rendered) => Some(rendered.html),
-                ViewRender::Failed(message) => return Err(message),
-                ViewRender::TreeWalker(failure) => {
-                    vm_failure = failure;
-                    None
-                }
+        let content_before = vm_template::check_enabled().then(content_store::snapshot);
+        let on_vm = match vm_template::render_view(
+            nodes,
+            data,
+            inherited.as_ref(),
+            &interpreter.environment,
+            self,
+            template_path,
+        ) {
+            ViewRender::Rendered(rendered) if vm_template::check_enabled() => {
+                content_store::restore(content_before.flatten());
+                let tree = render_with_interpreter(
+                    &mut interpreter,
+                    nodes,
+                    data,
+                    Some(&partial_renderer),
+                    Some(&entry.path_str),
+                )?;
+                vm_template::report_difference(&entry.path_str, &rendered.html, &tree);
+                Some(tree)
             }
-        } else {
-            vm_template::note_interpreted(template_path, self, "rendered outside a view");
-            None
+            ViewRender::Rendered(rendered) => Some(rendered.html),
+            ViewRender::Failed(message) => return Err(message),
+            ViewRender::TreeWalker(failure) => {
+                vm_failure = failure;
+                None
+            }
         };
         let content = match on_vm {
             Some(html) => html,

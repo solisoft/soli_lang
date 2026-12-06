@@ -40,6 +40,10 @@ pub const DOMAIN_EVENT: &str = "DomainEvent";
 #[derive(Clone)]
 enum Handler {
     Block(Rc<Function>),
+    VmBlock(
+        Rc<crate::vm::VmClosure>,
+        Option<Rc<ahash::AHashMap<String, Value>>>,
+    ),
     Job(String),
     /// `subscribe(Event, {"stream": "billing", "key": "number"})`: appended
     /// to an ES topic, through the outbox (`EventStreamJob`).
@@ -104,6 +108,16 @@ fn event_class(value: &Value) -> Option<Rc<Class>> {
 
 /// `subscribe(EventClass) do |event| … end` / `subscribe(EventClass, JobClass)`.
 pub fn subscribe(args: &[Value]) -> Result<Value, String> {
+    subscribe_with_globals(args, None)
+}
+
+/// [`subscribe`], capturing the calling VM's globals when registering a
+/// bytecode block handler so deferred/post-commit invocations can still see
+/// the caller's environment.
+pub(crate) fn subscribe_with_globals(
+    args: &[Value],
+    vm_globals: Option<ahash::AHashMap<String, Value>>,
+) -> Result<Value, String> {
     let usage = "subscribe(EventClass) do |event| … end, or subscribe(EventClass, JobClass)";
     let event = match args.first() {
         Some(Value::Class(c)) if class_is(c, DOMAIN_EVENT) => c.name.clone(),
@@ -118,16 +132,10 @@ pub fn subscribe(args: &[Value]) -> Result<Value, String> {
     };
     let handler = match args.get(1) {
         Some(Value::Function(f)) => Handler::Block(f.clone()),
+        Some(Value::VmClosure(closure)) => Handler::VmBlock(closure.clone(), vm_globals.map(Rc::new)),
         Some(Value::Class(c)) => Handler::Job(c.name.clone()),
         Some(Value::String(s)) => Handler::Job(s.to_string()),
         Some(Value::Hash(options)) => stream_handler(&options.borrow())?,
-        Some(Value::VmClosure(_)) => {
-            return Err(
-                "subscribe: a block handler belongs in app/subscribers/ (it was given from \
-                 bytecode-compiled code, which cannot run after a commit)"
-                    .to_string(),
-            )
-        }
         _ => return Err(usage.to_string()),
     };
     SUBSCRIBERS.with(|s| s.borrow_mut().push(Subscription { event, handler }));
@@ -170,12 +178,29 @@ fn subscriptions_for(class: &Class) -> Vec<Handler> {
 /// `publish(event)`: enqueue its job handlers now, run its block handlers
 /// now or after the outermost commit.
 pub fn publish(event: &Value) -> Result<(), RuntimeError> {
-    publish_with(event, true)
+    publish_with(event, true, None)
+}
+
+type VmBlockRunner<'a> =
+    &'a mut dyn FnMut(&Rc<crate::vm::VmClosure>, &Value) -> Result<(), RuntimeError>;
+
+/// [`publish`] invoked from a live bytecode VM so synchronous VM block
+/// subscribers execute directly on the active VM (preserving live global
+/// mutations and upvalues).
+pub(crate) fn publish_on_vm(
+    event: &Value,
+    run_vm_block: VmBlockRunner<'_>,
+) -> Result<(), RuntimeError> {
+    publish_with(event, true, Some(run_vm_block))
 }
 
 /// `publish`, with or without the stream subscriptions — an event consumed
 /// from a stream is not appended to one again.
-fn publish_with(event: &Value, to_streams: bool) -> Result<(), RuntimeError> {
+fn publish_with(
+    event: &Value,
+    to_streams: bool,
+    run_vm_block: Option<VmBlockRunner<'_>>,
+) -> Result<(), RuntimeError> {
     let class = event_class(event).ok_or_else(|| {
         RuntimeError::type_error(
             format!(
@@ -194,7 +219,7 @@ fn publish_with(event: &Value, to_streams: bool) -> Result<(), RuntimeError> {
                 enqueue_stream(&class, topic, key.as_deref(), event)?
             }
             Handler::Stream { .. } => {}
-            Handler::Block(_) => has_blocks = true,
+            Handler::Block(_) | Handler::VmBlock(_, _) => has_blocks = true,
         }
     }
     if !has_blocks {
@@ -204,7 +229,7 @@ fn publish_with(event: &Value, to_streams: bool) -> Result<(), RuntimeError> {
         PENDING_EVENTS.with(|p| p.borrow_mut().push(event.clone()));
         Ok(())
     } else {
-        run_blocks(&class, event)
+        run_blocks_with(&class, event, run_vm_block)
     }
 }
 
@@ -315,6 +340,14 @@ fn emit_to_stream(_topic: &str, _key: Option<String>, _value: String) -> Result<
 const NO_ES: &str = "event streams need es support, which this build of soli leaves out";
 
 fn run_blocks(class: &Class, event: &Value) -> Result<(), RuntimeError> {
+    run_blocks_with(class, event, None)
+}
+
+fn run_blocks_with(
+    class: &Class,
+    event: &Value,
+    mut run_vm_block: Option<VmBlockRunner<'_>>,
+) -> Result<(), RuntimeError> {
     let depth = DEPTH.with(|d| d.get());
     if depth >= MAX_DEPTH {
         return Err(RuntimeError::new(
@@ -326,12 +359,50 @@ fn run_blocks(class: &Class, event: &Value) -> Result<(), RuntimeError> {
         ));
     }
     let _level = DepthLevel::enter(depth);
-    subscriptions_for(class)
-        .iter()
-        .try_for_each(|handler| match handler {
-            Handler::Block(func) => call_block(func, event),
-            Handler::Job(_) | Handler::Stream { .. } => Ok(()),
-        })
+    for handler in subscriptions_for(class) {
+        match handler {
+            Handler::Block(func) => call_block(&func, event)?,
+            Handler::VmBlock(closure, globals) => {
+                if let Some(runner) = run_vm_block.as_deref_mut() {
+                    runner(&closure, event)?;
+                } else {
+                    call_vm_block(&closure, globals.as_deref(), event)?;
+                }
+            }
+            Handler::Job(_) | Handler::Stream { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+/// Run a bytecode subscriber block when no live VM is currently on the call
+/// stack (e.g., post-commit dispatch or `record.save` from a native builtin).
+fn call_vm_block(
+    closure: &Rc<crate::vm::VmClosure>,
+    snapshot: Option<&ahash::AHashMap<String, Value>>,
+    event: &Value,
+) -> Result<(), RuntimeError> {
+    let mut vm = crate::vm::Vm::new();
+    if let Some(globals) = snapshot {
+        vm.globals = globals.clone();
+    } else {
+        let interp = Interpreter::new();
+        for (name, value) in interp.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+    }
+    if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
+        for (name, value) in worker_globals {
+            vm.globals.insert(name, value);
+        }
+    }
+    let span = closure.proto.decl_span;
+    if closure.proto.arity == 0 {
+        vm.call_value_direct(Value::VmClosure(closure.clone()), &[], span)?;
+    } else {
+        vm.call_value_direct_one(Value::VmClosure(closure.clone()), event.clone(), span)?;
+    }
+    Ok(())
 }
 
 /// One level of handler nesting, given back when it drops — on every path,
@@ -519,7 +590,7 @@ fn consume_records(
         for record in records {
             let offset = record.get("offset").and_then(|o| o.as_u64()).unwrap_or(0);
             if let Some(event) = event_from_record(&record)? {
-                publish_with(&event, false).map_err(|e| e.to_string())?;
+                publish_with(&event, false, None).map_err(|e| e.to_string())?;
                 published += 1;
             }
             crate::interpreter::builtins::es::commit_offset(group, topic, partition, offset + 1)?;

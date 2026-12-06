@@ -4163,14 +4163,7 @@ pub fn run_runner(script: &RunnerScript, folder: &str) {
         process::exit(66);
     }
     let preamble = load_app_context(&app_path);
-    let (_assertions, result) = solilang::run_with_path_and_coverage(
-        &source,
-        script_path.as_deref(),
-        false,
-        None,
-        None,
-        &preamble,
-    );
+    let result = solilang::run_app_script_on_vm(&source, script_path.as_deref(), &preamble);
     if let Err(e) = result {
         eprintln!("Error: {}", e);
         process::exit(70);
@@ -4268,14 +4261,8 @@ pub fn run_db_seed(action: &DbSeedAction, folder: &str) {
 
                 println!("  \x1b[2mSeeding\x1b[0m {}", display);
 
-                let (_assertions, result) = solilang::run_with_path_and_coverage(
-                    &source,
-                    Some(path),
-                    false,
-                    None,
-                    None,
-                    &model_preamble_files,
-                );
+                let result =
+                    solilang::run_app_script_on_vm(&source, Some(path), &model_preamble_files);
                 if let Err(e) = result {
                     eprintln!();
                     eprintln!("  \x1b[31mError seeding {}:\x1b[0m {}", display, e);
