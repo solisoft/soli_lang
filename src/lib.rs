@@ -325,6 +325,7 @@ fn inject_job_facade(interpreter: &mut interpreter::Interpreter, path: &std::pat
 /// it gets checked.
 pub(crate) struct MigrationSession {
     interpreter: interpreter::Interpreter,
+    preamble_globals: ahash::AHashMap<String, Value>,
 }
 
 impl MigrationSession {
@@ -341,11 +342,22 @@ impl MigrationSession {
         // subscribe at load time: start from an empty per-thread registry.
         crate::interpreter::events::clear_subscribers();
         run_preamble_files(&mut interpreter, preamble_files, false)?;
-        Ok(Self { interpreter })
+        let preamble_globals = interpreter
+            .environment
+            .borrow()
+            .get_all_bindings()
+            .into_iter()
+            .collect();
+        Ok(Self {
+            interpreter,
+            preamble_globals,
+        })
     }
 
-    /// Run one migration's source in a fresh scope over the preamble. With a
-    /// `source_path`, its `import`s resolve against the migration's directory.
+    /// Run one migration's source in a fresh scope over the preamble on the
+    /// bytecode VM (falling back to the tree-walker only on compile refusal or
+    /// `EngineFallback`). With a `source_path`, its `import`s resolve against
+    /// the migration's directory.
     pub(crate) fn run(
         &mut self,
         source: &str,
@@ -359,6 +371,23 @@ impl MigrationSession {
                 .resolve(program, path)
                 .map_err(module_resolution_error)?;
         }
+
+        let entry_path = source_path.map(|p| std::sync::Arc::new(p.to_path_buf()));
+        if let Ok(module) = vm::Compiler::compile_with_globals_from(
+            &program,
+            self.preamble_globals.keys().cloned(),
+            entry_path,
+        ) {
+            let mut vm_instance = vm::Vm::new();
+            vm_instance.check_return_types = true;
+            vm_instance.globals = self.preamble_globals.clone();
+            match vm_instance.execute(&module.main) {
+                Ok(_) => return Ok(()),
+                Err(err) if err.is_engine_fallback() => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+
         if let Some(path) = source_path {
             self.interpreter.set_source_path(path.to_path_buf());
         }

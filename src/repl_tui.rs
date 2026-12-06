@@ -229,6 +229,7 @@ fn methods_for_type(type_name: &str) -> Vec<&'static str> {
 
 struct TuiRepl {
     interpreter: Interpreter,
+    vm: crate::vm::Vm,
     history_file: PathBuf,
     input: InputState,
     highlighting_enabled: bool,
@@ -260,8 +261,15 @@ impl TuiRepl {
             }
         }
 
+        let mut vm = crate::vm::Vm::new();
+        vm.check_return_types = true;
+        for (name, value) in interpreter.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+
         let mut repl = Self {
             interpreter,
+            vm,
             history_file,
             input: InputState::new(),
             highlighting_enabled: true,
@@ -1121,15 +1129,50 @@ impl TuiRepl {
     }
 
     fn run_interpreter(&mut self, source: &str) -> Result<(), String> {
-        match Scanner::new(source).scan_tokens() {
-            Ok(tokens) => match Parser::new(tokens).parse() {
-                Ok(program) => self
+        let tokens = Scanner::new(source)
+            .scan_tokens()
+            .map_err(|e| format!("Lex Error: {}", e))?;
+        let program = Parser::new(tokens)
+            .parse()
+            .map_err(|e| format!("Parse Error: {}", e))?;
+
+        match crate::vm::Compiler::compile_with_globals(&program, self.vm.globals.keys().cloned()) {
+            Ok(module) => match self.vm.execute(&module.main) {
+                Ok(_) => {
+                    self.vm.reset();
+                    let env = self.interpreter.global_env();
+                    let mut env_ref = env.borrow_mut();
+                    for (name, value) in &self.vm.globals {
+                        env_ref.define_or_update(name, value.clone());
+                    }
+                    Ok(())
+                }
+                Err(e) if e.is_engine_fallback() => {
+                    self.vm.reset();
+                    let res = self
+                        .interpreter
+                        .interpret(&program)
+                        .map_err(|err| err.to_string());
+                    for (name, value) in self.interpreter.environment.borrow().get_all_bindings() {
+                        self.vm.globals.insert(name, value);
+                    }
+                    res
+                }
+                Err(e) => {
+                    self.vm.reset();
+                    Err(e.to_string())
+                }
+            },
+            Err(_) => {
+                let res = self
                     .interpreter
                     .interpret(&program)
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(format!("Parse Error: {}", e)),
-            },
-            Err(e) => Err(format!("Lex Error: {}", e)),
+                    .map_err(|e| e.to_string());
+                for (name, value) in self.interpreter.environment.borrow().get_all_bindings() {
+                    self.vm.globals.insert(name, value);
+                }
+                res
+            }
         }
     }
 
@@ -1676,6 +1719,11 @@ impl TuiRepl {
 
     fn clear_environment(&mut self) {
         self.interpreter = Interpreter::new();
+        self.vm = crate::vm::Vm::new();
+        self.vm.check_return_types = true;
+        for (name, value) in self.interpreter.environment.borrow().get_all_bindings() {
+            self.vm.globals.insert(name, value);
+        }
         self.input.add_info("Environment reset.");
     }
 }

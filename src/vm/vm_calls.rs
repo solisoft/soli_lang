@@ -987,9 +987,21 @@ impl Vm {
                     self.stack.truncate(callee_idx);
                     return self.build_value_object(class, positional, named, span);
                 }
-                if class.find_constructor().is_none()
-                    && class.find_native_method(NATIVE_CONSTRUCTOR).is_none()
-                {
+                if let Some((ctor, defining)) = class.find_constructor_with_class() {
+                    let closure = self.compiled_constructor(&ctor, &defining, span)?;
+                    let (slots, supplied) =
+                        bind_named_arguments(&closure.proto, positional, named, span)?;
+                    let instance = Rc::new(RefCell::new(Instance::new(class.clone())));
+                    let instance_val = Value::Instance(instance.clone());
+                    self.init_fields(class, &instance, span)?;
+                    self.stack.truncate(callee_idx);
+                    self.push(instance_val.clone());
+                    self.run_to_completion(|vm| {
+                        vm.call_closure_with_slots(closure, slots, supplied, Some(defining))
+                    })?;
+                    self.push(instance_val);
+                    Ok(())
+                } else if class.find_native_method(NATIVE_CONSTRUCTOR).is_none() {
                     // No constructor anywhere to bind them to (`new Point(x: 1)`
                     // on a class that only declares fields).
                     let given = positional.len() + named.len();
@@ -1002,8 +1014,6 @@ impl Vm {
                     self.push(Value::Instance(instance));
                     Ok(())
                 } else {
-                    // Tree-walking constructors need the interpreter's
-                    // run-to-completion dance; punt rather than half-bind.
                     Err(RuntimeError::EngineFallback(
                         format!("named arguments to {}'s constructor", class.name),
                         span,
