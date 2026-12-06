@@ -31,7 +31,7 @@ use crate::ast::stmt::{FunctionDecl, Parameter, Program, Stmt, StmtKind};
 use crate::ast::types::{TypeAnnotation, TypeKind};
 use crate::error::RuntimeError;
 use crate::interpreter::environment::inherited_field;
-use crate::interpreter::value::{hash_get_value, Instance, Value};
+use crate::interpreter::value::{Instance, StrKey, Value};
 use crate::span::Span;
 use crate::template::parser::TemplateNode;
 use crate::vm::chunk::{Constant, FunctionProto};
@@ -41,10 +41,11 @@ use crate::vm::{Compiler, Vm, VmClosure};
 pub struct VmTemplate {
     closure: Value,
     params: Vec<String>,
-    /// Names the template reads as free variables (not merely assigned
-    /// locally). Outside a view's lenient scope, any missing free read defers
-    /// to the tree-walker so undefined-variable errors stay exact.
-    free_reads: HashSet<String>,
+    /// For each of `params`, whether the template reads it as a free
+    /// variable (not merely assigned locally). Outside a view's lenient scope,
+    /// a missing free read defers to the tree-walker so undefined-variable
+    /// errors stay exact.
+    free_reads: Vec<bool>,
     /// The bare-call builtins (`clock`) the template reads. They are not
     /// parameters: the bytecode reads each as a global and calls it where it
     /// is read bare (see [`VmTemplate::bare_call_unresolved`]).
@@ -132,6 +133,10 @@ impl VmTemplate {
         params.extend(all_assigned);
         params.sort();
         params.dedup();
+        let free_reads = params
+            .iter()
+            .map(|name| free_reads.contains(name))
+            .collect();
         // A bare read of a parameter calls a zero-argument helper it holds
         // (`<% if signed_in? %>`), as the tree-walker's renderer does. The
         // bare-call builtins kept as globals are called by the compiler.
@@ -173,12 +178,15 @@ impl VmTemplate {
             ));
         }
         let names = std::mem::take(&mut vm.globals);
-        let args = self.bind(data, inherited, &[], &names);
+        let args = self.bind(data, inherited, &[], &names, false);
         vm.globals = names;
         // A read that failed inside `grouped` and reaches the view unread is
         // an error here, not the nil the page would be rendered on.
-        let args = args.map_err(|message| RuntimeError::General {
-            message,
+        let args = args.map_err(|unbound| RuntimeError::General {
+            message: match unbound {
+                Unbound::Failed(message) => message,
+                Unbound::Missing(name) => format!("Undefined variable: {name}"),
+            },
             span: Span::default(),
         })?;
         self.run(vm, args)
@@ -207,58 +215,83 @@ impl VmTemplate {
         })
     }
 
-    /// Whether `self` can render under strict undefined-variable checking:
-    /// every free read in the template resolves in `assigned`, `data`,
-    /// `inherited`, or `names`.
-    fn first_missing_free_read(
-        &self,
-        data: &Value,
-        inherited: Option<&Rc<RefCell<Instance>>>,
-        assigned: &[(String, Value)],
-        names: &ahash::AHashMap<String, Value>,
-    ) -> Option<&str> {
-        self.params
-            .iter()
-            .filter(|name| self.free_reads.contains(*name))
-            .map(String::as_str)
-            .find(|&name| {
-                !assigned.iter().any(|(n, _)| n == name)
-                    && !data_binds(data, name)
-                    && !inherited.is_some_and(|controller| {
-                        inherited_field(&controller.borrow(), name).is_some()
-                    })
-                    && bound(names, name).is_none()
-            })
-    }
-
     /// The template's arguments: each free name's value in `assigned` (what a
-    /// layout's view assigned), else its data value, else the
-    /// inherited controller's `@ivar` of that name, else its value in `names`
-    /// (the view's scope past its data), else nil.
+    /// layout's view assigned), else its data value, else the inherited
+    /// controller's `@ivar` of that name, else its value in `names` (the
+    /// view's scope past its data), else nil.
+    ///
+    /// Under `strict` undefined-variable checking, a free read none of them
+    /// binds is [`Unbound::Missing`]: the tree-walker renders the view, so
+    /// its error stays exact. That takes precedence over a `grouped` read
+    /// that failed ([`Unbound::Failed`]), as it did when it was checked first.
+    /// One pass over the names, keyed by `&str`: a render used to look each
+    /// one up twice, allocating a key every time.
     fn bind(
         &self,
         data: &Value,
         inherited: Option<&Rc<RefCell<Instance>>>,
         assigned: &[(String, Value)],
         names: &ahash::AHashMap<String, Value>,
-    ) -> Result<Vec<Value>, String> {
-        self.params
-            .iter()
-            .map(|name| {
-                if let Some((_, value)) = assigned.iter().find(|(n, _)| n == name) {
-                    return Ok(value.clone());
+        strict: bool,
+    ) -> Result<Vec<Value>, Unbound<'_>> {
+        let hash = match data {
+            Value::Hash(map) => Some(map.borrow()),
+            _ => None,
+        };
+        let controller = inherited.map(|controller| controller.borrow());
+        let mut args = Vec::with_capacity(self.params.len());
+        for (name, &free) in self.params.iter().zip(&self.free_reads) {
+            let name = name.as_str();
+            let in_data = || hash.as_ref().and_then(|map| map.get(&StrKey(name)));
+            let found = if let Some((_, value)) = assigned.iter().find(|(n, _)| n == name) {
+                Some(value.clone())
+            } else if name == "locals" {
+                // Always a hash: the data, or an empty one when the data is not
+                // a hash (a partial rendered with no locals). Bound under
+                // strict checking only as any other name is.
+                if strict
+                    && free
+                    && in_data().is_none()
+                    && !controller
+                        .as_ref()
+                        .is_some_and(|c| inherited_field(c, name).is_some())
+                    && bound(names, name).is_none()
+                {
+                    return Err(Unbound::Missing(name));
                 }
-                if let Some(value) = data_value(data, name)? {
-                    return Ok(value);
-                }
-                if let Some(controller) = inherited {
-                    if let Some(value) = inherited_value(controller, name)? {
-                        return Ok(value);
-                    }
-                }
-                Ok(bound(names, name).unwrap_or(Value::Null))
-            })
-            .collect()
+                args.push(match data {
+                    Value::Hash(_) => data.clone(),
+                    _ => Value::Hash(Rc::new(RefCell::new(
+                        crate::interpreter::value::HashPairs::default(),
+                    ))),
+                });
+                continue;
+            } else if let Some(value) = in_data() {
+                // A controller `@ivar` set inside `grouped(fn() { ... })`
+                // arrives as a placeholder; the tree-walker resolves it on
+                // read, as this does below — and a read that failed is that
+                // failure, not nil.
+                Some(value.clone())
+            } else if let Some(value) = controller.as_ref().and_then(|c| inherited_field(c, name)) {
+                Some(value)
+            } else {
+                bound(names, name)
+            };
+            match found {
+                Some(value) => args.push(value),
+                None if strict && free => return Err(Unbound::Missing(name)),
+                None => args.push(Value::Null),
+            }
+        }
+        // Forced once no borrow of the data or the controller is held.
+        drop(hash);
+        drop(controller);
+        for arg in &mut args {
+            if matches!(arg, Value::Deferred(_)) {
+                *arg = arg.force_checked().map_err(Unbound::Failed)?;
+            }
+        }
+        Ok(args)
     }
 
     fn run(&self, vm: &mut Vm, args: Vec<Value>) -> Result<Rendered, RuntimeError> {
@@ -300,53 +333,23 @@ impl VmTemplate {
     }
 }
 
-/// The value a view's bare `name` reads from its data: the key itself, or the
-/// whole hash for `locals`, as `core_eval::create_template_interpreter` binds.
-fn data_value(data: &Value, name: &str) -> Result<Option<Value>, String> {
-    // `locals` is always a hash: the data, or an empty one when the data is
-    // not a hash (a partial rendered with no locals).
-    if name == "locals" {
-        return Ok(Some(match data {
-            Value::Hash(_) => data.clone(),
-            _ => Value::Hash(Rc::new(RefCell::new(
-                crate::interpreter::value::HashPairs::default(),
-            ))),
-        }));
-    }
-    let Value::Hash(map) = data else {
-        return Ok(None);
-    };
-    let Some(value) = hash_get_value(&map.borrow(), &Value::String(name.into())).cloned() else {
-        return Ok(None);
-    };
-    // A controller `@ivar` set inside `grouped(fn() { ... })` arrives as a
-    // placeholder; the tree-walker resolves it on read, as this does on bind
-    // — and a read that failed is that failure, not nil.
-    value.force_checked().map(Some)
-}
-
-/// The controller's `@ivar` an include reads for `name` past its data, a
-/// `grouped {}` placeholder forced as [`data_value`] forces one.
-fn inherited_value(
-    controller: &Rc<RefCell<Instance>>,
-    name: &str,
-) -> Result<Option<Value>, String> {
-    match inherited_field(&controller.borrow(), name) {
-        Some(value) => value.force_checked().map(Some),
-        None => Ok(None),
-    }
+/// Why [`VmTemplate::bind`] gave no arguments.
+enum Unbound<'a> {
+    /// A free read nothing binds, under strict checking.
+    Missing(&'a str),
+    /// A `grouped` read that failed.
+    Failed(String),
 }
 
 /// Whether the data has a key `name`, whatever its value: the tree-walker
 /// then reads that value, not a builtin of the same name.
 fn data_binds(data: &Value, name: &str) -> bool {
     match data {
-        Value::Hash(map) => hash_get_value(&map.borrow(), &Value::String(name.into())).is_some(),
+        Value::Hash(map) => map.borrow().get(&StrKey(name)).is_some(),
         _ => false,
     }
 }
 
-/// Whether `value` is the builtin function `name` itself.
 /// `name` in a view's scope `map`, else the builtin registered on first use
 /// ([`crate::interpreter::builtins::lazy`]) that the scope's copy lacks.
 fn bound(map: &ahash::AHashMap<String, Value>, name: &str) -> Option<Value> {
@@ -356,6 +359,7 @@ fn bound(map: &ahash::AHashMap<String, Value>, name: &str) -> Option<Value> {
     }
 }
 
+/// Whether `value` is the builtin function `name` itself.
 fn is_builtin(value: Option<&Value>, name: &str) -> bool {
     matches!(value, Some(Value::NativeFunction(native)) if native.name == name)
 }
@@ -1110,10 +1114,17 @@ fn render_on_vm(
         });
         return ViewRender::TreeWalker(None);
     }
-    if !layout && !crate::interpreter::executor::template_lenient_vars_enabled() {
-        if let Some(missing) =
-            compiled.first_missing_free_read(data, inherited, &assigned, &view_vm.names)
-        {
+    // Outside a view's lenient scope, a free read nothing binds renders on
+    // the tree-walker, whose undefined-variable error stays exact. A read
+    // that failed inside `grouped` and reaches the view unread is an error
+    // here, not the nil the page would be rendered on. The request's
+    // failure, not the view's: it is not rendered again on the tree-walker
+    // (which would bind only the names it reads, and render), and the view
+    // stays compiled.
+    let strict = !layout && !crate::interpreter::executor::template_lenient_vars_enabled();
+    let args = match compiled.bind(data, inherited, &assigned, &view_vm.names, strict) {
+        Ok(args) => args,
+        Err(Unbound::Missing(missing)) => {
             view_vm.put_back();
             engine_log(|| {
                 format!(
@@ -1124,15 +1135,7 @@ fn render_on_vm(
             });
             return ViewRender::TreeWalker(None);
         }
-    }
-    // A read that failed inside `grouped` and reaches the view unread is an
-    // error here, not the nil the page would be rendered on. The request's
-    // failure, not the view's: it is not rendered again on the tree-walker
-    // (which would bind only the names it reads, and render), and the view
-    // stays compiled.
-    let args = match compiled.bind(data, inherited, &assigned, &view_vm.names) {
-        Ok(args) => args,
-        Err(message) => {
+        Err(Unbound::Failed(message)) => {
             view_vm.put_back();
             return ViewRender::Failed(message);
         }
