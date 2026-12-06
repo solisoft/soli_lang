@@ -89,6 +89,9 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a pr
   on both (`bench/engine-parity/sweep.sh`). Templates pick an engine per view
   (`worth_compiling`; `SOLI_ENGINE_LOG=1` shows which): test a template change with a
   tiny view (tree-walker) **and** one with a loop (VM).
+  `SOLI_TREE_LOG=<file>` appends, once per process, each function body, view and
+  fallback the tree-walker still runs (`load` / `run` phase): the inventory of what
+  keeps it alive.
 - **Performance claims need an end-to-end number.** Micro-benchmarks move ±40 % on
   untouched code between builds (code layout). Compare `dist` builds A/B/A/B with
   `scripts/bench.sh` (`BENCH_PATH=/route` for a DB route) before keeping an optimisation;

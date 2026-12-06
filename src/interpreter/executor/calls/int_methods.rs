@@ -56,6 +56,7 @@ impl Interpreter {
             let mut call_env = Environment::for_call_of(&func);
             call_env.define(param_name.clone(), Value::Int(i));
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block(&func.body, call_env)? {
                 ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
                 ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
@@ -104,6 +105,7 @@ impl Interpreter {
             let mut call_env = Environment::for_call_of(&func);
             call_env.define(param_name.clone(), Value::Int(i));
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block(&func.body, call_env)? {
                 ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
                 ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
@@ -153,6 +155,7 @@ impl Interpreter {
             let mut call_env = Environment::for_call_of(&func);
             call_env.define(param_name.clone(), Value::Int(i));
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block(&func.body, call_env)? {
                 ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
                 ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),

@@ -42,6 +42,7 @@ pub fn render_nodes_with_path(
     partial_renderer: PartialRenderer<'_>,
     template_path: Option<&str>,
 ) -> Result<String, String> {
+    crate::tree_log::note("view", || template_path.unwrap_or("<inline>").to_string());
     let mut interpreter = core_eval::create_template_interpreter(data);
     let mut output = String::with_capacity(2048);
     render_walker(
@@ -68,6 +69,7 @@ pub fn render_with_interpreter(
     // A render does not suspend its request (`serve::coroutine`).
     #[cfg(not(target_arch = "wasm32"))]
     let _no_yield = crate::serve::coroutine::NoYield::enter();
+    crate::tree_log::note("view", || template_path.unwrap_or("<inline>").to_string());
     // 4096 bytes even for a partial of a few dozen. Small results are copied
     // out and the buffer returns here; a result that fills it is returned as
     // the buffer, so a full view is not copied on the way out.

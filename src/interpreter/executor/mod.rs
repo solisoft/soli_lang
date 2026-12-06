@@ -989,6 +989,7 @@ impl Interpreter {
         // Execute the function body — reuse call_env_rc directly rather than
         // cloning the inner Environment (which would allocate 2 fresh HashMaps
         // per call only to throw them away).
+        crate::tree_log::note_fn(func);
         let result = match self.execute_block_in(&func.body, call_env_rc) {
             // A `-> Void` body's last value is nobody's answer; an explicit
             // `return x` is.
@@ -1147,6 +1148,7 @@ impl Interpreter {
         // real errors must propagate: discarding them here silently swallowed
         // failures raised inside constructor bodies (e.g. the call-depth
         // guard), turning runaway recursion into a silent no-op.
+        crate::tree_log::note_fn(ctor);
         let result = self.execute_block(&ctor.body, ctor_env);
         self.pop_frame();
         match result {

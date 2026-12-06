@@ -439,6 +439,7 @@ fn call_block(func: &Function, event: &Value) -> Result<(), RuntimeError> {
     if let Some(ref file) = func.source_path {
         interp.current_source_path = Some(std::path::PathBuf::from(file));
     }
+    crate::tree_log::note_fn(func);
     match interp.execute_block(&func.body, env)? {
         ControlFlow::Throw(value) => Err(RuntimeError::Thrown {
             value,
@@ -699,6 +700,7 @@ fn call_function(func: &Function, args: Vec<Value>) -> Result<Value, RuntimeErro
         env.define(param.name.clone(), arg);
     }
     let mut interp = Interpreter::for_bound_body();
+    crate::tree_log::note_fn(func);
     match interp.execute_block(&func.body, env)? {
         ControlFlow::Throw(value) => Err(RuntimeError::Thrown {
             value,

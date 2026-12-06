@@ -70,6 +70,7 @@ pub use soli_solidb::solidb_driver;
 pub use soli_solidb::solidb_http;
 pub use soli_syntax::span;
 pub mod template;
+pub mod tree_log;
 pub mod types;
 pub mod update;
 pub mod virtual_fs;
@@ -868,6 +869,9 @@ pub fn execute_program_from(
                 }
                 // Nothing has run yet, so the tree-walker can take it whole.
                 Err(e) => {
+                    crate::tree_log::note("fallback", || {
+                        format!("script: the VM cannot compile it ({e})")
+                    });
                     log_engine(&format!("tree-walker — the VM cannot compile it ({e})"));
                     execute_program_tree(program)
                 }

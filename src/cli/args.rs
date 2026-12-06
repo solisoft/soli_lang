@@ -3142,6 +3142,8 @@ pub fn parse_args() -> Options {
                 return options;
             }
             "test" => {
+                // Specs are what runs: their code is not an app's load.
+                solilang::tree_log::mark_running();
                 i += 1;
                 let mut paths: Vec<String> = Vec::new();
                 let mut jobs: Option<usize> = None;

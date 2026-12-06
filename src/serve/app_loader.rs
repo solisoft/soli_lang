@@ -831,7 +831,9 @@ fn run_locale_settings(application: &Path) -> Result<(), RuntimeError> {
         }
         match vm.execute(&module.main) {
             Ok(_) => return Ok(()),
-            Err(err) if err.is_engine_fallback() => {}
+            Err(err) if err.is_engine_fallback() => {
+                crate::tree_log::note("fallback", || format!("config/application.sl: {err}"));
+            }
             Err(err) => return Err(err),
         }
     }

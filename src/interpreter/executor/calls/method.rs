@@ -803,6 +803,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item);
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => result.push(v),
                 ControlFlow::Normal(v) => result.push(v),
@@ -861,6 +862,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
 
+            crate::tree_log::note_fn(&func);
             let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => v,
                 ControlFlow::Normal(v) => v,
@@ -918,6 +920,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item);
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
                 ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
@@ -986,6 +989,7 @@ impl Interpreter {
                 _ => {}
             }
 
+            crate::tree_log::note_fn(&func);
             match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
                 ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
@@ -1061,6 +1065,7 @@ impl Interpreter {
                 _ => {}
             }
 
+            crate::tree_log::note_fn(&func);
             acc = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => v,
                 ControlFlow::Normal(v) => v,
@@ -1112,6 +1117,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
 
+            crate::tree_log::note_fn(&func);
             let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => v,
                 ControlFlow::Normal(v) => v,
@@ -1171,6 +1177,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item);
 
+            crate::tree_log::note_fn(&func);
             let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => v,
                 ControlFlow::Normal(v) => v,
@@ -1230,6 +1237,7 @@ impl Interpreter {
             let Some(item) = items.get(i) else { break };
             bind_block_item(&call_env_rc, &func.params, &param_name, item);
 
+            crate::tree_log::note_fn(&func);
             let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) => v,
                 ControlFlow::Normal(v) => v,
@@ -1289,6 +1297,7 @@ impl Interpreter {
                     call_env.define(func.params[1].name.clone(), b.clone());
                 }
 
+                crate::tree_log::note_fn(&func);
                 match self.execute_block(&func.body, call_env) {
                     Ok(ControlFlow::Return(Value::Int(n)))
                     | Ok(ControlFlow::Normal(Value::Int(n))) => n.cmp(&0),
@@ -1381,6 +1390,7 @@ impl Interpreter {
                     // that element a null key — so `sort_by(fn(x) x.typo())`
                     // returned the list *unsorted* and silent, and the VM raised
                     // on the same code.
+                    crate::tree_log::note_fn(&func);
                     let key_val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                         ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
                         // A `throw` is not an `Err`, so the `?` above never saw
@@ -2199,6 +2209,7 @@ impl Interpreter {
         let mut result = Vec::new();
         for item in items {
             bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
+            crate::tree_log::note_fn(&func);
             let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
                 ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
@@ -2248,6 +2259,7 @@ impl Interpreter {
             .define(param_name.clone(), Value::Null);
         for item in items {
             bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
+            crate::tree_log::note_fn(&func);
             let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
                 ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
@@ -2298,6 +2310,7 @@ impl Interpreter {
         let mut found = false;
         for item in items {
             bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
+            crate::tree_log::note_fn(&func);
             let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                 ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
                 ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
@@ -2384,6 +2397,7 @@ impl Interpreter {
                 let mut count = 0i64;
                 for item in items {
                     bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
+                    crate::tree_log::note_fn(&func);
                     let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
                         ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
                         ControlFlow::Throw(v) => {

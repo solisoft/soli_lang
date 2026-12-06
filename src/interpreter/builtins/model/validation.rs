@@ -143,6 +143,7 @@ fn run_validator_body(func: &Function, env: Environment, what: &str) -> Result<V
     if let Some(ref declaring_file) = func.source_path {
         interp.current_source_path = Some(std::path::PathBuf::from(declaring_file));
     }
+    crate::tree_log::note_fn(func);
     match interp.execute_block(&func.body, env) {
         Ok(ControlFlow::Return(v)) | Ok(ControlFlow::Normal(v)) => Ok(v),
         Ok(ControlFlow::Continue) | Ok(ControlFlow::Break) => Ok(Value::Bool(true)),

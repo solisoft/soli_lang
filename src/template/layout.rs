@@ -21,6 +21,7 @@ pub fn render_layout_with_interpreter(
     partial_renderer: PartialRenderer<'_>,
     layout_path: Option<&str>,
 ) -> Result<String, String> {
+    crate::tree_log::note("view", || layout_path.unwrap_or("<layout>").to_string());
     // Pre-allocate: layout wraps content, so output ≈ content + layout overhead
     let mut output = String::with_capacity(content.len() + 2048);
     crate::template::renderer::render_walker(

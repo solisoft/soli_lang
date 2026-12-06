@@ -66,6 +66,7 @@ impl Interpreter {
                 e.define_or_update(&func.params[0].name, pair);
             }
         }
+        crate::tree_log::note_fn(func);
         match self.execute_block_in(&func.body, env.clone())? {
             ControlFlow::Return(v) | ControlFlow::Normal(v) => Ok(v),
             ControlFlow::Continue => Ok(Value::Null),
@@ -95,6 +96,7 @@ impl Interpreter {
             let param = func.params.first().map(|p| p.name.as_str()).unwrap_or("it");
             e.define_or_update(param, bound);
         }
+        crate::tree_log::note_fn(func);
         match self.execute_block_in(&func.body, env.clone())? {
             ControlFlow::Return(v) | ControlFlow::Normal(v) => Ok(v),
             ControlFlow::Continue => Ok(Value::Null),

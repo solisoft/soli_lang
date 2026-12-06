@@ -4783,6 +4783,7 @@ pub(super) fn tree_walker_answered<T>(outcome: &Result<T, RuntimeError>) -> bool
 ///   past the `failed_handlers` insert, making *every* later request to the
 ///   handler 500 as well.
 fn record_vm_demotion(handler: &str, err: &RuntimeError) {
+    crate::tree_log::note("fallback", || format!("handler {handler}: {err}"));
     count_vm_demotion(handler, err);
     if !matches!(err, RuntimeError::EngineFallback(..)) {
         return;
@@ -6725,6 +6726,7 @@ fn handle_request(
     data: &mut RequestData,
     dev_mode: bool,
 ) -> ResponseData {
+    crate::tree_log::mark_running();
     request_scope::reset_worker_thread_locals(dev_mode);
     slow_queries::begin_request(data.method.as_ref(), &data.path);
 

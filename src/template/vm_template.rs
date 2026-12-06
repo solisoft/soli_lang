@@ -974,12 +974,23 @@ fn engine_log_enabled() -> bool {
 /// Print `line` under `SOLI_ENGINE_LOG`, once per process: every worker
 /// thread decides about a template on its own, and they decide alike.
 pub(crate) fn engine_log(line: impl FnOnce() -> String) {
+    if crate::tree_log::enabled() {
+        let line = line();
+        crate::tree_log::note("why", || line.clone());
+        if engine_log_enabled() {
+            engine_log_print(line);
+        }
+        return;
+    }
     if !engine_log_enabled() {
         return;
     }
+    engine_log_print(line());
+}
+
+fn engine_log_print(line: String) {
     static PRINTED: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
         std::sync::OnceLock::new();
-    let line = line();
     let first = PRINTED
         .get_or_init(Default::default)
         .lock()
