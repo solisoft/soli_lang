@@ -7,6 +7,7 @@
 //! an audit of every module.
 
 pub mod browser;
+pub mod coop;
 pub mod dirs;
 pub mod env;
 pub mod fs;

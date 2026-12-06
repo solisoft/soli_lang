@@ -57,14 +57,16 @@ pub fn generate_embedding(text: &str) -> Option<Vec<f64>> {
         "model": model,
     });
 
-    let response = ureq::post(&url)
-        .timeout(embedding_timeout())
-        .set("Authorization", &format!("Bearer {}", api_key))
-        .set("Content-Type", "application/json")
-        .send_json(&body)
-        .ok()?;
-
-    let json: serde_json::Value = response.into_json().ok()?;
+    let timeout = embedding_timeout();
+    let json: serde_json::Value = crate::platform::coop::run_blocking(move || {
+        let response = ureq::post(&url)
+            .timeout(timeout)
+            .set("Authorization", &format!("Bearer {}", api_key))
+            .set("Content-Type", "application/json")
+            .send_json(&body)
+            .ok()?;
+        response.into_json().ok()
+    })?;
     let embedding = json["data"][0]["embedding"]
         .as_array()?
         .iter()
@@ -107,14 +109,16 @@ pub fn generate_embeddings_batch(texts: &[String]) -> Option<Vec<Vec<f64>>> {
         "model": model,
     });
 
-    let response = ureq::post(&url)
-        .timeout(embedding_timeout())
-        .set("Authorization", &format!("Bearer {}", api_key))
-        .set("Content-Type", "application/json")
-        .send_json(&body)
-        .ok()?;
-
-    let json: serde_json::Value = response.into_json().ok()?;
+    let timeout = embedding_timeout();
+    let json: serde_json::Value = crate::platform::coop::run_blocking(move || {
+        let response = ureq::post(&url)
+            .timeout(timeout)
+            .set("Authorization", &format!("Bearer {}", api_key))
+            .set("Content-Type", "application/json")
+            .send_json(&body)
+            .ok()?;
+        response.into_json().ok()
+    })?;
     let data = json["data"].as_array()?;
 
     // OpenAI returns each entry with an `index`; re-order by it so the result

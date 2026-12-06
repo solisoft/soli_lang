@@ -46,17 +46,20 @@ pub fn generate_completion(system: &str, user: &str) -> Option<String> {
         body["max_tokens"] = serde_json::json!(max_tokens);
     }
 
-    let mut request = ureq::post(&url).set("Content-Type", "application/json");
-    // The API key is optional: many self-hosted OpenAI-compatible servers
-    // accept unauthenticated requests. Only attach the header when set.
-    if let Ok(api_key) = crate::platform::env::var("SOLI_LLM_API_KEY") {
-        if !api_key.is_empty() {
+    let api_key = crate::platform::env::var("SOLI_LLM_API_KEY")
+        .ok()
+        .filter(|k| !k.is_empty());
+
+    let json: serde_json::Value = crate::platform::coop::run_blocking(move || {
+        let mut request = ureq::post(&url).set("Content-Type", "application/json");
+        // The API key is optional: many self-hosted OpenAI-compatible servers
+        // accept unauthenticated requests. Only attach the header when set.
+        if let Some(api_key) = api_key {
             request = request.set("Authorization", &format!("Bearer {}", api_key));
         }
-    }
-
-    let response = request.send_json(&body).ok()?;
-    let json: serde_json::Value = response.into_json().ok()?;
+        let response = request.send_json(&body).ok()?;
+        response.into_json().ok()
+    })?;
     let content = json["choices"][0]["message"]["content"].as_str()?;
     Some(content.to_string())
 }

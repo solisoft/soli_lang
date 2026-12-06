@@ -46,13 +46,14 @@ fn stack_size() -> usize {
     super::server_constants::worker_stack_bytes()
 }
 
-/// Are coroutines on? `SOLI_COROUTINES=1` (or `true`/`on`/`yes`), and not in
-/// `--dev`, where the hot reload and the dev bar assume one request at a time.
+/// Are coroutines on? On by default in production (opt out with
+/// `SOLI_COROUTINES=0|false|off|no`), and off in `--dev`, where the hot reload
+/// and the dev bar assume one request at a time.
 pub(crate) fn enabled(dev_mode: bool) -> bool {
     !dev_mode
         && crate::platform::env::var("SOLI_COROUTINES")
-            .map(|v| matches!(v.trim(), "1" | "true" | "on" | "yes"))
-            .unwrap_or(false)
+            .map(|v| !matches!(v.trim(), "0" | "false" | "off" | "no"))
+            .unwrap_or(true)
 }
 
 /// How many requests one worker runs at once, suspended ones included
@@ -247,6 +248,35 @@ pub(crate) fn drive<F: Future>(handle: &tokio::runtime::Handle, future: F) -> F:
         state.restore();
         flag.woken.store(false, Ordering::Release);
     }
+}
+
+/// Sleep for `dur` cooperatively when inside a coroutine, or fall back to
+/// `std::thread::sleep` if no Tokio handle is bound on this thread.
+pub(crate) fn sleep(dur: std::time::Duration) {
+    if can_yield() {
+        if let Some(handle) = super::get_tokio_handle() {
+            drive(&handle, async move {
+                tokio::time::sleep(dur).await;
+            });
+            return;
+        }
+    }
+    note_blocking_wait();
+    std::thread::sleep(dur);
+}
+
+/// Run a blocking I/O closure on Tokio's blocking pool while yielding the
+/// current coroutine, or inline if not yielding / no Tokio handle is bound.
+pub(crate) fn run_blocking_boxed(task: Box<dyn FnOnce() + Send>) {
+    if can_yield() {
+        if let Some(handle) = super::get_tokio_handle() {
+            let join = handle.spawn_blocking(task);
+            let _ = drive(&handle, join);
+            return;
+        }
+    }
+    note_blocking_wait();
+    task();
 }
 
 /// What a finished request hands back to the worker.

@@ -470,7 +470,13 @@ where
     F: std::future::Future<Output = T>,
 {
     match get_tokio_handle() {
-        Some(handle) => handle.block_on(future),
+        Some(handle) => {
+            if crate::serve::coroutine::can_yield() {
+                return crate::serve::coroutine::drive(&handle, future);
+            }
+            crate::serve::coroutine::note_blocking_wait();
+            handle.block_on(future)
+        }
         None => FALLBACK.with(|(rt, _)| rt.block_on(future)),
     }
 }
