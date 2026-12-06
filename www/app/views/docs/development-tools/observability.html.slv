@@ -498,7 +498,7 @@ soli serve</code></pre>
 
     <h2 id="overview" class="text-2xl font-bold text-white mb-6">Overview (<code>/__soli/</code>)</h2>
     <p class="text-gray-400 mb-4">
-        <code>/__soli/</code> is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the operator pages' top bar.
+        <code>/__soli/</code> is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the operator pages' sidebar.
     </p>
     <ul class="list-disc pl-6 text-gray-400 space-y-2 mb-6">
         <li><strong class="text-white">Health at a glance.</strong> Six tiles, each a link: requests over the chosen range with the change against the range before it, the share of server errors (5xx), latency p95 (p50 underneath), open error groups (and how many are new this hour), jobs (dead in the last 24&nbsp;h, how many wait and for how long the oldest has), and slow-query shapes seen in the last 24&nbsp;h (and how many are new).</li>
