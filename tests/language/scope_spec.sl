@@ -101,13 +101,21 @@ describe("Scope") do
       assert_eq(seen, [1, 2, 3, 2])
     end
 
-    test("a name first assigned inside is gone after the block") do
+    test("a bare assignment inside a block is visible after it") do
       {
         block_local = 1
       }
+      assert_eq(block_local, 1)
+    end
+
+    test("a let inside a block is gone after the block") do
+      {
+        let block_scoped = 1
+        assert_eq(block_scoped, 1)
+      }
       # soli-lint-disable-next-line smell/undefined-local
-      assert_raises("Undefined variable 'block_local'") do
-        block_local
+      assert_raises("Undefined variable 'block_scoped'") do
+        block_scoped
       end
     end
   end
@@ -131,14 +139,22 @@ describe("Scope") do
       assert_eq(message, "outer")
     end
 
-    test("a name first assigned in an if body is gone after it") do
+    test("a bare assignment in an if body is visible after it") do
       if true
         # a block body, on purpose
         branch_local = 1
       end
+      assert_eq(branch_local, 1)
+    end
+
+    test("a let in an if body is gone after it") do
+      if true
+        let branch_scoped = 1
+        assert_eq(branch_scoped, 1)
+      end
       # soli-lint-disable-next-line smell/undefined-local
-      assert_raises("Undefined variable 'branch_local'") do
-        branch_local
+      assert_raises("Undefined variable 'branch_scoped'") do
+        branch_scoped
       end
     end
   end

@@ -1846,6 +1846,8 @@ pub enum NativeSpecial {
     /// `str`, `print`, `puts`, `println`: an instance is written by its
     /// class's own `to_s` ([`Value::has_user_to_s`]).
     Text,
+    /// `event :name do … end` inside a `state_machine` DSL block.
+    StateMachineEvent,
 }
 
 impl NativeSpecial {
@@ -1868,6 +1870,7 @@ impl NativeSpecial {
             "defined" => Self::Defined,
             "const_get" => Self::ConstGet,
             "str" | "print" | "puts" | "println" => Self::Text,
+            "event" => Self::StateMachineEvent,
             _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,
             _ => Self::None,
         }

@@ -472,21 +472,13 @@ impl Compiler {
                 // `debug()` signals through a sentinel `Value` that the
                 // tree-walker recognises in a statement position and this
                 // engine has no handling for: it evaluated the call and popped
-                // the result, so the breakpoint never fired. Refuse it, so the
-                // handler falls back to the interpreter — which also supplies
-                // the captured environment the REPL needs.
-                //
-                // `next` was the other sentinel. It is compiled natively now
-                // (see `is_builtin_next`), as the jump it means, so it is
-                // refused *here* only in an expression position — `let x =
-                // next` — where it is not control flow and there is nothing
-                // sensible to emit.
-                //
-                // Reached only for a *global*, and a user-declared one is in
-                // `known_globals`, so a program's own `let debug = 42`
-                // compiles. Without that check a plausible variable name would
-                // demote a handler for no reason.
-                if (name == "next" || name == "debug")
+                // `next` as a statement compiles natively as a jump (see
+                // `is_builtin_next`), so it is refused *here* only in an
+                // expression position (`let x = next`) where it is not control
+                // flow. `debug()` as an expression returns `Value::Breakpoint`
+                // directly via the builtin, and as a statement emits
+                // `Op::DebugBreak`.
+                if name == "next"
                     && !self.program_globals.borrow().contains(name.as_str())
                 {
                     return Err(CompileError::new(

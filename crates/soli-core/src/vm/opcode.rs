@@ -258,6 +258,18 @@ pub enum Op {
     ConstField(u16),
     /// Add a static const field to a class. Name from constant index.
     StaticConstField(u16),
+    /// Duplicate the value directly beneath the top of the stack:
+    /// `[..., a, b] -> [..., a, b, a]`. Used by class-level DSL calls to
+    /// prepend the class as arg 0 after evaluating the callee.
+    DupSecond,
+    /// `translate "title", "body"` inside a Model subclass body. Pops `argc`
+    /// field names, peeks the class underneath, registers them on the model
+    /// registry, and leaves the class on the stack.
+    ClassTranslate(u8),
+    /// `state_machine :field do ... end` inside a class body. Pops `block` and
+    /// `field`, peeks the class underneath, runs the builder block on the VM,
+    /// finalises the state machine on the class, and leaves the class on stack.
+    StateMachine,
 
     // --- Exceptions ---
     /// Begin a try block. Operands: catch_offset, finally_offset.

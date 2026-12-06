@@ -1423,6 +1423,7 @@ impl Vm {
             NativeSpecial::WithTenant => return self.call_with_tenant_block(args, span),
             NativeSpecial::WithRole => return self.call_with_role_block(args, span),
             NativeSpecial::AcrossTenants => return self.call_across_tenants_block(args, span),
+            NativeSpecial::StateMachineEvent => return self.call_sm_event_block(args, span),
             _ => {}
         }
         // `Xml.build(…) do |root| … end`, `node.add(…) do |child| … end`.
@@ -1702,6 +1703,50 @@ impl Vm {
             general,
         )?;
         self.push(result);
+        Ok(())
+    }
+
+    fn call_sm_event_block(
+        &mut self,
+        args: Vec<Value>,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        use crate::interpreter::builtins::model::state_machine as sm;
+        if !sm::builder_active() {
+            return Err(RuntimeError::General {
+                message: "event(:name) { … } can only be used inside a state_machine block"
+                    .to_string(),
+                span,
+            });
+        }
+        if args.len() != 2 {
+            return Err(RuntimeError::type_error(
+                format!("event takes a name and a block, got {} arguments", args.len()),
+                span,
+            ));
+        }
+        let mut iter = args.into_iter();
+        let name_val = iter.next().unwrap();
+        let block = iter.next().unwrap();
+        let event_name = match name_val {
+            Value::Symbol(s) | Value::String(s) => s.to_string(),
+            other => {
+                return Err(RuntimeError::type_error(
+                    format!("event expects a name symbol, got {}", other.type_name()),
+                    span,
+                ));
+            }
+        };
+        if !Self::is_callable_block(&block) {
+            return Err(RuntimeError::type_error(
+                "event expects a block".to_string(),
+                span,
+            ));
+        }
+        sm::begin_event(event_name).map_err(|e| RuntimeError::General { message: e, span })?;
+        self.invoke_callable(block, &[], span)?;
+        sm::end_event().map_err(|e| RuntimeError::General { message: e, span })?;
+        self.push(Value::Null);
         Ok(())
     }
 
@@ -2335,10 +2380,29 @@ impl Vm {
     fn run_sm_closure_vm(
         &mut self,
         inst: &Rc<RefCell<Instance>>,
-        closure: &Rc<Function>,
+        closure: &Value,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        crate::interpreter::Interpreter::for_bound_body().run_sm_closure(inst, closure, span)
+        match closure {
+            Value::VmClosure(vm_closure) => {
+                let class = inst.borrow().class.clone();
+                let receiver = Value::Instance(inst.clone());
+                self.run_to_completion(|vm| {
+                    vm.push(receiver);
+                    vm.push_method_frame(vm_closure.clone(), 0, Some(class))
+                })
+            }
+            Value::Function(_) => {
+                crate::interpreter::Interpreter::for_bound_body().run_sm_closure(inst, closure, span)
+            }
+            other => Err(RuntimeError::type_error(
+                format!(
+                    "state machine closure must be a function, got {}",
+                    other.type_name()
+                ),
+                span,
+            )),
+        }
     }
 
     /// State-machine event/predicate on a model instance (`pay`, `pay!`,
@@ -5274,6 +5338,7 @@ end
             "for i in [1, 2] { debug }",                     // sentinel builtin
             "for i in [1, 2] { try { break } catch e { } }", // break under a try
             "let r = [[y for y in [1, 2]]]",                 // comprehension as a sub-expression
+            "let x = next",                                  // sentinel builtin in expression position
         ];
         let body_src = candidates
             .iter()

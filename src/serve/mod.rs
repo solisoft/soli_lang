@@ -2015,27 +2015,25 @@ fn worker_loop(
         ));
     }
 
-    // Create VM for production mode (bytecode execution for handler calls)
-    let mut vm: Option<crate::vm::Vm> = if !dev_mode {
+    // Create VM for bytecode execution in both production and dev modes.
+    // In production we pre-compile every route handler up front (`warm_vm_handlers`)
+    // so the first request pays no compile cost; in dev mode we skip warming
+    // and compile lazily on first hit so boot and hot-reload stay instant.
+    let mut vm: Option<crate::vm::Vm> = {
         let mut vm = crate::vm::Vm::new();
-        // Copy all globals from interpreter environment into VM
-        // This includes all native builtins, classes, and user-defined functions
+        // Copy all globals from interpreter environment into VM.
+        // This includes all native builtins, classes, and user-defined functions.
         let all_globals = interpreter.environment.borrow().get_all_bindings();
         for (name, value) in all_globals {
             vm.globals.insert(name, value);
         }
-        // Warm the worker: pre-compile every handler function to bytecode now,
-        // before this worker accepts traffic. Otherwise each handler is
-        // JIT-compiled lazily on its FIRST request, so the first hit to every
-        // route pays a one-time compile cost — felt as a "cold start", and
-        // paid again per worker (round-robin) and after any worker restart.
         boot_trace(&format!("worker {worker_id}: vm globals copied"));
         crate::template::vm_template::set_worker_globals(&vm.globals);
-        warm_vm_handlers(worker_id, &vm);
-        boot_trace(&format!("worker {worker_id}: handlers compiled"));
+        if !dev_mode {
+            warm_vm_handlers(worker_id, &vm);
+            boot_trace(&format!("worker {worker_id}: handlers compiled"));
+        }
         Some(vm)
-    } else {
-        None
     };
 
     // `SOLI_COROUTINES=1`: each request on a coroutine of its own, so one
@@ -2126,6 +2124,7 @@ fn worker_loop(
             || current_helpers != last_helpers_version
             || current_models != last_models_version
             || current_jobs != last_jobs_version;
+        let routes_changed = current_routes != last_routes_version;
         // A failure settled as the app's own was about the old code: the
         // new code is re-run once before it is trusted to fail the same way.
         if code_changed {
@@ -2169,21 +2168,11 @@ fn worker_loop(
             if let Err(e) = define_routes_dsl(interpreter) {
                 eprintln!("Worker {}: Error redefining routes DSL: {}", worker_id, e);
             }
-            // Update VM globals after controller reload
-            if let Some(ref mut vm) = vm {
-                let all_globals = interpreter.environment.borrow().get_all_bindings();
-                for (name, value) in all_globals {
-                    vm.globals.insert(name, value);
-                }
-                crate::template::vm_template::set_worker_globals(&vm.globals);
-                // Re-warm so the reloaded handlers come back hot instead of
-                // cold on their next request.
-                warm_vm_handlers(worker_id, vm);
-            }
         }
 
         if current_middleware != last_middleware_version {
             last_middleware_version = current_middleware;
+            middleware::reset_vm_state();
             // Clear and reload middleware
             if let Err(e) = load_middleware(interpreter, &middleware_dir) {
                 eprintln!("Worker {}: Error reloading middleware: {}", worker_id, e);
@@ -2225,14 +2214,6 @@ fn worker_loop(
             if let Some(app_dir) = _models_dir.parent() {
                 app_loader::load_subscribers(worker_id, interpreter, app_dir);
             }
-            // Update VM globals so production-mode bytecode sees reloaded job classes
-            if let Some(ref mut vm) = vm {
-                let all_globals = interpreter.environment.borrow().get_all_bindings();
-                for (name, value) in all_globals {
-                    vm.globals.insert(name, value);
-                }
-                crate::template::vm_template::set_worker_globals(&vm.globals);
-            }
         }
 
         if current_views != last_views_version {
@@ -2269,6 +2250,24 @@ fn worker_loop(
                 &mut last_locales_version,
                 &routes_file,
             );
+        }
+
+        // Resync VM globals and clear per-worker demotions whenever any code
+        // or routes file reloaded so controllers, models, helpers, middleware,
+        // jobs, and named route helpers are immediately visible to bytecode.
+        if code_changed || routes_changed {
+            if let Some(ref mut vm) = vm {
+                vm.globals.clear();
+                let all_globals = interpreter.environment.borrow().get_all_bindings();
+                for (name, value) in all_globals {
+                    vm.globals.insert(name, value);
+                }
+                vm.failed_handlers.clear();
+                crate::template::vm_template::set_worker_globals(&vm.globals);
+                if !dev_mode {
+                    warm_vm_handlers(worker_id, vm);
+                }
+            }
         }
 
         // Drain all pending events non-blockingly before sleeping
@@ -5446,6 +5445,28 @@ fn call_handler(
                             vm.reset();
                             return resp;
                         }
+                        // A `debug()` breakpoint is intentional: render the
+                        // debug page directly without demoting or re-running.
+                        if err.is_breakpoint() {
+                            vm.reset();
+                            let stack_trace: Vec<String> = err
+                                .breakpoint_stack_trace()
+                                .map(|st| st.to_vec())
+                                .unwrap_or_default();
+                            let request_id = Uuid::new_v4().to_string();
+                            return error_response::handler_failure(
+                                dev_mode,
+                                interpreter,
+                                request_data,
+                                &err.to_string(),
+                                &stack_trace,
+                                err.breakpoint_env_json(),
+                                &request_id,
+                                true,
+                                Some(&err.exception_type()),
+                                err.code(),
+                            );
+                        }
                         // The handler budget ran out: not a VM gap. A re-run
                         // on the tree-walker would start the request over
                         // past its deadline, and demoting would move the
@@ -5459,6 +5480,19 @@ fn call_handler(
                         if verdict.demotes() {
                             vm.failed_handlers.insert(handler_name.to_string());
                         }
+                        let vm_error_ctx = if !verdict.reruns() {
+                            let stack_trace = err
+                                .breakpoint_stack_trace()
+                                .map(|st| st.to_vec())
+                                .unwrap_or_else(|| vm.debug_stack_trace());
+                            let env_json = err
+                                .breakpoint_env_json()
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| vm.serialize_environment_for_debug());
+                            Some((stack_trace, env_json))
+                        } else {
+                            None
+                        };
                         vm.reset();
                         if !timed_out {
                             if let Some(resp) =
@@ -5469,15 +5503,15 @@ fn call_handler(
                         }
                         // A timeout, or an error both engines were seen to
                         // raise: the VM's error is the answer.
-                        if !verdict.reruns() {
+                        if let Some((stack_trace, env_json)) = vm_error_ctx {
                             let request_id = Uuid::new_v4().to_string();
                             return error_response::handler_failure(
                                 dev_mode,
                                 interpreter,
                                 request_data,
                                 &err.to_string(),
-                                &[],
-                                None,
+                                &stack_trace,
+                                Some(&env_json),
                                 &request_id,
                                 false,
                                 Some(&err.exception_type()),
@@ -5833,6 +5867,7 @@ fn with_action_frame(
     class: &crate::interpreter::value::Class,
     method_name: &str,
     method: &crate::interpreter::value::Function,
+    vm_env_json: Option<String>,
 ) -> RuntimeError {
     if err.breakpoint_stack_trace().is_some() {
         return err;
@@ -5846,7 +5881,7 @@ fn with_action_frame(
     );
     let stack_trace = interpreter.get_stack_trace();
     interpreter.pop_frame();
-    let env_json = interpreter.serialize_environment_for_debug();
+    let env_json = vm_env_json.unwrap_or_else(|| interpreter.serialize_environment_for_debug());
     RuntimeError::with_env_from(&err, env_json, stack_trace)
 }
 
@@ -5899,15 +5934,16 @@ fn call_class_method(
                         return Ok(result);
                     }
                     Err(err) => {
-                        // Deliberate 404/403/halt: the caller maps it to the
-                        // response. No demotion, no re-run (see above).
-                        if raised_response(&err).is_some() {
+                        // Deliberate 404/403/halt or `debug()` breakpoint: the
+                        // caller renders it directly. No demotion, no re-run.
+                        if raised_response(&err).is_some() || err.is_breakpoint() {
                             vm.reset();
                             return Err(err);
                         }
                         // The handler budget ran out (see `call_handler`):
                         // no demotion, no re-run on the tree-walker.
                         if crate::interpreter::deadline::exhausted() {
+                            let vm_env = Some(vm.serialize_environment_for_debug());
                             vm.reset();
                             return Err(with_action_frame(
                                 interpreter,
@@ -5915,6 +5951,7 @@ fn call_class_method(
                                 class,
                                 method_name,
                                 &method,
+                                vm_env,
                             ));
                         }
                         // Demoted now only when the VM refused the action or
@@ -5924,6 +5961,11 @@ fn call_class_method(
                         if verdict.demotes() {
                             vm.failed_handlers.insert(handler_key);
                         }
+                        let vm_env = if !verdict.reruns() {
+                            Some(vm.serialize_environment_for_debug())
+                        } else {
+                            None
+                        };
                         vm.reset();
                         // Written already — re-running the action on the
                         // tree-walker would repeat the write (see
@@ -5936,6 +5978,7 @@ fn call_class_method(
                                 class,
                                 method_name,
                                 &method,
+                                vm_env,
                             ));
                         }
                     }
@@ -6073,9 +6116,12 @@ fn run_hook_on_vm(
         Ok(value) => return Some(Ok(value)),
         Err(err) => err,
     };
-    // A deliberate response, or the handler budget ran out (see
+    // A deliberate response, breakpoint, or handler budget exhaustion (see
     // `call_handler`): no demotion, no re-run on the tree-walker.
-    if raised_response(&err).is_some() || crate::interpreter::deadline::exhausted() {
+    if raised_response(&err).is_some()
+        || err.is_breakpoint()
+        || crate::interpreter::deadline::exhausted()
+    {
         return Some(Err(err));
     }
     // The line tells two hooks of one kind on a controller apart.

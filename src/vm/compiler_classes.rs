@@ -161,18 +161,11 @@ impl Compiler {
             }
         }
 
-        // A model's class-level calls (`belongs_to("user")`, `validates`,
-        // `state_machine`…) take the class as their first argument and some
-        // run blocks with the interpreter (`execute_class_level_calls`): this
-        // compiler called them bare ("Expected class as first argument",
-        // #631). Such a class is declared by the tree-walker, as under
-        // `soli serve`.
-        if !decl.class_statements.is_empty() {
-            return Err(crate::error::CompileError::new(
-                "class-level calls (belongs_to, validates, …) are declared by the interpreter",
-                crate::span::Span::new(0, 0, line, 0),
-            ));
-        }
+        // Class-level DSL calls (`belongs_to`, `validates`, `column`,
+        // `enum_field`, `translate`, `state_machine`…), matching the
+        // tree-walker's `execute_class_level_calls`. The class sits on top of
+        // the stack throughout.
+        self.compile_class_statements(&decl.class_statements, decl.superclass.is_some())?;
 
         self.compile_attribute_types(decl, line)?;
 
@@ -477,6 +470,105 @@ impl Compiler {
             self.emit(Op::Pop, line);
         }
         self.end_scope(line);
+        Ok(())
+    }
+
+    /// Compile class-body DSL calls (`validates`, `belongs_to`, `has_many`,
+    /// `column`, `enum_field`, `translate`, `state_machine`…), matching the
+    /// tree-walker's `execute_class_level_calls`.
+    ///
+    /// Expects the class value on top of the stack and leaves it there.
+    fn compile_class_statements(
+        &mut self,
+        stmts: &[crate::ast::Stmt],
+        has_superclass: bool,
+    ) -> CompileResult<()> {
+        use crate::ast::expr::{Argument, ExprKind};
+        use crate::ast::stmt::StmtKind;
+
+        for stmt in stmts {
+            let line = stmt.span.line as usize;
+            if let StmtKind::Expression(expr) = &stmt.kind {
+                if let ExprKind::Call { callee, arguments } = &expr.kind {
+                    if let ExprKind::Variable(fname) = &callee.kind {
+                        if has_superclass && (fname == "translate" || fname == "translates") {
+                            let all_positional = arguments
+                                .iter()
+                                .all(|a| matches!(a, Argument::Positional(_)));
+                            if all_positional && arguments.len() <= u8::MAX as usize {
+                                for arg in arguments {
+                                    if let Argument::Positional(e) = arg {
+                                        self.compile_expr(e)?;
+                                    }
+                                }
+                                self.emit(Op::ClassTranslate(arguments.len() as u8), line);
+                                continue;
+                            }
+                        }
+                        if fname == "state_machine" {
+                            let block = arguments.iter().find_map(|a| match a {
+                                Argument::Block(e) => Some(e),
+                                Argument::Positional(e)
+                                    if matches!(e.kind, ExprKind::Lambda { .. }) =>
+                                {
+                                    Some(e)
+                                }
+                                _ => None,
+                            });
+                            let field = arguments.iter().find_map(|a| match a {
+                                Argument::Positional(e)
+                                    if !matches!(e.kind, ExprKind::Lambda { .. }) =>
+                                {
+                                    Some(e)
+                                }
+                                _ => None,
+                            });
+                            if let (Some(field_expr), Some(block_expr)) = (field, block) {
+                                self.compile_expr(field_expr)?;
+                                self.compile_expr(block_expr)?;
+                                self.emit(Op::StateMachine, line);
+                                continue;
+                            }
+                        }
+                    }
+
+                    // Generic class-level DSL call: evaluate callee, duplicate
+                    // the class underneath as arg 0, evaluate positional args,
+                    // pack any named args into a trailing hash, call, pop result.
+                    self.compile_expr(callee)?;
+                    self.emit(Op::DupSecond, line);
+                    let mut argc: usize = 1;
+                    let mut named_args = Vec::new();
+                    for arg in arguments {
+                        match arg {
+                            Argument::Positional(e) => {
+                                self.compile_expr(e)?;
+                                argc += 1;
+                            }
+                            Argument::Named(named) => {
+                                named_args.push(named);
+                            }
+                            Argument::Block(e) => {
+                                self.compile_expr(e)?;
+                                argc += 1;
+                            }
+                        }
+                    }
+                    if !named_args.is_empty() {
+                        for named in &named_args {
+                            self.emit_constant(Constant::String(named.name.clone().into()), line);
+                            self.compile_expr(&named.value)?;
+                        }
+                        self.emit(Op::Hash(named_args.len() as u16), line);
+                        argc += 1;
+                    }
+                    self.emit(Op::Call(argc as u8), line);
+                    self.emit(Op::Pop, line);
+                    continue;
+                }
+            }
+            self.compile_stmt(stmt)?;
+        }
         Ok(())
     }
 

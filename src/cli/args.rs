@@ -1090,7 +1090,7 @@ pub fn print_usage() {
     eprintln!("  soli test --require-assertions  Fail any test that makes no assertion");
     eprintln!("  soli test --strict            Fail a run that passes without checking anything");
     eprintln!("  soli test --max-pending N     Fail when more than N tests did not run");
-    eprintln!("  soli test --engine vm         Run tests on the VM, as production does");
+    eprintln!("  soli test --engine tree       Run tests on the tree-walker instead of the VM");
     eprintln!("  soli test --watch             Rerun the suite whenever a .sl/.slv file changes");
     eprintln!("  soli test --browser           Also run browser specs (needs Chrome)");
     eprintln!("  soli test --profile           Profile the specs; hottest functions on stderr");
@@ -3156,7 +3156,7 @@ pub fn parse_args() -> Options {
                 let mut fail_fast = false;
                 let mut require_assertions = false;
                 let mut strict: Option<bool> = None;
-                let mut engine = TestEngine::Tree;
+                let mut engine = TestEngine::Vm;
                 let mut known_failures: Option<String> = None;
                 let mut max_pending: Option<usize> = None;
                 let mut watch = false;

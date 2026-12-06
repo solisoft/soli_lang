@@ -404,8 +404,10 @@ const TELLS_THE_ENGINES_APART: &str = "describe(\"engine\") do\n  test(\"is the 
 fn the_engine_flag_runs_the_specs_on_that_engine() -> TestResult {
     let dir = tempfile::tempdir()?;
     write_app(dir.path(), TELLS_THE_ENGINES_APART)?;
+    // Default engine is the VM.
     let (code, text) = soli_test(dir.path(), &["--strict"])?;
-    assert_eq!(code, 0, "{text}");
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("2 tests, 1 failed"), "{text}");
     let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "tree"])?;
     assert_eq!(code, 0, "{text}");
     let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
@@ -487,10 +489,14 @@ fn an_engine_divergence_in_the_application_fails_a_vm_run() -> TestResult {
         dir.path().join("app/models/runs.sl"),
         "class Runs\n  static count: Int = 0\nend\n",
     )?;
+    // Default engine is the VM, so engine divergence fails `--strict` too.
+    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("engine divergence"), "{text}");
     let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
     assert_eq!(code, 1, "{text}");
     assert!(text.contains("engine divergence"), "{text}");
-    let (code, text) = soli_test(dir.path(), &["--strict"])?;
+    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "tree"])?;
     assert_eq!(code, 0, "{text}");
     Ok(())
 }

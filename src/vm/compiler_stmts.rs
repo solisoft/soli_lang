@@ -47,8 +47,10 @@ impl Compiler {
                 // produces (`next` bare, via zero-arg auto-invoke, and
                 // `next()`). A local or a user-declared global of that name is
                 // an ordinary variable and is left alone.
-                // `debug()` under a debugger: a breakpoint in the source.
-                if self.debugger && self.is_builtin_named(expr, "debug") {
+                // `debug` / `debug()` as a statement: pauses a connected step
+                // debugger, or raises `RuntimeError::Breakpoint` with the
+                // frame's locals for the dev error page.
+                if self.is_builtin_named(expr, "debug") {
                     self.emit(Op::DebugBreak, line);
                     return Ok(());
                 }

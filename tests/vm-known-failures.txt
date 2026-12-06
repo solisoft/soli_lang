@@ -2,24 +2,5 @@
 # grouped by the card that owns the difference. The list only shrinks: a test
 # that passes, or no longer exists, fails the run until its line is removed.
 # A new difference between the engines is fixed, not added here.
-
-# Decided (#1166): refused by the VM's compiler, before anything runs — the
-# model DSL in a class declared inside a function, and `debug`. A script and a
-# served action run on the tree-walker instead.
-tests/builtins/core_spec.sl :: debug returns a Breakpoint value
-tests/builtins/model_columnar_spec.sl :: Columnar DSL validation (no DB) column DSL rejects unknown column types at class-body time
-tests/builtins/model_lifecycle_spec.sl :: schema DSL columnar and column column rejects an unknown type at load time
-tests/builtins/model_lifecycle_spec.sl :: schema DSL enum_field and state_machine enum_field demands an enum class as its second argument
-tests/builtins/model_lifecycle_spec.sl :: schema DSL fulltext_index requires at least one field
-tests/builtins/model_lifecycle_spec.sl :: schema DSL table rejects an unusable SQL identifier at load time
-tests/builtins/model_lifecycle_spec.sl :: schema DSL timeseries rejects an unknown option at load time
-tests/builtins/model_validation_rules_spec.sl :: validates options are strict a misspelt option raises when the class loads
-tests/builtins/model_validation_rules_spec.sl :: validates options are strict a wrong-typed option value raises when the class loads
-tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a machine without `initial` raises
-tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a machine without a matching enum_field raises
-tests/builtins/state_machine_spec.sl :: state machine checks when the model loads a state from another enum raises
-
-# Decided (#1168): on the VM a name first assigned in an `if`/`while` body or a
-# bare block is readable after it (www/docs/soli-language.md).
-tests/language/scope_spec.sl :: Scope branches a name first assigned in an if body is gone after it
-tests/language/scope_spec.sl :: Scope nested blocks a name first assigned inside is gone after the block
+#
+# Currently empty: every spec passes on the VM.

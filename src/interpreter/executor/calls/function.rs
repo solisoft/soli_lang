@@ -2000,9 +2000,21 @@ impl Interpreter {
     pub(crate) fn run_sm_closure(
         &mut self,
         inst: &Rc<RefCell<Instance>>,
-        closure: &Rc<crate::interpreter::value::Function>,
+        closure: &Value,
         span: Span,
     ) -> RuntimeResult<Value> {
+        let closure = match closure {
+            Value::Function(f) => f,
+            other => {
+                return Err(RuntimeError::type_error(
+                    format!(
+                        "state machine closure must be a function, got {}",
+                        other.type_name()
+                    ),
+                    span,
+                ));
+            }
+        };
         let mut bound_env = Environment::for_call(closure.closure.clone());
         bound_env.define("this".to_string(), Value::Instance(inst.clone()));
         bound_env.define("self".to_string(), Value::Instance(inst.clone()));

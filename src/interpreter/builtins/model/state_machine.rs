@@ -36,7 +36,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::interpreter::value::{Class, Function, HashKey, Instance, NativeFunction, Value};
+use crate::interpreter::value::{Class, HashKey, Instance, NativeFunction, Value};
 
 use super::registry::{get_enum_fields, get_state_machines};
 
@@ -108,7 +108,7 @@ impl StateMachineDef {
 struct EventBuilder {
     name: String,
     transitions: Vec<TransitionDef>,
-    guard: Option<Rc<Function>>,
+    guard: Option<Value>,
 }
 
 struct StateMachineBuilder {
@@ -116,8 +116,8 @@ struct StateMachineBuilder {
     initial: Option<String>,
     events: Vec<EventBuilder>,
     current_event: Option<EventBuilder>,
-    before: Vec<(String, Rc<Function>)>,
-    after: Vec<(String, Rc<Function>)>,
+    before: Vec<(String, Value)>,
+    after: Vec<(String, Value)>,
 }
 
 impl StateMachineBuilder {
@@ -134,9 +134,9 @@ impl StateMachineBuilder {
 }
 
 /// Guard closures keyed by `(class, event)`.
-type GuardMap = HashMap<(String, String), Rc<Function>>;
+type GuardMap = HashMap<(String, String), Value>;
 /// before/after-transition hooks keyed by `(class, to_tag)`.
-type HookMap = HashMap<(String, String), Vec<Rc<Function>>>;
+type HookMap = HashMap<(String, String), Vec<Value>>;
 
 thread_local! {
     /// Stack of state machines currently being built (one frame per active
@@ -234,9 +234,9 @@ fn extract_tags(v: &Value) -> Result<Vec<String>, String> {
     }
 }
 
-fn as_function(v: &Value) -> Result<Rc<Function>, String> {
+fn as_callable(v: &Value) -> Result<Value, String> {
     match v {
-        Value::Function(f) => Ok(f.clone()),
+        Value::Function(_) | Value::VmClosure(_) => Ok(v.clone()),
         other => Err(format!("expected a function, got {}", other.type_name())),
     }
 }
@@ -310,7 +310,7 @@ fn record_transition(args: &[Value]) -> Result<Value, String> {
 
 /// `guard fn() { ... }` — a predicate run with `this` bound to the instance.
 fn record_guard(args: &[Value]) -> Result<Value, String> {
-    let func = as_function(
+    let func = as_callable(
         args.first()
             .ok_or_else(|| "guard(fn) expects a function".to_string())?,
     )?;
@@ -331,7 +331,7 @@ fn record_hook(args: &[Value], after: bool) -> Result<Value, String> {
     if args.len() != 2 {
         return Err(format!("{}(to_state, fn) expects two arguments", label));
     }
-    let func = as_function(args.last().unwrap())?;
+    let func = as_callable(args.last().unwrap())?;
     let to_tag = match &args[0] {
         Value::Hash(h) => {
             let h = h.borrow();
@@ -550,7 +550,7 @@ pub fn abort_builder() {
 // Runtime lookups (used by the dispatch helpers in `executor`).
 // ---------------------------------------------------------------------------
 
-pub fn lookup_guard(class_name: &str, event: &str) -> Option<Rc<Function>> {
+pub fn lookup_guard(class_name: &str, event: &str) -> Option<Value> {
     SM_GUARDS.with(|m| {
         m.borrow()
             .get(&(class_name.to_string(), event.to_string()))
@@ -558,7 +558,7 @@ pub fn lookup_guard(class_name: &str, event: &str) -> Option<Rc<Function>> {
     })
 }
 
-pub fn lookup_before(class_name: &str, to_tag: &str) -> Vec<Rc<Function>> {
+pub fn lookup_before(class_name: &str, to_tag: &str) -> Vec<Value> {
     SM_BEFORE.with(|m| {
         m.borrow()
             .get(&(class_name.to_string(), to_tag.to_string()))
@@ -567,7 +567,7 @@ pub fn lookup_before(class_name: &str, to_tag: &str) -> Vec<Rc<Function>> {
     })
 }
 
-pub fn lookup_after(class_name: &str, to_tag: &str) -> Vec<Rc<Function>> {
+pub fn lookup_after(class_name: &str, to_tag: &str) -> Vec<Value> {
     SM_AFTER.with(|m| {
         m.borrow()
             .get(&(class_name.to_string(), to_tag.to_string()))

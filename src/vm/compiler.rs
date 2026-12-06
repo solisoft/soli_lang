@@ -1675,6 +1675,9 @@ fn stack_effect(op: Op) -> i32 {
         Implements(_) | Abstract | InterfaceParent(_, _) => 0,
         Inherit | Include | Extend | Method(_) | StaticMethod(_) | Field(_) | StaticField(_)
         | ConstField(_) | StaticConstField(_) => -1,
+        DupSecond => 1,
+        ClassTranslate(argc) => -(argc as i32),
+        StateMachine => -2,
         New(argc) => -(argc as i32),
         // Exceptions.
         TryBegin(_, _) | TryEnd | ForceFuture | CatchMatch(_, _) | PopHandler => 0,
@@ -4447,6 +4450,7 @@ mod stack_effect_tests {
             (&[], Class(KEY)),
             (&[Class(KEY)], Implements(STR)),
             (&[Class(KEY)], Abstract),
+            (&[Constant(INT), Constant(STR)], DupSecond),
             (&[], InterfaceParent(STR, STR)),
             (&[Constant(INT)], Print(1)),
             (&[Constant(JSON)], JsonParse),

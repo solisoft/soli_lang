@@ -728,30 +728,13 @@ fn log_engine(choice: &str) {
 /// Only `soli serve` can take a request back and replay it on the
 /// interpreter; a script that hit one halfway would stop with an error after
 /// doing half its work. So it is decided before anything runs, from the
-/// source: the class-body DSL (`validates`, `state_machine`, callbacks…), which
-/// the VM compiles as plain calls, and `subscribe` with a block. The name
-/// counts whether the program uses it after a `.` or bare, and whether or not
-/// the program binds it somewhere itself: one set of names for the whole
-/// program cannot tell a `def subscribe(topic)` in one function from the
-/// global `subscribe` in another, and a wrong guess stopped the script
-/// halfway, after its side effects, instead of costing speed.
+/// source: `subscribe` with a block. The name counts whether the program uses
+/// it after a `.` or bare, and whether or not the program binds it somewhere
+/// itself.
 pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
     use ast::expr::ExprKind;
-    use ast::stmt::StmtKind;
 
-    let mut reason: Option<String> = None;
-    let mut on_stmt = |stmt: &ast::Stmt| {
-        if reason.is_some() {
-            return;
-        }
-        if let StmtKind::Class(class) = &stmt.kind {
-            if let Some(name) = class_body_dsl(class) {
-                // The VM compiles a class body's DSL calls as plain calls:
-                // `validates(...)` would miss the class it declares on.
-                reason = Some(format!("a class-body `{name}`"));
-            }
-        }
-    };
+    let mut on_stmt = |_stmt: &ast::Stmt| {};
     let mut found: Option<String> = None;
     let mut on_expr = |expr: &ast::Expr| {
         if found.is_some() {
@@ -768,30 +751,7 @@ pub fn tree_walker_reason(program: &ast::Program) -> Option<String> {
         }
     };
     ast::walk::walk_program(program, &mut on_stmt, &mut on_expr);
-    reason.or(found)
-}
-
-/// The first class-body DSL call of `class` or of a class nested in it.
-fn class_body_dsl(class: &ast::stmt::ClassDecl) -> Option<&str> {
-    class
-        .class_statements
-        .iter()
-        .find_map(class_body_call)
-        .or_else(|| class.nested_classes.iter().find_map(class_body_dsl))
-}
-
-/// The function a class-body statement calls (`validates`, `has_many`…).
-fn class_body_call(stmt: &ast::Stmt) -> Option<&str> {
-    match &stmt.kind {
-        ast::stmt::StmtKind::Expression(expr) => match &expr.kind {
-            ast::expr::ExprKind::Call { callee, .. } => match &callee.kind {
-                ast::expr::ExprKind::Variable(name) => Some(name.as_str()),
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
-    }
+    found
 }
 
 /// A bare name the tree-walker would call and the VM would not: a builtin

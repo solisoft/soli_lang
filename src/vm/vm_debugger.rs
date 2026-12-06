@@ -84,12 +84,12 @@ impl Vm {
                 } else {
                     chunk.lines.get(ip).copied().unwrap_or(0) as u32
                 };
-                let name = if index == 0 {
-                    "<main>".to_string()
-                } else if proto.name.is_empty() {
-                    "<anonymous>".to_string()
-                } else {
+                let name = if !proto.name.is_empty() {
                     proto.name.clone()
+                } else if index == 0 {
+                    "<main>".to_string()
+                } else {
+                    "<anonymous>".to_string()
                 };
                 // Slots live at `ip`: per slot, the latest local that starts
                 // at or before it and has not ended.
@@ -114,6 +114,9 @@ impl Vm {
                 let mut values: Vec<(String, Value)> = by_slot
                     .into_iter()
                     .filter_map(|(slot, (_, name))| {
+                        if name.starts_with("__") {
+                            return None;
+                        }
                         let at = frame.stack_base + slot as usize;
                         (at < limit)
                             .then(|| self.stack.get(at).cloned())
@@ -145,5 +148,69 @@ impl Vm {
             .collect();
         globals.sort_by(|a, b| a.0.cmp(&b.0));
         globals
+    }
+
+    /// Snapshot the active VM frame's locals and program globals as redacted
+    /// JSON for the dev error page and `debug()` breakpoints.
+    pub(crate) fn serialize_environment_for_debug(&self) -> String {
+        let line = self.current_span().line;
+        let mut vars: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+        for (name, val) in self.debugger_globals() {
+            vars.insert(name, val);
+        }
+        if let Some(top) = self.debugger_frames(line).into_iter().last() {
+            if let FrameScope::Values(locals) = top.scope {
+                for (name, val) in locals {
+                    vars.insert(name, val);
+                }
+            }
+        }
+        let mut map = serde_json::Map::new();
+        for (name, value) in vars {
+            if matches!(
+                value,
+                Value::Function(_)
+                    | Value::NativeFunction(_)
+                    | Value::Class(_)
+                    | Value::VmClosure(_)
+            ) {
+                continue;
+            }
+            let resolved = if value.is_future() {
+                match value.resolve() {
+                    Ok(v) => v,
+                    Err(e) => Value::String(format!("<future error: {e}>").into()),
+                }
+            } else {
+                value
+            };
+            let json_val = if crate::redaction::looks_sensitive(name.as_str()) {
+                serde_json::Value::String(crate::redaction::REDACTED.to_string())
+            } else {
+                let redacted = crate::redaction::redact_value_for_debug(&resolved);
+                crate::interpreter::value::value_to_json(&redacted)
+                    .unwrap_or_else(|_| serde_json::Value::String(redacted.to_string()))
+            };
+            map.insert(name, json_val);
+        }
+        serde_json::Value::Object(map).to_string()
+    }
+
+    /// Stack frames formatted for `debug()` / dev error pages, innermost first.
+    pub(crate) fn debug_stack_trace(&self) -> Vec<String> {
+        let line = self.current_span().line;
+        let frames = self.debugger_frames(line);
+        frames
+            .into_iter()
+            .rev()
+            .map(|f| {
+                let file = if f.file.is_empty() {
+                    "unknown"
+                } else {
+                    f.file.as_str()
+                };
+                format!("{} at {}:{}", f.name, file, f.line)
+            })
+            .collect()
     }
 }

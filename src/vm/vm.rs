@@ -4450,6 +4450,90 @@ impl Vm {
                         cls.static_fields.borrow_mut().insert(name, value);
                     }
                 }
+                Op::DupSecond => {
+                    let val = self.stack[self.stack.len() - 2].clone();
+                    self.stack.push(val);
+                }
+                Op::ClassTranslate(argc) => {
+                    let span = self.current_span();
+                    let argc = argc as usize;
+                    let start = self.stack.len() - argc;
+                    let args: Vec<Value> = self.stack.drain(start..).collect();
+                    let class = self.stack.last().unwrap().clone();
+                    if let Value::Class(ref cls) = class {
+                        if cls.is_model_subclass() {
+                            if args.is_empty() {
+                                return Err(RuntimeError::type_error(
+                                    "translate requires at least one field name",
+                                    span,
+                                ));
+                            }
+                            for arg in &args {
+                                let field = match arg {
+                                    Value::String(s) | Value::Symbol(s) => s.to_string(),
+                                    other => {
+                                        return Err(RuntimeError::type_error(
+                                            format!(
+                                                "translate expects field names (strings or symbols), got {}",
+                                                other.type_name()
+                                            ),
+                                            span,
+                                        ));
+                                    }
+                                };
+                                crate::interpreter::builtins::model::register_translation(
+                                    &cls.name, &field,
+                                );
+                            }
+                        } else if let Some(callee) = self.globals.get("translate").cloned() {
+                            let mut call_args = Vec::with_capacity(args.len() + 1);
+                            call_args.push(class);
+                            call_args.extend(args);
+                            self.call_value_direct(callee, &call_args, span)?;
+                        }
+                    }
+                }
+                Op::StateMachine => {
+                    use crate::interpreter::builtins::model::state_machine as sm;
+                    let span = self.current_span();
+                    let block = self.stack.pop().unwrap();
+                    let field_val = self.stack.pop().unwrap();
+                    let class = self.stack.last().unwrap().clone();
+                    let Value::Class(cls) = class else {
+                        return Err(RuntimeError::type_error(
+                            "state_machine can only be declared inside a class",
+                            span,
+                        ));
+                    };
+                    let field = match field_val {
+                        Value::Symbol(s) | Value::String(s) => s.to_string(),
+                        other => {
+                            return Err(RuntimeError::type_error(
+                                format!(
+                                    "state_machine expects a field name symbol, got {}",
+                                    other.type_name()
+                                ),
+                                span,
+                            ));
+                        }
+                    };
+                    if !matches!(
+                        block,
+                        Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
+                    ) {
+                        return Err(RuntimeError::type_error(
+                            "state_machine expects a `do … end` block",
+                            span,
+                        ));
+                    }
+                    sm::push_builder(field);
+                    if let Err(e) = self.call_value_direct(block, &[], span) {
+                        sm::abort_builder();
+                        return Err(e);
+                    }
+                    sm::finalize(&cls.name)
+                        .map_err(|e| RuntimeError::General { message: e, span })?;
+                }
 
                 // --- Exceptions ---
                 Op::TryBegin(catch_offset, finally_offset) => {
@@ -4748,18 +4832,25 @@ impl Vm {
                     }
                 }
                 Op::DebugBreak => {
-                    if crate::debug::session::client_connected() {
+                    if crate::debug::active()
+                        && crate::debug::is_debuggee()
+                        && crate::debug::session::client_connected()
+                    {
                         self.debugger_break();
                     } else {
-                        // No editor attached (`soli serve --inspect` with
-                        // nobody connected): `debug()` does what it does
-                        // without a debugger, a stop that shows the dev page.
+                        // No editor attached: `debug()` stops and hands the
+                        // captured frame locals to the dev error page.
                         let span = self.current_span();
-                        return Err(RuntimeError::breakpoint(
-                            span,
-                            "{}".to_string(),
-                            vec![format!("debug() at line {}", span.line)],
-                        ));
+                        let env_json = self.serialize_environment_for_debug();
+                        let mut trace = self.debug_stack_trace();
+                        let file = self
+                            .frames
+                            .last()
+                            .and_then(|f| f.closure.proto.source_path.as_ref())
+                            .map(|p| p.to_string_lossy().to_string())
+                            .unwrap_or_else(|| "unknown".to_string());
+                        trace.insert(0, format!("debug() at {}:{}", file, span.line));
+                        return Err(RuntimeError::breakpoint(span, env_json, trace));
                     }
                 }
 
@@ -10786,20 +10877,20 @@ let x = Mailer.welcome()
     /// means, and this pins it.
     #[test]
     fn sentinel_builtins_survive_a_seeded_global_table() {
-        fn compile_seeded(source: &str) -> Result<(), crate::error::CompileError> {
+        fn compile_seeded(source: &str) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
             let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
             let program = Parser::new(tokens).parse().expect("parser error");
             // Mimic serve: seed with a global table that contains the builtins.
             let seeded = ["next", "debug", "print", "len"].map(str::to_string);
-            Compiler::compile_with_globals(&program, seeded).map(|_| ())
+            Compiler::compile_with_globals(&program, seeded)
         }
 
-        // `debug` is still refused even though it is in the seeded table.
-        let err = compile_seeded("for i in [1, 2] { debug }")
-            .expect_err("`debug` must be refused even when seeded as a global");
+        // `debug` compiles natively to `Op::DebugBreak` even when seeded.
+        let module = compile_seeded("for i in [1, 2] { debug }")
+            .expect("`debug` compiles natively when seeded");
         assert!(
-            err.to_string().contains("debug"),
-            "expected the debug refusal, got: {err}"
+            module.main.chunk.code.contains(&Op::DebugBreak),
+            "expected Op::DebugBreak in compiled loop"
         );
 
         // `next` still compiles as control flow, not as a variable read.
@@ -10824,22 +10915,27 @@ let x = Mailer.welcome()
     /// cost speed for nothing.
     #[test]
     fn test_vm_refuses_sentinel_builtin_but_not_user_globals() {
-        fn compile_src(source: &str) -> Result<(), crate::error::CompileError> {
+        fn compile_src(source: &str) -> Result<crate::vm::CompiledModule, crate::error::CompileError> {
             let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
             let program = Parser::new(tokens).parse().expect("parser error");
-            Compiler::compile(&program).map(|_| ())
+            Compiler::compile(&program)
         }
 
-        let err = compile_src("for i in [1, 2] { debug }")
-            .expect_err("the sentinel builtin must be refused");
-        assert!(
-            err.to_string().contains("debug"),
-            "expected the debug refusal, got: {err}"
-        );
+        // `debug` compiles natively as `Op::DebugBreak`, while a user-declared
+        // `debug` stays an ordinary variable.
+        let dbg_mod = compile_src("for i in [1, 2] { debug }")
+            .expect("`debug` compiles natively to Op::DebugBreak");
+        assert!(dbg_mod.main.chunk.code.contains(&Op::DebugBreak));
+
+        // `next` in expression position is still refused.
+        let err = compile_src("let x = next")
+            .expect_err("`next` in expression position must be refused");
+        assert!(err.to_string().contains("next"), "got: {err}");
 
         // A user-declared global or local of the same name is not the builtin.
-        compile_src("let debug = 42\nprint(debug + 1)")
+        let user_dbg = compile_src("let debug = 42\nprint(debug + 1)")
             .unwrap_or_else(|e| panic!("a global named `debug` must compile, got: {e}"));
+        assert!(!user_dbg.main.chunk.code.contains(&Op::DebugBreak));
         compile_src("fn f() { let debug = 1\n  return debug }")
             .unwrap_or_else(|e| panic!("a local named `debug` must compile, got: {e}"));
 

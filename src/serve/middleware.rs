@@ -786,6 +786,13 @@ fn demote_middleware(name: &str) {
     DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow_mut().insert(name.to_string()));
 }
 
+/// Clear per-worker middleware VM caches on hot reload so edited middleware
+/// is freshly classified and retried on the VM.
+pub(super) fn reset_vm_state() {
+    DEMOTED_MIDDLEWARE.with(|demoted| demoted.borrow_mut().clear());
+    TREE_WALKER_ONLY.with(|only| only.borrow_mut().clear());
+}
+
 thread_local! {
     /// Per middleware, whether it must keep running on the tree-walker (see
     /// `stays_on_tree_walker`). Worked out on its first request in a worker.
@@ -909,7 +916,9 @@ fn call_on_vm(
     vm.reset();
     match outcome {
         Ok(value) => VmAttempt::Done(Ok(value)),
-        Err(err) if super::raised_response(&err).is_some() => VmAttempt::Done(Err(err)),
+        Err(err) if super::raised_response(&err).is_some() || err.is_breakpoint() => {
+            VmAttempt::Done(Err(err))
+        }
         // The handler budget ran out: no demotion, no re-run on the
         // tree-walker (see `call_handler`).
         Err(err) if crate::interpreter::deadline::exhausted() => VmAttempt::Done(Err(err)),
