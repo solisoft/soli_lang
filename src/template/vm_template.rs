@@ -1322,11 +1322,12 @@ impl ViewVm {
         vm.check_return_types = true;
         vm.globals = WORKER_GLOBALS
             .with(|g| g.borrow().clone())
-            .unwrap_or_else(|| names.clone());
+            .unwrap_or_else(|| names.clone())
+            .into();
         // The worker's table has no form builder. Without these, `f.open()`
         // dies with "Undefined variable '_form_safe_url'" and every later
         // request pays a failed VM render before the tree-walker.
-        install_form_builder_globals(&mut vm.globals, &names);
+        install_form_builder_globals(vm.globals.as_map_mut(), &names);
         Box::new(ViewVm {
             vm,
             names,

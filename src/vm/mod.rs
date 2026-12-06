@@ -14,6 +14,8 @@ pub mod compiler_patterns;
 pub mod compiler_script_locals;
 pub mod compiler_stmts;
 pub mod disassembler;
+pub mod field_cache;
+pub mod global_cache;
 pub mod literal_list;
 pub mod method_cache;
 pub mod method_table;

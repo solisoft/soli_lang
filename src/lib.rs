@@ -387,7 +387,7 @@ impl MigrationSession {
         ) {
             let mut vm_instance = vm::Vm::new();
             vm_instance.check_return_types = true;
-            vm_instance.globals = self.preamble_globals.clone();
+            vm_instance.globals = self.preamble_globals.clone().into();
             interpreter::builtins::model::crud::clear_durable_commit();
             match vm_instance.execute(&module.main) {
                 Ok(_) => return Ok(()),

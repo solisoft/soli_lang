@@ -386,7 +386,7 @@ fn call_vm_block(
 ) -> Result<(), RuntimeError> {
     let mut vm = crate::vm::Vm::new();
     if let Some(globals) = snapshot {
-        vm.globals = globals.clone();
+        vm.globals = globals.clone().into();
     } else {
         let interp = Interpreter::new();
         for (name, value) in interp.environment.borrow().get_all_bindings() {

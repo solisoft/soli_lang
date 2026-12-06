@@ -136,8 +136,9 @@ pub enum HashKey {
     Null,
     Symbol(SoliStr),
     /// A value object (`Amount.new(500)`): equal by value, frozen, so it can
-    /// key a hash.
-    ValueObject(ValueObjectKey),
+    /// key a hash. Boxed so the variant stays pointer-sized (keeping `HashKey`
+    /// at 24 bytes instead of 56 bytes across every hash entry).
+    ValueObject(Box<ValueObjectKey>),
 }
 
 /// A value object used as a hash key: its class and its fields as
@@ -254,9 +255,9 @@ impl HashKey {
             Value::Bool(b) => Some(HashKey::Bool(*b)),
             Value::Null => Some(HashKey::Null),
             Value::Symbol(s) => Some(HashKey::Symbol(s.clone())),
-            Value::Instance(inst) if is_value_object_instance(inst) => {
-                ValueObjectKey::of(inst).map(HashKey::ValueObject)
-            }
+            Value::Instance(inst) if is_value_object_instance(inst) => ValueObjectKey::of(inst)
+                .map(Box::new)
+                .map(HashKey::ValueObject),
             // Floats are not hashable due to NaN != NaN issues
             _ => None,
         }
@@ -272,9 +273,9 @@ impl HashKey {
             Value::Bool(b) => Some(HashKey::Bool(b)),
             Value::Null => Some(HashKey::Null),
             Value::Symbol(s) => Some(HashKey::Symbol(s)),
-            Value::Instance(inst) if is_value_object_instance(&inst) => {
-                ValueObjectKey::of(&inst).map(HashKey::ValueObject)
-            }
+            Value::Instance(inst) if is_value_object_instance(&inst) => ValueObjectKey::of(&inst)
+                .map(Box::new)
+                .map(HashKey::ValueObject),
             _ => None,
         }
     }
@@ -2294,6 +2295,11 @@ pub struct Class {
     /// Memo for [`Class::restricted_method`]: always `Default::default()`
     /// outside this module.
     pub restricted_names_memo: RefCell<RestrictedNames>,
+    /// Shared monotonic field-name → slot-index layout for instances of this
+    /// class. Every instance of this class stores field `name` at the same
+    /// `slots[i]` index, enabling O(1) inline-cached reads and writes in the
+    /// VM without per-access hashing or per-instance key clones.
+    pub field_layout: Rc<RefCell<Rc<FieldLayout>>>,
 }
 
 /// [`Class::vm_plain_static_methods`]: plain-function bytecode for a class's
@@ -2576,6 +2582,7 @@ impl Default for Class {
             private_members: Rc::new(RefCell::new(HashSet::new())),
             protected_members: Rc::new(RefCell::new(HashSet::new())),
             restricted_names_memo: RefCell::default(),
+            field_layout: FieldLayout::new_cell(),
         }
     }
 }
@@ -2637,7 +2644,26 @@ impl Class {
             private_members: Rc::new(RefCell::new(HashSet::new())),
             protected_members: Rc::new(RefCell::new(HashSet::new())),
             restricted_names_memo: RefCell::default(),
+            field_layout: FieldLayout::new_cell(),
         }
+    }
+
+    /// The slot index assigned to instance field `name` on this class, if
+    /// any instance has written it yet. Monotonic: once assigned, the index
+    /// never changes for this class.
+    #[inline]
+    pub fn field_slot(&self, name: &str) -> Option<usize> {
+        self.field_layout.borrow().index.get(name).copied()
+    }
+
+    /// Return the slot index for instance field `name` on this class,
+    /// appending a new slot if this is the first time the class sees `name`.
+    #[inline]
+    pub fn ensure_field_slot(&self, name: &SoliStr) -> usize {
+        if let Some(&slot) = self.field_layout.borrow().index.get(name.as_str()) {
+            return slot;
+        }
+        FieldLayout::append_slot(&self.field_layout, name.clone())
     }
 
     /// Find a bytecode instance method in this class or its superclass chain.
@@ -3432,11 +3458,260 @@ impl Class {
 ///
 /// `fields` uses ahash (like globals and hash literals) — instance field
 /// probes happen on every member access, and the std default SipHash was
+/// Shared monotonic field-name → slot-index layout for instances of a [`Class`].
+///
+/// Slot indices are strictly append-only: once a field name is assigned slot
+/// `i` on a class, every instance of that class stores that field at `slots[i]`
+/// forever. Layouts are immutable once built and shared via `Rc<FieldLayout>`,
+/// so `FieldMap::iter()` / `keys()` yield `&SoliStr` directly with no `RefCell`
+/// borrow and no per-instance key allocations.
+#[derive(Debug, Clone)]
+pub struct FieldLayout {
+    pub names: Vec<SoliStr>,
+    pub index: HashMap<SoliStr, usize, AHasher>,
+}
+
+impl FieldLayout {
+    /// Thread-local empty layout so classes that never construct instances pay
+    /// zero heap allocation.
+    pub fn empty_rc() -> Rc<Self> {
+        thread_local! {
+            static EMPTY: Rc<FieldLayout> = Rc::new(FieldLayout {
+                names: Vec::new(),
+                index: HashMap::with_hasher(map_hasher()),
+            });
+        }
+        EMPTY.with(Rc::clone)
+    }
+
+    pub fn new_cell() -> Rc<RefCell<Rc<Self>>> {
+        Rc::new(RefCell::new(Self::empty_rc()))
+    }
+
+    /// Append `name` to the class layout if absent and return its slot index.
+    #[cold]
+    #[inline(never)]
+    pub fn append_slot(cell: &RefCell<Rc<Self>>, name: SoliStr) -> usize {
+        let mut guard = cell.borrow_mut();
+        if let Some(&slot) = guard.index.get(name.as_str()) {
+            return slot;
+        }
+        let slot = guard.names.len();
+        let mut names = Vec::with_capacity(slot + 1);
+        names.extend(guard.names.iter().cloned());
+        names.push(name.clone());
+        let mut index = HashMap::with_capacity_and_hasher(slot + 1, map_hasher());
+        for (k, &v) in &guard.index {
+            index.insert(k.clone(), v);
+        }
+        index.insert(name, slot);
+        *guard = Rc::new(Self { names, index });
+        slot
+    }
+}
+
+/// Slot-backed instance field storage sharing a [`FieldLayout`] across all
+/// instances of the same [`Class`].
+///
+/// Drop-in compatible with the `HashMap<SoliStr, Value, AHasher>` API used
+/// throughout the interpreter while enabling O(1) slot-indexed reads/writes
+/// from the VM's `FieldCache` inline cache and eliminating per-instance key
+/// clones and hash-table bucket overhead.
+#[derive(Debug, Clone)]
+pub struct FieldMap {
+    class_layout: Rc<RefCell<Rc<FieldLayout>>>,
+    shape: Rc<FieldLayout>,
+    slots: Vec<Option<Value>>,
+    len: usize,
+}
+
+impl FieldMap {
+    pub fn with_capacity(class_layout: Rc<RefCell<Rc<FieldLayout>>>, capacity: usize) -> Self {
+        let shape = class_layout.borrow().clone();
+        Self {
+            class_layout,
+            shape,
+            slots: Vec::with_capacity(capacity),
+            len: 0,
+        }
+    }
+
+    /// O(1) slot read used by the VM's `FieldCache` inline cache.
+    #[inline(always)]
+    pub fn get_slot(&self, slot: usize) -> Option<&Value> {
+        self.slots.get(slot)?.as_ref()
+    }
+
+    /// O(1) slot write used by the VM's `FieldCache` inline cache.
+    #[inline(always)]
+    pub fn set_slot(&mut self, slot: usize, value: Value) {
+        if slot < self.slots.len() {
+            if self.slots[slot].replace(value).is_none() {
+                self.len += 1;
+            }
+            return;
+        }
+        self.set_slot_grow(slot, value);
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn set_slot_grow(&mut self, slot: usize, value: Value) {
+        if slot >= self.shape.names.len() {
+            self.shape = self.class_layout.borrow().clone();
+        }
+        self.slots.resize_with(slot + 1, || None);
+        self.slots[slot] = Some(value);
+        self.len += 1;
+    }
+
+    #[inline]
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        let &slot = self.shape.index.get(name)?;
+        self.slots.get(slot)?.as_ref()
+    }
+
+    #[inline]
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        let &slot = self.shape.index.get(name)?;
+        self.slots.get_mut(slot)?.as_mut()
+    }
+
+    #[inline]
+    pub fn contains_key(&self, name: &str) -> bool {
+        self.get(name).is_some()
+    }
+
+    #[inline]
+    pub fn insert(&mut self, name: SoliStr, value: Value) -> Option<Value> {
+        if let Some(&slot) = self.shape.index.get(name.as_str()) {
+            if slot >= self.slots.len() {
+                self.slots.resize_with(slot + 1, || None);
+            }
+            let prev = self.slots[slot].replace(value);
+            if prev.is_none() {
+                self.len += 1;
+            }
+            return prev;
+        }
+        self.insert_slow(name, value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert_slow(&mut self, name: SoliStr, value: Value) -> Option<Value> {
+        let slot = FieldLayout::append_slot(&self.class_layout, name);
+        self.shape = self.class_layout.borrow().clone();
+        if slot >= self.slots.len() {
+            self.slots.resize_with(slot + 1, || None);
+        }
+        let prev = self.slots[slot].replace(value);
+        if prev.is_none() {
+            self.len += 1;
+        }
+        prev
+    }
+
+    #[inline]
+    pub fn remove(&mut self, name: &str) -> Option<Value> {
+        let &slot = self.shape.index.get(name)?;
+        let prev = self.slots.get_mut(slot)?.take();
+        if prev.is_some() {
+            self.len -= 1;
+        }
+        prev
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    #[inline]
+    pub fn capacity(&self) -> usize {
+        self.slots.capacity()
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.len = 0;
+    }
+
+    #[inline]
+    pub fn hasher(&self) -> &AHasher {
+        self.shape.index.hasher()
+    }
+
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = (&SoliStr, &Value)> {
+        self.shape
+            .names
+            .iter()
+            .zip(self.slots.iter())
+            .filter_map(|(name, slot)| slot.as_ref().map(|v| (name, v)))
+    }
+
+    #[inline]
+    pub fn keys(&self) -> impl Iterator<Item = &SoliStr> {
+        self.iter().map(|(k, _)| k)
+    }
+
+    #[inline]
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.slots.iter().filter_map(|slot| slot.as_ref())
+    }
+
+    /// Snapshot as a plain `HashMap` (e.g., for model dirty-tracking baselines).
+    pub fn to_hash_map(&self) -> HashMap<SoliStr, Value, AHasher> {
+        let mut map = HashMap::with_capacity_and_hasher(self.len, map_hasher());
+        for (k, v) in self.iter() {
+            map.insert(k.clone(), v.clone());
+        }
+        map
+    }
+}
+
+impl Extend<(SoliStr, Value)> for FieldMap {
+    fn extend<T: IntoIterator<Item = (SoliStr, Value)>>(&mut self, iter: T) {
+        for (k, v) in iter {
+            self.insert(k, v);
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a FieldMap {
+    type Item = (&'a SoliStr, &'a Value);
+    type IntoIter = std::iter::FilterMap<
+        std::iter::Zip<std::slice::Iter<'a, SoliStr>, std::slice::Iter<'a, Option<Value>>>,
+        fn((&'a SoliStr, &'a Option<Value>)) -> Option<(&'a SoliStr, &'a Value)>,
+    >;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        fn pair<'a>(
+            (name, slot): (&'a SoliStr, &'a Option<Value>),
+        ) -> Option<(&'a SoliStr, &'a Value)> {
+            slot.as_ref().map(|v| (name, v))
+        }
+        self.shape
+            .names
+            .iter()
+            .zip(self.slots.iter())
+            .filter_map(pair)
+    }
+}
+
 /// measurably slower on that hot path.
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub class: Rc<Class>,
-    pub fields: HashMap<SoliStr, Value, AHasher>,
+    pub fields: FieldMap,
     /// Dirty-tracking baseline: the non-`_` fields as last loaded from or
     /// persisted to the database. `None` = new (never-loaded) record.
     pub original_fields: Option<Box<HashMap<SoliStr, Value, AHasher>>>,
@@ -3450,20 +3725,19 @@ impl Instance {
         Self::with_capacity(class, 0)
     }
 
-    /// An instance whose field map has room for `fields` entries, and at
+    /// An instance whose field storage has room for `fields` entries, and at
     /// least for every field its class and their ancestors declare
     /// ([`Class::declared_field_count`]) — all of which a construction sets
-    /// before any constructor runs — so filling them in does not rehash
+    /// before any constructor runs — so filling them in does not reallocate
     /// partway through. A model row passes its column count. A field a
-    /// constructor adds without declaring it can still grow the map, the rare
-    /// case. Sized from the class's own tree-walker `fields` alone, a class
-    /// the VM compiled started at 0 and regrew at its 4th and 8th field, and
-    /// inherited fields were never counted.
+    /// constructor adds without declaring it can still grow the slot vec, the rare
+    /// case.
     pub fn with_capacity(class: Rc<Class>, fields: usize) -> Self {
         let capacity = fields.max(class.declared_field_count());
+        let field_layout = class.field_layout.clone();
         Self {
             class,
-            fields: HashMap::with_capacity_and_hasher(capacity, map_hasher()),
+            fields: FieldMap::with_capacity(field_layout, capacity),
             original_fields: None,
             previous_changes: None,
         }
@@ -5445,6 +5719,8 @@ mod value_misc_tests {
         let stmt = if cfg!(windows) { 200 } else { 192 };
         let sizes = [
             ("Value", size_of::<super::Value>(), 24),
+            ("Option<Value>", size_of::<Option<super::Value>>(), 24),
+            ("HashKey", size_of::<super::HashKey>(), 24),
             ("NativeFunction", size_of::<super::NativeFunction>(), 8),
             ("ValueMethod", size_of::<super::ValueMethod>(), 32),
             ("Span", size_of::<Span>(), 16),
@@ -5501,6 +5777,8 @@ mod value_misc_tests {
 /// Every array cell, hash slot, model-row field, env binding and VM stack slot
 /// is one `Value`, so this is a broad multiplier.
 const _: () = assert!(std::mem::size_of::<Value>() <= 24);
+const _: () = assert!(std::mem::size_of::<Option<Value>>() <= 24);
+const _: () = assert!(std::mem::size_of::<HashKey>() <= 24);
 
 #[cfg(test)]
 mod sensitive_name_tests {

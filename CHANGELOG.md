@@ -7,6 +7,10 @@
 - **`"flow": true` on a PDF `image`** lays it out as a paragraph is laid out: on the next page when it does not fit, capped to the width left, with the cursor moved below it. Without it an image is placed and moves nothing, as before.
 
 ### Changed
+- **Compact `HashKey` representation and VM inline caching for instance fields and globals.**
+  - `HashKey` shrunk from 56 bytes to 24 bytes by boxing `HashKey::ValueObject(Box<ValueObjectKey>)` (locked by compile-time size guards for `Value`, `Option<Value>`, and `HashKey` at `<= 24` bytes), cutting ~40% of per-entry memory in hashes, JSON payloads, and model rows.
+  - Class instances now share a monotonic per-class `FieldLayout` (shape) with contiguous `Vec<Option<Value>>` slot storage (`FieldMap`) instead of per-instance hash tables, paired with a 2-way `FieldCache` inline cache in the VM for `GetProperty`, `GetLocalProperty`, `GetPropertyOrNull`, and `SetProperty`.
+  - `Vm::globals` is backed by an epoch-tracked `GlobalsTable` and a direct-mapped `GlobalCache` inline cache for `GetGlobal` and `HashGetGlobalConst`, eliminating per-access string hashing on hits.
 - **Cooperative I/O coroutines are enabled by default in production (`SOLI_COROUTINES`, opt out with `=0`).** In addition to outbound `HTTP.*` and SoliDB queries, `sleep()`, `S3`, `SOAP.call`, `llm_generate`, `embed`, `Fcm`, and `Apns` now suspend the request's coroutine and hand the worker to other in-flight requests — with no `async`/`await` syntax changes and zero overhead for routes that never wait.
 - **Execution is unified on the bytecode VM across development, tests, jobs, and CLI commands.**
   - `soli serve --dev` runs handlers, middleware, hooks, and views on the VM (compiling lazily on first hit so boot and hot-reload stay instant, resyncing globals on reload, and capturing redacted VM locals and stack frames for `debug()` breakpoints, dev error pages, and `--inspect`).

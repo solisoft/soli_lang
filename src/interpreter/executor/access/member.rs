@@ -121,7 +121,7 @@ pub(crate) fn bind_scope_to_receiver(receiver: Value, scope: Value) -> Value {
                     if let Some(worker_globals) =
                         crate::template::vm_template::copy_worker_globals()
                     {
-                        vm.globals = worker_globals;
+                        vm.globals = worker_globals.into();
                     } else {
                         let interp = Interpreter::new();
                         for (k, v) in interp.environment.borrow().get_all_bindings() {

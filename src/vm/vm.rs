@@ -1,6 +1,5 @@
 //! The bytecode virtual machine — stack-based execution engine.
 
-use ahash::AHashMap as HashMap;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -175,8 +174,9 @@ pub struct Vm {
     pub stack: Vec<Value>,
     /// Call frame stack.
     pub frames: Vec<CallFrame>,
-    /// Global variables.
-    pub globals: HashMap<String, Value>,
+    /// Global variables (ahash-backed with automatic mutation epoch for
+    /// [`GlobalCache`]).
+    pub globals: super::global_cache::GlobalsTable,
     /// Open upvalues — cells pointing at stack slots that are still live —
     /// each with the slot it points at, sorted by slot. A returning frame's
     /// cells are then the tail (see `vm_upvalues.rs`).
@@ -196,6 +196,13 @@ pub struct Vm {
     /// What each `CallMethod` / `CallMethodById` site found on each receiver
     /// class it saw, for the fast tier's method calls (`Vm::fast_method`).
     method_cache: super::method_cache::MethodCache,
+    /// What slot index each `GetProperty` / `GetLocalProperty` /
+    /// `GetPropertyOrNull` / `SetProperty` site found on each receiver class,
+    /// for the fast tier's instance field reads and writes.
+    field_cache: super::field_cache::FieldCache,
+    /// What value each `GetGlobal` / `HashGetGlobalConst` site resolved to at
+    /// the current `globals.epoch()`, avoiding string hashing on hits.
+    global_cache: super::global_cache::GlobalCache,
     /// Closures that capture, each kept by the iterator loop that held the
     /// last reference to it, with its upvalues emptied: the next evaluation
     /// of the same `fn` expression refills it instead of allocating.
@@ -465,26 +472,40 @@ impl Vm {
     /// frame that is `this`, whose members the check never refuses, so `@x`
     /// skips the call, as in the general `GetLocalProperty` arm.
     #[inline]
-    fn fast_field_read(&self, receiver: &Value, name: &str, slot_zero: bool) -> Option<Value> {
+    fn fast_field_read(
+        &mut self,
+        site: *const Op,
+        recv_idx: usize,
+        name: &str,
+        slot_zero: bool,
+    ) -> Option<Value> {
         if crate::interpreter::builtins::mock::stubs_active() {
             return None;
         }
-        let Value::Instance(inst) = receiver else {
+        let Value::Instance(inst) = &self.stack[recv_idx] else {
             return None;
         };
         let value = {
             let instance = inst.borrow();
-            match instance.fields.get(name) {
+            let frames = &self.frames;
+            let (slot, raw_read_ok) =
+                self.field_cache
+                    .lookup_read(site, &instance.class, name, || {
+                        frames.last().unwrap().closure.proto.clone()
+                    })?;
+            match instance.fields.get_slot(slot) {
                 None | Some(Value::Deferred(_)) => return None,
                 // A model's relation or translated field is resolved by the
                 // general arm (`model_instance_member`), not read raw.
-                Some(_) if !Self::field_hit_is_raw(&instance, name) => return None,
+                Some(_) if !raw_read_ok && !Self::field_hit_is_raw(&instance, name) => return None,
                 Some(value) => clone_scalar_fast(value),
             }
         };
         if crate::interpreter::value::restricted_methods_declared()
             && !(slot_zero && self.slot_zero_is_this())
-            && self.check_private_value(receiver, name).is_err()
+            && self
+                .check_private_value(&self.stack[recv_idx], name)
+                .is_err()
         {
             return None;
         }
@@ -541,15 +562,17 @@ impl Vm {
     /// and hands the op to the general arm, which raises the refusal.
     #[inline]
     fn fast_field_write(
-        &self,
-        receiver: &Value,
+        &mut self,
+        site: *const Op,
+        recv_idx: usize,
+        val_idx: usize,
         name: &crate::interpreter::value::SoliStr,
-        value: &Value,
     ) -> bool {
-        let inst = match receiver {
+        let inst = match &self.stack[recv_idx] {
             Value::Instance(inst) => inst,
             Value::Hash(hash) => {
-                hash.borrow_mut().set_str(name, clone_scalar_fast(value));
+                hash.borrow_mut()
+                    .set_str(name, clone_scalar_fast(&self.stack[val_idx]));
                 return true;
             }
             _ => return false,
@@ -560,23 +583,29 @@ impl Vm {
             return false;
         }
         if crate::interpreter::value::restricted_methods_declared()
-            && self.check_private_value(receiver, name).is_err()
+            && self
+                .check_private_value(&self.stack[recv_idx], name)
+                .is_err()
         {
             return false;
         }
+        let Value::Instance(inst) = &self.stack[recv_idx] else {
+            unreachable!()
+        };
         if crate::interpreter::domain::value_objects_declared()
             && crate::interpreter::domain::is_frozen(inst, &inst.borrow().class)
         {
             return false;
         }
-        let value = clone_scalar_fast(value);
+        let value = clone_scalar_fast(&self.stack[val_idx]);
+        let frames = &self.frames;
         let mut instance = inst.borrow_mut();
-        match instance.fields.get_mut(name.as_str()) {
-            Some(field) => *field = value,
-            None => {
-                instance.fields.insert(name.clone(), value);
-            }
-        }
+        let slot = self
+            .field_cache
+            .lookup_write(site, &instance.class, name, || {
+                frames.last().unwrap().closure.proto.clone()
+            });
+        instance.fields.set_slot(slot, value);
         true
     }
 
@@ -655,14 +684,15 @@ impl Vm {
     /// arms (#649), which were copies of each other.
     #[inline(always)]
     fn fast_property_hit(
-        &self,
-        receiver: &Value,
+        &mut self,
+        site: *const Op,
+        recv_idx: usize,
         name: &Constant,
         mid: u16,
         mask: u16,
         slot_zero: bool,
     ) -> Option<Value> {
-        match receiver {
+        match &self.stack[recv_idx] {
             Value::Hash(hash)
                 if !crate::interpreter::executor::calls::user_methods::has_user_methods(
                     crate::interpreter::executor::calls::user_methods::PrimType::Hash,
@@ -673,14 +703,16 @@ impl Vm {
                     _ => None,
                 };
                 match key {
-                    None if mask != 0 => super::method_table::bare_zero_arg(receiver, mid, mask),
+                    None if mask != 0 => {
+                        super::method_table::bare_zero_arg(&self.stack[recv_idx], mid, mask)
+                    }
                     // Read bare, it may have to be called (`V.string.required`).
                     Some(Value::NativeFunction(_)) => None,
                     key => key,
                 }
             }
             Value::Instance(_) => match name {
-                Constant::String(name) => self.fast_field_read(receiver, name, slot_zero),
+                Constant::String(name) => self.fast_field_read(site, recv_idx, name, slot_zero),
                 _ => None,
             },
             Value::Class(class) => match name {
@@ -727,12 +759,14 @@ impl Vm {
         Self {
             stack: Vec::with_capacity(256),
             frames: Vec::with_capacity(64),
-            globals: HashMap::new(),
+            globals: super::global_cache::GlobalsTable::new(),
             open_upvalues: Vec::new(),
             open_upvalue_top: 0,
             spare_callback_loop: None,
             closure_cache: Box::new([const { None }; CLOSURE_CACHE_SLOTS]),
             method_cache: Default::default(),
+            field_cache: Default::default(),
+            global_cache: Default::default(),
             closure_spares: Box::new([const { None }; CLOSURE_CACHE_SLOTS]),
             upvalue_pool: Vec::new(),
             array_pool: Vec::new(),
@@ -1447,9 +1481,11 @@ impl Vm {
                 Op::GetProperty(idx, mid, mask) => {
                     // SAFETY: as for `Op::Constant` above.
                     let name = unsafe { &*constants.add(idx as usize) };
-                    let hit = match self.stack.last() {
-                        Some(receiver) => self.fast_property_hit(receiver, name, mid, mask, false),
-                        None => None,
+                    let site = code.wrapping_add(ip - 1);
+                    let hit = if let Some(recv_idx) = self.stack.len().checked_sub(1) {
+                        self.fast_property_hit(site, recv_idx, name, mid, mask, false)
+                    } else {
+                        None
                     };
                     match hit {
                         Some(value) => {
@@ -1465,8 +1501,10 @@ impl Vm {
                 Op::GetLocalProperty(slot, idx, mid, mask) => {
                     // SAFETY: as for `Op::Constant` above.
                     let name = unsafe { &*constants.add(idx as usize) };
+                    let site = code.wrapping_add(ip - 1);
                     let hit = self.fast_property_hit(
-                        &self.stack[base + slot as usize],
+                        site,
+                        base + slot as usize,
                         name,
                         mid,
                         mask,
@@ -1507,7 +1545,14 @@ impl Vm {
                     let (Constant::String(global), Constant::String(key)) = (global, key) else {
                         break Some(op);
                     };
-                    let Some(Value::Hash(hash)) = self.globals.get(global.as_ref()) else {
+                    let site = code.wrapping_add(ip - 1);
+                    let frames = &self.frames;
+                    let Some(Value::Hash(hash)) =
+                        self.global_cache
+                            .lookup(site, &self.globals, global.as_ref(), || {
+                                frames.last().unwrap().closure.proto.clone()
+                            })
+                    else {
                         break Some(op);
                     };
                     let value = hash
@@ -1546,13 +1591,20 @@ impl Vm {
                 // general arm.
                 Op::GetPropertyOrNull(idx) => {
                     // SAFETY: as for `Op::Constant` above.
-                    let hit = match (self.stack.last(), unsafe { &*constants.add(idx as usize) }) {
-                        (Some(receiver @ Value::Instance(inst)), Constant::String(name))
-                            if !field_needs_model_resolution(inst, name) =>
-                        {
-                            self.fast_field_read(receiver, name, false)
+                    let site = code.wrapping_add(ip - 1);
+                    let hit = if let Some(recv_idx) = self.stack.len().checked_sub(1) {
+                        match (&self.stack[recv_idx], unsafe {
+                            &*constants.add(idx as usize)
+                        }) {
+                            (Value::Instance(inst), Constant::String(name))
+                                if !field_needs_model_resolution(inst, name) =>
+                            {
+                                self.fast_field_read(site, recv_idx, name, false)
+                            }
+                            _ => None,
                         }
-                        _ => None,
+                    } else {
+                        None
                     };
                     match hit {
                         Some(value) => {
@@ -1569,10 +1621,11 @@ impl Vm {
                 // general arm.
                 Op::SetProperty(idx) => {
                     let len = self.stack.len();
+                    let site = code.wrapping_add(ip - 1);
                     // SAFETY: as for `Op::Constant` above.
                     let written = match unsafe { &*constants.add(idx as usize) } {
                         Constant::String(name) => {
-                            self.fast_field_write(&self.stack[len - 2], name, &self.stack[len - 1])
+                            self.fast_field_write(site, len - 2, len - 1, name)
                         }
                         _ => false,
                     };
@@ -2024,7 +2077,11 @@ impl Vm {
                     if self.in_namespace() {
                         break Some(op);
                     }
-                    let Some(value) = self.globals.get(name).cloned() else {
+                    let site = code.wrapping_add(ip - 1);
+                    let frames = &self.frames;
+                    let Some(value) = self.global_cache.lookup(site, &self.globals, name, || {
+                        frames.last().unwrap().closure.proto.clone()
+                    }) else {
                         break Some(op);
                     };
                     self.stack.push(value);

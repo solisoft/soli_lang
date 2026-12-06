@@ -502,6 +502,7 @@ pub fn register_expectation_class(env: &mut Environment) {
         private_members: Rc::new(RefCell::new(HashSet::new())),
         protected_members: Rc::new(RefCell::new(HashSet::new())),
         restricted_names_memo: Default::default(),
+        field_layout: crate::interpreter::value::FieldLayout::new_cell(),
     };
 
     let expectation_class_rc = Rc::new(expectation_class);

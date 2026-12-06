@@ -82,7 +82,7 @@ fn run_vm_closure(
 ) -> Result<Value, String> {
     let mut vm = crate::vm::Vm::new();
     if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
-        vm.globals = worker_globals;
+        vm.globals = worker_globals.into();
     } else {
         let interp = crate::interpreter::Interpreter::new();
         for (name, value) in interp.environment.borrow().get_all_bindings() {
@@ -174,7 +174,7 @@ fn run_vm_validator_method(
 ) -> Result<Value, String> {
     let mut vm = crate::vm::Vm::new();
     if let Some(worker_globals) = crate::template::vm_template::copy_worker_globals() {
-        vm.globals = worker_globals;
+        vm.globals = worker_globals.into();
     } else {
         let interp = crate::interpreter::Interpreter::new();
         for (name, value) in interp.environment.borrow().get_all_bindings() {

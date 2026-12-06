@@ -1766,7 +1766,7 @@ impl Vm {
             return Err(RuntimeError::wrong_arity(2, args.len(), span));
         }
         let snapshot =
-            matches!(args.get(1), Some(Value::VmClosure(_))).then(|| self.globals.clone());
+            matches!(args.get(1), Some(Value::VmClosure(_))).then(|| self.globals.as_map().clone());
         let val = crate::interpreter::events::subscribe_with_globals(&args, snapshot)
             .map_err(|e| RuntimeError::from_native(e, span))?;
         self.push(val);

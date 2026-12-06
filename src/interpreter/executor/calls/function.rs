@@ -2954,7 +2954,7 @@ impl Interpreter {
                     return Err(RuntimeError::not_callable(span));
                 };
                 let mut vm = crate::vm::Vm::new();
-                vm.globals = (*globals).clone();
+                vm.globals = (*globals).clone().into();
                 vm.call_value_direct(Value::VmClosure(closure), &arguments, span)
             }
 
