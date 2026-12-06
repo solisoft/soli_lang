@@ -1546,6 +1546,9 @@ impl Vm {
             }
         }
 
+        // Snapshot any escaping VM closures whose open upvalues point into
+        // this VM's stack (`validates`, `scope`, `state_machine` hooks, …).
+        self.snapshot_escaping_args(&mut args);
         // Call the native function, in a flamegraph span as above.
         let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
         let result = (native.func)(&args).map_err(|e| RuntimeError::from_native(e, span))?;
@@ -1602,6 +1605,14 @@ impl Vm {
         // cheap builtins are skipped to keep the chart readable.
         #[cfg(test)]
         PLAIN_NATIVE_CALLS.with(|n| n.set(n.get() + 1));
+        if self.open_upvalue_top != 0 {
+            let mut slice = self.stack.split_off(callee_idx + 1);
+            self.snapshot_escaping_args(&mut slice);
+            self.stack.extend(slice);
+        }
+        let Value::NativeFunction(native) = &self.stack[callee_idx] else {
+            unreachable!("call_plain_native_at: callee is not a native");
+        };
         let native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
         let result = (native.func)(&self.stack[callee_idx + 1..]);
         drop(native_span);
@@ -1761,10 +1772,15 @@ impl Vm {
         Ok(())
     }
 
-    fn call_subscribe_block(&mut self, args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
+    fn call_subscribe_block(
+        &mut self,
+        mut args: Vec<Value>,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
         if args.len() != 2 {
             return Err(RuntimeError::wrong_arity(2, args.len(), span));
         }
+        self.snapshot_escaping_args(&mut args);
         let snapshot =
             matches!(args.get(1), Some(Value::VmClosure(_))).then(|| self.globals.as_map().clone());
         let val = crate::interpreter::events::subscribe_with_globals(&args, snapshot)
@@ -2415,6 +2431,21 @@ impl Vm {
         Ok(true)
     }
 
+    /// Run a compiled state-machine guard/hook closure on this VM with `this`
+    /// bound to `inst` (used both by the VM and by the tree-walker fallback).
+    pub(crate) fn run_sm_vm_closure(
+        &mut self,
+        vm_closure: Rc<VmClosure>,
+        inst: Rc<RefCell<Instance>>,
+    ) -> Result<Value, RuntimeError> {
+        let class = inst.borrow().class.clone();
+        let receiver = Value::Instance(inst);
+        self.run_to_completion(|vm| {
+            vm.push(receiver);
+            vm.push_method_frame(vm_closure, 0, Some(class))
+        })
+    }
+
     /// A guard or a transition hook: a closure declared in the model body, run
     /// in its own environment, as a scope's body is (`model_class_scope`).
     fn run_sm_closure_vm(
@@ -2425,12 +2456,7 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         match closure {
             Value::VmClosure(vm_closure) => {
-                let class = inst.borrow().class.clone();
-                let receiver = Value::Instance(inst.clone());
-                self.run_to_completion(|vm| {
-                    vm.push(receiver);
-                    vm.push_method_frame(vm_closure.clone(), 0, Some(class))
-                })
+                self.run_sm_vm_closure(vm_closure.clone(), inst.clone())
             }
             Value::Function(_) => crate::interpreter::Interpreter::for_bound_body()
                 .run_sm_closure(inst, closure, span),

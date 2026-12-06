@@ -378,29 +378,11 @@ fn run_one(
     let start = Instant::now();
     let call_args = vec![Value::String(job.class_name.clone().into()), args];
     let _transaction = crate::interpreter::builtins::model::crud::UnfinishedTransactionGuard;
-    crate::interpreter::builtins::model::crud::clear_durable_commit();
-    let vm_result = catch_unwind(AssertUnwindSafe(|| {
+    let result = catch_unwind(AssertUnwindSafe(|| {
         vm.call_value_direct(runner.clone(), &call_args, Span::default())
     }));
     vm.reset();
-
-    let result = match vm_result {
-        Ok(Err(ref e))
-            if e.is_engine_fallback()
-                && !crate::interpreter::builtins::model::crud::had_durable_commit() =>
-        {
-            // A panic unwinds past the scope swaps and frame pops of the job's code;
-            // without the mark the next job on this thread would run inside the dead
-            // job's innermost scope, a few frames deeper each time.
-            let engine_mark = interpreter.engine_mark();
-            let fallback = catch_unwind(AssertUnwindSafe(|| {
-                interpreter.call_value(runner.clone(), call_args, Span::default())
-            }));
-            interpreter.restore_engine_mark(engine_mark);
-            fallback
-        }
-        other => other,
-    };
+    let _ = interpreter;
     super::slow_queries::end_unit();
 
     let error = match result {

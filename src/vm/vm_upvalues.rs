@@ -206,6 +206,76 @@ impl Vm {
         let slot = closure_slot(&only.proto);
         self.closure_spares[slot] = Some(closure);
     }
+
+    /// Snapshot any [`VmClosure`] escaping this VM into a Rust native or
+    /// registry (`subscribe`, `validates`, `scope`, `state_machine` hooks)
+    /// that may later execute it on a different VM instance.
+    ///
+    /// Any `Upvalue::Open(slot)` pointing into `self.stack` is replaced with a
+    /// `Upvalue::Closed(self.stack[slot].clone())` cell so the foreign VM
+    /// reads the captured value (and mutates shared `Array`/`Hash`/`Instance`
+    /// references) instead of indexing into its own stack.
+    #[inline]
+    pub(crate) fn snapshot_escaping_args(&self, args: &mut [crate::interpreter::value::Value]) {
+        if self.open_upvalue_top == 0 {
+            return;
+        }
+        for arg in args.iter_mut() {
+            self.snapshot_escaping_value(arg);
+        }
+    }
+
+    fn snapshot_closure_open_upvalues(&self, closure: &Rc<VmClosure>) -> Option<Rc<VmClosure>> {
+        let has_open = closure
+            .upvalues
+            .iter()
+            .any(|uv| matches!(*uv.borrow(), Upvalue::Open(_)));
+        if !has_open {
+            return None;
+        }
+        let upvalues = closure
+            .upvalues
+            .iter()
+            .map(|uv| match *uv.borrow() {
+                Upvalue::Open(slot) => {
+                    let val = self
+                        .stack
+                        .get(slot)
+                        .cloned()
+                        .unwrap_or(crate::interpreter::value::Value::Null);
+                    Rc::new(RefCell::new(Upvalue::Closed(val)))
+                }
+                Upvalue::Closed(_) => uv.clone(),
+            })
+            .collect();
+        Some(Rc::new(VmClosure::new(closure.proto.clone(), upvalues)))
+    }
+
+    fn snapshot_escaping_value(&self, value: &mut crate::interpreter::value::Value) {
+        use crate::interpreter::value::Value;
+        match value {
+            Value::VmClosure(closure) => {
+                if let Some(closed) = self.snapshot_closure_open_upvalues(closure) {
+                    *closure = closed;
+                }
+            }
+            Value::Hash(hash) => {
+                let needs_snapshot = hash.borrow().values().any(|v| {
+                    matches!(v, Value::VmClosure(c) if c.upvalues.iter().any(|uv| matches!(*uv.borrow(), Upvalue::Open(_))))
+                });
+                if needs_snapshot {
+                    let mut pairs = crate::interpreter::value::HashPairs::default();
+                    for (k, v) in hash.borrow().iter() {
+                        let mut v = v.clone();
+                        self.snapshot_escaping_value(&mut v);
+                        pairs.insert(k.clone(), v);
+                    }
+                    *value = Value::Hash(Rc::new(RefCell::new(pairs)));
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

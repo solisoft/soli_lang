@@ -46,9 +46,19 @@ pub fn sleep(dur: Duration) {
     std::thread::sleep(dur);
 }
 
+enum BlockingSlot<F, T> {
+    Pending(F),
+    Taken,
+    Done(std::thread::Result<T>),
+}
+
 /// Run a blocking I/O closure cooperatively when inside a request coroutine
 /// (offloading to Tokio's blocking pool so the worker serves other requests),
 /// or inline with zero allocation overhead otherwise.
+///
+/// If the blocking task is cancelled before it starts (for example while the
+/// runtime is shutting down on SIGTERM), the closure is executed inline rather
+/// than panicking.
 pub fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     let Some(h) = HOOKS.get() else {
         return f();
@@ -57,19 +67,28 @@ pub fn run_blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -
         (h.note_blocking_wait)();
         return f();
     }
-    let slot: Arc<Mutex<Option<std::thread::Result<T>>>> = Arc::new(Mutex::new(None));
+    let slot: Arc<Mutex<BlockingSlot<_, T>>> = Arc::new(Mutex::new(BlockingSlot::Pending(f)));
     let slot_w = slot.clone();
     (h.run_blocking)(Box::new(move || {
-        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
-        *slot_w.lock().unwrap_or_else(|e| e.into_inner()) = Some(out);
+        let task = {
+            let mut guard = slot_w.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::replace(&mut *guard, BlockingSlot::Taken)
+        };
+        if let BlockingSlot::Pending(f) = task {
+            let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            *slot_w.lock().unwrap_or_else(|e| e.into_inner()) = BlockingSlot::Done(out);
+        }
     }));
-    let outcome = slot
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .take()
-        .expect("cooperative blocking I/O task did not complete");
+    let outcome = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::replace(&mut *guard, BlockingSlot::Taken)
+    };
     match outcome {
-        Ok(val) => val,
-        Err(payload) => std::panic::resume_unwind(payload),
+        BlockingSlot::Done(Ok(val)) => val,
+        BlockingSlot::Done(Err(payload)) => std::panic::resume_unwind(payload),
+        BlockingSlot::Pending(f) => f(),
+        BlockingSlot::Taken => {
+            std::panic::resume_unwind(Box::new("cooperative blocking I/O task aborted mid-flight"))
+        }
     }
 }

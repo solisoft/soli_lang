@@ -1147,18 +1147,9 @@ impl TuiRepl {
                     }
                     Ok(())
                 }
-                Err(e) if e.is_engine_fallback() => {
-                    self.vm.reset();
-                    let res = self
-                        .interpreter
-                        .interpret(&program)
-                        .map_err(|err| err.to_string());
-                    for (name, value) in self.interpreter.environment.borrow().get_all_bindings() {
-                        self.vm.globals.insert(name, value);
-                    }
-                    res
-                }
                 Err(e) => {
+                    // Never rerun on the tree-walker after VM execution has
+                    // started — side effects like `Post.create` would run twice.
                     self.vm.reset();
                     Err(e.to_string())
                 }

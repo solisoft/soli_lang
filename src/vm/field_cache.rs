@@ -89,7 +89,8 @@ impl FieldCache {
     }
 
     /// Look up (or register) the slot index for writing `name` on `class` at
-    /// bytecode `site`.
+    /// bytecode `site`. Returns `None` once the class layout is capped at
+    /// `MAX_FIELD_SLOTS` (caller writes into the instance's overflow map).
     #[inline]
     pub(crate) fn lookup_write(
         &mut self,
@@ -97,15 +98,15 @@ impl FieldCache {
         class: &Rc<Class>,
         name: &SoliStr,
         code: impl FnOnce() -> Arc<FunctionProto>,
-    ) -> usize {
+    ) -> Option<usize> {
         if let Some(sets) = &self.sets {
             for entry in sets[set_of(site, class)].iter().flatten() {
                 if entry.site == site && Rc::ptr_eq(&entry.class, class) {
-                    return entry.slot;
+                    return Some(entry.slot);
                 }
             }
         }
-        self.fill_write(site, class, name, code())
+        self.fill_write(site, class, name, code)
     }
 
     #[cold]
@@ -115,12 +116,12 @@ impl FieldCache {
         site: *const Op,
         class: &Rc<Class>,
         name: &SoliStr,
-        code: Arc<FunctionProto>,
-    ) -> usize {
-        let slot = class.ensure_field_slot(name);
+        code: impl FnOnce() -> Arc<FunctionProto>,
+    ) -> Option<usize> {
+        let slot = class.ensure_field_slot(name)?;
         let raw_read_ok = is_raw_read_ok(class, name.as_str());
-        self.insert(site, class, slot, raw_read_ok, code);
-        slot
+        self.insert(site, class, slot, raw_read_ok, code());
+        Some(slot)
     }
 
     fn insert(
@@ -220,7 +221,9 @@ mod tests {
 
         let mut cache = FieldCache::default();
         let name: SoliStr = "x".into();
-        let slot = cache.lookup_write(site, &class, &name, || proto.clone());
+        let slot = cache
+            .lookup_write(site, &class, &name, || proto.clone())
+            .expect("slot for Point.x");
         p1.fields
             .set_slot(slot, crate::interpreter::value::Value::Int(1));
         p2.fields
@@ -230,5 +233,37 @@ mod tests {
         assert_eq!(p2.get("x"), Some(crate::interpreter::value::Value::Int(2)));
         assert_eq!(p1.fields.len(), 1);
         assert_eq!(p2.fields.len(), 1);
+    }
+
+    #[test]
+    fn field_layout_caps_at_max_slots_and_spills_to_per_instance_overflow() {
+        use crate::interpreter::value::{Value, MAX_FIELD_SLOTS};
+
+        let class = dummy_class("SchemalessRow");
+        let mut big = Instance::new(class.clone());
+        for i in 0..(MAX_FIELD_SLOTS + 40) {
+            big.set(format!("k_{i}"), Value::Int(i as i64));
+        }
+
+        // Class layout is strictly bounded by MAX_FIELD_SLOTS.
+        assert_eq!(class.field_layout.borrow().names.len(), MAX_FIELD_SLOTS);
+        assert_eq!(big.fields.len(), MAX_FIELD_SLOTS + 40);
+        assert_eq!(big.get("k_0"), Some(Value::Int(0)));
+        assert_eq!(
+            big.get(&format!("k_{}", MAX_FIELD_SLOTS + 39)),
+            Some(Value::Int((MAX_FIELD_SLOTS + 39) as i64))
+        );
+
+        // Removing an overflow key decrements len and clears it cleanly.
+        assert_eq!(
+            big.fields.remove(&format!("k_{}", MAX_FIELD_SLOTS + 39)),
+            Some(Value::Int((MAX_FIELD_SLOTS + 39) as i64))
+        );
+        assert_eq!(big.fields.len(), MAX_FIELD_SLOTS + 39);
+
+        // A fresh instance does not inherit any of the overflow keys.
+        let fresh = Instance::new(class);
+        assert_eq!(fresh.fields.len(), 0);
+        assert_eq!(fresh.get(&format!("k_{}", MAX_FIELD_SLOTS)), None);
     }
 }

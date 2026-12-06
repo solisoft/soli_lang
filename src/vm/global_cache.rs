@@ -7,6 +7,7 @@
 //! resolves in a single array probe and pointer/epoch compare — no string
 //! hashing and no `HashMap` lookup.
 
+use std::cell::Cell;
 use std::ops::Deref;
 use std::sync::Arc;
 
@@ -15,6 +16,23 @@ use ahash::AHashMap;
 use crate::interpreter::value::Value;
 use crate::vm::chunk::FunctionProto;
 use crate::vm::opcode::Op;
+
+/// Monotonic thread-local epoch generator so reassigning `vm.globals = other`
+/// never collides with a previous `GlobalCache` entry's epoch.
+#[inline]
+fn next_globals_epoch() -> u64 {
+    thread_local! {
+        static NEXT_EPOCH: Cell<u64> = const { Cell::new(1) };
+    }
+    NEXT_EPOCH.with(|cell| {
+        let mut e = cell.get();
+        if e == 0 {
+            e = 1;
+        }
+        cell.set(e.wrapping_add(1));
+        e
+    })
+}
 
 /// VM global variable table backed by `ahash::AHashMap` with an automatic
 /// mutation epoch.
@@ -36,7 +54,10 @@ impl Default for GlobalsTable {
 
 impl From<AHashMap<String, Value>> for GlobalsTable {
     fn from(map: AHashMap<String, Value>) -> Self {
-        Self { map, epoch: 1 }
+        Self {
+            map,
+            epoch: next_globals_epoch(),
+        }
     }
 }
 
@@ -53,7 +74,7 @@ impl Clone for GlobalsTable {
     fn clone(&self) -> Self {
         Self {
             map: self.map.clone(),
-            epoch: self.epoch.wrapping_add(1).max(1),
+            epoch: next_globals_epoch(),
         }
     }
 
@@ -67,7 +88,7 @@ impl GlobalsTable {
     pub fn new() -> Self {
         Self {
             map: AHashMap::new(),
-            epoch: 1,
+            epoch: next_globals_epoch(),
         }
     }
 
@@ -89,10 +110,7 @@ impl GlobalsTable {
 
     #[inline(always)]
     fn bump_epoch(&mut self) {
-        self.epoch = self.epoch.wrapping_add(1);
-        if self.epoch == 0 {
-            self.epoch = 1;
-        }
+        self.epoch = next_globals_epoch();
     }
 
     #[inline]
@@ -136,7 +154,7 @@ impl FromIterator<(String, Value)> for GlobalsTable {
     fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Self {
         Self {
             map: AHashMap::from_iter(iter),
-            epoch: 1,
+            epoch: next_globals_epoch(),
         }
     }
 }
@@ -270,6 +288,17 @@ mod tests {
         assert_eq!(
             cache.lookup(site, &globals, "PI", || proto.clone()),
             Some(Value::Int(4))
+        );
+
+        // Reassigning a brand-new GlobalsTable gets a distinct epoch so cached
+        // entries from the old table can never collide.
+        let mut replacement = AHashMap::new();
+        replacement.insert("PI".into(), Value::Int(99));
+        let globals2 = GlobalsTable::from(replacement);
+        assert_ne!(globals2.epoch(), globals.epoch());
+        assert_eq!(
+            cache.lookup(site, &globals2, "PI", || proto.clone()),
+            Some(Value::Int(99))
         );
     }
 }

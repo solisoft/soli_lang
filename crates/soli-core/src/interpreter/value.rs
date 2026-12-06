@@ -2657,11 +2657,13 @@ impl Class {
     }
 
     /// Return the slot index for instance field `name` on this class,
-    /// appending a new slot if this is the first time the class sees `name`.
+    /// appending a new slot if this is the first time the class sees `name`
+    /// and the layout has not reached [`MAX_FIELD_SLOTS`]. Returns `None` once
+    /// the class layout is capped (dynamic overflow fields live per-instance).
     #[inline]
-    pub fn ensure_field_slot(&self, name: &SoliStr) -> usize {
+    pub fn ensure_field_slot(&self, name: &SoliStr) -> Option<usize> {
         if let Some(&slot) = self.field_layout.borrow().index.get(name.as_str()) {
-            return slot;
+            return Some(slot);
         }
         FieldLayout::append_slot(&self.field_layout, name.clone())
     }
@@ -3458,13 +3460,20 @@ impl Class {
 ///
 /// `fields` uses ahash (like globals and hash literals) — instance field
 /// probes happen on every member access, and the std default SipHash was
+/// Maximum number of inline slot indices a [`Class`]'s shared [`FieldLayout`]
+/// will assign. Any further dynamic field names (e.g. schemaless SoliDB rows
+/// or mass-assigned untrusted JSON keys) spill into a per-instance overflow
+/// map so a long-lived worker's class layout can never grow unboundedly.
+pub const MAX_FIELD_SLOTS: usize = 64;
+
 /// Shared monotonic field-name → slot-index layout for instances of a [`Class`].
 ///
-/// Slot indices are strictly append-only: once a field name is assigned slot
-/// `i` on a class, every instance of that class stores that field at `slots[i]`
-/// forever. Layouts are immutable once built and shared via `Rc<FieldLayout>`,
-/// so `FieldMap::iter()` / `keys()` yield `&SoliStr` directly with no `RefCell`
-/// borrow and no per-instance key allocations.
+/// Slot indices are strictly append-only up to [`MAX_FIELD_SLOTS`]: once a
+/// field name is assigned slot `i` on a class, every instance of that class
+/// stores that field at `slots[i]` forever. Layouts are immutable once built
+/// and shared via `Rc<FieldLayout>`, so `FieldMap::iter()` / `keys()` yield
+/// `&SoliStr` directly with no `RefCell` borrow and no per-instance key
+/// allocations.
 #[derive(Debug, Clone)]
 pub struct FieldLayout {
     pub names: Vec<SoliStr>,
@@ -3488,15 +3497,19 @@ impl FieldLayout {
         Rc::new(RefCell::new(Self::empty_rc()))
     }
 
-    /// Append `name` to the class layout if absent and return its slot index.
+    /// Append `name` to the class layout if absent and return its slot index,
+    /// or `None` if the class layout has reached [`MAX_FIELD_SLOTS`].
     #[cold]
     #[inline(never)]
-    pub fn append_slot(cell: &RefCell<Rc<Self>>, name: SoliStr) -> usize {
+    pub fn append_slot(cell: &RefCell<Rc<Self>>, name: SoliStr) -> Option<usize> {
         let mut guard = cell.borrow_mut();
         if let Some(&slot) = guard.index.get(name.as_str()) {
-            return slot;
+            return Some(slot);
         }
         let slot = guard.names.len();
+        if slot >= MAX_FIELD_SLOTS {
+            return None;
+        }
         let mut names = Vec::with_capacity(slot + 1);
         names.extend(guard.names.iter().cloned());
         names.push(name.clone());
@@ -3506,22 +3519,27 @@ impl FieldLayout {
         }
         index.insert(name, slot);
         *guard = Rc::new(Self { names, index });
-        slot
+        Some(slot)
     }
 }
 
 /// Slot-backed instance field storage sharing a [`FieldLayout`] across all
-/// instances of the same [`Class`].
+/// instances of the same [`Class`], with a per-instance overflow map once the
+/// class layout reaches [`MAX_FIELD_SLOTS`].
 ///
 /// Drop-in compatible with the `HashMap<SoliStr, Value, AHasher>` API used
 /// throughout the interpreter while enabling O(1) slot-indexed reads/writes
 /// from the VM's `FieldCache` inline cache and eliminating per-instance key
-/// clones and hash-table bucket overhead.
+/// clones and hash-table bucket overhead for ordinary classes.
 #[derive(Debug, Clone)]
 pub struct FieldMap {
     class_layout: Rc<RefCell<Rc<FieldLayout>>>,
     shape: Rc<FieldLayout>,
     slots: Vec<Option<Value>>,
+    /// Boxed so `FieldMap` pays 8 bytes instead of 48 bytes for the common
+    /// case where an instance stays within `MAX_FIELD_SLOTS`.
+    #[allow(clippy::box_collection)]
+    overflow: Option<Box<HashMap<SoliStr, Value, AHasher>>>,
     len: usize,
 }
 
@@ -3532,6 +3550,7 @@ impl FieldMap {
             class_layout,
             shape,
             slots: Vec::with_capacity(capacity),
+            overflow: None,
             len: 0,
         }
     }
@@ -3567,14 +3586,18 @@ impl FieldMap {
 
     #[inline]
     pub fn get(&self, name: &str) -> Option<&Value> {
-        let &slot = self.shape.index.get(name)?;
-        self.slots.get(slot)?.as_ref()
+        if let Some(&slot) = self.shape.index.get(name) {
+            return self.slots.get(slot)?.as_ref();
+        }
+        self.overflow.as_deref()?.get(name)
     }
 
     #[inline]
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        let &slot = self.shape.index.get(name)?;
-        self.slots.get_mut(slot)?.as_mut()
+        if let Some(&slot) = self.shape.index.get(name) {
+            return self.slots.get_mut(slot)?.as_mut();
+        }
+        self.overflow.as_deref_mut()?.get_mut(name)
     }
 
     #[inline]
@@ -3600,12 +3623,21 @@ impl FieldMap {
     #[cold]
     #[inline(never)]
     fn insert_slow(&mut self, name: SoliStr, value: Value) -> Option<Value> {
-        let slot = FieldLayout::append_slot(&self.class_layout, name);
-        self.shape = self.class_layout.borrow().clone();
-        if slot >= self.slots.len() {
-            self.slots.resize_with(slot + 1, || None);
+        if let Some(slot) = FieldLayout::append_slot(&self.class_layout, name.clone()) {
+            self.shape = self.class_layout.borrow().clone();
+            if slot >= self.slots.len() {
+                self.slots.resize_with(slot + 1, || None);
+            }
+            let prev = self.slots[slot].replace(value);
+            if prev.is_none() {
+                self.len += 1;
+            }
+            return prev;
         }
-        let prev = self.slots[slot].replace(value);
+        let overflow = self
+            .overflow
+            .get_or_insert_with(|| Box::new(HashMap::with_hasher(map_hasher())));
+        let prev = overflow.insert(name, value);
         if prev.is_none() {
             self.len += 1;
         }
@@ -3614,8 +3646,14 @@ impl FieldMap {
 
     #[inline]
     pub fn remove(&mut self, name: &str) -> Option<Value> {
-        let &slot = self.shape.index.get(name)?;
-        let prev = self.slots.get_mut(slot)?.take();
+        if let Some(&slot) = self.shape.index.get(name) {
+            let prev = self.slots.get_mut(slot)?.take();
+            if prev.is_some() {
+                self.len -= 1;
+            }
+            return prev;
+        }
+        let prev = self.overflow.as_deref_mut()?.remove(name);
         if prev.is_some() {
             self.len -= 1;
         }
@@ -3640,6 +3678,7 @@ impl FieldMap {
     #[inline]
     pub fn clear(&mut self) {
         self.slots.clear();
+        self.overflow = None;
         self.len = 0;
     }
 
@@ -3655,6 +3694,7 @@ impl FieldMap {
             .iter()
             .zip(self.slots.iter())
             .filter_map(|(name, slot)| slot.as_ref().map(|v| (name, v)))
+            .chain(self.overflow.iter().flat_map(|m| m.iter()))
     }
 
     #[inline]
@@ -3664,7 +3704,10 @@ impl FieldMap {
 
     #[inline]
     pub fn values(&self) -> impl Iterator<Item = &Value> {
-        self.slots.iter().filter_map(|slot| slot.as_ref())
+        self.slots
+            .iter()
+            .filter_map(|slot| slot.as_ref())
+            .chain(self.overflow.iter().flat_map(|m| m.values()))
     }
 
     /// Snapshot as a plain `HashMap` (e.g., for model dirty-tracking baselines).
@@ -3685,29 +3728,40 @@ impl Extend<(SoliStr, Value)> for FieldMap {
     }
 }
 
-impl<'a> IntoIterator for &'a FieldMap {
+/// Iterator over `(&SoliStr, &Value)` entries of a [`FieldMap`].
+pub struct FieldMapIter<'a> {
+    slots: std::iter::Zip<std::slice::Iter<'a, SoliStr>, std::slice::Iter<'a, Option<Value>>>,
+    overflow: Option<std::collections::hash_map::Iter<'a, SoliStr, Value>>,
+}
+
+impl<'a> Iterator for FieldMapIter<'a> {
     type Item = (&'a SoliStr, &'a Value);
-    type IntoIter = std::iter::FilterMap<
-        std::iter::Zip<std::slice::Iter<'a, SoliStr>, std::slice::Iter<'a, Option<Value>>>,
-        fn((&'a SoliStr, &'a Option<Value>)) -> Option<(&'a SoliStr, &'a Value)>,
-    >;
 
     #[inline]
-    fn into_iter(self) -> Self::IntoIter {
-        fn pair<'a>(
-            (name, slot): (&'a SoliStr, &'a Option<Value>),
-        ) -> Option<(&'a SoliStr, &'a Value)> {
-            slot.as_ref().map(|v| (name, v))
+    fn next(&mut self) -> Option<Self::Item> {
+        for (name, slot) in self.slots.by_ref() {
+            if let Some(v) = slot.as_ref() {
+                return Some((name, v));
+            }
         }
-        self.shape
-            .names
-            .iter()
-            .zip(self.slots.iter())
-            .filter_map(pair)
+        self.overflow.as_mut()?.next()
     }
 }
 
-/// measurably slower on that hot path.
+impl<'a> IntoIterator for &'a FieldMap {
+    type Item = (&'a SoliStr, &'a Value);
+    type IntoIter = FieldMapIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        FieldMapIter {
+            slots: self.shape.names.iter().zip(self.slots.iter()),
+            overflow: self.overflow.as_deref().map(|m| m.iter()),
+        }
+    }
+}
+
+/// A runtime instance of a [`Class`].
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub class: Rc<Class>,

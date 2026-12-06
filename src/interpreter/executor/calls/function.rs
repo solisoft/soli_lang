@@ -2005,6 +2005,21 @@ impl Interpreter {
     ) -> RuntimeResult<Value> {
         let closure = match closure {
             Value::Function(f) => f,
+            Value::VmClosure(vm_closure) => {
+                let mut vm = crate::vm::Vm::new();
+                if let Some(globals) = self.vm_globals.clone() {
+                    vm.globals = (*globals).clone().into();
+                } else if let Some(worker_globals) =
+                    crate::template::vm_template::copy_worker_globals()
+                {
+                    vm.globals = worker_globals.into();
+                } else {
+                    for (name, value) in self.global_env().borrow().get_all_bindings() {
+                        vm.globals.insert(name, value);
+                    }
+                }
+                return vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
+            }
             other => {
                 return Err(RuntimeError::type_error(
                     format!(

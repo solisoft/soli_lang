@@ -488,17 +488,25 @@ impl Vm {
         let value = {
             let instance = inst.borrow();
             let frames = &self.frames;
-            let (slot, raw_read_ok) =
-                self.field_cache
-                    .lookup_read(site, &instance.class, name, || {
-                        frames.last().unwrap().closure.proto.clone()
-                    })?;
-            match instance.fields.get_slot(slot) {
-                None | Some(Value::Deferred(_)) => return None,
+            let hit = match self
+                .field_cache
+                .lookup_read(site, &instance.class, name, || {
+                    frames.last().unwrap().closure.proto.clone()
+                }) {
+                Some((slot, raw_read_ok)) => (instance.fields.get_slot(slot), raw_read_ok),
+                // Overflow field (past MAX_FIELD_SLOTS) or not yet in layout.
+                None => (instance.fields.get(name), false),
+            };
+            match hit {
+                (None | Some(Value::Deferred(_)), _) => return None,
                 // A model's relation or translated field is resolved by the
                 // general arm (`model_instance_member`), not read raw.
-                Some(_) if !raw_read_ok && !Self::field_hit_is_raw(&instance, name) => return None,
-                Some(value) => clone_scalar_fast(value),
+                (Some(_), raw_read_ok)
+                    if !raw_read_ok && !Self::field_hit_is_raw(&instance, name) =>
+                {
+                    return None;
+                }
+                (Some(value), _) => clone_scalar_fast(value),
             }
         };
         if crate::interpreter::value::restricted_methods_declared()
@@ -600,12 +608,16 @@ impl Vm {
         let value = clone_scalar_fast(&self.stack[val_idx]);
         let frames = &self.frames;
         let mut instance = inst.borrow_mut();
-        let slot = self
+        if let Some(slot) = self
             .field_cache
             .lookup_write(site, &instance.class, name, || {
                 frames.last().unwrap().closure.proto.clone()
-            });
-        instance.fields.set_slot(slot, value);
+            })
+        {
+            instance.fields.set_slot(slot, value);
+        } else {
+            instance.fields.insert(name.clone(), value);
+        }
         true
     }
 
