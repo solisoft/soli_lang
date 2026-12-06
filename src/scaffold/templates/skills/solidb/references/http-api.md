@@ -1028,9 +1028,42 @@ position, the log archive and the replay are after 2.13.0 (card #852).
   not kept. Not observed: a restore on RocksDB, transactions, columnar rows
   and blobs in the replay.
 
+## SQL (after 3.4.0; observed 2026-12-06 on a build of `main`)
+
+`POST /_api/database/{db}/sql` with `{"query": "<one SQL statement>", "bind_vars": …, "dry_run": false}`
+translates to SDBQL and runs it; the answer is `{"result": [...], "sdbql": "<the translation>"}`.
+`dry_run: true` or `POST /_api/sql/translate` `{"query": …}` returns the SDBQL only. A
+statement that cannot be translated faithfully → `400 {"error": "SQL parse error: <reason>"}`.
+`/sql` is a Read route; a write needs Write (a viewer gets `403`).
+
+- **Parameters**: `?` and `$1` are `@p1`, `@p2`…; `:name` and `@name` are `@name`. `bind_vars`
+  is an array (`[20, "Paris"]` for `?`, `?`) or an object (`{"1": 20}` fills `$1`, `{"city": …}`
+  fills `:city`). Before 3.4.0 SQL had no parameters at all.
+- **Columns**: a table is a collection, a column a field; `address.city` and `address->>'city'`
+  read nested fields. With two tables every column needs its table:
+  `SELECT name FROM users u JOIN orders o …` → `400` "column \`name\` is ambiguous … name the
+  table: u.name or o.name".
+- **SQL semantics kept**: `age < 18` leaves out documents without `age` (the translation adds
+  `age != null`); `LEFT JOIN` keeps unmatched rows with nulls; `COUNT(col)` skips nulls;
+  `SUM` of no row is `null`; `SELECT COUNT(*) FROM t` gives one row. Before 3.4.0 the old
+  translator dropped `WHERE` parentheses, ran `LEFT JOIN` as an inner join and matched nulls.
+- **Supported**: expressions and functions anywhere (unknown names pass through to SDBQL:
+  `SELECT GEO_DISTANCE(…)`), `GROUP BY`/`HAVING` (by position or alias), aggregates with
+  `DISTINCT`, `FILTER (WHERE …)`, `ORDER BY`, subqueries (`IN`, `EXISTS`, scalar, `FROM`),
+  `WITH` / `WITH RECURSIVE`, `UNION`/`INTERSECT`/`EXCEPT`, window functions, `DISTINCT`,
+  `NULLS FIRST/LAST`, `OFFSET`, `FETCH FIRST`, `VALUES`; `INSERT … VALUES` (column list
+  required) / `… SELECT`, `ON CONFLICT (_key) DO UPDATE SET x = t.x + EXCLUDED.x` (an UPSERT) and
+  `DO NOTHING`, `UPDATE … FROM`, `DELETE … USING`, `RETURNING` (without it a write returns
+  `NEW`/`OLD` documents). `SET address.city = 'Lyon'` merges into `address`.
+- **Differs from PostgreSQL**: `7 / 2` is `3.5`; nulls sort first ascending (`ORDER BY age` puts
+  a null age first; write `NULLS LAST`); `SELECT *` over a join `MERGE`s the documents (the
+  last table wins on `_key`).
+- **Refused**: `FULL JOIN`, `NATURAL JOIN`, a `RIGHT JOIN` after another join, `DISTINCT ON`,
+  `ROLLUP`/`CUBE`, several statements, DDL (`CREATE`/`DROP`…).
+
 ## Other route families (not exercised)
 
 Blobs (`/_api/blob/{db}/{coll}` upload/download, chunked uploads), cluster
 (`/_api/cluster/*`), triggers, Lua scripts and services (`/api/{db}/{service}`,
-off with `--no-lua`, and absent from a binary built without the `lua` Cargo feature — the default from 3.0, published binaries included), SQL (`POST /_api/database/{db}/sql`), graph RAG, AI agents, sync, changefeed
+off with `--no-lua`, and absent from a binary built without the `lua` Cargo feature — the default from 3.0, published binaries included), graph RAG, AI agents, sync, changefeed
 websocket (`/_api/ws/changefeed`), `GET /metrics`.
