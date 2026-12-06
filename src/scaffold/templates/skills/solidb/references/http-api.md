@@ -713,6 +713,16 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
   suite) every committed write fires once whatever its path; a rollback and
   a replicated write fire nothing; a trigger script's own writes fire one
   level deeper (`params.depth`), stopping after 8.
+- Who may manage triggers: through 3.4.0 creating, changing, deleting and
+  toggling a trigger over HTTP needed only Write, while the queue runs its
+  script as `_system` with the admin role. An `editor@db` could create
+  `{"script_path":"…"}` on an installed script and get `200` (observed
+  2026-12-06 on a build after 3.4.0). From the build after 3.4.0 that
+  fixes card #1286 (checked by tests): `POST/PUT/DELETE …/triggers[/{id}]`
+  and `POST …/triggers/{id}/toggle` need Admin on the database (`403
+  "…insufficient permissions for Admin on db"` for an editor); listing and
+  reading stay Read. The driver's trigger commands were already Admin,
+  except `ToggleTrigger`, which is now Admin too.
 - Import timestamps: an import stamps `_created_at` / `_updated_at` with
   the time of the import, whatever the documents carry — so through 3.3.0
   a `solidb-restore` gave every document the restore's time. From 3.4.0
