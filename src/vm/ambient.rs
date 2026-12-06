@@ -9,8 +9,11 @@
 //! the globals of an app before its reload.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use super::Vm;
+use super::{Compiler, Vm, VmClosure};
+use crate::error::RuntimeError;
+use crate::interpreter::value::{Class, Function, Instance, Value};
 
 thread_local! {
     // Boxed on purpose: taking a VM out and putting it back moves a pointer,
@@ -52,4 +55,51 @@ fn new_vm() -> Box<Vm> {
 pub(crate) fn reset_thread() {
     GENERATION.with(|generation| generation.set(generation.get() + 1));
     POOL.with(|pool| pool.borrow_mut().clear());
+}
+
+/// An instance method the interpreter defined (its class was loaded by it),
+/// compiled for a pooled VM with `this` the receiver: `None` when it is to
+/// run on the interpreter — outside a serve or job worker (a pooled VM there
+/// knows only the builtins, not the script's classes), when it reads a local
+/// of a scope it closed over (the VM would read it as a global), or when it
+/// does not compile.
+pub(crate) fn method_closure(func: &Function) -> Option<Rc<VmClosure>> {
+    if !crate::template::vm_template::has_worker_globals()
+        || super::vm_calls::reads_captured_local(func)
+    {
+        return None;
+    }
+    let cached = func.jit_cache.borrow().clone();
+    let proto = match cached {
+        Some(proto) => proto,
+        None => {
+            let proto =
+                with_vm(|vm| Compiler::compile_method_standalone(func, vm.globals.keys().cloned()))
+                    .ok()?;
+            let proto = std::sync::Arc::new(proto);
+            *func.jit_cache.borrow_mut() = Some(proto.clone());
+            proto
+        }
+    };
+    Some(Rc::new(VmClosure::new(proto, Vec::new())))
+}
+
+/// Call `method` on `receiver` with `args` on a pooled VM, as `defining`'s
+/// method: a `super` in it goes past that class.
+pub(crate) fn call_method(
+    method: Rc<VmClosure>,
+    defining: Rc<Class>,
+    receiver: Rc<RefCell<Instance>>,
+    args: Vec<Value>,
+) -> Result<Value, RuntimeError> {
+    let argc = args.len();
+    with_vm(|vm| {
+        vm.push(Value::Instance(receiver));
+        for arg in args {
+            vm.push(arg);
+        }
+        vm.run_to_completion(|vm| {
+            vm.call_closure_in_class(method, argc, crate::span::Span::default(), Some(defining))
+        })
+    })
 }

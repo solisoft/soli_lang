@@ -1521,8 +1521,25 @@ impl Vm {
             self.push(Value::Class(class.clone()));
             self.call_value(1, span)?;
         } else if let Some(func) = module.find_static_method(hook_name) {
-            let mut interp = Interpreter::for_vm_fragment(&self.globals);
-            interp.call_function(&func, vec![Value::Class(class.clone())])?;
+            // A hook the interpreter defined (the module was loaded by it)
+            // compiles and runs here, as any of its functions the VM calls;
+            // one reading a local it closed over, or that does not compile,
+            // stays on the interpreter.
+            let compiles = !self.tree_walk_functions
+                && !super::vm_calls::reads_captured_local(&func)
+                && super::vm_calls::jit_compile_function(&func, self.globals.keys().cloned())
+                    .is_ok();
+            if compiles {
+                let receiver = Value::Class(class.clone());
+                self.run_to_completion(|vm| {
+                    vm.push(Value::Function(func));
+                    vm.push(receiver);
+                    vm.call_value(1, span)
+                })?;
+            } else {
+                let mut interp = Interpreter::for_vm_fragment(&self.globals);
+                interp.call_function(&func, vec![Value::Class(class.clone())])?;
+            }
         }
         Ok(())
     }

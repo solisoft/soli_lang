@@ -109,30 +109,6 @@ fn compiled_closure(func: &Function) -> Option<Rc<crate::vm::VmClosure>> {
     Some(Rc::new(crate::vm::VmClosure::new(proto, Vec::new())))
 }
 
-/// [`compiled_closure`] for a model's instance method (`custom: "name"`),
-/// whose `this` is the record.
-fn compiled_method(func: &Function) -> Option<Rc<crate::vm::VmClosure>> {
-    if !crate::template::vm_template::has_worker_globals()
-        || crate::vm::vm_calls::reads_captured_local(func)
-    {
-        return None;
-    }
-    let cached = func.jit_cache.borrow().clone();
-    let proto = match cached {
-        Some(proto) => proto,
-        None => {
-            let proto = crate::vm::ambient::with_vm(|vm| {
-                crate::vm::Compiler::compile_method_standalone(func, vm.globals.keys().cloned())
-            })
-            .ok()?;
-            let proto = std::sync::Arc::new(proto);
-            *func.jit_cache.borrow_mut() = Some(proto.clone());
-            proto
-        }
-    };
-    Some(Rc::new(crate::vm::VmClosure::new(proto, Vec::new())))
-}
-
 /// Run a validator closure — it receives the field value and the full record
 /// hash — and return what it returned. An error inside the closure
 /// short-circuits validation with that error message.
@@ -288,7 +264,10 @@ fn run_custom_method(
             Some(field_val),
             "custom validation method",
         )?
-    } else if let Some(closure) = tree_method.as_ref().and_then(|func| compiled_method(func)) {
+    } else if let Some(closure) = tree_method
+        .as_ref()
+        .and_then(|func| crate::vm::ambient::method_closure(func))
+    {
         // Run as the class that declares it: a `super` in it goes past that
         // class, not back to it.
         let defining = match class.find_instance_method_level(method) {
