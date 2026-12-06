@@ -430,6 +430,26 @@ impl Vm {
             .or_else(|| self.globals.get(name).cloned())
     }
 
+    /// A builtin registered on first use ([`crate::interpreter::builtins::lazy`])
+    /// that these globals do not hold yet: kept among them from then on, so
+    /// the next read is an ordinary (cached) one.
+    // Not `#[cold]`: a bare call of a method on self asks it each time.
+    #[inline(never)]
+    pub(crate) fn lazy_global(&mut self, name: &str) -> Option<Value> {
+        let value = crate::interpreter::environment::resolve_lazy_global(name)?;
+        self.globals.insert(name.to_string(), value.clone());
+        Some(value)
+    }
+
+    /// Run the current op again: its global was just loaded
+    /// ([`Self::lazy_global`]) and nothing of the op was consumed yet.
+    #[inline]
+    fn retry_op(&mut self) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.ip -= 1;
+        }
+    }
+
     /// Whether the running code is written in a namespace, where a global
     /// read must first look there ([`Self::global_or_namespaced`]).
     #[inline]
@@ -827,7 +847,11 @@ impl Vm {
     #[cold]
     pub(crate) fn undefined_global(&self, name: impl Into<String>) -> RuntimeError {
         let name = name.into();
-        let globals: Vec<&str> = self.globals.keys().map(|k| &**k).collect();
+        let mut globals: Vec<&str> = self.globals.keys().map(|k| &**k).collect();
+        // The builtins not registered yet are globals too.
+        for builtin in crate::interpreter::builtins::lazy::names() {
+            globals.push(builtin);
+        }
         let suggestion = match self.frames.last() {
             Some(frame) => {
                 let names = &frame.closure.proto.debug_names;
@@ -2449,7 +2473,10 @@ impl Vm {
                         Some(v) => self.stack.push(v),
                         None => {
                             let name = self.read_string_constant_owned(idx);
-                            return Err(self.undefined_global(name));
+                            match self.lazy_global(&name) {
+                                Some(v) => self.stack.push(v),
+                                None => return Err(self.undefined_global(name)),
+                            }
                         }
                     }
                 }
@@ -2480,7 +2507,10 @@ impl Vm {
                         // Define-if-absent only when optional-`let` is enabled;
                         // otherwise a bare assignment to an undefined name is a
                         // runtime error (which triggers the interpreter fallback).
-                        if crate::vm::compiler::optional_let_enabled() {
+                        // A builtin not loaded yet is a global all the same.
+                        if crate::vm::compiler::optional_let_enabled()
+                            || self.lazy_global(&name).is_some()
+                        {
                             self.globals.insert(name, val);
                         } else {
                             return Err(self.undefined_global(name));
@@ -2893,7 +2923,11 @@ impl Vm {
                     let name = self.read_string_constant(name_idx);
                     let name = name.as_str();
                     let this = self.pop();
-                    if let Some(value) = self.global_or_namespaced(name) {
+                    let global = match self.global_or_namespaced(name) {
+                        Some(value) => Some(value),
+                        None => self.lazy_global(name),
+                    };
+                    if let Some(value) = global {
                         // A zero-argument def read bare is called, as
                         // `Op::AutoInvoke` does for a global known at
                         // compile time.
@@ -2932,7 +2966,11 @@ impl Vm {
                     // probes globals nor walks the class chain again.
                     let name = self.read_string_constant(name_idx);
                     let name = name.as_str();
-                    if let Some(value) = self.global_or_namespaced(name) {
+                    let global = match self.global_or_namespaced(name) {
+                        Some(value) => Some(value),
+                        None => self.lazy_global(name),
+                    };
+                    if let Some(value) = global {
                         let top = self.stack.len() - 1;
                         self.stack[top] = value;
                         // `Null`: call the global.
@@ -3569,7 +3607,10 @@ impl Vm {
                     };
                     let (p1, p2) = self.two_const_str_ptrs(k1, k2);
                     let gname: &str = unsafe { &*gname };
-                    let receiver = self.globals.get(gname).cloned();
+                    let receiver = match self.globals.get(gname) {
+                        Some(value) => Some(value.clone()),
+                        None => self.lazy_global(gname),
+                    };
                     let result = match receiver {
                         Some(v) => self.hash_get_nested(&v, unsafe { &*p1 }, unsafe { &*p2 })?,
                         None => return Err(self.undefined_global(gname.to_string())),
@@ -3715,6 +3756,10 @@ impl Vm {
                             self.push(value);
                         }
                         None => {
+                            if self.lazy_global(global_name).is_some() {
+                                self.retry_op();
+                                continue;
+                            }
                             return Err(self.undefined_global(global_name.to_string()));
                         }
                     }
@@ -3747,6 +3792,10 @@ impl Vm {
                             continue;
                         }
                         None => {
+                            if self.lazy_global(global_name).is_some() {
+                                self.retry_op();
+                                continue;
+                            }
                             return Err(self.undefined_global(global_name.to_string()));
                         }
                     };
@@ -3781,6 +3830,12 @@ impl Vm {
                             self.set_const_key_fallback(&other, key, value.clone())?;
                         }
                         None => {
+                            if self.lazy_global(global_name).is_some() {
+                                // The op popped its value: give it back.
+                                self.push(value);
+                                self.retry_op();
+                                continue;
+                            }
                             return Err(self.undefined_global(global_name.to_string()));
                         }
                     }
@@ -4344,6 +4399,9 @@ impl Vm {
                     let name = self.read_string_constant_owned(idx);
                     // `module Billing` declared again (another file of the
                     // same context): its members join the existing module.
+                    if !self.globals.contains_key(&name) {
+                        self.lazy_global(&name);
+                    }
                     if let Some(Value::Class(existing)) = self.globals.get(&name) {
                         if existing.is_module && existing.name == name {
                             let existing = existing.clone();
@@ -4554,7 +4612,10 @@ impl Vm {
                                     &cls.name, &field,
                                 );
                             }
-                        } else if let Some(callee) = self.globals.get("translate").cloned() {
+                        } else if let Some(callee) = match self.globals.get("translate") {
+                            Some(callee) => Some(callee.clone()),
+                            None => self.lazy_global("translate"),
+                        } {
                             let mut call_args = Vec::with_capacity(args.len() + 1);
                             call_args.push(class);
                             call_args.extend(args);

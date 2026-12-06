@@ -108,6 +108,25 @@ pub struct Environment {
     /// created. A bare assignment below the outermost of them rebinds a global
     /// only if the global is older ([`Environment::assign`]).
     def_generation: Option<u64>,
+    /// Root scope only: a name found nowhere is asked of the lazy builtin
+    /// resolver ([`set_lazy_global_resolver`]) before it is reported missing.
+    lazy_builtins: bool,
+}
+
+/// Resolves a builtin registered on first use: its value on this thread, or
+/// `None` when no builtin module defines the name. Set once by the runtime.
+static LAZY_GLOBALS: std::sync::OnceLock<fn(&str) -> Option<Value>> = std::sync::OnceLock::new();
+
+/// Install the lazy builtin resolver. The first one installed stays.
+pub fn set_lazy_global_resolver(resolver: fn(&str) -> Option<Value>) {
+    LAZY_GLOBALS.get_or_init(|| resolver);
+}
+
+/// A builtin registered on first use, for a global scope that found nothing
+/// under `name` — the VM's globals included.
+#[cold]
+pub fn resolve_lazy_global(name: &str) -> Option<Value> {
+    LAZY_GLOBALS.get().and_then(|resolve| resolve(name))
 }
 
 impl Environment {
@@ -122,6 +141,7 @@ impl Environment {
             function_scope: false,
             births: AHashMap::with_hasher(map_hasher()),
             def_generation: None,
+            lazy_builtins: false,
         }
     }
 
@@ -138,6 +158,7 @@ impl Environment {
             function_scope: false,
             births: AHashMap::with_hasher(map_hasher()),
             def_generation: None,
+            lazy_builtins: false,
         }
     }
 
@@ -212,6 +233,7 @@ impl Environment {
             function_scope: false,
             births: AHashMap::with_hasher(map_hasher()),
             def_generation: None,
+            lazy_builtins: false,
         }
     }
 
@@ -232,6 +254,7 @@ impl Environment {
             function_scope: false,
             births: AHashMap::with_hasher(map_hasher()),
             def_generation: None,
+            lazy_builtins: false,
         }
     }
 
@@ -282,6 +305,22 @@ impl Environment {
     /// are unaffected.
     pub fn freeze(&mut self) {
         self.frozen = true;
+    }
+
+    /// Resolve the builtins this root scope was not given on first use
+    /// ([`resolve_lazy_global`]): a lookup that reaches it and finds nothing
+    /// asks the resolver before reporting the name missing.
+    pub fn enable_lazy_builtins(&mut self) {
+        self.lazy_builtins = true;
+    }
+
+    /// Whether this scope, or the root it encloses into, resolves builtins
+    /// on first use.
+    pub fn has_lazy_builtins(&self) -> bool {
+        match &self.enclosing {
+            Some(enclosing) => enclosing.borrow().has_lazy_builtins(),
+            None => self.lazy_builtins,
+        }
     }
 
     /// Define a new variable in the current scope.
@@ -351,6 +390,9 @@ impl Environment {
         }
         if let Some(ref enclosing) = self.enclosing {
             return enclosing.borrow().get(name);
+        }
+        if self.lazy_builtins {
+            return resolve_lazy_global(name);
         }
         None
     }

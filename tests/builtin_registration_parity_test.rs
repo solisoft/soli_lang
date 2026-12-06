@@ -32,7 +32,7 @@
 
 use std::collections::BTreeSet;
 
-use solilang::interpreter::builtins::register_builtins;
+use solilang::interpreter::builtins::register_builtins_eager;
 use solilang::interpreter::environment::Environment;
 use solilang::interpreter::value::Value;
 use solilang::lint::rules::scope::is_likely_global;
@@ -68,7 +68,8 @@ fn registered_globals() -> BTreeSet<String> {
     let env = std::rc::Rc::new(std::cell::RefCell::new(
         Environment::with_builtins_capacity(),
     ));
-    register_builtins(&mut env.borrow_mut(), true);
+    // Eager: the optional modules otherwise wait for first use.
+    register_builtins_eager(&mut env.borrow_mut(), true);
 
     let bindings = env.borrow().get_all_bindings();
     bindings

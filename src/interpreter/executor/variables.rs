@@ -195,6 +195,14 @@ impl Interpreter {
                 return None;
             };
             env.collect_name_scopes(&mut scopes);
+            // The builtins not registered yet ([`lazy`]) are globals too.
+            //
+            // [`lazy`]: crate::interpreter::builtins::lazy
+            if env.has_lazy_builtins() {
+                if let Some(globals) = scopes.last_mut() {
+                    globals.extend(crate::interpreter::builtins::lazy::names().map(String::from));
+                }
+            }
             // The members of `this` sit between the method's locals and the
             // globals.
             if let Some(Value::Instance(inst)) = env.get("this") {

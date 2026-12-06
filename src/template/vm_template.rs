@@ -202,8 +202,8 @@ impl VmTemplate {
             data_binds(data, name)
                 || inherited
                     .is_some_and(|controller| inherited_field(&controller.borrow(), name).is_some())
-                || !is_builtin(names.get(name), name)
-                || !is_builtin(globals.get(name), name)
+                || !is_builtin(bound(names, name).as_ref(), name)
+                || !is_builtin(bound(globals, name).as_ref(), name)
         })
     }
 
@@ -227,7 +227,7 @@ impl VmTemplate {
                     && !inherited.is_some_and(|controller| {
                         inherited_field(&controller.borrow(), name).is_some()
                     })
-                    && !names.contains_key(name)
+                    && bound(names, name).is_none()
             })
     }
 
@@ -256,7 +256,7 @@ impl VmTemplate {
                         return Ok(value);
                     }
                 }
-                Ok(names.get(name).cloned().unwrap_or(Value::Null))
+                Ok(bound(names, name).unwrap_or(Value::Null))
             })
             .collect()
     }
@@ -347,6 +347,15 @@ fn data_binds(data: &Value, name: &str) -> bool {
 }
 
 /// Whether `value` is the builtin function `name` itself.
+/// `name` in a view's scope `map`, else the builtin registered on first use
+/// ([`crate::interpreter::builtins::lazy`]) that the scope's copy lacks.
+fn bound(map: &ahash::AHashMap<String, Value>, name: &str) -> Option<Value> {
+    match map.get(name) {
+        Some(value) => Some(value.clone()),
+        None => crate::interpreter::environment::resolve_lazy_global(name),
+    }
+}
+
 fn is_builtin(value: Option<&Value>, name: &str) -> bool {
     matches!(value, Some(Value::NativeFunction(native)) if native.name == name)
 }

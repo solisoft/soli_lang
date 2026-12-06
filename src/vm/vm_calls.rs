@@ -1535,7 +1535,14 @@ impl Vm {
                     .tree_walk_env
                     .as_ref()
                     .and_then(|env| env.borrow().get(name));
-                if let Some(value) = given.as_ref().or_else(|| self.globals.get(name.as_str())) {
+                let given = match given {
+                    Some(value) => Some(value),
+                    None => match self.globals.get(name.as_str()) {
+                        Some(value) => Some(value.clone()),
+                        None => self.lazy_global(name.as_str()),
+                    },
+                };
+                if let Some(value) = given.as_ref() {
                     let result = if native.vm_special == NativeSpecial::Defined {
                         Value::Bool(true)
                     } else {
@@ -2176,7 +2183,11 @@ impl Vm {
         }
 
         if has_attachments {
-            if let Some(helper) = self.globals.get("detach_all_uploads").cloned() {
+            let helper = match self.globals.get("detach_all_uploads") {
+                Some(helper) => Some(helper.clone()),
+                None => self.lazy_global("detach_all_uploads"),
+            };
+            if let Some(helper) = helper {
                 let _ = self.invoke_callable(helper, &[Value::Instance(inst.clone())], span)?;
             }
         }

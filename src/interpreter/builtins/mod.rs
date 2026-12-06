@@ -172,6 +172,7 @@ pub fn bare_read_differs_between_engines(
 
 // Re-export submodules
 pub mod apns;
+pub(crate) mod lazy;
 pub(crate) use soli_crypto::args;
 pub use soli_stdlib::app_links;
 pub mod assertions;
@@ -529,8 +530,63 @@ pub(crate) fn wants_prefix(needed: Option<&HashSet<String>>, names: &[&str], pre
 /// When `include_test_builtins` is false (serve mode), test-only builtins
 /// (assertions, test_dsl, factories, test_helpers, test_server, mock_http,
 /// session_helpers, assigns_helpers) are skipped to save ~30-40% environment memory.
+///
+/// The optional modules ([`register_gated`]) are registered on first use:
+/// the first lookup of one of their names registers the module on the
+/// thread ([`lazy`]). `SOLI_LAZY_BUILTINS=0` registers them all up front.
 pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     register_builtins_filtered(env, include_test_builtins, None);
+}
+
+/// Like [`register_builtins`], with every optional module registered up
+/// front: for code that lists the builtins (the type checker's globals).
+pub fn register_builtins_eager(env: &mut Environment, include_test_builtins: bool) {
+    register_builtins_in(env, include_test_builtins, None, Gated::All);
+}
+
+/// Which of the optional modules [`register_gated`] registers.
+#[derive(Clone, Copy)]
+pub(crate) enum Gated<'a> {
+    /// Every one.
+    All,
+    /// Those whose names a script names; the rest on first use.
+    Named(&'a HashSet<String>),
+    /// None: each on first use ([`lazy`]).
+    Lazy,
+    /// Module `n` alone ([`lazy`] registering it, or indexing its names).
+    Only(u16),
+}
+
+impl<'a> Gated<'a> {
+    /// The modules a script naming `needed` gets up front: those it names,
+    /// or none when it is not known (every one then comes on first use).
+    pub(crate) fn filter(needed: Option<&'a HashSet<String>>) -> Self {
+        match needed {
+            Some(set) => Gated::Named(set),
+            None if lazy::enabled() => Gated::Lazy,
+            None => Gated::All,
+        }
+    }
+
+    #[inline]
+    fn wants(self, module: u16, names: &[&str]) -> bool {
+        match self {
+            Gated::All => true,
+            Gated::Named(set) => wants(Some(set), names),
+            Gated::Lazy => false,
+            Gated::Only(n) => n == module,
+        }
+    }
+
+    #[inline]
+    fn wants_prefix(self, module: u16, names: &[&str], prefix: &str) -> bool {
+        match self {
+            Gated::All => true,
+            Gated::Named(set) => wants_prefix(Some(set), names, prefix),
+            Gated::Lazy => false,
+            Gated::Only(n) => n == module,
+        }
+    }
 }
 
 /// Like [`register_builtins`], but when `needed` is `Some(idents)` skips heavy
@@ -541,6 +597,15 @@ pub(crate) fn register_builtins_filtered(
     env: &mut Environment,
     include_test_builtins: bool,
     needed: Option<&HashSet<String>>,
+) {
+    register_builtins_in(env, include_test_builtins, needed, Gated::filter(needed));
+}
+
+fn register_builtins_in(
+    env: &mut Environment,
+    include_test_builtins: bool,
+    needed: Option<&HashSet<String>>,
+    gated: Gated<'_>,
 ) {
     // Fast path: a script with zero global identifier references (e.g.
     // `soli -e '1 + 1'`, pure arithmetic/data expressions) cannot read any
@@ -785,218 +850,7 @@ pub(crate) fn register_builtins_filtered(
     // HTML functions (html_escape, html_unescape, sanitize_html, strip_html)
     html::register_html_builtins(env);
 
-    // Markdown class (Markdown.to_html)
-    if wants(needed, &["Markdown"]) {
-        markdown::register_markdown_builtins(env);
-    }
-
-    // Register JSON class (replaces json_parse and json_stringify functions)
-    if wants(
-        needed,
-        &["JSON", "json_parse", "json_script", "json_stringify"],
-    ) {
-        json::register_json_class(env);
-    }
-
-    // Register Image class
-    if wants(needed, &["Image"]) {
-        image::register_image_class(env);
-    }
-
     // ===== Register other submodule builtins =====
-
-    // Register HTTP class
-    if wants(needed, &["HTTP"]) {
-        http_class::register_http_class(env);
-    }
-
-    // Register S3 class
-    #[cfg(feature = "cloud")]
-    if wants(needed, &["S3"]) {
-        s3::register_s3_class(env);
-    }
-    #[cfg(not(feature = "cloud"))]
-    if wants(needed, &["S3"]) {
-        register_disabled_feature_class(env, "S3", "cloud");
-    }
-
-    // Register SOAP class
-    if wants(needed, &["SOAP"]) {
-        soap::register_soap_class(env);
-    }
-
-    // Register Xml, XmlNode and XmlDocument (parser, builder, c14n)
-    if wants(needed, &["Xml", "XmlDocument", "XmlNode", "XmlReader"]) {
-        xml::register_xml_builtins(env);
-    }
-
-    // Register X509 class (certificate public-key extraction for SAML)
-    if wants(needed, &["X509"]) {
-        x509::register_x509_builtins(env);
-    }
-
-    // Register TCP class (`TCP.check`: connect-only port probe, SSRF-guarded)
-    if wants(needed, &["TCP"]) {
-        tcp::register_tcp_builtins(env);
-    }
-
-    // Register Deflate class (raw DEFLATE for the SAML HTTP-Redirect binding)
-    if wants(needed, &["Deflate"]) {
-        deflate::register_deflate_builtins(env);
-    }
-
-    // Register Hex class (hex<->bytes bridge between Crypto.* and Base64)
-    if wants(needed, &["Hex"]) {
-        hex::register_hex_class(env);
-    }
-
-    // Register Encoding class (charset decode/encode: Latin-1, etc. <-> UTF-8)
-    if wants(needed, &["Encoding"]) {
-        encoding::register_encoding_class(env);
-    }
-
-    // Register Url class (parse/build/join/query params without string surgery)
-    if wants(needed, &["Url"]) {
-        url_class::register_url_class(env);
-    }
-
-    // Register Logger class (leveled structured logging to stderr)
-    if wants(needed, &["Logger"]) {
-        logger::register_logger_class(env);
-    }
-    // The natives behind the `Metrics` class (`metrics.sl`). Global, not
-    // only in the class's home environment: the VM compiles the class's
-    // methods and resolves their names against its own globals.
-    if wants_prefix(needed, &["Metrics"], "__metrics_") {
-        metrics::register_metrics_natives(env);
-    }
-
-    // Register Toml/Yaml classes (config-format parse/stringify)
-    if wants(needed, &["Toml", "Yaml"]) {
-        toml_yaml::register_toml_yaml_classes(env);
-    }
-
-    // Register CircuitBreaker and Semaphore (process-global concurrency guards)
-    if wants(needed, &["CircuitBreaker"]) {
-        resilience::register_circuit_breaker_class(env);
-    }
-    if wants(needed, &["Semaphore"]) {
-        resilience::register_semaphore_class(env);
-    }
-
-    // Register Money class (currency-aware amounts over rust_decimal)
-    if wants(needed, &["Money"]) {
-        money::register_money_class(env);
-    }
-
-    // Register RsaKey class (PEM private-key parsing for envelope signing)
-    if wants(needed, &["RsaKey"]) {
-        rsa_key::register_rsa_key_builtins(env);
-    }
-
-    // Register Pop3 email-reading class
-    #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
-    if wants(needed, &["Pop3"]) {
-        pop3::register_pop3_class(env);
-    }
-    #[cfg(not(feature = "mail"))]
-    if wants(needed, &["Pop3"]) {
-        register_disabled_feature_class(env, "Pop3", "mail");
-    }
-
-    // Register Imap email-reading class
-    #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
-    if wants(needed, &["Imap"]) {
-        imap::register_imap_class(env);
-    }
-    #[cfg(not(feature = "mail"))]
-    if wants(needed, &["Imap"]) {
-        register_disabled_feature_class(env, "Imap", "mail");
-    }
-
-    // Register outbound-email (Mailer) native builtins. The `Mailer`/`Message`
-    // classes themselves are defined by a Soli prelude (mailer::ensure_prelude).
-    #[cfg(feature = "mail")]
-    if wants_prefix(needed, &["Mailer", "Message", "__MailDelivery"], "__mail") {
-        mailer::register_mailer_builtins(env);
-    }
-    #[cfg(not(feature = "mail"))]
-    if wants(needed, &["Mailer"]) {
-        register_disabled_feature_class(env, "Mailer", "mail");
-    }
-
-    // Register streaming/SSE builtins (sse / stream) + the StreamOut emitter.
-    if wants(
-        needed,
-        &[
-            "sse",
-            "sse_broadcast",
-            "sse_subscribe",
-            "sse_subscribers",
-            "stream",
-            "Channel",
-        ],
-    ) {
-        streaming::register_streaming_builtins(env);
-    }
-
-    // Register url_encode/url_decode
-    if wants(
-        needed,
-        &[
-            "url_encode",
-            "url_decode",
-            "broadcast",
-            "realtime_bus",
-            "Channel",
-        ],
-    ) {
-        server::register_server_builtins(env);
-    }
-
-    // Register WebSocket server functions
-    if wants_prefix(needed, &["Channel", "broadcast", "realtime_bus"], "ws_") {
-        server::register_websocket_builtins(env);
-    }
-
-    // Register cryptographic functions
-    if wants(
-        needed,
-        &[
-            "Crypto",
-            "argon2_hash",
-            "argon2_verify",
-            "ed25519_keypair",
-            "hmac",
-            "md5",
-            "password_hash",
-            "password_verify",
-            "secure_compare",
-            "sha256",
-            "sha512",
-            "x25519",
-            "x25519_keypair",
-            "x25519_public_key",
-            "x25519_shared_secret",
-        ],
-    ) {
-        crypto::register_crypto_builtins(env);
-    }
-
-    // Register UUID generators (uuid_v4, uuid_v7, UUID class)
-    if wants(needed, &["UUID", "uuid_v4", "uuid_v7"]) {
-        uuid::register_uuid_builtins(env);
-    }
-
-    // Register ULID generator (ulid(), ULID class)
-    if wants(needed, &["ULID", "ulid"]) {
-        ulid::register_ulid_builtins(env);
-    }
-
-    // Register NanoID generator (nanoid(size?, alphabet?), NanoID class)
-    if wants(needed, &["NanoID", "nanoid"]) {
-        nanoid::register_nanoid_builtins(env);
-    }
 
     // Register SoliDB functions
     solidb::register_solidb_builtins(env);
@@ -1051,23 +905,8 @@ pub(crate) fn register_builtins_filtered(
     // Register Model/ORM functions
     model::register_model_builtins(env);
 
-    // Register dotenv functions
-    if wants(needed, &["dotenv", "dotenv!"]) {
-        dotenv::register_dotenv_builtins(env);
-    }
-
-    // Register env functions
-    if wants(needed, &["getenv", "hasenv", "setenv", "unsetenv"]) {
-        env::register_env_builtins(env);
-    }
-
     // Register template functions
     template::register_template_builtins(env);
-
-    // Register Regex class
-    if wants(needed, &["Regex"]) {
-        regex::register_regex_class(env);
-    }
 
     // Register router functions
     router::register_router_builtins(env);
@@ -1099,78 +938,12 @@ pub(crate) fn register_builtins_filtered(
     // `.format(...)` even when `DateTime` is never named in the script AST.
     datetime_class::register_datetime_and_duration_classes(env);
 
-    // Register I18n class
-    if wants(needed, &["I18n"]) {
-        i18n::register_i18n_class(env);
-    }
-
     // Register validation system (V class and validate function)
     validation::register_validation_builtins(env);
 
-    // Register session management builtins
-    if wants_prefix(needed, &["csrf_token", "Session"], "session_") {
-        session::register_session_builtins(env);
-    }
-    if wants(needed, &["flash", "flash_now", "flashes"]) {
-        flash::register_flash_builtins(env);
-    }
     permit::register_permit_builtins(env);
 
-    // Register Job and Cron classes (SolidB-backed background jobs)
-    if wants(needed, &["Job", "Cron", "Webhook", "__soli_get_class"]) {
-        jobs::register_jobs_builtins(env);
-    }
-
-    // Register JWT builtins
-    if wants(
-        needed,
-        &[
-            "JWT",
-            "jwt_decode",
-            "jwt_decode_unsafe",
-            "jwt_sign",
-            "jwt_verify",
-        ],
-    ) {
-        jwt::register_jwt_builtins(env);
-    }
-
     respond_to::register_respond_to(env);
-
-    // Register VAPID / Web Push builtins
-    if wants_prefix(needed, &[], "vapid_") {
-        vapid::register_vapid_builtins(env);
-    }
-
-    // Register the WebAuthn class (server-side passkey ceremonies)
-    if wants(needed, &["WebAuthn"]) {
-        webauthn::register_webauthn_builtins(env);
-    }
-    if wants(needed, &["Saml"]) {
-        saml::register_saml_builtins(env);
-    }
-
-    // Register PDF / Factur-X builtins
-    #[cfg(feature = "pdf")]
-    if wants_prefix(needed, &["PDF"], "pdf_") {
-        pdf::register_pdf_builtins(env);
-    }
-    #[cfg(not(feature = "pdf"))]
-    if wants_prefix(needed, &["PDF"], "pdf_") {
-        register_disabled_feature_class(env, "PDF", "pdf");
-        for name in [
-            "pdf_render",
-            "pdf_from_markdown",
-            "pdf_merge",
-            "pdf_sign",
-            "pdf_verify",
-            "pdf_facturx",
-            "pdf_text",
-            "pdf_pages",
-        ] {
-            register_disabled_feature_fn(env, name, "pdf");
-        }
-    }
 
     // Register test-only builtins (skipped in serve mode, or when a script
     // references no identifiers at all).
@@ -1206,62 +979,8 @@ pub(crate) fn register_builtins_filtered(
     register_value_object_class(env);
     register_event_builtins(env);
 
-    // Register cache builtins
-    if wants(needed, &["Cache", "cache"]) {
-        cache::register_cache_builtins(env);
-    }
-
-    // Register KV builtins
-    if wants(needed, &["KV"]) {
-        kv::register_kv_builtins(env);
-    }
-    #[cfg(feature = "es")]
-    if wants(needed, &["ES"]) {
-        es::register_es_builtins(env);
-    }
-    #[cfg(not(feature = "es"))]
-    if wants(needed, &["ES"]) {
-        register_disabled_feature_class(env, "ES", "es");
-    }
-    if wants(needed, &["Native"]) {
-        native::register_native_builtins(env);
-    }
-    if wants(needed, &["AppLinks"]) {
-        app_links::register_app_links_builtins(env);
-    }
-    if wants(needed, &["Apns"]) {
-        apns::register_apns_builtins(env);
-    }
-    if wants(needed, &["Fcm"]) {
-        fcm::register_fcm_builtins(env);
-    }
-    if wants(needed, &["Geo"]) {
-        geo::register_geo_builtins(env);
-    }
-    if wants(needed, &["Push"]) {
-        push::register_push_builtins(env);
-    }
-    if wants(needed, &["Updater"]) {
-        updater::register_updater_builtins(env);
-    }
-
     // Register rate limit builtins
     rate_limit::register_rate_limit_builtins(env);
-
-    // Spam defences for form posts: spam_fields, pow_field, spam_check,
-    // client_ip and the SpamFilter model.
-    if wants(
-        needed,
-        &[
-            "SpamFilter",
-            "client_ip",
-            "pow_field",
-            "spam_check",
-            "spam_fields",
-        ],
-    ) {
-        spam::register_spam_builtins(env);
-    }
 
     // Register security headers builtins
     security_headers::register_security_headers_builtins(env);
@@ -1276,15 +995,405 @@ pub(crate) fn register_builtins_filtered(
     // `X-Forwarded-Proto: https` (or the operator hasn't enabled trust_proxy).
     secure_cookies::register_secure_cookies_builtins(env);
 
+    // Register clock builtins (sleep, microtime)
+    clock::register_clock_builtins(env);
+
+    // Register collection classes (String, Array, Hash, Set, Range, Base64)
+    collections::register_collection_classes(env);
+
+    // Register value-type primitive classes (Int, Float, Bool, Null, Decimal, Symbol)
+    primitives::register_primitive_classes(env);
+
+    // Register system builtins (System.run, System.run_sync)
+    system::register_system_builtins(env);
+
+    register_gated(env, gated);
+    if !matches!(gated, Gated::All) {
+        lazy::install();
+        env.enable_lazy_builtins();
+    }
+
+    // Session, Cookie, Channel (deprecated aliases of the free functions),
+    // plus Path, Bytes, Component and Zip. After every global they wrap.
+    framework_classes::register(env);
+}
+
+/// The builtin modules a script or an app may never use, each behind its
+/// number: registered all at once, by the names a script names
+/// ([`Gated::filter`]), or one at a time when a name is first looked up
+/// ([`lazy`]).
+pub(crate) fn register_gated(env: &mut Environment, which: Gated<'_>) {
+    // Markdown class (Markdown.to_html)
+    if which.wants(0, &["Markdown"]) {
+        markdown::register_markdown_builtins(env);
+    }
+
+    // Register JSON class (replaces json_parse and json_stringify functions)
+    if which.wants(1, &["JSON", "json_parse", "json_script", "json_stringify"]) {
+        json::register_json_class(env);
+    }
+
+    // Register Image class
+    if which.wants(2, &["Image"]) {
+        image::register_image_class(env);
+    }
+
+    // Register HTTP class
+    if which.wants(3, &["HTTP"]) {
+        http_class::register_http_class(env);
+    }
+
+    // Register S3 class
+    #[cfg(feature = "cloud")]
+    if which.wants(4, &["S3"]) {
+        s3::register_s3_class(env);
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    if which.wants(5, &["S3"]) {
+        register_disabled_feature_class(env, "S3", "cloud");
+    }
+
+    // Register SOAP class
+    if which.wants(6, &["SOAP"]) {
+        soap::register_soap_class(env);
+    }
+
+    // Register Xml, XmlNode and XmlDocument (parser, builder, c14n)
+    if which.wants(7, &["Xml", "XmlDocument", "XmlNode", "XmlReader"]) {
+        xml::register_xml_builtins(env);
+    }
+
+    // Register X509 class (certificate public-key extraction for SAML)
+    if which.wants(8, &["X509"]) {
+        x509::register_x509_builtins(env);
+    }
+
+    // Register TCP class (`TCP.check`: connect-only port probe, SSRF-guarded)
+    if which.wants(9, &["TCP"]) {
+        tcp::register_tcp_builtins(env);
+    }
+
+    // Register Deflate class (raw DEFLATE for the SAML HTTP-Redirect binding)
+    if which.wants(10, &["Deflate"]) {
+        deflate::register_deflate_builtins(env);
+    }
+
+    // Register Hex class (hex<->bytes bridge between Crypto.* and Base64)
+    if which.wants(11, &["Hex"]) {
+        hex::register_hex_class(env);
+    }
+
+    // Register Encoding class (charset decode/encode: Latin-1, etc. <-> UTF-8)
+    if which.wants(12, &["Encoding"]) {
+        encoding::register_encoding_class(env);
+    }
+
+    // Register Url class (parse/build/join/query params without string surgery)
+    if which.wants(13, &["Url"]) {
+        url_class::register_url_class(env);
+    }
+
+    // Register Logger class (leveled structured logging to stderr)
+    if which.wants(14, &["Logger"]) {
+        logger::register_logger_class(env);
+    }
+
+    // The natives behind the `Metrics` class (`metrics.sl`). Global, not
+    // only in the class's home environment: the VM compiles the class's
+    // methods and resolves their names against its own globals.
+    if which.wants_prefix(15, &["Metrics"], "__metrics_") {
+        metrics::register_metrics_natives(env);
+    }
+
+    // Register Toml/Yaml classes (config-format parse/stringify)
+    if which.wants(16, &["Toml", "Yaml"]) {
+        toml_yaml::register_toml_yaml_classes(env);
+    }
+
+    // Register CircuitBreaker and Semaphore (process-global concurrency guards)
+    if which.wants(17, &["CircuitBreaker"]) {
+        resilience::register_circuit_breaker_class(env);
+    }
+
+    if which.wants(18, &["Semaphore"]) {
+        resilience::register_semaphore_class(env);
+    }
+
+    // Register Money class (currency-aware amounts over rust_decimal)
+    if which.wants(19, &["Money"]) {
+        money::register_money_class(env);
+    }
+
+    // Register RsaKey class (PEM private-key parsing for envelope signing)
+    if which.wants(20, &["RsaKey"]) {
+        rsa_key::register_rsa_key_builtins(env);
+    }
+
+    // Register Pop3 email-reading class
+    #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
+    if which.wants(21, &["Pop3"]) {
+        pop3::register_pop3_class(env);
+    }
+
+    #[cfg(not(feature = "mail"))]
+    if which.wants(22, &["Pop3"]) {
+        register_disabled_feature_class(env, "Pop3", "mail");
+    }
+
+    // Register Imap email-reading class
+    #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
+    if which.wants(23, &["Imap"]) {
+        imap::register_imap_class(env);
+    }
+
+    #[cfg(not(feature = "mail"))]
+    if which.wants(24, &["Imap"]) {
+        register_disabled_feature_class(env, "Imap", "mail");
+    }
+
+    // Register outbound-email (Mailer) native builtins. The `Mailer`/`Message`
+    // classes themselves are defined by a Soli prelude (mailer::ensure_prelude).
+    #[cfg(feature = "mail")]
+    if which.wants_prefix(25, &["Mailer", "Message", "__MailDelivery"], "__mail") {
+        mailer::register_mailer_builtins(env);
+    }
+
+    #[cfg(not(feature = "mail"))]
+    if which.wants(26, &["Mailer"]) {
+        register_disabled_feature_class(env, "Mailer", "mail");
+    }
+
+    // Register streaming/SSE builtins (sse / stream) + the StreamOut emitter.
+    if which.wants(
+        27,
+        &[
+            "sse",
+            "sse_broadcast",
+            "sse_subscribe",
+            "sse_subscribers",
+            "stream",
+            "Channel",
+        ],
+    ) {
+        streaming::register_streaming_builtins(env);
+    }
+
+    // Register url_encode/url_decode
+    if which.wants(
+        28,
+        &[
+            "url_encode",
+            "url_decode",
+            "broadcast",
+            "realtime_bus",
+            "Channel",
+        ],
+    ) {
+        server::register_server_builtins(env);
+    }
+
+    // Register WebSocket server functions
+    if which.wants_prefix(29, &["Channel", "broadcast", "realtime_bus"], "ws_") {
+        server::register_websocket_builtins(env);
+    }
+
+    // Register cryptographic functions
+    if which.wants(
+        30,
+        &[
+            "Crypto",
+            "argon2_hash",
+            "argon2_verify",
+            "ed25519_keypair",
+            "hmac",
+            "md5",
+            "password_hash",
+            "password_verify",
+            "secure_compare",
+            "sha256",
+            "sha512",
+            "x25519",
+            "x25519_keypair",
+            "x25519_public_key",
+            "x25519_shared_secret",
+        ],
+    ) {
+        crypto::register_crypto_builtins(env);
+    }
+
+    // Register UUID generators (uuid_v4, uuid_v7, UUID class)
+    if which.wants(31, &["UUID", "uuid_v4", "uuid_v7"]) {
+        uuid::register_uuid_builtins(env);
+    }
+
+    // Register ULID generator (ulid(), ULID class)
+    if which.wants(32, &["ULID", "ulid"]) {
+        ulid::register_ulid_builtins(env);
+    }
+
+    // Register NanoID generator (nanoid(size?, alphabet?), NanoID class)
+    if which.wants(33, &["NanoID", "nanoid"]) {
+        nanoid::register_nanoid_builtins(env);
+    }
+
+    // Register dotenv functions
+    if which.wants(34, &["dotenv", "dotenv!"]) {
+        dotenv::register_dotenv_builtins(env);
+    }
+
+    // Register env functions
+    if which.wants(35, &["getenv", "hasenv", "setenv", "unsetenv"]) {
+        env::register_env_builtins(env);
+    }
+
+    // Register Regex class
+    if which.wants(36, &["Regex"]) {
+        regex::register_regex_class(env);
+    }
+
+    // Register I18n class
+    if which.wants(37, &["I18n"]) {
+        i18n::register_i18n_class(env);
+    }
+
+    // Register session management builtins
+    if which.wants_prefix(38, &["csrf_token", "Session"], "session_") {
+        session::register_session_builtins(env);
+    }
+
+    if which.wants(39, &["flash", "flash_now", "flashes"]) {
+        flash::register_flash_builtins(env);
+    }
+
+    // Register Job and Cron classes (SolidB-backed background jobs)
+    if which.wants(40, &["Job", "Cron", "Webhook", "__soli_get_class"]) {
+        jobs::register_jobs_builtins(env);
+    }
+
+    // Register JWT builtins
+    if which.wants(
+        41,
+        &[
+            "JWT",
+            "jwt_decode",
+            "jwt_decode_unsafe",
+            "jwt_sign",
+            "jwt_verify",
+        ],
+    ) {
+        jwt::register_jwt_builtins(env);
+    }
+
+    // Register VAPID / Web Push builtins
+    if which.wants_prefix(42, &[], "vapid_") {
+        vapid::register_vapid_builtins(env);
+    }
+
+    // Register the WebAuthn class (server-side passkey ceremonies)
+    if which.wants(43, &["WebAuthn"]) {
+        webauthn::register_webauthn_builtins(env);
+    }
+
+    if which.wants(44, &["Saml"]) {
+        saml::register_saml_builtins(env);
+    }
+
+    // Register PDF / Factur-X builtins
+    #[cfg(feature = "pdf")]
+    if which.wants_prefix(45, &["PDF"], "pdf_") {
+        pdf::register_pdf_builtins(env);
+    }
+
+    #[cfg(not(feature = "pdf"))]
+    if which.wants_prefix(46, &["PDF"], "pdf_") {
+        register_disabled_feature_class(env, "PDF", "pdf");
+        for name in [
+            "pdf_render",
+            "pdf_from_markdown",
+            "pdf_merge",
+            "pdf_sign",
+            "pdf_verify",
+            "pdf_facturx",
+            "pdf_text",
+            "pdf_pages",
+        ] {
+            register_disabled_feature_fn(env, name, "pdf");
+        }
+    }
+
+    // Register cache builtins
+    if which.wants(47, &["Cache", "cache"]) {
+        cache::register_cache_builtins(env);
+    }
+
+    // Register KV builtins
+    if which.wants(48, &["KV"]) {
+        kv::register_kv_builtins(env);
+    }
+
+    #[cfg(feature = "es")]
+    if which.wants(49, &["ES"]) {
+        es::register_es_builtins(env);
+    }
+
+    #[cfg(not(feature = "es"))]
+    if which.wants(50, &["ES"]) {
+        register_disabled_feature_class(env, "ES", "es");
+    }
+
+    if which.wants(51, &["Native"]) {
+        native::register_native_builtins(env);
+    }
+
+    if which.wants(52, &["AppLinks"]) {
+        app_links::register_app_links_builtins(env);
+    }
+
+    if which.wants(53, &["Apns"]) {
+        apns::register_apns_builtins(env);
+    }
+
+    if which.wants(54, &["Fcm"]) {
+        fcm::register_fcm_builtins(env);
+    }
+
+    if which.wants(55, &["Geo"]) {
+        geo::register_geo_builtins(env);
+    }
+
+    if which.wants(56, &["Push"]) {
+        push::register_push_builtins(env);
+    }
+
+    if which.wants(57, &["Updater"]) {
+        updater::register_updater_builtins(env);
+    }
+
+    // Spam defences for form posts: spam_fields, pow_field, spam_check,
+    // client_ip and the SpamFilter model.
+    if which.wants(
+        58,
+        &[
+            "SpamFilter",
+            "client_ip",
+            "pow_field",
+            "spam_check",
+            "spam_fields",
+        ],
+    ) {
+        spam::register_spam_builtins(env);
+    }
+
     // Register body-size limit (default 8 MiB; raise via set_max_body_size
     // when accepting larger file uploads)
-    if wants(needed, &["max_body_size", "set_max_body_size"]) {
+    if which.wants(59, &["max_body_size", "set_max_body_size"]) {
         body_limit::register_body_limit_builtins(env);
     }
 
     // Register upload builtins
-    if wants(
-        needed,
+    if which.wants(
+        60,
         &[
             "__soli_content_type_ext",
             "__soli_model_stores_field",
@@ -1301,8 +1410,9 @@ pub(crate) fn register_builtins_filtered(
     ) {
         uploads::register_upload_builtins(env);
     }
-    if wants_prefix(
-        needed,
+
+    if which.wants_prefix(
+        61,
         &[
             "delete_attachment",
             "direct_upload",
@@ -1315,44 +1425,35 @@ pub(crate) fn register_builtins_filtered(
     ) {
         attachments::register_attachment_builtins(env);
     }
-    if wants(needed, &["resumable_uploads", "tus_discard", "tus_take"]) {
+
+    if which.wants(62, &["resumable_uploads", "tus_discard", "tus_take"]) {
         crate::serve::tus::register(env);
     }
-    if wants(needed, &["live_update", "send_update"]) {
+
+    if which.wants(63, &["live_update", "send_update"]) {
         crate::live::update::register(env);
     }
 
-    // Register clock builtins (sleep, microtime)
-    clock::register_clock_builtins(env);
-
-    // Register collection classes (String, Array, Hash, Set, Range, Base64)
-    collections::register_collection_classes(env);
-
-    // Register value-type primitive classes (Int, Float, Bool, Null, Decimal, Symbol)
-    primitives::register_primitive_classes(env);
-
-    // Register system builtins (System.run, System.run_sync)
-    system::register_system_builtins(env);
-
     // Register spreadsheet builtins (Spreadsheet.csv, Spreadsheet.excel, etc.)
     #[cfg(feature = "office")]
-    if wants(needed, &["Spreadsheet"]) {
+    if which.wants(64, &["Spreadsheet"]) {
         spreadsheet::register_spreadsheet_builtins(env);
     }
+
     #[cfg(not(feature = "office"))]
-    if wants(needed, &["Spreadsheet"]) {
+    if which.wants(65, &["Spreadsheet"]) {
         register_disabled_feature_class(env, "Spreadsheet", "office");
     }
 
     // Register cookie builtins (set_cookie) — registered last so they win over
     // any test helpers with the same name (e.g. set_cookie in request_helpers).
-    if wants(needed, &["set_cookie", "Cookie"]) {
+    if which.wants(66, &["set_cookie", "Cookie"]) {
         session::register_cookie_builtins(env);
     }
 
     // Signed/encrypted cookie jar reader (read_cookie); the write side rides
     // set_cookie's options ("signed"/"encrypted") above.
-    if wants(needed, &["read_cookie", "Cookie"]) {
+    if which.wants(67, &["read_cookie", "Cookie"]) {
         cookie_jar::register_cookie_jar_builtins(env);
     }
 
@@ -1360,18 +1461,18 @@ pub(crate) fn register_builtins_filtered(
     // sign/verify, with PASERK-serialized keys). Feature-gated (`paseto`, on
     // by default) so slim builds can drop the pasetors crate.
     #[cfg(feature = "paseto")]
-    if wants(needed, &["Paseto"]) {
+    if which.wants(68, &["Paseto"]) {
         paseto::register_paseto_builtins(env);
     }
+
     #[cfg(not(feature = "paseto"))]
-    if wants(needed, &["Paseto"]) {
+    if which.wants(69, &["Paseto"]) {
         register_disabled_feature_class(env, "Paseto", "paseto");
     }
-
-    // Session, Cookie, Channel (deprecated aliases of the free functions),
-    // plus Path, Bytes, Component and Zip. After every global they wrap.
-    framework_classes::register(env);
 }
+
+/// How many modules [`register_gated`] numbers.
+pub(crate) const GATED_MODULES: u16 = 70;
 
 /// `ValueObject`: the base class of value objects — compared by value, frozen
 /// once constructed, checked against their invariants (see

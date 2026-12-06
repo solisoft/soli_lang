@@ -237,7 +237,7 @@ fn registered(include_test_builtins: bool) -> Vec<(String, crate::interpreter::v
     use crate::interpreter::environment::Environment;
 
     let mut env = Environment::with_builtins_capacity();
-    crate::interpreter::builtins::register_builtins(&mut env, include_test_builtins);
+    crate::interpreter::builtins::register_builtins_eager(&mut env, include_test_builtins);
     env.get_all_bindings().into_iter().collect()
 }
 

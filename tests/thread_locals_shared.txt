@@ -236,3 +236,7 @@ crates/soli-platform/src/log.rs PENDING
 # per-thread runtime invariants, never request state.
 crates/soli-core/src/interpreter/value.rs EMPTY
 src/vm/global_cache.rs NEXT_EPOCH
+
+# Optional builtin modules registered on first use: builtins, not request state
+src/interpreter/builtins/lazy.rs LOADED
+src/interpreter/builtins/lazy.rs INDEXING

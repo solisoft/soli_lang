@@ -170,10 +170,18 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
     // Every name the closure holds or may hold is a known global, so a read
     // of one is recorded and an assignment to one compiles to a global write.
     let seen = Rc::new(RefCell::new(HashSet::new()));
+    // The builtins the closure's root registers on first use are among them.
+    let lazy = func.closure.borrow().has_lazy_builtins();
+    let lazy_names = lazy
+        .then(crate::interpreter::builtins::lazy::names)
+        .into_iter()
+        .flatten()
+        .map(str::to_string);
     let known = bound
         .keys()
         .cloned()
-        .chain(HELPER_REQUEST_NAMES.iter().map(|name| name.to_string()));
+        .chain(HELPER_REQUEST_NAMES.iter().map(|name| name.to_string()))
+        .chain(lazy_names);
     let module = Compiler::compile_with_globals_recording(
         &Program::new(vec![function_stmt(helper_decl(func))]),
         known,
@@ -197,7 +205,9 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
         ));
     }
     let unbound = select(&free, |name| {
-        !bound.contains_key(name) && !HELPER_REQUEST_NAMES.contains(&name)
+        !bound.contains_key(name)
+            && !HELPER_REQUEST_NAMES.contains(&name)
+            && !(lazy && crate::interpreter::environment::resolve_lazy_global(name).is_some())
     });
     if !unbound.is_empty() {
         return Err(format!(
@@ -208,9 +218,9 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
     let auto_invoked = select(&free, |name| {
         shape.bare_reads.contains(name)
             && (crate::interpreter::builtins::is_bare_call_builtin(name)
-                || bound
-                    .get(name)
-                    .is_some_and(crate::interpreter::executor::can_auto_invoke_with_no_args))
+                || func.closure.borrow().get(name).is_some_and(|value| {
+                    crate::interpreter::executor::can_auto_invoke_with_no_args(&value)
+                }))
     });
     if !auto_invoked.is_empty() {
         return Err(format!(
