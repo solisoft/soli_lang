@@ -454,6 +454,12 @@ windows after `SORT`; that order differs only for a window with no
 `ORDER BY` of its own: `ROW_NUMBER() OVER ()` behind `SORT e.salary` counts
 1 to 6 in sorted order without `QUALIFY`, and in the body's order with it.
 
+A window written in `SORT` (after 3.4.0, observed 2026-12-06 on a build of
+`main`, card #1290) is computed like a `LET` after the loops and the rows are
+sorted by it: `FOR u IN [{n:'a'},{n:'b'}] SORT ROW_NUMBER() OVER (ORDER BY
+u.n DESC) RETURN u.n` → `["b","a"]`. Through 3.4.0 it was ignored without an
+error and the rows kept the scan order; there, compute it in a `LET` first.
+
 An error in the predicate fails the query (`500`) where `FILTER` drops the
 row: `UPPER() == "X"` → `UPPER requires 1 argument(s)`, and
 `DATE_ADD(e.dept, 1, "day") > 1` → `Invalid date string 'eng'`; both give

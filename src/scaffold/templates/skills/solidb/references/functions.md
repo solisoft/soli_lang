@@ -54,14 +54,14 @@ error.
 
 ### Numbers and aggregates over arrays
 
-Math and aggregate functions return JSON floats (`SUM([1,2,3])` → `6.0`,
-`FLOOR(4.8)` → `4.0`); compare numerically, not by string.
+Most math functions return JSON floats (`FLOOR(4.8)` → `4.0`); `SUM`, `MIN`, `MAX`,
+`ABS` and `POW` keep integers. Compare numerically, not by string.
 
 | Call | Result |
 |------|--------|
-| `ABS(-5)`, `CEIL(4.2)`, `FLOOR(4.8)` | `5.0`, `5.0`, `4.0` |
+| `ABS(-5)`, `ABS(-5.0)`, `CEIL(4.2)`, `FLOOR(4.8)` | `5`, `5.0`, `5.0`, `4.0` (after 3.4.0, observed 2026-12-06 on a build of `main`: `ABS` keeps an integer, exact at any size; it was `5.0` before) |
 | `ROUND(2.567, 2)`, `ROUND(2.5)` | `2.57`, `3.0` |
-| `SQRT(16)`, `POW(2, 3)`, `MOD(7, 3)`, `CLAMP(10, 0, 5)` | `4.0`, `8.0`, `1.0`, `5.0` |
+| `SQRT(16)`, `POW(2, 3)`, `MOD(7, 3)`, `CLAMP(10, 0, 5)` | `4.0`, `8`, `1.0`, `5.0` (after 3.4.0: `POW` of an integer to a whole exponent ≥ 0 is an integer up to 2^53, `POW(2, 64)` → `1.8446744073709552e+19`, `POW(2, -1)` → `0.5`, `POW(2.0, 2)` → `4.0`; `POW(2, 3)` was `8.0` before) |
 | `SUM([1,2,3])`, `AVG([1,2,3])` | `6.0`, `2.0` (floats) through 2.9.4; after it `SUM` of integers is an integer: `6`, and `SUM([1, 2.5])` → `3.5`, `SUM([1.0, 2.0])` → `3.0` |
 | `MIN([3,1,2])`, `MAX([3,1,2])`, `MEDIAN([1,5,10])` | `1`, `3`, `5.0` (after 3.4.0, observed 2026-12-06 on a build of `main`: the function forms of `MIN`/`MAX` return the value as given, like the aggregates; they were `1.0`, `3.0` before) |
 | `GREATEST(3, null, 7, 5)`, `LEAST(3, null, 7)`, `GREATEST(null, null)` | `7`, `3`, `null` (after 3.1.2, card #1133: any number of values, nulls skipped, `SORT` type order, value unchanged; `GREATEST("2026-03-01T10:00:00Z", null, "2026-11-30T08:00:00Z")` → the later text). Scalar `MAX(3, null)` → `null` (numbers only, null-poisoned), `MAX([1, null, 3])` → `3` (after 3.4.0; `3.0` before) |

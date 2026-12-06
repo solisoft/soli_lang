@@ -1051,15 +1051,19 @@ statement that cannot be translated faithfully → `400 {"error": "SQL parse err
   `SELECT GEO_DISTANCE(…)`), `GROUP BY`/`HAVING` (by position or alias), aggregates with
   `DISTINCT`, `FILTER (WHERE …)`, `ORDER BY`, subqueries (`IN`, `EXISTS`, scalar, `FROM`),
   `WITH` / `WITH RECURSIVE`, `UNION`/`INTERSECT`/`EXCEPT`, window functions, `DISTINCT`,
-  `NULLS FIRST/LAST`, `OFFSET`, `FETCH FIRST`, `VALUES`; `INSERT … VALUES` (column list
+  `DISTINCT ON` (a `QUALIFY ROW_NUMBER() … == 1`), `RIGHT JOIN` and `FULL JOIN` anywhere in a
+  `SELECT`'s `FROM` (the rows joined so far are gathered in a list first), `GROUP BY ROLLUP` /
+  `CUBE` / `WITH ROLLUP` (SDBQL's `COLLECT … ROLLUP`, one read) and `GROUPING SETS` (one
+  `COLLECT` per set, `UNION ALL`), `GROUPING(k)`, `NULLS FIRST/LAST`, `OFFSET`, `FETCH FIRST`, `VALUES`; `INSERT … VALUES` (column list
   required) / `… SELECT`, `ON CONFLICT (_key) DO UPDATE SET x = t.x + EXCLUDED.x` (an UPSERT) and
   `DO NOTHING`, `UPDATE … FROM`, `DELETE … USING`, `RETURNING` (without it a write returns
   `NEW`/`OLD` documents). `SET address.city = 'Lyon'` merges into `address`.
 - **Differs from PostgreSQL**: `7 / 2` is `3.5`; nulls sort first ascending (`ORDER BY age` puts
   a null age first; write `NULLS LAST`); `SELECT *` over a join `MERGE`s the documents (the
-  last table wins on `_key`).
-- **Refused**: `FULL JOIN`, `NATURAL JOIN`, a `RIGHT JOIN` after another join, `DISTINCT ON`,
-  `ROLLUP`/`CUBE`, several statements, DDL (`CREATE`/`DROP`…).
+  last table wins on `_key`)); `GROUP BY ROLLUP (x)` over an empty table → `[]` where PostgreSQL
+  gives the grand total (`GROUPING SETS ((x), ())` gives it).
+- **Refused**: `NATURAL JOIN`, `RIGHT`/`FULL JOIN` in the `FROM` of an `UPDATE` or `DELETE`,
+  `WITH TOTALS`, several statements, DDL (`CREATE`/`DROP`…).
 
 ## Other route families (not exercised)
 
