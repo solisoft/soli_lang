@@ -699,7 +699,11 @@ fn invoke_middleware_with_frame(
     // `def name` without a parameter list reads the request through the `req`
     // global, as an action does — so publish this request's hash there (it
     // still holds the previous request's otherwise) and call with no argument.
-    let wants_request = !matches!(&handler, Value::Function(f) if f.full_arity() == 0);
+    let wants_request = match &handler {
+        Value::Function(f) => f.full_arity() > 0,
+        Value::VmClosure(closure) => !closure.proto.param_names.is_empty(),
+        _ => true,
+    };
 
     let vm_attempt = match vm {
         Some(vm) if !middleware_demoted(name) => call_on_vm(
@@ -829,6 +833,9 @@ fn call_on_vm(
         // The handler budget ran out: no demotion, no re-run on the
         // tree-walker (see `call_handler`).
         Err(err) if crate::interpreter::deadline::exhausted() => VmAttempt::Done(Err(err)),
+        // A middleware the VM loaded has no tree-walker body: its error is
+        // the answer.
+        Err(err) if matches!(handler, Value::VmClosure(_)) => VmAttempt::Done(Err(err)),
         Err(err) => {
             let verdict = super::vm_failure_verdict(super::HandlerKind::Middleware, name, &err);
             if verdict.demotes() {

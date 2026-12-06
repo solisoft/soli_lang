@@ -237,6 +237,9 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::DupSecond => out.push_str("DUP_SECOND"),
         Op::ClassTranslate(argc) => out.push_str(&format!("CLASS_TRANSLATE {:>3}", argc)),
         Op::RunStaticBlock => out.push_str("RUN_STATIC_BLOCK"),
+        Op::BeginModelBody => out.push_str("BEGIN_MODEL_BODY"),
+        Op::EndModelBody => out.push_str("END_MODEL_BODY"),
+        Op::AddMixinHook(included) => out.push_str(&format!("ADD_MIXIN_HOOK {included}")),
         Op::StateMachine => out.push_str("STATE_MACHINE"),
         Op::TryBegin(catch, finally) => {
             out.push_str(&format!("TRY_BEGIN    c:{} f:{}", catch, finally));

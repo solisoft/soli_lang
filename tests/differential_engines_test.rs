@@ -38,6 +38,68 @@ x = [1, 2].map { |n| n * 10 }
 print(x)
 "#,
     ),
+    // --- what loading app files on the VM needed ---
+    // A superclass's `static def inherited` ran only on the tree-walker.
+    (
+        "inherited_hook_receives_the_child",
+        r#"
+class Base
+  static def inherited(child)
+    print("inherited by #{child}")
+  end
+end
+class Child < Base
+  def hi
+    "hi"
+  end
+end
+print(Child.new.hi)
+"#,
+    ),
+    // A native given labelled arguments and a `do` block takes the block
+    // after the options hash; the class-level call after a `state_machine`
+    // still sees its class (the block ran on a nested call that returned
+    // into the class body).
+    (
+        "state_machine_hooks_and_a_class_call_after_it",
+        r#"
+enum Light
+  Off
+  On
+end
+class Lamp < Model
+  enum_field(:state, Light)
+  state_machine(:state) do
+    initial(Light.Off)
+    event(:switch_on) do
+      transition(from: Light.Off, to: Light.On)
+    end
+    before_transition(to: Light.On) do
+      true
+    end
+  end
+  before_save(:stamp)
+  def stamp
+  end
+end
+print("declared")
+"#,
+    ),
+    // A method that needs an argument, read without a call, is the method.
+    (
+        "a_bare_read_of_a_method_with_parameters_is_the_method",
+        r#"
+class Greeter
+  def greet(name)
+    "hello #{name}"
+  end
+end
+g = Greeter.new
+m = g.greet
+print(type(m))
+print(m("ana"))
+"#,
+    ),
     // --- a global bound after a `def` is not that `def`'s to rebind ---
     // A top-level `current` that appeared later (a spec file run earlier on
     // the worker) made two methods share it on the tree-walker: the callee's

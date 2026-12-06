@@ -36,6 +36,11 @@ impl Compiler {
         if let Some(ref superclass_name) = decl.superclass {
             self.compile_module_ref(superclass_name, line)?;
             self.emit(Op::Inherit, line);
+            // A model's callbacks and validations, declared by its body and
+            // its mixins' `included` blocks, replace the class's when the body
+            // has run (`EndModelBody`), as on the tree-walker: running it again
+            // (another worker, a reload) does not add them twice.
+            self.emit(Op::BeginModelBody, line);
         }
 
         // A class declared in a function is a local of it, bound before its
@@ -111,8 +116,11 @@ impl Compiler {
             crate::interpreter::mixin_registry::register(
                 decl.name.clone(),
                 crate::interpreter::mixin_registry::ModuleHookRecord {
-                    included: decl.included_hooks.clone(),
-                    extended: decl.extended_hooks.clone(),
+                    // Compiled below and kept on the module
+                    // (`Op::AddMixinHook`): no body is left for an
+                    // interpreter to replay.
+                    included: Vec::new(),
+                    extended: Vec::new(),
                     concern_method_names: decl
                         .concern_class_methods
                         .iter()
@@ -152,6 +160,31 @@ impl Compiler {
             self.compile_constructor(ctor, line)?;
         }
 
+        // A module's `included do … end` / `extended do … end` bodies: each a
+        // function whose `this` is the class that includes (or extends) the
+        // module, its statements compiled as that class's own body is.
+        for (hooks, included) in [(&decl.included_hooks, true), (&decl.extended_hooks, false)] {
+            for body in hooks.iter() {
+                let name = if included { "included" } else { "extended" };
+                let _dummy = self.start_function(FunctionType::Function, name.to_string(), &[]);
+                self.begin_scope();
+                self.hoist_locals(body, line);
+                self.emit(Op::ThisOutsideClass, line);
+                self.compile_class_statements(body, true)?;
+                self.emit(Op::Pop, line);
+                self.end_scope(line);
+                let mut proto = self.finish_function(line);
+                // Where it is written: the same file loaded again replaces
+                // it on the module rather than adding it twice.
+                if let Some(first) = body.first() {
+                    proto.decl_span = first.span;
+                }
+                let fn_idx = self.add_constant(Constant::Function(Arc::new(proto)));
+                self.emit(Op::Closure(fn_idx), line);
+                self.emit(Op::AddMixinHook(included), line);
+            }
+        }
+
         // The static block: a function run with the class as `this`, as a
         // static method is (its statements used to be compiled inline, where
         // `this` at the top of a file was no class: "'this' outside of class").
@@ -176,6 +209,9 @@ impl Compiler {
         self.compile_class_statements(&decl.class_statements, decl.superclass.is_some())?;
 
         self.compile_attribute_types(decl, line)?;
+        if decl.superclass.is_some() {
+            self.emit(Op::EndModelBody, line);
+        }
 
         // Compile nested classes: each is stored on its parent
         // (`[parent, parent, nested]` → SetProperty → `[parent, nested]`),

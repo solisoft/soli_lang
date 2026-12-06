@@ -1267,7 +1267,16 @@ pub(crate) fn register_gated(env: &mut Environment, which: Gated<'_>) {
     }
 
     // Register Job and Cron classes (SolidB-backed background jobs)
-    if which.wants(40, &["Job", "Cron", "Webhook", "__soli_get_class"]) {
+    if which.wants(
+        40,
+        &[
+            "Job",
+            "Cron",
+            "Webhook",
+            "__soli_get_class",
+            "__soli_perform_job",
+        ],
+    ) {
         jobs::register_jobs_builtins(env);
     }
 

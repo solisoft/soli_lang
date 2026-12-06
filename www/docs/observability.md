@@ -84,6 +84,8 @@ histogram_quantile(0.95,
 
 `soli_handler_panics_total` and `soli_vm_handler_demotions_total` are counted even when `SOLI_METRICS` is off — rare enough that the atomics are free, and most wanted when nobody thought to enable collection in advance.
 
+An action, a middleware or a function handler of an app file the VM loaded (the default, see `SOLI_VM_LOAD` in [Configuration](configuration.md)) is bytecode from the start: there is no tree-walker body to re-run. When it fails, its error is the request's answer (a 500), it stays on the VM, and nothing is counted. What follows applies to what the interpreter still defines: a controller's `before_action` / `after_action` hook, and the files of an app loaded with `SOLI_VM_LOAD=0`.
+
 A handler that fails on the VM is re-run on the tree-walker, which answers the request, unless it wrote first: to the database, a job enqueued, a mail sent. The handler is demoted only when the VM was at fault:
 
 - the VM refused it;

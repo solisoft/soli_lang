@@ -1357,7 +1357,11 @@ fn instantiate_component_class(resolved_name: &str, data: &Value) -> Result<Opti
     }
     let instance = Rc::new(RefCell::new(instance));
 
-    if let Some(hook) = class.find_method("before_render") {
+    // A component class the VM loaded: its hook is bytecode.
+    if let Some((hook, defining)) = class.find_vm_method_first("before_render") {
+        crate::vm::ambient::call_method(hook, defining, instance.clone(), Vec::new())
+            .map_err(|e| format!("{}#before_render: {}", class.name, e))?;
+    } else if let Some(hook) = class.find_method("before_render") {
         let bound = crate::interpreter::executor::access::member::bind_user_method_to_receiver(
             Value::Instance(instance.clone()),
             hook,

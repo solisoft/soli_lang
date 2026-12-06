@@ -2274,6 +2274,15 @@ pub struct Class {
     pub included_hook_stmts: Rc<RefCell<Vec<Vec<crate::ast::Stmt>>>>,
     /// `extended do … end` bodies, replayed on each extender.
     pub extended_hook_stmts: Rc<RefCell<Vec<Vec<crate::ast::Stmt>>>>,
+    /// `included do … end` bodies the VM compiled: each is run with the
+    /// includer as `this`.
+    pub vm_included_hooks: Rc<RefCell<Vec<Rc<VmClosure>>>>,
+    /// `extended do … end` bodies the VM compiled, run with the extender.
+    pub vm_extended_hooks: Rc<RefCell<Vec<Rc<VmClosure>>>>,
+    /// For a class an app file loaded on the VM: the generation it was bound
+    /// at, which dates the hooks of a controller (as a method's
+    /// `defined_at` does for one the interpreter loaded). 0 otherwise.
+    pub loaded_at: Cell<u64>,
     /// `class_methods do` methods (copied onto includers as class methods).
     pub concern_static_methods: Rc<RefCell<HashMap<String, Rc<Function>>>>,
     /// Names of concern class methods (VM copies matching `vm_static_methods`).
@@ -2577,6 +2586,9 @@ impl Default for Class {
             mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
             included_hook_stmts: Rc::new(RefCell::new(Vec::new())),
             extended_hook_stmts: Rc::new(RefCell::new(Vec::new())),
+            vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
+            vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
+            loaded_at: Cell::new(0),
             concern_static_methods: Rc::new(RefCell::new(HashMap::new())),
             concern_method_names: Rc::new(RefCell::new(Vec::new())),
             private_members: Rc::new(RefCell::new(HashSet::new())),
@@ -2639,6 +2651,9 @@ impl Class {
             mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
             included_hook_stmts: Rc::new(RefCell::new(Vec::new())),
             extended_hook_stmts: Rc::new(RefCell::new(Vec::new())),
+            vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
+            vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
+            loaded_at: Cell::new(0),
             concern_static_methods: Rc::new(RefCell::new(HashMap::new())),
             concern_method_names: Rc::new(RefCell::new(Vec::new())),
             private_members: Rc::new(RefCell::new(HashSet::new())),
@@ -2666,6 +2681,25 @@ impl Class {
             return Some(slot);
         }
         FieldLayout::append_slot(&self.field_layout, name.clone())
+    }
+
+    /// The bytecode method `name`, with the class that defines it, when the
+    /// nearest class in the chain defining `name` in either table defines
+    /// it as bytecode (a class the VM built); `None` when it is an
+    /// interpreter function there, or nowhere.
+    pub fn find_vm_method_first(self: &Rc<Self>, name: &str) -> Option<(Rc<VmClosure>, Rc<Class>)> {
+        let mut current = self.clone();
+        loop {
+            let found = current.vm_methods.borrow().get(name).cloned();
+            if let Some(closure) = found {
+                return Some((closure, current));
+            }
+            if current.methods.borrow().contains_key(name) {
+                return None;
+            }
+            let next = current.superclass.clone()?;
+            current = next;
+        }
     }
 
     /// Find a bytecode instance method in this class or its superclass chain.

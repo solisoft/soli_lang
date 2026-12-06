@@ -269,7 +269,18 @@ fn run_preamble_files(
         }
 
         interpreter.set_source_path(preamble_path.clone());
-        interpreter.interpret(&program)?;
+        // On the VM when the specs run there, as `soli serve` loads the same
+        // files; with the tests on the interpreter (`--engine tree`, a
+        // migration), on the interpreter too.
+        let loaded = if interpreter::builtins::test_progress::on_vm() {
+            serve::app_loader::load_on_vm(interpreter, &program, preamble_path)
+        } else {
+            None
+        };
+        match loaded {
+            Some(result) => result?,
+            None => interpreter.interpret(&program)?,
+        }
         inject_job_facade(interpreter, preamble_path);
     }
     Ok(())
@@ -1494,7 +1505,16 @@ fn run_with_path_and_coverage_inner(
         *sources.borrow_mut() =
             Some(error::source_map::SourceSet::new(source, source_path).with_program(&program))
     });
-    interpreter.interpret(&program)?;
+    // On the VM, as the test bodies run (`--engine tree`: on the interpreter).
+    let on_vm = interpreter::builtins::test_progress::on_vm();
+    let loaded = match (on_vm, source_file_path) {
+        (true, Some(path)) => serve::app_loader::load_on_vm(interpreter, &program, path),
+        _ => None,
+    };
+    match loaded {
+        Some(result) => result?,
+        None => interpreter.interpret(&program)?,
+    }
 
     let mut runner = SpecRunner::new(interpreter, source_path);
     let outcome = execute_test_suites(&mut runner, &test_suites);

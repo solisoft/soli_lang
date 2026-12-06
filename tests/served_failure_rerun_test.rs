@@ -172,16 +172,13 @@ fn a_failing_action_does_not_repeat_its_side_effects_on_every_request() {
     let (status, body) = get(&server, "/counts");
     assert_eq!(status, 200, "{body}");
     let counts: serde_json::Value = serde_json::from_str(&body).unwrap();
-    // A write before the error: the first request answers with the VM's
-    // error and is not re-run (the action leaves the VM); the next two run
-    // on the tree-walker alone. It was 6: each request wrote on both engines.
+    // Each request runs the action once, on the VM that loaded it, and
+    // answers its error: nothing is re-run on a tree-walker. It was 6 when
+    // each request wrote on both engines, then 3, 3 and 4 while the first
+    // failure of an effect the tripwire cannot see was re-run.
     assert_eq!(counts["hits"], 3, "{body}");
-    // An enqueue is a write too: one job per request, not two.
     assert_eq!(counts["jobs"], 3, "{body}");
-    // An effect the tripwire cannot see: the first failure is re-run, which
-    // settles the error as the app's own; the next two are answered from the
-    // VM without a re-run. It was 6.
-    assert_eq!(counts["appends"], 4, "{body}");
+    assert_eq!(counts["appends"], 3, "{body}");
 }
 
 /// A free port no other test of this binary was given: the tests run side

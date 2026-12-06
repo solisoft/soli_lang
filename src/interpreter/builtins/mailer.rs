@@ -1525,7 +1525,16 @@ pub(crate) fn mail_invoke(args: &[Value]) -> Result<Value, String> {
         _ => Vec::new(),
     };
 
-    let method = inst.borrow().class.find_method(&action);
+    // A mailer the VM loaded: its action is bytecode.
+    let class = inst.borrow().class.clone();
+    if let Some((closure, defining)) = class.find_vm_method_first(&action) {
+        while call_args.len() < closure.proto.param_names.len() {
+            call_args.push(Value::Null);
+        }
+        return crate::vm::ambient::call_method(closure, defining, inst, call_args)
+            .map_err(|e| e.to_string());
+    }
+    let method = class.find_method(&action);
     let method = method.ok_or_else(|| format!("mailer action '{action}' is not defined"))?;
 
     while call_args.len() < method.params.len() {

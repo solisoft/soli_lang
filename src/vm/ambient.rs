@@ -92,14 +92,5 @@ pub(crate) fn call_method(
     receiver: Rc<RefCell<Instance>>,
     args: Vec<Value>,
 ) -> Result<Value, RuntimeError> {
-    let argc = args.len();
-    with_vm(|vm| {
-        vm.push(Value::Instance(receiver));
-        for arg in args {
-            vm.push(arg);
-        }
-        vm.run_to_completion(|vm| {
-            vm.call_closure_in_class(method, argc, crate::span::Span::default(), Some(defining))
-        })
-    })
+    with_vm(|vm| vm.call_vm_method(method, defining, receiver, args))
 }

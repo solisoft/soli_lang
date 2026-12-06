@@ -655,6 +655,23 @@ fn rebuild_event(class_name: &str, mut data: Value, written: i64) -> Result<Opti
         ));
     }
     if written < current {
+        // An event class the VM loaded: its `upcast` is bytecode, run with the
+        // class as `this`.
+        if let Some(upcast) = class.find_vm_static_method("upcast") {
+            let receiver = Value::Class(class.clone());
+            let args = [data, Value::Int(written)];
+            data = crate::vm::ambient::with_vm(|vm| {
+                vm.push(receiver);
+                for arg in args {
+                    vm.push(arg);
+                }
+                vm.run_to_completion(|vm| {
+                    vm.call_closure_in_class(upcast, 2, crate::span::Span::default(), None)
+                })
+            })
+            .map_err(|e| format!("{class_name}.upcast: {e}"))?;
+            return Ok(crate::interpreter::domain::hydrate(class_name, &data));
+        }
         let upcast = class.find_static_method("upcast").ok_or_else(|| {
             format!(
                 "{class_name} version {written} on the stream, version {current} here, and \

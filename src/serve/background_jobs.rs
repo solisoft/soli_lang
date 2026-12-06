@@ -86,7 +86,7 @@ fn __soli_run_job_bg(name, args) {
         return "job class not loaded: " + str(name);
     }
     try {
-        cls.perform(args);
+        __soli_perform_job(cls, args);
         return null;
     } catch err {
         return str(err);

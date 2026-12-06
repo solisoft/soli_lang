@@ -1102,6 +1102,25 @@ impl Vm {
                     if let Some(result) = self.try_sm_dispatch(inst, name, span)? {
                         return Ok(result);
                     }
+                    // A method that needs arguments, read bare: the method,
+                    // bound to its receiver, as on the tree-walker.
+                    let receiver = inst.clone();
+                    let method_name = closure.proto.name.clone();
+                    return Ok(Value::NativeFunction(
+                        crate::interpreter::value::NativeFunction::new(
+                            method_name,
+                            None,
+                            move |args| {
+                                crate::vm::ambient::call_method(
+                                    closure.clone(),
+                                    defining_class.clone(),
+                                    receiver.clone(),
+                                    args.to_vec(),
+                                )
+                                .map_err(|e| e.to_string())
+                            },
+                        ),
+                    ));
                 } else {
                     drop(inst_ref);
                     if let Some(result) = self.try_sm_dispatch(inst, name, span)? {
@@ -1244,6 +1263,38 @@ impl Vm {
     }
 
     /// Set up inheritance between subclass and superclass.
+    /// The superclass's `static def inherited(child)`, once the class on top
+    /// of the stack has its whole body, as the tree-walker runs it.
+    pub(crate) fn run_inherited_hook(&mut self) -> Result<(), RuntimeError> {
+        let Some(Value::Class(class)) = self.stack.last().cloned() else {
+            return Ok(());
+        };
+        let Some(superclass) = class.superclass.clone() else {
+            return Ok(());
+        };
+        let span = self.current_span();
+        let child = Value::Class(class);
+        if let Some(hook) = superclass.find_vm_static_method("inherited") {
+            let receiver = Value::Class(superclass.clone());
+            let defining = Some(superclass.clone());
+            self.run_to_completion(|vm| {
+                vm.push(receiver);
+                vm.push(child.clone());
+                vm.call_closure_in_class(hook, 1, span, defining)
+            })?;
+        } else if let Some(hook) = superclass.find_static_method("inherited") {
+            self.run_to_completion(|vm| {
+                vm.push(Value::Function(hook));
+                vm.push(child.clone());
+                vm.call_value(1, span)
+            })?;
+        }
+        if let Some(native) = superclass.find_native_static_method("inherited") {
+            (native.func)(&[child]).map_err(|e| RuntimeError::new(e, span))?;
+        }
+        Ok(())
+    }
+
     pub fn op_inherit(
         &mut self,
         subclass_val: &Value,
@@ -1407,6 +1458,9 @@ impl Vm {
                 new_class.mixin_static_methods = current.mixin_static_methods.clone();
                 new_class.included_hook_stmts = current.included_hook_stmts.clone();
                 new_class.extended_hook_stmts = current.extended_hook_stmts.clone();
+                new_class.vm_included_hooks = current.vm_included_hooks.clone();
+                new_class.vm_extended_hooks = current.vm_extended_hooks.clone();
+                new_class.loaded_at.set(current.loaded_at.get());
                 new_class.concern_static_methods = current.concern_static_methods.clone();
                 new_class.concern_method_names = current.concern_method_names.clone();
                 *new_class.field_init.get_mut() = current.field_init.borrow().clone();
@@ -1514,6 +1568,19 @@ impl Vm {
             for body in hooks {
                 interp.execute_class_level_calls(class, &body)?;
             }
+        }
+        // The bodies the VM compiled run here, with the includer as `this`.
+        let compiled = if including {
+            module.vm_included_hooks.borrow().clone()
+        } else {
+            module.vm_extended_hooks.borrow().clone()
+        };
+        for hook in compiled {
+            let receiver = Value::Class(class.clone());
+            self.run_to_completion(|vm| {
+                vm.push(receiver);
+                vm.call_closure_in_class(hook, 0, span, Some(class.clone()))
+            })?;
         }
         let hook_name = if including { "included" } else { "extended" };
         if let Some(closure) = module.find_vm_static_method(hook_name) {

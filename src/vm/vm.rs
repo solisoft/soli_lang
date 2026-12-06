@@ -246,6 +246,11 @@ pub struct Vm {
     /// what a component entered as a frame of the render binds its free
     /// names to (`vm_template::component_frame`). `None` off the view pool.
     pub template_names: Option<Rc<ahash::AHashMap<String, Value>>>,
+    /// The model bodies running (`Op::BeginModelBody`), innermost last: a
+    /// body that fails is dropped with its collection, leaving the class's
+    /// callbacks as they were.
+    pub(crate) model_bodies:
+        Vec<Option<crate::interpreter::builtins::model::callbacks::Declaration>>,
     /// Handlers moved off the VM on this worker — skip VM for these and use
     /// interpreter directly. The VM refused them, failed where the
     /// tree-walker's re-run then succeeded, or failed after a durable write
@@ -815,6 +820,7 @@ impl Vm {
             tree_walk_functions: false,
             tree_walk_env: None,
             template_names: None,
+            model_bodies: Vec::new(),
             failed_handlers: ahash::AHashSet::new(),
             return_depth: 0,
             check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
@@ -4586,6 +4592,58 @@ impl Vm {
                     let val = self.stack[self.stack.len() - 2].clone();
                     self.stack.push(val);
                 }
+                Op::BeginModelBody => {
+                    use crate::interpreter::builtins::model::callbacks;
+                    let declaration = match self.stack.last() {
+                        Some(Value::Class(class)) if class.is_model_subclass() => {
+                            let parent = class
+                                .superclass
+                                .as_ref()
+                                .filter(|sc| sc.name != "Model" && sc.is_model_subclass());
+                            let inherited = parent
+                                .map(|parent| callbacks::registered(&parent.name))
+                                .unwrap_or_default();
+                            let inherited_validations = parent
+                                .map(|parent| callbacks::registered_validations(&parent.name))
+                                .unwrap_or_default();
+                            Some(callbacks::Declaration::begin(
+                                &class.name,
+                                inherited,
+                                inherited_validations,
+                            ))
+                        }
+                        _ => None,
+                    };
+                    self.model_bodies.push(declaration);
+                }
+                Op::EndModelBody => {
+                    if let Some(Some(declaration)) = self.model_bodies.pop() {
+                        declaration.install();
+                    }
+                    self.run_inherited_hook()?;
+                }
+                Op::AddMixinHook(included) => {
+                    let hook = self.pop();
+                    if let (Value::VmClosure(hook), Some(Value::Class(module))) =
+                        (hook, self.stack.last())
+                    {
+                        let hooks = if included {
+                            &module.vm_included_hooks
+                        } else {
+                            &module.vm_extended_hooks
+                        };
+                        let mut hooks = hooks.borrow_mut();
+                        // The same body (a file loaded again) replaces itself.
+                        let same = |other: &Rc<crate::vm::VmClosure>| {
+                            other.proto.source_path == hook.proto.source_path
+                                && other.proto.decl_span == hook.proto.decl_span
+                        };
+                        match hooks.iter().position(same) {
+                            Some(at) => hooks[at] = hook,
+                            None => hooks.push(hook),
+                        }
+                    }
+                }
                 Op::RunStaticBlock => {
                     let span = self.current_span();
                     let block = self.pop();
@@ -4641,10 +4699,15 @@ impl Vm {
                             Some(callee) => Some(callee.clone()),
                             None => self.lazy_global("translate"),
                         } {
-                            let mut call_args = Vec::with_capacity(args.len() + 1);
-                            call_args.push(class);
-                            call_args.extend(args);
-                            self.call_value_direct(callee, &call_args, span)?;
+                            let argc = args.len() + 1;
+                            self.run_to_completion(|vm| {
+                                vm.push(callee);
+                                vm.push(class);
+                                for arg in args {
+                                    vm.push(arg);
+                                }
+                                vm.call_value(argc, span)
+                            })?;
                         }
                     }
                 }
@@ -4682,7 +4745,11 @@ impl Vm {
                         ));
                     }
                     sm::push_builder(field);
-                    if let Err(e) = self.call_value_direct(block, &[], span) {
+                    // Nested: the block returns here, not into this frame.
+                    if let Err(e) = self.run_to_completion(|vm| {
+                        vm.push(block);
+                        vm.call_value(0, span)
+                    }) {
                         sm::abort_builder();
                         return Err(e);
                     }

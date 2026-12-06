@@ -5403,6 +5403,7 @@ fn call_handler(
     // so the latter form doesn't trip the runtime arity check.
     let handler_wants_request = match &handler_result {
         Ok(Value::Function(f)) => f.full_arity() > 0,
+        Ok(Value::VmClosure(closure)) => !closure.proto.param_names.is_empty(),
         _ => true,
     };
 
@@ -5474,7 +5475,10 @@ fn call_handler(
                         // past its deadline, and demoting would move the
                         // handler there for good. Answer the timeout.
                         let timed_out = crate::interpreter::deadline::exhausted();
-                        let verdict = if timed_out {
+                        // A handler the VM loaded has no tree-walker body:
+                        // its error is the answer, as a timeout's is.
+                        let bytecode = matches!(handler_value, Value::VmClosure(_));
+                        let verdict = if timed_out || bytecode {
                             VmFailure::Answer
                         } else {
                             vm_failure_verdict(HandlerKind::Action, handler_name, &err)
@@ -5896,6 +5900,34 @@ fn call_class_method(
     method_name: &str,
     request_hash: &Value,
 ) -> Result<Value, RuntimeError> {
+    // A method the VM built (an app file loaded on the VM) runs there: it
+    // has no tree-walker body to fall back on.
+    if let Some((closure, defining)) = class.find_vm_method_first(method_name) {
+        let Some(vm) = vm else {
+            return Err(RuntimeError::General {
+                message: format!(
+                    "{}#{}: a method compiled for the VM needs a worker VM",
+                    class.name, method_name
+                ),
+                span: Span::default(),
+            });
+        };
+        crate::interpreter::builtins::model::crud::clear_durable_commit();
+        let Value::Instance(receiver) = instance else {
+            return Err(RuntimeError::General {
+                message: format!("{}#{}: no controller instance", class.name, method_name),
+                span: Span::default(),
+            });
+        };
+        let args = if closure.proto.param_names.is_empty() {
+            Vec::new()
+        } else {
+            vec![request_hash.clone()]
+        };
+        let result = vm.call_vm_method(closure, defining, receiver.clone(), args);
+        vm.reset();
+        return result;
+    }
     // Look up the method in the class (walks inheritance chain)
     if let Some(method) = class.find_method(method_name) {
         let method_span = method

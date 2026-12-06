@@ -2966,7 +2966,12 @@ impl Interpreter {
             // `for_vm_fragment`; a standalone interpreter never holds one.
             Value::VmClosure(closure) => {
                 let Some(globals) = self.vm_globals.clone() else {
-                    return Err(RuntimeError::not_callable(span));
+                    // A function the VM built (an app file it loaded): run
+                    // on the thread's pooled VM, which holds the worker's
+                    // globals.
+                    return crate::vm::ambient::with_vm(|vm| {
+                        vm.call_value_direct(Value::VmClosure(closure), &arguments, span)
+                    });
                 };
                 let mut vm = crate::vm::Vm::new();
                 vm.globals = (*globals).clone().into();

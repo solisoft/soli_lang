@@ -692,13 +692,12 @@ fn a_hook_keeps_off_the_younger_globals_on_the_tree_walker() {
     a_hook_keeps_off_the_globals_younger_than_its_controller(true);
 }
 
-/// A failure the tree-walker does not reproduce is the VM's — a gap, or a
-/// transient error the re-run did not hit — and still moves the handler off
-/// the VM. Here an action and its `before_action` fail on their first run
-/// only (both engines share the hash that counts the runs): the re-run answers,
-/// each is demoted once, and the next request runs on the tree-walker alone.
+/// An action of a controller the VM loaded has no tree-walker body to re-run:
+/// its error is the request's answer (a 500), and the next request runs it on
+/// the VM again — nothing is demoted. (The interpreter used to load the app,
+/// re-run a failed action on the tree-walker and move it there for good.)
 #[test]
-fn a_handler_only_the_vm_fails_is_demoted_once() {
+fn a_failing_action_answers_its_error_and_stays_on_the_vm() {
     let app = tempfile::tempdir().expect("temp app dir");
     let root = app.path();
     let server = serve_app_in(
@@ -714,17 +713,9 @@ fn a_handler_only_the_vm_fails_is_demoted_once() {
             ),
             (
                 "app/controllers/flaky_controller.sl",
-                "flaky_runs = {\"action\": 0, \"hook\": 0}
+                "flaky_runs = {\"action\": 0}
 
 class FlakyController < Controller
-  static {
-    this.before_action = fn(req) {
-      flaky_runs[\"hook\"] = flaky_runs[\"hook\"] + 1
-      throw \"the hook's first run fails\" if flaky_runs[\"hook\"] == 1
-      req
-    }
-  }
-
   # GET /flaky
   def show(req)
     flaky_runs[\"action\"] = flaky_runs[\"action\"] + 1
@@ -739,36 +730,20 @@ end
         &[("SOLI_ENGINE_LOG", "1")],
     );
 
-    let get = |path: &str| {
-        body_string(
-            ureq::get(&server.url(path))
-                .timeout(Duration::from_secs(10))
-                .call()
-                .expect("the re-run answers"),
-        )
+    let get = |path: &str| match ureq::get(&server.url(path))
+        .timeout(Duration::from_secs(10))
+        .call()
+    {
+        Ok(resp) => (resp.status(), body_string(resp)),
+        Err(ureq::Error::Status(status, resp)) => (status, body_string(resp)),
+        Err(err) => panic!("{path}: {err}"),
     };
-    // The VM's run fails; the re-run is the action's second.
-    assert_eq!(get("/flaky"), "runs 2");
-    // On the tree-walker alone now: one run.
-    assert_eq!(get("/flaky"), "runs 3");
-    assert_eq!(metric(&server, "soli_vm_handler_demotions_total"), 2);
-    assert_eq!(metric(&server, "soli_vm_engine_divergences_total"), 2);
+    assert_eq!(get("/flaky").0, 500, "the first run's error is the answer");
+    assert_eq!(get("/flaky"), (200, "runs 2".to_string()), "run once more");
+    assert_eq!(metric(&server, "soli_vm_handler_demotions_total"), 0);
     drop(server);
     let log = std::fs::read_to_string(root.join("stderr.log")).expect("server stderr");
-    for handler in ["FlakyController#before_action:5", "FlakyController#show"] {
-        assert_eq!(
-            log.matches(&format!("handler '{handler}' demoted to the interpreter"))
-                .count(),
-            1,
-            "{log}"
-        );
-        assert!(
-            log.contains(&format!(
-                "handler '{handler}' failed on the VM and succeeded on the interpreter"
-            )),
-            "{log}"
-        );
-    }
+    assert!(!log.contains("demoted to the interpreter"), "{log}");
 }
 
 /// Lines run on the VM are counted. The VM had no line coverage: once every

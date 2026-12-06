@@ -54,6 +54,16 @@ const PARSED_HOOKS_MAX: usize = 256;
 type HookFunctions = HashMap<usize, HashMap<String, Option<Rc<Function>>>>;
 thread_local! {
     static HOOK_FUNCTIONS: RefCell<HookFunctions> = RefCell::new(HashMap::new());
+    /// The worker's global scope, when its app files were loaded on the VM:
+    /// what a hook of a controller loaded there is defined in, for the ages
+    /// of the globals it assigns.
+    static HOOK_SCOPE: RefCell<Option<Rc<RefCell<crate::interpreter::environment::Environment>>>> =
+        const { RefCell::new(None) };
+}
+
+/// Record the global scope the VM loads this thread's app files into.
+pub fn set_hook_scope(scope: Rc<RefCell<crate::interpreter::environment::Environment>>) {
+    HOOK_SCOPE.with(|slot| *slot.borrow_mut() = Some(scope));
 }
 
 /// Controller registry - stores metadata about all controllers.
@@ -588,7 +598,12 @@ pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Func
                     Some(method) => crate::interpreter::environment::Environment::with_enclosing(
                         method.closure.clone(),
                     ),
-                    None => crate::interpreter::environment::Environment::new(),
+                    None => match HOOK_SCOPE.with(|slot| slot.borrow().clone()) {
+                        Some(scope) => {
+                            crate::interpreter::environment::Environment::with_enclosing(scope)
+                        }
+                        None => crate::interpreter::environment::Environment::new(),
+                    },
                 };
                 if let Some(namespace) = &namespace {
                     env.define(
@@ -634,7 +649,21 @@ fn controller_method() -> Option<Rc<Function>> {
 
 /// The `defined_at` of a hook of the current controller.
 fn hook_generation() -> u64 {
-    controller_method().map_or(Function::ANY_GLOBAL, |method| method.defined_at)
+    if let Some(method) = controller_method() {
+        return method.defined_at;
+    }
+    // A controller the VM loaded has no interpreter method to date it by:
+    // the generation its file was bound at does.
+    if let Some(Value::Instance(instance)) = get_current_controller() {
+        let mut class = Some(instance.borrow().class.clone());
+        while let Some(current) = class {
+            if current.loaded_at.get() > 0 {
+                return current.loaded_at.get();
+            }
+            class = current.superclass.clone();
+        }
+    }
+    Function::ANY_GLOBAL
 }
 
 /// Keep a hook on the interpreter for the rest of this thread's life.

@@ -270,6 +270,15 @@ pub enum Op {
     /// the class underneath and runs it to completion with the class as
     /// `this`, its value dropped. The class stays on the stack.
     RunStaticBlock,
+    /// A module's `included do … end` (`true`) or `extended do … end`
+    /// (`false`) body, compiled as a function: pops it and adds it to the
+    /// module underneath, which stays on the stack.
+    AddMixinHook(bool),
+    /// After `Inherit`: when the class on top is a model, start collecting
+    /// the callbacks and validations its body declares.
+    BeginModelBody,
+    /// The class body has run: install what `BeginModelBody` collected.
+    EndModelBody,
     /// `state_machine :field do ... end` inside a class body. Pops `block` and
     /// `field`, peeks the class underneath, runs the builder block on the VM,
     /// finalises the state machine on the class, and leaves the class on stack.

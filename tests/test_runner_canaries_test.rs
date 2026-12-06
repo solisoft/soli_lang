@@ -472,14 +472,16 @@ fn a_known_failure_is_allowed_until_it_passes() -> TestResult {
     Ok(())
 }
 
-/// A handler that fails on the VM is answered by the tree-walker: the request
-/// succeeds, so only the server can tell the spec.
+/// An action that fails on its first run only (as code the two engines once
+/// disagreed on did) answers that run with its error: the VM that loaded it
+/// has no tree-walker to re-run it on, so there is no divergence to hide and
+/// a strict run fails on the application's error, whichever engine runs the
+/// specs. (The server used to re-run it on the tree-walker, which answered,
+/// and only reported the divergence.)
 #[test]
-fn an_engine_divergence_in_the_application_fails_a_vm_run() -> TestResult {
+fn an_action_that_fails_its_first_run_fails_a_strict_run() -> TestResult {
     let dir = tempfile::tempdir()?;
     write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
-    // Raises on its first run and answers on the re-run, as code the two
-    // engines disagree on does.
     add_controller(
         dir.path(),
         "    Runs.count = Runs.count + 1\n    nil.first_run if Runs.count == 1\n    {\"status\": 200, \"headers\": {}, \"body\": \"ok\"}",
@@ -489,15 +491,15 @@ fn an_engine_divergence_in_the_application_fails_a_vm_run() -> TestResult {
         dir.path().join("app/models/runs.sl"),
         "class Runs\n  static count: Int = 0\nend\n",
     )?;
-    // Default engine is the VM, so engine divergence fails `--strict` too.
-    let (code, text) = soli_test(dir.path(), &["--strict"])?;
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("engine divergence"), "{text}");
-    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "vm"])?;
-    assert_eq!(code, 1, "{text}");
-    assert!(text.contains("engine divergence"), "{text}");
-    let (code, text) = soli_test(dir.path(), &["--strict", "--engine", "tree"])?;
-    assert_eq!(code, 0, "{text}");
+    for engine in [&[][..], &["--engine", "vm"][..], &["--engine", "tree"][..]] {
+        let mut args = vec!["--strict"];
+        args.extend_from_slice(engine);
+        let (code, text) = soli_test(dir.path(), &args)?;
+        assert_eq!(code, 1, "{args:?}: {text}");
+        assert!(text.contains("GET /: "), "{args:?}: {text}");
+        assert!(text.contains("first_run"), "{args:?}: {text}");
+        assert!(!text.contains("engine divergence"), "{args:?}: {text}");
+    }
     Ok(())
 }
 

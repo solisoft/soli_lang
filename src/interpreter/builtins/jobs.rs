@@ -700,6 +700,22 @@ pub fn register_jobs_builtins(env: &mut Environment) {
             Ok(resolved.unwrap_or(Value::Null))
         })),
     );
+
+    // Internal: run a job class's `perform(args)`, whichever engine built it
+    // (a class the VM loaded has only bytecode statics, which a member call
+    // on the tree-walker does not see).
+    env.define(
+        "__soli_perform_job".to_string(),
+        Value::NativeFunction(NativeFunction::new("__soli_perform_job", Some(2), |args| {
+            let Value::Class(class) = &args[0] else {
+                return Err(format!(
+                    "__soli_perform_job() expects a class, got {}",
+                    args[0].type_name()
+                ));
+            };
+            perform_now_inline(class, &args[1..])
+        })),
+    );
 }
 
 fn register_job_class(env: &mut Environment) {
@@ -1001,7 +1017,7 @@ pub fn inject_facade_methods(class: &Class) -> Class {
         );
     }
 
-    Class::new(
+    let mut decorated = Class::new(
         class.name.clone(),
         class.superclass.clone(),
         class.methods.borrow().clone(),
@@ -1012,7 +1028,14 @@ pub fn inject_facade_methods(class: &Class) -> Class {
         class.fields.clone(),
         class.constructor.clone(),
         class.nested_classes.clone(),
-    )
+    );
+    // A job class the VM built keeps its bytecode methods (`static def
+    // perform` among them).
+    decorated.vm_methods = class.vm_methods.clone();
+    decorated.vm_init = class.vm_init.clone();
+    decorated.vm_static_methods = class.vm_static_methods.clone();
+    *decorated.field_init.get_mut() = class.field_init.borrow().clone();
+    decorated
 }
 
 /// Run a job class's `perform` in the calling process, synchronously.
@@ -1035,14 +1058,19 @@ fn perform_now_inline(class: &Rc<Class>, args: &[Value]) -> Result<Value, String
     if let Some((crate::interpreter::value::InstanceMethodDef::Compiled(closure), _)) =
         class.find_static_method_level("perform")
     {
-        let mut interpreter = crate::interpreter::Interpreter::default();
-        return interpreter
-            .call_value(
-                Value::VmClosure(closure),
-                call_args,
-                crate::span::Span::default(),
-            )
-            .map_err(|e| e.to_string());
+        // On a pooled VM, the class as `this`, as `XJob.perform(args)` is.
+        let argc = call_args.len();
+        let receiver = Value::Class(class.clone());
+        return crate::vm::ambient::with_vm(|vm| {
+            vm.push(receiver);
+            for arg in call_args {
+                vm.push(arg);
+            }
+            vm.run_to_completion(|vm| {
+                vm.call_closure_in_class(closure, argc, crate::span::Span::default(), None)
+            })
+        })
+        .map_err(|e| e.to_string());
     }
     if let Some(method) = class.find_static_method("perform") {
         // `perform` runs in its own closure's environment: the interpreter

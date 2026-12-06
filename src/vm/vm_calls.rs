@@ -668,6 +668,26 @@ impl Vm {
     /// the frame so `super` inside it can resolve against the defining
     /// class's superclass.
     #[inline]
+    /// Call the bytecode method `method` on `receiver` with `args`, to
+    /// completion, as `defining`'s method: a `super` in it goes past that
+    /// class.
+    pub(crate) fn call_vm_method(
+        &mut self,
+        method: Rc<VmClosure>,
+        defining: Rc<Class>,
+        receiver: Rc<RefCell<Instance>>,
+        args: Vec<Value>,
+    ) -> Result<Value, RuntimeError> {
+        let argc = args.len();
+        self.push(Value::Instance(receiver));
+        for arg in args {
+            self.push(arg);
+        }
+        self.run_to_completion(|vm| {
+            vm.call_closure_in_class(method, argc, Span::default(), Some(defining))
+        })
+    }
+
     pub(crate) fn call_closure_in_class(
         &mut self,
         closure: Rc<VmClosure>,
@@ -804,6 +824,13 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         let label = |i: usize| labels.get(i).and_then(|l| l.as_ref());
+        // A `do … end` block after labelled arguments: a native takes it after
+        // their options hash, as on the tree-walker (`before_transition(to:
+        // X) do … end` is `(hash, block)`).
+        let trailing_block = labels
+            .last()
+            .and_then(|l| l.as_ref())
+            .is_some_and(|name| name.as_str() == super::chunk::BLOCK_LABEL);
         // A label given twice is refused whatever the callee turns out to be.
         for i in 0..argc {
             if let Some(name) = label(i) {
@@ -867,7 +894,15 @@ impl Vm {
                 .as_ref()
                 .is_some_and(|name| name.as_str() == super::chunk::BLOCK_LABEL)
         };
-        if labels.last().is_some_and(block_label) {
+        // A native given labelled arguments keeps the block's label: it takes
+        // the block after their options hash.
+        let native_with_options = matches!(
+            self.stack.get(self.stack.len() - 1 - argc),
+            Some(Value::NativeFunction(_))
+        ) && labels
+            .iter()
+            .any(|label| label.is_some() && !block_label(label));
+        if labels.last().is_some_and(block_label) && !native_with_options {
             let mut relabelled: Vec<Option<crate::interpreter::value::SoliStr>> = labels.to_vec();
             let mut argc = argc;
             match &compiled {
@@ -923,8 +958,10 @@ impl Vm {
         let mut named: Vec<(crate::interpreter::value::SoliStr, Value)> = Vec::new();
         for (i, value) in values.into_iter().enumerate() {
             match label(i) {
-                Some(name) => named.push((name.clone(), value)),
-                None => positional.push(value),
+                Some(name) if name.as_str() != super::chunk::BLOCK_LABEL => {
+                    named.push((name.clone(), value))
+                }
+                _ => positional.push(value),
             }
         }
 
@@ -943,10 +980,18 @@ impl Vm {
                     Value::Hash(Rc::new(RefCell::new(pairs)))
                 };
                 let count = positional.len() + 1;
+                let block = if trailing_block {
+                    positional.pop()
+                } else {
+                    None
+                };
                 for value in positional {
                     self.push(value);
                 }
                 self.push(hash);
+                if let Some(block) = block {
+                    self.push(block);
+                }
                 let native = native.clone();
                 self.call_native(&native, count, span)
             }
@@ -4388,6 +4433,7 @@ impl Vm {
         if !self.open_upvalues.is_empty() {
             self.close_all_upvalues();
         }
+        self.model_bodies.clear();
         self.stack.clear();
         self.frames.clear();
         self.debug_left();

@@ -749,13 +749,113 @@ fn cached_app_file(path: &Path) -> Result<std::sync::Arc<crate::ast::Program>, R
     Ok(program)
 }
 
+/// Whether app files load on the VM (`SOLI_VM_LOAD=0` loads them on the
+/// interpreter, as before).
+fn vm_load_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        !matches!(
+            crate::platform::env::var("SOLI_VM_LOAD").as_deref(),
+            Ok("0") | Ok("off") | Ok("false")
+        )
+    })
+}
+
+/// Whether `a` and `b` are the same value: the same object for what is
+/// shared by reference, equal otherwise.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Class(a), Value::Class(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Function(a), Value::Function(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::VmClosure(a), Value::VmClosure(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Instance(a), Value::Instance(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Array(a), Value::Array(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::Hash(a), Value::Hash(b)) => std::rc::Rc::ptr_eq(a, b),
+        (Value::NativeFunction(_), Value::NativeFunction(_)) => true,
+        _ => std::mem::discriminant(a) == std::mem::discriminant(b) && a == b,
+    }
+}
+
+/// Run an app file on a VM that starts from `interpreter`'s globals, then
+/// bind in its scope what the file defined or changed. `None` when the file
+/// is the interpreter's to run: it does not compile, or the VM gave up
+/// before the file ran a statement.
+pub(crate) fn load_on_vm(
+    interpreter: &mut Interpreter,
+    program: &crate::ast::Program,
+    path: &Path,
+) -> Option<Result<(), RuntimeError>> {
+    if !vm_load_enabled() {
+        return None;
+    }
+    let before = interpreter.environment.borrow().get_all_bindings();
+    let consts: std::collections::HashSet<String> = {
+        let env = interpreter.environment.borrow();
+        before
+            .keys()
+            .filter(|name| env.is_const(name))
+            .cloned()
+            .collect()
+    };
+    let consts = std::rc::Rc::new(std::cell::RefCell::new(consts));
+    let module = match crate::vm::Compiler::compile_app_file(
+        program,
+        before.keys().cloned().collect::<Vec<_>>(),
+        consts.clone(),
+        Some(std::sync::Arc::new(path.to_path_buf())),
+    ) {
+        Ok(module) => module,
+        Err(err) => {
+            crate::tree_log::note("fallback", || {
+                format!("{}: the VM cannot compile it ({err})", path.display())
+            });
+            return None;
+        }
+    };
+    let mut vm = crate::vm::Vm::new();
+    vm.check_return_types = true;
+    for (name, value) in &before {
+        vm.globals.insert(name.clone(), value.clone());
+    }
+    if let Err(err) = vm.execute(&module.main) {
+        return Some(Err(err));
+    }
+    let mut env = interpreter.environment.borrow_mut();
+    let mut classes = Vec::new();
+    for (name, value) in vm.globals.as_map() {
+        if !before.get(name).is_some_and(|old| same_value(old, value)) {
+            if consts.borrow().contains(name) {
+                env.define_const(name.clone(), value.clone());
+            } else {
+                env.define(name.clone(), value.clone());
+            }
+            if let Value::Class(class) = value {
+                classes.push(class.clone());
+            }
+        }
+    }
+    // Dated after the file's own globals, before the next file's: a hook of
+    // a controller here assigns the former, not the latter.
+    let loaded_at = crate::interpreter::environment::next_generation();
+    crate::interpreter::builtins::controller::registry::set_hook_scope(
+        interpreter.environment.clone(),
+    );
+    for class in classes {
+        class.loaded_at.set(loaded_at);
+    }
+    Some(Ok(()))
+}
+
 /// Execute a Soli file with the given interpreter.
 pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result<(), RuntimeError> {
     let parse_started = web_time::Instant::now();
     let program = cached_app_file(path)?;
     let run_started = web_time::Instant::now();
     interpreter.set_source_path(path.to_path_buf());
-    let result = interpreter.interpret(&program);
+    let result = match load_on_vm(interpreter, &program, path) {
+        Some(result) => result,
+        None => interpreter.interpret(&program),
+    };
     let finished = web_time::Instant::now();
     LOAD_STATS.with(|stats| {
         let (parse, run, files) = stats.get();
