@@ -187,6 +187,19 @@ pub(super) fn handle_index() -> Response<ResponseBody> {
     ));
 
     let slow = slow_keys();
+    let n_plus_one = ranked
+        .iter()
+        .filter(|(day, _)| day.peak >= N_PLUS_ONE_AT)
+        .count();
+    if n_plus_one > 0 {
+        body.push_str(&format!(
+            "<div class=\"toolbar\"><div class=\"seg-ctrl\" data-status-filter=\"queries\">\
+<button type=\"button\" data-status-val=\"all\" aria-pressed=\"true\">All ({})</button>\
+<button type=\"button\" data-status-val=\"n1\" aria-pressed=\"false\">N+1 only ({n_plus_one})</button>\
+</div></div>",
+            ranked.len().min(LIST_LIMIT),
+        ));
+    }
     body.push_str("<div class=\"list\">");
     for (day, row) in ranked.iter().take(LIST_LIMIT) {
         let key = str_field(row, "_key");
@@ -197,14 +210,20 @@ pub(super) fn handle_index() -> Response<ResponseBody> {
         };
         let last_seen = str_field(row, "last_seen");
         let slow_link = if slow.contains(key) {
-            format!("<a href=\"{BASE}/{key}\" title=\"This shape also has runs over the slow threshold\">slow runs</a>")
+            format!("<a class=\"btn ghost\" href=\"{BASE}/{key}\" title=\"This shape also has runs over the slow threshold\">Slow runs</a>")
         } else {
             String::new()
         };
+        let status_attr = if day.peak >= N_PLUS_ONE_AT {
+            "n1"
+        } else {
+            "ok"
+        };
         body.push_str(&format!(
-            "<article class=\"row slow\">\
+            "<article class=\"row slow\" data-status-item=\"queries\" data-status=\"{status_attr}\">\
 <div class=\"count\" title=\"{count} call(s) in the last 24 h\">{count_short}</div>\
 <div class=\"main\"><a class=\"msg query\" href=\"{BASE}/q/{key}\">{shape}</a>\
+<span class=\"share\" aria-hidden=\"true\"><span style=\"width:{share:.0}%\"></span></span>\
 <div class=\"meta\"><span><span class=\"ms\">{time}</span> \u{b7} {share:.0}%</span>\
 <span>avg <span class=\"ms\">{mean}</span></span>{repeat}</div></div>\
 <div class=\"trend\" title=\"time per hour, last 24 hours\">{spark}</div>\
@@ -281,14 +300,14 @@ pub(super) fn handle_show(key: &str) -> Response<ResponseBody> {
         String::new()
     };
     let mut body = format!(
-        "<pre>{shape}</pre>\
+        "{shape_box}\
 <div class=\"panel\"><dl>\
 <dt>Last 24 h</dt><dd>{day_count} call(s) \u{b7} {day_time} \u{b7} avg {day_mean}</dd>\
 <dt>Most per request</dt><dd class=\"meta\">{repeat}</dd>\
 <dt>All time</dt><dd>{count} call(s) \u{b7} {total_time} \u{b7} avg {mean} \u{b7} slowest {max}</dd>\
 {slow_link}\
 <dt>Last seen</dt><dd>{last}</dd><dt>First seen</dt><dd>{first}</dd></dl></div>",
-        shape = esc(str_field(&group, "query")),
+        shape_box = operator_shell::codebox("Query shape", &format!("qs-{key}"), str_field(&group, "query")),
         day_count = day.count,
         day_time = duration(day.ms),
         day_mean = duration_fine(day.ms / day.count.max(1) as f64),

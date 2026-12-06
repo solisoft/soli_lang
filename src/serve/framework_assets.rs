@@ -17,8 +17,8 @@ use http_body_util::Full;
 use hyper::{Response, StatusCode};
 
 use super::{
-    box_full, camera, files, full, native, native_stream_response, nav, pow, prefetch, sensors,
-    ResponseBody,
+    box_full, camera, files, full, native, native_stream_response, nav, operator_shell, pow,
+    prefetch, sensors, ResponseBody,
 };
 
 /// The LiveView client, embedded so it cannot go stale against the patch
@@ -86,6 +86,10 @@ pub(super) fn bundled(
         // those pages make no network request at all.
         "/__soli/files.css" => files::handle_files_css(if_none_match),
         "/__soli/files.js" => files::handle_files_js(if_none_match),
+
+        // Shared stylesheet and progressive-enhancement script for `/__soli/*`.
+        "/__soli/shell.css" => operator_shell::handle_shell_css(if_none_match),
+        "/__soli/shell.js" => operator_shell::handle_shell_js(if_none_match),
 
         // The native bridge: the client shim, the camera and barcode helpers,
         // the motion sensors.

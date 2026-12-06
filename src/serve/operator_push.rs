@@ -634,11 +634,11 @@ pub(crate) fn page_block(topic: Topic) -> String {
     };
     format!(
         "<section class=\"push\" data-soli-push data-topic=\"{topic}\" data-key=\"{key}\">\
-<p class=\"summary\"><b>Push notifications on this device</b> \u{2014} {what}, \
-even with this page closed. <span data-push-state></span></p>\
-<p><button type=\"button\" data-push-on hidden>Notify this device</button> \
-<button type=\"button\" class=\"ghost\" data-push-test hidden>Send a test</button> \
-<button type=\"button\" class=\"ghost\" data-push-off hidden>Stop notifying this device</button></p>\
+<div class=\"alert-bar-info\"><strong>Push on this device</strong> \u{2014} {what}, \
+even with this page closed. <span class=\"muted\" data-push-state></span></div>\
+<div class=\"push-actions\"><button type=\"button\" data-push-on hidden>Notify this device</button>\
+<button type=\"button\" class=\"ghost\" data-push-test hidden>Send a test</button>\
+<button type=\"button\" class=\"ghost\" data-push-off hidden>Stop notifying</button></div>\
 </section><script>{script}</script>",
         topic = topic.name(),
         key = super::dev_bar::html_escape(&keys.public),

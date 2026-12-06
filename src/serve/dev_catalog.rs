@@ -20,6 +20,7 @@ fn preview_is_framed(query: Option<&str>) -> bool {
 /// The back link for a preview page, empty when the page is framed. Previews
 /// render on white, so the link is styled for a light page.
 /// Shared with the mailer preview, which lives in the serve module.
+#[allow(dead_code)]
 pub(crate) fn preview_back_link(query: Option<&str>) -> &'static str {
     if preview_is_framed(query) {
         return "";
@@ -214,8 +215,9 @@ in <code>app/views/components/</code>, pages rather than components.</p>",
                 dev_bar::html_escape(&inputs.join(", "))
             )
         };
+        let filter_text = dev_bar::html_escape(&format!("{name} {}", inputs.join(" ")));
         cards.push_str(&format!(
-            "<div class=\"card\"><div class=\"card-head\">\
+            "<div class=\"card\" data-filter-item=\"components\" data-filter-text=\"{filter_text}\"><div class=\"card-head\">\
 <a href=\"/__soli/components/{esc}\">{esc}</a>{declared_html}</div>\
 <iframe src=\"/__soli/components/{esc}?framed=1\" style=\"height:190px;\" title=\"{esc}\" loading=\"lazy\"></iframe>\
 </div>",
@@ -225,7 +227,11 @@ in <code>app/views/components/</code>, pages rather than components.</p>",
         Section::Components,
         "Components",
         &format!(
-            "<p class=\"summary\">{} component(s)</p><div class=\"gallery\">{}</div>{skipped_html}",
+            "<div class=\"toolbar\"><input type=\"search\" class=\"grow\" data-filter-input=\"components\" \
+placeholder=\"Filter components by name or prop (/)\" aria-label=\"Filter components\">\
+<span class=\"muted mono\" data-filter-count=\"components\">{} / {}</span></div>\
+<div class=\"gallery\">{}</div>{skipped_html}",
+            names.len(),
             names.len(),
             cards
         ),
@@ -780,8 +786,21 @@ fn component_sheet(name: &str) -> String {
     }
 
     body.push_str(&format!(
-        "<h3>Preview</h3><iframe class=\"preview\" src=\"/__soli/components/{esc_name}?framed=1\" \
-title=\"{esc_name}\" onload=\"try{{this.style.height=Math.max(120,this.contentDocument.documentElement.scrollHeight)+'px'}}catch(e){{}}\"></iframe>"
+        "<h3>Preview</h3><div class=\"stage\" data-stage><div class=\"stage-bar\">\
+<div class=\"seg-ctrl\">\
+<button type=\"button\" data-stage-width=\"375px\" aria-pressed=\"false\">Mobile 375</button>\
+<button type=\"button\" data-stage-width=\"768px\" aria-pressed=\"false\">Tablet 768</button>\
+<button type=\"button\" data-stage-width=\"100%\" aria-pressed=\"true\">Full</button>\
+</div>\
+<div class=\"seg-ctrl\">\
+<button type=\"button\" data-stage-bg=\"light\" aria-pressed=\"true\">Light</button>\
+<button type=\"button\" data-stage-bg=\"dark\" aria-pressed=\"false\">Dark</button>\
+<button type=\"button\" data-stage-bg=\"check\" aria-pressed=\"false\">Checker</button>\
+</div></div>\
+<div class=\"stage-canvas\" data-bg=\"light\">\
+<iframe class=\"preview\" src=\"/__soli/components/{esc_name}?framed=1\" \
+title=\"{esc_name}\" onload=\"try{{this.style.height=Math.max(120,this.contentDocument.documentElement.scrollHeight)+'px'}}catch(e){{}}\"></iframe>\
+</div></div>"
     ));
 
     body.push_str("<h3>Inputs</h3>");
@@ -864,12 +883,13 @@ in the block, read as <code>yield \"{esc}\"</code></dd>"
     }
 
     body.push_str("<h3>Usage</h3>");
-    body.push_str(&format!(
-        "<pre>{}</pre>",
-        dev_bar::html_escape(&component_usage(name, &inputs, has_default, &named))
+    body.push_str(&operator_shell::codebox(
+        "Template call",
+        "component-usage",
+        &component_usage(name, &inputs, has_default, &named),
     ));
 
-    body.push_str("<h3>Files</h3><dl>");
+    body.push_str("<h3>Files</h3><div class=\"panel\"><dl>");
     body.push_str(&format!(
         "<dt>Template</dt><dd class=\"mono\">app/views/components/{esc_name}.html.slv</dd>"
     ));
@@ -886,11 +906,11 @@ in the block, read as <code>yield \"{esc}\"</code></dd>"
             dev_bar::html_escape(&crate::template::component_class_name(name))
         )),
     }
-    body.push_str("</dl>");
+    body.push_str("</dl></div>");
 
     body.push_str(&format!(
-        "<details><summary>Template source</summary><pre>{}</pre></details>",
-        dev_bar::html_escape(&raw)
+        "<details><summary>Template source</summary>{}</details>",
+        operator_shell::codebox("Source", "component-source", &raw)
     ));
 
     catalog_shell(
@@ -970,7 +990,7 @@ Mail the app really sent is in the <a href=\"/__soli/inbox\">Inbox</a>.</p>";
     for rel in &names {
         let esc = dev_bar::html_escape(rel);
         cards.push_str(&format!(
-            "<div class=\"card\"><div class=\"card-head\">\
+            "<div class=\"card\" data-filter-item=\"mailers\" data-filter-text=\"{esc}\"><div class=\"card-head\">\
 <a href=\"/__soli/mailers/{esc}\">{esc}</a></div>\
 <iframe src=\"/__soli/mailers/{esc}?framed=1\" style=\"height:320px;\" title=\"{esc}\" loading=\"lazy\"></iframe>\
 </div>",
@@ -979,13 +999,22 @@ Mail the app really sent is in the <a href=\"/__soli/inbox\">Inbox</a>.</p>";
     html_ok(catalog_shell(
         Section::Mailers,
         "Mailers",
-        &format!("{inbox_link}<div class=\"gallery wide\">{}</div>", cards),
+        &format!(
+            "{inbox_link}<div class=\"toolbar\">\
+<input type=\"search\" class=\"grow\" data-filter-input=\"mailers\" placeholder=\"Filter mailers (/)\" aria-label=\"Filter mailers\">\
+<span class=\"muted mono\" data-filter-count=\"mailers\">{} / {}</span></div>\
+<div class=\"gallery wide\">{}</div>",
+            names.len(),
+            names.len(),
+            cards
+        ),
     ))
 }
 
 /// Dev-only single mailer preview (`GET /__soli/mailers/<mailer>/<action>`),
-/// used by the gallery iframes and directly linkable. Renders the HTML body
-/// only (no layout), with example data from a `<%# preview: {json} %>` header.
+/// used by the gallery iframes (`?framed=1`) and directly linkable inside the
+/// console shell. Renders the HTML body only (no layout), with example data
+/// from a `<%# preview: {json} %>` header.
 pub(crate) fn handle_mailer_preview(rel: &str, query: Option<&str>) -> Response<ResponseBody> {
     if !crate::template::is_safe_template_name(rel) {
         return html_ok("<!doctype html><p>invalid mailer template</p>".to_string());
@@ -1005,14 +1034,32 @@ pub(crate) fn handle_mailer_preview(rel: &str, query: Option<&str>) -> Response<
         }
         Err(e) => format!("template cache unavailable: {}", dev_bar::html_escape(&e)),
     };
-    // Mailer bodies bring their own markup; render them on a plain white page.
-    // The back link is suppressed when the gallery frames this page (?framed=1).
-    html_ok(format!(
+    let doc = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
 <style>body{{margin:0;padding:1rem;font-family:system-ui,sans-serif;background:#fff;color:#111;}}</style>\
-</head><body>{back}{inner}</body></html>",
-        back = preview_back_link(query),
-        inner = inner
+</head><body>{inner}</body></html>"
+    );
+    if preview_is_framed(query) {
+        return html_ok(doc);
+    }
+    let esc_rel = dev_bar::html_escape(rel);
+    let body = format!(
+        "<div class=\"stage\" data-stage><div class=\"stage-bar\">\
+<span class=\"muted mono\">app/views/{esc_rel}.html.slv</span>\
+<div class=\"seg-ctrl\">\
+<button type=\"button\" data-stage-width=\"100%\" aria-pressed=\"true\">Desktop</button>\
+<button type=\"button\" data-stage-width=\"375px\" aria-pressed=\"false\">Mobile 375px</button>\
+</div></div>\
+<div class=\"stage-canvas\" data-bg=\"light\">\
+<iframe class=\"mail\" sandbox title=\"{esc_rel}\" srcdoc=\"{doc_escaped}\"></iframe>\
+</div></div>",
+        doc_escaped = dev_bar::html_escape(&doc),
+    );
+    html_ok(operator_shell::page(
+        Section::Mailers,
+        rel,
+        "<a href=\"/__soli/mailers\">\u{2190} All mailers</a>",
+        &body,
     ))
 }
 

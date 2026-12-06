@@ -761,10 +761,15 @@ app's folder with the commands below.</span></div>",
         body.push_str(&history_table(&builds, &base, links_on));
     }
 
-    body.push_str(&format!(
-        "<h2>Publish from CI</h2><pre><code>soli mobile build android\n\
-SOLI_MOBILE_TOKEN=\"$TOKEN\" soli mobile publish --latest android --url {}</code></pre>",
-        esc(&base)
+    let ci_cmd = format!(
+        "soli mobile build android\n\
+SOLI_MOBILE_TOKEN=\"$TOKEN\" soli mobile publish --latest android --url {base}"
+    );
+    body.push_str("<h3 style=\"margin-top:24px\">Publish from CI</h3>");
+    body.push_str(&operator_shell::codebox(
+        "CLI command",
+        "mobile-ci-cmd",
+        &ci_cmd,
     ));
     html_ok(operator_shell::page(
         Section::Mobile,
@@ -789,23 +794,33 @@ fn latest_per_app(builds: &[Build]) -> Vec<&Build> {
 fn latest_card(build: &Build, base: &str, links_on: bool) -> String {
     let install = format!("{base}{BASE}/i/{}", build.token);
     let qr = if links_on {
-        qr::svg(&install, 180).unwrap_or_default()
+        format!(
+            "<div class=\"qr-wrap\">{}</div>",
+            qr::svg(&install, 176).unwrap_or_default()
+        )
     } else {
         String::new()
     };
     let link = if links_on {
         format!(
-            "<p><a href=\"{href}\">Install page</a></p>",
+            "<a class=\"btn ghost\" href=\"{href}\">Install page \u{2197}</a>",
             href = esc(&install)
         )
     } else {
         String::new()
     };
+    let plat_tag = if build.platform == "ios" {
+        "<span class=\"tag running\">ios</span>"
+    } else {
+        "<span class=\"tag done\">android</span>"
+    };
+    let rel_when = super::dev_errors::relative(&build.created_at, chrono::Utc::now());
     format!(
-        "<figure class=\"card qr-card\">{qr}<figcaption><strong>{name}</strong> \u{b7} {platform}<br>\
-{version}{build} \u{b7} {size}<br><small>{when}</small>{link}</figcaption></figure>",
+        "<figure class=\"card qr-card\"><div class=\"card-head\" style=\"display:flex;justify-content:space-between;align-items:center\">\
+<strong>{name}</strong>{plat_tag}</div>{qr}<figcaption>\
+<div><div class=\"mono\">{version}{build} \u{b7} {size}</div>\
+<div class=\"muted\" title=\"{when_iso}\">{when_rel}</div></div>{link}</figcaption></figure>",
         name = esc(&build.name),
-        platform = build.platform,
         version = esc(&build.version),
         build = if build.build_number.is_empty() {
             String::new()
@@ -813,41 +828,45 @@ fn latest_card(build: &Build, base: &str, links_on: bool) -> String {
             format!(" ({})", esc(&build.build_number))
         },
         size = human_size(build.size),
-        when = esc(&build.created_at),
+        when_iso = esc(&build.created_at),
+        when_rel = esc(&rel_when),
     )
 }
 
 fn history_table(builds: &[Build], base: &str, links_on: bool) -> String {
+    let now = chrono::Utc::now();
     let mut rows = String::new();
     for build in builds {
         // Absolute, on the same base as the QR codes: a relative link opened
         // here would land on the install page as `localhost`.
         let install = if links_on {
             format!(
-                "<a href=\"{href}\">install</a>",
+                "<a class=\"btn ghost\" href=\"{href}\">install</a>",
                 href = esc(&format!("{base}{BASE}/i/{}", build.token))
             )
         } else {
             String::new()
         };
+        let when_rel = super::dev_errors::relative(&build.created_at, now);
         rows.push_str(&format!(
-            "<tr><td>{name}</td><td>{platform}</td><td>{version}</td><td>{number}</td><td>{notes}</td>\
-<td>{size}</td><td>{when}</td><td>{install}</td><td>\
-<form method=\"post\" action=\"{BASE}/builds/{id}/delete\" \
+            "<tr><td>{name}</td><td>{platform}</td><td class=\"mono\">{version}</td><td class=\"mono\">{number}</td><td>{notes}</td>\
+<td class=\"mono num\">{size}</td><td class=\"muted nowrap\" title=\"{when_iso}\">{when_rel}</td><td>{install}</td><td>\
+<form method=\"post\" action=\"{BASE}/builds/{id}/delete\" class=\"inline\" \
 onsubmit=\"return confirm('Delete this build? Its install link stops working.')\">\
-<button type=\"submit\">Delete</button></form></td></tr>",
+<button class=\"danger\" type=\"submit\">Delete</button></form></td></tr>",
             name = esc(&build.name),
             platform = build.platform,
             version = esc(&build.version),
             number = esc(&build.build_number),
             notes = esc(&build.notes),
             size = human_size(build.size),
-            when = esc(&build.created_at),
+            when_iso = esc(&build.created_at),
+            when_rel = esc(&when_rel),
             id = build.id,
         ));
     }
     format!(
-        "<h2>History</h2><div class=\"table-wrap\"><table><thead><tr><th>App</th><th>Platform</th>\
+        "<h3 style=\"margin-top:24px\">History</h3><div class=\"table-wrap\"><table><thead><tr><th>App</th><th>Platform</th>\
 <th>Version</th><th>Build</th><th>Notes</th><th>Size</th><th>Uploaded</th><th></th><th></th>\
 </tr></thead><tbody>{rows}</tbody></table></div>"
     )
@@ -967,15 +986,15 @@ the phone.</p></div></main></body></html>",
 }
 
 const STYLE: &str = "\
-:root{color-scheme:light dark;--bg:#fff;--fg:#111;--muted:#666;--accent:#2563eb}\
-@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--muted:#999;--accent:#60a5fa}}\
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}\
-main{max-width:28rem;margin:0 auto;padding:2rem 1rem;text-align:center}\
-h1{margin:0 0 .25rem;font-size:1.6rem}.meta,.hint{color:var(--muted);font-size:.9rem}\
-.btn{display:inline-block;margin:1.25rem 0 .25rem;padding:.8rem 1.6rem;border-radius:.6rem;\
-background:var(--accent);color:#fff;text-decoration:none;font-weight:600}\
-.notes{text-align:left;white-space:pre-wrap;font:inherit;background:rgba(127,127,127,.1);\
-padding:.75rem;border-radius:.5rem}.qr{margin-top:2rem}.qr svg{max-width:100%;height:auto}";
+:root{color-scheme:light dark;--bg:#faf7f2;--surface:#fff;--fg:#1c1917;--muted:#78716c;--line:rgba(28,25,23,.12);--accent:#b45309;--accent-fg:#fff}\
+@media (prefers-color-scheme:dark){:root{--bg:#0c0a09;--surface:#14110e;--fg:#ebe5dc;--muted:#857d73;--line:rgba(231,225,216,.12);--accent:#f59e0b;--accent-fg:#0c0a09}}\
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif}\
+main{max-width:28rem;margin:2rem auto;padding:2rem 1.5rem;text-align:center;background:var(--surface);border:1px solid var(--line);border-radius:14px}\
+h1{margin:0 0 .25rem;font-size:1.55rem;letter-spacing:-.02em}.meta,.hint{color:var(--muted);font-size:.9rem}\
+.btn{display:inline-block;margin:1.25rem 0 .25rem;padding:.8rem 1.6rem;border-radius:8px;\
+background:var(--accent);color:var(--accent-fg);text-decoration:none;font-weight:600}\
+.notes{text-align:left;white-space:pre-wrap;font:.9rem/1.5 ui-monospace,monospace;background:var(--bg);border:1px solid var(--line);\
+padding:.75rem 1rem;border-radius:8px}.qr{margin-top:1.75rem}.qr svg{max-width:100%;height:auto;border-radius:8px}";
 
 #[cfg(test)]
 mod tests {

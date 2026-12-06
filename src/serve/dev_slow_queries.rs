@@ -61,7 +61,7 @@ Literals are taken out of the shape; each group keeps its slowest runs.",
 }
 
 fn slow_page(body: &str) -> String {
-    operator_shell::page(Section::SlowQueries, "Slow queries", &intro(), body)
+    operator_shell::page(Section::SlowQueries, "Queries", &intro(), body)
 }
 
 fn esc(value: &str) -> String {
@@ -156,15 +156,16 @@ fn handle_index(query: Option<&str>) -> Response<ResponseBody> {
     let now = chrono::Utc::now();
     let mut body = view_tabs(View::Slow);
 
-    body.push_str("<div class=\"bar\"><span class=\"muted\">sort by</span>");
+    body.push_str("<div class=\"bar\"><span class=\"muted\">Sort by</span><nav class=\"seg-ctrl\" aria-label=\"Sort slow queries\">");
     for (name, _) in ORDERS {
-        if name == order {
-            body.push_str(&format!("<b>{name}</b>"));
+        let cur = if name == order {
+            " aria-current=\"true\""
         } else {
-            body.push_str(&format!("<a href=\"{BASE}?order={name}\">{name}</a>"));
-        }
+            ""
+        };
+        body.push_str(&format!("<a href=\"{BASE}?order={name}\"{cur}>{name}</a>"));
     }
-    body.push_str("</div>");
+    body.push_str("</nav></div>");
 
     if !slow_queries::enabled() {
         body.push_str(
@@ -294,14 +295,14 @@ fn handle_show(key: &str) -> Response<ResponseBody> {
     let mean = if count > 0 { total / count as f64 } else { 0.0 };
     let mut body = format!(
         "<div class=\"bar\"><span class=\"grow\"></span><span class=\"actions\">{delete}</span></div>\
-<pre>{shape}</pre>\
+{shape_box}\
 <div class=\"panel\"><dl><dt>Slow runs</dt><dd class=\"num\">{count}</dd>\
 <dt>Average</dt><dd>{mean}</dd><dt>Slowest</dt><dd>{max}</dd>\
 <dt>Total</dt><dd>{total}</dd>\
 <dt>Last from</dt><dd class=\"mono\">{context}</dd>\
 <dt>Last seen</dt><dd>{last}</dd><dt>First seen</dt><dd>{first}</dd></dl></div>",
         delete = delete_form(key, "danger"),
-        shape = esc(str_field(&group, "query")),
+        shape_box = operator_shell::codebox("Query shape", &format!("q-{key}"), str_field(&group, "query")),
         mean = duration(mean),
         max = duration(num_field(&group, "max_ms")),
         total = duration(total),
@@ -362,8 +363,8 @@ fn render_sample(
 
 fn delete_form(key: &str, class: &str) -> String {
     format!(
-        "<form method=\"post\" action=\"{BASE}/{key}/delete\" style=\"display:inline;margin:0;\">\
-<button class=\"{class}\" type=\"submit\" title=\"Forget this shape; it starts again from its next slow run\">delete</button></form>"
+        "<form method=\"post\" action=\"{BASE}/{key}/delete\" class=\"inline\">\
+<button class=\"{class}\" type=\"submit\" title=\"Forget this shape; it starts again from its next slow run\">Delete</button></form>"
     )
 }
 

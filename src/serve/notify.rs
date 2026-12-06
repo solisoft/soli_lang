@@ -374,13 +374,16 @@ pub(crate) fn status_html() -> String {
     let mut destinations = destinations(&config);
     destinations.extend(push_destinations());
     let mut out = if destinations.is_empty() {
-        "<p class=\"summary\">Notifications are off \u{2014} set <code>SOLI_NOTIFY_WEBHOOKS</code> \
-(Slack, Teams, Discord, Google Chat, Campfire or any URL) or <code>SOLI_NOTIFY_EMAILS</code>, or turn on \
-push notifications on this device below.</p>"
+        "<div class=\"alert-bar\"><div class=\"alert-bar-info\"><span class=\"dot\" aria-hidden=\"true\"></span>\
+<span><strong>Notifications off</strong> \u{2014} set <code>SOLI_NOTIFY_WEBHOOKS</code> \
+(Slack, Teams, Discord, Google Chat, Campfire or any URL) or <code>SOLI_NOTIFY_EMAILS</code>, or enable \
+push below.</span></div></div>"
             .to_string()
     } else {
         format!(
-            "<p class=\"summary\">Notifications: {} \u{b7} {}</p>",
+            "<div class=\"alert-bar\"><div class=\"alert-bar-info\"><span class=\"dot green\" aria-hidden=\"true\"></span>\
+<span><strong>Notifications</strong>: {}</span></div>\
+<span class=\"muted mono\">{}</span></div>",
             super::dev_bar::html_escape(&destinations.join(", ")),
             super::dev_bar::html_escape(&config.events.join(", "))
         )

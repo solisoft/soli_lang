@@ -322,29 +322,15 @@ fn record_of(
 
 // --- the pages ---------------------------------------------------------------
 
+// `.tfeat`, `.tfeat-head`, `.tscen`, `.tscen-row`, `.tsteps`, `.diagram`,
+// `.mermaid` and `.edges` are styled by `operator_shell.css`; these are the
+// index's themes and search.
 const CSS: &str = "<style>\
-.tfeat{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:16px 18px;margin:0 0 16px}\
-.tfeat .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}\
-.tfeat .row h2{flex:1 1 auto}\
-.tscen{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}\
-.tscen .row h3{all:unset;flex:1 1 280px;font-weight:600}\
-.st{font-weight:700;width:1.2em;display:inline-block}\
-.st.running{color:var(--blue)}.st.passed{color:var(--green)}.st.failed{color:var(--red)}.st.not-run,.st.not-reached{color:var(--muted)}\
-.tsteps{list-style:none;margin:8px 0 0;padding:0 0 0 24px;display:grid;gap:2px}\
-.tsteps li.failed{color:var(--red)}.tsteps li.not-reached,.tsteps li.not-run{color:var(--muted)}\
-.why{white-space:pre-wrap;font:12px var(--mono);background:var(--sunken);border:1px solid var(--line);border-radius:6px;padding:8px;margin:6px 0 0}\
-.diagram{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:#fff;margin:0 0 16px}\
-.diagram svg{display:block}\
-.mermaid{width:100%;height:220px;padding:10px;font:12px var(--mono)}\
-.edges td:first-child{width:2em;font-weight:700}\
-.ttheme{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin:0 0 10px}\
-.ttheme>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 14px}\
-.ttheme>summary b{font-size:15px}\
-.ttheme .table-wrap{margin:0 14px 12px}\
-.counts{display:inline-flex;gap:6px}\
+.ttheme>summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}\
+.ttheme>summary b{font-size:14px;color:var(--ink)}\
+.tcounts{display:inline-flex;flex-wrap:wrap;gap:6px}\
 .tfind{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}\
 .tfind input{flex:1 1 320px}\
-.edges .covered td:first-child{color:var(--green)}.edges .missing td:first-child,.edges .missing td:last-child{color:var(--red)}.edges .to-check{color:var(--muted)}\
 </style>";
 
 fn status_class(status: &TestStatus) -> (&'static str, &'static str, &'static str) {
@@ -500,7 +486,7 @@ impl Counts {
     }
 
     fn html(&self) -> String {
-        let mut out = String::from("<span class=\"counts\">");
+        let mut out = String::from("<span class=\"tcounts\">");
         if self.failed > 0 {
             out.push_str(&format!(
                 "<span class=\"tag failed\">{} failed</span>",
@@ -590,7 +576,7 @@ fn group_html(
         urlencoding::encode(&group.name)
     );
     let mut body = format!(
-        "<section class=\"tfeat\"><div class=\"row\"><h2>{name}</h2>{refs}\
+        "<section class=\"tfeat\"><div class=\"tfeat-head\"><h2>{name}</h2>{refs}\
 <span class=\"muted\">{passed} of {total} pass · <a href=\"{file_link}\"><code>{file}</code></a></span>\
 <a class=\"btn ghost\" href=\"{feature_link}\">Diagram{edges}</a>{replay}</div>",
         name = html_escape(&group.name),
@@ -609,7 +595,7 @@ fn group_html(
     for (scenario, record) in shown {
         let (class, mark, word) = status_class(&record.status);
         body.push_str(&format!(
-            "<div class=\"tscen\"><div class=\"row\"><span class=\"st {class}\">{mark}</span>\
+            "<div class=\"tscen\"><div class=\"tscen-row\"><span class=\"st {class}\">{mark}</span>\
 <h3>{title}</h3>{refs}<span class=\"muted\">{word}</span>{replay}{headed}</div>",
             title = html_escape(&scenario.title()),
             refs = refs_html(&record.refs, url),
@@ -693,6 +679,30 @@ this page reads.</p>",
             all.add(record);
         }
     }
+    let features = groups.iter().filter(|(group, _)| group.is_feature).count();
+    let mut files: Vec<&str> = groups
+        .iter()
+        .map(|(group, _)| group.file.as_str())
+        .collect();
+    files.dedup();
+    body.push_str(&format!(
+        "<section class=\"tiles\" style=\"margin-bottom:16px\" aria-label=\"Test summary\">\
+<div class=\"tile\"><span class=\"tile-label\">Tests</span><span class=\"tile-value\">{total}</span>\
+<span class=\"tile-note\">{files} file(s) · {features} feature(s)</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Passed</span><span class=\"tile-value\">{passed}</span>\
+<span class=\"tile-note\"><span class=\"dot green\" aria-hidden=\"true\"></span>last result green</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Failed</span><span class=\"tile-value\">{failed}</span>\
+<span class=\"tile-note\"><span class=\"dot {tone}\" aria-hidden=\"true\"></span>needs attention</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Not run</span><span class=\"tile-value\">{not_run}</span>\
+<span class=\"tile-note\"><span class=\"dot\" aria-hidden=\"true\"></span>no report yet</span></div>\
+</section>",
+        total = all.total(),
+        files = files.len(),
+        passed = all.passed,
+        failed = all.failed,
+        not_run = all.not_run,
+        tone = if all.failed > 0 { "red" } else { "green" },
+    ));
     body.push_str(&finder_html(filter, all));
     if filter.is_empty() {
         body.push_str(&themes_html(&groups));
@@ -838,7 +848,7 @@ fn file_page(root: &Path, file: &str) -> String {
     let mut body = String::from(CSS);
     body.push_str(&running_notice());
     body.push_str(&format!(
-        "<div class=\"bar\"><a href=\"/__soli/tests\">← All tests</a><span class=\"grow\"></span>\
+        "<div class=\"bar\"><a class=\"btn ghost\" href=\"/__soli/tests\">← All tests</a><span class=\"grow\"></span>\
 <code>{}</code></div>",
         html_escape(file)
     ));
@@ -916,7 +926,7 @@ fn feature_page(root: &Path, file: &str, name: &str) -> String {
     let refs: Vec<&TestRecord> = records.iter().collect();
     let mut body = String::from(CSS);
     body.push_str(&format!(
-        "<div class=\"bar\"><a href=\"/__soli/tests\">← All tests</a><span class=\"grow\"></span>\
+        "<div class=\"bar\"><a class=\"btn ghost\" href=\"/__soli/tests\">← All tests</a><span class=\"grow\"></span>\
 <code>{}</code>{}</div>",
         html_escape(&group.file),
         replay_form(&group.file, &group.name, "Replay all", false, false)
@@ -952,8 +962,9 @@ observed in their last run: the answers they received, the errors they caught.</
     body.push_str(&format!(
         "<h3 style=\"margin-top:20px\">Mermaid</h3><p class=\"muted\">The same diagram, for an issue, a \
 merge request or a wiki page: GitHub and GitLab draw a <code>```mermaid</code> block.</p>\
-<textarea id=\"mermaid\" class=\"mermaid\" readonly>```mermaid\n{}```</textarea>\
-<p><button type=\"button\" onclick=\"navigator.clipboard.writeText(document.getElementById('mermaid').value).then(()=>this.textContent='Copied')\">Copy</button></p>",
+<div class=\"codebox\"><div class=\"codebox-head\"><span>Mermaid source</span>\
+<button type=\"button\" class=\"ghost\" data-copy-target=\"#mermaid\">Copy</button></div>\
+<textarea id=\"mermaid\" class=\"mermaid\" style=\"border:0;border-radius:0\" readonly>```mermaid\n{}```</textarea></div>",
         html_escape(&mermaid)
     ));
     operator_shell::page(Section::Tests, &group.name, INTRO, &body)
@@ -1145,7 +1156,7 @@ fn live_html(log: &str) -> String {
                     .collect();
                 path.push(event["name"].as_str().unwrap_or_default().to_string());
                 out.push_str(&format!(
-                    "<div class=\"tscen\"><div class=\"row\"><h3>{}</h3>",
+                    "<div class=\"tscen\"><div class=\"tscen-row\"><h3>{}</h3>",
                     html_escape(&path.join(PATH_SEPARATOR))
                 ));
                 out.push_str("<span class=\"muted\" data-test-state>running…</span></div>");
@@ -1249,7 +1260,7 @@ fn run_page(root: &Path, id: &str) -> Response<ResponseBody> {
     };
     let feature = only.split(PATH_SEPARATOR).next().unwrap_or_default();
     body.push_str(&format!(
-        "<div class=\"bar\"><a href=\"/__soli/tests\">← All tests</a>\
+        "<div class=\"bar\"><a class=\"btn ghost\" href=\"/__soli/tests\">← All tests</a>\
 <a href=\"/__soli/tests/feature?file={}&amp;name={}\">The feature</a><span class=\"grow\"></span>{state}</div>\
 <p class=\"mono muted\">soli test {} --only \"{}\"</p>",
         urlencoding::encode(file),

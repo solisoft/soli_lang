@@ -140,6 +140,24 @@ connection in <code>config/database.toml</code>) to an admin key, then restart.<
         }
     };
 
+    let mut state_counts: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::new();
+    let mut queues: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for row in &listed {
+        if let Some(st) = row.get("state").and_then(|v| v.as_str()) {
+            *state_counts.entry(st.to_ascii_lowercase()).or_default() += 1;
+        }
+        if let Some(q) = row.get("queue").and_then(|v| v.as_str()) {
+            if !q.is_empty() {
+                queues.insert(q.to_string());
+            }
+        }
+    }
+    if !queue.is_empty() {
+        queues.insert(queue.clone());
+    }
+    let all_count = listed.len();
+
     let matches: Vec<_> = listed
         .into_iter()
         .filter(|row| {
@@ -159,17 +177,51 @@ connection in <code>config/database.toml</code>) to an admin key, then restart.<
 
     let mut body = String::new();
 
-    let queue_esc = dev_bar::html_escape(&queue);
+    body.push_str("<nav class=\"tabs\" aria-label=\"Job states\">");
+    for (st_val, st_label) in [
+        ("", "All"),
+        ("pending", "Pending"),
+        ("running", "Running"),
+        ("scheduled", "Scheduled"),
+        ("failed", "Failed"),
+        ("dead", "Dead"),
+        ("done", "Done"),
+    ] {
+        let on = if state.eq_ignore_ascii_case(st_val) {
+            " on"
+        } else {
+            ""
+        };
+        let count = if st_val.is_empty() {
+            all_count
+        } else {
+            state_counts.get(st_val).copied().unwrap_or(0)
+        };
+        body.push_str(&format!(
+            "<a class=\"tab{on}\" href=\"{href}\">{st_label}<span class=\"n\">{count}</span></a>",
+            href = page_link(&queue, st_val, per, 0),
+        ));
+    }
+    body.push_str("</nav>");
+
     let state_esc = dev_bar::html_escape(&state);
+    let mut queue_options = String::from("<option value=\"\">All queues</option>");
+    for q in &queues {
+        let selected = if *q == queue { " selected" } else { "" };
+        queue_options.push_str(&format!(
+            "<option value=\"{q_esc}\"{selected}>{q_esc}</option>",
+            q_esc = dev_bar::html_escape(q),
+        ));
+    }
     body.push_str(&format!(
         "<div class=\"bar\">\
 <form method=\"get\" action=\"/__soli/jobs\" class=\"bar grow\" style=\"margin:0;\">\
-<input type=\"search\" name=\"queue\" value=\"{queue_esc}\" placeholder=\"queue name\" style=\"width:10rem;\">\
-<input type=\"search\" name=\"state\" value=\"{state_esc}\" placeholder=\"state (pending, failed, \u{2026})\" style=\"width:14rem;\">\
+<select name=\"queue\" aria-label=\"Queue\">{queue_options}</select>\
+<input type=\"hidden\" name=\"state\" value=\"{state_esc}\">\
 <input type=\"hidden\" name=\"per\" value=\"{per}\">\
 <button type=\"submit\">Filter</button>\
 </form>\
-<span class=\"muted\">{total} job(s)</span>\
+<span class=\"muted num\">{total} job(s)</span>\
 </div>"
     ));
 
@@ -263,16 +315,57 @@ pub(crate) fn handle_show(id: &str) -> Response<ResponseBody> {
     };
     let pretty = serde_json::to_string_pretty(&json).unwrap_or_else(|_| json.to_string());
     let actions = action_forms(&doc.key, doc.state.as_str());
+    let str_of = |field: &str| {
+        json.get(field)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    let last_error = str_of("last_error");
+    let err_banner = if last_error.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<p class=\"notice bad\"><strong>Last error:</strong> <code>{}</code></p>",
+            dev_bar::html_escape(&last_error)
+        )
+    };
+    let attempts = json.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
+    let max_retries = json.get("max_retries").and_then(|v| v.as_i64());
+    let tries = match max_retries {
+        Some(max) => format!("{attempts} / {max}"),
+        None => attempts.to_string(),
+    };
+    let args_box = json
+        .get("args")
+        .filter(|v| !v.is_null())
+        .map(|args| {
+            let args_pretty =
+                serde_json::to_string_pretty(args).unwrap_or_else(|_| args.to_string());
+            operator_shell::codebox("Arguments", &format!("job-args-{}", doc.key), &args_pretty)
+        })
+        .unwrap_or_default();
     let body = format!(
         "<div class=\"bar\"><span class=\"mono\">{}</span><span class=\"tag {}\">{}</span>\
 <span class=\"muted mono\">{}</span><span class=\"grow\"></span><span class=\"actions\">{}</span></div>\
-<pre>{}</pre>",
+{err_banner}\
+<div class=\"panel\"><dl>\
+<dt>Queue</dt><dd class=\"mono\">{queue}</dd>\
+<dt>Handler</dt><dd class=\"mono\">{handler}</dd>\
+<dt>Attempts</dt><dd class=\"mono num\">{tries}</dd>\
+<dt>Run at</dt><dd class=\"mono\">{run_at}</dd>\
+</dl></div>\
+{args_box}\
+<details><summary>Raw JSON</summary>{raw_box}</details>",
         cell(&doc.key),
         state_class(doc.state.as_str()),
         cell(doc.state.as_str()),
         cell(&doc.handler),
         actions,
-        dev_bar::html_escape(&pretty),
+        queue = cell(&str_of("queue")),
+        handler = cell(&doc.handler),
+        run_at = cell(&str_of("run_at")),
+        raw_box = operator_shell::codebox("Job document", &format!("job-raw-{}", doc.key), &pretty),
     );
     html_ok(operator_shell::page(
         Section::Jobs,
@@ -314,14 +407,14 @@ fn action_forms(id: &str, state: &str) -> String {
     let mut out = String::new();
     if matches!(state, "scheduled" | "pending" | "failed") {
         out.push_str(&format!(
-            "<form method=\"post\" action=\"/__soli/jobs/{id_esc}/cancel\" style=\"display:inline;\">\
-<button class=\"ghost\" type=\"submit\">cancel</button></form> "
+            "<form method=\"post\" action=\"/__soli/jobs/{id_esc}/cancel\" class=\"inline\">\
+<button class=\"ghost\" type=\"submit\">Cancel</button></form> "
         ));
     }
     if matches!(state, "failed" | "dead") {
         out.push_str(&format!(
-            "<form method=\"post\" action=\"/__soli/jobs/{id_esc}/retry\" style=\"display:inline;\">\
-<button type=\"submit\">retry</button></form>"
+            "<form method=\"post\" action=\"/__soli/jobs/{id_esc}/retry\" class=\"inline\">\
+<button type=\"submit\">Retry</button></form>"
         ));
     }
     out

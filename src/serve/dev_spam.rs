@@ -117,22 +117,30 @@ fn model_panel() -> String {
             model.trained(),
         )
     });
-    let state = if trained {
-        format!(
-            "scores posts: one at {} or more is refused",
-            spam::DEFAULT_MAX_SCORE
+    let (status_val, status_note, dot) = if trained {
+        (
+            format!("Active \u{b7} \u{2265} {}", spam::DEFAULT_MAX_SCORE),
+            "scoring incoming posts".to_string(),
+            "green",
         )
     } else {
-        format!(
-            "learning: it refuses nothing until it has seen {} posts of each kind",
-            spam::MIN_TRAINED_DOCS
+        (
+            "Learning".to_string(),
+            format!("needs {} of each kind", spam::MIN_TRAINED_DOCS),
+            "amber",
         )
     };
     format!(
-        "<div class=\"panel\"><dl><dt>Model</dt><dd>{state}</dd>\
-<dt>Learnt as spam</dt><dd class=\"num\">{spam_docs}</dd>\
-<dt>Learnt as ham</dt><dd class=\"num\">{ham_docs}</dd>\
-<dt>Words</dt><dd class=\"num\">{words}</dd></dl></div>"
+        "<section class=\"tiles\" style=\"margin-bottom:16px\" aria-label=\"Spam model\">\
+<div class=\"tile\"><span class=\"tile-label\">Model</span><span class=\"tile-value\" style=\"font-size:18px\">{status_val}</span>\
+<span class=\"tile-note\"><span class=\"dot {dot}\" aria-hidden=\"true\"></span>{status_note}</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Learnt as spam</span><span class=\"tile-value\">{spam_docs}</span>\
+<span class=\"tile-note\">refused examples</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Learnt as ham</span><span class=\"tile-value\">{ham_docs}</span>\
+<span class=\"tile-note\">accepted examples</span></div>\
+<div class=\"tile\"><span class=\"tile-label\">Vocabulary</span><span class=\"tile-value\">{words}</span>\
+<span class=\"tile-note\">distinct tokens</span></div>\
+</section>"
     )
 }
 
@@ -164,7 +172,7 @@ faster than they could be written.</p>",
 
 fn action_form(key: &str, action: &str, label: &str, class: &str, title: &str) -> String {
     format!(
-        "<form method=\"post\" action=\"{BASE}/{key}/{action}\" style=\"display:inline;margin:0;\">\
+        "<form method=\"post\" action=\"{BASE}/{key}/{action}\" class=\"inline\">\
 <button class=\"{class}\" type=\"submit\" title=\"{title}\">{label}</button></form>"
     )
 }
@@ -174,7 +182,7 @@ fn actions_for(key: &str, status: &str) -> String {
         action_form(
             key,
             "ham",
-            "not spam",
+            "Not spam",
             "ghost",
             "File it as accepted and learn it as ham",
         )
@@ -182,14 +190,14 @@ fn actions_for(key: &str, status: &str) -> String {
         action_form(
             key,
             "spam",
-            "spam",
+            "Mark spam",
             "ghost",
             "File it as refused and learn it as spam",
         )
     };
     format!(
         "{flip} {}",
-        action_form(key, "delete", "delete", "danger", "Forget this post")
+        action_form(key, "delete", "Delete", "danger", "Forget this post")
     )
 }
 

@@ -94,14 +94,14 @@ pub(crate) fn handle_index(query: Option<&str>) -> Response<ResponseBody> {
     body.push_str(&format!(
         "<div class=\"bar\">\
 <form method=\"get\" action=\"/__soli/inbox\" class=\"bar grow\" style=\"margin:0;\">\
-<input type=\"search\" name=\"q\" value=\"{needle}\" placeholder=\"search subject, address, body or attachment\" \
-style=\"flex:1 1 18rem;\" autofocus>\
+<input type=\"search\" name=\"q\" value=\"{needle}\" placeholder=\"Search subject, address, body or attachment\" \
+class=\"grow\" autofocus>\
 <input type=\"hidden\" name=\"per\" value=\"{per}\">\
 <button type=\"submit\">Search</button>\
 {reset}\
 </form>\
-<a id=\"__soli_newmail\" href=\"/__soli/inbox\" class=\"tag\" style=\"display:none;color:#b8e986;\"></a>\
-<form method=\"post\" action=\"/__soli/inbox/clear\" style=\"margin:0;\">\
+<a id=\"__soli_newmail\" href=\"/__soli/inbox\" class=\"tag newmail\" hidden></a>\
+<form method=\"post\" action=\"/__soli/inbox/clear\" class=\"inline\">\
 <button type=\"submit\" class=\"danger\">Clear inbox</button></form>\
 </div>",
         needle = dev_bar::html_escape(&needle),
@@ -109,7 +109,7 @@ style=\"flex:1 1 18rem;\" autofocus>\
         reset = if needle.trim().is_empty() {
             String::new()
         } else {
-            "<a href=\"/__soli/inbox\" class=\"muted\">reset</a>".to_string()
+            "<a href=\"/__soli/inbox\" class=\"btn ghost\">Reset</a>".to_string()
         },
     ));
 
@@ -194,7 +194,7 @@ style=\"flex:1 1 18rem;\" autofocus>\
     body.push_str(&format!(
         "<script>(function(){{var seen={latest};var badge=document.getElementById('__soli_newmail');\
 if(!badge)return;setInterval(function(){{fetch('/__soli/inbox/count').then(function(r){{return r.json();}})\
-.then(function(d){{if(d.latest>seen){{badge.style.display='inline';\
+.then(function(d){{if(d.latest>seen){{badge.hidden=false;\
 badge.textContent=(d.latest-seen)+' new \u{b7} reload';}}}}).catch(function(){{}});}},3000);}})();</script>",
         latest = mail_outbox::latest_id(),
     ));
@@ -372,15 +372,16 @@ fn render_detail(mail: &CapturedMail) -> Response<ResponseBody> {
         return html_ok(detail_page(mail, &body));
     }
 
-    body.push_str("<div class=\"bar\" style=\"margin:16px 0 10px;\">");
+    body.push_str("<div class=\"bar\" style=\"margin:16px 0 12px;\"><div class=\"seg-ctrl\" role=\"tablist\">");
     for (key, label) in &tabs {
         body.push_str(&format!(
-            "<button class=\"ghost __soli_tab\" data-tab=\"{key}\">{label}</button>"
+            "<button type=\"button\" class=\"__soli_tab\" data-tab=\"{key}\" aria-pressed=\"false\">{label}</button>"
         ));
     }
+    body.push_str("</div>");
     if mail.mime.is_some() {
         body.push_str(&format!(
-            "<span class=\"grow\"></span><a href=\"/__soli/inbox/{}/eml\">download .eml</a>",
+            "<span class=\"grow\"></span><a class=\"btn ghost\" href=\"/__soli/inbox/{}/eml\">Download .eml</a>",
             dev_bar::html_escape(&mail.id)
         ));
     }
@@ -389,29 +390,34 @@ fn render_detail(mail: &CapturedMail) -> Response<ResponseBody> {
     if mail.html.is_some() {
         body.push_str(&format!(
             "<div class=\"__soli_pane\" data-pane=\"html\">\
-<iframe class=\"mail\" src=\"/__soli/inbox/{}/html\" sandbox title=\"HTML body\"></iframe></div>",
+<div class=\"stage\" data-stage><div class=\"stage-bar\"><span class=\"muted mono\">HTML body</span>\
+<div class=\"seg-ctrl\">\
+<button type=\"button\" data-stage-width=\"100%\" aria-pressed=\"true\">Desktop</button>\
+<button type=\"button\" data-stage-width=\"375px\" aria-pressed=\"false\">Mobile 375px</button>\
+</div></div><div class=\"stage-canvas\" data-bg=\"light\">\
+<iframe class=\"mail\" src=\"/__soli/inbox/{}/html\" sandbox title=\"HTML body\"></iframe>\
+</div></div></div>",
             dev_bar::html_escape(&mail.id)
         ));
     }
     if let Some(text) = &mail.text {
         body.push_str(&format!(
-            "<div class=\"__soli_pane\" data-pane=\"text\" style=\"display:none;\"><pre>{}</pre></div>",
-            dev_bar::html_escape(text)
+            "<div class=\"__soli_pane\" data-pane=\"text\" hidden>{}</div>",
+            operator_shell::codebox("Plain text body", &format!("mail-text-{}", mail.id), text)
         ));
     }
     if let Some(mime) = &mail.mime {
         body.push_str(&format!(
-            "<div class=\"__soli_pane\" data-pane=\"raw\" style=\"display:none;\"><pre>{}</pre></div>",
-            dev_bar::html_escape(mime)
+            "<div class=\"__soli_pane\" data-pane=\"raw\" hidden>{}</div>",
+            operator_shell::codebox("Raw MIME", &format!("mail-raw-{}", mail.id), mime)
         ));
     }
 
     body.push_str(
         "<script>(function(){var tabs=document.querySelectorAll('.__soli_tab');\
 var panes=document.querySelectorAll('.__soli_pane');\
-function show(key){panes.forEach(function(p){p.style.display=p.getAttribute('data-pane')===key?'':'none';});\
-tabs.forEach(function(t){var on=t.getAttribute('data-tab')===key;t.setAttribute('aria-pressed',on?'true':'false');\
-t.style.color=on?'#e6e9ee':'';t.style.background=on?'#161a21':'';t.style.borderColor=on?'#79c0ff':'';});}\
+function show(key){panes.forEach(function(p){p.hidden=p.getAttribute('data-pane')!==key;});\
+tabs.forEach(function(t){t.setAttribute('aria-pressed',t.getAttribute('data-tab')===key?'true':'false');});}\
 tabs.forEach(function(t){t.addEventListener('click',function(){show(t.getAttribute('data-tab'));});});\
 if(tabs.length)show(tabs[0].getAttribute('data-tab'));})();</script>",
     );

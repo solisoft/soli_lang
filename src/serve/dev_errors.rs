@@ -129,7 +129,7 @@ fn search_form(query: Option<&str>) -> String {
     format!(
         "<form method=\"get\" action=\"{BASE}\" class=\"bar\">\
 <input type=\"search\" name=\"q\" value=\"{value}\" placeholder=\"Find by error ID\" \
-aria-label=\"Error ID\" style=\"flex:1 1 22rem;\" spellcheck=\"false\" autocomplete=\"off\">\
+aria-label=\"Error ID\" class=\"grow\" spellcheck=\"false\" autocomplete=\"off\">\
 <button type=\"submit\">Find</button></form>",
         value = esc(&query_param(query, "q").unwrap_or_default()),
     )
@@ -406,10 +406,12 @@ fn handle_show(key: &str, wanted: Option<&str>) -> Response<ResponseBody> {
             esc(iso)
         )
     };
+    let hours = last_hours(now);
+    let spark = sparkline(&error_tracker::parse_hourly(group.get("hourly")), &hours);
     let mut body = format!(
         "<div class=\"bar\"><span class=\"tag {status_class}\">{status}</span>\
 <span class=\"grow\"></span><span class=\"actions\">{actions}</span></div>\
-<div class=\"panel\"><dl><dt>Raised in</dt><dd class=\"mono\">{location}</dd>\
+<div class=\"panel split-meta\"><dl><dt>Raised in</dt><dd class=\"mono\">{location}</dd>\
 <dt>Occurrences</dt><dd class=\"num\">{count}</dd>\
 <dt>Last seen</dt><dd>{last}</dd>\
 <dt>First seen</dt><dd>{first}</dd>",
@@ -429,7 +431,9 @@ fn handle_show(key: &str, wanted: Option<&str>) -> Response<ResponseBody> {
             body.push_str(&format!("<dt>{label}</dt><dd>{}</dd>", when(field)));
         }
     }
-    body.push_str("</dl></div>");
+    body.push_str(&format!(
+        "</dl><div class=\"trend\" title=\"last 24 hours\"><div class=\"muted\" style=\"margin-bottom:6px\">Last 24 h</div>{spark}</div></div>"
+    ));
 
     let samples = group
         .get("samples")
@@ -494,16 +498,19 @@ fn render_sample(sample: &serde_json::Value, open: bool, hit: bool) -> String {
         request_id = esc(str_field(sample, "request_id")),
         error = esc(str_field(sample, "error")),
     );
+    let sample_id = str_field(sample, "request_id");
     if !stack.is_empty() {
-        out.push_str(&format!(
-            "<div class=\"muted\">stack</div><pre>{}</pre>",
-            esc(&stack)
+        out.push_str(&operator_shell::codebox(
+            "Stack trace",
+            &format!("stack-{sample_id}"),
+            &stack,
         ));
     }
     if let Some(request) = reproducible_request(sample) {
-        out.push_str(&format!(
-            "<div class=\"muted\">reproduce</div><pre>{}</pre>",
-            esc(&curl_command(request))
+        out.push_str(&operator_shell::codebox(
+            "Reproduce (redacted)",
+            &format!("curl-{sample_id}"),
+            &curl_command(request),
         ));
     }
     // The handler's `req` local (under locals) is the fuller copy; the snapshot
@@ -625,9 +632,16 @@ fn action_forms(key: &str, status: &str, detail: bool) -> String {
 
 fn form(key: &str, action: &str, class: &str, detail: bool) -> String {
     let back = if detail { "detail" } else { "list" };
+    let label = match action {
+        "resolve" => "Resolve",
+        "ignore" => "Ignore",
+        "reopen" => "Reopen",
+        "delete" => "Delete",
+        other => other,
+    };
     format!(
-        "<form method=\"post\" action=\"{BASE}/{key}/{action}?back={back}\" style=\"display:inline;margin:0;\">\
-<button class=\"{class}\" type=\"submit\">{action}</button></form> "
+        "<form method=\"post\" action=\"{BASE}/{key}/{action}?back={back}\" class=\"inline\">\
+<button class=\"{class}\" type=\"submit\">{label}</button></form> "
     )
 }
 
