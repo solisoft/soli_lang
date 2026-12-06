@@ -307,6 +307,8 @@ The levers, cheapest first:
 | `solidb-driver` | on | Native SoliDB TCP driver (MessagePack over TCP, one connection per worker). Compiled in and used by default; `SOLI_DB_DRIVER=0` keeps a server on HTTP |
 | `native` | on | [Native kernels](native-kernels.md): typed numeric functions compiled to machine code (Cranelift). Off, every function runs on the interpreter or the VM |
 | `eui-desktop` | off | `soli desktop build --eui` — the native EUI window (`eui-client`, winit, wgpu) |
+| `core` | off | Slim production profile (`solidb-driver`, `native`): VM, Cranelift JIT, HTTP server + coroutines, templates, ORM, SoliDB, and `soli test` — omitting EUI/Wasmtime, PDF, Office, AI, SQL, Mail, S3, LSP, SSH, ES, and PASETO |
+| `web` | off | Web production profile (`core`, `sql`, `mail`, `cloud`, `paseto`): adds Postgres/MySQL/SQLite, Mailer, S3, and PASETO while still omitting PDF, Office, AI, EUI/Wasmtime, LSP, SSH, and ES |
 | `full` | off | Alias for the default set (it used to add `solidb-driver`, which is now in it) |
 
 SoliDB (HTTP) and the rest of the runtime always stay linked. A SoliDB-only install without PASETO or SQL clients:

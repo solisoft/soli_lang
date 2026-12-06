@@ -4167,6 +4167,7 @@ struct LiveHandlerReturn {
     /// user, or no right to this component, says so here — the socket is
     /// the only place a component can be refused, since no middleware runs
     /// for an upgrade.
+    #[cfg_attr(not(feature = "eui"), allow(dead_code))]
     close: Option<String>,
 }
 

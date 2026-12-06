@@ -4119,9 +4119,7 @@ pub fn run_db_import(collections: &[String]) {
 /// `User.create({...})` without imports, matching migrations and the test
 /// runner (recursive, top-down).
 fn load_app_context(app_path: &Path) -> Vec<(std::path::PathBuf, String)> {
-    solilang::serve::env_loader::load_env_files(app_path);
-    solilang::interpreter::builtins::model::init_db_config();
-    solilang::serve::app_loader::boot_app_locales(app_path);
+    solilang::serve::app_loader::boot_app_env(app_path);
     solilang::migration::collect_model_preamble_files(app_path)
 }
 

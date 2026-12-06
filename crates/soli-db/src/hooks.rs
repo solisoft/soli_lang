@@ -26,6 +26,10 @@ pub fn set(hooks: DbHooks) {
 }
 
 #[inline]
+#[cfg_attr(
+    not(any(feature = "postgres", feature = "mysql", feature = "sqlite")),
+    allow(dead_code)
+)]
 pub(crate) fn is_dev_mode() -> bool {
     HOOKS.get().is_some_and(|h| (h.is_dev_mode)())
 }

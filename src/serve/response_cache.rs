@@ -33,7 +33,9 @@
 //! seen; past the size bound, the oldest go first.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+#[cfg(feature = "sqlite")]
+use std::sync::Mutex;
+use std::sync::{Arc, OnceLock, RwLock};
 use web_time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -46,6 +48,7 @@ pub(crate) const HEADER: &str = "soli-response-cache";
 const MAX_BODY: usize = 1 << 20;
 const MAX_KEY: usize = 16 * 1024;
 const MAX_TTL: Duration = Duration::from_secs(300);
+#[cfg(feature = "sqlite")]
 const DEFAULT_CAPACITY_MB: usize = 64;
 
 /// Request headers left out of the key: validators and compression are applied
@@ -109,6 +112,7 @@ fn store() -> Option<&'static Store> {
     STORE.get_or_init(open).as_ref()
 }
 
+#[cfg(feature = "sqlite")]
 fn capacity_from(raw: Option<String>) -> usize {
     raw.and_then(|v| v.trim().parse::<usize>().ok())
         .unwrap_or(DEFAULT_CAPACITY_MB)

@@ -1451,6 +1451,7 @@ where
 /// Builds a private current-thread runtime per call. CLI HTTP usage is
 /// infrequent and the build cost is sub-millisecond, so a thread-local
 /// cache buys nothing — we'd be on a fresh thread anyway.
+#[allow(dead_code)]
 fn run_user_http_request<F, Fut, T>(f: F) -> Result<T, String>
 where
     F: FnOnce(reqwest::Client) -> Fut,

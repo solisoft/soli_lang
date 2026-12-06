@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- **Named binary profiles (`core` and `web`) and unified CLI app boot.**
+  - Added `core` (`solidb-driver`, `native`) and `web` (`core`, `sql`, `mail`, `cloud`, `paseto`) Cargo feature profiles for slimmer production binaries without PDF/SVG, Office, AI/LLM, EUI/Wasmtime, LSP, SSH, or ES, and fixed all 10 compiler/clippy warnings under `--no-default-features` so every profile builds cleanly with `-D warnings`.
+  - Centralized non-server application boot (`.env`, `init_db_config`, locales) behind `serve::app_loader::boot_app_env`.
 - **Gradual type checking in `soli lsp` and schema-aware models, state machines, named routes, and chained receivers.**
   - `soli lsp` now publishes live gradual type diagnostics (`source: "soli-check"`) on `.sl` files via a cached per-app `check::Project` (refreshed on save / watched-file changes), honoring `[check] level = "off" | "loose" | "standard" | "strict"` in `soli.toml` and per-file `# soli: <level>` pragmas without flagging named route helpers or unsaved neighbour buffers.
   - `ProjectIndex` now indexes model schema DSLs (`column` validated against `COLUMN_TYPES`, `enum_field(:field, EnumClass)`, `value_field(:field, ValueObj)`, `translate`, `validates`, `state_machine` events `ev`/`ev!`/`can_ev?` + `snake_case` state predicates, `has_and_belongs_to_many`, `has_one_attached`, `has_many_attached`) with target types for `belongs_to` / `has_one` (instance) and `has_many` (chainable model query).

@@ -84,6 +84,15 @@ default = [
     "native",
     "es",
 ]
+# Slim production binary: language, bytecode VM, Cranelift native JIT, HTTP
+# server with cooperative coroutines, templates, ORM, SoliDB (HTTP + native
+# driver), and `soli test`. Omits EUI/Wasmtime, PDF/SVG, Office, AI/LLM,
+# SQL C drivers, Mail, S3, LSP, SSH, ES, and PASETO.
+core = ["solidb-driver", "native"]
+# Web production binary: `core` plus SQL adapters (Postgres, MySQL, SQLite),
+# Mailer/IMAP/POP3, S3 cloud storage, and PASETO — still omitting PDF/SVG,
+# Office, AI/LLM, EUI/Wasmtime, LSP, SSH, and ES.
+web = ["core", "sql", "mail", "cloud", "paseto"]
 # Kitchen-sink alias (default set; the native SoliDB driver is now part of it).
 full = [
     "embedding",

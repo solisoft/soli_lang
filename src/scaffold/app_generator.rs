@@ -181,6 +181,7 @@ pub(crate) fn format_soli_source(path: &Path, content: &str) -> Option<String> {
 /// of the same write: the file goes through the formatter once, with
 /// everything it will hold.
 pub fn create_routes_file(app_path: &Path, eui: bool) -> Result<(), String> {
+    #[cfg_attr(not(feature = "eui"), allow(unused_mut))]
     let mut routes = app::ROUTES_TEMPLATE.to_string();
     #[cfg(feature = "eui")]
     if eui {

@@ -868,15 +868,20 @@ pub fn register_attachment_builtins(env: &mut Environment) {
             let collection =
                 hash_str(&config.borrow(), "collection").unwrap_or_else(|| "blobs".into());
             #[cfg(target_arch = "wasm32")]
-            let head = r2::head(&collection, id)?;
+            {
+                let head = r2::head(&collection, id)?;
+                Ok(head.map(meta_value).unwrap_or(Value::Null))
+            }
             #[cfg(all(feature = "cloud", not(target_arch = "wasm32")))]
-            let head = head_s3(&collection, id)?;
+            {
+                let head = head_s3(&collection, id)?;
+                Ok(head.map(meta_value).unwrap_or(Value::Null))
+            }
             #[cfg(not(any(feature = "cloud", target_arch = "wasm32")))]
-            let head: Option<BlobMeta> = {
+            {
                 let _ = (&collection, id);
-                return Err(NO_CLOUD.to_string());
-            };
-            Ok(head.map(meta_value).unwrap_or(Value::Null))
+                Err(NO_CLOUD.to_string())
+            }
         })),
     );
 

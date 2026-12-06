@@ -300,7 +300,10 @@ pub fn ambient_names(targets: &[PathBuf]) -> Vec<String> {
 /// catalogue, but does not mention `eui_window` itself, so it read every
 /// `button(…)` as undefined.
 pub fn file_ambient(file: &Path, project: &[String]) -> Vec<String> {
+    #[cfg_attr(not(feature = "eui"), allow(unused_mut))]
     let mut names = project.to_vec();
+    #[cfg(not(feature = "eui"))]
+    let _ = file;
     #[cfg(feature = "eui")]
     if imported_by_a_window_script(file) {
         names.extend(
