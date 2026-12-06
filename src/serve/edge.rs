@@ -306,7 +306,7 @@ fn define_job_runner(interpreter: &mut Interpreter) -> Result<(), RuntimeError> 
     let program = crate::parser::Parser::new(tokens)
         .parse()
         .map_err(|e| general(format!("job runner: {e}")))?;
-    interpreter.interpret(&program)
+    super::app_loader::load_on_vm(interpreter, &program, std::path::Path::new("<job runner>"))
 }
 
 /// Run the job one Cloudflare Queue message carries — a [`crate::jobs::JobDoc`]

@@ -333,12 +333,12 @@ pub(crate) fn vm_statement(
 ) -> Option<session::Stop> {
     let (last, mode, evaluating) = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if state.builtins.is_none() {
-            state.builtins = Some(builtins());
-        }
         let evaluating = state.evaluating;
         if evaluating {
             return (None, state.mode, true);
+        }
+        if state.builtins.is_none() {
+            state.builtins = Some(builtins());
         }
         (state.last.replace(here.clone()), state.mode, false)
     });
@@ -453,6 +453,15 @@ pub(crate) fn evaluate_in_snapshot(
 }
 
 /// The names defined before the program ran (builtins), as first seen.
+/// Run `f` (a prelude, an app file) without the debugger: no stop in it,
+/// and what it defines counts as defined before the program.
+pub(crate) fn unobserved<R>(f: impl FnOnce() -> R) -> R {
+    let was = STATE.with(|state| std::mem::replace(&mut state.borrow_mut().evaluating, true));
+    let result = f();
+    STATE.with(|state| state.borrow_mut().evaluating = was);
+    result
+}
+
 pub(crate) fn builtin_names() -> HashSet<String> {
     STATE.with(|state| state.borrow().builtins.clone().unwrap_or_default())
 }

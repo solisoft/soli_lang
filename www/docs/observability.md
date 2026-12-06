@@ -84,14 +84,7 @@ histogram_quantile(0.95,
 
 `soli_handler_panics_total` and `soli_vm_handler_demotions_total` are counted even when `SOLI_METRICS` is off — rare enough that the atomics are free, and most wanted when nobody thought to enable collection in advance.
 
-An action, a middleware or a function handler is bytecode from the start: the app's files load on the VM, and there is no tree-walker body to re-run. When it fails, its error is the request's answer (a 500), it stays on the VM, and nothing is counted. What follows applies to what the interpreter still defines: a controller's `before_action` / `after_action` hook.
-
-A handler that fails on the VM is re-run on the tree-walker, which answers the request, unless it wrote first: to the database, a job enqueued, a mail sent. The handler is demoted only when the VM was at fault:
-
-- the VM refused it;
-- the re-run answered where the VM failed (it succeeded, or raised a deliberate 404, 403, `halt` or `DomainError`), an engine divergence, also counted in `soli_vm_engine_divergences_total`, which should stay at zero.
-
-An error both engines raise, such as a `throw`, a nil read from a missing parameter or a `JSON.parse` of a bad body, is the app's own. The request answers 500 and the handler stays on the VM, so a bad request cannot move it to the slower engine. The worker remembers it: the next requests failing with the same error are answered from the VM without a re-run, so whatever the handler did before the error (an outbound HTTP call, a cache write) runs once per request, not twice. A new error of the same handler is re-run once again, for up to eight distinct errors per handler; past that, every error of the handler is answered from the VM without a re-run, so a handler that keeps failing with new messages (one that carries request data, say) cannot double its side effects either. A handler that fails after a write, an enqueue or a mail is not re-run, since it would happen twice. Its error is the answer, and it is demoted, since nothing can tell a VM gap from the app's error. A handler that ran out of the request's time budget ([`SOLI_HANDLER_TIMEOUT_SECS`](configuration.md)) is neither re-run nor demoted: the timeout is the answer.
+Actions, middleware, function handlers and `before_action` / `after_action` hooks run on the VM, the only engine: the app's files load as bytecode, and a hook compiles on its first request. When one fails, its error is the request's answer (a 500, or the 404, 403 or `halt` it raised); nothing is re-run, and nothing is counted. `soli_vm_handler_demotions_total` and `soli_vm_engine_divergences_total` stay at zero since 3.2, when the tree-walking interpreter they counted fallbacks to was removed; they are kept so dashboards do not break.
 
 ### App metrics
 

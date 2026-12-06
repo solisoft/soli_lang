@@ -1671,7 +1671,11 @@ pub fn ensure_prelude(interpreter: &mut crate::interpreter::Interpreter) {
             return;
         }
     };
-    if let Err(e) = interpreter.interpret(program) {
+    if let Err(e) = crate::serve::app_loader::load_on_vm(
+        interpreter,
+        program,
+        std::path::Path::new("<mailer prelude>"),
+    ) {
         eprintln!("mailer prelude execute error: {e}");
         return;
     }

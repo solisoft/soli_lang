@@ -723,7 +723,11 @@ fn execute_repl_code(
     });
 
     if let Ok(program) = parse_result {
-        match interpreter.interpret(&program) {
+        match super::app_loader::load_on_vm(
+            &mut interpreter,
+            &program,
+            std::path::Path::new("<console>"),
+        ) {
             Ok(_) => {
                 // Get the result from environment
                 let result_val = interpreter.environment.borrow().get("__repl_result__");
@@ -760,7 +764,11 @@ fn execute_repl_code(
     });
 
     let result = match parse_result {
-        Ok(program) => match interpreter.interpret(&program) {
+        Ok(program) => match super::app_loader::load_on_vm(
+            &mut interpreter,
+            &program,
+            std::path::Path::new("<console>"),
+        ) {
             Ok(_) => ReplResult {
                 result: "ok".to_string(),
                 error: None,

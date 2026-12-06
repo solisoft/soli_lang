@@ -944,7 +944,11 @@ fn interpret_source(interpreter: &mut Interpreter, source: &str) -> Result<(), R
                 message: format!("Uploads prelude parser error: {}", e),
                 span: Span::default(),
             })?;
-    interpreter.interpret(&program)
+    super::app_loader::load_on_vm(
+        interpreter,
+        &program,
+        std::path::Path::new("<uploads prelude>"),
+    )
 }
 
 #[cfg(test)]

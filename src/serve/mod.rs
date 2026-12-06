@@ -4598,13 +4598,12 @@ fn render_and_send_patch(
 }
 
 /// Which kind of handler failed on the VM. Each kind has its own demotion set
-/// (`Vm::failed_handlers`, the hook registry, `middleware::DEMOTED_MIDDLEWARE`)
+/// (`Vm::failed_handlers`, `middleware::DEMOTED_MIDDLEWARE`)
 /// and its own settled verdicts, so a middleware and an action that share a
 /// name cannot answer for each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) enum HandlerKind {
     Action,
-    Hook,
     Middleware,
 }
 
@@ -5750,14 +5749,9 @@ fn call_oop_controller_action(
     // CURRENT_CONTROLLER, so `@foo = ...` inside a hook writes to the instance
     // and is picked up by the render-time auto-injection.
     if let Some(ref info) = controller_info {
-        if let Some(before_response) = execute_before_actions(
-            interpreter,
-            vm.as_deref_mut(),
-            &class_name,
-            info,
-            action_name,
-            request_hash.clone(),
-        ) {
+        if let Some(before_response) =
+            execute_before_actions(vm.as_deref_mut(), info, action_name, request_hash.clone())
+        {
             return Some(before_response);
         }
     }
@@ -5840,9 +5834,7 @@ fn call_oop_controller_action(
     // Execute after_action hooks (if controller info exists)
     if let Some(ref info) = controller_info {
         return Some(execute_after_actions(
-            interpreter,
             vm,
-            &class_name,
             info,
             action_name,
             request_hash.clone(),
@@ -6123,60 +6115,40 @@ fn get_hash_field(hash: &Value, field: &str) -> Option<Value> {
 }
 
 /// Run a before/after-action hook on the VM, bound to the controller instance
-/// the way an action is. `None` leaves the hook to the interpreter: there is no
-/// VM (dev mode), the VM does not have the hook (its source is not one lambda,
-/// or it was demoted on this worker), or it failed on the VM before writing
-/// anything — the interpreter then re-runs it from a clean slate, as
-/// `call_class_method` does for an action, and the hook is demoted if the VM
-/// refused it or the re-run answers (`vm_failure_verdict`).
+/// the way an action is. Its error is the hook's answer: there is no other
+/// engine to re-run it on.
 fn run_hook_on_vm(
     vm: Option<&mut crate::vm::Vm>,
-    class_name: &str,
-    kind: &str,
     source: &str,
     source_line: usize,
     args: &[Value],
-) -> Option<Result<Value, RuntimeError>> {
+) -> Result<Value, RuntimeError> {
     use crate::interpreter::builtins::controller::registry;
     use crate::interpreter::builtins::model::crud;
-    let vm = vm?;
-    let hook = registry::hook_function(source, source_line)?;
-    let instance = registry::get_current_controller()?;
+    let hook = registry::hook_function(source, source_line).ok_or_else(|| {
+        RuntimeError::new(
+            "a before_action / after_action hook is one fn(req) { … }",
+            Span::default(),
+        )
+    })?;
+    let instance = registry::get_current_controller()
+        .ok_or_else(|| RuntimeError::new("no controller for the hook", Span::default()))?;
     crud::clear_durable_commit();
     let args = &args[..args.len().min(hook.params.len())];
-    let result = vm.call_method_bound_args(&hook, instance, args, Span::default());
-    vm.reset();
-    let err = match result {
-        Ok(value) => return Some(Ok(value)),
-        Err(err) => err,
+    let run = |vm: &mut crate::vm::Vm| {
+        let result = vm.call_method_bound_args(&hook, instance.clone(), args, Span::default());
+        vm.reset();
+        result
     };
-    // A deliberate response, breakpoint, or handler budget exhaustion (see
-    // `call_handler`): no demotion, no re-run on the tree-walker.
-    if raised_response(&err).is_some()
-        || err.is_breakpoint()
-        || crate::interpreter::deadline::exhausted()
-    {
-        return Some(Err(err));
+    match vm {
+        Some(vm) => run(vm),
+        None => crate::vm::ambient::with_vm(run),
     }
-    // The line tells two hooks of one kind on a controller apart.
-    let handler = format!("{class_name}#{kind}:{source_line}");
-    let verdict = vm_failure_verdict(HandlerKind::Hook, &handler, &err);
-    if verdict.demotes() {
-        registry::demote_hook_function(source, source_line);
-    }
-    if !verdict.reruns() {
-        // Re-running would repeat the write (see `no_retry_after_commit`), or
-        // the error was seen on both engines before.
-        return Some(Err(err));
-    }
-    None
 }
 
 /// Execute before_action hooks for a controller action.
 fn execute_before_actions(
-    interpreter: &mut Interpreter,
     mut vm: Option<&mut crate::vm::Vm>,
-    class_name: &str,
     controller_info: &ControllerInfo,
     action_name: &str,
     req: Value,
@@ -6194,51 +6166,13 @@ fn execute_before_actions(
             span_log::SpanKind::BeforeAction,
             Some(action_name.to_string()),
         );
-        // On the VM when it can, bound to the controller like an action.
-        if let Some(result) = run_hook_on_vm(
+        // On the VM, bound to the controller like an action.
+        let result = run_hook_on_vm(
             vm.as_deref_mut(),
-            class_name,
-            "before_action",
             &before_action.handler_source,
             before_action.source_line,
             std::slice::from_ref(&req),
-        ) {
-            match result {
-                Ok(result) => {
-                    if let Some(response) = check_for_response(&result) {
-                        return Some(response);
-                    }
-                    continue;
-                }
-                Err(e) => {
-                    if let Some(resp) = raised_response(&e) {
-                        return Some(resp);
-                    }
-                    return Some(ResponseData {
-                        status: 500,
-                        headers: vec![],
-                        body: format!("Before action error: Handler execution error: {}", e).into(),
-                    });
-                }
-            }
-        }
-        // Execute the before_action handler
-        let result = crate::interpreter::builtins::controller::registry::execute_handler_source(
-            &before_action.handler_source,
-            before_action.source_line,
-            interpreter,
-            req.clone(),
         );
-        let answered = match &result {
-            Ok(_) => true,
-            Err(e) => raised_response(e).is_some(),
-        };
-        if settle_engine_divergence(answered) {
-            crate::interpreter::builtins::controller::registry::demote_hook_function(
-                &before_action.handler_source,
-                before_action.source_line,
-            );
-        }
         match result {
             Ok(result) => {
                 // Check if the handler returned a response (short-circuit)
@@ -6263,9 +6197,7 @@ fn execute_before_actions(
 
 /// Execute after_action hooks for a controller action.
 fn execute_after_actions(
-    interpreter: &mut Interpreter,
     mut vm: Option<&mut crate::vm::Vm>,
-    class_name: &str,
     controller_info: &ControllerInfo,
     action_name: &str,
     req: Value,
@@ -6317,38 +6249,13 @@ fn execute_after_actions(
             span_log::SpanKind::AfterAction,
             Some(action_name.to_string()),
         );
-        // On the VM when it can, bound to the controller like an action.
-        let result = match run_hook_on_vm(
+        // On the VM, bound to the controller like an action.
+        let result = run_hook_on_vm(
             vm.as_deref_mut(),
-            class_name,
-            "after_action",
             &after_action.handler_source,
             after_action.source_line,
             &[req.clone(), response_value.clone()],
-        ) {
-            Some(result) => result,
-            None => {
-                let result =
-                    crate::interpreter::builtins::controller::registry::execute_after_handler_source(
-                        &after_action.handler_source,
-                        after_action.source_line,
-                        interpreter,
-                        req.clone(),
-                        response_value.clone(),
-                    );
-                let answered = match &result {
-                    Ok(_) => true,
-                    Err(e) => raised_response(e).is_some(),
-                };
-                if settle_engine_divergence(answered) {
-                    crate::interpreter::builtins::controller::registry::demote_hook_function(
-                        &after_action.handler_source,
-                        after_action.source_line,
-                    );
-                }
-                result
-            }
-        };
+        );
         match result {
             Ok(result) => {
                 // Update response if handler returned a modified response

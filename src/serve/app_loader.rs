@@ -800,7 +800,7 @@ pub(crate) fn load_on_vm(
     for (name, value) in &before {
         vm.globals.insert(name.clone(), value.clone());
     }
-    vm.execute(&module.main)?;
+    crate::interpreter::executor::debugger::unobserved(|| vm.execute(&module.main))?;
     let mut env = interpreter.environment.borrow_mut();
     let mut classes = Vec::new();
     for (name, value) in vm.globals.as_map() {
@@ -1193,7 +1193,7 @@ pub(crate) fn define_routes_dsl(interpreter: &mut Interpreter) -> Result<(), Run
                 message: format!("DSL Parser error: {}", e),
                 span: Span::default(),
             })?;
-    interpreter.interpret(&program)
+    load_on_vm(interpreter, &program, Path::new("<routes DSL>"))
 }
 
 /// Load `app/models/` and the three sibling directories that load with it:

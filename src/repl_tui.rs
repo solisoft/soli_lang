@@ -1154,16 +1154,7 @@ impl TuiRepl {
                     Err(e.to_string())
                 }
             },
-            Err(_) => {
-                let res = self
-                    .interpreter
-                    .interpret(&program)
-                    .map_err(|e| e.to_string());
-                for (name, value) in self.interpreter.environment.borrow().get_all_bindings() {
-                    self.vm.globals.insert(name, value);
-                }
-                res
-            }
+            Err(e) => Err(format!("Compile error: {e}")),
         }
     }
 
@@ -1387,12 +1378,17 @@ impl TuiRepl {
         let source = format!("let {} = {};", var, expr);
         let tokens = Scanner::new(&source).scan_tokens().ok()?;
         let program = Parser::new(tokens).parse().ok()?;
-        let mut tmp = Interpreter::with_environment(self.interpreter.global_env().clone());
+        let module =
+            crate::vm::Compiler::compile_with_globals(&program, self.vm.globals.keys().cloned())
+                .ok()?;
+        let mut vm = crate::vm::Vm::new();
+        for (name, value) in &self.vm.globals {
+            vm.globals.insert(name.clone(), value.clone());
+        }
         // Suppress any stdout (e.g. println side effects)
         let _guard = gag::BufferRedirect::stdout().ok();
-        tmp.interpret(&program).ok()?;
-        let env = tmp.global_env();
-        let val = env.borrow().get(var)?;
+        vm.execute(&module.main).ok()?;
+        let val = vm.globals.get(var)?.clone();
         let ty = Self::normalize_type_name(&val.type_name());
         // Only return types we can complete on
         if !ty.is_empty() && ty != "function" && ty != "method" {

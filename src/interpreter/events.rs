@@ -946,7 +946,11 @@ pub fn ensure_prelude(interpreter: &mut Interpreter) {
     }
     match event_sourced_program() {
         Ok(program) => {
-            if let Err(e) = interpreter.interpret(program) {
+            if let Err(e) = crate::serve::app_loader::load_on_vm(
+                interpreter,
+                program,
+                std::path::Path::new("<event-sourcing prelude>"),
+            ) {
                 eprintln!("event-sourcing prelude: {e}");
             }
         }

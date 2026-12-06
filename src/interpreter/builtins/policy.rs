@@ -75,7 +75,11 @@ pub fn ensure_prelude(interpreter: &mut Interpreter) {
             return;
         }
     };
-    if let Err(error) = interpreter.interpret(program) {
+    if let Err(error) = crate::serve::app_loader::load_on_vm(
+        interpreter,
+        program,
+        std::path::Path::new("<policy prelude>"),
+    ) {
         eprintln!("policy prelude execute error: {error}");
     }
 }

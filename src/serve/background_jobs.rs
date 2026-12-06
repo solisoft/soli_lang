@@ -308,7 +308,9 @@ fn define_bg_runner(id: usize, interpreter: &mut Interpreter) {
             return;
         }
     };
-    if let Err(e) = interpreter.interpret(&program) {
+    if let Err(e) =
+        super::app_loader::load_on_vm(interpreter, &program, std::path::Path::new("<job runner>"))
+    {
         eprintln!("Background job worker {}: runner execute error: {}", id, e);
     }
 }
