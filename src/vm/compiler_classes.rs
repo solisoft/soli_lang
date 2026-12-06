@@ -152,13 +152,21 @@ impl Compiler {
             self.compile_constructor(ctor, line)?;
         }
 
-        // Compile static block
+        // The static block: a function run with the class as `this`, as a
+        // static method is (its statements used to be compiled inline, where
+        // `this` at the top of a file was no class: "'this' outside of class").
         if let Some(ref static_block) = decl.static_block {
+            let _dummy = self.start_function(FunctionType::Function, "static".to_string(), &[]);
+            self.begin_scope();
+            self.hoist_locals(static_block, line);
             for stmt in static_block {
-                // Static block runs with the class on top of the stack
-                self.emit(Op::Dup, line);
                 self.compile_stmt(stmt)?;
             }
+            self.end_scope(line);
+            let proto = self.finish_function(line);
+            let fn_idx = self.add_constant(Constant::Function(Arc::new(proto)));
+            self.emit(Op::Closure(fn_idx), line);
+            self.emit(Op::RunStaticBlock, line);
         }
 
         // Class-level DSL calls (`belongs_to`, `validates`, `column`,

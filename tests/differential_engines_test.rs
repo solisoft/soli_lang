@@ -17,6 +17,27 @@ use std::process::Command;
 /// (name, source). Each source must run cleanly on the tree-walker and print
 /// deterministic output.
 const CASES: &[(&str, &str)] = &[
+    // --- a class's `static { … }` block runs with the class as `this` ---
+    // The VM compiled its statements inline at the top of the file, where
+    // `this` was no class ("'this' outside of class"), and left a copy of
+    // the class on the stack per statement.
+    (
+        "static_block_this_is_the_class",
+        r#"
+class Settings
+  static {
+    label = "app"
+    this.layout = label + "/main"
+    this.count = 2
+    this.count = this.count + 1
+  }
+end
+print(Settings.layout)
+print(Settings.count)
+x = [1, 2].map { |n| n * 10 }
+print(x)
+"#,
+    ),
     // --- a global bound after a `def` is not that `def`'s to rebind ---
     // A top-level `current` that appeared later (a spec file run earlier on
     // the worker) made two methods share it on the tree-walker: the callee's

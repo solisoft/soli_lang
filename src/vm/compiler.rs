@@ -1677,6 +1677,7 @@ fn stack_effect(op: Op) -> i32 {
         | ConstField(_) | StaticConstField(_) => -1,
         DupSecond => 1,
         ClassTranslate(argc) => -(argc as i32),
+        RunStaticBlock => -1,
         StateMachine => -2,
         New(argc) => -(argc as i32),
         // Exceptions.

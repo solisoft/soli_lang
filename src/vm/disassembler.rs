@@ -236,6 +236,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         }
         Op::DupSecond => out.push_str("DUP_SECOND"),
         Op::ClassTranslate(argc) => out.push_str(&format!("CLASS_TRANSLATE {:>3}", argc)),
+        Op::RunStaticBlock => out.push_str("RUN_STATIC_BLOCK"),
         Op::StateMachine => out.push_str("STATE_MACHINE"),
         Op::TryBegin(catch, finally) => {
             out.push_str(&format!("TRY_BEGIN    c:{} f:{}", catch, finally));

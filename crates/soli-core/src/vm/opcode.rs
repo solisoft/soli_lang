@@ -266,6 +266,10 @@ pub enum Op {
     /// field names, peeks the class underneath, registers them on the model
     /// registry, and leaves the class on the stack.
     ClassTranslate(u8),
+    /// A class's `static { … }` block, compiled as a function: pops it, peeks
+    /// the class underneath and runs it to completion with the class as
+    /// `this`, its value dropped. The class stays on the stack.
+    RunStaticBlock,
     /// `state_machine :field do ... end` inside a class body. Pops `block` and
     /// `field`, peeks the class underneath, runs the builder block on the VM,
     /// finalises the state machine on the class, and leaves the class on stack.

@@ -4586,6 +4586,26 @@ impl Vm {
                     let val = self.stack[self.stack.len() - 2].clone();
                     self.stack.push(val);
                 }
+                Op::RunStaticBlock => {
+                    let span = self.current_span();
+                    let block = self.pop();
+                    let Value::VmClosure(block) = block else {
+                        return Err(RuntimeError::type_error(
+                            "static block is not a function",
+                            span,
+                        ));
+                    };
+                    let class = self.stack.last().cloned();
+                    let defining = match &class {
+                        Some(Value::Class(class)) => Some(class.clone()),
+                        _ => None,
+                    };
+                    let receiver = class.unwrap_or(Value::Null);
+                    self.run_to_completion(|vm| {
+                        vm.push(receiver);
+                        vm.call_closure_in_class(block, 0, span, defining)
+                    })?;
+                }
                 Op::ClassTranslate(argc) => {
                     let span = self.current_span();
                     let argc = argc as usize;
