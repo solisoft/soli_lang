@@ -1432,6 +1432,7 @@ fn run_with_path_and_coverage_inner(
     source_file_path: Option<&std::path::Path>,
     preamble_files: &[(std::path::PathBuf, String)],
 ) -> Result<(), SolilangError> {
+    tree_log::mark_loading();
     if let Some(tracker) = coverage_tracker {
         interpreter.set_coverage_tracker(tracker.clone());
     }
@@ -2137,6 +2138,11 @@ impl<'a> SpecRunner<'a> {
             for (name, value) in interpreter.global_env().borrow().get_all_bindings() {
                 vm.globals.insert(name, value);
             }
+            // Published as a served worker publishes its own: what the file
+            // and the application loaded is then what a closure they made
+            // reads when a builtin runs it on a pooled VM (a validation
+            // condition, a mailer action), as in serve.
+            crate::template::vm_template::set_worker_globals(vm.globals.as_map());
             vm
         });
         Self {
@@ -2149,6 +2155,8 @@ impl<'a> SpecRunner<'a> {
     /// Call a hook or a test body with the file's top-level environment in
     /// reach.
     fn call_block(&mut self, block: &Value) -> Result<Value, error::RuntimeError> {
+        // What ran before the first hook or test was the file's loading.
+        tree_log::mark_thread_running();
         let rebound = rebind_closure(block, &self.interpreter.environment);
         let span = span::Span::new(0, 0, 1, 1);
         let Some(vm) = self.vm.as_mut() else {

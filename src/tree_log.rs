@@ -9,7 +9,6 @@
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use crate::interpreter::value::Function;
@@ -20,7 +19,14 @@ struct Sink {
 }
 
 static SINK: OnceLock<Option<Mutex<Sink>>> = OnceLock::new();
-static RUNNING: AtomicBool = AtomicBool::new(false);
+/// Set once serve handles its first request: every thread runs from then on.
+static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    /// Per thread, for specs: a spec worker loads each file, then runs its
+    /// hooks and tests.
+    static RUNNING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 fn sink() -> Option<&'static Mutex<Sink>> {
     SINK.get_or_init(|| {
@@ -51,13 +57,26 @@ pub fn enabled() -> bool {
 /// The app is loaded: what runs on the tree-walker from now on runs for a
 /// request, a test or a job, not to load the app.
 pub fn mark_running() {
-    RUNNING.store(true, Ordering::Relaxed);
+    SERVING.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A spec's hook or test runs on this thread: what the tree-walker runs is
+/// no longer the file's loading.
+pub fn mark_thread_running() {
+    RUNNING.with(|running| running.set(true));
+}
+
+/// A spec file is being loaded on this thread, before its tests.
+pub fn mark_loading() {
+    RUNNING.with(|running| running.set(false));
 }
 
 /// Record `what` under `kind`, once.
 pub fn note(kind: &str, what: impl FnOnce() -> String) {
     let Some(sink) = sink() else { return };
-    let phase = if RUNNING.load(Ordering::Relaxed) {
+    let phase = if SERVING.load(std::sync::atomic::Ordering::Relaxed)
+        || RUNNING.with(std::cell::Cell::get)
+    {
         "run"
     } else {
         "load"
