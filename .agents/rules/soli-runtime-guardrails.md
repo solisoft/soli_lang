@@ -26,3 +26,9 @@ Before committing any change to the VM, interpreter, coroutines, or runtime cach
 
 ## 6. Docs & Changelogs on Every Change
 - Always update relevant documentation (`www/docs/...`, internals docs, and skills) **and** both changelogs (`CHANGELOG.md` and `www/app/views/docs/getting-started/changelog.html.slv`) as part of every feature or fix.
+
+## 7. Read the Runtime Source of Truth First (Never Guess DSLs by Analogy)
+- Before writing LSP, linter, type-checker, or doc code for any Soli DSL (`routes.sl`, `enum_field`, `column`, `has_many`, `state_machine`, etc.), **read the actual runtime definition first** (`ROUTES_DSL_SOURCE`, `columnar::COLUMN_TYPES`, `builtins/model/core.rs`, `router.rs`). Never assume Rails/Ruby syntax or semantics.
+- Whenever you add a new symbol kind or entry to a shared index/table (e.g. `ProjectIndex`), **grep and audit every consumer** (`completions`, `hover`, `goto`, `references`, `rename`, linter) before committing.
+- Write tests using **realistic multi-line inputs** and **runtime-valid Soli syntax** — never single-line shortcuts or invented DSL forms.
+- Include a brief body in commit messages stating what changed and how it was verified.

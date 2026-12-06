@@ -91,9 +91,19 @@ pub struct IndexedSymbol {
     pub doc: Option<String>,
     /// The resolved type name a field, relation, or method evaluates to
     /// (e.g. `"Author"` for `belongs_to(:author)` or `author: Author`,
-    /// `"String"` for `title: String`, `"Array"` for `has_many(:comments)`).
+    /// `"Comment"` for `has_many(:comments)`, `"String"` for `title: String`).
     /// Used by schema-aware chained receiver resolution (`post.author.`).
     pub target_type: Option<String>,
+    /// `true` for collection relations (`has_many`, `has_and_belongs_to_many`),
+    /// whose accessor returns a chainable query on `target_type` (like a
+    /// scope) rather than a single instance.
+    pub collection_relation: bool,
+    /// `true` for synthesized symbols that have no literal identifier
+    /// declaration in source (`*_path` / `*_url` route helpers, state-machine
+    /// events `pay`/`pay!`/`can_pay?` and `<state>?` predicates). Rename is
+    /// refused on generated symbols so call sites are never rewritten out of
+    /// sync with `routes.sl` or the model DSL.
+    pub generated: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -472,17 +482,87 @@ impl Indexer<'_> {
         target_type: Option<String>,
     ) {
         let range = self.name_range(name, from);
-        self.symbols.push(IndexedSymbol {
-            name: name.to_string(),
+        self.push_at(
+            name.to_string(),
             kind,
-            owner: owner.map(str::to_string),
-            superclass: None,
-            path: self.path.to_path_buf(),
-            doc: doc_comment_above(self.source, range.start.line),
+            owner,
+            None,
             range,
             signature,
             target_type,
+            false,
+            false,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_at(
+        &mut self,
+        name: String,
+        kind: IndexedKind,
+        owner: Option<&str>,
+        superclass: Option<String>,
+        range: Range,
+        signature: Option<String>,
+        target_type: Option<String>,
+        collection_relation: bool,
+        generated: bool,
+    ) {
+        let doc = if generated {
+            None
+        } else {
+            doc_comment_above(self.source, range.start.line)
+        };
+        self.symbols.push(IndexedSymbol {
+            name,
+            kind,
+            owner: owner.map(str::to_string),
+            superclass,
+            path: self.path.to_path_buf(),
+            doc,
+            range,
+            signature,
+            target_type,
+            collection_relation,
+            generated,
         });
+    }
+
+    /// Add a field on `owner`, or upgrade an untyped placeholder (e.g. from an
+    /// earlier `validates(:total)`) when a richer declaration (`column`,
+    /// `enum_field`, `value_field`, `translate`, `state_machine`) arrives later.
+    fn upsert_field(
+        &mut self,
+        owner: &str,
+        name: String,
+        range: Range,
+        signature: Option<String>,
+        target_type: Option<String>,
+    ) {
+        if let Some(existing) = self
+            .symbols
+            .iter_mut()
+            .find(|s| s.owner.as_deref() == Some(owner) && s.name == name)
+        {
+            if existing.target_type.is_none() && target_type.is_some() {
+                existing.target_type = target_type;
+                if signature.is_some() {
+                    existing.signature = signature;
+                }
+            }
+            return;
+        }
+        self.push_at(
+            name,
+            IndexedKind::Field,
+            Some(owner),
+            None,
+            range,
+            signature,
+            target_type,
+            false,
+            false,
+        );
     }
 
     fn has_member(&self, owner: &str, name: &str) -> bool {
@@ -532,20 +612,21 @@ impl Indexer<'_> {
             IndexedKind::Class
         };
         let range = self.name_range(&decl.name, from);
-        self.symbols.push(IndexedSymbol {
-            name: decl.name.clone(),
-            kind,
-            owner: owner.map(str::to_string),
-            superclass: decl.superclass.clone(),
-            path: self.path.to_path_buf(),
-            doc: doc_comment_above(self.source, range.start.line),
-            range,
-            signature: Some(match &decl.superclass {
-                Some(parent) => format!("{} {} < {}", kind.label(), decl.name, parent),
-                None => format!("{} {}", kind.label(), decl.name),
-            }),
-            target_type: None,
+        let sig = Some(match &decl.superclass {
+            Some(parent) => format!("{} {} < {}", kind.label(), decl.name, parent),
+            None => format!("{} {}", kind.label(), decl.name),
         });
+        self.push_at(
+            decl.name.clone(),
+            kind,
+            owner,
+            decl.superclass.clone(),
+            range,
+            sig,
+            None,
+            false,
+            false,
+        );
         let class = decl.name.as_str();
         for field in &decl.fields {
             let signature = field
@@ -600,11 +681,11 @@ impl Indexer<'_> {
     /// - `scope("published", …)`
     /// - `has_many("comments")` / `has_one` / `belongs_to` / `has_and_belongs_to_many`
     /// - `has_one_attached` / `has_many_attached`
-    /// - `column(:name, :type, …)`
-    /// - `enum_field(:status, ["draft", "published"])` (+ generated `<val>?` predicates)
+    /// - `column(:name, :type, …)` (validated against `columnar::COLUMN_TYPES`)
+    /// - `enum_field(:status, Status)` / `value_field(:total, Amount)`
     /// - `translate(:title, :body)`
-    /// - `validates(:email, …)` (adds field if not already declared)
-    /// - `state_machine(:status) do … end` (+ generated events & state predicates)
+    /// - `validates(:email, …)` (adds untyped field if not already declared)
+    /// - `state_machine(:status) do … end` (+ generated events & snake_case state predicates)
     fn dsl_declaration(&mut self, stmt: &Stmt, class: &str) {
         let StmtKind::Expression(expr) = &stmt.kind else {
             return;
@@ -622,64 +703,72 @@ impl Indexer<'_> {
         match dsl {
             "scope" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
-                    self.symbols.push(IndexedSymbol {
-                        signature: Some(format!("scope(\"{name}\")")),
+                    let sig = Some(format!("scope(\"{name}\")"));
+                    self.push_at(
                         name,
-                        kind: IndexedKind::Scope,
-                        owner: Some(class.to_string()),
-                        superclass: None,
-                        path: self.path.to_path_buf(),
-                        doc: doc_comment_above(self.source, range.start.line),
+                        IndexedKind::Scope,
+                        Some(class),
+                        None,
                         range,
-                        target_type: Some(class.to_string()),
-                    });
+                        sig,
+                        Some(class.to_string()),
+                        false,
+                        false,
+                    );
                 }
             }
-            "has_many" | "has_and_belongs_to_many" | "has_many_attached" => {
+            "has_many" | "has_and_belongs_to_many" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
-                    self.symbols.push(IndexedSymbol {
-                        signature: Some(format!("{dsl}(\"{name}\")")),
-                        name,
-                        kind: IndexedKind::Relation,
-                        owner: Some(class.to_string()),
-                        superclass: None,
-                        path: self.path.to_path_buf(),
-                        doc: doc_comment_above(self.source, range.start.line),
-                        range,
-                        target_type: Some("Array".to_string()),
+                    let target = named_string_arg(arguments, "class_name").unwrap_or_else(|| {
+                        snake_to_pascal(&soli_core::inflect::singularize(&name))
                     });
+                    let sig = Some(format!("{dsl}(\"{name}\") -> {target}"));
+                    self.push_at(
+                        name,
+                        IndexedKind::Relation,
+                        Some(class),
+                        None,
+                        range,
+                        sig,
+                        Some(target),
+                        true,
+                        false,
+                    );
                 }
             }
             "belongs_to" | "has_one" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
                     let target = named_string_arg(arguments, "class_name")
                         .unwrap_or_else(|| snake_to_pascal(&name));
-                    self.symbols.push(IndexedSymbol {
-                        signature: Some(format!("{dsl}(\"{name}\") -> {target}")),
+                    let sig = Some(format!("{dsl}(\"{name}\") -> {target}"));
+                    self.push_at(
                         name,
-                        kind: IndexedKind::Relation,
-                        owner: Some(class.to_string()),
-                        superclass: None,
-                        path: self.path.to_path_buf(),
-                        doc: doc_comment_above(self.source, range.start.line),
+                        IndexedKind::Relation,
+                        Some(class),
+                        None,
                         range,
-                        target_type: Some(target),
-                    });
+                        sig,
+                        Some(target),
+                        false,
+                        false,
+                    );
                 }
             }
-            "has_one_attached" => {
+            "has_one_attached" | "has_many_attached" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
-                    self.symbols.push(IndexedSymbol {
-                        signature: Some(format!("{dsl}(\"{name}\")")),
+                    let target = (dsl == "has_many_attached").then(|| "Array".to_string());
+                    let sig = Some(format!("{dsl}(\"{name}\")"));
+                    self.push_at(
                         name,
-                        kind: IndexedKind::Relation,
-                        owner: Some(class.to_string()),
-                        superclass: None,
-                        path: self.path.to_path_buf(),
-                        doc: doc_comment_above(self.source, range.start.line),
+                        IndexedKind::Relation,
+                        Some(class),
+                        None,
                         range,
-                        target_type: None,
-                    });
+                        sig,
+                        target,
+                        false,
+                        false,
+                    );
                 }
             }
             "column" => {
@@ -691,97 +780,56 @@ impl Indexer<'_> {
                         (Some(raw), None) => format!("column(:{name}, :{raw})"),
                         _ => format!("column(:{name})"),
                     };
-                    if !self.has_member(class, &name) {
-                        self.symbols.push(IndexedSymbol {
-                            signature: Some(sig),
-                            name,
-                            kind: IndexedKind::Field,
-                            owner: Some(class.to_string()),
-                            superclass: None,
-                            path: self.path.to_path_buf(),
-                            doc: doc_comment_above(self.source, range.start.line),
-                            range,
-                            target_type,
-                        });
-                    }
+                    self.upsert_field(class, name, range, Some(sig), target_type);
                 }
             }
             "enum_field" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
-                    if !self.has_member(class, &name) {
-                        self.symbols.push(IndexedSymbol {
-                            signature: Some(format!("enum_field(:{name}) -> String")),
-                            name,
-                            kind: IndexedKind::Field,
-                            owner: Some(class.to_string()),
-                            superclass: None,
-                            path: self.path.to_path_buf(),
-                            doc: doc_comment_above(self.source, range.start.line),
-                            range,
-                            target_type: Some("String".to_string()),
-                        });
-                    }
-                    // Register generated `<value>?` predicates from a literal array (capped at 64).
-                    if let Some(Argument::Positional(arr)) = arguments.get(1) {
-                        if let ExprKind::Array(elements) = &arr.kind {
-                            for elem in elements.iter().take(64) {
-                                if let Some(val) = literal_name(elem) {
-                                    let pred = format!("{val}?");
-                                    if !self.has_member(class, &pred) {
-                                        self.symbols.push(IndexedSymbol {
-                                            signature: Some(format!("def {pred} -> Bool")),
-                                            name: pred,
-                                            kind: IndexedKind::Method,
-                                            owner: Some(class.to_string()),
-                                            superclass: None,
-                                            path: self.path.to_path_buf(),
-                                            doc: None,
-                                            range,
-                                            target_type: Some("Bool".to_string()),
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let enum_name = arguments.get(1).and_then(|arg| match arg {
+                        Argument::Positional(expr) => match &expr.kind {
+                            ExprKind::Variable(c) => Some(c.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                    let sig = match &enum_name {
+                        Some(ty) => format!("enum_field(:{name}, {ty})"),
+                        None => format!("enum_field(:{name})"),
+                    };
+                    self.upsert_field(class, name, range, Some(sig), enum_name);
+                }
+            }
+            "value_field" => {
+                if let Some((name, range)) = self.first_name_arg(arguments) {
+                    let vo_name = arguments.get(1).and_then(|arg| match arg {
+                        Argument::Positional(expr) => match &expr.kind {
+                            ExprKind::Variable(c) => Some(c.clone()),
+                            ExprKind::StringLiteral(s) => Some(s.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    });
+                    let sig = match &vo_name {
+                        Some(ty) => format!("value_field(:{name}, {ty})"),
+                        None => format!("value_field(:{name})"),
+                    };
+                    self.upsert_field(class, name, range, Some(sig), vo_name);
                 }
             }
             "translate" => {
                 for arg in arguments.iter().take(64) {
                     if let Argument::Positional(expr) = arg {
                         if let Some((name, range)) = self.expr_name_and_range(expr) {
-                            if !self.has_member(class, &name) {
-                                self.symbols.push(IndexedSymbol {
-                                    signature: Some(format!("translate(:{name}) -> String")),
-                                    name,
-                                    kind: IndexedKind::Field,
-                                    owner: Some(class.to_string()),
-                                    superclass: None,
-                                    path: self.path.to_path_buf(),
-                                    doc: doc_comment_above(self.source, range.start.line),
-                                    range,
-                                    target_type: Some("String".to_string()),
-                                });
-                            }
+                            let sig = Some(format!("translate(:{name}) -> String"));
+                            self.upsert_field(class, name, range, sig, Some("String".to_string()));
                         }
                     }
                 }
             }
             "validates" => {
                 if let Some((name, range)) = self.first_name_arg(arguments) {
-                    if !self.has_member(class, &name) {
-                        self.symbols.push(IndexedSymbol {
-                            signature: Some(format!("validates(:{name})")),
-                            name,
-                            kind: IndexedKind::Field,
-                            owner: Some(class.to_string()),
-                            superclass: None,
-                            path: self.path.to_path_buf(),
-                            doc: doc_comment_above(self.source, range.start.line),
-                            range,
-                            target_type: None,
-                        });
-                    }
+                    let sig = Some(format!("validates(:{name})"));
+                    self.upsert_field(class, name, range, sig, None);
                 }
             }
             "state_machine" => self.index_state_machine(arguments, stmt.span.start_usize(), class),
@@ -811,24 +859,15 @@ impl Indexer<'_> {
         let (field_name, field_range) = self
             .first_name_arg(arguments)
             .unwrap_or_else(|| ("status".to_string(), self.name_range("state_machine", from)));
-        if !self.has_member(class, &field_name) {
-            self.symbols.push(IndexedSymbol {
-                signature: Some(format!("state_machine(:{field_name}) -> String")),
-                name: field_name,
-                kind: IndexedKind::Field,
-                owner: Some(class.to_string()),
-                superclass: None,
-                path: self.path.to_path_buf(),
-                doc: doc_comment_above(self.source, field_range.start.line),
-                range: field_range,
-                target_type: Some("String".to_string()),
-            });
-        }
-        let block = arguments.iter().find_map(|a| match a {
-            Argument::Block(e) => Some(e),
-            Argument::Positional(e) if matches!(e.kind, ExprKind::Lambda { .. }) => Some(e),
-            _ => None,
-        });
+        let sig = Some(format!("state_machine(:{field_name}) -> String"));
+        self.upsert_field(
+            class,
+            field_name,
+            field_range,
+            sig,
+            Some("String".to_string()),
+        );
+        let block = find_block_arg(arguments);
         let Some(block_expr) = block else {
             return;
         };
@@ -860,29 +899,20 @@ impl Indexer<'_> {
                             (format!("can_{ev}?"), format!("def can_{ev}? -> Bool")),
                         ] {
                             if !self.has_member(class, &method_name) {
-                                self.symbols.push(IndexedSymbol {
-                                    signature: Some(sig),
-                                    name: method_name,
-                                    kind: IndexedKind::Method,
-                                    owner: Some(class.to_string()),
-                                    superclass: None,
-                                    path: self.path.to_path_buf(),
-                                    doc: None,
-                                    range: ev_range,
-                                    target_type: Some("Bool".to_string()),
-                                });
+                                self.push_at(
+                                    method_name,
+                                    IndexedKind::Method,
+                                    Some(class),
+                                    None,
+                                    ev_range,
+                                    Some(sig),
+                                    Some("Bool".to_string()),
+                                    false,
+                                    true,
+                                );
                             }
                         }
-                        // Collect state names from `transition(from: ..., to: ...)` inside event block.
-                        if let Some(ev_block) = arguments.iter().find_map(|a| match a {
-                            Argument::Block(e) => Some(e),
-                            Argument::Positional(e)
-                                if matches!(e.kind, ExprKind::Lambda { .. }) =>
-                            {
-                                Some(e)
-                            }
-                            _ => None,
-                        }) {
+                        if let Some(ev_block) = find_block_arg(arguments) {
                             if let ExprKind::Lambda { body: ev_body, .. } = &ev_block.kind {
                                 for ev_stmt in ev_body.iter().take(32) {
                                     if let StmtKind::Expression(e) = &ev_stmt.kind {
@@ -916,22 +946,30 @@ impl Indexer<'_> {
             }
         }
         for (st, st_range) in states {
-            let pred = format!("{st}?");
+            let pred = format!("{}?", to_snake_case(&st));
             if !self.has_member(class, &pred) {
-                self.symbols.push(IndexedSymbol {
-                    signature: Some(format!("def {pred} -> Bool")),
-                    name: pred,
-                    kind: IndexedKind::Method,
-                    owner: Some(class.to_string()),
-                    superclass: None,
-                    path: self.path.to_path_buf(),
-                    doc: None,
-                    range: st_range,
-                    target_type: Some("Bool".to_string()),
-                });
+                self.push_at(
+                    pred.clone(),
+                    IndexedKind::Method,
+                    Some(class),
+                    None,
+                    st_range,
+                    Some(format!("def {pred} -> Bool")),
+                    Some("Bool".to_string()),
+                    false,
+                    true,
+                );
             }
         }
     }
+}
+
+fn find_block_arg(arguments: &[Argument]) -> Option<&crate::ast::Expr> {
+    arguments.iter().find_map(|a| match a {
+        Argument::Block(e) => Some(e),
+        Argument::Positional(e) if matches!(e.kind, ExprKind::Lambda { .. }) => Some(e),
+        _ => None,
+    })
 }
 
 fn literal_name(expr: &crate::ast::Expr) -> Option<String> {
@@ -955,28 +993,10 @@ fn named_string_arg(arguments: &[Argument], key: &str) -> Option<String> {
     })
 }
 
-/// Extract a route name from `name: "about"`, `as: "about"`, or a trailing
-/// options hash `{"name": "about"}` / `{"as": "about"}`.
+/// Extract the route name matching `fn get(path, action, name = null)`:
+/// either `name: "about"` or the 3rd positional argument `get("/x", "a#b", "about")`.
 fn route_name_arg(arguments: &[Argument]) -> Option<String> {
-    if let Some(name) =
-        named_string_arg(arguments, "name").or_else(|| named_string_arg(arguments, "as"))
-    {
-        return Some(name);
-    }
-    for arg in arguments {
-        if let Argument::Positional(expr) = arg {
-            if let ExprKind::Hash(pairs) = &expr.kind {
-                for (k, v) in pairs {
-                    if matches!(literal_name(k).as_deref(), Some("name" | "as")) {
-                        if let Some(val) = literal_name(v) {
-                            return Some(val);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
+    named_string_arg(arguments, "name").or_else(|| positional_name_arg(arguments, 2))
 }
 
 fn collect_state_names(expr: &crate::ast::Expr, range: Range, out: &mut Vec<(String, Range)>) {
@@ -991,13 +1011,27 @@ fn collect_state_names(expr: &crate::ast::Expr, range: Range, out: &mut Vec<(Str
     }
 }
 
+fn to_snake_case(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (i, ch) in name.chars().enumerate() {
+        if ch.is_ascii_uppercase() {
+            if i > 0 && !out.ends_with('_') {
+                out.push('_');
+            }
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn base_type_name(ty: &crate::ast::types::TypeAnnotation) -> Option<String> {
     let s = ty.to_string();
     let base = s.trim_end_matches('?').trim();
     if base.is_empty() || matches!(base, "Any" | "Void" | "Null" | "Nil") {
         return None;
     }
-    // `Array<Comment>` → `"Array"`, `Hash<String, Any>` → `"Hash"`.
     let head = base.split('<').next().unwrap_or(base).trim();
     if head.is_empty() {
         None
@@ -1006,15 +1040,20 @@ fn base_type_name(ty: &crate::ast::types::TypeAnnotation) -> Option<String> {
     }
 }
 
+/// Map a runtime-valid `columnar::COLUMN_TYPES` name to its Soli type.
+/// Rejects unknown strings so invalid `column` types are not misreported.
 fn column_type_to_soli(raw: &str) -> Option<String> {
-    match raw.to_ascii_lowercase().as_str() {
-        "string" | "text" | "uuid" | "email" | "url" | "slug" => Some("String".to_string()),
-        "int" | "integer" | "bigint" | "smallint" => Some("Int".to_string()),
-        "float" | "double" | "real" => Some("Float".to_string()),
+    let lower = raw.to_ascii_lowercase();
+    if !crate::interpreter::builtins::model::columnar::COLUMN_TYPES.contains(&lower.as_str()) {
+        return None;
+    }
+    match lower.as_str() {
+        "int" | "integer" | "int64" | "bigint" => Some("Int".to_string()),
+        "float" | "float64" | "double" | "number" => Some("Float".to_string()),
+        "string" | "text" | "varchar" => Some("String".to_string()),
         "bool" | "boolean" => Some("Bool".to_string()),
-        "decimal" | "numeric" | "money" => Some("Decimal".to_string()),
-        "datetime" | "timestamp" | "date" => Some("DateTime".to_string()),
-        "json" | "jsonb" | "hash" | "object" => Some("Hash".to_string()),
+        "timestamp" | "datetime" | "date" => Some("DateTime".to_string()),
+        "json" | "object" => Some("Hash".to_string()),
         "array" => Some("Array".to_string()),
         _ => None,
     }
@@ -1033,7 +1072,8 @@ fn snake_to_pascal(name: &str) -> String {
         .collect()
 }
 
-/// Index named route helpers (`*_path`, `*_url`) declared in `config/routes.sl`.
+/// Index named route helpers (`*_path`, `*_url`) declared in `config/routes.sl`,
+/// matching `serve::app_loader::ROUTES_DSL_SOURCE` and `router_resource_enter`.
 fn index_routes_source(path: &Path, source: &str) -> Option<FileIndex> {
     let tokens = crate::lexer::Scanner::new(source).scan_tokens().ok()?;
     let program = crate::parser::Parser::new(tokens).parse().ok()?;
@@ -1062,7 +1102,7 @@ fn collect_route_helpers(
     path: &Path,
     source: &str,
     stmts: &[Stmt],
-    ns_prefix: &str,
+    name_prefix: &str,
     path_prefix: &str,
     depth: usize,
     symbols: &mut Vec<IndexedSymbol>,
@@ -1074,10 +1114,10 @@ fn collect_route_helpers(
         return;
     }
     let join_name = |name: &str| {
-        if ns_prefix.is_empty() {
+        if name_prefix.is_empty() {
             name.to_string()
         } else {
-            format!("{ns_prefix}_{name}")
+            format!("{name_prefix}_{name}")
         }
     };
     let join_path = |segment: &str| {
@@ -1106,6 +1146,8 @@ fn collect_route_helpers(
         let range = range_of(source, start, end.min(start + verb.len()));
         match verb.as_str() {
             "get" | "post" | "put" | "patch" | "delete" => {
+                // `router_match` registers explicit route names verbatim (no
+                // namespace prefix), matching `fn get(path, action, name = null)`.
                 if let Some(route_name) = route_name_arg(arguments) {
                     let raw_path = positional_name_arg(arguments, 0).unwrap_or_default();
                     let full_path = join_path(&raw_path);
@@ -1115,7 +1157,7 @@ fn collect_route_helpers(
                     push_route_pair(
                         path,
                         range,
-                        &join_name(&route_name),
+                        &route_name,
                         &full_path,
                         doc,
                         symbols,
@@ -1165,59 +1207,39 @@ fn collect_route_helpers(
                         symbols,
                         program_names,
                     );
+                    // Nested `resources("posts") do resources("comments") end`
+                    // composes `mem_name` (`post`) as the child's name_prefix.
+                    if let Some(block) = find_block_arg(arguments) {
+                        if let ExprKind::Lambda { body, .. } = &block.kind {
+                            let child_path = format!("{col_path}/:{singular}_id");
+                            collect_route_helpers(
+                                path,
+                                source,
+                                body,
+                                &mem_name,
+                                &child_path,
+                                depth + 1,
+                                symbols,
+                                program_names,
+                            );
+                        }
+                    }
                 }
             }
-            "resource" => {
-                if let Some(name) = positional_name_arg(arguments, 0) {
-                    let res_path = join_path(&name);
-                    let res_name = join_name(&name);
-                    push_route_pair(
-                        path,
-                        range,
-                        &res_name,
-                        &res_path,
-                        Some(format!("Singular resource route `{res_path}`")),
-                        symbols,
-                        program_names,
-                    );
-                    push_route_pair(
-                        path,
-                        range,
-                        &format!("new_{res_name}"),
-                        &format!("{res_path}/new"),
-                        Some(format!("New form route `{res_path}/new`")),
-                        symbols,
-                        program_names,
-                    );
-                    push_route_pair(
-                        path,
-                        range,
-                        &format!("edit_{res_name}"),
-                        &format!("{res_path}/edit"),
-                        Some(format!("Edit form route `{res_path}/edit`")),
-                        symbols,
-                        program_names,
-                    );
-                }
-            }
-            "namespace" | "scope" => {
+            "namespace" => {
                 let seg = positional_name_arg(arguments, 0).unwrap_or_default();
                 let seg_clean = seg.trim_matches('/');
-                let next_ns = if verb == "namespace" && !seg_clean.is_empty() {
+                let next_ns = if !seg_clean.is_empty() {
                     join_name(&seg_clean.replace('/', "_"))
                 } else {
-                    ns_prefix.to_string()
+                    name_prefix.to_string()
                 };
                 let next_path = if !seg_clean.is_empty() {
                     join_path(seg_clean)
                 } else {
                     path_prefix.to_string()
                 };
-                if let Some(block) = arguments.iter().find_map(|a| match a {
-                    Argument::Block(e) => Some(e),
-                    Argument::Positional(e) if matches!(e.kind, ExprKind::Lambda { .. }) => Some(e),
-                    _ => None,
-                }) {
+                if let Some(block) = find_block_arg(arguments) {
                     if let ExprKind::Lambda { body, .. } = &block.kind {
                         collect_route_helpers(
                             path,
@@ -1225,6 +1247,22 @@ fn collect_route_helpers(
                             body,
                             &next_ns,
                             &next_path,
+                            depth + 1,
+                            symbols,
+                            program_names,
+                        );
+                    }
+                }
+            }
+            "middleware" | "member" | "collection" | "openapi" => {
+                if let Some(block) = find_block_arg(arguments) {
+                    if let ExprKind::Lambda { body, .. } = &block.kind {
+                        collect_route_helpers(
+                            path,
+                            source,
+                            body,
+                            name_prefix,
+                            path_prefix,
                             depth + 1,
                             symbols,
                             program_names,
@@ -1261,6 +1299,8 @@ fn push_route_pair(
                 signature: Some(format!("def {helper}({params}) -> String")),
                 doc: doc.clone(),
                 target_type: Some("String".to_string()),
+                collection_relation: false,
+                generated: true,
             });
         }
     }
@@ -1423,17 +1463,26 @@ mod tests {
         write(
             &root,
             "app/models/order.sl",
-            r#"class Order < Model
-  column(:total, :decimal)
-  enum_field(:priority, ["low", "high"])
+            r#"enum Priority
+  Low
+  High
+end
+
+class Order < Model
+  validates(:total, presence: true)
+  column(:total, :int64)
+  column(:label, :varchar)
+  column(:bad_col, :not_a_column_type)
+  enum_field(:priority, Priority)
+  value_field(:amount, Amount)
   translate(:summary, :notes)
   validates(:customer_email, presence: true)
   belongs_to(:buyer, class_name: "User")
   has_many(:line_items)
   state_machine(:status) do
     initial(:draft)
-    event(:pay) do
-      transition(from: :draft, to: :paid)
+    event(:submit) do
+      transition(from: :draft, to: :InReview)
     end
   end
 end
@@ -1441,16 +1490,25 @@ end
         );
         let index = ProjectIndex::scan(&root);
 
+        // `validates(:total)` before `column(:total, :int64)` still upgrades to the column's type.
         let total = &index.member("Order", "total")[0];
         assert_eq!(total.kind, IndexedKind::Field);
-        assert_eq!(total.target_type.as_deref(), Some("Decimal"));
+        assert_eq!(total.target_type.as_deref(), Some("Int"));
 
         assert_eq!(
-            index.member("Order", "priority")[0].kind,
-            IndexedKind::Field
+            index.member("Order", "label")[0].target_type.as_deref(),
+            Some("String")
         );
-        assert_eq!(index.member("Order", "low?")[0].kind, IndexedKind::Method);
-        assert_eq!(index.member("Order", "high?")[0].kind, IndexedKind::Method);
+        assert_eq!(index.member("Order", "bad_col")[0].target_type, None);
+
+        let priority = &index.member("Order", "priority")[0];
+        assert_eq!(priority.kind, IndexedKind::Field);
+        assert_eq!(priority.target_type.as_deref(), Some("Priority"));
+        assert!(index.member("Order", "low?").is_empty());
+
+        let amount = &index.member("Order", "amount")[0];
+        assert_eq!(amount.kind, IndexedKind::Field);
+        assert_eq!(amount.target_type.as_deref(), Some("Amount"));
 
         assert_eq!(
             index.member("Order", "summary")[0].target_type.as_deref(),
@@ -1468,37 +1526,46 @@ end
         let buyer = &index.member("Order", "buyer")[0];
         assert_eq!(buyer.kind, IndexedKind::Relation);
         assert_eq!(buyer.target_type.as_deref(), Some("User"));
-        assert_eq!(
-            index.member("Order", "line_items")[0]
-                .target_type
-                .as_deref(),
-            Some("Array")
-        );
+        assert!(!buyer.collection_relation);
 
-        // State machine field, events, and state predicates
+        let line_items = &index.member("Order", "line_items")[0];
+        assert_eq!(line_items.kind, IndexedKind::Relation);
+        assert_eq!(line_items.target_type.as_deref(), Some("LineItem"));
+        assert!(line_items.collection_relation);
+
+        // State machine field, generated events, and snake_case state predicates
         assert_eq!(index.member("Order", "status")[0].kind, IndexedKind::Field);
-        assert_eq!(index.member("Order", "pay")[0].kind, IndexedKind::Method);
-        assert_eq!(index.member("Order", "pay!")[0].kind, IndexedKind::Method);
-        assert_eq!(
-            index.member("Order", "can_pay?")[0].kind,
-            IndexedKind::Method
-        );
-        assert_eq!(index.member("Order", "draft?")[0].kind, IndexedKind::Method);
-        assert_eq!(index.member("Order", "paid?")[0].kind, IndexedKind::Method);
+        let submit = &index.member("Order", "submit")[0];
+        assert_eq!(submit.kind, IndexedKind::Method);
+        assert!(submit.generated);
+        assert!(index.member("Order", "submit!")[0].generated);
+        assert!(index.member("Order", "can_submit?")[0].generated);
+        assert!(index.member("Order", "draft?")[0].generated);
+        assert!(index.member("Order", "in_review?")[0].generated);
+        assert!(index.member("Order", "InReview?").is_empty());
     }
 
     #[test]
-    fn indexes_named_route_helpers_and_resolves_chained_receivers() {
+    fn indexes_named_route_helpers_resolves_chains_and_blocks_generated_rename() {
         use super::super::receiver::{member_access_with_project, Receiver};
+        use super::super::references::Request;
+        use super::super::rename::{rename_symbol, Refusal};
+        use tower_lsp_server::ls_types::{Position, Uri};
 
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         write(
             &root,
             "config/routes.sl",
-            r#"get("/dashboard", "dashboard#index", name: "dashboard")
-resources("posts")
+            r#"get("/about", "pages#about", "about")
+middleware(["auth"]) do
+  get("/dashboard", "dashboard#index", name: "dashboard")
+  resources("posts") do
+    resources("comments")
+  end
+end
 namespace("admin") do
+  get("/metrics", "metrics#index", name: "metrics")
   resources("users")
 end
 "#,
@@ -1510,43 +1577,65 @@ end
         );
         write(
             &root,
+            "app/models/comment.sl",
+            "class Comment < Model\n  body: String\nend\n",
+        );
+        write(
+            &root,
             "app/models/post.sl",
-            "class Post < Model\n  title: String\n  belongs_to(:author)\n  has_many(:comments)\n  scope(\"published\", fn() { this.where(\"doc.published == true\") })\nend\n",
+            "class Post < Model\n  title: String\n  published: Bool\n  belongs_to(:author)\n  has_many(:comments)\n  scope(\"featured\", fn() { this.where(\"doc.featured == true\") })\nend\n",
         );
         let index = ProjectIndex::scan(&root);
 
-        // Route helpers indexed globally
+        assert_eq!(index.top_level("about_path", None).len(), 1);
         assert_eq!(index.top_level("dashboard_path", None).len(), 1);
         assert_eq!(index.top_level("dashboard_url", None).len(), 1);
         assert_eq!(index.top_level("posts_path", None).len(), 1);
         assert_eq!(index.top_level("post_path", None).len(), 1);
         assert_eq!(index.top_level("edit_post_path", None).len(), 1);
+        assert_eq!(index.top_level("post_comments_path", None).len(), 1);
+        assert_eq!(index.top_level("post_comment_path", None).len(), 1);
         assert_eq!(index.top_level("admin_users_path", None).len(), 1);
         assert_eq!(index.top_level("edit_admin_user_path", None).len(), 1);
+        assert_eq!(index.top_level("metrics_path", None).len(), 1);
+        assert!(index.top_level("admin_metrics_path", None).is_empty());
 
-        // Chained relation: `let post = Post.find(1)\npost.author.` -> Instance("Author")
         let src = "let post = Post.find(1)\npost.author.na";
         let access = member_access_with_project(src, src.len(), Some(&index)).unwrap();
         assert_eq!(access.receiver, Receiver::Instance("Author".to_string()));
         assert_eq!(access.prefix, "na");
 
-        // Chained typed field: `post.title.` -> Builtin("string")
         let src = "let post = Post.find(1)\npost.title.up";
-        let access = member_access_with_project(src, src.len(), Some(&index)).unwrap();
-        assert_eq!(access.receiver, Receiver::Builtin("string"));
+        assert_eq!(
+            member_access_with_project(src, src.len(), Some(&index))
+                .unwrap()
+                .receiver,
+            Receiver::Builtin("string")
+        );
+        let src = "let post = Post.find(1)\npost.published.to";
+        assert_eq!(
+            member_access_with_project(src, src.len(), Some(&index))
+                .unwrap()
+                .receiver,
+            Receiver::Builtin("bool")
+        );
 
-        // Chained has_many: `post.comments.` -> Builtin("array")
-        let src = "let post = Post.find(1)\npost.comments.len";
-        let access = member_access_with_project(src, src.len(), Some(&index)).unwrap();
-        assert_eq!(access.receiver, Receiver::Builtin("array"));
+        let src = "let post = Post.find(1)\npost.comments.wh";
+        assert_eq!(
+            member_access_with_project(src, src.len(), Some(&index))
+                .unwrap()
+                .receiver,
+            Receiver::Class("Comment".to_string())
+        );
 
-        // Chained model scope: `Post.published.` -> Class("Post")
-        let src = "Post.published.fi";
-        let access = member_access_with_project(src, src.len(), Some(&index)).unwrap();
-        assert_eq!(access.receiver, Receiver::Class("Post".to_string()));
+        let src = "Post.featured.fi";
+        assert_eq!(
+            member_access_with_project(src, src.len(), Some(&index))
+                .unwrap()
+                .receiver,
+            Receiver::Class("Post".to_string())
+        );
 
-        // Static vs instance isolation: `Post.title.` is Unknown (instance field on class),
-        // and `post.published.` is Unknown (static scope on instance).
         let src = "Post.title.up";
         assert_eq!(
             member_access_with_project(src, src.len(), Some(&index))
@@ -1554,7 +1643,7 @@ end
                 .receiver,
             Receiver::Unknown
         );
-        let src = "let post = Post.find(1)\npost.published.fi";
+        let src = "let post = Post.find(1)\npost.featured.fi";
         assert_eq!(
             member_access_with_project(src, src.len(), Some(&index))
                 .unwrap()
@@ -1562,13 +1651,35 @@ end
             Receiver::Unknown
         );
 
-        // Bare top-level helper call with return type: `post_path(1).` -> Builtin("string")
-        let src = "post_path(1).up";
+        // Multi-line file with dots earlier in the file: `post_path(1).` still resolves.
+        let src = "let post = Post.find(1)\nlet url = post_path(1).up";
         assert_eq!(
             member_access_with_project(src, src.len(), Some(&index))
                 .unwrap()
                 .receiver,
             Receiver::Builtin("string")
+        );
+
+        // Renaming a generated route helper must be refused.
+        let uri: Uri = "file:///app/controllers/posts_controller.sl"
+            .parse()
+            .unwrap();
+        let ctrl = "def show(req)\n  post_path(1)\nend\n";
+        let req = Request {
+            uri: &uri,
+            source: ctrl,
+            position: Position::new(1, 4),
+            template: false,
+            table: None,
+        };
+        assert_eq!(
+            rename_symbol(
+                &req,
+                "article_path",
+                Some((&index, Some(Namespace::Global))),
+                Vec::new
+            ),
+            Err(Refusal::GeneratedSymbol)
         );
     }
 }

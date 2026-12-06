@@ -28,6 +28,10 @@ pub enum Scope {
         member: bool,
         /// How many project declarations carry the name.
         declarations: usize,
+        /// `true` when at least one declaration is synthesized (`*_path` /
+        /// `*_url` route helpers, state-machine events/predicates) and has no
+        /// literal identifier declaration to rename in source.
+        generated: bool,
     },
 }
 
@@ -81,6 +85,7 @@ pub fn word_and_scope(request: &Request<'_>, project: ProjectScope<'_>) -> Optio
             Scope::Project {
                 member,
                 declarations: declarations.max(1),
+                generated: false,
             },
         ));
     }
@@ -91,6 +96,7 @@ pub fn word_and_scope(request: &Request<'_>, project: ProjectScope<'_>) -> Optio
     let member = targets.iter().all(|symbol| {
         symbol.owner.is_some() && !matches!(symbol.kind, IndexedKind::Class | IndexedKind::Module)
     });
+    let generated = targets.iter().any(|symbol| symbol.generated);
     let declarations = if member {
         index.members_named(&word).len()
     } else {
@@ -101,6 +107,7 @@ pub fn word_and_scope(request: &Request<'_>, project: ProjectScope<'_>) -> Optio
         Scope::Project {
             member,
             declarations,
+            generated,
         },
     ))
 }

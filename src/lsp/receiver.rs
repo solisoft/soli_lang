@@ -139,20 +139,21 @@ fn resolve(text: &str, context: &str, project: Option<&ProjectIndex>, depth: usi
             if let Some(res) = call_result(callee) {
                 return res;
             }
-            // Only follow a call's callee when it is a chained member call
-            // (`Post.published().`, `Post.where("…").`, `post.author().`), or
-            // a top-level function with a declared return type (`post_path(1).`).
-            if callee.contains('.') {
+            // Inspect only the final identifier right before `(` — never scan
+            // the whole buffer for `.`, because an earlier `.` on a previous
+            // line would hide bare top-level calls like `post_path(1).`.
+            let fname_start = callee
+                .char_indices()
+                .rev()
+                .take_while(|&(_, c)| is_word(c))
+                .last()
+                .map_or(callee.len(), |(i, _)| i);
+            let fname = &callee[fname_start..];
+            let before_fname = &callee[..fname_start];
+            if before_fname.ends_with('.') || before_fname.ends_with("&.") {
                 return resolve(callee, context, project, depth + 1);
             }
             if let Some(index) = project {
-                let fname_start = callee
-                    .char_indices()
-                    .rev()
-                    .take_while(|&(_, c)| is_word(c))
-                    .last()
-                    .map_or(callee.len(), |(i, _)| i);
-                let fname = &callee[fname_start..];
                 if !fname.is_empty() && !fname.starts_with(|c: char| c.is_ascii_uppercase()) {
                     if let Some(sym) = index.top_level(fname, None).into_iter().next() {
                         if let Some(ty) = &sym.target_type {
@@ -250,6 +251,9 @@ fn resolve_member_on(parent: Receiver, member: &str, index: &ProjectIndex) -> Re
                 .find(|s| !s.kind.is_static_member())
             {
                 if let Some(ty) = &sym.target_type {
+                    if sym.collection_relation {
+                        return Receiver::Class(ty.clone());
+                    }
                     return type_receiver(ty);
                 }
             }
@@ -345,9 +349,12 @@ fn type_receiver(ty: &str) -> Receiver {
         "String" => Receiver::Builtin("string"),
         "Int" => Receiver::Builtin("int"),
         "Float" => Receiver::Builtin("float"),
+        "Decimal" => Receiver::Builtin("decimal"),
+        "Bool" => Receiver::Builtin("bool"),
         "Array" => Receiver::Builtin("array"),
         "Hash" => Receiver::Builtin("hash"),
-        "Any" | "" => Receiver::Unknown,
+        // Built-in runtime types with no project class entry in ProjectIndex.
+        "DateTime" | "Duration" | "Any" | "Void" | "Null" | "" => Receiver::Unknown,
         other if other.starts_with(|c: char| c.is_ascii_uppercase()) => {
             Receiver::Instance(other.rsplit("::").next().unwrap_or(other).to_string())
         }

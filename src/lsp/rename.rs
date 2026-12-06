@@ -13,6 +13,9 @@ pub enum Refusal {
     /// Several classes declare a member with this name: `x.name` cannot be
     /// told apart, so renaming every one would rewrite the other classes'.
     AmbiguousMember(usize),
+    /// A synthesized symbol (`*_path`/`*_url` route helper, state-machine
+    /// event or predicate) whose declaration does not exist literally in code.
+    GeneratedSymbol,
 }
 
 impl std::fmt::Display for Refusal {
@@ -22,6 +25,10 @@ impl std::fmt::Display for Refusal {
             Refusal::AmbiguousMember(count) => write!(
                 f,
                 "{count} classes declare a member with this name; rename them one at a time by hand"
+            ),
+            Refusal::GeneratedSymbol => write!(
+                f,
+                "cannot rename a generated symbol; rename its declaration in routes.sl or the model instead"
             ),
         }
     }
@@ -44,11 +51,15 @@ pub fn rename_symbol(
         return Ok(None);
     };
     if let Scope::Project {
-        member: true,
+        member,
         declarations,
+        generated,
     } = scope
     {
-        if declarations > 1 {
+        if generated {
+            return Err(Refusal::GeneratedSymbol);
+        }
+        if member && declarations > 1 {
             return Err(Refusal::AmbiguousMember(declarations));
         }
     }
