@@ -804,6 +804,26 @@ fn run_locale_settings(application: &Path) -> Result<(), RuntimeError> {
         return Ok(());
     }
     let mut interpreter = Interpreter::new();
+    let entry_path = Some(std::sync::Arc::new(application.to_path_buf()));
+    let globals: Vec<String> = interpreter
+        .environment
+        .borrow()
+        .get_all_bindings()
+        .into_keys()
+        .collect();
+    if let Ok(module) =
+        crate::vm::Compiler::compile_with_globals_from(&program, globals, entry_path)
+    {
+        let mut vm = crate::vm::Vm::new();
+        for (name, value) in interpreter.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+        match vm.execute(&module.main) {
+            Ok(_) => return Ok(()),
+            Err(err) if err.is_engine_fallback() => {}
+            Err(err) => return Err(err),
+        }
+    }
     interpreter.set_source_path(application.to_path_buf());
     interpreter.interpret(&program)
 }

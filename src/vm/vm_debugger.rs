@@ -84,12 +84,12 @@ impl Vm {
                 } else {
                     chunk.lines.get(ip).copied().unwrap_or(0) as u32
                 };
-                let name = if !proto.name.is_empty() {
-                    proto.name.clone()
-                } else if index == 0 {
+                let name = if index == 0 && (proto.name.is_empty() || proto.name == "test_fn") {
                     "<main>".to_string()
-                } else {
+                } else if proto.name.is_empty() {
                     "<anonymous>".to_string()
+                } else {
+                    proto.name.clone()
                 };
                 // Slots live at `ip`: per slot, the latest local that starts
                 // at or before it and has not ended.

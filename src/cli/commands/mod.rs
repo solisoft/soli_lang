@@ -1401,7 +1401,7 @@ pub fn run_dap() {
             false,
             Some(false),
             None,
-            crate::cli::args::TestEngine::Tree,
+            crate::cli::args::TestEngine::Vm,
             None,
         );
     });

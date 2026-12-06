@@ -276,7 +276,7 @@ impl Adapter {
             stop_on_entry: args["stopOnEntry"].as_bool().unwrap_or(false),
             test,
             filter: args["filter"].as_str().map(str::to_string),
-            vm: match args["engine"].as_str().unwrap_or("tree") {
+            vm: match args["engine"].as_str().unwrap_or("vm") {
                 "tree" => false,
                 "vm" => true,
                 other => return Err(format!("engine is \"tree\" or \"vm\", not \"{other}\"")),

@@ -421,7 +421,7 @@ pub fn run_with_path(
     type_check: bool,
 ) -> Result<(), SolilangError> {
     let program = parse_resolve_check(source, source_path, type_check)?;
-    execute_program_tree(&program)
+    execute_program_from(&program, Engine::Auto, source_path)
 }
 
 /// The error a failed module resolution raises: `Module resolution error:
