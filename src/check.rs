@@ -345,11 +345,13 @@ pub fn check_source(
         None => project.names.clone(),
     };
     if let Some(extra) = extra_ambient {
-        for name in extra {
-            if !ambient.iter().any(|existing| existing == name) {
-                ambient.push(name.clone());
-            }
-        }
+        let existing: HashSet<&str> = ambient.iter().map(String::as_str).collect();
+        let additions: Vec<String> = extra
+            .iter()
+            .filter(|name| !existing.contains(name.as_str()))
+            .cloned()
+            .collect();
+        ambient.extend(additions);
     }
     // A spec reaches the view helpers too: a helper spec calls them.
     let with_helpers: Vec<crate::ast::Stmt>;

@@ -925,7 +925,7 @@ fn live_gradual_type_diagnostics_report_errors_and_honor_levels(
 
     let index = ProjectIndex::scan(&root);
     let known = index.known_names(&ctrl_path);
-    let check_proj = crate::check::project(&[root.clone()]);
+    let check_proj = crate::check::project(std::slice::from_ref(&root));
     let proj_diags =
         diagnostics_for_with_project(ctrl_src, Some(&ctrl_path), Some(&known), Some(&check_proj));
     assert!(

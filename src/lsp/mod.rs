@@ -142,22 +142,33 @@ impl Backend {
     }
 
     /// Cached `check::Project` for the application containing `path`, or
-    /// `None` for loose scripts outside an application root.
-    fn check_project_for(&self, path: &Path) -> Option<Arc<crate::check::Project>> {
+    /// `None` for loose scripts outside an application root. Runs the disk
+    /// scan on Tokio's blocking pool outside the mutex so the async LSP loop
+    /// is never stalled.
+    async fn check_project_for(&self, path: &Path) -> Option<Arc<crate::check::Project>> {
         let (root, loose) = self.index_root(path);
         if loose {
             return None;
         }
+        {
+            let cache = self
+                .check_projects
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(proj) = cache.get(&root) {
+                return Some(proj.clone());
+            }
+        }
+        let scan_root = root.clone();
+        let built =
+            tokio::task::spawn_blocking(move || Arc::new(crate::check::project(&[scan_root])))
+                .await
+                .ok()?;
         let mut cache = self
             .check_projects
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        Some(
-            cache
-                .entry(root.clone())
-                .or_insert_with(|| Arc::new(crate::check::project(&[root])))
-                .clone(),
-        )
+        Some(cache.entry(root).or_insert(built).clone())
     }
 
     /// Drop any cached `check::Project` whose root contains `path` (e.g. after
@@ -352,7 +363,7 @@ impl LanguageServer for Backend {
             // Edits made outside the editor (git checkout, a generator) reach
             // the index through these events. Without dynamic registration the
             // index still refreshes on open, change and save.
-            let watchers = ["**/*.sl", "**/*.slv"]
+            let watchers = ["**/*.sl", "**/*.slv", "**/soli.toml"]
                 .iter()
                 .map(|glob| lsp_types::FileSystemWatcher {
                     glob_pattern: lsp_types::GlobPattern::String(glob.to_string()),
@@ -664,7 +675,10 @@ impl Backend {
                 return Ok(());
             }
             let known = path.as_deref().and_then(|path| self.known_names(path));
-            let check_project = path.as_deref().and_then(|p| self.check_project_for(p));
+            let check_project = match path.as_deref() {
+                Some(p) => self.check_project_for(p).await,
+                None => None,
+            };
             // Built before any `.await`: the error type is not `Send`.
             let diagnostics = diagnostics_for_with_project(
                 &text,

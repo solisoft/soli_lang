@@ -428,6 +428,7 @@ pub fn index_source(
         source,
         identifiers,
         symbols: Vec::new(),
+        enums: HashMap::new(),
     };
     indexer.statements(&program.statements, None);
     Some(FileIndex {
@@ -457,6 +458,9 @@ struct Indexer<'a> {
     source: &'a str,
     identifiers: HashMap<String, Vec<(usize, usize)>>,
     symbols: Vec<IndexedSymbol>,
+    /// Variants of enums declared in this file, so `enum_field(:status, OrderState)`
+    /// + `state_machine(:status)` can generate `<variant>?` predicates in `snake_case`.
+    enums: HashMap<String, Vec<(String, Range)>>,
 }
 
 impl Indexer<'_> {
@@ -594,6 +598,16 @@ impl Indexer<'_> {
                 }
                 StmtKind::Enum(decl) => {
                     self.push(&decl.name, IndexedKind::Class, owner, from, None, None);
+                    let variants = decl
+                        .variants
+                        .iter()
+                        .take(64)
+                        .map(|v| {
+                            let r = self.name_range(&v.name, v.span.start_usize());
+                            (v.name.clone(), r)
+                        })
+                        .collect();
+                    self.enums.insert(decl.name.clone(), variants);
                 }
                 StmtKind::Interface(decl) => {
                     self.push(&decl.name, IndexedKind::Class, owner, from, None, None);
@@ -862,75 +876,87 @@ impl Indexer<'_> {
         let sig = Some(format!("state_machine(:{field_name}) -> String"));
         self.upsert_field(
             class,
-            field_name,
+            field_name.clone(),
             field_range,
             sig,
             Some("String".to_string()),
         );
-        let block = find_block_arg(arguments);
-        let Some(block_expr) = block else {
-            return;
-        };
-        let ExprKind::Lambda { body, .. } = &block_expr.kind else {
-            return;
-        };
         let mut states: Vec<(String, Range)> = Vec::new();
-        for stmt in body.iter().take(128) {
-            let StmtKind::Expression(expr) = &stmt.kind else {
-                continue;
-            };
-            let ExprKind::Call { callee, arguments } = &expr.kind else {
-                continue;
-            };
-            let ExprKind::Variable(call_name) = &callee.kind else {
-                continue;
-            };
-            match call_name.as_str() {
-                "initial" | "state" => {
-                    if let Some(pair) = self.first_name_arg(arguments) {
-                        states.push(pair);
-                    }
-                }
-                "event" => {
-                    if let Some((ev, ev_range)) = self.first_name_arg(arguments) {
-                        for (method_name, sig) in [
-                            (ev.clone(), format!("def {ev} -> Bool")),
-                            (format!("{ev}!"), format!("def {ev}! -> Bool")),
-                            (format!("can_{ev}?"), format!("def can_{ev}? -> Bool")),
-                        ] {
-                            if !self.has_member(class, &method_name) {
-                                self.push_at(
-                                    method_name,
-                                    IndexedKind::Method,
-                                    Some(class),
-                                    None,
-                                    ev_range,
-                                    Some(sig),
-                                    Some("Bool".to_string()),
-                                    false,
-                                    true,
-                                );
+        // If `enum_field(:status, OrderState)` was declared on this class and
+        // `OrderState` is an enum in this file, seed all of its variants.
+        if let Some(enum_name) = self
+            .symbols
+            .iter()
+            .find(|s| s.owner.as_deref() == Some(class) && s.name == field_name)
+            .and_then(|s| s.target_type.as_deref())
+        {
+            if let Some(variants) = self.enums.get(enum_name) {
+                states.extend(variants.iter().cloned());
+            }
+        }
+        let block = find_block_arg(arguments);
+        if let Some(block_expr) = block {
+            if let ExprKind::Lambda { body, .. } = &block_expr.kind {
+                for stmt in body.iter().take(128) {
+                    let StmtKind::Expression(expr) = &stmt.kind else {
+                        continue;
+                    };
+                    let ExprKind::Call { callee, arguments } = &expr.kind else {
+                        continue;
+                    };
+                    let ExprKind::Variable(call_name) = &callee.kind else {
+                        continue;
+                    };
+                    match call_name.as_str() {
+                        "initial" | "state" => {
+                            if let Some(Argument::Positional(first)) = arguments.first() {
+                                collect_state_names(first, self.expr_range(first), &mut states);
                             }
                         }
-                        if let Some(ev_block) = find_block_arg(arguments) {
-                            if let ExprKind::Lambda { body: ev_body, .. } = &ev_block.kind {
-                                for ev_stmt in ev_body.iter().take(32) {
-                                    if let StmtKind::Expression(e) = &ev_stmt.kind {
-                                        if let ExprKind::Call {
-                                            callee: c,
-                                            arguments: t_args,
-                                        } = &e.kind
-                                        {
-                                            if matches!(&c.kind, ExprKind::Variable(n) if n == "transition")
-                                            {
-                                                for arg in t_args {
-                                                    if let Argument::Named(n) = arg {
-                                                        if n.name == "from" || n.name == "to" {
-                                                            collect_state_names(
-                                                                &n.value,
-                                                                ev_range,
-                                                                &mut states,
-                                                            );
+                        "event" => {
+                            if let Some((ev, ev_range)) = self.first_name_arg(arguments) {
+                                for (method_name, sig) in [
+                                    (ev.clone(), format!("def {ev} -> Bool")),
+                                    (format!("{ev}!"), format!("def {ev}! -> Bool")),
+                                    (format!("can_{ev}?"), format!("def can_{ev}? -> Bool")),
+                                ] {
+                                    if !self.has_member(class, &method_name) {
+                                        self.push_at(
+                                            method_name,
+                                            IndexedKind::Method,
+                                            Some(class),
+                                            None,
+                                            ev_range,
+                                            Some(sig),
+                                            Some("Bool".to_string()),
+                                            false,
+                                            true,
+                                        );
+                                    }
+                                }
+                                if let Some(ev_block) = find_block_arg(arguments) {
+                                    if let ExprKind::Lambda { body: ev_body, .. } = &ev_block.kind {
+                                        for ev_stmt in ev_body.iter().take(32) {
+                                            if let StmtKind::Expression(e) = &ev_stmt.kind {
+                                                if let ExprKind::Call {
+                                                    callee: c,
+                                                    arguments: t_args,
+                                                } = &e.kind
+                                                {
+                                                    if matches!(&c.kind, ExprKind::Variable(n) if n == "transition")
+                                                    {
+                                                        for arg in t_args {
+                                                            if let Argument::Named(n) = arg {
+                                                                if n.name == "from"
+                                                                    || n.name == "to"
+                                                                {
+                                                                    collect_state_names(
+                                                                        &n.value,
+                                                                        ev_range,
+                                                                        &mut states,
+                                                                    );
+                                                                }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -940,13 +966,16 @@ impl Indexer<'_> {
                                 }
                             }
                         }
+                        _ => {}
                     }
                 }
-                _ => {}
             }
         }
         for (st, st_range) in states {
-            let pred = format!("{}?", to_snake_case(&st));
+            let pred = format!(
+                "{}?",
+                crate::interpreter::builtins::model::state_machine::snake_case(&st)
+            );
             if !self.has_member(class, &pred) {
                 self.push_at(
                     pred.clone(),
@@ -961,6 +990,12 @@ impl Indexer<'_> {
                 );
             }
         }
+    }
+
+    fn expr_range(&self, expr: &crate::ast::Expr) -> Range {
+        let start = expr.span.start_usize();
+        let end = expr.span.end_usize().min(self.source.len());
+        range_of(self.source, start, end)
     }
 }
 
@@ -999,31 +1034,24 @@ fn route_name_arg(arguments: &[Argument]) -> Option<String> {
     named_string_arg(arguments, "name").or_else(|| positional_name_arg(arguments, 2))
 }
 
+fn state_variant_name(expr: &crate::ast::Expr) -> Option<String> {
+    match &expr.kind {
+        ExprKind::Member { name, .. } => Some(name.clone()),
+        ExprKind::StringLiteral(s) | ExprKind::Symbol(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
 fn collect_state_names(expr: &crate::ast::Expr, range: Range, out: &mut Vec<(String, Range)>) {
-    if let Some(name) = literal_name(expr) {
+    if let Some(name) = state_variant_name(expr) {
         out.push((name, range));
     } else if let ExprKind::Array(elems) = &expr.kind {
         for elem in elems.iter().take(32) {
-            if let Some(name) = literal_name(elem) {
+            if let Some(name) = state_variant_name(elem) {
                 out.push((name, range));
             }
         }
     }
-}
-
-fn to_snake_case(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 4);
-    for (i, ch) in name.chars().enumerate() {
-        if ch.is_ascii_uppercase() {
-            if i > 0 && !out.ends_with('_') {
-                out.push('_');
-            }
-            out.push(ch.to_ascii_lowercase());
-        } else {
-            out.push(ch);
-        }
-    }
-    out
 }
 
 fn base_type_name(ty: &crate::ast::types::TypeAnnotation) -> Option<String> {
@@ -1468,21 +1496,28 @@ mod tests {
   High
 end
 
+enum OrderState
+  Pending
+  InReview
+  Paid
+end
+
 class Order < Model
   validates(:total, presence: true)
   column(:total, :int64)
   column(:label, :varchar)
   column(:bad_col, :not_a_column_type)
   enum_field(:priority, Priority)
+  enum_field(:status, OrderState)
   value_field(:amount, Amount)
   translate(:summary, :notes)
   validates(:customer_email, presence: true)
   belongs_to(:buyer, class_name: "User")
   has_many(:line_items)
   state_machine(:status) do
-    initial(:draft)
+    initial(OrderState.Pending)
     event(:submit) do
-      transition(from: :draft, to: :InReview)
+      transition(from: OrderState.Pending, to: OrderState.InReview)
     end
   end
 end
@@ -1540,8 +1575,9 @@ end
         assert!(submit.generated);
         assert!(index.member("Order", "submit!")[0].generated);
         assert!(index.member("Order", "can_submit?")[0].generated);
-        assert!(index.member("Order", "draft?")[0].generated);
+        assert!(index.member("Order", "pending?")[0].generated);
         assert!(index.member("Order", "in_review?")[0].generated);
+        assert!(index.member("Order", "paid?")[0].generated);
         assert!(index.member("Order", "InReview?").is_empty());
     }
 

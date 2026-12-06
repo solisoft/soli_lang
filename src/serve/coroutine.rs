@@ -271,6 +271,7 @@ pub(crate) fn run_blocking_boxed(task: Box<dyn FnOnce() + Send>) {
     if can_yield() {
         if let Some(handle) = super::get_tokio_handle() {
             let join = handle.spawn_blocking(task);
+            // ignored: coop::run_blocking handles cancellation via BlockingSlot::Pending
             let _ = drive(&handle, join);
             return;
         }
