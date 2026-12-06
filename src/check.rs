@@ -45,7 +45,7 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 /// each of its files to be checked against: a served app loads them all
 /// into one environment, so a name one of them declares is reachable from all
 /// of them with no import.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Project {
     /// Every top-level name: classes, modules, `def`s, constants, variables.
     /// Declared `Any`, so a name is never undefined.
@@ -323,10 +323,34 @@ pub fn check_file(
     level: Option<Level>,
 ) -> std::io::Result<crate::CheckReport> {
     let source = std::fs::read_to_string(file)?;
-    let ambient = file_ambient(file, &project.names);
+    Ok(check_source(&source, Some(file), project, None, level))
+}
+
+/// Check an in-memory buffer `source` against `project` without touching disk
+/// (used by `soli lsp` for live gradual type diagnostics and by [`check_file`]).
+/// `extra_ambient` carries additional names in scope (e.g. named route helpers
+/// from `config/routes.sl` or unsaved open buffers in the LSP index).
+pub fn check_source(
+    source: &str,
+    file: Option<&Path>,
+    project: &Project,
+    extra_ambient: Option<&HashSet<String>>,
+    level: Option<Level>,
+) -> crate::CheckReport {
+    let mut ambient = match file {
+        Some(path) => file_ambient(path, &project.names),
+        None => project.names.clone(),
+    };
+    if let Some(extra) = extra_ambient {
+        for name in extra {
+            if !ambient.iter().any(|existing| existing == name) {
+                ambient.push(name.clone());
+            }
+        }
+    }
     // A spec reaches the view helpers too: a helper spec calls them.
     let with_helpers: Vec<crate::ast::Stmt>;
-    let declarations = if crate::is_test_path(file) {
+    let declarations = if file.is_some_and(crate::is_test_path) {
         with_helpers = project
             .declarations
             .iter()
@@ -344,11 +368,7 @@ pub fn check_file(
         level: level.or(project.level),
         view: false,
     };
-    Ok(crate::type_check_report_in_project(
-        &source,
-        Some(file),
-        &scope,
-    ))
+    crate::type_check_report_in_project(source, file, &scope)
 }
 
 /// The `.slv` views under `target` (or `target` itself), sorted.

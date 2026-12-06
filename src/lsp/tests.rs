@@ -865,3 +865,95 @@ async fn the_index_follows_the_workspace_over_lsp() {
         .expect("LSP server did not exit")
         .unwrap();
 }
+
+#[test]
+fn live_gradual_type_diagnostics_report_errors_and_honor_levels(
+) -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Standard level reports type mismatches with source "soli-check".
+    let bad = "def add(a: Int, b: Int) -> Int\n  a + b\nend\nadd(\"oops\", 2)\n";
+    let diags = diagnostics_for(bad, Some(Path::new("/tmp/sample.sl")), None);
+    let type_errs: Vec<_> = diags
+        .iter()
+        .filter(|d| {
+            d.source.as_deref() == Some("soli-check")
+                && d.severity == Some(lsp_types::DiagnosticSeverity::ERROR)
+        })
+        .collect();
+    assert!(!type_errs.is_empty(), "expected type error, got {diags:?}");
+    assert_eq!(type_errs[0].range.start.line, 3);
+
+    // 2. `# soli: off` silences all `soli-check` diagnostics.
+    let silenced = format!("# soli: off\n{bad}");
+    let off_diags = diagnostics_for(&silenced, Some(Path::new("/tmp/sample.sl")), None);
+    assert!(
+        off_diags
+            .iter()
+            .all(|d| d.source.as_deref() != Some("soli-check")),
+        "expected `# soli: off` to silence type diagnostics, got {off_diags:?}"
+    );
+
+    // 3. `# soli: strict` reports missing parameter/return annotations (E0404).
+    let untyped = "# soli: strict\ndef greet(name)\n  name\nend\n";
+    let strict_diags = diagnostics_for(untyped, Some(Path::new("/tmp/strict.sl")), None);
+    assert!(
+        strict_diags.iter().any(|d| {
+            d.source.as_deref() == Some("soli-check")
+                && d.code == Some(lsp_types::NumberOrString::String("E0404".to_string()))
+        }),
+        "expected E0404 under `# soli: strict`, got {strict_diags:?}"
+    );
+
+    // 4. Cross-file project check catches wrong argument type across files and
+    //    accepts named route helpers from `config/routes.sl` without E0301.
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let write = |rel: &str, body: &str| -> std::io::Result<()> {
+        let p = root.join(rel);
+        if let Some(parent) = p.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(p, body)
+    };
+    write("config/routes.sl", "resources(\"posts\")\n")?;
+    write(
+        "app/services/math_svc.sl",
+        "def double_it(n: Int) -> Int\n  n * 2\nend\n",
+    )?;
+    let ctrl_path = root.join("app/controllers/calc_controller.sl");
+    let ctrl_src = "def show(req)\n  let url = posts_path()\n  double_it(\"bad\")\nend\n";
+    write("app/controllers/calc_controller.sl", ctrl_src)?;
+
+    let index = ProjectIndex::scan(&root);
+    let known = index.known_names(&ctrl_path);
+    let check_proj = crate::check::project(&[root.clone()]);
+    let proj_diags =
+        diagnostics_for_with_project(ctrl_src, Some(&ctrl_path), Some(&known), Some(&check_proj));
+    assert!(
+        proj_diags.iter().any(|d| {
+            d.source.as_deref() == Some("soli-check")
+                && d.severity == Some(lsp_types::DiagnosticSeverity::ERROR)
+                && d.range.start.line == 2
+        }),
+        "expected cross-file type error on line 3, got {proj_diags:?}"
+    );
+    assert!(
+        proj_diags
+            .iter()
+            .all(|d| !(d.source.as_deref() == Some("soli-check")
+                && d.message.contains("posts_path"))),
+        "named route helper `posts_path` must not trigger undefined error: {proj_diags:?}"
+    );
+
+    // 5. `[check] level = "off"` in `soli.toml` silences project type diagnostics.
+    write("soli.toml", "[check]\nlevel = \"off\"\n")?;
+    let off_proj = crate::check::project(&[root]);
+    let toml_off =
+        diagnostics_for_with_project(ctrl_src, Some(&ctrl_path), Some(&known), Some(&off_proj));
+    assert!(
+        toml_off
+            .iter()
+            .all(|d| d.source.as_deref() != Some("soli-check")),
+        "expected `[check] level = \"off\"` to silence type diagnostics, got {toml_off:?}"
+    );
+    Ok(())
+}

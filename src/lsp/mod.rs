@@ -40,6 +40,9 @@ pub struct Backend {
     /// One index per application root (or per directory of loose scripts),
     /// built on first use.
     indexes: Arc<Mutex<HashMap<PathBuf, ProjectIndex>>>,
+    /// Cached `soli check` project view per application root for live gradual
+    /// type diagnostics, invalidated when files on disk or `soli.toml` change.
+    check_projects: Arc<Mutex<HashMap<PathBuf, Arc<crate::check::Project>>>>,
     /// The client can register `workspace/didChangeWatchedFiles` dynamically.
     watch_files: Arc<AtomicBool>,
 }
@@ -52,6 +55,7 @@ impl Backend {
             symbol_tables: Arc::new(Mutex::new(HashMap::new())),
             workspace_roots: Arc::new(Mutex::new(Vec::new())),
             indexes: Arc::new(Mutex::new(HashMap::new())),
+            check_projects: Arc::new(Mutex::new(HashMap::new())),
             watch_files: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -133,6 +137,37 @@ impl Backend {
                 index.refresh_from_disk(path);
             }
         }
+        drop(indexes);
+        self.invalidate_check_project(path);
+    }
+
+    /// Cached `check::Project` for the application containing `path`, or
+    /// `None` for loose scripts outside an application root.
+    fn check_project_for(&self, path: &Path) -> Option<Arc<crate::check::Project>> {
+        let (root, loose) = self.index_root(path);
+        if loose {
+            return None;
+        }
+        let mut cache = self
+            .check_projects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Some(
+            cache
+                .entry(root.clone())
+                .or_insert_with(|| Arc::new(crate::check::project(&[root])))
+                .clone(),
+        )
+    }
+
+    /// Drop any cached `check::Project` whose root contains `path` (e.g. after
+    /// saving a `.sl` file or editing `soli.toml`).
+    fn invalidate_check_project(&self, path: &Path) {
+        let mut cache = self
+            .check_projects
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        cache.retain(|root, _| !path.starts_with(root));
     }
 
     /// Run a query against the project the document belongs to, with the
@@ -382,8 +417,16 @@ impl LanguageServer for Backend {
 
     async fn did_save(&self, params: lsp_types::DidSaveTextDocumentParams) {
         let uri = params.text_document.uri;
+        if let Some(path) = document_path(&uri) {
+            self.invalidate_check_project(&path);
+        }
         match self.get_document(&uri) {
-            Some(text) if is_soli_code(&uri) => self.index_buffer(&uri, &text),
+            Some(text) if is_soli_code(&uri) => {
+                self.index_buffer(&uri, &text);
+                if let Err(e) = self.publish_diagnostics(uri).await {
+                    log::error!("Error publishing diagnostics: {:?}", e);
+                }
+            }
             Some(_) => {}
             None => {
                 if let Some(path) = document_path(&uri) {
@@ -621,8 +664,14 @@ impl Backend {
                 return Ok(());
             }
             let known = path.as_deref().and_then(|path| self.known_names(path));
+            let check_project = path.as_deref().and_then(|p| self.check_project_for(p));
             // Built before any `.await`: the error type is not `Send`.
-            let diagnostics = diagnostics_for(&text, path.as_deref(), known.as_ref());
+            let diagnostics = diagnostics_for_with_project(
+                &text,
+                path.as_deref(),
+                known.as_ref(),
+                check_project.as_deref(),
+            );
             self.client
                 .publish_diagnostics(uri, diagnostics, None)
                 .await;
@@ -641,10 +690,20 @@ impl Backend {
 /// A file that does not lex or parse has no lint results; the error itself is
 /// the diagnostic. A template's findings are reported on their whole line:
 /// columns in the extracted code are not the template's.
+#[cfg(test)]
 pub(crate) fn diagnostics_for(
     text: &str,
     path: Option<&Path>,
     known: Option<&std::collections::HashSet<String>>,
+) -> Vec<lsp_types::Diagnostic> {
+    diagnostics_for_with_project(text, path, known, None)
+}
+
+pub(crate) fn diagnostics_for_with_project(
+    text: &str,
+    path: Option<&Path>,
+    known: Option<&std::collections::HashSet<String>>,
+    check_project: Option<&crate::check::Project>,
 ) -> Vec<lsp_types::Diagnostic> {
     use tower_lsp_server::ls_types::{Diagnostic, DiagnosticSeverity};
 
@@ -653,6 +712,7 @@ pub(crate) fn diagnostics_for(
         Some(path) => crate::lint_file_with_names(text, &path.to_string_lossy(), known),
         None => crate::lint(text),
     };
+    let has_syntax_error = linted.is_err();
     let mut diagnostics: Vec<Diagnostic> = match linted {
         Err(error) => {
             let mut diagnostic = syntax_error_diagnostic(&error);
@@ -677,6 +737,39 @@ pub(crate) fn diagnostics_for(
             })
             .collect(),
     };
+    // Gradual type diagnostics on `.sl` buffers that parsed cleanly, honoring
+    // `[check] level` in `soli.toml` and per-file `# soli: <level>` pragmas.
+    if !template && !has_syntax_error {
+        let empty = crate::check::Project::default();
+        let project = check_project.unwrap_or(&empty);
+        let report = crate::check::check_source(text, path, project, known, None);
+        for error in &report.errors {
+            if let crate::error::SolilangError::Type(te) = error {
+                diagnostics.push(Diagnostic {
+                    range: warning_range(text, te.span()),
+                    severity: Some(DiagnosticSeverity::ERROR),
+                    message: te.to_string(),
+                    code: te
+                        .code()
+                        .map(|c| lsp_types::NumberOrString::String(c.to_string())),
+                    source: Some("soli-check".to_string()),
+                    ..Default::default()
+                });
+            }
+        }
+        for warning in &report.warnings {
+            diagnostics.push(Diagnostic {
+                range: warning_range(text, warning.span()),
+                severity: Some(DiagnosticSeverity::WARNING),
+                message: warning.to_string(),
+                code: warning
+                    .code()
+                    .map(|c| lsp_types::NumberOrString::String(c.to_string())),
+                source: Some("soli-check".to_string()),
+                ..Default::default()
+            });
+        }
+    }
     // `@x` the view reads and nothing that renders it sets (#820): it reads
     // nil. Only where the view can be judged (see `view_ivars`).
     if let (true, Some(path)) = (template, path) {

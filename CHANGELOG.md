@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 ### Added
-- **Schema-aware LSP (`soli lsp`) for models, state machines, named routes, and chained receivers.**
+- **Gradual type checking in `soli lsp` and schema-aware models, state machines, named routes, and chained receivers.**
+  - `soli lsp` now publishes live gradual type diagnostics (`source: "soli-check"`) on `.sl` files via a cached per-app `check::Project` (refreshed on save / watched-file changes), honoring `[check] level = "off" | "loose" | "standard" | "strict"` in `soli.toml` and per-file `# soli: <level>` pragmas without flagging named route helpers or unsaved neighbour buffers.
   - `ProjectIndex` now indexes model schema DSLs (`column` validated against `COLUMN_TYPES`, `enum_field(:field, EnumClass)`, `value_field(:field, ValueObj)`, `translate`, `validates`, `state_machine` events `ev`/`ev!`/`can_ev?` + `snake_case` state predicates, `has_and_belongs_to_many`, `has_one_attached`, `has_many_attached`) with target types for `belongs_to` / `has_one` (instance) and `has_many` (chainable model query).
   - Named route helpers (`*_path` / `*_url`) declared in `config/routes.sl` (3rd positional arg / `name:`, `resources` including nested resources, and `namespace` / `middleware` / `member` / `collection` / `openapi` blocks) are indexed globally for completions, hover, and go-to-definition; generated symbols refuse LSP rename.
   - Member completions, hover, and go-to-definition now follow chained receivers (`post.author.`, `post.title.`, `post.comments.`, `Post.published.`, `Post.where(…).`, `post_path(1).`, plus `let`/`var`/`const` local bindings) up to 8 steps deep.
