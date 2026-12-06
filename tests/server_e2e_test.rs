@@ -1769,8 +1769,8 @@ fn metrics_endpoint_serves_prometheus_text_to_loopback() {
 }
 
 /// A page whose footer reads `clock` bare renders on the VM in production,
-/// and `SOLI_ENGINE_LOG=1` names, once, each template the interpreter renders
-/// and why. In a compiled view the bare `clock` used to be the function
+/// and so do its small row partial and layout: `SOLI_ENGINE_LOG=1` names no
+/// template the interpreter renders. In a compiled view the bare `clock` used to be the function
 /// itself: `clock - started` raised, every request rendered the page a second
 /// time on the tree-walker, and the log said nothing about any of it.
 #[test]
@@ -1837,28 +1837,9 @@ fn a_bare_clock_view_renders_on_the_vm_and_the_engine_log_names_the_rest() {
     let check = std::fs::read_to_string(&check_path).unwrap_or_default();
     assert!(check.contains("home/timing.html.slv: same"), "{check}");
     assert!(!check.contains("render failed"), "{check}");
+    // Every template renders on the VM, however small: the log names none.
     let log = std::fs::read_to_string(&stderr_path).expect("server stderr");
-    assert!(
-        log.contains(
-            "[soli engine] view 'home/_row.html.slv' renders on the interpreter: \
-             too small to gain from the VM"
-        ),
-        "{log}"
-    );
-    assert!(
-        log.contains(
-            "[soli engine] layout 'layouts/application.html.slv' renders on the interpreter: \
-             too small to gain from the VM"
-        ),
-        "{log}"
-    );
-    // Once, for two requests; and nothing about the view the VM renders.
-    assert_eq!(
-        log.matches("layouts/application.html.slv").count(),
-        1,
-        "{log}"
-    );
-    assert!(!log.contains("home/timing.html.slv"), "{log}");
+    assert!(!log.contains("renders on the interpreter"), "{log}");
 }
 
 /// A list page whose rows are includes, served in production. Each include

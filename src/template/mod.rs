@@ -99,18 +99,18 @@ struct IncludeCache {
 type IncludeNames = HashMap<Box<str>, Rc<IncludeEntry>, ahash::RandomState>;
 
 /// What an include name resolves to, worked out once per thread.
-struct IncludeEntry {
+pub(crate) struct IncludeEntry {
     /// The app/views-relative name: `components/card`, `posts/_row`.
-    resolved_name: String,
-    path: Arc<PathBuf>,
+    pub(crate) resolved_name: String,
+    pub(crate) path: Arc<PathBuf>,
     /// `path` as the renderer's error messages print it.
     path_str: String,
-    nodes: Arc<Vec<parser::TemplateNode>>,
-    is_component: bool,
-    markdown: bool,
+    pub(crate) nodes: Arc<Vec<parser::TemplateNode>>,
+    pub(crate) is_component: bool,
+    pub(crate) markdown: bool,
     /// The template reads its data hash whole ([`reads_its_data`]), so the
     /// controller's `@ivars` must be entries of it, not only names in scope.
-    reads_data: bool,
+    pub(crate) reads_data: bool,
 }
 
 /// Whether a template reads its data hash as a whole rather than name by
@@ -245,7 +245,7 @@ pub struct TemplateCache {
 /// rule (partials get a `_` prefix; components resolve under `components/`
 /// verbatim) and the dev-bar label / span kind.
 #[derive(Clone, Copy)]
-enum IncludeKind {
+pub(crate) enum IncludeKind {
     Partial,
     Component,
 }
@@ -814,7 +814,11 @@ impl TemplateCache {
     /// Resolve an include once per thread: name, path, parsed nodes and the
     /// facts about them every render of it asks again. Failures are not kept,
     /// so a missing partial is looked for afresh, as before.
-    fn include_entry(&self, name: &str, kind: IncludeKind) -> Result<Rc<IncludeEntry>, String> {
+    pub(crate) fn include_entry(
+        &self,
+        name: &str,
+        kind: IncludeKind,
+    ) -> Result<Rc<IncludeEntry>, String> {
         let generation = INCLUDE_GENERATION.load(std::sync::atomic::Ordering::Acquire);
         let is_component_kind = matches!(kind, IncludeKind::Component);
         let found = INCLUDES.with(|includes| {
@@ -3168,14 +3172,14 @@ mod tests {
         let body = "[<%- csrf_field() %>]\
                     <%- form_with(nil, {\"url\": \"/x\"}) do |f| -%><%- f.label(\"title\") %><%- end -%>";
         let looped = format!("<% for i in [1] %>{body}<% end %>");
-        // Compiled: its `f.open()` runs on the VM. The plain page does not.
+        // Both compile: every view renders on the VM, the plain one too.
         let compiles = |source: &str| -> Result<bool, String> {
             Ok(
                 vm_template::VmTemplate::compile_for_serve(&parser::parse_template(source)?)
                     .is_ok(),
             )
         };
-        assert!(compiles(&looped)? && !compiles(body)?);
+        assert!(compiles(&looped)? && compiles(body)?);
         fs::write(views.join("plain.html.slv"), body)?;
         fs::write(views.join("looped.html.slv"), looped)?;
 

@@ -50,6 +50,10 @@ pub struct VmTemplate {
     /// parameters: the bytecode reads each as a global and calls it where it
     /// is read bare (see [`VmTemplate::bare_call_unresolved`]).
     bare_calls: Vec<String>,
+    /// Whether it calls `defined` or `const_get`, which read the scope it is
+    /// rendered in (`Vm::tree_walk_env`): it is not entered as a frame of
+    /// another template's render ([`component_frame`]).
+    asks_scope: bool,
     /// Whether the function returns the variables the view assigned (see
     /// [`VmTemplate::render`]).
     exports: bool,
@@ -63,12 +67,11 @@ pub struct Rendered {
 }
 
 impl VmTemplate {
-    /// What serve renders on the VM: `compile`, for a template that does
-    /// enough work to gain from it (`worth_compiling`).
+    /// What serve renders on the VM: every template, however small. (A view
+    /// with few dynamic parts used to stay on the tree-walker: a component
+    /// rendered on a VM of its own cost more than it saved. A component is
+    /// now a frame of the page's render, [`component_frame`].)
     pub fn compile_for_serve(nodes: &[TemplateNode]) -> Result<Self, String> {
-        if !worth_compiling(nodes) {
-            return Err("too small to gain from the VM".to_string());
-        }
         Self::compile(nodes)
     }
 
@@ -142,11 +145,16 @@ impl VmTemplate {
         // bare-call builtins kept as globals are called by the compiler.
         let free_names = Rc::new(params.iter().cloned().collect::<HashSet<String>>());
         let proto = compile_function(&body, &params, None, Some(free_names))?;
+        let asks_scope = params
+            .iter()
+            .chain(&bare_calls)
+            .any(|name| name == "defined" || name == "const_get");
         Ok(Self {
             closure: Value::VmClosure(Rc::new(VmClosure::new(proto, Vec::new()))),
             params,
             free_reads,
             bare_calls,
+            asks_scope,
             exports,
         })
     }
@@ -653,6 +661,111 @@ pub(crate) fn render_component_block(
     unsafe { &*rendering }.render_partial(&path, &data)
 }
 
+/// A component's compiled function and the arguments it is called with.
+pub(crate) type ComponentCall = (Rc<VmClosure>, Vec<Value>);
+
+/// A `component "name" do … end` that the VM rendering the page enters as a
+/// frame of that render: the component's compiled function and its
+/// arguments, its output written straight to the page's buffer. A component
+/// rendered through [`render_component_block`] took a VM of its own, a
+/// nested run of the dispatch loop and a page of its own, copied into the
+/// caller's: a page of 50 small components spent 12 % more than with them on
+/// the tree-walker.
+///
+/// `None` when the component takes [`render_component_block`]: the view log,
+/// the metrics, the dev prop warnings, a span log or `SOLI_VM_VIEWS_CHECK`
+/// watch includes there; a component class, a Markdown template, one that
+/// does not compile, asks about its scope (`defined`), or whose free names do
+/// not all bind are rendered there too.
+pub(crate) fn component_frame(
+    vm: &Vm,
+    name: &Value,
+    props: &Value,
+    content: &Value,
+) -> Result<Option<ComponentCall>, String> {
+    use crate::interpreter::value::{HashKey, HashPairs};
+    if !enabled()
+        || check_enabled()
+        || crate::serve::view_log::is_enabled()
+        || crate::serve::template_warnings::is_enabled()
+        || crate::metrics::metrics_enabled()
+        || crate::serve::span_log::is_enabled()
+    {
+        return Ok(None);
+    }
+    let Some(names) = vm.template_names.as_ref() else {
+        return Ok(None);
+    };
+    let Value::String(name) = name else {
+        return Ok(None);
+    };
+    let rendering = RENDERING_CACHE.with(|c| c.get());
+    if rendering.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: as in `render_component_block`: set by `render_view` from a
+    // `&TemplateCache` that outlives the render, read only on this thread.
+    let cache = unsafe { &*rendering };
+    let path: std::borrow::Cow<str> = if name.contains('/') || name.contains('.') {
+        name.as_str().into()
+    } else {
+        format!("components/{name}").into()
+    };
+    let entry = cache.include_entry(&path, crate::template::IncludeKind::Partial)?;
+    if !entry.is_component
+        || entry.markdown
+        || crate::interpreter::builtins::template::get_view_helper(
+            &crate::template::component_class_name(&entry.resolved_name),
+        )
+        .is_some_and(|helper| matches!(helper, Value::Class(_)))
+    {
+        return Ok(None);
+    }
+    let Some(compiled) = compiled_view(&entry.nodes, false, &entry.path, cache) else {
+        return Ok(None);
+    };
+    if compiled.asks_scope {
+        return Ok(None);
+    }
+    let mut map = HashPairs::default();
+    if let Value::Hash(props) = props {
+        for (k, v) in props.borrow().iter() {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    map.insert(HashKey::String("content".into()), content.clone());
+    // The controller's `@ivars`, as `render_include` gives them: entries of
+    // a template that reads its data whole, names past the data otherwise.
+    let controller = crate::interpreter::builtins::template::current_controller_instance();
+    let inherited = match controller {
+        Some(controller) if entry.reads_data => {
+            crate::interpreter::builtins::template::inherit_controller_fields(
+                &mut map,
+                &controller.borrow(),
+            );
+            None
+        }
+        controller => controller,
+    };
+    let data = Value::Hash(Rc::new(RefCell::new(map)));
+    if compiled
+        .bare_call_unresolved(&data, inherited.as_ref(), names, vm.globals.as_map())
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let strict = !crate::interpreter::executor::template_lenient_vars_enabled();
+    let args = match compiled.bind(&data, inherited.as_ref(), &[], names, strict) {
+        Ok(args) => args,
+        Err(Unbound::Missing(_)) => return Ok(None),
+        Err(Unbound::Failed(message)) => return Err(message),
+    };
+    let Value::VmClosure(closure) = &compiled.closure else {
+        return Ok(None);
+    };
+    Ok(Some((closure.clone(), args)))
+}
+
 /// `<%= render "name" %>` (`Op::TemplatePartial`), as the renderer's
 /// `TemplateNode::Partial` arm does it: the name is resolved by
 /// `render_partial` (the `_` prefix, `components/` left clean), and `data` is
@@ -681,50 +794,6 @@ pub(crate) fn render_partial_block(name: &Value, data: &Value) -> Result<String,
     // thread, inside that render.
     unsafe { &*rendering }.render_partial(name, data)
 }
-
-/// Whether a template does enough work for the VM to pay: a loop, or at least
-/// [`MIN_DYNAMIC_NODES`] dynamic nodes. A render on the VM has a fixed cost
-/// that a template with two `yield`s never earns back: a page of 50 such
-/// components took 8% more CPU with them compiled.
-fn worth_compiling(nodes: &[TemplateNode]) -> bool {
-    fn count(nodes: &[TemplateNode], dynamic: &mut usize) -> bool {
-        for node in nodes {
-            match node {
-                TemplateNode::For { .. } => return true,
-                TemplateNode::Literal(_) => {}
-                TemplateNode::If {
-                    body, else_body, ..
-                } => {
-                    *dynamic += 1;
-                    if count(body, dynamic) {
-                        return true;
-                    }
-                    if let Some(else_body) = else_body {
-                        if count(else_body, dynamic) {
-                            return true;
-                        }
-                    }
-                }
-                TemplateNode::ContentFor { body, .. }
-                | TemplateNode::FormWith { body, .. }
-                | TemplateNode::Component { body, .. } => {
-                    *dynamic += 1;
-                    if count(body, dynamic) {
-                        return true;
-                    }
-                }
-                _ => *dynamic += 1,
-            }
-        }
-        false
-    }
-    let mut dynamic = 0;
-    count(nodes, &mut dynamic) || dynamic >= MIN_DYNAMIC_NODES
-}
-
-/// See [`worth_compiling`]. The VM saves ~35 ns per expression over the
-/// tree-walker and costs ~0.2 µs more per render under serve.
-const MIN_DYNAMIC_NODES: usize = 8;
 
 /// The name of its own the template passes to `defined` or `const_get`, or
 /// one it computes: they read the scope the template is given, where what it
@@ -1048,30 +1117,21 @@ pub fn render_layout(
     render_on_vm(nodes, data, None, env, cache, path, Some(page))
 }
 
-fn render_on_vm(
+/// `nodes` compiled for this thread (once), or `None` when it renders on the
+/// tree-walker; why is logged once under `SOLI_ENGINE_LOG`.
+fn compiled_view(
     nodes: &Arc<Vec<TemplateNode>>,
-    data: &Value,
-    inherited: Option<&Rc<RefCell<Instance>>>,
-    env: &Rc<RefCell<crate::interpreter::environment::Environment>>,
-    cache: &crate::template::TemplateCache,
+    layout: bool,
     path: &std::path::Path,
-    page: Option<&mut String>,
-) -> ViewRender {
-    let layout = page.is_some();
-    // A render does not suspend its request (`serve::coroutine`).
-    #[cfg(not(target_arch = "wasm32"))]
-    let _no_yield = crate::serve::coroutine::NoYield::enter();
-    if !enabled() {
-        check_log("[vm-views] off");
-        return ViewRender::TreeWalker(None);
-    }
+    cache: &crate::template::TemplateCache,
+) -> Option<Rc<VmTemplate>> {
     let key = (Arc::as_ptr(nodes) as usize, layout);
-    let compiled = COMPILED.with(|compiled_views| {
+    COMPILED.with(|compiled_views| {
         let mut compiled_views = compiled_views.borrow_mut();
         if let Some((_, compiled)) = compiled_views.get(&key) {
             return compiled.clone();
         }
-        let compiled = if layout && worth_compiling(nodes) {
+        let compiled = if layout {
             VmTemplate::compile_layout(nodes)
         } else {
             VmTemplate::compile_for_serve(nodes)
@@ -1091,8 +1151,27 @@ fn render_on_vm(
         };
         compiled_views.insert(key, (nodes.clone(), compiled.clone()));
         compiled
-    });
-    let Some(compiled) = compiled else {
+    })
+}
+
+fn render_on_vm(
+    nodes: &Arc<Vec<TemplateNode>>,
+    data: &Value,
+    inherited: Option<&Rc<RefCell<Instance>>>,
+    env: &Rc<RefCell<crate::interpreter::environment::Environment>>,
+    cache: &crate::template::TemplateCache,
+    path: &std::path::Path,
+    page: Option<&mut String>,
+) -> ViewRender {
+    let layout = page.is_some();
+    // A render does not suspend its request (`serve::coroutine`).
+    #[cfg(not(target_arch = "wasm32"))]
+    let _no_yield = crate::serve::coroutine::NoYield::enter();
+    if !enabled() {
+        check_log("[vm-views] off");
+        return ViewRender::TreeWalker(None);
+    }
+    let Some(compiled) = compiled_view(nodes, layout, path, cache) else {
         return ViewRender::TreeWalker(None);
     };
     // What the view assigned, where its layout reads it.
@@ -1286,7 +1365,7 @@ pub(crate) fn copy_worker_globals() -> Option<ahash::AHashMap<String, Value>> {
 /// data and the pool generation it was made in.
 struct ViewVm {
     vm: Vm,
-    names: ahash::AHashMap<String, Value>,
+    names: Rc<ahash::AHashMap<String, Value>>,
     generation: u64,
 }
 
@@ -1357,6 +1436,8 @@ impl ViewVm {
         // dies with "Undefined variable '_form_safe_url'" and every later
         // request pays a failed VM render before the tree-walker.
         install_form_builder_globals(vm.globals.as_map_mut(), &names);
+        let names = Rc::new(names);
+        vm.template_names = Some(names.clone());
         Box::new(ViewVm {
             vm,
             names,
@@ -2169,8 +2250,8 @@ mod tests {
         Ok(())
     }
 
-    /// A loop whose body is a form, or a `<%= render %>` tag, is worth
-    /// compiling. A form on its own is not: the size threshold is unchanged.
+    /// A loop whose body is a form, or a `<%= render %>` tag, compiles for
+    /// serve; so does a form on its own, as every view does.
     #[test]
     fn a_loop_holding_a_form_or_a_render_tag_compiles_for_serve(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -2187,7 +2268,7 @@ mod tests {
         let tiny = parse_template(
             "<% form_with(null, {\"url\": \"/x\", \"method\": \"get\"}) do %><%= item %><% end %>",
         )?;
-        assert!(VmTemplate::compile_for_serve(&tiny).is_err());
+        assert!(VmTemplate::compile_for_serve(&tiny).is_ok());
         Ok(())
     }
 

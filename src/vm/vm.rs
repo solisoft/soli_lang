@@ -242,6 +242,10 @@ pub struct Vm {
     /// interpreter's, for the render in progress. A helper that reads a name
     /// its closure lacks finds it there, as when the tree-walker renders.
     pub tree_walk_env: Option<Rc<RefCell<crate::interpreter::environment::Environment>>>,
+    /// A view VM's names past a template's data (builtins, view helpers):
+    /// what a component entered as a frame of the render binds its free
+    /// names to (`vm_template::component_frame`). `None` off the view pool.
+    pub template_names: Option<Rc<ahash::AHashMap<String, Value>>>,
     /// Handlers moved off the VM on this worker — skip VM for these and use
     /// interpreter directly. The VM refused them, failed where the
     /// tree-walker's re-run then succeeded, or failed after a durable write
@@ -810,6 +814,7 @@ impl Vm {
             template_content_before: None,
             tree_walk_functions: false,
             tree_walk_env: None,
+            template_names: None,
             failed_handlers: ahash::AHashSet::new(),
             return_depth: 0,
             check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
@@ -5892,6 +5897,31 @@ impl Vm {
                     let props = self.stack.pop().unwrap();
                     let name = self.stack.pop().unwrap();
                     let span = self.current_span();
+                    // Entered as a frame of this render, writing to this
+                    // page, when it can be: its value is dropped, the
+                    // `nil` beneath it is the op's.
+                    if let Some((closure, args)) =
+                        crate::template::vm_template::component_frame(self, &name, &props, &content)
+                            .map_err(|e| RuntimeError::new(e, span))?
+                    {
+                        self.stack.push(Value::Null);
+                        let argc = args.len();
+                        self.stack.push(Value::VmClosure(closure.clone()));
+                        self.stack.extend(args);
+                        let stack_base = self.stack.len() - argc - 1;
+                        self.ensure_call_depth(&closure.proto, span)?;
+                        let mut frame = CallFrame::new(
+                            closure,
+                            stack_base,
+                            self.iter_stack.len(),
+                            None,
+                            positional_supplied_mask(argc),
+                        );
+                        frame.on_return = FrameReturn::Discard;
+                        self.frames.push(frame);
+                        self.debug_entered();
+                        continue;
+                    }
                     let html = crate::template::vm_template::render_component_block(
                         &name, &props, content,
                     )

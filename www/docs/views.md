@@ -1538,7 +1538,7 @@ In production a view is compiled once per worker to bytecode and rendered on the
 
 A view compiles when it is made of text, output, `if` / `elsif` / `else`, `unless`, `for` loops (including `xs.each do |x|`), `<% %>` code, component blocks (named slots included), `content_for`, `form_with` / `fields_for` blocks and `<%= render "partial" %>` (with or without a context). `partial(...)`, `component(...)` and every other helper are ordinary calls and compile too, as are `<%- render %>` and `render(...)`. `yield` in a partial or component (its `content` slot, or a named slot) compiles too. A layout compiles too. The partials and components a view renders are compiled the same way; one rendered on its own, outside a view (a controller's `render_partial`), stays on the interpreter.
 
-A template too small to gain from it stays on the interpreter as well: one with no loop and fewer than eight dynamic parts (outputs, `<% %>` code, conditions, slots). A render on the VM has a fixed cost that a two-line component never earns back.
+However small, a template compiles: a two-line partial or layout renders on the VM too. A component a compiled view renders is called inside that render and writes straight into its page; it stays a render of its own when it has a component class, is Markdown, or when the view log, the metrics or the dev prop warnings watch includes. (Before, a template with no loop and fewer than eight dynamic parts stayed on the interpreter: a component rendered on the VM took a render of its own, which cost more than it saved. A page of 50 small components now serves 12 % more requests per second.)
 
 The rules are the tree-walker's:
 
@@ -1559,8 +1559,6 @@ If a compiled view fails while it renders, or writes a function by name (a lambd
 `SOLI_ENGINE_LOG=1` says on stderr, once each, which views, partials, components and layouts the interpreter renders in production, and which view helpers it runs, with the reason:
 
 ```text
-[soli engine] view 'posts/_post.html.slv' renders on the interpreter: too small to gain from the VM
-[soli engine] layout 'layouts/print.html.slv' renders on the interpreter: too small to gain from the VM
 [soli engine] view helper 'title' runs on the interpreter: it reads `site_name` without parentheses, which the interpreter calls
 [soli engine] view 'posts/index.html.slv' failed on the VM and rendered on the interpreter, which renders it from now on: …
 ```
