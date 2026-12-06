@@ -12,7 +12,6 @@
 #   es                es-client (git)
 #   solidb-driver     solidb-client (git; crates.io's 0.7.0 is not that code)
 #   pdf               soli-pdf, which vendors a patched printpdf
-#   codegraph         soli-codegraph (path crate, not published)
 #   office            left out while calamine 0.36 needed a vendored patch for
 #                     zip 9; calamine 0.38 builds on zip 9 from crates.io, so
 #                     it can come back once a dry run here confirms it
@@ -38,8 +37,8 @@ import re, sys
 path = sys.argv[1]
 text = open(path).read()
 
-dropped_features = ["codegraph", "solidb-driver", "office", "pdf", "eui", "es", "eui-desktop"]
-dropped_deps = ["solidb-client", "soli-pdf", "soli-codegraph", "eui-proto", "eui-client",
+dropped_features = ["solidb-driver", "office", "pdf", "eui", "es", "eui-desktop"]
+dropped_deps = ["solidb-client", "soli-pdf", "eui-proto", "eui-client",
                 "eui-score", "es-client", "calamine", "cms"]
 
 # Remove them from the `default` and `full` lists.
@@ -88,7 +87,7 @@ fi
 
 cd "$stage"
 echo "Staged in $stage"
-grep -nE 'git *=|path *= *"(pdf|codegraph|vendor)' Cargo.toml && {
+grep -nE 'git *=|path *= *"(pdf|vendor)' Cargo.toml && {
     echo "error: staged manifest still has unpublishable dependencies" >&2
     exit 1
 }

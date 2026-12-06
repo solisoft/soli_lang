@@ -47,7 +47,7 @@ impl DbError {
                     "Database adapter `{feature}` is not compiled into this soli binary. \
                      Rebuild with `--features {feature}` (or `sql` for both Postgres and MySQL). \
                      Slim SoliDB-only example: cargo install --path . --locked \
-                     --no-default-features --features embedding,llm,codegraph. \
+                     --no-default-features --features embedding,llm. \
                      See Cargo.toml [features]."
                 )
             }

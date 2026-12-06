@@ -6,9 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # `cfg_attr(<feature>, ignore = "…")` is a test of another build: the reason is
 # enough.
-bad=$(grep -rnE '^ *#\[ignore' --include=*.rs src crates tests pdf yaml codegraph \
+bad=$(grep -rnE '^ *#\[ignore' --include=*.rs src crates tests pdf yaml \
   | grep -vE 'ignore *= *"[^"]*\(#[0-9]+\)"' || true)
-bad+=$(grep -rnE '^ *#\[cfg_attr\(.*ignore *\)' --include=*.rs src crates tests pdf yaml codegraph || true)
+bad+=$(grep -rnE '^ *#\[cfg_attr\(.*ignore *\)' --include=*.rs src crates tests pdf yaml || true)
 if [[ -n $bad ]]; then
   echo "ignored tests without a reason and a card number:" >&2
   echo "$bad" >&2

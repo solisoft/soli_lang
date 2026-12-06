@@ -1,7 +1,7 @@
 name: Cargo cache
 description: >
   Swatinem/rust-cache, keeping the workspace crates (crates/*, the root
-  package, pdf, yaml, codegraph) as well as the dependencies, with source
+  package, pdf, yaml) as well as the dependencies, with source
   mtimes set so Cargo reuses exactly the crates whose sources did not change.
   See scripts/ci/restore_source_mtimes.sh.
 

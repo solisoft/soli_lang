@@ -7,7 +7,6 @@ description = "Semantic code graph builder, SolidB sync, and graph RAG query eng
 
 [features]
 default = []
-codegraph = ["dep:soli-codegraph"]
 embedding = ["soli-ai/embedding"]
 
 [dependencies]
@@ -16,7 +15,6 @@ md-5 = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 soli-ai = { path = "../soli-ai" }
-soli-codegraph = { path = "../../codegraph", optional = true }
 soli-core = { path = "../soli-core" }
 soli-platform = { path = "../soli-platform" }
 soli-solidb = { path = "../soli-solidb" }

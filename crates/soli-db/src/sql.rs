@@ -33,7 +33,7 @@ fn feature_missing(adapter: &str) -> String {
         "SQL adapter `{adapter}` is not compiled into this soli binary. \
          Rebuild with `--features {adapter}` (or `sql` for every SQL backend). \
          Example: cargo install --path . --locked --no-default-features \
-         --features embedding,llm,codegraph,{adapter}"
+         --features embedding,llm,{adapter}"
     )
 }
 

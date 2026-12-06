@@ -23,7 +23,6 @@ members = [
     "crates/soli-xml",
     "yaml",
     "pdf",
-    "codegraph",
 ]
 exclude = ["edge", "fuzz"]
 
@@ -70,7 +69,6 @@ path = "src/main.rs"
 default = [
     "embedding",
     "llm",
-    "codegraph",
     "paseto",
     "postgres",
     "mysql",
@@ -90,7 +88,6 @@ default = [
 full = [
     "embedding",
     "llm",
-    "codegraph",
     "paseto",
     "postgres",
     "mysql",
@@ -110,11 +107,6 @@ embedding = ["soli-ai/embedding", "soli-graph/embedding"]
 # LLM text completion via an OpenAI-compatible chat/completions endpoint
 # (crates/soli-ai/src/generation.rs, exposed to Soli as the `llm_generate` builtin).
 llm = ["soli-ai/llm"]
-# Multi-language code-graph extraction (`soli graph build` on non-Soli repos).
-# Pulls tree-sitter + grammar crates (compiled C, ~+8-10MB). On by default so a
-# normal install works out of the box; drop it (`--no-default-features` set) for
-# a lean standalone runtime that never indexes foreign codebases.
-codegraph = ["soli-graph/codegraph"]
 # Native SoliDB driver transport for the model layer (src/solidb_driver.rs),
 # switched on at runtime with SOLI_DB_DRIVER=1. In the default set: it used to
 # be off because `solidb-client` was a path dependency on a sibling checkout,

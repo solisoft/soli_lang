@@ -282,7 +282,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check
-        run: cargo check --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --exclude soli-codegraph --all-targets
+        run: cargo check --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --all-targets
 
       # Runs the unit tests, which is where the Windows-specific code lives:
       # LockFileEx single-instance locking, job objects, and owner-only
@@ -295,7 +295,7 @@ jobs:
       # of work, and a red job nobody can act on is worse than a narrow green
       # one that actually gates something.
       - name: Unit tests
-        run: cargo test --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --exclude soli-codegraph --lib
+        run: cargo test --locked --workspace --exclude soli-pdf --exclude printpdf --exclude soli-yaml --lib
 
   clippy:
     if: "${{ !(github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'chore: bump version to v')) }}"
