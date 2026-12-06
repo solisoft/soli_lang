@@ -424,6 +424,10 @@ mod tests {
     fn prelude_names_match_the_preludes() {
         assert_eq!(PRELUDE_NAMES.len(), SOLI_PRELUDES.len());
         for (source, written) in SOLI_PRELUDES.iter().zip(PRELUDE_NAMES) {
+            if source.is_empty() {
+                // Feature-gated prelude omitted in this build (e.g. `mail`).
+                continue;
+            }
             let parsed = prelude_names(source);
             assert!(!parsed.is_empty(), "a prelude no longer parses");
             assert_eq!(

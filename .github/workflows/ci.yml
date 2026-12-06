@@ -339,11 +339,11 @@ jobs:
       - name: Check slim binary profiles (core, web)
         # Keep the slim production profiles warning- and error-free across all
         # targets (lib, bin, and tests) so cfg gates never silently bitrot.
-        env:
-          RUSTFLAGS: "-D warnings"
+        # Uses `clippy -- -D warnings` rather than `RUSTFLAGS="-D warnings"` so
+        # dependency artifacts stay shared with the cargo cache.
         run: |
-          cargo check --locked --no-default-features --features core --all-targets
-          cargo check --locked --no-default-features --features web --all-targets
+          cargo clippy --locked --no-default-features --features core --all-targets -- -D warnings
+          cargo clippy --locked --no-default-features --features web --all-targets -- -D warnings
 
       # Warnings are not denied for the PDF engine yet — the crate has a
       # backlog of pre-existing lints — so this reports without gating until

@@ -231,3 +231,8 @@ src/serve/eui/engraver.rs RUNNING
 
 # The text of a line the Worker's console has not taken yet: one console for everything the thread prints, as stdout is
 crates/soli-platform/src/log.rs PENDING
+
+# Immutable empty FieldLayout singleton and monotonic VM globals epoch counter:
+# per-thread runtime invariants, never request state.
+crates/soli-core/src/interpreter/value.rs EMPTY
+src/vm/global_cache.rs NEXT_EPOCH

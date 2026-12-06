@@ -139,7 +139,11 @@ impl Interpreter {
     /// `Metrics`, `Mock`) whose names are absent from `needed`.
     pub(crate) fn new_for_script(needed: Option<&std::collections::HashSet<String>>) -> Self {
         crate::install_runtime_hooks();
-        let globals = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
+        let globals = Rc::new(RefCell::new(if needed.is_some() {
+            Environment::new()
+        } else {
+            Environment::with_builtins_capacity()
+        }));
         crate::interpreter::builtins::register_builtins_filtered(
             &mut globals.borrow_mut(),
             true,

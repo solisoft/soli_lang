@@ -3271,4 +3271,51 @@ mod spec_file_release_tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn filtered_script_interpreter_matches_full_interpreter_across_engines() {
+        let scripts = [
+            "1 + 1",
+            "print(1 + 2)",
+            "print([1, 2, 3].map { |x| x * 2 }.join(\",\"))",
+            "print(JSON.stringify({\"a\": 1}))",
+            "print(Regex.matches(\"[0-9]+\", \"123\"))",
+            "print(Retry.with_backoff(fn() { 42 }, {\"attempts\": 1}))",
+            "print(DateTime.now().format(\"%Y\").length)",
+            "print(datetime_now() > 0)",
+            "print(const_get(\"JSON\") != null)",
+            "print(defined(\"DateTime\"))",
+        ];
+
+        for source in scripts {
+            let program = parse_and_resolve(source, None).expect("parse script");
+
+            let run_with = |mut interp: interpreter::Interpreter, use_vm: bool| -> String {
+                let cap = interpreter::builtins::StdoutCaptureGuard::start();
+                if use_vm {
+                    let env = interp.environment.clone();
+                    let is_builtin = |name: &str| env.borrow().get(name).is_some();
+                    let module =
+                        vm::Compiler::compile_entry_script_from(&program, None, &is_builtin, None)
+                            .expect("vm compile");
+                    run_compiled_on_vm(&module, &interp).expect("vm exec");
+                } else {
+                    interp.interpret(&program).expect("tree exec");
+                }
+                String::from_utf8(cap.finish()).expect("utf8 stdout")
+            };
+
+            let full_tree = run_with(script_interpreter(), false);
+            let filtered_tree = run_with(script_interpreter_for(&program), false);
+            let full_vm = run_with(script_interpreter(), true);
+            let filtered_vm = run_with(script_interpreter_for(&program), true);
+
+            assert_eq!(
+                filtered_tree, full_tree,
+                "tree-walker mismatch for `{source}`"
+            );
+            assert_eq!(filtered_vm, full_vm, "VM mismatch for `{source}`");
+            assert_eq!(filtered_vm, filtered_tree, "engine mismatch for `{source}`");
+        }
+    }
 }

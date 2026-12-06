@@ -424,6 +424,19 @@ fn register_disabled_feature_class(
 
     let mut native_static_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
     native_static_methods.insert(
+        "new".to_string(),
+        Rc::new(NativeFunction::new_auto_invocable(
+            format!("{class_name}.new"),
+            None,
+            move |_args| {
+                Err(format!(
+                    "{class_name}.new() is not available in this build \
+                     (compiled without the `{feature}` feature; rebuild with --features {feature})"
+                ))
+            },
+        )),
+    );
+    native_static_methods.insert(
         "method_missing".to_string(),
         Rc::new(NativeFunction::new(
             format!("{class_name}.method_missing"),
@@ -524,6 +537,14 @@ pub(crate) fn register_builtins_filtered(
     include_test_builtins: bool,
     needed: Option<&HashSet<String>>,
 ) {
+    // Fast path: a script with zero global identifier references (e.g.
+    // `soli -e '1 + 1'`, pure arithmetic/data expressions) cannot read any
+    // global binding at runtime, so skip all builtin registration and avoid
+    // faulting in dozens of unused subsystem `.text`/`.rodata` pages.
+    if needed.is_some_and(|set| set.is_empty()) {
+        return;
+    }
+
     // ===== Core I/O functions =====
 
     // print(...) - Print values to stdout (auto-resolves Futures)
@@ -765,7 +786,12 @@ pub(crate) fn register_builtins_filtered(
     }
 
     // Register JSON class (replaces json_parse and json_stringify functions)
-    json::register_json_class(env);
+    if wants(
+        needed,
+        &["JSON", "json_parse", "json_script", "json_stringify"],
+    ) {
+        json::register_json_class(env);
+    }
 
     // Register Image class
     if wants(needed, &["Image"]) {
@@ -795,7 +821,9 @@ pub(crate) fn register_builtins_filtered(
     }
 
     // Register Xml, XmlNode and XmlDocument (parser, builder, c14n)
-    xml::register_xml_builtins(env);
+    if wants(needed, &["Xml", "XmlDocument", "XmlNode", "XmlReader"]) {
+        xml::register_xml_builtins(env);
+    }
 
     // Register X509 class (certificate public-key extraction for SAML)
     if wants(needed, &["X509"]) {
@@ -803,16 +831,24 @@ pub(crate) fn register_builtins_filtered(
     }
 
     // Register TCP class (`TCP.check`: connect-only port probe, SSRF-guarded)
-    tcp::register_tcp_builtins(env);
+    if wants(needed, &["TCP"]) {
+        tcp::register_tcp_builtins(env);
+    }
 
     // Register Deflate class (raw DEFLATE for the SAML HTTP-Redirect binding)
-    deflate::register_deflate_builtins(env);
+    if wants(needed, &["Deflate"]) {
+        deflate::register_deflate_builtins(env);
+    }
 
     // Register Hex class (hex<->bytes bridge between Crypto.* and Base64)
-    hex::register_hex_class(env);
+    if wants(needed, &["Hex"]) {
+        hex::register_hex_class(env);
+    }
 
     // Register Encoding class (charset decode/encode: Latin-1, etc. <-> UTF-8)
-    encoding::register_encoding_class(env);
+    if wants(needed, &["Encoding"]) {
+        encoding::register_encoding_class(env);
+    }
 
     // Register Url class (parse/build/join/query params without string surgery)
     if wants(needed, &["Url"]) {
@@ -885,25 +921,77 @@ pub(crate) fn register_builtins_filtered(
     }
 
     // Register streaming/SSE builtins (sse / stream) + the StreamOut emitter.
-    streaming::register_streaming_builtins(env);
+    if wants(
+        needed,
+        &[
+            "sse",
+            "sse_broadcast",
+            "sse_subscribe",
+            "sse_subscribers",
+            "stream",
+            "Channel",
+        ],
+    ) {
+        streaming::register_streaming_builtins(env);
+    }
 
     // Register url_encode/url_decode
-    server::register_server_builtins(env);
+    if wants(
+        needed,
+        &[
+            "url_encode",
+            "url_decode",
+            "broadcast",
+            "realtime_bus",
+            "Channel",
+        ],
+    ) {
+        server::register_server_builtins(env);
+    }
 
     // Register WebSocket server functions
-    server::register_websocket_builtins(env);
+    if wants_prefix(needed, &["Channel", "broadcast", "realtime_bus"], "ws_") {
+        server::register_websocket_builtins(env);
+    }
 
     // Register cryptographic functions
-    crypto::register_crypto_builtins(env);
+    if wants(
+        needed,
+        &[
+            "Crypto",
+            "argon2_hash",
+            "argon2_verify",
+            "ed25519_keypair",
+            "hmac",
+            "md5",
+            "password_hash",
+            "password_verify",
+            "secure_compare",
+            "sha256",
+            "sha512",
+            "x25519",
+            "x25519_keypair",
+            "x25519_public_key",
+            "x25519_shared_secret",
+        ],
+    ) {
+        crypto::register_crypto_builtins(env);
+    }
 
     // Register UUID generators (uuid_v4, uuid_v7, UUID class)
-    uuid::register_uuid_builtins(env);
+    if wants(needed, &["UUID", "uuid_v4", "uuid_v7"]) {
+        uuid::register_uuid_builtins(env);
+    }
 
     // Register ULID generator (ulid(), ULID class)
-    ulid::register_ulid_builtins(env);
+    if wants(needed, &["ULID", "ulid"]) {
+        ulid::register_ulid_builtins(env);
+    }
 
     // Register NanoID generator (nanoid(size?, alphabet?), NanoID class)
-    nanoid::register_nanoid_builtins(env);
+    if wants(needed, &["NanoID", "nanoid"]) {
+        nanoid::register_nanoid_builtins(env);
+    }
 
     // Register SoliDB functions
     solidb::register_solidb_builtins(env);
@@ -959,10 +1047,14 @@ pub(crate) fn register_builtins_filtered(
     model::register_model_builtins(env);
 
     // Register dotenv functions
-    dotenv::register_dotenv_builtins(env);
+    if wants(needed, &["dotenv", "dotenv!"]) {
+        dotenv::register_dotenv_builtins(env);
+    }
 
     // Register env functions
-    env::register_env_builtins(env);
+    if wants(needed, &["getenv", "hasenv", "setenv", "unsetenv"]) {
+        env::register_env_builtins(env);
+    }
 
     // Register template functions
     template::register_template_builtins(env);
@@ -997,10 +1089,10 @@ pub(crate) fn register_builtins_filtered(
     // Register datetime functions (helper functions)
     datetime::register_datetime_builtins(env);
 
-    // Register DateTime and Duration classes (`Retry` uses `DateTime.microtime`)
-    if wants(needed, &["DateTime", "Duration", "Retry"]) {
-        datetime_class::register_datetime_and_duration_classes(env);
-    }
+    // Register DateTime and Duration classes. Always registered for non-empty
+    // scripts because a DateTime value returned by a model/helper can invoke
+    // `.format(...)` even when `DateTime` is never named in the script AST.
+    datetime_class::register_datetime_and_duration_classes(env);
 
     // Register I18n class
     if wants(needed, &["I18n"]) {
@@ -1011,8 +1103,12 @@ pub(crate) fn register_builtins_filtered(
     validation::register_validation_builtins(env);
 
     // Register session management builtins
-    session::register_session_builtins(env);
-    flash::register_flash_builtins(env);
+    if wants_prefix(needed, &["csrf_token", "Session"], "session_") {
+        session::register_session_builtins(env);
+    }
+    if wants(needed, &["flash", "flash_now", "flashes"]) {
+        flash::register_flash_builtins(env);
+    }
     permit::register_permit_builtins(env);
 
     // Register Job and Cron classes (SolidB-backed background jobs)
@@ -1021,7 +1117,18 @@ pub(crate) fn register_builtins_filtered(
     }
 
     // Register JWT builtins
-    jwt::register_jwt_builtins(env);
+    if wants(
+        needed,
+        &[
+            "JWT",
+            "jwt_decode",
+            "jwt_decode_unsafe",
+            "jwt_sign",
+            "jwt_verify",
+        ],
+    ) {
+        jwt::register_jwt_builtins(env);
+    }
 
     respond_to::register_respond_to(env);
 
@@ -1111,8 +1218,12 @@ pub(crate) fn register_builtins_filtered(
     if wants(needed, &["ES"]) {
         register_disabled_feature_class(env, "ES", "es");
     }
-    native::register_native_builtins(env);
-    app_links::register_app_links_builtins(env);
+    if wants(needed, &["Native"]) {
+        native::register_native_builtins(env);
+    }
+    if wants(needed, &["AppLinks"]) {
+        app_links::register_app_links_builtins(env);
+    }
     if wants(needed, &["Apns"]) {
         apns::register_apns_builtins(env);
     }
@@ -1134,7 +1245,18 @@ pub(crate) fn register_builtins_filtered(
 
     // Spam defences for form posts: spam_fields, pow_field, spam_check,
     // client_ip and the SpamFilter model.
-    spam::register_spam_builtins(env);
+    if wants(
+        needed,
+        &[
+            "SpamFilter",
+            "client_ip",
+            "pow_field",
+            "spam_check",
+            "spam_fields",
+        ],
+    ) {
+        spam::register_spam_builtins(env);
+    }
 
     // Register security headers builtins
     security_headers::register_security_headers_builtins(env);
@@ -1151,13 +1273,49 @@ pub(crate) fn register_builtins_filtered(
 
     // Register body-size limit (default 8 MiB; raise via set_max_body_size
     // when accepting larger file uploads)
-    body_limit::register_body_limit_builtins(env);
+    if wants(needed, &["max_body_size", "set_max_body_size"]) {
+        body_limit::register_body_limit_builtins(env);
+    }
 
     // Register upload builtins
-    uploads::register_upload_builtins(env);
-    attachments::register_attachment_builtins(env);
-    crate::serve::tus::register(env);
-    crate::live::update::register(env);
+    if wants(
+        needed,
+        &[
+            "__soli_content_type_ext",
+            "__soli_model_stores_field",
+            "apply_uploader_transform",
+            "find_uploaded_file",
+            "get_blob_url",
+            "parse_multipart",
+            "set_solidb_address",
+            "upload_all_to_solidb",
+            "upload_to_solidb",
+            "upload_url",
+            "Model",
+        ],
+    ) {
+        uploads::register_upload_builtins(env);
+    }
+    if wants_prefix(
+        needed,
+        &[
+            "delete_attachment",
+            "direct_upload",
+            "direct_upload_head",
+            "read_attachment",
+            "store_attachment",
+            "Model",
+        ],
+        "__soli_",
+    ) {
+        attachments::register_attachment_builtins(env);
+    }
+    if wants(needed, &["resumable_uploads", "tus_discard", "tus_take"]) {
+        crate::serve::tus::register(env);
+    }
+    if wants(needed, &["live_update", "send_update"]) {
+        crate::live::update::register(env);
+    }
 
     // Register clock builtins (sleep, microtime)
     clock::register_clock_builtins(env);
@@ -1183,11 +1341,15 @@ pub(crate) fn register_builtins_filtered(
 
     // Register cookie builtins (set_cookie) — registered last so they win over
     // any test helpers with the same name (e.g. set_cookie in request_helpers).
-    session::register_cookie_builtins(env);
+    if wants(needed, &["set_cookie", "Cookie"]) {
+        session::register_cookie_builtins(env);
+    }
 
     // Signed/encrypted cookie jar reader (read_cookie); the write side rides
     // set_cookie's options ("signed"/"encrypted") above.
-    cookie_jar::register_cookie_jar_builtins(env);
+    if wants(needed, &["read_cookie", "Cookie"]) {
+        cookie_jar::register_cookie_jar_builtins(env);
+    }
 
     // PASETO v4 tokens (the `Paseto` class: local encrypt/decrypt and public
     // sign/verify, with PASERK-serialized keys). Feature-gated (`paseto`, on
@@ -1457,4 +1619,62 @@ fn register_error_classes(env: &mut Environment) {
         .insert("http_status".to_string(), Value::Int(409));
     env.define("StaleRecord".to_string(), Value::Class(stale_record));
     crate::interpreter::domain::remember_error_classes(domain_error, invariant_violation);
+}
+
+#[cfg(test)]
+mod disabled_feature_stub_tests {
+    use super::*;
+    use crate::interpreter::Interpreter;
+
+    #[test]
+    fn disabled_feature_class_errors_on_static_call_and_instantiation_on_both_engines() {
+        let cases = [
+            "StubFeat.render({})",
+            "StubFeat.new()",
+            "StubFeat.new",
+            "new StubFeat()",
+        ];
+        for source in cases {
+            let tokens = crate::lexer::Scanner::new(source).scan_tokens().unwrap();
+            let program = crate::parser::Parser::new(tokens).parse().unwrap();
+
+            // Tree-walker
+            let mut interp = Interpreter::new();
+            register_disabled_feature_class(
+                &mut interp.global_env().borrow_mut(),
+                "StubFeat",
+                "demo_feat",
+            );
+            let tree_err = interp
+                .interpret(&program)
+                .expect_err(&format!("tree-walker must error on `{source}`"))
+                .to_string();
+            assert!(
+                tree_err.contains("demo_feat") && tree_err.contains("--features demo_feat"),
+                "tree-walker `{source}` error must name feature, got: {tree_err}"
+            );
+
+            // Bytecode VM
+            let env = interp.global_env().clone();
+            let is_builtin = |name: &str| env.borrow().get(name).is_some();
+            let module =
+                crate::vm::Compiler::compile_entry_script_from(&program, None, &is_builtin, None)
+                    .expect("VM must compile disabled-feature call");
+            let mut vm = crate::vm::Vm::new();
+            vm.globals = env
+                .borrow()
+                .get_all_bindings()
+                .into_iter()
+                .collect::<ahash::AHashMap<_, _>>()
+                .into();
+            let vm_err = vm
+                .execute(&module.main)
+                .expect_err(&format!("VM must error on `{source}`"))
+                .to_string();
+            assert!(
+                vm_err.contains("demo_feat") && vm_err.contains("--features demo_feat"),
+                "VM `{source}` error must name feature, got: {vm_err}"
+            );
+        }
+    }
 }
