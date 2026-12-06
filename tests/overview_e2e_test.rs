@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! The `/__soli/` overview, end to end: boots `soli serve` in production
 //! mode on a small app, sends it some traffic, and reads the overview back.
 //!

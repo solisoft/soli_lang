@@ -1622,27 +1622,37 @@ def __mail_send(mail) {
 }
 "#;
 
+static MAILER_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
+    std::sync::OnceLock::new();
+
+fn mailer_program() -> Result<&'static crate::ast::Program, String> {
+    MAILER_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(MAILER_PRELUDE)
+                .scan_tokens()
+                .map_err(|e| format!("mailer prelude lex error: {e}"))?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|e| format!("mailer prelude parse error: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 /// Define the `Mailer`/`Message` prelude classes in `interpreter` if not
 /// already present. Idempotent and cheap to re-call (one env lookup).
 pub fn ensure_prelude(interpreter: &mut crate::interpreter::Interpreter) {
     if interpreter.global_env().borrow().get("Mailer").is_some() {
         return;
     }
-    let tokens = match crate::lexer::Scanner::new(MAILER_PRELUDE).scan_tokens() {
-        Ok(t) => t,
-        Err(e) => {
-            eprintln!("mailer prelude lex error: {e}");
-            return;
-        }
-    };
-    let program = match crate::parser::Parser::new(tokens).parse() {
+    let program = match mailer_program() {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("mailer prelude parse error: {e}");
+            eprintln!("{e}");
             return;
         }
     };
-    if let Err(e) = interpreter.interpret(&program) {
+    if let Err(e) = interpreter.interpret(program) {
         eprintln!("mailer prelude execute error: {e}");
         return;
     }

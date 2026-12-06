@@ -768,6 +768,17 @@ pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result
     result
 }
 
+/// Unified non-server application boot: loads `.env` / `.env.{APP_ENV}`,
+/// initializes the cached database configuration (`Model` layer), and boots
+/// locale files + `config/application.sl` locale settings. Shared by
+/// `soli runner`, `soli db:seed`, `soli db:indexes`, `soli graph`, and other
+/// CLI commands that need the app context.
+pub fn boot_app_env(app_path: &Path) {
+    super::env_loader::load_env_files(app_path);
+    crate::interpreter::builtins::model::init_db_config();
+    boot_app_locales(app_path);
+}
+
 /// What a process that runs an application's code without serving it
 /// (`soli test`, `soli jobs work`, `soli runner`, `soli db:seed`) needs to read
 /// its texts as `soli serve` does: `config/locales/*`, the locale settings of
@@ -776,16 +787,6 @@ pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result
 /// Of `application.sl`, the top-level `I18n.set_default_locale` and
 /// `I18n.set_fallbacks` calls only: the rest configures a server (routes it
 /// skips, sessions) or acts (a cron it schedules).
-/// Unified non-server application boot: loads `.env` / `.env.{APP_ENV}`,
-/// initializes the cached database configuration (`Model` layer), and boots
-/// locale files + `config/application.sl` locale settings. Shared by
-/// `soli runner`, `soli db:seed`, and CLI commands that need the app context.
-pub fn boot_app_env(app_path: &Path) {
-    super::env_loader::load_env_files(app_path);
-    crate::interpreter::builtins::model::init_db_config();
-    boot_app_locales(app_path);
-}
-
 pub fn boot_app_locales(app_path: &Path) {
     use crate::interpreter::builtins::i18n::helpers;
 

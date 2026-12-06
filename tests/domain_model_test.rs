@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! Value objects in models, and domain errors in a served app: a
 //! `value_field` stored as a hash and read back as its value object, model
 //! invariants as validation errors, and an uncaught `DomainError` answering

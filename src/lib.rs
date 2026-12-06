@@ -570,12 +570,126 @@ pub fn run_script_report(
     })
 }
 
+/// Collect every identifier referenced by `program` so standalone scripts and
+/// `soli -e` can skip heavy unused builtin classes and Soli preludes. Returns
+/// `None` (load everything eagerly) when the program uses dynamic lookup
+/// (`const_get`, `defined`).
+fn collect_needed_builtins(program: &ast::Program) -> Option<std::collections::HashSet<String>> {
+    use ast::expr::{ExprKind, MatchPattern};
+    use ast::stmt::StmtKind;
+
+    let idents: std::cell::RefCell<std::collections::HashSet<String>> = Default::default();
+    let dynamic = std::cell::Cell::new(false);
+
+    fn collect_class_refs(
+        class: &ast::stmt::ClassDecl,
+        out: &mut std::collections::HashSet<String>,
+    ) {
+        if let Some(superclass) = &class.superclass {
+            out.insert(superclass.clone());
+        }
+        for nested in &class.nested_classes {
+            collect_class_refs(nested, out);
+        }
+    }
+
+    fn collect_pattern_refs(pattern: &MatchPattern, out: &mut std::collections::HashSet<String>) {
+        match pattern {
+            MatchPattern::Typed { type_name, .. }
+            | MatchPattern::Destructuring { type_name, .. } => {
+                out.insert(type_name.clone());
+            }
+            MatchPattern::EnumVariant { enum_name, .. } => {
+                out.insert(enum_name.clone());
+            }
+            MatchPattern::Array { elements, .. } => {
+                for elem in elements {
+                    collect_pattern_refs(elem, out);
+                }
+            }
+            MatchPattern::Hash { fields, .. } => {
+                for (_, pat) in fields {
+                    collect_pattern_refs(pat, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut on_stmt = |stmt: &ast::Stmt| match &stmt.kind {
+        StmtKind::Class(class) => collect_class_refs(class, &mut idents.borrow_mut()),
+        StmtKind::Try { catch_clauses, .. } => {
+            for clause in catch_clauses {
+                if let Some(type_name) = &clause.type_name {
+                    idents.borrow_mut().insert(type_name.clone());
+                }
+            }
+        }
+        _ => {}
+    };
+    let mut on_expr = |expr: &ast::Expr| match &expr.kind {
+        ExprKind::Variable(name) => {
+            if name == "const_get" || name == "defined" {
+                dynamic.set(true);
+            } else {
+                idents.borrow_mut().insert(name.clone());
+            }
+        }
+        ExprKind::SdqlBlock { .. } => {
+            idents.borrow_mut().insert("__sdql_exec".to_string());
+        }
+        ExprKind::Match { arms, .. } => {
+            let mut set = idents.borrow_mut();
+            for arm in arms {
+                collect_pattern_refs(&arm.pattern, &mut set);
+            }
+        }
+        _ => {}
+    };
+    ast::walk::walk_program(program, &mut on_stmt, &mut on_expr);
+
+    if dynamic.get() {
+        None
+    } else {
+        Some(idents.into_inner())
+    }
+}
+
 /// A fresh interpreter with every builtin registered, as a script sees it.
 fn script_interpreter() -> interpreter::Interpreter {
     let mut interpreter = interpreter::Interpreter::new();
     interpreter::builtins::mailer::ensure_prelude(&mut interpreter);
     crate::interpreter::events::ensure_prelude(&mut interpreter);
     interpreter::builtins::policy::ensure_prelude(&mut interpreter);
+    interpreter
+}
+
+/// Like [`script_interpreter`], but skips heavy unused builtin modules and
+/// Soli preludes (`Mailer`, `EventSourced`, `Policy`, `Retry`, `Metrics`, …)
+/// when `program` never mentions them (and never calls `const_get`/`defined`).
+fn script_interpreter_for(program: &ast::Program) -> interpreter::Interpreter {
+    let needed = collect_needed_builtins(program);
+    let mut interpreter = interpreter::Interpreter::new_for_script(needed.as_ref());
+    if interpreter::builtins::wants(
+        needed.as_ref(),
+        &[
+            "Mailer",
+            "Message",
+            "__MailDelivery",
+            "__mailer_deliver_via_hook",
+        ],
+    ) {
+        interpreter::builtins::mailer::ensure_prelude(&mut interpreter);
+    }
+    if interpreter::builtins::wants(
+        needed.as_ref(),
+        &["EventSourced", "SoliEventStoreRecord", "SoliEventSnapshot"],
+    ) {
+        crate::interpreter::events::ensure_prelude(&mut interpreter);
+    }
+    if interpreter::builtins::wants(needed.as_ref(), &["Policy"]) {
+        interpreter::builtins::policy::ensure_prelude(&mut interpreter);
+    }
     interpreter
 }
 
@@ -598,7 +712,7 @@ fn script_kernels(
 pub fn execute_program_tree(program: &ast::Program) -> Result<(), SolilangError> {
     #[cfg(feature = "eui")]
     serve::eui::script::remember_script(program);
-    let mut interpreter = script_interpreter();
+    let mut interpreter = script_interpreter_for(program);
     let kernels = script_kernels(program, &interpreter);
     interpreter.set_kernels(kernels);
     interpreter.interpret(program)?;
@@ -708,7 +822,7 @@ pub fn execute_program_from(
                 log_engine(&format!("tree-walker — the script uses {reason}"));
                 return execute_program_tree(program);
             }
-            let interpreter = script_interpreter();
+            let interpreter = script_interpreter_for(program);
             let kernels = script_kernels(program, &interpreter);
             let env = interpreter.environment.clone();
             let is_builtin = |name: &str| env.borrow().get(name).is_some();
@@ -848,7 +962,7 @@ fn execute_program_vm_from(
     program: &ast::Program,
     entry_path: Option<std::sync::Arc<std::path::PathBuf>>,
 ) -> Result<(), SolilangError> {
-    let interpreter = script_interpreter();
+    let interpreter = script_interpreter_for(program);
     let kernels = script_kernels(program, &interpreter);
     let env = interpreter.environment.clone();
     let is_builtin = |name: &str| env.borrow().get(name).is_some();

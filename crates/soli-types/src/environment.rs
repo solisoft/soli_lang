@@ -1,29 +1,38 @@
 //! Type environment for the type checker.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::type_repr::{
     ClassType, EnumType, FieldInfo, InterfaceType, MethodInfo, MethodSignature, Type,
 };
 
-/// A type environment tracking types of variables and declarations.
-#[derive(Debug, Clone)]
-pub struct TypeEnvironment {
-    scopes: Vec<HashMap<String, Type>>,
-    /// Per scope, the bindings whose type was written down (`let x: Int`, a
-    /// parameter): a reassignment may widen any other binding, not these.
-    annotated: Vec<HashSet<String>>,
+/// Read-only static base environment shared across all [`TypeEnvironment`]
+/// instances in the process. Built lazily on first lookup so programs that
+/// never reference a builtin (or processes that construct many checkers, like
+/// `soli check` and `soli lsp`) pay zero per-instance setup cost.
+struct BaseTypeEnv {
+    globals: HashMap<String, Type>,
     classes: HashMap<String, ClassType>,
-    enums: HashMap<String, EnumType>,
-    interfaces: HashMap<String, InterfaceType>,
     functions: HashMap<String, Type>,
-    current_class: Option<String>,
-    current_function_return: Option<Type>,
 }
 
-impl TypeEnvironment {
-    pub fn new() -> Self {
-        let mut env = Self {
+/// Overlay derived lazily from `crate::hooks::runtime_globals()`. Kept
+/// separate from [`BaseTypeEnv`] so scripts that only touch statically
+/// modelled builtins (`print`, `len`, `str`, …) never trigger a runtime
+/// `register_builtins()` pass just to type-check.
+struct RuntimeOverlay {
+    globals: HashSet<String>,
+    enriched_classes: HashMap<String, ClassType>,
+}
+
+static STATIC_BASE: OnceLock<BaseTypeEnv> = OnceLock::new();
+static RUNTIME_OVERLAY: OnceLock<RuntimeOverlay> = OnceLock::new();
+static EMPTY_OVERLAY: OnceLock<RuntimeOverlay> = OnceLock::new();
+
+fn static_base() -> &'static BaseTypeEnv {
+    STATIC_BASE.get_or_init(|| {
+        let mut env = TypeEnvironment {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
             classes: HashMap::new(),
@@ -34,7 +43,7 @@ impl TypeEnvironment {
             current_function_return: None,
         };
 
-        // Register built-in functions
+        // Register built-in functions and modelled classes
         env.register_builtins();
 
         // Built-in globals injected at request time by the server (see call_handler).
@@ -79,34 +88,52 @@ impl TypeEnvironment {
             env.define(name.to_string(), Type::Any);
         }
 
-        // Everything else the interpreter installs, asked of the interpreter.
-        // The lists above are what is modelled *precisely*; this fills the
-        // rest so a name that exists at run time is never reported undefined.
-        env.absorb_runtime_globals();
+        BaseTypeEnv {
+            globals: env.scopes.pop().unwrap_or_default(),
+            classes: env.classes,
+            functions: env.functions,
+        }
+    })
+}
 
-        env
+/// Learn the runtime's global namespace from the runtime, once per process.
+///
+/// Two effects, both narrow. A global with no type in [`static_base`] becomes
+/// `Any` — what is known is that the name exists, and claiming more would mean
+/// inventing it. A global that *is* a class modelled in [`static_base`] keeps
+/// its modelled verbs and gains the native ones it was missing, so a
+/// misspelling is still an error while `I18n.cache_table(...)` stops being one.
+///
+/// Nothing here overwrites a precise type: a name already defined, or a verb
+/// already modelled, wins.
+fn runtime_overlay() -> &'static RuntimeOverlay {
+    if let Some(overlay) = RUNTIME_OVERLAY.get() {
+        return overlay;
     }
-
-    /// Learn the runtime's global namespace from the runtime.
-    ///
-    /// Two effects, both narrow. A global with no type here becomes `Any` —
-    /// what is known is that the name exists, and claiming more would mean
-    /// inventing it. A global that *is* a class modelled above keeps its
-    /// modelled verbs and gains the native ones it was missing, so a
-    /// misspelling is still an error while `I18n.cache_table(...)` — real
-    /// since the day it was added to the interpreter — stops being one.
-    ///
-    /// Nothing here overwrites a precise type: a name already defined, or a
-    /// verb already modelled, wins.
-    fn absorb_runtime_globals(&mut self) {
-        for global in crate::hooks::runtime_globals() {
+    let runtime_globals = crate::hooks::runtime_globals();
+    if runtime_globals.is_empty() {
+        // Hooks not installed yet (e.g. soli-types unit tests): return an
+        // empty overlay without latching `RUNTIME_OVERLAY` so a later
+        // `install_runtime_hooks()` still takes effect.
+        return EMPTY_OVERLAY.get_or_init(|| RuntimeOverlay {
+            globals: HashSet::new(),
+            enriched_classes: HashMap::new(),
+        });
+    }
+    RUNTIME_OVERLAY.get_or_init(|| {
+        let base = static_base();
+        let mut globals = HashSet::new();
+        let mut enriched_classes: HashMap<String, ClassType> = HashMap::new();
+        for global in runtime_globals {
             if let Some(verbs) = &global.class_verbs {
-                if let Some(class) = self.classes.get_mut(&global.name) {
+                if let Some(base_class) = base.classes.get(&global.name) {
+                    let mut class_copy: Option<ClassType> = None;
                     for verb in verbs {
-                        if class.methods.contains_key(verb) {
+                        if base_class.methods.contains_key(verb) {
                             continue;
                         }
-                        class.methods.insert(
+                        let c = class_copy.get_or_insert_with(|| base_class.clone());
+                        c.methods.insert(
                             verb.clone(),
                             MethodInfo {
                                 name: verb.clone(),
@@ -123,13 +150,53 @@ impl TypeEnvironment {
                             },
                         );
                     }
+                    if let Some(c) = class_copy {
+                        enriched_classes.insert(global.name.clone(), c);
+                    }
                     continue;
                 }
             }
 
-            if self.get(&global.name).is_none() {
-                self.define(global.name.clone(), Type::Any);
+            if !base.globals.contains_key(&global.name)
+                && !base.functions.contains_key(&global.name)
+                && !base.classes.contains_key(&global.name)
+            {
+                globals.insert(global.name.clone());
             }
+        }
+        RuntimeOverlay {
+            globals,
+            enriched_classes,
+        }
+    })
+}
+
+/// A type environment tracking types of variables and declarations.
+#[derive(Debug, Clone)]
+pub struct TypeEnvironment {
+    scopes: Vec<HashMap<String, Type>>,
+    /// Per scope, the bindings whose type was written down (`let x: Int`, a
+    /// parameter): a reassignment may widen any other binding, not these.
+    annotated: Vec<HashSet<String>>,
+    classes: HashMap<String, ClassType>,
+    enums: HashMap<String, EnumType>,
+    interfaces: HashMap<String, InterfaceType>,
+    functions: HashMap<String, Type>,
+    current_class: Option<String>,
+    current_function_return: Option<Type>,
+}
+
+impl TypeEnvironment {
+    pub fn new() -> Self {
+        Self {
+            scopes: vec![HashMap::new()],
+            annotated: vec![HashSet::new()],
+            classes: HashMap::new(),
+            enums: HashMap::new(),
+            interfaces: HashMap::new(),
+            functions: HashMap::new(),
+            current_class: None,
+            current_function_return: None,
         }
     }
 
@@ -3499,18 +3566,24 @@ impl TypeEnvironment {
     /// Whether `name` is a variable of some scope that nobody annotated, so
     /// a reassignment of another type may widen it.
     pub fn is_widenable(&self, name: &str) -> bool {
-        self.scopes
+        if let Some((_, annotated)) = self
+            .scopes
             .iter()
             .zip(&self.annotated)
             .rev()
             .find(|(scope, _)| scope.contains_key(name))
-            .is_some_and(|(_, annotated)| !annotated.contains(name))
+        {
+            return !annotated.contains(name);
+        }
+        static_base().globals.contains_key(name) || runtime_overlay().globals.contains(name)
     }
 
     /// Whether `name` is a variable of some scope (rather than only a
     /// function, a class, or nothing).
     pub fn is_variable(&self, name: &str) -> bool {
         self.scopes.iter().any(|scope| scope.contains_key(name))
+            || static_base().globals.contains_key(name)
+            || runtime_overlay().globals.contains(name)
     }
 
     /// Whether `name` is a variable of a scope inside the global one: a
@@ -3531,6 +3604,11 @@ impl TypeEnvironment {
             .find(|scope| scope.contains_key(name))
         {
             scope.insert(name.to_string(), ty);
+        } else if (static_base().globals.contains_key(name)
+            || runtime_overlay().globals.contains(name))
+            && !self.scopes.is_empty()
+        {
+            self.scopes[0].insert(name.to_string(), ty);
         }
     }
 
@@ -3543,14 +3621,33 @@ impl TypeEnvironment {
             }
         }
 
-        // Check functions
+        // Check user-defined functions and classes first
         if let Some(ty) = self.functions.get(name) {
             return Some(ty.clone());
         }
-
-        // Check classes (as types)
         if let Some(class) = self.classes.get(name) {
             return Some(Type::Class(class.clone()));
+        }
+
+        // Fall back to the shared static base environment
+        let base = static_base();
+        if let Some(ty) = base.globals.get(name) {
+            return Some(ty.clone());
+        }
+        if let Some(ty) = base.functions.get(name) {
+            return Some(ty.clone());
+        }
+        if let Some(class) = base.classes.get(name) {
+            let class = runtime_overlay()
+                .enriched_classes
+                .get(name)
+                .unwrap_or(class);
+            return Some(Type::Class(class.clone()));
+        }
+
+        // Finally, runtime-installed globals not statically modelled
+        if runtime_overlay().globals.contains(name) {
+            return Some(Type::Any);
         }
 
         None
@@ -3569,10 +3666,16 @@ impl TypeEnvironment {
         if let Some(class) = self.current_class_type() {
             out.push(class.member_names());
         }
+        let base = static_base();
+        let overlay = runtime_overlay();
         let mut globals: Vec<String> = self.functions.keys().cloned().collect();
         globals.extend(self.classes.keys().cloned());
         globals.extend(self.enums.keys().cloned());
         globals.extend(self.interfaces.keys().cloned());
+        globals.extend(base.globals.keys().cloned());
+        globals.extend(base.functions.keys().cloned());
+        globals.extend(base.classes.keys().cloned());
+        globals.extend(overlay.globals.iter().cloned());
         out.push(globals);
         out
     }
@@ -3584,7 +3687,19 @@ impl TypeEnvironment {
 
     /// Get a class type.
     pub fn get_class(&self, name: &str) -> Option<&ClassType> {
-        self.classes.get(name)
+        if let Some(class) = self.classes.get(name) {
+            return Some(class);
+        }
+        let base = static_base();
+        if let Some(class) = base.classes.get(name) {
+            return Some(
+                runtime_overlay()
+                    .enriched_classes
+                    .get(name)
+                    .unwrap_or(class),
+            );
+        }
+        None
     }
 
     /// Define an enum type (its variant set, for exhaustiveness checking).
@@ -3676,8 +3791,8 @@ impl TypeEnvironment {
     /// Get the current class type.
     pub fn current_class_type(&self) -> Option<&ClassType> {
         self.current_class
-            .as_ref()
-            .and_then(|n| self.classes.get(n))
+            .as_deref()
+            .and_then(|n| self.get_class(n))
     }
 
     /// Set the expected return type for the current function.

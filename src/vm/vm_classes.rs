@@ -960,6 +960,7 @@ impl Vm {
             Value::Class(class) => {
                 class.find_vm_static_method("method_missing").is_some()
                     || class.find_static_method("method_missing").is_some()
+                    || class.native_static_methods.contains_key("method_missing")
             }
             _ => false,
         }

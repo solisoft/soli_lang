@@ -409,10 +409,121 @@ pub(crate) fn write_captured_or_stdout(s: &str) {
     }
 }
 
+/// Register a stub class for a Cargo feature omitted from this build.
+/// Any static method call (`PDF.render(...)`, `S3.get(...)`, ...) or
+/// instantiation (`new Mailer()`) fails with a clear message naming the
+/// missing feature instead of `Undefined variable`, and `soli check` still
+/// recognizes the class name.
+#[allow(dead_code)]
+fn register_disabled_feature_class(
+    env: &mut Environment,
+    class_name: &'static str,
+    feature: &'static str,
+) {
+    use crate::interpreter::value::NATIVE_CONSTRUCTOR;
+
+    let mut native_static_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
+    native_static_methods.insert(
+        "method_missing".to_string(),
+        Rc::new(NativeFunction::new(
+            format!("{class_name}.method_missing"),
+            None,
+            move |args| {
+                let method = args
+                    .first()
+                    .and_then(|v| match v {
+                        Value::String(s) => Some(s.as_ref()),
+                        _ => None,
+                    })
+                    .unwrap_or("call");
+                Err(format!(
+                    "{class_name}.{method}() is not available in this build \
+                     (compiled without the `{feature}` feature; rebuild with --features {feature})"
+                ))
+            },
+        )),
+    );
+    let mut native_methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
+    native_methods.insert(
+        NATIVE_CONSTRUCTOR.to_string(),
+        Rc::new(NativeFunction::new(class_name, None, move |_args| {
+            Err(format!(
+                "{class_name} is not available in this build \
+                 (compiled without the `{feature}` feature; rebuild with --features {feature})"
+            ))
+        })),
+    );
+    env.define(
+        class_name.to_string(),
+        Value::Class(Rc::new(Class {
+            name: class_name.to_string(),
+            native_static_methods,
+            native_methods,
+            ..Default::default()
+        })),
+    );
+}
+
+/// Register a stub free function for a Cargo feature omitted from this build.
+#[allow(dead_code)]
+fn register_disabled_feature_fn(
+    env: &mut Environment,
+    fn_name: &'static str,
+    feature: &'static str,
+) {
+    env.define(
+        fn_name.to_string(),
+        Value::NativeFunction(NativeFunction::new(fn_name, None, move |_args| {
+            Err(format!(
+                "{fn_name}() is not available in this build \
+                 (compiled without the `{feature}` feature; rebuild with --features {feature})"
+            ))
+        })),
+    );
+}
+
 /// Register all built-in functions in the given environment.
 /// When `include_test_builtins` is false, test-only modules (factories, assertions,
 /// test_dsl, test_server) are skipped to save memory in serve mode.
+/// Return `true` when `needed` is `None` (eager/full registration) or contains
+/// at least one of `names`.
+#[inline]
+pub(crate) fn wants(needed: Option<&HashSet<String>>, names: &[&str]) -> bool {
+    match needed {
+        None => true,
+        Some(set) => names.iter().any(|n| set.contains(*n)),
+    }
+}
+
+/// Return `true` when `needed` is `None` or contains any of `names` or any
+/// identifier starting with `prefix`.
+#[inline]
+pub(crate) fn wants_prefix(needed: Option<&HashSet<String>>, names: &[&str], prefix: &str) -> bool {
+    match needed {
+        None => true,
+        Some(set) => {
+            names.iter().any(|n| set.contains(*n)) || set.iter().any(|n| n.starts_with(prefix))
+        }
+    }
+}
+
+/// Register all built-in functions in the given environment.
+/// When `include_test_builtins` is false (serve mode), test-only builtins
+/// (assertions, test_dsl, factories, test_helpers, test_server, mock_http,
+/// session_helpers, assigns_helpers) are skipped to save ~30-40% environment memory.
 pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
+    register_builtins_filtered(env, include_test_builtins, None);
+}
+
+/// Like [`register_builtins`], but when `needed` is `Some(idents)` skips heavy
+/// self-contained class/feature modules whose global names never appear in the
+/// script's AST. Avoids both heap allocations and ELF `.text`/`.rodata` page
+/// faults for unused subsystems in short scripts and `soli -e`.
+pub(crate) fn register_builtins_filtered(
+    env: &mut Environment,
+    include_test_builtins: bool,
+    needed: Option<&HashSet<String>>,
+) {
     // ===== Core I/O functions =====
 
     // print(...) - Print values to stdout (auto-resolves Futures)
@@ -649,31 +760,47 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     html::register_html_builtins(env);
 
     // Markdown class (Markdown.to_html)
-    markdown::register_markdown_builtins(env);
+    if wants(needed, &["Markdown"]) {
+        markdown::register_markdown_builtins(env);
+    }
 
     // Register JSON class (replaces json_parse and json_stringify functions)
     json::register_json_class(env);
 
     // Register Image class
-    image::register_image_class(env);
+    if wants(needed, &["Image"]) {
+        image::register_image_class(env);
+    }
 
     // ===== Register other submodule builtins =====
 
     // Register HTTP class
-    http_class::register_http_class(env);
+    if wants(needed, &["HTTP"]) {
+        http_class::register_http_class(env);
+    }
 
     // Register S3 class
     #[cfg(feature = "cloud")]
-    s3::register_s3_class(env);
+    if wants(needed, &["S3"]) {
+        s3::register_s3_class(env);
+    }
+    #[cfg(not(feature = "cloud"))]
+    if wants(needed, &["S3"]) {
+        register_disabled_feature_class(env, "S3", "cloud");
+    }
 
     // Register SOAP class
-    soap::register_soap_class(env);
+    if wants(needed, &["SOAP"]) {
+        soap::register_soap_class(env);
+    }
 
     // Register Xml, XmlNode and XmlDocument (parser, builder, c14n)
     xml::register_xml_builtins(env);
 
     // Register X509 class (certificate public-key extraction for SAML)
-    x509::register_x509_builtins(env);
+    if wants(needed, &["X509"]) {
+        x509::register_x509_builtins(env);
+    }
 
     // Register TCP class (`TCP.check`: connect-only port probe, SSRF-guarded)
     tcp::register_tcp_builtins(env);
@@ -688,39 +815,74 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     encoding::register_encoding_class(env);
 
     // Register Url class (parse/build/join/query params without string surgery)
-    url_class::register_url_class(env);
+    if wants(needed, &["Url"]) {
+        url_class::register_url_class(env);
+    }
 
     // Register Logger class (leveled structured logging to stderr)
-    logger::register_logger_class(env);
+    if wants(needed, &["Logger"]) {
+        logger::register_logger_class(env);
+    }
     // The natives behind the `Metrics` class (`metrics.sl`). Global, not
     // only in the class's home environment: the VM compiles the class's
     // methods and resolves their names against its own globals.
-    metrics::register_metrics_natives(env);
+    if wants_prefix(needed, &["Metrics"], "__metrics_") {
+        metrics::register_metrics_natives(env);
+    }
 
     // Register Toml/Yaml classes (config-format parse/stringify)
-    toml_yaml::register_toml_yaml_classes(env);
+    if wants(needed, &["Toml", "Yaml"]) {
+        toml_yaml::register_toml_yaml_classes(env);
+    }
 
     // Register CircuitBreaker and Semaphore (process-global concurrency guards)
-    resilience::register_circuit_breaker_class(env);
-    resilience::register_semaphore_class(env);
+    if wants(needed, &["CircuitBreaker"]) {
+        resilience::register_circuit_breaker_class(env);
+    }
+    if wants(needed, &["Semaphore"]) {
+        resilience::register_semaphore_class(env);
+    }
 
     // Register Money class (currency-aware amounts over rust_decimal)
-    money::register_money_class(env);
+    if wants(needed, &["Money"]) {
+        money::register_money_class(env);
+    }
 
     // Register RsaKey class (PEM private-key parsing for envelope signing)
-    rsa_key::register_rsa_key_builtins(env);
+    if wants(needed, &["RsaKey"]) {
+        rsa_key::register_rsa_key_builtins(env);
+    }
 
     // Register Pop3 email-reading class
     #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
-    pop3::register_pop3_class(env);
+    if wants(needed, &["Pop3"]) {
+        pop3::register_pop3_class(env);
+    }
+    #[cfg(not(feature = "mail"))]
+    if wants(needed, &["Pop3"]) {
+        register_disabled_feature_class(env, "Pop3", "mail");
+    }
 
     // Register Imap email-reading class
     #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
-    imap::register_imap_class(env);
+    if wants(needed, &["Imap"]) {
+        imap::register_imap_class(env);
+    }
+    #[cfg(not(feature = "mail"))]
+    if wants(needed, &["Imap"]) {
+        register_disabled_feature_class(env, "Imap", "mail");
+    }
 
     // Register outbound-email (Mailer) native builtins. The `Mailer`/`Message`
     // classes themselves are defined by a Soli prelude (mailer::ensure_prelude).
-    mailer::register_mailer_builtins(env);
+    #[cfg(feature = "mail")]
+    if wants_prefix(needed, &["Mailer", "Message", "__MailDelivery"], "__mail") {
+        mailer::register_mailer_builtins(env);
+    }
+    #[cfg(not(feature = "mail"))]
+    if wants(needed, &["Mailer"]) {
+        register_disabled_feature_class(env, "Mailer", "mail");
+    }
 
     // Register streaming/SSE builtins (sse / stream) + the StreamOut emitter.
     streaming::register_streaming_builtins(env);
@@ -806,13 +968,28 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     template::register_template_builtins(env);
 
     // Register Regex class
-    regex::register_regex_class(env);
+    if wants(needed, &["Regex"]) {
+        regex::register_regex_class(env);
+    }
 
     // Register router functions
     router::register_router_builtins(env);
     // eui_window(name, handler, view) — a script's own EUI window.
     #[cfg(feature = "eui")]
     crate::serve::eui::script::register_eui_window(env);
+    #[cfg(not(feature = "eui"))]
+    for name in [
+        "eui_window",
+        "router_eui",
+        "eui_capabilities",
+        "eui_stats",
+        "score_svg",
+        "score_svgs",
+    ] {
+        if wants(needed, &[name]) {
+            register_disabled_feature_fn(env, name, "eui");
+        }
+    }
 
     // Register controller functions
     controller::register_controller_builtins(env);
@@ -820,11 +997,15 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     // Register datetime functions (helper functions)
     datetime::register_datetime_builtins(env);
 
-    // Register DateTime and Duration classes
-    datetime_class::register_datetime_and_duration_classes(env);
+    // Register DateTime and Duration classes (`Retry` uses `DateTime.microtime`)
+    if wants(needed, &["DateTime", "Duration", "Retry"]) {
+        datetime_class::register_datetime_and_duration_classes(env);
+    }
 
     // Register I18n class
-    i18n::register_i18n_class(env);
+    if wants(needed, &["I18n"]) {
+        i18n::register_i18n_class(env);
+    }
 
     // Register validation system (V class and validate function)
     validation::register_validation_builtins(env);
@@ -835,7 +1016,9 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     permit::register_permit_builtins(env);
 
     // Register Job and Cron classes (SolidB-backed background jobs)
-    jobs::register_jobs_builtins(env);
+    if wants(needed, &["Job", "Cron", "Webhook", "__soli_get_class"]) {
+        jobs::register_jobs_builtins(env);
+    }
 
     // Register JWT builtins
     jwt::register_jwt_builtins(env);
@@ -843,18 +1026,44 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     respond_to::register_respond_to(env);
 
     // Register VAPID / Web Push builtins
-    vapid::register_vapid_builtins(env);
+    if wants_prefix(needed, &[], "vapid_") {
+        vapid::register_vapid_builtins(env);
+    }
 
     // Register the WebAuthn class (server-side passkey ceremonies)
-    webauthn::register_webauthn_builtins(env);
-    saml::register_saml_builtins(env);
+    if wants(needed, &["WebAuthn"]) {
+        webauthn::register_webauthn_builtins(env);
+    }
+    if wants(needed, &["Saml"]) {
+        saml::register_saml_builtins(env);
+    }
 
     // Register PDF / Factur-X builtins
     #[cfg(feature = "pdf")]
-    pdf::register_pdf_builtins(env);
+    if wants_prefix(needed, &["PDF"], "pdf_") {
+        pdf::register_pdf_builtins(env);
+    }
+    #[cfg(not(feature = "pdf"))]
+    if wants_prefix(needed, &["PDF"], "pdf_") {
+        register_disabled_feature_class(env, "PDF", "pdf");
+        for name in [
+            "pdf_render",
+            "pdf_from_markdown",
+            "pdf_merge",
+            "pdf_sign",
+            "pdf_verify",
+            "pdf_facturx",
+            "pdf_text",
+            "pdf_pages",
+        ] {
+            register_disabled_feature_fn(env, name, "pdf");
+        }
+    }
 
-    // Register test-only builtins (skipped in serve mode)
-    if include_test_builtins {
+    // Register test-only builtins (skipped in serve mode, or when a script
+    // references no identifiers at all).
+    let register_tests = include_test_builtins && needed.is_none_or(|s| !s.is_empty());
+    if register_tests {
         factories::register_factories(env);
         test_helpers::register_test_helpers(env);
         assertions::register_assertions(env);
@@ -875,7 +1084,7 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     // Register session + view-introspection helper builtins. Registered after
     // response_helpers so the real view_path/render_template implementations
     // win over any earlier definitions. Test-only.
-    if include_test_builtins {
+    if register_tests {
         session_helpers::register_session_helpers(env);
         assigns_helpers::register_assigns_helpers(env);
     }
@@ -886,19 +1095,39 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     register_event_builtins(env);
 
     // Register cache builtins
-    cache::register_cache_builtins(env);
+    if wants(needed, &["Cache", "cache"]) {
+        cache::register_cache_builtins(env);
+    }
 
     // Register KV builtins
-    kv::register_kv_builtins(env);
+    if wants(needed, &["KV"]) {
+        kv::register_kv_builtins(env);
+    }
     #[cfg(feature = "es")]
-    es::register_es_builtins(env);
+    if wants(needed, &["ES"]) {
+        es::register_es_builtins(env);
+    }
+    #[cfg(not(feature = "es"))]
+    if wants(needed, &["ES"]) {
+        register_disabled_feature_class(env, "ES", "es");
+    }
     native::register_native_builtins(env);
     app_links::register_app_links_builtins(env);
-    apns::register_apns_builtins(env);
-    fcm::register_fcm_builtins(env);
-    geo::register_geo_builtins(env);
-    push::register_push_builtins(env);
-    updater::register_updater_builtins(env);
+    if wants(needed, &["Apns"]) {
+        apns::register_apns_builtins(env);
+    }
+    if wants(needed, &["Fcm"]) {
+        fcm::register_fcm_builtins(env);
+    }
+    if wants(needed, &["Geo"]) {
+        geo::register_geo_builtins(env);
+    }
+    if wants(needed, &["Push"]) {
+        push::register_push_builtins(env);
+    }
+    if wants(needed, &["Updater"]) {
+        updater::register_updater_builtins(env);
+    }
 
     // Register rate limit builtins
     rate_limit::register_rate_limit_builtins(env);
@@ -944,7 +1173,13 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
 
     // Register spreadsheet builtins (Spreadsheet.csv, Spreadsheet.excel, etc.)
     #[cfg(feature = "office")]
-    spreadsheet::register_spreadsheet_builtins(env);
+    if wants(needed, &["Spreadsheet"]) {
+        spreadsheet::register_spreadsheet_builtins(env);
+    }
+    #[cfg(not(feature = "office"))]
+    if wants(needed, &["Spreadsheet"]) {
+        register_disabled_feature_class(env, "Spreadsheet", "office");
+    }
 
     // Register cookie builtins (set_cookie) — registered last so they win over
     // any test helpers with the same name (e.g. set_cookie in request_helpers).
@@ -958,7 +1193,13 @@ pub fn register_builtins(env: &mut Environment, include_test_builtins: bool) {
     // sign/verify, with PASERK-serialized keys). Feature-gated (`paseto`, on
     // by default) so slim builds can drop the pasetors crate.
     #[cfg(feature = "paseto")]
-    paseto::register_paseto_builtins(env);
+    if wants(needed, &["Paseto"]) {
+        paseto::register_paseto_builtins(env);
+    }
+    #[cfg(not(feature = "paseto"))]
+    if wants(needed, &["Paseto"]) {
+        register_disabled_feature_class(env, "Paseto", "paseto");
+    }
 
     // Session, Cookie, Channel (deprecated aliases of the free functions),
     // plus Path, Bytes, Component and Zip. After every global they wrap.

@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate saml` — SAML 2.0 single sign-on on top of session auth:
 //! what it writes, that it never clobbers, that it is fmt/lint clean, and a
 //! served app signed in to by a stand-in identity provider

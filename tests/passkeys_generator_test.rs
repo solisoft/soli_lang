@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate auth --passkeys` — the passkey scaffold on top of session
 //! auth: what it writes, that it never clobbers, that it is fmt/lint clean, and
 //! a served app that registers a passkey and signs in with it, driven by a

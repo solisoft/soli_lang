@@ -336,6 +336,15 @@ jobs:
         # most of the code lives in crates/ since the workspace split.
         run: cargo clippy --locked --workspace --exclude soli-pdf --exclude printpdf --all-targets --all-features -- -D warnings
 
+      - name: Check slim binary profiles (core, web)
+        # Keep the slim production profiles warning- and error-free across all
+        # targets (lib, bin, and tests) so cfg gates never silently bitrot.
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: |
+          cargo check --locked --no-default-features --features core --all-targets
+          cargo check --locked --no-default-features --features web --all-targets
+
       # Warnings are not denied for the PDF engine yet — the crate has a
       # backlog of pre-existing lints — so this reports without gating until
       # that is cleared.

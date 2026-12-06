@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate auth --two-factor` — an authenticator app (TOTP) as a
 //! second factor: what it writes, that it edits nothing of the auth scaffold,
 //! that it is fmt/lint clean, and a served app where a user enrols, signs in

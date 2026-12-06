@@ -3,6 +3,7 @@
 //! is in `orm_hardening_test.rs`; this is the same script against the two
 //! servers. Needs `PG_DATABASE_URL` / `MYSQL_URL`; skipped without a server,
 //! failed instead under `SOLI_REQUIRE_DB=1`.
+#![cfg(any(feature = "postgres", feature = "mysql"))]
 
 fn skip(reason: &str) {
     solilang::platform::test_skip::skip("db", reason);

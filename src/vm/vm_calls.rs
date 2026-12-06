@@ -1390,7 +1390,8 @@ impl Vm {
     /// Is `Klass.name(k: v)` answered by the class's `method_missing`?
     fn static_missing(class: &Rc<Class>, name: &str) -> bool {
         (class.find_vm_static_method("method_missing").is_some()
-            || class.find_static_method("method_missing").is_some())
+            || class.find_static_method("method_missing").is_some()
+            || class.native_static_methods.contains_key("method_missing"))
             && name != "new"
             && class.find_static_method(name).is_none()
             && class.find_vm_static_method(name).is_none()
@@ -3505,7 +3506,8 @@ impl Vm {
                             .is_ok());
                     if !known
                         && (class.find_static_method("method_missing").is_some()
-                            || class.find_vm_static_method("method_missing").is_some())
+                            || class.find_vm_static_method("method_missing").is_some()
+                            || class.native_static_methods.contains_key("method_missing"))
                     {
                         let span = self.current_span();
                         return self.call_class_method_missing(receiver_idx, argc, name, span);

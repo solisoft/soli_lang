@@ -6,11 +6,28 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Class, NativeFunction, Value};
 
 pub(crate) const MOCK_SOURCE: &str = include_str!("mock.sl");
+
+static MOCK_PROGRAM: OnceLock<Result<crate::ast::Program, String>> = OnceLock::new();
+
+fn mock_program() -> Result<&'static crate::ast::Program, String> {
+    MOCK_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(MOCK_SOURCE)
+                .scan_tokens()
+                .map_err(|e| format!("mock stdlib lexer error: {}", e))?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|e| format!("mock stdlib parser error: {}", e))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
 
 thread_local! {
     /// The evaluated Mock class, once per thread, in an environment of its own
@@ -28,26 +45,38 @@ pub fn register_mock_class(env: &Rc<RefCell<Environment>>) -> Result<(), String>
     if crate::platform::env::var("APP_ENV").as_deref() != Ok("test") {
         return Ok(());
     }
-    let class = mock_class()?;
+    let class = mock_class(env)?;
     env.borrow_mut().define("Mock".to_string(), class);
     Ok(())
 }
 
-fn mock_class() -> Result<Value, String> {
+fn mock_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String> {
     if let Some(class) = MOCK_CLASS.with(|slot| slot.borrow().clone()) {
         return Ok(class);
     }
 
-    let tokens = crate::lexer::Scanner::new(MOCK_SOURCE)
-        .scan_tokens()
-        .map_err(|e| format!("mock stdlib lexer error: {}", e))?;
-    let program = crate::parser::Parser::new(tokens)
-        .parse()
-        .map_err(|e| format!("mock stdlib parser error: {}", e))?;
-    // The class body only needs builtins: the blocks it runs are the caller's
-    // closures, which carry their own environment.
-    let home = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
-    crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
+    let program = mock_program()?;
+    // The class body only needs `str`, `type` and the mock stub natives: the
+    // blocks it runs are the caller's closures, which carry their own
+    // environment. Copying those bindings from `source_env` avoids running a
+    // second full `register_builtins` per thread while keeping `Mock` isolated.
+    let home = Rc::new(RefCell::new(Environment::new()));
+    let mut all_present = true;
+    {
+        let src = source_env.borrow();
+        let mut dst = home.borrow_mut();
+        for name in ["str", "type"] {
+            if let Some(val) = src.get(name) {
+                dst.define(name.to_string(), val);
+            } else {
+                all_present = false;
+                break;
+            }
+        }
+    }
+    if !all_present {
+        crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
+    }
     define_stub_natives(&home);
     let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
     for stmt in &program.statements {

@@ -897,6 +897,23 @@ class EventSourced
 end
 "##;
 
+static EVENT_SOURCED_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
+    std::sync::OnceLock::new();
+
+fn event_sourced_program() -> Result<&'static crate::ast::Program, String> {
+    EVENT_SOURCED_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(EVENT_SOURCED_PRELUDE)
+                .scan_tokens()
+                .map_err(|e| e.to_string())?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 /// Define `EventSourced` (and its store model) in `interpreter` if not
 /// already present.
 pub fn ensure_prelude(interpreter: &mut Interpreter) {
@@ -908,17 +925,9 @@ pub fn ensure_prelude(interpreter: &mut Interpreter) {
     {
         return;
     }
-    let program = crate::lexer::Scanner::new(EVENT_SOURCED_PRELUDE)
-        .scan_tokens()
-        .map_err(|e| e.to_string())
-        .and_then(|tokens| {
-            crate::parser::Parser::new(tokens)
-                .parse()
-                .map_err(|e| e.to_string())
-        });
-    match program {
+    match event_sourced_program() {
         Ok(program) => {
-            if let Err(e) = interpreter.interpret(&program) {
+            if let Err(e) = interpreter.interpret(program) {
                 eprintln!("event-sourcing prelude: {e}");
             }
         }

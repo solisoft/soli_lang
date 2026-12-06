@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! What a hash of attributes, a list of field names or a bind map may not do
 //! to the ORM, on a SQL adapter (SQLite): choose another row's key, re-type a
 //! record, or put text into a query.

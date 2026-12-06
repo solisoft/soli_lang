@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate privacy` — export and erasure of what the app holds about
 //! a user: what it writes, that it is fmt/lint clean, and a served app
 //! (SQLite, migrated) with three models under three rules, where a user

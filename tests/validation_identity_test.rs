@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! An update validates the record it writes, identity included (card #674).
 //!
 //! The instance update paths (`record.update(attrs)`, `save` on a loaded

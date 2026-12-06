@@ -241,6 +241,21 @@ fn registered(include_test_builtins: bool) -> Vec<(String, crate::interpreter::v
     env.get_all_bindings().into_iter().collect()
 }
 
+/// Names installed by `register_builtins(&mut env, false)`, computed once
+/// and shared by `test_dsl_globals` and `view_globals` so they don't each run
+/// an extra `register_builtins` pass.
+fn served_builtin_names() -> &'static std::collections::HashSet<String> {
+    static SERVED: OnceLock<std::collections::HashSet<String>> = OnceLock::new();
+    SERVED.get_or_init(|| {
+        let mut names: std::collections::HashSet<String> =
+            runtime_globals().iter().map(|g| g.name.clone()).collect();
+        for name in REQUEST_ONLY {
+            names.insert((*name).to_string());
+        }
+        names
+    })
+}
+
 /// The test DSL: what the runtime installs **only** when it is about to run
 /// tests — `describe`, `test`, `expect`, the session helpers (`as_guest`,
 /// `login`), the factories, the browser verbs.
@@ -252,8 +267,7 @@ fn registered(include_test_builtins: bool) -> Vec<(String, crate::interpreter::v
 pub fn test_dsl_globals() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| {
-        let served: std::collections::HashSet<String> =
-            registered(false).into_iter().map(|(n, _)| n).collect();
+        let served = served_builtin_names();
         let mut names: Vec<String> = registered(true)
             .into_iter()
             .map(|(n, _)| n)
@@ -272,8 +286,7 @@ pub fn view_globals() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| {
         use crate::interpreter::environment::Environment;
-        let served: std::collections::HashSet<String> =
-            registered(false).into_iter().map(|(n, _)| n).collect();
+        let served = served_builtin_names();
         let mut env = Environment::with_builtins_capacity();
         crate::interpreter::builtins::template::register_template_builtins(&mut env);
         crate::interpreter::builtins::template::register_static_template_helpers(&mut env);

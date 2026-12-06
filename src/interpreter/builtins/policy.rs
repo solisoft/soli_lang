@@ -46,26 +46,36 @@ class Policy
 end
 "#;
 
+static POLICY_PROGRAM: std::sync::OnceLock<Result<crate::ast::Program, String>> =
+    std::sync::OnceLock::new();
+
+fn policy_program() -> Result<&'static crate::ast::Program, String> {
+    POLICY_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(POLICY_PRELUDE)
+                .scan_tokens()
+                .map_err(|error| format!("policy prelude lex error: {error}"))?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|error| format!("policy prelude parse error: {error}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 /// Define `Policy` when this interpreter does not have it yet.
 pub fn ensure_prelude(interpreter: &mut Interpreter) {
     if interpreter.global_env().borrow().get("Policy").is_some() {
         return;
     }
-    let tokens = match crate::lexer::Scanner::new(POLICY_PRELUDE).scan_tokens() {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            eprintln!("policy prelude lex error: {error}");
-            return;
-        }
-    };
-    let program = match crate::parser::Parser::new(tokens).parse() {
+    let program = match policy_program() {
         Ok(program) => program,
         Err(error) => {
-            eprintln!("policy prelude parse error: {error}");
+            eprintln!("{error}");
             return;
         }
     };
-    if let Err(error) = interpreter.interpret(&program) {
+    if let Err(error) = interpreter.interpret(program) {
         eprintln!("policy prelude execute error: {error}");
     }
 }

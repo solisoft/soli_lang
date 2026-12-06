@@ -311,6 +311,13 @@ The levers, cheapest first:
 | `web` | off | Web production profile (`core`, `sql`, `mail`, `cloud`, `paseto`): adds Postgres/MySQL/SQLite, Mailer, S3, and PASETO while still omitting PDF, Office, AI, EUI/Wasmtime, LSP, SSH, and ES |
 | `full` | off | Alias for the default set (it used to add `solidb-driver`, which is now in it) |
 
+Published release binaries ship with the default (`full`) feature set. To build a slimmer `core` or `web` production binary from source:
+
+```bash
+cargo build --profile dist --locked --no-default-features --features core
+cargo build --profile dist --locked --no-default-features --features web
+```
+
 SoliDB (HTTP) and the rest of the runtime always stay linked. A SoliDB-only install without PASETO or SQL clients:
 
 ```bash

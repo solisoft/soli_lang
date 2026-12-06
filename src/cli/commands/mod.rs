@@ -3585,8 +3585,7 @@ pub fn run_db_indexes(folder: &str) {
     // Same bootstrap as db:seed: env + DB config, then the model files so
     // every `index`/`vector_index`/`fulltext_index`/`geo_index` declaration
     // lands in the model registry.
-    solilang::serve::env_loader::load_env_files(app_path);
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(app_path);
 
     let models_dir = app_path.join("app").join("models");
     if models_dir.is_dir() {
@@ -3700,8 +3699,7 @@ pub fn run_graph(
     // Load `.env` (+ `.env.{APP_ENV}`) and cache the DB config so the graph can
     // reach SoliDB — same preamble as `db:seed`. JWT is acquired lazily on the
     // first authenticated call.
-    solilang::serve::env_loader::load_env_files(app_path);
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(app_path);
 
     // Reach (or create) the database now: a wrong host or a missing database
     // found after the embedding phase would throw that work away.
@@ -3832,8 +3830,7 @@ pub fn run_graph_query(
     use solilang::graph;
 
     let app_path = Path::new(folder);
-    solilang::serve::env_loader::load_env_files(app_path);
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(app_path);
 
     let kinds = kind.map(graph::parse_kinds).unwrap_or_default();
     let opts = graph::QueryOptions {
@@ -4009,8 +4006,7 @@ pub fn run_graph_note(
     database: Option<&str>,
     json: bool,
 ) {
-    solilang::serve::env_loader::load_env_files(Path::new(folder));
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(Path::new(folder));
     match solilang::graph::add_note(text, anchors, question, database) {
         Ok(note) if json => println!(
             "{}",
@@ -4032,8 +4028,7 @@ pub fn run_graph_note(
 
 /// `soli graph notes` — every note, stale ones marked.
 pub fn run_graph_notes(folder: &str, database: Option<&str>, json: bool) {
-    solilang::serve::env_loader::load_env_files(Path::new(folder));
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(Path::new(folder));
     let notes = match solilang::graph::list_notes(database) {
         Ok(notes) => notes,
         Err(e) => {
@@ -4063,8 +4058,7 @@ pub fn run_graph_notes(folder: &str, database: Option<&str>, json: bool) {
 
 /// `soli graph forget <key>` — delete a note.
 pub fn run_graph_forget(key: &str, folder: &str, database: Option<&str>) {
-    solilang::serve::env_loader::load_env_files(Path::new(folder));
-    solilang::interpreter::builtins::model::init_db_config();
+    solilang::serve::app_loader::boot_app_env(Path::new(folder));
     if let Err(e) = solilang::graph::forget_note(key, database) {
         eprintln!("\x1b[31mError:\x1b[0m {}", e);
         process::exit(1);

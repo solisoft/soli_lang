@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate auth` integration tests — exercise the auth scaffold
 //! generator in a tempdir so `scaffold/auth_generator.rs` and the embedded
 //! templates get covered without polluting the workspace.

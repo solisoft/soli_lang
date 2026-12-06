@@ -131,15 +131,32 @@ impl Interpreter {
     }
 
     pub fn new() -> Self {
+        Self::new_for_script(None)
+    }
+
+    /// Create an interpreter for a standalone script, optionally skipping
+    /// heavy self-contained builtin classes and Soli preludes (`Retry`,
+    /// `Metrics`, `Mock`) whose names are absent from `needed`.
+    pub(crate) fn new_for_script(needed: Option<&std::collections::HashSet<String>>) -> Self {
         crate::install_runtime_hooks();
         let globals = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
-        register_builtins(&mut globals.borrow_mut(), true);
-        crate::interpreter::builtins::retry::register_retry_class(&globals)
-            .expect("retry stdlib must evaluate");
-        crate::interpreter::builtins::metrics::register_metrics_class(&globals)
-            .expect("metrics stdlib must evaluate");
-        crate::interpreter::builtins::mock::register_mock_class(&globals)
-            .expect("mock stdlib must evaluate");
+        crate::interpreter::builtins::register_builtins_filtered(
+            &mut globals.borrow_mut(),
+            true,
+            needed,
+        );
+        if crate::interpreter::builtins::wants(needed, &["Retry"]) {
+            crate::interpreter::builtins::retry::register_retry_class(&globals)
+                .expect("retry stdlib must evaluate");
+        }
+        if crate::interpreter::builtins::wants(needed, &["Metrics"]) {
+            crate::interpreter::builtins::metrics::register_metrics_class(&globals)
+                .expect("metrics stdlib must evaluate");
+        }
+        if crate::interpreter::builtins::wants(needed, &["Mock"]) {
+            crate::interpreter::builtins::mock::register_mock_class(&globals)
+                .expect("mock stdlib must evaluate");
+        }
 
         Self {
             environment: globals,

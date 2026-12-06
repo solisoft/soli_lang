@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! The Cloudflare D1 adapter, run against a real SQLite.
 //!
 //! D1 is SQLite behind a Worker binding. Natively there is no binding, so this

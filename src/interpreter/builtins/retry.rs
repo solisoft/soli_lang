@@ -7,11 +7,29 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
+use crate::ast::Program;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::Value;
 
 pub(crate) const RETRY_SOURCE: &str = include_str!("retry.sl");
+
+static RETRY_PROGRAM: OnceLock<Result<Program, String>> = OnceLock::new();
+
+fn retry_program() -> Result<&'static Program, String> {
+    RETRY_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(RETRY_SOURCE)
+                .scan_tokens()
+                .map_err(|e| format!("retry stdlib lexer error: {}", e))?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|e| format!("retry stdlib parser error: {}", e))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
 
 thread_local! {
     /// The evaluated Retry class, once per thread.
@@ -34,26 +52,39 @@ thread_local! {
 /// Define the embedded Retry class in `env` so `Retry.with_backoff(...)` /
 /// `Retry.within(...)` resolve everywhere.
 pub fn register_retry_class(env: &Rc<RefCell<Environment>>) -> Result<(), String> {
-    let class = retry_class()?;
+    let class = retry_class(env)?;
     env.borrow_mut().define("Retry".to_string(), class);
     Ok(())
 }
 
-fn retry_class() -> Result<Value, String> {
+fn retry_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String> {
     if let Some(class) = RETRY_CLASS.with(|slot| slot.borrow().clone()) {
         return Ok(class);
     }
 
-    let tokens = crate::lexer::Scanner::new(RETRY_SOURCE)
-        .scan_tokens()
-        .map_err(|e| format!("retry stdlib lexer error: {}", e))?;
-    let program = crate::parser::Parser::new(tokens)
-        .parse()
-        .map_err(|e| format!("retry stdlib parser error: {}", e))?;
-    // The class body only needs builtins: the blocks it runs are the caller's
-    // closures, which carry their own environment.
-    let home = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
-    crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
+    let program = retry_program()?;
+    // The class body only needs the few builtins `retry.sl` calls directly:
+    // the blocks it runs are the caller's closures, which carry their own
+    // environment. Copying those bindings from `source_env` avoids running a
+    // second full `register_builtins` per thread while still isolating `Retry`
+    // from `source_env` (no Rc cycle).
+    let home = Rc::new(RefCell::new(Environment::new()));
+    let mut all_present = true;
+    {
+        let src = source_env.borrow();
+        let mut dst = home.borrow_mut();
+        for name in ["str", "sleep", "DateTime"] {
+            if let Some(val) = src.get(name) {
+                dst.define(name.to_string(), val);
+            } else {
+                all_present = false;
+                break;
+            }
+        }
+    }
+    if !all_present {
+        crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
+    }
     let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
     for stmt in &program.statements {
         interpreter

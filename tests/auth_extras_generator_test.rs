@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate auth --magic-link | --api-tokens | --impersonation`: what
 //! each writes, that none edits the auth scaffold, that the code is fmt/lint
 //! clean, and a served app (SQLite, migrated) where a link signs in only the

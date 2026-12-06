@@ -20,6 +20,22 @@ use crate::metrics::statsd::StatsdType;
 
 pub(crate) const METRICS_SOURCE: &str = include_str!("metrics.sl");
 
+static METRICS_PROGRAM: OnceLock<Result<crate::ast::Program, String>> = OnceLock::new();
+
+fn metrics_program() -> Result<&'static crate::ast::Program, String> {
+    METRICS_PROGRAM
+        .get_or_init(|| {
+            let tokens = crate::lexer::Scanner::new(METRICS_SOURCE)
+                .scan_tokens()
+                .map_err(|e| format!("metrics stdlib lexer error: {}", e))?;
+            crate::parser::Parser::new(tokens)
+                .parse()
+                .map_err(|e| format!("metrics stdlib parser error: {}", e))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
+
 thread_local! {
     /// The evaluated Metrics class, once per thread.
     static METRICS_CLASS: RefCell<Option<Value>> = const { RefCell::new(None) };
@@ -27,23 +43,39 @@ thread_local! {
 
 /// Define the embedded `Metrics` class in `env`.
 pub fn register_metrics_class(env: &Rc<RefCell<Environment>>) -> Result<(), String> {
-    let class = metrics_class()?;
+    let class = metrics_class(env)?;
     env.borrow_mut().define("Metrics".to_string(), class);
     Ok(())
 }
 
-fn metrics_class() -> Result<Value, String> {
+fn metrics_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String> {
     if let Some(class) = METRICS_CLASS.with(|slot| slot.borrow().clone()) {
         return Ok(class);
     }
-    let tokens = crate::lexer::Scanner::new(METRICS_SOURCE)
-        .scan_tokens()
-        .map_err(|e| format!("metrics stdlib lexer error: {}", e))?;
-    let program = crate::parser::Parser::new(tokens)
-        .parse()
-        .map_err(|e| format!("metrics stdlib parser error: {}", e))?;
-    let home = Rc::new(RefCell::new(Environment::with_builtins_capacity()));
-    crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
+    let program = metrics_program()?;
+    let home = Rc::new(RefCell::new(Environment::new()));
+    let mut all_present = true;
+    {
+        let src = source_env.borrow();
+        let mut dst = home.borrow_mut();
+        for name in [
+            "__metrics_record",
+            "__metrics_clock",
+            "__metrics_value",
+            "__metrics_enabled",
+            "__metrics_reset",
+        ] {
+            if let Some(val) = src.get(name) {
+                dst.define(name.to_string(), val);
+            } else {
+                all_present = false;
+                break;
+            }
+        }
+    }
+    if !all_present {
+        register_metrics_natives(&mut home.borrow_mut());
+    }
     let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
     for stmt in &program.statements {
         interpreter

@@ -1,3 +1,5 @@
+#![cfg(feature = "sqlite")]
+
 //! `soli generate scim` — a SCIM 2.0 server over the auth scaffold's `User`:
 //! what it writes, that it is fmt/lint clean, and a served app (SQLite,
 //! migrated) driven with the requests Okta and Microsoft Entra ID send —

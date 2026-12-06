@@ -1542,82 +1542,86 @@ mod tests {
         assert!(skip_note("No pending migrations", 3).contains("3 skipped"));
     }
 
-    /// Private SQLite file(s) + registry override. Same lock as the adapter
-    /// tests so we never race another module's override.
-    fn with_sqlite_app(names: &[&str], f: impl FnOnce(&Path)) {
-        use crate::db::registry::{
-            clear_registry_override, registry_test_lock, set_registry_for_tests,
-            ConnectionRegistry, ConnectionSpec,
-        };
-        use crate::db::Adapter;
-        use std::collections::HashMap;
+    #[cfg(all(test, feature = "sqlite"))]
+    mod sqlite_tests {
+        use super::*;
 
-        let _lock = registry_test_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        /// Private SQLite file(s) + registry override. Same lock as the adapter
+        /// tests so we never race another module's override.
+        fn with_sqlite_app(names: &[&str], f: impl FnOnce(&Path)) {
+            use crate::db::registry::{
+                clear_registry_override, registry_test_lock, set_registry_for_tests,
+                ConnectionRegistry, ConnectionSpec,
+            };
+            use crate::db::Adapter;
+            use std::collections::HashMap;
 
-        let root = std::env::temp_dir().join(format!(
-            "soli-mig-e2e-{}-{}",
-            std::process::id(),
-            names.join("-")
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("db/migrations")).expect("app dir");
+            let _lock = registry_test_lock()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
 
-        let mut connections = HashMap::new();
-        for name in names {
-            let db_path = root.join(format!("{name}.sqlite3"));
-            connections.insert(
-                (*name).to_string(),
-                ConnectionSpec {
-                    name: (*name).to_string(),
-                    adapter: Adapter::Sqlite,
-                    url: Some(format!("sqlite://{}", db_path.display())),
-                    solidb_host: None,
-                    solidb_database: None,
-                    solidb_username: None,
-                    solidb_password: None,
-                    solidb_api_key: None,
-                    pool_size: Some(2),
-                    replicas: Vec::new(),
-                    replica_delay: None,
-                },
-            );
-        }
-        set_registry_for_tests(ConnectionRegistry {
-            default: names[0].to_string(),
-            connections,
-            from_file: false,
-        });
+            let root = std::env::temp_dir().join(format!(
+                "soli-mig-e2e-{}-{}",
+                std::process::id(),
+                names.join("-")
+            ));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("db/migrations")).expect("app dir");
 
-        struct Cleanup(PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                crate::interpreter::builtins::model::clear_all_model_registries();
-                crate::db::introspect::clear_schema_cache();
-                clear_registry_override();
-                let _ = fs::remove_dir_all(&self.0);
+            let mut connections = HashMap::new();
+            for name in names {
+                let db_path = root.join(format!("{name}.sqlite3"));
+                connections.insert(
+                    (*name).to_string(),
+                    ConnectionSpec {
+                        name: (*name).to_string(),
+                        adapter: Adapter::Sqlite,
+                        url: Some(format!("sqlite://{}", db_path.display())),
+                        solidb_host: None,
+                        solidb_database: None,
+                        solidb_username: None,
+                        solidb_password: None,
+                        solidb_api_key: None,
+                        pool_size: Some(2),
+                        replicas: Vec::new(),
+                        replica_delay: None,
+                    },
+                );
             }
+            set_registry_for_tests(ConnectionRegistry {
+                default: names[0].to_string(),
+                connections,
+                from_file: false,
+            });
+
+            struct Cleanup(PathBuf);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    crate::interpreter::builtins::model::clear_all_model_registries();
+                    crate::db::introspect::clear_schema_cache();
+                    clear_registry_override();
+                    let _ = fs::remove_dir_all(&self.0);
+                }
+            }
+            let _cleanup = Cleanup(root.clone());
+            f(&root);
         }
-        let _cleanup = Cleanup(root.clone());
-        f(&root);
-    }
 
-    fn write_migration(app: &Path, filename: &str, source: &str) {
-        fs::write(app.join("db/migrations").join(filename), source).expect("write migration");
-    }
+        fn write_migration(app: &Path, filename: &str, source: &str) {
+            fs::write(app.join("db/migrations").join(filename), source).expect("write migration");
+        }
 
-    fn runner(app: &Path) -> MigrationRunner {
-        MigrationRunner::new(DbConfig::new("unused", "unused"), app)
-    }
+        fn runner(app: &Path) -> MigrationRunner {
+            MigrationRunner::new(DbConfig::new("unused", "unused"), app)
+        }
 
-    #[test]
-    fn migrate_up_and_down_create_and_drop_a_column_table() {
-        with_sqlite_app(&["primary"], |app| {
-            write_migration(
-                app,
-                "20260813000001_create_invoices.sl",
-                r#"
+        #[test]
+        fn migrate_up_and_down_create_and_drop_a_column_table() {
+            with_sqlite_app(&["primary"], |app| {
+                write_migration(
+                    app,
+                    "20260813000001_create_invoices.sl",
+                    r#"
 def up(db)
   db.create_table("invoices", {
     "id": "pk",
@@ -1632,36 +1636,36 @@ def down(db)
   db.drop_table("invoices")
 end
 "#,
-            );
+                );
 
-            let up = runner(app).migrate_up().expect("up");
-            assert_eq!(up.applied, vec!["20260813000001_create_invoices"]);
-            crate::db::introspect::get_schema("invoices").expect("table exists after up");
+                let up = runner(app).migrate_up().expect("up");
+                assert_eq!(up.applied, vec!["20260813000001_create_invoices"]);
+                crate::db::introspect::get_schema("invoices").expect("table exists after up");
 
-            let again = runner(app).migrate_up().expect("second up");
-            assert!(
-                again.applied.is_empty(),
-                "a second up must be a no-op: {}",
-                again.message
-            );
+                let again = runner(app).migrate_up().expect("second up");
+                assert!(
+                    again.applied.is_empty(),
+                    "a second up must be a no-op: {}",
+                    again.message
+                );
 
-            let down = runner(app).migrate_down().expect("down");
-            assert_eq!(down.applied, vec!["20260813000001_create_invoices"]);
-            crate::db::introspect::clear_schema_cache();
-            assert!(
-                crate::db::introspect::get_schema("invoices").is_err(),
-                "table must be gone after down"
-            );
-        });
-    }
+                let down = runner(app).migrate_down().expect("down");
+                assert_eq!(down.applied, vec!["20260813000001_create_invoices"]);
+                crate::db::introspect::clear_schema_cache();
+                assert!(
+                    crate::db::introspect::get_schema("invoices").is_err(),
+                    "table must be gone after down"
+                );
+            });
+        }
 
-    #[test]
-    fn run_migration_source_executes_create_table_and_execute() {
-        with_sqlite_app(&["interp"], |app| {
-            write_migration(
-                app,
-                "20260813000002_notes.sl",
-                r#"
+        #[test]
+        fn run_migration_source_executes_create_table_and_execute() {
+            with_sqlite_app(&["interp"], |app| {
+                write_migration(
+                    app,
+                    "20260813000002_notes.sl",
+                    r#"
 def up(db)
   db.create_table("notes", {
     "id": "pk",
@@ -1675,31 +1679,31 @@ def down(db)
   db.drop_table("notes")
 end
 "#,
-            );
-            runner(app).migrate_up().expect("up");
-            let raw = crate::db::sqlite::introspect_table("notes").expect("introspect");
-            let names: Vec<&str> = raw.columns.iter().map(|(name, ..)| name.as_str()).collect();
-            assert!(names.contains(&"body"), "{names:?}");
-            assert!(
-                names.contains(&"author"),
-                "add_column must have run: {names:?}"
-            );
-        });
-    }
+                );
+                runner(app).migrate_up().expect("up");
+                let raw = crate::db::sqlite::introspect_table("notes").expect("introspect");
+                let names: Vec<&str> = raw.columns.iter().map(|(name, ..)| name.as_str()).collect();
+                assert!(names.contains(&"body"), "{names:?}");
+                assert!(
+                    names.contains(&"author"),
+                    "add_column must have run: {names:?}"
+                );
+            });
+        }
 
-    #[test]
-    fn migrations_share_the_preamble_but_not_each_others_scope() {
-        // One `MigrationSession` per run: every migration sees the models it
-        // loaded once, and none sees what an earlier migration declared.
-        with_sqlite_app(&["session"], |app| {
-            let models = app.join("app/models");
-            fs::create_dir_all(&models).expect("app/models");
-            fs::write(models.join("note.sl"), "class Note < Model\nend\n").expect("model");
+        #[test]
+        fn migrations_share_the_preamble_but_not_each_others_scope() {
+            // One `MigrationSession` per run: every migration sees the models it
+            // loaded once, and none sees what an earlier migration declared.
+            with_sqlite_app(&["session"], |app| {
+                let models = app.join("app/models");
+                fs::create_dir_all(&models).expect("app/models");
+                fs::write(models.join("note.sl"), "class Note < Model\nend\n").expect("model");
 
-            write_migration(
-                app,
-                "20260813000005_first.sl",
-                r#"
+                write_migration(
+                    app,
+                    "20260813000005_first.sl",
+                    r#"
 def helper_from_first
   "first"
 end
@@ -1712,11 +1716,11 @@ end
 def down(db)
 end
 "#,
-            );
-            write_migration(
-                app,
-                "20260813000006_second.sl",
-                r#"
+                );
+                write_migration(
+                    app,
+                    "20260813000006_second.sl",
+                    r#"
 def up(db)
   assert(Note != null)
   db.create_table("tags", { "id": "pk" })
@@ -1725,14 +1729,14 @@ end
 def down(db)
 end
 "#,
-            );
-            let up = runner(app).migrate_up().expect("both migrations see Note");
-            assert_eq!(up.applied.len(), 2, "{:?}", up.applied);
+                );
+                let up = runner(app).migrate_up().expect("both migrations see Note");
+                assert_eq!(up.applied.len(), 2, "{:?}", up.applied);
 
-            write_migration(
-                app,
-                "20260813000007_third.sl",
-                r#"
+                write_migration(
+                    app,
+                    "20260813000007_third.sl",
+                    r#"
 def up(db)
   helper_from_first()
 end
@@ -1740,43 +1744,43 @@ end
 def down(db)
 end
 "#,
-            );
-            // Declare the helper in this runner's session first, the way the
-            // first migration did: the third one, in the same session, must
-            // still not see it.
-            let runner = runner(app);
-            runner
-                .run_in_session("def helper_from_first\n  \"first\"\nend\n", None)
-                .expect("declare in a scope of its own");
-            let err = match runner.migrate_up() {
-                Ok(ok) => panic!("the third migration must fail, applied {:?}", ok.applied),
-                Err(err) => err,
-            };
-            assert!(err.contains("helper_from_first"), "{err}");
-        });
-    }
+                );
+                // Declare the helper in this runner's session first, the way the
+                // first migration did: the third one, in the same session, must
+                // still not see it.
+                let runner = runner(app);
+                runner
+                    .run_in_session("def helper_from_first\n  \"first\"\nend\n", None)
+                    .expect("declare in a scope of its own");
+                let err = match runner.migrate_up() {
+                    Ok(ok) => panic!("the third migration must fail, applied {:?}", ok.applied),
+                    Err(err) => err,
+                };
+                assert!(err.contains("helper_from_first"), "{err}");
+            });
+        }
 
-    #[test]
-    fn a_sql_migration_sees_auto_loaded_models() {
-        // The SQL path runs through the same `MigrationSession` as the SoliDB
-        // path — it needs the model preamble or a data migration on
-        // Postgres/MySQL/SQLite raises "Undefined variable".
-        with_sqlite_app(&["models"], |app| {
-            let models = app.join("app/models");
-            fs::create_dir_all(&models).expect("app/models");
-            fs::write(
-                models.join("note.sl"),
-                r#"
+        #[test]
+        fn a_sql_migration_sees_auto_loaded_models() {
+            // The SQL path runs through the same `MigrationSession` as the SoliDB
+            // path — it needs the model preamble or a data migration on
+            // Postgres/MySQL/SQLite raises "Undefined variable".
+            with_sqlite_app(&["models"], |app| {
+                let models = app.join("app/models");
+                fs::create_dir_all(&models).expect("app/models");
+                fs::write(
+                    models.join("note.sl"),
+                    r#"
 class Note < Model
 end
 "#,
-            )
-            .expect("write model");
+                )
+                .expect("write model");
 
-            write_migration(
-                app,
-                "20260813000004_uses_model.sl",
-                r#"
+                write_migration(
+                    app,
+                    "20260813000004_uses_model.sl",
+                    r#"
 def up(db)
   db.create_table("notes", { "id": "pk", "body": "text" })
   # Would raise "Undefined variable: Note" if models were not preloaded.
@@ -1787,20 +1791,20 @@ def down(db)
   db.drop_table("notes")
 end
 "#,
-            );
-            runner(app)
-                .migrate_up()
-                .expect("model class must be in scope");
-        });
-    }
+                );
+                runner(app)
+                    .migrate_up()
+                    .expect("model class must be in scope");
+            });
+        }
 
-    #[test]
-    fn a_reserved_table_name_fails_the_migration() {
-        with_sqlite_app(&["reserved"], |app| {
-            write_migration(
-                app,
-                "20260813000003_drop_jobs.sl",
-                r#"
+        #[test]
+        fn a_reserved_table_name_fails_the_migration() {
+            with_sqlite_app(&["reserved"], |app| {
+                write_migration(
+                    app,
+                    "20260813000003_drop_jobs.sl",
+                    r#"
 def up(db)
   db.create_table("_jobs", { "id": "pk" })
 end
@@ -1808,56 +1812,56 @@ end
 def down(db)
 end
 "#,
-            );
-            let err = match runner(app).migrate_up() {
-                Ok(ok) => panic!(
-                    "reserved create_table should fail, applied {:?}",
-                    ok.applied
-                ),
-                Err(e) => e,
-            };
-            assert!(err.contains("reserved") || err.contains("_jobs"), "{err}");
-        });
-    }
+                );
+                let err = match runner(app).migrate_up() {
+                    Ok(ok) => panic!(
+                        "reserved create_table should fail, applied {:?}",
+                        ok.applied
+                    ),
+                    Err(e) => e,
+                };
+                assert!(err.contains("reserved") || err.contains("_jobs"), "{err}");
+            });
+        }
 
-    #[test]
-    fn a_duplicate_connection_declaration_fails_discovery() {
-        with_sqlite_app(&["dup"], |app| {
-            write_migration(
-                app,
-                "20260813000004_dup.sl",
-                "connection \"legacy\"\nconnection \"warehouse\"\ndef up(db)\nend\n",
-            );
-            let err = runner(app).get_migrations().unwrap_err();
-            assert!(err.contains("only once"), "{err}");
-        });
-    }
+        #[test]
+        fn a_duplicate_connection_declaration_fails_discovery() {
+            with_sqlite_app(&["dup"], |app| {
+                write_migration(
+                    app,
+                    "20260813000004_dup.sl",
+                    "connection \"legacy\"\nconnection \"warehouse\"\ndef up(db)\nend\n",
+                );
+                let err = runner(app).get_migrations().unwrap_err();
+                assert!(err.contains("only once"), "{err}");
+            });
+        }
 
-    #[test]
-    fn two_migrations_with_one_version_fail_discovery() {
-        with_sqlite_app(&["twins"], |app| {
-            write_migration(app, "20260813000005_create_users.sl", "def up(db)\nend\n");
-            write_migration(app, "20260813000005_create_posts.sl", "def up(db)\nend\n");
-            let err = runner(app).get_migrations().unwrap_err();
-            assert!(err.contains("share the version 20260813000005"), "{err}");
-            assert!(
-                err.contains("create_users") && err.contains("create_posts"),
-                "{err}"
-            );
-        });
-    }
+        #[test]
+        fn two_migrations_with_one_version_fail_discovery() {
+            with_sqlite_app(&["twins"], |app| {
+                write_migration(app, "20260813000005_create_users.sl", "def up(db)\nend\n");
+                write_migration(app, "20260813000005_create_posts.sl", "def up(db)\nend\n");
+                let err = runner(app).get_migrations().unwrap_err();
+                assert!(err.contains("share the version 20260813000005"), "{err}");
+                assert!(
+                    err.contains("create_users") && err.contains("create_posts"),
+                    "{err}"
+                );
+            });
+        }
 
-    /// The migration every scaffold writes — SoliDB's shape — on a SQL
-    /// database: the index is on the document's field, not on a column of
-    /// that name (which SQLite read as a string constant, so a UNIQUE index
-    /// refused the table's second row), and `down` can list what to drop.
-    #[test]
-    fn a_shared_migration_indexes_document_fields_and_rolls_back() {
-        with_sqlite_app(&["shared"], |app| {
-            write_migration(
-                app,
-                "20260813000006_create_members.sl",
-                r#"
+        /// The migration every scaffold writes — SoliDB's shape — on a SQL
+        /// database: the index is on the document's field, not on a column of
+        /// that name (which SQLite read as a string constant, so a UNIQUE index
+        /// refused the table's second row), and `down` can list what to drop.
+        #[test]
+        fn a_shared_migration_indexes_document_fields_and_rolls_back() {
+            with_sqlite_app(&["shared"], |app| {
+                write_migration(
+                    app,
+                    "20260813000006_create_members.sl",
+                    r#"
 def up(db)
   db.create_collection("members")
   db.create_index("members", "idx_members_email", ["email"], { "unique": true })
@@ -1871,37 +1875,37 @@ def down(db)
   db.drop_collection("members")
 end
 "#,
-            );
-            runner(app).migrate_up().expect("up");
+                );
+                runner(app).migrate_up().expect("up");
 
-            let mut names = crate::db::sql::list_index_names("members").expect("indexes");
-            names.retain(|name| !name.starts_with("sqlite_autoindex_"));
-            names.sort();
-            assert_eq!(names, ["idx_members_email", "idx_members_team_role"]);
+                let mut names = crate::db::sql::list_index_names("members").expect("indexes");
+                names.retain(|name| !name.starts_with("sqlite_autoindex_"));
+                names.sort();
+                assert_eq!(names, ["idx_members_email", "idx_members_team_role"]);
 
-            let insert = |key: &str, email: &str| {
-                crate::db::sql::execute_raw(&format!(
+                let insert = |key: &str, email: &str| {
+                    crate::db::sql::execute_raw(&format!(
                     "INSERT INTO members (_key, doc) VALUES ('{key}', '{{\"email\":\"{email}\"}}')"
                 ))
-            };
-            insert("a", "ada@example.com").expect("first row");
-            insert("b", "grace@example.com").expect("a second row with another email");
-            let duplicate = insert("c", "ada@example.com").unwrap_err();
-            assert!(duplicate.to_lowercase().contains("unique"), "{duplicate}");
+                };
+                insert("a", "ada@example.com").expect("first row");
+                insert("b", "grace@example.com").expect("a second row with another email");
+                let duplicate = insert("c", "ada@example.com").unwrap_err();
+                assert!(duplicate.to_lowercase().contains("unique"), "{duplicate}");
 
-            runner(app).migrate_down().expect("down");
-            crate::db::introspect::clear_schema_cache();
-            assert!(crate::db::introspect::get_schema("members").is_err());
-        });
-    }
+                runner(app).migrate_down().expect("down");
+                crate::db::introspect::clear_schema_cache();
+                assert!(crate::db::introspect::get_schema("members").is_err());
+            });
+        }
 
-    #[test]
-    fn connection_filter_skips_a_file_that_declared_another_database() {
-        with_sqlite_app(&["primary", "warehouse"], |app| {
-            write_migration(
-                app,
-                "20260813000005_warehouse_events.sl",
-                r#"
+        #[test]
+        fn connection_filter_skips_a_file_that_declared_another_database() {
+            with_sqlite_app(&["primary", "warehouse"], |app| {
+                write_migration(
+                    app,
+                    "20260813000005_warehouse_events.sl",
+                    r#"
 connection "warehouse"
 
 def up(db)
@@ -1912,11 +1916,11 @@ def down(db)
   db.drop_table("wh_events")
 end
 "#,
-            );
-            write_migration(
-                app,
-                "20260813000006_default_posts.sl",
-                r#"
+                );
+                write_migration(
+                    app,
+                    "20260813000006_default_posts.sl",
+                    r#"
 def up(db)
   db.create_table("def_posts", { "id": "pk", "title": "string" })
 end
@@ -1925,37 +1929,37 @@ def down(db)
   db.drop_table("def_posts")
 end
 "#,
-            );
-
-            let result = runner(app)
-                .with_connection_filter(Some("primary"))
-                .migrate_up()
-                .expect("filtered up");
-            assert!(
-                result.message.contains("skipped") || result.applied.len() == 1,
-                "{}",
-                result.message
-            );
-            assert_eq!(result.applied, vec!["20260813000006_default_posts"]);
-
-            crate::db::introspect::get_schema("def_posts").expect("default table");
-            crate::db::with_connection("warehouse", || {
-                crate::db::introspect::clear_schema_cache();
-                assert!(
-                    crate::db::introspect::get_schema("wh_events").is_err(),
-                    "warehouse migration must not have run"
                 );
-            });
-        });
-    }
 
-    #[test]
-    fn a_migration_then_the_soli_column_model_spec() {
-        with_sqlite_app(&["spec"], |app| {
-            write_migration(
-                app,
-                "20260813000007_sql_invoices.sl",
-                r#"
+                let result = runner(app)
+                    .with_connection_filter(Some("primary"))
+                    .migrate_up()
+                    .expect("filtered up");
+                assert!(
+                    result.message.contains("skipped") || result.applied.len() == 1,
+                    "{}",
+                    result.message
+                );
+                assert_eq!(result.applied, vec!["20260813000006_default_posts"]);
+
+                crate::db::introspect::get_schema("def_posts").expect("default table");
+                crate::db::with_connection("warehouse", || {
+                    crate::db::introspect::clear_schema_cache();
+                    assert!(
+                        crate::db::introspect::get_schema("wh_events").is_err(),
+                        "warehouse migration must not have run"
+                    );
+                });
+            });
+        }
+
+        #[test]
+        fn a_migration_then_the_soli_column_model_spec() {
+            with_sqlite_app(&["spec"], |app| {
+                write_migration(
+                    app,
+                    "20260813000007_sql_invoices.sl",
+                    r#"
 def up(db)
   db.create_table("sql_invoices", {
     "id": "pk",
@@ -1978,26 +1982,27 @@ def down(db)
   db.drop_table("sql_invoices")
 end
 "#,
-            );
-            runner(app).migrate_up().expect("up");
-            std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
+                );
+                runner(app).migrate_up().expect("up");
+                std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
 
-            let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/builtins/sql_column_model_spec.sl");
-            let source = fs::read_to_string(&spec).expect("read spec");
-            let (assertions, result) = crate::run_with_path_and_coverage(
-                &source,
-                Some(&spec),
-                false,
-                None,
-                Some(&spec),
-                &[],
-            );
-            result.unwrap_or_else(|e| panic!("sql_column_model_spec.sl failed: {e}"));
-            assert!(
-                assertions >= 8,
-                "the spec must have run its assertions, got {assertions}"
-            );
-        });
+                let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/builtins/sql_column_model_spec.sl");
+                let source = fs::read_to_string(&spec).expect("read spec");
+                let (assertions, result) = crate::run_with_path_and_coverage(
+                    &source,
+                    Some(&spec),
+                    false,
+                    None,
+                    Some(&spec),
+                    &[],
+                );
+                result.unwrap_or_else(|e| panic!("sql_column_model_spec.sl failed: {e}"));
+                assert!(
+                    assertions >= 8,
+                    "the spec must have run its assertions, got {assertions}"
+                );
+            });
+        }
     }
 }

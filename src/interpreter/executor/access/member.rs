@@ -395,6 +395,20 @@ pub(crate) fn bind_class_method_missing(
     class_val: &Value,
     name: &str,
 ) -> Option<Value> {
+    if let Some(native_mm) = class.native_static_methods.get("method_missing") {
+        let func = native_mm.func.clone();
+        let method_name = name.to_string();
+        return Some(Value::NativeFunction(NativeFunction::new_auto_invocable(
+            format!("{}.{}", class.name, name),
+            None,
+            move |args: &[Value]| -> Result<Value, String> {
+                let mut mm_args = Vec::with_capacity(args.len() + 1);
+                mm_args.push(Value::String(method_name.clone().into()));
+                mm_args.extend_from_slice(args);
+                func(&mm_args)
+            },
+        )));
+    }
     let mm_method = class.find_static_method("method_missing")?;
     let class_val = class_val.clone();
     let class_name = class.name.clone();
