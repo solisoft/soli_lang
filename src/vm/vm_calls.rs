@@ -8,8 +8,8 @@ use crate::ast::stmt::{FunctionDecl, Program, Stmt, StmtKind};
 use crate::error::RuntimeError;
 use crate::interpreter::executor::MAX_CALL_DEPTH;
 use crate::interpreter::value::{
-    Class, ConstructPlan, FieldInit, Function, HashKey, Instance, InstanceMethodDef,
-    NativeFunction, NativeSpecial, Value, NATIVE_CONSTRUCTOR,
+    Class, ConstructPlan, FieldInit, Function, HashKey, Instance, NativeFunction, NativeSpecial,
+    Value, NATIVE_CONSTRUCTOR,
 };
 use crate::span::Span;
 
@@ -205,22 +205,6 @@ pub(crate) fn jit_compile_method<I: IntoIterator<Item = String>>(
     Ok(arc)
 }
 
-/// [`jit_compile_method`] with the known globals as a shared set; see
-/// [`jit_compile_function_with_base`].
-pub(crate) fn jit_compile_method_with_base(
-    func: &Function,
-    base: &super::compiler::GlobalNames,
-) -> Result<Arc<FunctionProto>, String> {
-    if let Some(proto) = func.jit_cache.borrow().clone() {
-        return Ok(proto);
-    }
-    let proto =
-        Compiler::compile_method_standalone_with_base(func, base).map_err(|e| e.to_string())?;
-    let arc = std::sync::Arc::new(proto);
-    *func.jit_cache.borrow_mut() = Some(arc.clone());
-    Ok(arc)
-}
-
 #[cfg(test)]
 thread_local! {
     /// Test-only: the natives `call_plain_native_at` ran on this thread.
@@ -393,62 +377,6 @@ pub(crate) fn bind_named_arguments(
         }
     }
     Ok((slots, supplied))
-}
-
-/// What a static call on a class resolves to; see [`resolve_static_callee`].
-enum StaticCallee {
-    /// Bytecode registered on a class of the chain (`vm_static_methods`):
-    /// a static compiled by the VM, or a tree-walker one that reads `this`.
-    /// It runs with the class it was called on as its frame's class.
-    Compiled(Rc<VmClosure>),
-    /// A tree-walker `static def` that does not read `this`, already
-    /// compiled as a plain function (`vm_plain_static_methods`).
-    Plain(Rc<VmClosure>),
-    /// A tree-walker `static def` not compiled yet, the class that defines
-    /// it, and whether it is one of that class's own `static_methods`
-    /// rather than a method mixed in by `extend`.
-    TreeWalker {
-        func: Rc<Function>,
-        defining: Rc<Class>,
-        own: bool,
-    },
-}
-
-/// Resolve the static `name` of `class` in one walk up the chain. On each
-/// class, from the receiver up: the bytecode statics, then the cached plain
-/// ones (skipped when `plain` is false, in a view), then the tree-walker's
-/// own statics and the ones `extend` mixed in — the order
-/// `Class::find_static_method` keeps — so a static of a subclass hides
-/// its superclass's static of the same name, whichever form either is in.
-/// `None` when no class of the chain has one: natives and the rest are the
-/// caller's business.
-fn resolve_static_callee(class: &Rc<Class>, name: &str, plain: bool) -> Option<StaticCallee> {
-    let mut level = class;
-    loop {
-        if let Some(closure) = level.vm_static_methods.borrow().get(name) {
-            return Some(StaticCallee::Compiled(closure.clone()));
-        }
-        if plain {
-            if let Some(closure) = level.vm_plain_static_methods.get(name) {
-                return Some(StaticCallee::Plain(closure));
-            }
-        }
-        if let Some(func) = level.static_methods.get(name) {
-            return Some(StaticCallee::TreeWalker {
-                func: func.clone(),
-                defining: level.clone(),
-                own: true,
-            });
-        }
-        if let Some(func) = level.mixin_static_methods.borrow().get(name) {
-            return Some(StaticCallee::TreeWalker {
-                func: func.clone(),
-                defining: level.clone(),
-                own: false,
-            });
-        }
-        level = level.superclass.as_ref()?;
-    }
 }
 
 /// [`bind_named_arguments`] for a method call that may carry a block
@@ -1232,27 +1160,7 @@ impl Vm {
         }
         let (closure, defining_class) = match self.user_method_target(receiver_idx, name)? {
             Some((closure, defining_class)) => (closure, Some(defining_class)),
-            // A plain static of a tree-walker class (`Metrics.time`, a
-            // prelude class's), compiled as a function, as
-            // `call_method_slow_path` runs it.
-            None => {
-                let Value::Class(class) = &self.stack[receiver_idx] else {
-                    return Ok(false);
-                };
-                let class = class.clone();
-                match resolve_static_callee(&class, name, false) {
-                    Some(StaticCallee::TreeWalker {
-                        func,
-                        defining,
-                        own,
-                    }) if !func.binds_this && name != "new" => {
-                        let closure = self.compile_plain_static(&func, &defining, name, own)?;
-                        self.stack[receiver_idx] = Value::VmClosure(closure.clone());
-                        (closure, None)
-                    }
-                    _ => return Ok(false),
-                }
-            }
+            None => return Ok(false),
         };
         self.check_private_receiver(receiver_idx, name)?;
         let span = self.current_span();
@@ -1276,19 +1184,7 @@ impl Vm {
         Ok(match &self.stack[receiver_idx] {
             Value::Instance(inst) => {
                 let class = inst.borrow().class.clone();
-                // As `call_method_slow_path`: a field of that name shadows a
-                // method not compiled yet; otherwise the nearest definition
-                // wins, level by level.
-                if inst.borrow().fields.contains_key(name) {
-                    match class.find_instance_method_level(name) {
-                        Some((InstanceMethodDef::Compiled(closure), defining)) => {
-                            Some((closure, defining))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    self.resolve_instance_method(&class, name)?
-                }
+                class.find_vm_method_with_class(name)
             }
             Value::Class(class) => {
                 let class = class.clone();
@@ -1297,21 +1193,9 @@ impl Vm {
                 {
                     None
                 } else {
-                    // The bytecode static, or a tree-walker one that reads
-                    // `this` compiled as a method, as `call_method_slow_path`
-                    // resolves them; a plain tree-walker static is read and
-                    // called below.
-                    match resolve_static_callee(&class, name, false) {
-                        Some(StaticCallee::Compiled(closure)) => Some((closure, class.clone())),
-                        Some(StaticCallee::TreeWalker { func, defining, .. })
-                            if func.binds_this =>
-                        {
-                            let closure =
-                                self.compile_tree_walking_static(&func, &defining, name)?;
-                            Some((closure, class.clone()))
-                        }
-                        _ => None,
-                    }
+                    class
+                        .find_vm_static_method(name)
+                        .map(|closure| (closure, class.clone()))
                 }
             }
             _ => None,
@@ -1441,10 +1325,8 @@ impl Vm {
     /// Is `Klass.name(k: v)` answered by the class's `method_missing`?
     fn static_missing(class: &Rc<Class>, name: &str) -> bool {
         (class.find_vm_static_method("method_missing").is_some()
-            || class.find_static_method("method_missing").is_some()
             || class.native_static_methods.contains_key("method_missing"))
             && name != "new"
-            && class.find_static_method(name).is_none()
             && class.find_vm_static_method(name).is_none()
             && class.find_native_static_method(name).is_none()
             && !class.static_fields.borrow().contains_key(name)
@@ -1504,9 +1386,7 @@ impl Vm {
         if native.vm_special == NativeSpecial::RenderJson {
             if let Some(Value::Instance(inst)) = args.first() {
                 let class = inst.borrow().class.clone();
-                if class.find_vm_method_with_class("as_json").is_some()
-                    || class.find_method("as_json").is_some()
-                {
+                if class.find_vm_method_with_class("as_json").is_some() {
                     let record = args[0].clone();
                     args[0] = self.op_get_property_member(&record, "as_json", span)?;
                 }
@@ -1998,32 +1878,6 @@ impl Vm {
         Ok(arc)
     }
 
-    /// Refuse the whole operation *before* it touches the row when any callback
-    /// for these events cannot run correctly on the VM: a method whose body the
-    /// compiler rejects. It must be detected here rather than at invocation
-    /// time, because an `after_*` callback runs when the native write has
-    /// already happened — demoting then re-runs the whole handler on the
-    /// tree-walker and writes the row a second time. Refusing up front is
-    /// side-effect-free, and the tree-walker runs these correctly.
-    fn ensure_callbacks_vm_ready(
-        &self,
-        class: &Rc<Class>,
-        event_sets: &[&[&str]],
-        span: Span,
-    ) -> Result<(), RuntimeError> {
-        use crate::interpreter::executor::calls::function::callback_names_for;
-        for events in event_sets {
-            for cb_name in callback_names_for(&class.name, events) {
-                if let Some((InstanceMethodDef::Source(method), _)) =
-                    class.find_instance_method_level(&cb_name)
-                {
-                    self.callback_proto(&method, span)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn invoke_zero_arg_instance_method(
         &mut self,
         instance: &Rc<RefCell<Instance>>,
@@ -2055,26 +1909,9 @@ impl Vm {
         span: Span,
     ) -> Result<bool, RuntimeError> {
         for cb_name in callback_names {
-            // Level by level, as instance dispatch: a subclass's own callback
-            // beats an ancestor's compiled one.
-            let nearest = class.find_instance_method_level(cb_name);
-            if let Some((InstanceMethodDef::Compiled(closure), defining)) = nearest {
+            if let Some((closure, defining)) = class.find_vm_method_with_class(cb_name) {
                 let result =
                     self.invoke_zero_arg_instance_method(instance, closure, defining, span)?;
-                if matches!(result, Value::Bool(false)) {
-                    return Ok(false);
-                }
-                continue;
-            }
-            if let Some((InstanceMethodDef::Source(method), declaring)) = nearest {
-                // Compiled as a method with the instance in the callee slot, so
-                // `this` inside the callback is the record — see `callback_proto`.
-                // A callback inherited from a parent model runs as that
-                // parent's: a `super` in it goes past the parent, not back to it.
-                let proto = self.callback_proto(&method, span)?;
-                let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-                let result =
-                    self.invoke_zero_arg_instance_method(instance, closure, declaring, span)?;
                 if matches!(result, Value::Bool(false)) {
                     return Ok(false);
                 }
@@ -2116,9 +1953,6 @@ impl Vm {
         let has_key = matches!(inst.borrow().get("_key"), Some(Value::String(_)));
         if let Some((before_events, after_events)) = persist_events_for(name, has_key) {
             if Self::persist_wrap_needed(&class.name, before_events, after_events) {
-                // Refuse before the write when any callback can't run here: an
-                // after_* refusal would arrive with the row already written.
-                self.ensure_callbacks_vm_ready(&class, &[before_events, after_events], span)?;
                 let before_names = callback_names_for(&class.name, before_events);
                 if !self.run_model_callbacks_vm(&class, &inst, &before_names, span)? {
                     let kind = if before_events.contains(&"before_create") {
@@ -2218,7 +2052,6 @@ impl Vm {
 
         // Same up-front refusal as the persist path: after_delete runs once the
         // row (and its cascades) are gone, so it is too late to demote there.
-        self.ensure_callbacks_vm_ready(class, &[before_events, after_events], span)?;
         let before_names = callback_names_for(&class.name, before_events);
         if !self.run_model_callbacks_vm(class, inst, &before_names, span)? {
             set_callback_aborted_error(inst, "before_delete");
@@ -2365,7 +2198,6 @@ impl Vm {
         // after_* refusal would arrive with the row already written, and the
         // handler would write it again on the tree-walker).
         Self::reject_columnar_document_api(&class, name, span)?;
-        self.ensure_callbacks_vm_ready(&class, &[before_events, after_events], span)?;
         let mut user_args: Vec<Value> =
             self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
         let data_hash = match &user_args[data_index] {
@@ -2557,7 +2389,7 @@ impl Vm {
         if machines.is_empty() {
             return Ok(None);
         }
-        if class.find_method(name).is_some() || class.find_vm_method(name).is_some() {
+        if class.find_vm_method(name).is_some() {
             return Ok(None);
         }
 
@@ -2707,9 +2539,7 @@ impl Vm {
         let name_val = Value::String(name.to_string().into());
         let args_arr = Value::Array(Rc::new(RefCell::new(user_args.clone())));
 
-        if let Some((InstanceMethodDef::Compiled(closure), _)) =
-            class.find_static_method_level("method_missing")
-        {
+        if let Some((closure, _)) = class.find_vm_static_method_with_class("method_missing") {
             self.stack.truncate(receiver_idx);
             self.push(Value::Class(class));
             self.push(name_val);
@@ -2717,10 +2547,9 @@ impl Vm {
             return self.call_closure(closure, 2, span);
         }
 
-        let class_val = Value::Class(class.clone());
-        let Some(bound) = crate::interpreter::executor::access::member::bind_class_method_missing(
-            &class, &class_val, name,
-        ) else {
+        let Some(bound) =
+            crate::interpreter::executor::access::member::bind_class_method_missing(&class, name)
+        else {
             return Err(
                 RuntimeError::no_such_property(class.name.clone(), name.to_string(), span)
                     .with_hint(crate::interpreter::value::Class::static_member_hint(
@@ -3166,40 +2995,6 @@ impl Vm {
             .ok_or_else(|| RuntimeError::type_error("class has no superclass", span))
     }
 
-    /// JIT-compile a tree-walking method and run it to completion with the
-    /// receiver already in the callee slot (`[this, args…]`). Returns the
-    /// method's return value; the stack is left at the callee slot.
-    ///
-    /// `class` is the class that declares the method. It goes on the frame,
-    /// so a `super` inside the method resolves against that class's
-    /// superclass, one level further up a chain each time — as the
-    /// tree-walker resolves it from the class the method was written in.
-    pub(crate) fn run_jit_method_to_completion(
-        &mut self,
-        method: &Rc<Function>,
-        argc: usize,
-        span: Span,
-        class: Rc<Class>,
-    ) -> Result<Value, RuntimeError> {
-        let proto = jit_compile_method(method, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
-        })?;
-        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-        let saved_depth = self.return_depth;
-        let frames_before = self.frames.len();
-        self.return_depth = frames_before;
-        let result = (|| -> Result<Value, RuntimeError> {
-            self.call_closure_in_class(closure, argc, span, Some(class))?;
-            if self.frames.len() == frames_before {
-                Ok(self.pop())
-            } else {
-                self.run()
-            }
-        })();
-        self.return_depth = saved_depth;
-        result
-    }
-
     /// Shared CallMethod/CallMethodById slow path for instance/class/other
     /// receivers. Compiled (VmClosure) methods run under the method calling
     /// convention — the receiver stays in the callee slot and becomes
@@ -3375,26 +3170,9 @@ impl Vm {
             // (a static run by the tree-walker in a view, a model native, a
             // static field, reflection, a finder) takes the property path
             // below, which looks the name up again.
-            match resolve_static_callee(&class, name, true) {
-                Some(StaticCallee::Compiled(closure)) => {
+            match class.find_vm_static_method(name) {
+                Some(closure) => {
                     return self.push_method_frame(closure, argc, Some(class));
-                }
-                Some(StaticCallee::Plain(closure)) => {
-                    self.stack[receiver_idx] = Value::VmClosure(closure.clone());
-                    return self.push_method_frame(closure, argc, None);
-                }
-                Some(StaticCallee::TreeWalker {
-                    func,
-                    defining,
-                    own,
-                }) => {
-                    if func.binds_this {
-                        let closure = self.compile_tree_walking_static(&func, &defining, name)?;
-                        return self.push_method_frame(closure, argc, Some(class));
-                    }
-                    let closure = self.compile_plain_static(&func, &defining, name, own)?;
-                    self.stack[receiver_idx] = Value::VmClosure(closure.clone());
-                    return self.push_method_frame(closure, argc, None);
                 }
                 None => {
                     // A native static: `Math.floor(x)`, `DateTime.utc()`. A
@@ -3433,8 +3211,7 @@ impl Vm {
                             )
                             .is_ok());
                     if !known
-                        && (class.find_static_method("method_missing").is_some()
-                            || class.find_vm_static_method("method_missing").is_some()
+                        && (class.find_vm_static_method("method_missing").is_some()
                             || class.native_static_methods.contains_key("method_missing"))
                     {
                         let span = self.current_span();
@@ -3453,18 +3230,7 @@ impl Vm {
         let compiled = match &self.stack[receiver_idx] {
             Value::Instance(inst) => {
                 let class = inst.borrow().class.clone();
-                // A field of that name shadows a method not compiled yet,
-                // as before; otherwise the nearest definition wins.
-                if inst.borrow().fields.contains_key(name) {
-                    match class.find_instance_method_level(name) {
-                        Some((InstanceMethodDef::Compiled(closure), defining)) => {
-                            Some((closure, defining))
-                        }
-                        _ => None,
-                    }
-                } else {
-                    self.resolve_instance_method(&class, name)?
-                }
+                class.find_vm_method_with_class(name)
             }
             // A class receiver's statics were resolved above.
             _ => None,
@@ -3646,8 +3412,7 @@ impl Vm {
         // The tree-walker's `respond_to?` list, kept in the same order.
         let class = &inst.class;
         Some(
-            class.find_method(method).is_some()
-                || class.find_vm_method(method).is_some()
+            class.find_vm_method(method).is_some()
                 || class.find_native_method(method).is_some()
                 || matches!(
                     method,
@@ -3682,8 +3447,7 @@ impl Vm {
     ) -> Result<bool, RuntimeError> {
         let (class, instance) = match &self.stack[receiver_idx] {
             Value::Class(class) => {
-                let own = class.find_static_method(name).is_some()
-                    || class.find_vm_static_method(name).is_some()
+                let own = class.find_vm_static_method(name).is_some()
                     || class.find_native_static_method(name).is_some()
                     || class.static_fields.borrow().contains_key(name);
                 if own {
@@ -3696,7 +3460,6 @@ impl Vm {
                 let class = inst.class.clone();
                 let own = inst.fields.contains_key(name)
                     || class.find_vm_method_with_class(name).is_some()
-                    || class.find_method(name).is_some()
                     || class.find_native_method(name).is_some();
                 if own {
                     return Ok(false);
@@ -3804,45 +3567,14 @@ impl Vm {
         Ok(())
     }
 
-    /// The instance method `name` of `class`, compiled. One that exists only
-    /// as AST — such as one inherited from
-    /// a class the VM never compiled, such as a controller's base class — as
-    /// a *method* and register the bytecode on the class that defines it, so
-    /// later calls take the compiled-method hot path.
-    ///
-    /// Without this the call fell through to `op_get_property`, which returns
-    /// the unbound `Function`, and `call_native_wrapper` compiled it as a plain
-    /// function and put the closure in the callee slot — the slot a method
-    /// reads as `this`. `this._base()` inside it then failed with
-    /// "Cannot access property '_base' on Function".
-    ///
-    /// The lookup goes class by class from the receiver's up — that class's
-    /// compiled method, then its AST one — so a subclass override that was
-    /// never compiled still beats an ancestor's method that was. Taking the
-    /// first compiled method anywhere in the chain before compiling the
-    /// receiver's own skipped the override for good once the parent had been
-    /// called on that worker (an authorization fail-open for policies).
+    /// The instance method `name` of `class`, with the class that declares
+    /// it: the nearest definition up the chain.
     pub(crate) fn resolve_instance_method(
         &self,
         class: &Rc<Class>,
         name: &str,
     ) -> Result<Option<MethodWithClass>, RuntimeError> {
-        let (method, defining) = match class.find_instance_method_level(name) {
-            None => return Ok(None),
-            Some((InstanceMethodDef::Compiled(closure), defining)) => {
-                return Ok(Some((closure, defining)))
-            }
-            Some((InstanceMethodDef::Source(method), defining)) => (method, defining),
-        };
-        let proto = jit_compile_method(&method, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::new(
-                format!("the VM cannot compile method ({})", e),
-                self.current_span(),
-            )
-        })?;
-        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-        defining.insert_vm_method(name.to_string(), closure.clone());
-        Ok(Some((closure, defining)))
+        Ok(class.find_vm_method_with_class(name))
     }
 
     /// Open the frame for a compiled method or static whose callee slot and
@@ -3887,57 +3619,6 @@ impl Vm {
         ));
         self.debug_entered();
         Ok(())
-    }
-
-    /// A tree-walker `static def` that reads `this`, compiled as a method
-    /// and registered on the class that defines it: the class it is called
-    /// on, in the callee slot, is its `this`.
-    fn compile_tree_walking_static(
-        &self,
-        func: &Function,
-        defining: &Rc<Class>,
-        name: &str,
-    ) -> Result<Rc<VmClosure>, RuntimeError> {
-        let proto = jit_compile_method(func, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::new(
-                format!("the VM cannot compile method ({})", e),
-                self.current_span(),
-            )
-        })?;
-        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-        defining
-            .vm_static_methods
-            .borrow_mut()
-            .insert(name.to_string(), closure.clone());
-        Ok(closure)
-    }
-
-    /// Any other tree-walker `static def`, compiled as the plain function
-    /// `call_native_wrapper` makes of it (the same bytecode, cached on the
-    /// `Function`). One of the class's own `static_methods` is remembered
-    /// on it (`own`), so the next call finds the closure in one probe and
-    /// allocates nothing. A method mixed in by `extend` is not: a reopened
-    /// module replaces those, and nothing would tell the cache.
-    fn compile_plain_static(
-        &self,
-        func: &Function,
-        defining: &Rc<Class>,
-        name: &str,
-        own: bool,
-    ) -> Result<Rc<VmClosure>, RuntimeError> {
-        let proto = jit_compile_function(func, self.globals.keys().cloned()).map_err(|e| {
-            RuntimeError::new(
-                format!("the VM cannot compile function ({})", e),
-                self.current_span(),
-            )
-        })?;
-        let closure = Rc::new(VmClosure::new(proto, Vec::new()));
-        if own {
-            defining
-                .vm_plain_static_methods
-                .insert(name, closure.clone());
-        }
-        Ok(closure)
     }
 
     fn call_builtin_method(
@@ -4017,11 +3698,13 @@ impl Vm {
             return result.map_err(|e| RuntimeError::new(e, span));
         }
         let (kind, field, helper_name) = uploader_call(method_name, span)?;
-        let helper = self
-            .globals
-            .get(helper_name)
-            .cloned()
-            .ok_or_else(|| uploader_helper_missing(method_name, helper_name, span))?;
+        // `upload_url` is a lazily registered builtin: a plain read of the
+        // globals misses it until something else loaded its module.
+        let helper = match self.globals.get(helper_name) {
+            Some(helper) => Some(helper.clone()),
+            None => self.lazy_global(helper_name),
+        }
+        .ok_or_else(|| uploader_helper_missing(method_name, helper_name, span))?;
         let forwarded =
             uploader_helper_args(kind, field, Value::Instance(inst.clone()), args, span)?;
         self.invoke_callable(helper, &forwarded, span)
@@ -4071,11 +3754,6 @@ impl Vm {
     /// `load_controllers_in_worker`, so the `RefCell` cache is per-worker and
     /// has no cross-thread aliasing.) `warm_vm_handlers` pre-fills the cache at
     /// boot so the first request to a method is a cache hit, not a compile.
-    ///
-    /// The frame records the class that declares the action — the routed
-    /// controller, or the ancestor it inherits the action from — so a
-    /// `super.show(req)` in it resolves against that class's superclass, as
-    /// on the tree-walker.
     pub fn call_method_bound(
         &mut self,
         method: &Function,
@@ -4083,11 +3761,7 @@ impl Vm {
         arg: Option<Value>,
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let declaring = match &instance {
-            Value::Instance(inst) => inst.borrow().class.declaring_class_of(method),
-            _ => None,
-        };
-        self.call_method_bound_in(method, instance, arg.as_slice(), span, declaring)
+        self.call_method_bound_in(method, instance, arg.as_slice(), span, None)
     }
 
     /// `call_method_bound` with any number of arguments (a controller's
@@ -4104,8 +3778,8 @@ impl Vm {
         self.call_method_bound_in(method, instance, args, span, None)
     }
 
-    /// `method` with `this` and `args`, the frame recording the class that
-    /// declares it when `this` is an instance (for `super`).
+    /// `method` (a tree `Function`, which no class declares) with `this` and
+    /// `args`.
     pub(crate) fn call_method_with_this(
         &mut self,
         method: &Function,
@@ -4113,11 +3787,7 @@ impl Vm {
         args: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
-        let declaring = match &this {
-            Value::Instance(inst) => inst.borrow().class.declaring_class_of(method),
-            _ => None,
-        };
-        self.call_method_bound_in(method, this, args, span, declaring)
+        self.call_method_bound_in(method, this, args, span, None)
     }
 
     /// A tree `Function` (a view helper, a test body) called with `args`,
@@ -5067,15 +4737,12 @@ end
         assert_eq!(value, Value::str("svc"));
     }
 
-    /// A method `extend` mixed in runs, but is not cached: a reopened module
-    /// replaces those entries, and nothing would tell the cache.
+    /// A method `extend` mixed in runs as a static.
     #[test]
-    fn extended_module_method_runs_without_being_cached() {
-        let (interpreter, mut vm) = static_classes_vm();
+    fn extended_module_method_runs() {
+        let (_interpreter, mut vm) = static_classes_vm();
         let value = run_probe(&mut vm, "Svc.twice(21)").expect("runs");
         assert_eq!(value, Value::Int(42));
-        let svc = loaded_class(&interpreter, "Svc");
-        assert!(svc.vm_plain_static_methods.get("twice").is_none());
     }
 
     /// Arity is checked on the cached path as on the first call.

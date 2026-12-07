@@ -1679,8 +1679,6 @@ fn register_error_classes(env: &mut Environment) {
     let error_class = Rc::new(Class {
         name: "Error".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: HashMap::new(),
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -1693,8 +1691,6 @@ fn register_error_classes(env: &mut Environment) {
         Rc::new(Class {
             name: name.to_string(),
             superclass: Some(superclass.clone()),
-            methods: Rc::new(RefCell::new(HashMap::new())),
-            static_methods: HashMap::new(),
             native_static_methods: HashMap::new(),
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),

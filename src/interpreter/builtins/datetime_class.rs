@@ -855,8 +855,6 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
     let date_time_class = Rc::new(Class {
         name: "DateTime".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: dt_static_methods,
         native_methods: dt_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -1009,8 +1007,6 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
     let duration_class = Rc::new(Class {
         name: "Duration".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: dur_static_methods,
         native_methods: dur_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),

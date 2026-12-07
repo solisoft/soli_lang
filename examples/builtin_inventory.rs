@@ -91,7 +91,7 @@ fn main() {
                     superclass: class.superclass.as_ref().map(|sc| sc.name.clone()),
                     instance_methods: {
                         let mut m: Vec<String> = class.native_methods.keys().cloned().collect();
-                        m.extend(class.methods.borrow().keys().cloned());
+                        m.extend(class.vm_methods.borrow().keys().cloned());
                         m.sort();
                         m.dedup();
                         m
@@ -99,9 +99,7 @@ fn main() {
                     static_methods: {
                         let mut m: Vec<String> =
                             class.native_static_methods.keys().cloned().collect();
-                        m.extend(class.static_methods.keys().cloned());
                         m.extend(class.vm_static_methods.borrow().keys().cloned());
-                        m.extend(class.mixin_static_methods.borrow().keys().cloned());
                         m.sort();
                         m.dedup();
                         m
@@ -117,7 +115,7 @@ fn main() {
                         instance_methods: {
                             let mut m: Vec<String> =
                                 nested.native_methods.keys().cloned().collect();
-                            m.extend(nested.methods.borrow().keys().cloned());
+                            m.extend(nested.vm_methods.borrow().keys().cloned());
                             m.sort();
                             m.dedup();
                             m
@@ -125,7 +123,7 @@ fn main() {
                         static_methods: {
                             let mut m: Vec<String> =
                                 nested.native_static_methods.keys().cloned().collect();
-                            m.extend(nested.static_methods.keys().cloned());
+                            m.extend(nested.vm_static_methods.borrow().keys().cloned());
                             m.sort();
                             m.dedup();
                             m

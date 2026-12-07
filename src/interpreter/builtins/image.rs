@@ -940,8 +940,6 @@ fn build_image_class() -> Rc<Class> {
     let image_class = Class {
         name: "Image".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -1164,8 +1162,6 @@ fn build_image_plan_class() -> Rc<Class> {
     let plan_class = Class {
         name: "ImagePlan".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: HashMap::new(),
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),

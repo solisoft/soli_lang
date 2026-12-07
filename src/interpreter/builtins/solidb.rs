@@ -1693,8 +1693,6 @@ fn register_solidb_class(env: &mut Environment) {
     let solidb_class = Rc::new(crate::interpreter::value::Class {
         name: "Solidb".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: HashMap::new(),
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),

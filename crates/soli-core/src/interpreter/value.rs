@@ -1242,7 +1242,7 @@ impl Value {
         match self {
             Value::Instance(inst) => inst
                 .try_borrow()
-                .is_ok_and(|inst| inst.class.find_instance_method_level("to_s").is_some()),
+                .is_ok_and(|inst| inst.class.find_vm_method("to_s").is_some()),
             _ => false,
         }
     }
@@ -2100,14 +2100,6 @@ pub fn bump_method_epoch() {
     METHOD_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
 }
 
-/// A method as `Class::find_instance_method_level` (or
-/// `find_static_method_level`) finds it on the class that declares it:
-/// already compiled to bytecode, or still the tree-walker's AST.
-pub enum InstanceMethodDef {
-    Compiled(Rc<VmClosure>),
-    Source(Rc<Function>),
-}
-
 /// `interface B extends A`: each interface's direct parents, process-wide.
 /// Filled when an interface declaration runs (the tree-walker) or its
 /// `Op::InterfaceParent`s do (the VM); read by [`Class::implements`] and
@@ -2155,9 +2147,6 @@ pub fn interface_is_or_extends(name: &str, wanted: &str) -> bool {
 pub struct Class {
     pub name: String,
     pub superclass: Option<Rc<Class>>,
-    /// Instance methods - using RefCell for interior mutability to support define_method
-    pub methods: Rc<RefCell<HashMap<String, Rc<Function>>>>,
-    pub static_methods: HashMap<String, Rc<Function>>,
     pub native_static_methods: HashMap<String, Rc<NativeFunction>>,
     pub native_methods: HashMap<String, Rc<NativeFunction>>,
     pub static_fields: Rc<RefCell<HashMap<String, Value>>>,
@@ -2171,17 +2160,6 @@ pub struct Class {
     pub model_resolved_members: RefCell<Option<(u64, Rc<[String]>)>>,
     /// Static field names declared as `const` (immutable after initialization).
     pub static_const_fields: RefCell<HashSet<String>>,
-    /// Flattened method cache for O(1) lookups including inherited methods.
-    /// This is computed lazily on first access and includes all methods from the inheritance chain.
-    /// ahash-keyed: `find_method` probes this once per method call.
-    /// NOTE: Should not be manually set; use Class::new() constructor instead.
-    pub all_methods_cache: RefCell<Option<HashMap<String, Rc<Function>, AHasher>>>,
-    /// The [`method_epoch`] `all_methods_cache` was built at. The cache copies
-    /// the superclass's flattened map, so a method added to an ancestor later
-    /// (`A.define_method`, `alias_method`, `include`) must rebuild it too —
-    /// the epoch is global and a mismatch means "rebuild". `pub` only for
-    /// struct-literal construction: always `Cell::new(0)` outside this module.
-    pub all_methods_cache_epoch: Cell<u64>,
     /// Flattened native method cache for O(1) lookups.
     /// NOTE: Should not be manually set; use Class::new() constructor instead.
     pub all_native_methods_cache: RefCell<Option<HashMap<String, Rc<NativeFunction>, AHasher>>>,
@@ -2208,12 +2186,6 @@ pub struct Class {
     /// Bytecode static methods, registered by `Op::StaticMethod`. Compiled
     /// as plain functions (no `this` slot).
     pub vm_static_methods: Rc<RefCell<HashMap<String, Rc<VmClosure>, AHasher>>>,
-    /// Bytecode for this class's own tree-walker `static def`s that do not
-    /// read `this`, compiled by the VM as plain functions on their first call
-    /// so later calls skip the name lookups and the closure allocation. Only
-    /// entries of `static_methods` land here, and that map never changes once
-    /// the class is built; a clone starts empty (see [`PlainStaticCache`]).
-    pub vm_plain_static_methods: PlainStaticCache,
     /// Memoized result of [`Class::is_model_subclass`]. The superclass chain
     /// and class names are fixed at construction, so the walk's result can
     /// never change for a given `Class` value. Instance member access checks
@@ -2254,8 +2226,6 @@ pub struct Class {
     pub is_abstract: Cell<bool>,
     /// Modules mixed into this class via `include` (instance methods).
     pub included_modules: Rc<RefCell<Vec<Rc<Class>>>>,
-    /// Instance methods copied from `extend Module` as class methods.
-    pub mixin_static_methods: Rc<RefCell<HashMap<String, Rc<Function>>>>,
     /// `included do … end` bodies the VM compiled: each is run with the
     /// includer as `this`.
     pub vm_included_hooks: Rc<RefCell<Vec<Rc<VmClosure>>>>,
@@ -2265,8 +2235,6 @@ pub struct Class {
     /// at, which dates the hooks of a controller (as a method's
     /// `defined_at` does for one the interpreter loaded). 0 otherwise.
     pub loaded_at: Cell<u64>,
-    /// `class_methods do` methods (copied onto includers as class methods).
-    pub concern_static_methods: Rc<RefCell<HashMap<String, Rc<Function>>>>,
     /// Names of concern class methods (VM copies matching `vm_static_methods`).
     pub concern_method_names: Rc<RefCell<Vec<String>>>,
     /// Instance methods and fields declared `private` on this class (not its
@@ -2291,52 +2259,6 @@ pub struct Class {
     /// `slots[i]` index, enabling O(1) inline-cached reads and writes in the
     /// VM without per-access hashing or per-instance key clones.
     pub field_layout: Rc<RefCell<Rc<FieldLayout>>>,
-}
-
-/// [`Class::vm_plain_static_methods`]: plain-function bytecode for a class's
-/// own `static def`s, by name.
-///
-/// Cloning gives an empty cache rather than a copy. A class is rebuilt by
-/// cloning it and replacing some of its maps (`op_add_method`, a reopened
-/// class), and the clone's `static_methods` may name a different function
-/// than the original's did; it compiles its own entries on first call. The
-/// map itself is created on the first insert, so a class nobody calls a
-/// static on never seeds an `ahash` state.
-#[derive(Default)]
-pub struct PlainStaticCache(RefCell<Option<HashMap<String, Rc<VmClosure>, AHasher>>>);
-
-impl PlainStaticCache {
-    /// The cached bytecode for `name`, if it was compiled.
-    #[inline]
-    pub fn get(&self, name: &str) -> Option<Rc<VmClosure>> {
-        self.0.borrow().as_ref()?.get(name).cloned()
-    }
-
-    /// Remember the bytecode compiled for `name`.
-    pub fn insert(&self, name: &str, closure: Rc<VmClosure>) {
-        self.0
-            .borrow_mut()
-            .get_or_insert_with(HashMap::default)
-            .insert(name.to_string(), closure);
-    }
-}
-
-impl Clone for PlainStaticCache {
-    fn clone(&self) -> Self {
-        Self::default()
-    }
-}
-
-impl fmt::Debug for PlainStaticCache {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<String> = self
-            .0
-            .borrow()
-            .as_ref()
-            .map(|map| map.keys().cloned().collect())
-            .unwrap_or_default();
-        f.debug_tuple("PlainStaticCache").field(&names).finish()
-    }
 }
 
 /// The names the classes of one chain declare private or protected, as
@@ -2534,8 +2456,6 @@ impl Default for Class {
         Self {
             name: String::new(),
             superclass: None,
-            methods: Rc::new(RefCell::new(HashMap::new())),
-            static_methods: HashMap::new(),
             native_static_methods: HashMap::new(),
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -2543,14 +2463,11 @@ impl Default for Class {
             const_fields: RefCell::new(HashSet::new()),
             model_resolved_members: RefCell::new(None),
             static_const_fields: RefCell::new(HashSet::new()),
-            all_methods_cache: RefCell::new(None),
-            all_methods_cache_epoch: Cell::new(0),
             all_native_methods_cache: RefCell::new(None),
             primitive: None,
             vm_methods: Rc::new(RefCell::new(HashMap::default())),
             vm_init: Rc::new(RefCell::new(None)),
             vm_static_methods: Rc::new(RefCell::new(HashMap::default())),
-            vm_plain_static_methods: PlainStaticCache::default(),
             model_subclass_memo: Cell::new(None),
             value_object_memo: Cell::new(None),
             field_init: RefCell::new(None),
@@ -2561,11 +2478,9 @@ impl Default for Class {
             interfaces: RefCell::new(Vec::new()),
             is_abstract: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
-            mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
             loaded_at: Cell::new(0),
-            concern_static_methods: Rc::new(RefCell::new(HashMap::new())),
             concern_method_names: Rc::new(RefCell::new(Vec::new())),
             private_members: Rc::new(RefCell::new(HashSet::new())),
             protected_members: Rc::new(RefCell::new(HashSet::new())),
@@ -2581,8 +2496,6 @@ impl Class {
     pub fn new(
         name: String,
         superclass: Option<Rc<Class>>,
-        methods: HashMap<String, Rc<Function>>,
-        static_methods: HashMap<String, Rc<Function>>,
         native_static_methods: HashMap<String, Rc<NativeFunction>>,
         native_methods: HashMap<String, Rc<NativeFunction>>,
         static_fields: Rc<RefCell<HashMap<String, Value>>>,
@@ -2591,8 +2504,6 @@ impl Class {
         Self {
             name,
             superclass,
-            methods: Rc::new(RefCell::new(methods)),
-            static_methods,
             native_static_methods,
             native_methods,
             static_fields,
@@ -2600,14 +2511,11 @@ impl Class {
             const_fields: RefCell::new(HashSet::new()),
             model_resolved_members: RefCell::new(None),
             static_const_fields: RefCell::new(HashSet::new()),
-            all_methods_cache: RefCell::new(None),
-            all_methods_cache_epoch: Cell::new(0),
             all_native_methods_cache: RefCell::new(None),
             primitive: None,
             vm_methods: Rc::new(RefCell::new(HashMap::default())),
             vm_init: Rc::new(RefCell::new(None)),
             vm_static_methods: Rc::new(RefCell::new(HashMap::default())),
-            vm_plain_static_methods: PlainStaticCache::default(),
             model_subclass_memo: Cell::new(None),
             value_object_memo: Cell::new(None),
             field_init: RefCell::new(None),
@@ -2618,11 +2526,9 @@ impl Class {
             interfaces: RefCell::new(Vec::new()),
             is_abstract: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
-            mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
             loaded_at: Cell::new(0),
-            concern_static_methods: Rc::new(RefCell::new(HashMap::new())),
             concern_method_names: Rc::new(RefCell::new(Vec::new())),
             private_members: Rc::new(RefCell::new(HashSet::new())),
             protected_members: Rc::new(RefCell::new(HashSet::new())),
@@ -2661,9 +2567,6 @@ impl Class {
             let found = current.vm_methods.borrow().get(name).cloned();
             if let Some(closure) = found {
                 return Some((closure, current));
-            }
-            if current.methods.borrow().contains_key(name) {
-                return None;
             }
             let next = current.superclass.clone()?;
             current = next;
@@ -2707,9 +2610,7 @@ impl Class {
             if class.protected_members.borrow().contains(name) {
                 return Some((MethodAccess::Protected, class.name.as_str()));
             }
-            if class.methods.borrow().contains_key(name)
-                || class.vm_methods.borrow().contains_key(name)
-            {
+            if class.vm_methods.borrow().contains_key(name) {
                 return None;
             }
             cursor = class.superclass.as_deref();
@@ -2813,61 +2714,18 @@ impl Class {
         note_vm_methods_changed();
     }
 
-    /// The nearest definition of instance method `name`, and the class that
-    /// declares it: each class from this one up is asked for its compiled
-    /// method, then for its tree-walker one, before its superclass is.
-    ///
-    /// `find_vm_method_with_class` alone looks at compiled methods only, so
-    /// once an ancestor's method had been compiled (the VM caches a compiled
-    /// tree-walker method on the class that declares it) it beat a subclass
-    /// override that had not been compiled yet: `AdminPolicy#show?` was
-    /// skipped for `ArticlePolicy#show?` on a worker that had served the
-    /// parent first. Dispatch must resolve through this instead.
-    pub fn find_instance_method_level(
+    /// The nearest static method `name` up the chain, with the class that
+    /// declares it: the VM records that class on the method's frame, for the
+    /// `super` inside it.
+    pub fn find_vm_static_method_with_class(
         self: &Rc<Self>,
         name: &str,
-    ) -> Option<(InstanceMethodDef, Rc<Class>)> {
-        let mut current = self.clone();
-        loop {
-            let compiled = current.vm_methods.borrow().get(name).cloned();
-            if let Some(closure) = compiled {
-                return Some((InstanceMethodDef::Compiled(closure), current));
-            }
-            let source = current.methods.borrow().get(name).cloned();
-            if let Some(method) = source {
-                return Some((InstanceMethodDef::Source(method), current));
-            }
-            let next = current.superclass.clone()?;
-            current = next;
-        }
-    }
-
-    /// The nearest definition of static method `name`, and the class that
-    /// declares it: each class from this one up is asked for its compiled
-    /// static, then for its tree-walker one (its own, then a mixin's), before
-    /// its superclass is.
-    ///
-    /// `find_vm_static_method` alone looks at compiled statics only, and the
-    /// VM caches a compiled tree-walker static on the class that declares it,
-    /// so once `Parent.m(...)` had run, `Child.m(...)` ran Parent's body over
-    /// Child's override. Dispatch must resolve through this instead.
-    pub fn find_static_method_level(
-        self: &Rc<Self>,
-        name: &str,
-    ) -> Option<(InstanceMethodDef, Rc<Class>)> {
+    ) -> Option<(Rc<VmClosure>, Rc<Class>)> {
         let mut current = self.clone();
         loop {
             let compiled = current.vm_static_methods.borrow().get(name).cloned();
             if let Some(closure) = compiled {
-                return Some((InstanceMethodDef::Compiled(closure), current));
-            }
-            let source = current
-                .static_methods
-                .get(name)
-                .cloned()
-                .or_else(|| current.mixin_static_methods.borrow().get(name).cloned());
-            if let Some(method) = source {
-                return Some((InstanceMethodDef::Source(method), current));
+                return Some((closure, current));
             }
             let next = current.superclass.clone()?;
             current = next;
@@ -2876,7 +2734,7 @@ impl Class {
 
     /// Find a bytecode static method in this class or its superclass chain.
     /// It answers whether one exists; to pick the one a call runs, use
-    /// `find_static_method_level`, which a nearer tree-walker override beats.
+    /// `find_vm_static_method_with_class`.
     pub fn find_vm_static_method(&self, name: &str) -> Option<Rc<VmClosure>> {
         if let Some(closure) = self.vm_static_methods.borrow().get(name) {
             return Some(closure.clone());
@@ -2884,77 +2742,6 @@ impl Class {
         self.superclass
             .as_ref()
             .and_then(|superclass| superclass.find_vm_static_method(name))
-    }
-
-    /// The nearest tree-walker method `name` up the chain, with the class that
-    /// declares it: [`Self::find_vm_method_with_class`] for a method the VM
-    /// has not compiled. The VM records that class on the method's frame, so
-    /// a `super` inside the method resolves against its superclass.
-    pub fn find_method_with_class(
-        self: &Rc<Self>,
-        name: &str,
-    ) -> Option<(Rc<Function>, Rc<Class>)> {
-        let mut current = self.clone();
-        loop {
-            let found = current.methods.borrow().get(name).cloned();
-            if let Some(method) = found {
-                return Some((method, current));
-            }
-            let next = current.superclass.clone()?;
-            current = next;
-        }
-    }
-
-    /// The class in this one's chain that declares `method` — the same
-    /// function, not one of the same name — or `None` when none of them does,
-    /// as for a controller hook's lambda.
-    pub fn declaring_class_of(self: &Rc<Self>, method: &Function) -> Option<Rc<Class>> {
-        let mut current = self.clone();
-        loop {
-            let declares = current
-                .methods
-                .borrow()
-                .get(method.name.as_str())
-                .is_some_and(|own| std::ptr::eq(Rc::as_ptr(own), method));
-            if declares {
-                return Some(current);
-            }
-            let next = current.superclass.clone()?;
-            current = next;
-        }
-    }
-
-    /// Build the flattened method cache if not already built, or rebuild it
-    /// when a method was defined on any class since it was built (see
-    /// [`bump_method_epoch`]): the map holds the ancestors' methods too, so a
-    /// change to a parent leaves every subclass's copy stale.
-    fn ensure_methods_cached(&self) {
-        let epoch = method_epoch();
-        // Fast path: check if already cached without borrowing mutably
-        if self.all_methods_cache_epoch.get() == epoch && self.all_methods_cache.borrow().is_some()
-        {
-            return;
-        }
-
-        // Build flattened method map
-        let mut all_methods = HashMap::default();
-
-        // First, get methods from superclass (if any)
-        if let Some(ref superclass) = self.superclass {
-            superclass.ensure_methods_cached();
-            if let Some(ref parent_cache) = *superclass.all_methods_cache.borrow() {
-                all_methods.extend(parent_cache.iter().map(|(k, v)| (k.clone(), v.clone())));
-            }
-        }
-
-        // Then, override with methods from this class
-        for (k, v) in self.methods.borrow().iter() {
-            all_methods.insert(k.clone(), v.clone());
-        }
-
-        // Store in cache
-        *self.all_methods_cache.borrow_mut() = Some(all_methods);
-        self.all_methods_cache_epoch.set(epoch);
     }
 
     /// Build the flattened native method cache if not already built.
@@ -3004,9 +2791,7 @@ impl Class {
         if given == 0 || self.is_model_subclass() {
             return None;
         }
-        let hint = if self.find_method("initialize").is_some()
-            || self.find_vm_method("initialize").is_some()
-        {
+        let hint = if self.find_vm_method("initialize").is_some() {
             ": a constructor is `new(…)`, not `def initialize`"
         } else {
             ""
@@ -3055,15 +2840,6 @@ impl Class {
         false
     }
 
-    pub fn find_method(&self, name: &str) -> Option<Rc<Function>> {
-        // Ensure cache is built, then do O(1) lookup
-        self.ensure_methods_cached();
-        self.all_methods_cache
-            .borrow()
-            .as_ref()
-            .and_then(|cache| cache.get(name).cloned())
-    }
-
     pub fn find_native_method(&self, name: &str) -> Option<Rc<NativeFunction>> {
         // Ensure cache is built, then do O(1) lookup
         self.ensure_native_methods_cached();
@@ -3089,14 +2865,12 @@ impl Class {
     /// native `name` on the way up from this class? The walk only runs when
     /// both exist, so a class with no such override pays two cached lookups.
     pub fn user_method_overrides_native(&self, name: &str) -> bool {
-        if self.find_method(name).is_none() && self.find_vm_method(name).is_none() {
+        if self.find_vm_method(name).is_none() {
             return false;
         }
         let mut class = Some(self);
         while let Some(current) = class {
-            if current.methods.borrow().contains_key(name)
-                || current.vm_methods.borrow().contains_key(name)
-            {
+            if current.vm_methods.borrow().contains_key(name) {
                 return true;
             }
             if current.native_methods.contains_key(name) {
@@ -3107,30 +2881,15 @@ impl Class {
         false
     }
 
-    /// Find a static method in this class or its superclass chain.
-    pub fn find_static_method(&self, name: &str) -> Option<Rc<Function>> {
-        if let Some(method) = self.static_methods.get(name) {
-            return Some(method.clone());
-        }
-        if let Some(method) = self.mixin_static_methods.borrow().get(name) {
-            return Some(method.clone());
-        }
-        if let Some(ref superclass) = self.superclass {
-            return superclass.find_static_method(name);
-        }
-        None
-    }
-
     /// Call after changing `methods` (or `vm_methods`) of a class that may
     /// already be in use. Drops this class's flattened caches and bumps the
     /// global [`method_epoch`], so every subclass rebuilds its own copy on its
     /// next lookup instead of keeping the parent's old method set.
     ///
     /// The VM's per-site method cache answers the nearest definition, which
-    /// a new tree-walker method can change too: it is staled as well
+    /// a new method can change: it is staled as well
     /// ([`note_vm_methods_changed`]).
     pub fn invalidate_method_cache(&self) {
-        *self.all_methods_cache.borrow_mut() = None;
         *self.all_native_methods_cache.borrow_mut() = None;
         bump_method_epoch();
         note_vm_methods_changed();
@@ -3164,24 +2923,12 @@ impl Class {
         // module that includes it (`module Named { include Base; def label(){…} }`
         // resolved `label` to Base's).
         {
-            let mut mine = self.methods.borrow_mut();
-            for (name, method) in module.methods.borrow().iter() {
-                mine.entry(name.clone()).or_insert_with(|| method.clone());
-            }
-        }
-        {
             let mut mine = self.vm_methods.borrow_mut();
             for (name, method) in module.vm_methods.borrow().iter() {
                 mine.entry(name.clone()).or_insert_with(|| method.clone());
             }
         }
         note_vm_methods_changed();
-        {
-            let mut mine = self.mixin_static_methods.borrow_mut();
-            for (name, method) in module.concern_static_methods.borrow().iter() {
-                mine.entry(name.clone()).or_insert_with(|| method.clone());
-            }
-        }
         {
             let names = module.concern_method_names.borrow();
             if !names.is_empty() {
@@ -3245,12 +2992,6 @@ impl Class {
                 "can only extend a module (got class {})",
                 module.name
             ));
-        }
-        {
-            let mut mine = self.mixin_static_methods.borrow_mut();
-            for (name, method) in module.methods.borrow().iter() {
-                mine.entry(name.clone()).or_insert_with(|| method.clone());
-            }
         }
         {
             let mut mine = self.vm_static_methods.borrow_mut();
@@ -3322,7 +3063,6 @@ impl Class {
         }
         let answer = !self.is_model_subclass()
             && !self.is_module
-            && self.find_static_method("new").is_none()
             && self.find_vm_static_method("new").is_none()
             && !self.has_native_static_new();
         self.intercepts_new_memo.0.set((epoch, answer));
@@ -3359,7 +3099,6 @@ impl Class {
         let mut out: Vec<String> = Vec::new();
         let mut current: Option<&Class> = Some(self);
         while let Some(class) = current {
-            out.extend(class.methods.borrow().keys().cloned());
             out.extend(class.native_methods.keys().cloned());
             out.extend(class.vm_methods.borrow().keys().cloned());
             out.extend(class.declared_fields.borrow().iter().cloned());
@@ -3381,13 +3120,10 @@ impl Class {
         let mut out: Vec<String> = Vec::new();
         let mut current: Option<&Class> = Some(self);
         while let Some(class) = current {
-            out.extend(class.static_methods.keys().cloned());
             out.extend(class.native_static_methods.keys().cloned());
             out.extend(class.vm_static_methods.borrow().keys().cloned());
             out.extend(class.static_fields.borrow().keys().cloned());
             out.extend(class.nested_classes.borrow().keys().cloned());
-            out.extend(class.mixin_static_methods.borrow().keys().cloned());
-            out.extend(class.concern_static_methods.borrow().keys().cloned());
             current = class.superclass.as_deref();
         }
         out.sort();
@@ -3784,10 +3520,6 @@ impl Instance {
         // Then check class native methods, unless Soli overrides them
         if let Some(native) = self.class.find_native_method_unshadowed(name) {
             return Some(Value::NativeFunction((*native).clone()));
-        }
-        // Then check class methods - convert Rc<Function> to Value::Function
-        if let Some(func) = self.class.methods.borrow().get(name) {
-            return Some(Value::Function(func.clone()));
         }
         None
     }
@@ -6030,6 +5762,13 @@ mod restricted_member_tests {
     //! answer it gives is still the walk's.
     use super::*;
 
+    fn compiled(name: &str) -> Rc<VmClosure> {
+        Rc::new(VmClosure::new(
+            std::sync::Arc::new(crate::vm::chunk::FunctionProto::new(name.to_string())),
+            Vec::new(),
+        ))
+    }
+
     fn class(name: &str, superclass: Option<&Rc<Class>>) -> Rc<Class> {
         Rc::new(Class {
             name: name.to_string(),
@@ -6077,9 +5816,7 @@ mod restricted_member_tests {
             .insert("rank".to_string());
         note_restricted_methods_declared();
         let open = class("Open", Some(&base));
-        open.methods
-            .borrow_mut()
-            .insert("reveal".to_string(), Rc::new(Function::default()));
+        open.insert_vm_method("reveal".to_string(), compiled("reveal"));
         let below = class("Below", Some(&open));
 
         assert_eq!(
@@ -6146,6 +5883,13 @@ mod construction_tests {
     //! What a construction asks of its class on every `new`, answered once.
     use super::*;
 
+    fn compiled(name: &str) -> Rc<VmClosure> {
+        Rc::new(VmClosure::new(
+            std::sync::Arc::new(crate::vm::chunk::FunctionProto::new(name.to_string())),
+            Vec::new(),
+        ))
+    }
+
     fn class(name: &str, superclass: Option<&Rc<Class>>) -> Rc<Class> {
         Rc::new(Class {
             name: name.to_string(),
@@ -6175,13 +5919,7 @@ mod construction_tests {
             is_module: true,
             ..Default::default()
         });
-        factory.methods.borrow_mut().insert(
-            "new".to_string(),
-            Rc::new(Function {
-                name: "new".to_string(),
-                ..Function::default()
-            }),
-        );
+        factory.insert_vm_method("new".to_string(), compiled("new"));
         base.extend_module(&factory)
             .expect("a module extends a class");
         assert!(!base.intercepts_new(), "Base.new is Factory's now");
@@ -6368,77 +6106,6 @@ mod datetime_text_tests {
                 assert_eq!(value.display_len(), expected.len());
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod method_cache_tests {
-    use super::{Class, Function};
-    use std::rc::Rc;
-
-    fn method(name: &str) -> Rc<Function> {
-        Rc::new(Function {
-            name: name.to_string(),
-            ..Function::default()
-        })
-    }
-
-    /// A subclass's flattened cache copies its parent's methods. A method
-    /// added to the parent after that copy was made must still be found
-    /// through the subclass (and the grandchild), not only through the parent.
-    #[test]
-    fn method_added_to_a_parent_reaches_cached_subclasses() {
-        let parent = Rc::new(Class {
-            name: "A".to_string(),
-            ..Default::default()
-        });
-        parent
-            .methods
-            .borrow_mut()
-            .insert("hello".to_string(), method("hello"));
-        let child = Rc::new(Class {
-            name: "B".to_string(),
-            superclass: Some(parent.clone()),
-            ..Default::default()
-        });
-        let grandchild = Class {
-            name: "C".to_string(),
-            superclass: Some(child.clone()),
-            ..Default::default()
-        };
-
-        // Build every cache along the chain.
-        assert!(grandchild.find_method("hello").is_some());
-        assert!(grandchild.find_method("late").is_none());
-        assert!(child.find_method("late").is_none());
-
-        parent
-            .methods
-            .borrow_mut()
-            .insert("late".to_string(), method("late"));
-        parent.invalidate_method_cache();
-
-        assert_eq!(child.find_method("late").unwrap().name, "late");
-        assert_eq!(grandchild.find_method("late").unwrap().name, "late");
-        assert!(grandchild.find_method("hello").is_some());
-    }
-
-    /// With no definition in between, the cache is reused, not rebuilt.
-    #[test]
-    fn cache_is_kept_while_no_method_changes() {
-        let class = Class {
-            name: "Kept".to_string(),
-            ..Default::default()
-        };
-        class
-            .methods
-            .borrow_mut()
-            .insert("a".to_string(), method("a"));
-        let first = class.find_method("a").unwrap();
-        let epoch = class.all_methods_cache_epoch.get();
-        let second = class.find_method("a").unwrap();
-        assert!(Rc::ptr_eq(&first, &second));
-        assert_eq!(class.all_methods_cache_epoch.get(), epoch);
     }
 }
 

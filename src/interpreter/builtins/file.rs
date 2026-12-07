@@ -998,8 +998,6 @@ fn register_file_class(env: &mut Environment, class_name: &'static str, policy: 
     let class = Class {
         name: class_name.to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

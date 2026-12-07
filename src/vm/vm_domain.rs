@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use crate::error::RuntimeError;
 use crate::interpreter::domain;
-use crate::interpreter::value::{Class, HashKey, Instance, InstanceMethodDef, SoliStr, Value};
+use crate::interpreter::value::{Class, HashKey, Instance, SoliStr, Value};
 use crate::span::Span;
 
 use super::vm::Vm;
@@ -242,10 +242,8 @@ impl Vm {
             return None;
         };
         let class = inst.borrow().class.clone();
-        (class.is_value_object()
-            && class.find_vm_method_with_class("with").is_none()
-            && class.find_method("with").is_none())
-        .then(|| inst.clone())
+        (class.is_value_object() && class.find_vm_method_with_class("with").is_none())
+            .then(|| inst.clone())
     }
 
     /// Run `instance`'s invariants, its ancestors' first: the first falsy one
@@ -257,22 +255,14 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         for invariant in domain::invariants_of(class) {
-            // Level by level, as instance dispatch: a subclass's override
-            // beats an ancestor's compiled method.
-            let nearest = class.find_instance_method_level(&invariant.method);
-            let held = if let Some((InstanceMethodDef::Compiled(method), defining)) = nearest {
-                self.push(Value::Instance(instance.clone()));
-                self.run_to_completion(|vm| {
-                    vm.call_closure_in_class(method, 0, span, Some(defining))
-                })?
-            } else if let Some((InstanceMethodDef::Source(method), defining)) = nearest {
-                // An invariant is a private method of the class that declares
-                // it; it runs as that class's.
-                self.push(Value::Instance(instance.clone()));
-                self.run_jit_method_to_completion(&method, 0, span, defining)?
-            } else {
+            let Some((method, defining)) = class.find_vm_method_with_class(&invariant.method)
+            else {
                 continue;
             };
+            self.push(Value::Instance(instance.clone()));
+            let held = self.run_to_completion(|vm| {
+                vm.call_closure_in_class(method, 0, span, Some(defining))
+            })?;
             if !held.is_truthy() {
                 return Err(RuntimeError::Thrown {
                     value: domain::violation_for(class, &invariant),

@@ -1246,19 +1246,6 @@ fn instantiate_component_class(resolved_name: &str, data: &Value) -> Result<Opti
     if let Some((hook, defining)) = class.find_vm_method_first("before_render") {
         crate::vm::ambient::call_method(hook, defining, instance.clone(), Vec::new())
             .map_err(|e| format!("{}#before_render: {}", class.name, e))?;
-    } else if let Some(hook) = class.find_method("before_render") {
-        let bound = crate::interpreter::executor::access::member::bind_user_method_to_receiver(
-            Value::Instance(instance.clone()),
-            hook,
-        );
-        // The hook runs in the class's own closure environment; a bare
-        // interpreter over an empty one avoids registering every builtin again
-        // on each render of the component.
-        crate::interpreter::executor::Interpreter::with_environment(Rc::new(RefCell::new(
-            crate::interpreter::environment::Environment::new(),
-        )))
-        .call_value(bound, Vec::new(), crate::span::Span::default())
-        .map_err(|e| format!("{}#before_render: {}", class.name, e))?;
     }
 
     copy.insert(HashKey::String("this".into()), Value::Instance(instance));

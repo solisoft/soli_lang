@@ -11,8 +11,6 @@ pub fn register_array_class(env: &mut Environment) {
     let empty_class = Rc::new(Class {
         name: "Array".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: HashMap::new(),
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -768,8 +766,6 @@ pub fn register_array_class(env: &mut Environment) {
     let array_class = Class {
         name: "Array".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: array_static_methods,
         native_methods: array_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),

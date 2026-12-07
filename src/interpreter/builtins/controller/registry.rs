@@ -581,16 +581,11 @@ pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Func
                 // The VM compiler reads a function's namespace from its closure
                 // (`vm::compiler::namespace_of`), as for a method of a nested
                 // class, and the age of the globals it assigns from the root.
-                let mut env = match controller_method() {
-                    Some(method) => crate::interpreter::environment::Environment::with_enclosing(
-                        method.closure.clone(),
-                    ),
-                    None => match HOOK_SCOPE.with(|slot| slot.borrow().clone()) {
-                        Some(scope) => {
-                            crate::interpreter::environment::Environment::with_enclosing(scope)
-                        }
-                        None => crate::interpreter::environment::Environment::new(),
-                    },
+                let mut env = match HOOK_SCOPE.with(|slot| slot.borrow().clone()) {
+                    Some(scope) => {
+                        crate::interpreter::environment::Environment::with_enclosing(scope)
+                    }
+                    None => crate::interpreter::environment::Environment::new(),
                 };
                 if let Some(namespace) = &namespace {
                     env.define(
@@ -611,36 +606,9 @@ pub fn hook_function(handler_source: &str, source_line: usize) -> Option<Rc<Func
     })
 }
 
-/// The youngest method of the current controller's class, or of its nearest
-/// ancestor with one: a hook is as old, and sees the globals it sees.
-fn controller_method() -> Option<Rc<Function>> {
-    let Value::Instance(instance) = get_current_controller()? else {
-        return None;
-    };
-    let mut class = Some(instance.borrow().class.clone());
-    while let Some(current) = class {
-        let youngest = current
-            .methods
-            .borrow()
-            .values()
-            .chain(current.static_methods.values())
-            .max_by_key(|method| method.defined_at)
-            .cloned();
-        if youngest.is_some() {
-            return youngest;
-        }
-        class = current.superclass.clone();
-    }
-    None
-}
-
 /// The `defined_at` of a hook of the current controller.
 fn hook_generation() -> u64 {
-    if let Some(method) = controller_method() {
-        return method.defined_at;
-    }
-    // A controller the VM loaded has no interpreter method to date it by:
-    // the generation its file was bound at does.
+    // The generation the controller's file was bound at.
     if let Some(Value::Instance(instance)) = get_current_controller() {
         let mut class = Some(instance.borrow().class.clone());
         while let Some(current) = class {

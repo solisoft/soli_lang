@@ -2312,8 +2312,6 @@ impl Model {
         let model_class = Class {
             name: "Model".to_string(),
             superclass: None,
-            methods: Rc::new(RefCell::new(HashMap::new())),
-            static_methods: HashMap::new(),
             native_static_methods,
             native_methods,
             static_fields: Rc::new(RefCell::new(HashMap::new())),

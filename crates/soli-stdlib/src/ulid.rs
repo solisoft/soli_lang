@@ -53,8 +53,6 @@ pub fn register_ulid_builtins(env: &mut Environment) {
     let ulid_class = Class {
         name: "ULID".to_string(),
         superclass: None,
-        methods: Default::default(),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Default::default(),

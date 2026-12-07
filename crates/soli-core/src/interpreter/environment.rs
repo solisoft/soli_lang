@@ -24,7 +24,7 @@ pub fn next_generation() -> u64 {
     GENERATION.fetch_add(1, Ordering::Relaxed) + 1
 }
 
-use crate::interpreter::value::{map_hasher, Class, Function, HashPairs, Instance, StrKey, Value};
+use crate::interpreter::value::{map_hasher, Function, HashPairs, Instance, StrKey, Value};
 
 /// The value a view include reads for a bare `name` (or `@name`) past its own
 /// data: the controller's field of that name. `req`, `params`, `session` and
@@ -754,105 +754,10 @@ pub fn release_bindings(env: &Rc<RefCell<Environment>>) -> bool {
     true
 }
 
-/// [`release_bindings`] for an interpreter's global scope, and for the scopes
-/// its classes' methods close over.
-///
-/// A class nested in a `module` is declared in a scope of its own, which binds
-/// the module; the module keeps its nested classes, and their methods close
-/// over that scope. That cycle never passes through the global scope, so
-/// emptying the global scope alone left every `module` of the app, with all
-/// its classes, alive: an app whose code lives in bounded contexts still grew
-/// by the size of its code for every spec file. Every class the global scope
-/// binds is walked, nested classes included, and each scope its methods close
-/// over is emptied — only scopes whose chain leads to `global`, so a scope
-/// another interpreter owns is never touched.
+/// [`release_bindings`] for an interpreter's global scope. Returns false
+/// when the scope is borrowed.
 pub fn release_global_scope(global: &Rc<RefCell<Environment>>) -> bool {
-    let mut owned = OwnedByScope::default();
-    {
-        let Ok(scope) = global.try_borrow() else {
-            return false;
-        };
-        let mut seen: std::collections::HashSet<*const Class> = std::collections::HashSet::new();
-        for value in scope.values.values().chain(scope.consts.values()) {
-            if let Value::Class(class) = value {
-                collect_class_scopes(class, global, &mut seen, &mut owned);
-            }
-        }
-    }
-    // A class's static fields are the other cycle: `static { this.before_action
-    // = fn(req) { … } }` stores a lambda on the class that closes over the
-    // static block's scope, which binds `this` — the class. Only classes this
-    // interpreter declared are emptied (a method of theirs closes over
-    // `global`): a class shared with other interpreters keeps its fields.
-    for class in &owned.classes {
-        let fields = std::mem::take(&mut *class.static_fields.borrow_mut());
-        drop(fields);
-    }
-    for scope in &owned.scopes {
-        release_bindings(scope);
-    }
     release_bindings(global)
-}
-
-/// What [`release_global_scope`] empties besides the global scope itself.
-#[derive(Default)]
-struct OwnedByScope {
-    /// Scopes between the classes' methods and the global scope.
-    scopes: Vec<Rc<RefCell<Environment>>>,
-    /// Classes declared under the global scope.
-    classes: Vec<Rc<Class>>,
-}
-
-/// The scopes between `class`'s methods and `global`, for it and its nested
-/// classes, and the classes among them `global`'s interpreter declared.
-fn collect_class_scopes(
-    class: &Rc<Class>,
-    global: &Rc<RefCell<Environment>>,
-    seen: &mut std::collections::HashSet<*const Class>,
-    owned: &mut OwnedByScope,
-) {
-    if !seen.insert(Rc::as_ptr(class)) {
-        return;
-    }
-    let mut declared_here = false;
-    let mut add = |func: &Rc<Function>| {
-        // The chain from the method's scope up to `global`, exclusive.
-        let mut chain: Vec<Rc<RefCell<Environment>>> = Vec::new();
-        let mut current = Some(func.closure.clone());
-        while let Some(env) = current {
-            if Rc::ptr_eq(&env, global) {
-                declared_here = true;
-                for scope in chain {
-                    if !owned.scopes.iter().any(|known| Rc::ptr_eq(known, &scope)) {
-                        owned.scopes.push(scope);
-                    }
-                }
-                return;
-            }
-            let Ok(borrowed) = env.try_borrow() else {
-                return;
-            };
-            if borrowed.frozen {
-                return;
-            }
-            current = borrowed.enclosing.clone();
-            drop(borrowed);
-            chain.push(env);
-        }
-    };
-    for func in class.methods.borrow().values() {
-        add(func);
-    }
-    for func in class.static_methods.values() {
-        add(func);
-    }
-    if declared_here {
-        owned.classes.push(class.clone());
-    }
-    let nested: Vec<Rc<Class>> = class.nested_classes.borrow().values().cloned().collect();
-    for inner in &nested {
-        collect_class_scopes(inner, global, seen, owned);
-    }
 }
 
 impl Default for Environment {

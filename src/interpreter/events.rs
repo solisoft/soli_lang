@@ -662,14 +662,10 @@ fn rebuild_event(class_name: &str, mut data: Value, written: i64) -> Result<Opti
             .map_err(|e| format!("{class_name}.upcast: {e}"))?;
             return Ok(crate::interpreter::domain::hydrate(class_name, &data));
         }
-        let upcast = class.find_static_method("upcast").ok_or_else(|| {
-            format!(
-                "{class_name} version {written} on the stream, version {current} here, and \
-                 no `static def upcast(data, from_version)` to bring it up to date"
-            )
-        })?;
-        data = call_function(&upcast, vec![data, Value::Int(written)])
-            .map_err(|e| format!("{class_name}.upcast: {e}"))?;
+        return Err(format!(
+            "{class_name} version {written} on the stream, version {current} here, and \
+             no `static def upcast(data, from_version)` to bring it up to date"
+        ));
     }
     Ok(crate::interpreter::domain::hydrate(class_name, &data))
 }
@@ -698,14 +694,6 @@ pub fn class_static_native(args: &[Value]) -> Result<Value, String> {
         current = class.superclass.clone();
     }
     Ok(Value::Null)
-}
-
-/// Call a tree `Function` with positional arguments, on the VM: the ones
-/// past its parameters are dropped.
-fn call_function(func: &Function, mut args: Vec<Value>) -> Result<Value, RuntimeError> {
-    crate::tree_log::note_fn(func);
-    args.truncate(func.params.len());
-    Interpreter::for_bound_body().call_function(func, args)
 }
 
 /// Event-sourced aggregates, in Soli: the state of an `EventSourced`

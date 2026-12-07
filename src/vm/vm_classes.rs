@@ -66,8 +66,14 @@ pub(crate) fn define_method(class: &Rc<Class>, args: &[Value]) -> Result<Value, 
         (Some(Value::Function(f)), Some(prim)) => {
             register_user_method(prim, method_name, f.clone())
         }
+        // A tree `Function` (a hook, a spec block) is compiled once, as a
+        // method of the class.
         (Some(Value::Function(f)), None) => {
-            class.methods.borrow_mut().insert(method_name, f.clone());
+            let proto = crate::vm::vm_calls::jit_compile_method(f, Vec::<String>::new())?;
+            class.insert_vm_method(
+                method_name,
+                Rc::new(crate::vm::upvalue::VmClosure::new(proto, Vec::new())),
+            )
         }
         (Some(Value::VmClosure(c)), Some(prim)) => {
             register_compiled_user_method(prim, method_name, c.clone())
@@ -125,17 +131,12 @@ pub(crate) fn alias_method(class: &Rc<Class>, args: &[Value]) -> Result<Value, S
             Err(missing())
         };
     }
-    // Resolve into owned values FIRST. A `borrow()` temporary inside an
-    // `if let` scrutinee lives to the end of the statement, so borrowing
-    // mutably in the body panics.
-    let interpreted = class.methods.borrow().get(&old_name).cloned();
+    // Resolved into an owned value first: a `borrow()` temporary in the
+    // scrutinee would still be held when `insert_vm_method` borrows mutably.
     let compiled = class.vm_methods.borrow().get(&old_name).cloned();
-    match (interpreted, compiled) {
-        (Some(f), _) => {
-            class.methods.borrow_mut().insert(new_name, f);
-        }
-        (None, Some(c)) => class.insert_vm_method(new_name, c),
-        (None, None) => return Err(missing()),
+    match compiled {
+        Some(c) => class.insert_vm_method(new_name, c),
+        None => return Err(missing()),
     }
     class.invalidate_method_cache();
     Ok(Value::Null)
@@ -406,7 +407,6 @@ impl Vm {
                     && (universal
                         || !inst_ref.fields.contains_key(name)
                         || inst_ref.class.model_member_needs_resolution(name))
-                    && inst_ref.class.find_method(name).is_none()
                 {
                     drop(inst_ref);
                     return Self::model_instance_member(inst, name, span);
@@ -424,10 +424,6 @@ impl Vm {
                             .map_err(|e| RuntimeError::General { message: e, span });
                     }
                     return Ok(val.clone());
-                }
-                // Check class methods
-                if let Some(method) = inst_ref.class.find_method(name) {
-                    return Ok(Value::Function(method));
                 }
                 // Check native methods — bind to the instance so the wrapper
                 // prepends the receiver (e.g. `DateTime.year` reads `args[0]`
@@ -517,11 +513,7 @@ impl Vm {
                     }
                     return Ok(val.clone());
                 }
-                // Static method access (AST-interpreted)
-                if let Some(method) = class.find_static_method(name) {
-                    return Ok(Value::Function(method));
-                }
-                // Static method access (VM-compiled) — used when the call site
+                // Static method access — used when the call site
                 // can't use the CallMethod fast path (a static method resolved
                 // via GetProperty then Op::Call). Named-argument calls are
                 // compiled as a fallback and run in the interpreter, so they
@@ -618,7 +610,7 @@ impl Vm {
                 // tree-walker orders it.
                 if let Some(bound) =
                     crate::interpreter::executor::access::member::bind_class_method_missing(
-                        class, object, name,
+                        class, name,
                     )
                 {
                     return Ok(bound);
@@ -717,9 +709,6 @@ impl Vm {
             },
             Value::Super(superclass) => {
                 // super.method() — look up method in superclass
-                if let Some(method) = superclass.find_method(name) {
-                    return Ok(Value::Function(method));
-                }
                 if let Some(native) = superclass.find_native_method(name) {
                     return Ok(Value::NativeFunction((*native).clone()));
                 }
@@ -772,7 +761,6 @@ impl Vm {
                 let class = inst.borrow().class.clone();
                 // Natives too: `save` in a `< Model` method is `Model#save`.
                 class.find_vm_method_with_class(name).is_some()
-                    || class.find_method(name).is_some()
                     || class.find_native_method(name).is_some()
             }
             module => Self::has_module_function(module, name),
@@ -785,9 +773,7 @@ impl Vm {
         let Value::Class(module) = module else {
             return false;
         };
-        module.is_module
-            && (module.vm_static_methods.borrow().contains_key(name)
-                || module.find_static_method(name).is_some())
+        module.is_module && module.vm_static_methods.borrow().contains_key(name)
     }
 
     /// The `this` of the method running now: the receiver slot of the nearest
@@ -909,10 +895,7 @@ impl Vm {
     /// lookup order), and a model keeps its own path.
     pub(crate) fn callee_native(object: &Value, name: &str) -> Option<Value> {
         if let Value::Class(class) = object {
-            if class.is_model_subclass()
-                || class.find_static_method(name).is_some()
-                || class.find_vm_static_method(name).is_some()
-            {
+            if class.is_model_subclass() || class.find_vm_static_method(name).is_some() {
                 return None;
             }
             return class
@@ -926,9 +909,7 @@ impl Vm {
         if inst_ref.class.is_model_subclass() || inst_ref.fields.contains_key(name) {
             return None;
         }
-        if inst_ref.class.find_method(name).is_some()
-            || inst_ref.class.find_vm_method(name).is_some()
-        {
+        if inst_ref.class.find_vm_method(name).is_some() {
             return None;
         }
         let native = inst_ref.class.find_native_method_unshadowed(name)?;
@@ -951,11 +932,9 @@ impl Vm {
             Value::Instance(inst) => {
                 let class = &inst.borrow().class;
                 class.find_vm_method("method_missing").is_some()
-                    || class.find_method("method_missing").is_some()
             }
             Value::Class(class) => {
                 class.find_vm_static_method("method_missing").is_some()
-                    || class.find_static_method("method_missing").is_some()
                     || class.native_static_methods.contains_key("method_missing")
             }
             _ => false,
@@ -972,8 +951,7 @@ impl Vm {
     ) -> Result<Value, RuntimeError> {
         if let Value::Class(class) = object {
             if !Self::is_model_class_scope(class, name)
-                && (class.find_static_method(name).is_some()
-                    || class.find_vm_static_method(name).is_some())
+                && class.find_vm_static_method(name).is_some()
             {
                 return self.op_get_property(object, name, span);
             }
@@ -1278,12 +1256,6 @@ impl Vm {
                 vm.push(child.clone());
                 vm.call_closure_in_class(hook, 1, span, defining)
             })?;
-        } else if let Some(hook) = superclass.find_static_method("inherited") {
-            self.run_to_completion(|vm| {
-                vm.push(Value::Function(hook));
-                vm.push(child.clone());
-                vm.call_value(1, span)
-            })?;
         }
         if let Some(native) = superclass.find_native_static_method("inherited") {
             (native.func)(&[child]).map_err(|e| RuntimeError::new(e, span))?;
@@ -1317,8 +1289,6 @@ impl Vm {
             let mut new_class = Class::new(
                 sub.name.clone(),
                 Some(superclass.clone()),
-                sub.methods.borrow().clone(),
-                sub.static_methods.clone(),
                 sub.native_static_methods.clone(),
                 sub.native_methods.clone(),
                 sub.static_fields.clone(),
@@ -1332,7 +1302,6 @@ impl Vm {
             *new_class.interfaces.get_mut() = sub.interfaces.borrow().clone();
             new_class.is_abstract.set(sub.is_abstract.get());
             new_class.included_modules = sub.included_modules.clone();
-            new_class.mixin_static_methods = sub.mixin_static_methods.clone();
             new_class.declared_fields = sub.declared_fields.clone();
             *new_class.field_init.get_mut() = sub.field_init.borrow().clone();
             *new_class.const_fields.get_mut() = sub.const_fields.borrow().clone();
@@ -1363,16 +1332,10 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         if let Value::Class(_class) = class_val {
-            // Since Class is behind Rc, we need to reconstruct with the new method.
-            // For mutability, we'll use a different approach: store VM methods separately.
-            // For now, we use the approach of rebuilding the class.
-            // This is fine since class setup only happens once at startup.
-
-            // Get the current class from the stack
+            // The class on top of the stack: its method maps are shared `Rc`s,
+            // so adding one needs no rebuild.
             let top = self.stack.len() - 1;
             if let Value::Class(current) = &self.stack[top] {
-                let mut static_methods = current.static_methods.clone();
-
                 match method {
                     // The class's field defaults that are not literals: run
                     // for each new instance (`Vm::init_fields`), never
@@ -1418,48 +1381,9 @@ impl Vm {
                         }
                         return Ok(());
                     }
-                    Value::Function(func) => {
-                        if is_static {
-                            static_methods.insert(name.to_string(), func);
-                            crate::interpreter::value::note_static_methods_changed();
-                        } else {
-                            current.methods.borrow_mut().insert(name.to_string(), func);
-                        }
-                    }
+                    // The compiler adds every method as a closure.
                     _ => {}
                 }
-
-                let mut new_class = Class::new(
-                    current.name.clone(),
-                    current.superclass.clone(),
-                    current.methods.borrow().clone(),
-                    static_methods,
-                    current.native_static_methods.clone(),
-                    current.native_methods.clone(),
-                    current.static_fields.clone(),
-                    current.nested_classes.clone(),
-                );
-                // Preserve the shared bytecode-method maps across rebuilds.
-                new_class.vm_methods = current.vm_methods.clone();
-                new_class.vm_init = current.vm_init.clone();
-                new_class.vm_static_methods = current.vm_static_methods.clone();
-                new_class.is_module = current.is_module;
-                *new_class.interfaces.get_mut() = current.interfaces.borrow().clone();
-                new_class.is_abstract.set(current.is_abstract.get());
-                new_class.included_modules = current.included_modules.clone();
-                new_class.mixin_static_methods = current.mixin_static_methods.clone();
-                new_class.vm_included_hooks = current.vm_included_hooks.clone();
-                new_class.vm_extended_hooks = current.vm_extended_hooks.clone();
-                new_class.loaded_at.set(current.loaded_at.get());
-                new_class.concern_static_methods = current.concern_static_methods.clone();
-                new_class.concern_method_names = current.concern_method_names.clone();
-                *new_class.field_init.get_mut() = current.field_init.borrow().clone();
-                *new_class.const_fields.get_mut() = current.const_fields.borrow().clone();
-                *new_class.static_const_fields.get_mut() =
-                    current.static_const_fields.borrow().clone();
-                let new_class = Rc::new(new_class);
-                register_vm_model(&new_class);
-                self.stack[top] = Value::Class(new_class);
             }
             Ok(())
         } else {
@@ -1562,25 +1486,6 @@ impl Vm {
             self.push(Value::VmClosure(closure));
             self.push(Value::Class(class.clone()));
             self.call_value(1, span)?;
-        } else if let Some(func) = module.find_static_method(hook_name) {
-            // A hook the interpreter defined (the module was loaded by it)
-            // compiles and runs here, as any of its functions the VM calls;
-            // one reading a local it closed over, or that does not compile,
-            // stays on the interpreter.
-            let compiles = !super::vm_calls::reads_captured_local(&func)
-                && super::vm_calls::jit_compile_function(&func, self.globals.keys().cloned())
-                    .is_ok();
-            if compiles {
-                let receiver = Value::Class(class.clone());
-                self.run_to_completion(|vm| {
-                    vm.push(Value::Function(func));
-                    vm.push(receiver);
-                    vm.call_value(1, span)
-                })?;
-            } else {
-                let mut interp = Interpreter::for_vm_fragment(&self.globals);
-                interp.call_function(&func, vec![Value::Class(class.clone())])?;
-            }
         }
         Ok(())
     }

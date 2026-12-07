@@ -2996,18 +2996,10 @@ impl Vm {
                             }
                             Some(Value::Instance(inst)) => {
                                 let class = inst.borrow().class.clone();
-                                // The nearest definition, level by level: a
-                                // subclass override not compiled yet beats an
-                                // ancestor's compiled method.
-                                match class.find_instance_method_level(name) {
+                                match class.find_vm_method_with_class(name) {
                                     // The class that defines the compiled
                                     // method: the call reads it from there.
-                                    Some((
-                                        crate::interpreter::value::InstanceMethodDef::Compiled(_),
-                                        defining,
-                                    )) => Some(Value::Class(defining)),
-                                    // `true`: a tree-walker method, dispatched by name.
-                                    Some(_) => Some(Value::Bool(true)),
+                                    Some((_, defining)) => Some(Value::Class(defining)),
                                     // An inherited native (`save` in a
                                     // `< Model` method): dispatched by name too.
                                     None if class.find_native_method(name).is_some() => {
@@ -6804,9 +6796,7 @@ impl Vm {
             Value::Class(_) => true,
             Value::Instance(inst) => {
                 let class = &inst.borrow().class;
-                class.find_method(name).is_some()
-                    || class.find_vm_method(name).is_some()
-                    || class.find_native_method(name).is_some()
+                class.find_vm_method(name).is_some() || class.find_native_method(name).is_some()
             }
             _ => false,
         }
@@ -6838,7 +6828,7 @@ impl Vm {
         if let Value::Instance(inst) = receiver {
             let own_set = {
                 let class = &inst.borrow().class;
-                class.find_method("set").is_some() || class.find_vm_method("set").is_some()
+                class.find_vm_method("set").is_some()
             };
             if !own_set {
                 let key = Value::String(key.to_string().into());
@@ -7220,6 +7210,15 @@ mod tests {
     use crate::lexer::Scanner;
     use crate::parser::Parser;
     use crate::vm::compiler::Compiler;
+
+    /// A tree `Function` compiled to the bytecode method a class holds.
+    fn compiled_method(
+        func: crate::interpreter::value::Function,
+    ) -> Rc<crate::vm::upvalue::VmClosure> {
+        let proto = crate::vm::vm_calls::jit_compile_method(&func, Vec::<String>::new())
+            .expect("the test method compiles");
+        Rc::new(crate::vm::upvalue::VmClosure::new(proto, Vec::new()))
+    }
 
     /// Infinite Soli recursion must yield a catchable RuntimeError, never a
     /// native stack overflow (which aborts without unwinding).
@@ -9419,9 +9418,9 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
             native_methods,
             ..Default::default()
         });
-        record_class.methods.borrow_mut().insert(
+        record_class.insert_vm_method(
             "veto".to_string(),
-            Rc::new(Function {
+            compiled_method(Function {
                 name: "veto".to_string(),
                 body: Rc::new(body.into()),
                 ..Function::default()
@@ -9487,9 +9486,9 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
             native_methods,
             ..Default::default()
         });
-        record_class.methods.borrow_mut().insert(
+        record_class.insert_vm_method(
             "veto".to_string(),
-            Rc::new(Function {
+            compiled_method(Function {
                 name: "veto".to_string(),
                 body: Rc::new(body.into()),
                 ..Function::default()
@@ -9556,9 +9555,9 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
         let crate::ast::stmt::StmtKind::Function(decl) = &program.statements[0].kind else {
             panic!("expected a def");
         };
-        record_class.methods.borrow_mut().insert(
+        record_class.insert_vm_method(
             "delete".to_string(),
-            Rc::new(Function {
+            compiled_method(Function {
                 name: "delete".to_string(),
                 params: decl.params.clone().into(),
                 body: Rc::new(decl.body.clone()),
@@ -9668,9 +9667,9 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
             native_static_methods,
             ..Default::default()
         });
-        user_class.methods.borrow_mut().insert(
+        user_class.insert_vm_method(
             "veto".to_string(),
-            Rc::new(Function {
+            compiled_method(Function {
                 name: "veto".to_string(),
                 body: Rc::new(body.into()),
                 ..Function::default()
@@ -9924,9 +9923,9 @@ let x = "#{[[1, 2], [1, 2, 3], [1, 2, 3, 4, 5, 6], [1]].map(tri)}"
             native_methods: owner_natives,
             ..Default::default()
         });
-        owner_class.methods.borrow_mut().insert(
+        owner_class.insert_vm_method(
             "veto".to_string(),
-            Rc::new(Function {
+            compiled_method(Function {
                 name: "veto".to_string(),
                 body: Rc::new(body.into()),
                 ..Function::default()

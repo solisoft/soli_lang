@@ -69,8 +69,6 @@ pub fn register_toml_yaml_classes(env: &mut Environment) {
         Value::Class(Rc::new(Class {
             name: "Toml".to_string(),
             superclass: None,
-            methods: Rc::new(RefCell::new(HashMap::new())),
-            static_methods: HashMap::new(),
             native_static_methods: toml_methods,
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -113,8 +111,6 @@ pub fn register_toml_yaml_classes(env: &mut Environment) {
         Value::Class(Rc::new(Class {
             name: "Yaml".to_string(),
             superclass: None,
-            methods: Rc::new(RefCell::new(HashMap::new())),
-            static_methods: HashMap::new(),
             native_static_methods: yaml_methods,
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),

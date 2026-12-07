@@ -1534,29 +1534,7 @@ pub(crate) fn mail_invoke(args: &[Value]) -> Result<Value, String> {
         return crate::vm::ambient::call_method(closure, defining, inst, call_args)
             .map_err(|e| e.to_string());
     }
-    let method = class.find_method(&action);
-    let method = method.ok_or_else(|| format!("mailer action '{action}' is not defined"))?;
-
-    while call_args.len() < method.params.len() {
-        call_args.push(Value::Null);
-    }
-
-    // In a worker, on a pooled VM, as the class that declares it.
-    if let Some(closure) = crate::vm::ambient::method_closure(&method) {
-        let class = inst.borrow().class.clone();
-        let defining = match class.find_instance_method_level(&action) {
-            Some((_, defining)) => defining,
-            None => class,
-        };
-        return crate::vm::ambient::call_method(closure, defining, inst, call_args)
-            .map_err(|e| e.to_string());
-    }
-    // The action runs in its own closure's environment; the interpreter only
-    // carries the call (no builtins registry rebuilt per email).
-    let mut interpreter = crate::interpreter::Interpreter::for_bound_body();
-    interpreter
-        .call_function_with_this(&method, Some(Value::Instance(inst.clone())), call_args)
-        .map_err(|e| e.to_string())
+    Err(format!("mailer action '{action}' is not defined"))
 }
 
 /// The Soli-level `Mailer` and `Message` classes. Loaded once into each

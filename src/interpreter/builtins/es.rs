@@ -1037,8 +1037,6 @@ pub fn register_es_builtins(env: &mut Environment) {
     let class = Rc::new(Class {
         name: "ES".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

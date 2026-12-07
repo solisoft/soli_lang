@@ -42,8 +42,6 @@ pub fn register_uuid_builtins(env: &mut Environment) {
     let uuid_class = Class {
         name: "UUID".to_string(),
         superclass: None,
-        methods: Default::default(),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Default::default(),

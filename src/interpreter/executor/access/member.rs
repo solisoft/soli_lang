@@ -242,43 +242,6 @@ fn send_to_stub(receiver: &Value, name: &str, args: &[Value]) -> Option<Result<V
     )
 }
 
-fn send_to(method: &Rc<Function>, this: Option<Value>, args: Vec<Value>) -> Result<Value, String> {
-    let callee = match this {
-        None => method.clone(),
-        Some(this) => {
-            let mut env = Environment::for_call(method.closure.clone());
-            env.define("this".to_string(), this);
-            Rc::new(Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(env)),
-                is_method: method.is_method,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: method.defining_superclass.clone(),
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            })
-        }
-    };
-    let mut interpreter = Interpreter::for_bound_body();
-    // Coverage: the lines belong to the file that declares the method.
-    interpreter.current_source_path = method.source_path.as_ref().map(std::path::PathBuf::from);
-    interpreter
-        .call_value(
-            Value::Function(callee),
-            args,
-            method.span.unwrap_or_default(),
-        )
-        .map_err(RuntimeError::for_native)
-}
-
 /// Bind a Model subclass's native static method to the class value: model
 /// statics (`User.create`, `User.where`, …) expect the class as `args[0]`
 /// so they can resolve the collection. Shared by the tree-walker
@@ -330,32 +293,7 @@ pub(crate) fn bind_native_static_to_model_class(
     Value::NativeFunction(bound_func)
 }
 
-/// `method_missing`'s arguments for its parameters: the method name, then
-/// the call's arguments, a last `args` parameter taking them all as an array.
-fn instance_method_missing_args(
-    params: &[crate::ast::stmt::Parameter],
-    mm_args: &[Value],
-) -> Vec<Value> {
-    params
-        .iter()
-        .enumerate()
-        .map(|(i, param)| {
-            if i > 0 && i + 1 == params.len() && param.name == "args" {
-                Value::Array(Rc::new(RefCell::new(
-                    mm_args[1.min(mm_args.len())..].to_vec(),
-                )))
-            } else {
-                mm_args.get(i).cloned().unwrap_or(Value::Null)
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn bind_class_method_missing(
-    class: &Class,
-    class_val: &Value,
-    name: &str,
-) -> Option<Value> {
+pub(crate) fn bind_class_method_missing(class: &Class, name: &str) -> Option<Value> {
     if let Some(native_mm) = class.native_static_methods.get("method_missing") {
         let func = native_mm.func.clone();
         let method_name = name.to_string();
@@ -370,21 +308,7 @@ pub(crate) fn bind_class_method_missing(
             },
         )));
     }
-    let mm_method = class.find_static_method("method_missing")?;
-    let class_val = class_val.clone();
-    let class_name = class.name.clone();
-    let method_name = name.to_string();
-    Some(Value::NativeFunction(NativeFunction::new_auto_invocable(
-        format!("{}.method_missing", class_name),
-        None,
-        move |args: &[Value]| -> Result<Value, String> {
-            let mm_args = [
-                Value::String(method_name.clone().into()),
-                Value::Array(Rc::new(RefCell::new(args.to_vec()))),
-            ];
-            run_bound_function(&mm_method, class_val.clone(), &mm_args)
-        },
-    )))
+    None
 }
 
 /// Auto-generated method on a model with `uploader(field, ...)`. Maps a
@@ -868,7 +792,7 @@ impl Interpreter {
                 let inst_ref = inst.borrow();
                 inst_ref.class.is_model_subclass()
                     && !inst_ref.fields.contains_key(name)
-                    && inst_ref.class.find_method(name).is_none()
+                    && inst_ref.class.find_vm_method(name).is_none()
                     && !crate::interpreter::builtins::model::state_machine::machines_for(
                         &inst_ref.class.name,
                     )
@@ -967,8 +891,7 @@ impl Interpreter {
                             }
                         };
                         let inst_ref = inst_clone.borrow();
-                        let has_method = inst_ref.class.find_method(&method_name).is_some()
-                            || inst_ref.class.find_vm_method(&method_name).is_some()
+                        let has_method = inst_ref.class.find_vm_method(&method_name).is_some()
                             || inst_ref.class.find_native_method(&method_name).is_some();
                         // Also check universal methods (handled inline, not in class methods)
                         let is_universal = matches!(
@@ -1023,26 +946,6 @@ impl Interpreter {
                             let mut new_args = vec![Value::Instance(inst_clone.clone())];
                             new_args.extend(call_args.iter().cloned());
                             (native_method.func)(&new_args)
-                        } else if let Some(method) = inst_ref.class.find_method(&method_name) {
-                            drop(inst_ref);
-                            send_to(
-                                &method,
-                                Some(Value::Instance(inst_clone.clone())),
-                                call_args,
-                            )
-                        } else if let Some(mm_method) = inst_ref.class.find_method("method_missing")
-                        {
-                            // Fall back to method_missing
-                            drop(inst_ref);
-                            let mut mm_args = vec![Value::String(method_name.clone())];
-                            mm_args.extend(call_args);
-
-                            let args = instance_method_missing_args(&mm_method.params, &mm_args);
-                            run_bound_function(
-                                &mm_method,
-                                Value::Instance(inst_clone.clone()),
-                                &args,
-                            )
                         } else {
                             Err(format!("undefined method `{}`", method_name))
                         }
@@ -1185,16 +1088,9 @@ impl Interpreter {
             // Metaprogramming: methods (lists all accessible method names)
             "methods" => {
                 let inst_ref = inst.borrow();
-                // Trigger cache building by calling find_method (it calls ensure_methods_cached internally)
-                let _ = inst_ref.class.find_method("__methods_dummy__");
+                // Builds the flattened native cache read below.
                 let _ = inst_ref.class.find_native_method("__methods_dummy__");
                 let mut method_names: Vec<Value> = Vec::new();
-                if let Some(ref cache) = *inst_ref.class.all_methods_cache.borrow() {
-                    method_names = cache
-                        .keys()
-                        .map(|k| Value::String(k.clone().into()))
-                        .collect();
-                }
                 if let Some(ref cache) = *inst_ref.class.all_native_methods_cache.borrow() {
                     for k in cache.keys() {
                         if !method_names
@@ -1714,55 +1610,8 @@ impl Interpreter {
             ));
         }
 
-        // Then check for user-defined method
-        if let Some(method) = inst_ref.class.find_method(name) {
-            drop(inst_ref);
-
-            // Bind 'this'
-            let mut bound_env = Environment::for_call(method.closure.clone());
-            bound_env.define("this".to_string(), Value::Instance(inst.clone()));
-
-            let bound_method = Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: true,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: None,
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            };
-            return Ok(Value::Function(Rc::new(bound_method)));
-        }
-
-        // Method not found - check for method_missing
+        // Method not found.
         let class_name = inst_ref.class.name.clone();
-        if let Some(mm_method) = inst_ref.class.find_method("method_missing") {
-            drop(inst_ref);
-            let inst_clone = inst.clone();
-            let method_name = name.to_string();
-
-            // Return a function that will call method_missing when invoked
-            return Ok(Value::NativeFunction(NativeFunction::new_auto_invocable(
-                format!("{}.method_missing", class_name),
-                None, // Variable arity
-                move |args: &[Value]| -> Result<Value, String> {
-                    // Build the method_missing call arguments: [method_name, ...original_args]
-                    let mut mm_args = vec![Value::String(method_name.clone().into())];
-                    mm_args.extend_from_slice(args);
-
-                    let args = instance_method_missing_args(&mm_method.params, &mm_args);
-                    run_bound_function(&mm_method, Value::Instance(inst_clone.clone()), &args)
-                },
-            )));
-        }
 
         // For Model subclasses, missing properties default to null rather
         // than erroring — DB rows often lack optional columns, and views
@@ -1822,33 +1671,6 @@ impl Interpreter {
             }
         }
 
-        // Static method access - search up superclass chain. `this` in its
-        // body is the class it was called on (`Sub.build` → `Sub`), as on
-        // the VM.
-        if let Some(method) = class.find_static_method(name) {
-            if !method.binds_this {
-                return Ok(Value::Function(method));
-            }
-            let mut bound_env = Environment::for_call(method.closure.clone());
-            bound_env.define("this".to_string(), class_val.clone());
-            return Ok(Value::Function(Rc::new(Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: method.is_method,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: method.defining_superclass.clone(),
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            })));
-        }
         if let Some(native_method) = class.find_native_static_method(name) {
             if class.is_model_subclass() {
                 return Ok(bind_native_static_to_model_class(
@@ -1925,8 +1747,7 @@ impl Interpreter {
                                 )
                             }
                         };
-                        let has_method = class_clone.find_static_method(&method_name).is_some()
-                            || class_clone.find_vm_static_method(&method_name).is_some()
+                        let has_method = class_clone.find_vm_static_method(&method_name).is_some()
                             || class_clone
                                 .find_native_static_method(&method_name)
                                 .is_some();
@@ -1959,12 +1780,7 @@ impl Interpreter {
                             return answer;
                         }
 
-                        if let Some(method) = class_clone.find_static_method(&method_name) {
-                            let this = method.binds_this.then(|| class_val.clone());
-                            send_to(&method, this, call_args)
-                        } else if let Some(native) =
-                            class_clone.find_native_static_method(&method_name)
-                        {
+                        if let Some(native) = class_clone.find_native_static_method(&method_name) {
                             if !class_clone.is_model_subclass() {
                                 return (native.func)(&call_args);
                             }
@@ -2043,8 +1859,6 @@ impl Interpreter {
                 let mut names = std::collections::BTreeSet::new();
                 let mut level = Some(class);
                 while let Some(class) = level {
-                    names.extend(class.static_methods.keys().cloned());
-                    names.extend(class.mixin_static_methods.borrow().keys().cloned());
                     names.extend(class.vm_static_methods.borrow().keys().cloned());
                     names.extend(class.native_static_methods.keys().cloned());
                     level = class.superclass.as_deref();
@@ -2073,7 +1887,7 @@ impl Interpreter {
         // `UserMailer.welcome(user)` dispatch through `Mailer.method_missing`.
         // Only fires for classes that opt in by defining the method, so classes
         // without one still hit the `NoSuchProperty` error below unchanged.
-        if let Some(bound) = bind_class_method_missing(class, class_val, name) {
+        if let Some(bound) = bind_class_method_missing(class, name) {
             return Ok(bound);
         }
 
@@ -2110,33 +1924,7 @@ impl Interpreter {
             return Ok(value);
         }
 
-        // super.method() - look up method in superclass
-        if let Some(method) = superclass.find_method(name) {
-            let bound_env = Environment::for_call(method.closure.clone());
-            let mut bound_env = bound_env;
-            bound_env.define("this".to_string(), Value::Instance(instance.clone()));
-
-            let bound_method = Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: true,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: None,
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            };
-            return Ok(Value::Function(Rc::new(bound_method)));
-        }
-
-        // Also check for native methods in superclass
+        // super.method(): a native method of the superclass
         if let Some(native_method) = superclass.find_native_method(name) {
             let instance_clone = instance.clone();
             let native_method_clone = native_method.clone();
@@ -2948,7 +2736,6 @@ fn class_member_unclaimed(class: &crate::interpreter::value::Class, name: &str) 
     !crate::interpreter::builtins::mock::stubs_active()
         && !(class.is_model_subclass()
             && crate::interpreter::builtins::model::scopes::has_scope(&class.name, name))
-        && class.find_static_method(name).is_none()
         && class.find_vm_static_method(name).is_none()
         && class.find_native_static_method(name).is_none()
         && find_static_field(class, name).is_none()

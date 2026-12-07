@@ -896,9 +896,7 @@ pub fn inject_facade_methods(class: &Class) -> Class {
     let class_name = class.name.clone();
     let mut native_statics = class.native_static_methods.clone();
 
-    let already_defined = |name: &str| {
-        class.native_static_methods.contains_key(name) || class.static_methods.contains_key(name)
-    };
+    let already_defined = |name: &str| class.native_static_methods.contains_key(name);
 
     // `perform_now` runs the handler inline, in this process, right now — no
     // queue row, no worker. It is how a spec exercises a job, and how a caller
@@ -1020,8 +1018,6 @@ pub fn inject_facade_methods(class: &Class) -> Class {
     let mut decorated = Class::new(
         class.name.clone(),
         class.superclass.clone(),
-        class.methods.borrow().clone(),
-        class.static_methods.clone(),
         native_statics,
         class.native_methods.clone(),
         class.static_fields.clone(),
@@ -1051,11 +1047,7 @@ fn perform_now_inline(class: &Rc<Class>, args: &[Value]) -> Result<Value, String
     if let Some(native) = class.native_static_methods.get("perform") {
         return (native.func)(&call_args);
     }
-    // The nearest `perform` wins: a parent's compiled one must not run for
-    // a subclass's tree-walker override.
-    if let Some((crate::interpreter::value::InstanceMethodDef::Compiled(closure), _)) =
-        class.find_static_method_level("perform")
-    {
+    if let Some((closure, _)) = class.find_vm_static_method_with_class("perform") {
         // On a pooled VM, the class as `this`, as `XJob.perform(args)` is.
         let argc = call_args.len();
         let receiver = Value::Class(class.clone());
@@ -1069,15 +1061,6 @@ fn perform_now_inline(class: &Rc<Class>, args: &[Value]) -> Result<Value, String
             })
         })
         .map_err(|e| e.to_string());
-    }
-    if let Some(method) = class.find_static_method("perform") {
-        // `perform` runs in its own closure's environment: the interpreter
-        // only carries the call, so it skips the builtins registry a default
-        // one rebuilds (~270 µs a call).
-        let mut interpreter = crate::interpreter::Interpreter::for_bound_body();
-        return interpreter
-            .call_function_with_this(&method, Some(Value::Class(class.clone())), call_args)
-            .map_err(|e| e.to_string());
     }
     Err(format!(
         "{} has no `static def perform(args)` — a job class must define one",

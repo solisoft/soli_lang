@@ -895,33 +895,14 @@ impl Interpreter {
         class: &Rc<crate::interpreter::value::Class>,
         instance: &Rc<RefCell<Instance>>,
         callback_names: &[String],
-        span: Span,
+        _span: Span,
     ) -> RuntimeResult<bool> {
         for cb_name in callback_names {
-            let Some(method) = class.find_method(cb_name) else {
+            let Some((method, defining)) = class.find_vm_method_with_class(cb_name) else {
                 continue;
             };
-            let mut bound_env = Environment::for_call(method.closure.clone());
-            bound_env.define("this".to_string(), Value::Instance(instance.clone()));
-            let bound_method = crate::interpreter::value::Function {
-                name: method.name.clone(),
-                params: method.params.clone(),
-                body: method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: true,
-                span: method.span,
-                source_path: method.source_path.clone(),
-                defining_superclass: None,
-                return_type: method.return_type.clone(),
-                cached_env: RefCell::new(None),
-                jit_cache: RefCell::new(None),
-                jit_closure: RefCell::new(None),
-                binds_this: false,
-                kernel: None,
-                defined_at: method.defined_at,
-            };
             let result =
-                self.call_value(Value::Function(Rc::new(bound_method)), Vec::new(), span)?;
+                crate::vm::ambient::call_method(method, defining, instance.clone(), Vec::new())?;
             if matches!(result, Value::Bool(false)) {
                 return Ok(false);
             }
@@ -953,7 +934,7 @@ impl Interpreter {
             return Ok(None);
         }
         // A real user-defined method of the same name always wins.
-        if class.find_method(name).is_some() {
+        if class.find_vm_method(name).is_some() {
             return Ok(None);
         }
 
@@ -1314,13 +1295,11 @@ pub(crate) fn has_universal_send(receiver: &Value) -> bool {
         Value::Instance(inst) => {
             let inst = inst.borrow();
             !inst.fields.contains_key("send")
-                && inst.class.find_method("send").is_none()
                 && inst.class.find_vm_method("send").is_none()
                 && inst.class.find_native_method("send").is_none()
         }
         Value::Class(class) => {
-            class.find_static_method("send").is_none()
-                && class.find_vm_static_method("send").is_none()
+            class.find_vm_static_method("send").is_none()
                 && class.find_native_static_method("send").is_none()
                 && !class.static_fields.borrow().contains_key("send")
         }

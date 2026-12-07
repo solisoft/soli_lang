@@ -122,8 +122,6 @@ pub fn register_nanoid_builtins(env: &mut Environment) {
     let nanoid_class = Class {
         name: "NanoID".to_string(),
         superclass: None,
-        methods: Default::default(),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Default::default(),

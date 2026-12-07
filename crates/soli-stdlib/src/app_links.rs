@@ -309,8 +309,6 @@ pub fn register_app_links_builtins(env: &mut Environment) {
     let class = Rc::new(Class {
         name: "AppLinks".to_string(),
         superclass: None,
-        methods: Rc::new(std::cell::RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: statics,
         native_methods: HashMap::new(),
         static_fields: Rc::new(std::cell::RefCell::new(HashMap::new())),

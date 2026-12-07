@@ -1864,28 +1864,8 @@ fn warm_vm_handlers(worker_id: usize, vm: &crate::vm::Vm) {
             }
         }
     }
-
-    // Pre-compile OOP class methods too. Without this, every `call_method_bound`
-    // for a class-based controller action would JIT-compile its AST to bytecode
-    // on the first request, and `call_method_bound` does not consult the
-    // worker-global `known_globals` hint, so the work would re-run on every
-    // request. Mirrors the function-handler pass above.
-    let mut warmed_methods = 0usize;
-    for value in vm.globals.values() {
-        if let crate::interpreter::value::Value::Class(class) = value {
-            for method in class.methods.borrow().values() {
-                if crate::vm::vm_calls::jit_compile_method_with_base(method, &global_names).is_ok()
-                {
-                    warmed_methods += 1;
-                }
-            }
-        }
-    }
     if !quiet() {
-        println!(
-            "Worker {}: warmed {} handlers and {} class methods",
-            worker_id, warmed, warmed_methods
-        );
+        println!("Worker {}: warmed {} handlers", worker_id, warmed);
     }
 }
 
@@ -5266,7 +5246,6 @@ fn call_oop_controller_action(
     // Call the action method on the class
     // For OOP controllers, the method is inside the class, not in the global environment
     let action_result = call_class_method(
-        interpreter,
         vm.as_deref_mut(),
         &class_rc,
         &controller_instance,
@@ -5352,41 +5331,8 @@ fn call_oop_controller_action(
     Some(response)
 }
 
-/// A VM error that is the action's answer, given the stack the tree-walker's
-/// run of the action would have reported: the action's frame
-/// (`Class#action at <file>:<line>`) and the environment the caller would
-/// capture. The VM's error carries no frame, so without this the error was
-/// logged with `<no stack frames captured>`, and the error tracker — which
-/// groups by message and innermost frame — filed a settled app error answered
-/// from the VM apart from its first occurrence, re-run on the tree-walker.
-/// Only on the failure path.
-fn with_action_frame(
-    interpreter: &mut Interpreter,
-    err: RuntimeError,
-    class: &crate::interpreter::value::Class,
-    method_name: &str,
-    method: &crate::interpreter::value::Function,
-    vm_env_json: Option<String>,
-) -> RuntimeError {
-    if err.breakpoint_stack_trace().is_some() {
-        return err;
-    }
-    interpreter.push_frame(
-        &format!("{}#{}", class.name, method_name),
-        method
-            .span
-            .unwrap_or_else(|| crate::span::Span::new(0, 0, 1, 1)),
-        method.source_path.clone(),
-    );
-    let stack_trace = interpreter.get_stack_trace();
-    interpreter.pop_frame();
-    let env_json = vm_env_json.unwrap_or_else(|| interpreter.serialize_environment_for_debug());
-    RuntimeError::with_env_from(&err, env_json, stack_trace)
-}
-
 /// Call a method on a class instance.
 fn call_class_method(
-    interpreter: &mut Interpreter,
     vm: Option<&mut crate::vm::Vm>,
     class: &Rc<crate::interpreter::value::Class>,
     instance: &Value,
@@ -5421,40 +5367,13 @@ fn call_class_method(
         vm.reset();
         return result;
     }
-    // A method parsed from source (not compiled with its file): compiled on
-    // first call and run on the VM, its error the answer.
-    if let Some(method) = class.find_method(method_name) {
-        crate::interpreter::builtins::model::crud::clear_durable_commit();
-        let action_arg = (!method.params.is_empty()).then(|| request_hash.clone());
-        let call = |vm: &mut crate::vm::Vm| {
-            let result =
-                vm.call_method_bound(&method, instance.clone(), action_arg, Span::default());
-            let vm_env = result
-                .is_err()
-                .then(|| vm.serialize_environment_for_debug());
-            vm.reset();
-            (result, vm_env)
-        };
-        let (result, vm_env) = match vm {
-            Some(vm) => call(vm),
-            None => crate::vm::ambient::with_vm(call),
-        };
-        result.map_err(|err| {
-            if raised_response(&err).is_some() || err.is_breakpoint() {
-                err
-            } else {
-                with_action_frame(interpreter, err, class, method_name, &method, vm_env)
-            }
-        })
-    } else {
-        Err(RuntimeError::General {
-            message: format!(
-                "Method '{}' not found in class '{}'",
-                method_name, class.name
-            ),
-            span: Span::default(),
-        })
-    }
+    Err(RuntimeError::General {
+        message: format!(
+            "Method '{}' not found in class '{}'",
+            method_name, class.name
+        ),
+        span: Span::default(),
+    })
 }
 
 /// Get a field from a hash value. Uses a borrowed `StrKey` so a serve-path
@@ -6925,15 +6844,9 @@ end
         let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class_rc.clone()))));
         let request_hash = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
 
-        let result = call_class_method(
-            &mut interpreter,
-            Some(&mut vm),
-            &class_rc,
-            &instance,
-            "action",
-            &request_hash,
-        )
-        .expect("call_class_method should succeed when this is bound (VM)");
+        let result =
+            call_class_method(Some(&mut vm), &class_rc, &instance, "action", &request_hash)
+                .expect("call_class_method should succeed when this is bound (VM)");
 
         assert_eq!(result, Value::Int(99));
     }

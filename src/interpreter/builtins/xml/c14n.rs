@@ -1064,8 +1064,6 @@ pub fn register_xml_builtins(env: &mut Environment) {
     let xml_class = Class {
         name: "Xml".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(std::collections::HashMap::new())),
-        static_methods: std::collections::HashMap::new(),
         native_static_methods: xml_static_methods,
         native_methods: std::collections::HashMap::new(),
         static_fields: Rc::new(RefCell::new(std::collections::HashMap::new())),

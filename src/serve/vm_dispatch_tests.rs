@@ -43,15 +43,8 @@ impl ServedApp {
         };
         let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class.clone()))));
         let request = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
-        call_class_method(
-            &mut self.interpreter,
-            Some(&mut self.vm),
-            &class,
-            &instance,
-            action,
-            &request,
-        )
-        .unwrap_or_else(|e| panic!("{class_name}#{action} failed: {e}"))
+        call_class_method(Some(&mut self.vm), &class, &instance, action, &request)
+            .unwrap_or_else(|e| panic!("{class_name}#{action} failed: {e}"))
     }
 }
 
@@ -303,14 +296,7 @@ end
     let result = {
         let _budget = crate::interpreter::deadline::enter(web_time::Duration::from_nanos(1));
         std::thread::sleep(std::time::Duration::from_millis(2));
-        call_class_method(
-            &mut app.interpreter,
-            Some(&mut app.vm),
-            &class,
-            &instance,
-            "index",
-            &request,
-        )
+        call_class_method(Some(&mut app.vm), &class, &instance, "index", &request)
     };
     let err = result.expect_err("the action ran past its budget");
     assert!(err.to_string().contains("handler budget"), "{err}");

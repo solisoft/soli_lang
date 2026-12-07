@@ -383,8 +383,6 @@ pub fn register_money_class(env: &mut Environment) {
     let class = Class {
         name: "Money".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: m,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

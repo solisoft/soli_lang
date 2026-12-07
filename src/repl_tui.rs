@@ -1448,7 +1448,7 @@ impl TuiRepl {
         if let Some(Value::Class(class)) = val {
             let mut names: Vec<String> = Vec::new();
             // User-defined instance methods
-            for name in class.methods.borrow().keys() {
+            for name in class.vm_methods.borrow().keys() {
                 names.push(name.to_string());
             }
             // Native instance methods
@@ -1475,7 +1475,7 @@ impl TuiRepl {
     ) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         // User-defined static methods
-        for name in class.static_methods.keys() {
+        for name in class.vm_static_methods.borrow().keys() {
             names.push(name.to_string());
         }
         // Native static methods (e.g. model methods: all, count, create, etc.)

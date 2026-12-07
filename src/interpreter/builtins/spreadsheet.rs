@@ -1034,8 +1034,6 @@ fn build_spreadsheet_class() -> Rc<Class> {
     let spreadsheet_class = Class {
         name: "Spreadsheet".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

@@ -1,7 +1,6 @@
 //! What each `CallMethod` / `CallMethodById` site found on each receiver
-//! class it saw: the compiled method and the class that defines it, when the
-//! nearest definition of the name (`Class::find_instance_method_level`) is
-//! compiled. The fast tier's method calls (`Vm::fast_method`) ask here
+//! class it saw: the compiled method and the class that defines it
+//! (`Class::find_vm_method_with_class`). The fast tier's method calls (`Vm::fast_method`) ask here
 //! instead of walking the class chain and hashing the name at every level on
 //! every call.
 //!
@@ -26,7 +25,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::interpreter::value::{Class, InstanceMethodDef};
+use crate::interpreter::value::Class;
 use crate::vm::chunk::FunctionProto;
 use crate::vm::opcode::Op;
 use crate::vm::upvalue::VmClosure;
@@ -102,11 +101,8 @@ impl MethodCache {
         epoch: u64,
         code: Arc<FunctionProto>,
     ) -> Option<FoundMethod> {
-        let found = match class.find_instance_method_level(name) {
-            Some((InstanceMethodDef::Compiled(closure), defining)) => Some((closure, defining)),
-            // Not compiled yet, or no such method: the general arm decides.
-            _ => None,
-        };
+        // No such method: the general arm decides.
+        let found = class.find_vm_method_with_class(name);
         let sets = self
             .sets
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| [None, None])));

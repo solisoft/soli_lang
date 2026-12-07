@@ -720,8 +720,6 @@ pub fn register_x509_builtins(env: &mut Environment) {
     let class = Class {
         name: "X509".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

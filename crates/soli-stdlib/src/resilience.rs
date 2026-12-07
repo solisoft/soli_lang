@@ -313,8 +313,6 @@ pub fn register_circuit_breaker_class(env: &mut Environment) {
     let class = Class {
         name: "CircuitBreaker".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: m,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
@@ -571,8 +569,6 @@ pub fn register_semaphore_class(env: &mut Environment) {
     let class = Class {
         name: "Semaphore".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: m,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),

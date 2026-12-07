@@ -223,17 +223,12 @@ fn run_custom_method(
             rule.field, method, class_name
         )
     })?;
-    let vm_method = class.find_vm_method_with_class(method);
-    let tree_method = if vm_method.is_none() {
-        Some(class.find_method(method).ok_or_else(|| {
-            format!(
-                "validates(\"{}\", {{\"custom\": \"{}\"}}): {} has no method `{}`",
-                rule.field, method, class_name, method
-            )
-        })?)
-    } else {
-        None
-    };
+    let (vm_closure, defining) = class.find_vm_method_with_class(method).ok_or_else(|| {
+        format!(
+            "validates(\"{}\", {{\"custom\": \"{}\"}}): {} has no method `{}`",
+            rule.field, method, class_name, method
+        )
+    })?;
     let mut record = Instance::new(class.clone());
     if let Value::Hash(hash) = data {
         for (key, value) in hash.borrow().iter() {
@@ -246,41 +241,13 @@ fn run_custom_method(
     record.set("_errors", Value::Array(Rc::new(RefCell::new(Vec::new()))));
     let record = Rc::new(RefCell::new(record));
     let field_val = lookup_field(data, &rule.field).unwrap_or(Value::Null);
-    let outcome = if let Some((vm_closure, defining)) = vm_method {
-        run_vm_validator_method(
-            vm_closure,
-            defining,
-            record.clone(),
-            Some(field_val),
-            "custom validation method",
-        )?
-    } else if let Some(closure) = tree_method
-        .as_ref()
-        .and_then(|func| crate::vm::ambient::method_closure(func))
-    {
-        // Run as the class that declares it: a `super` in it goes past that
-        // class, not back to it.
-        let defining = match class.find_instance_method_level(method) {
-            Some((_, defining)) => defining,
-            None => class.clone(),
-        };
-        run_vm_validator_method(
-            closure,
-            defining,
-            record.clone(),
-            Some(field_val),
-            "custom validation method",
-        )?
-    } else {
-        let func = tree_method.expect("checked above");
-        let args = std::iter::once(field_val).take(func.params.len()).collect();
-        run_validator_body(
-            &func,
-            Some(Value::Instance(record.clone())),
-            args,
-            "custom validation method",
-        )?
-    };
+    let outcome = run_vm_validator_method(
+        vm_closure,
+        defining,
+        record.clone(),
+        Some(field_val),
+        "custom validation method",
+    )?;
 
     // Whatever the method pushed onto `@_errors`.
     let pushed = record.borrow().get("_errors");
@@ -1459,13 +1426,6 @@ fn run_model_invariants(
             class.find_vm_method_with_class(&invariant.method)
         {
             run_vm_validator_method(vm_method, defining, record.clone(), None, "invariant")?
-        } else if let Some(func) = class.find_method(&invariant.method) {
-            run_validator_body(
-                &func,
-                Some(Value::Instance(record.clone())),
-                Vec::new(),
-                "invariant",
-            )?
         } else {
             return Err(format!(
                 "{class_name}: invariant method '{}' not found for \"{}\"",

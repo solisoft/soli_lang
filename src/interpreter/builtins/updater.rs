@@ -132,8 +132,6 @@ pub fn register_updater_builtins(env: &mut Environment) {
     let class = Rc::new(Class {
         name: "Updater".to_string(),
         superclass: None,
-        methods: Rc::new(RefCell::new(HashMap::new())),
-        static_methods: HashMap::new(),
         native_static_methods: statics,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
