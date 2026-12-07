@@ -133,12 +133,14 @@ pub fn register_soap_class(env: &mut Environment) {
 
                         Ok::<Value, String>(Value::Hash(Rc::new(RefCell::new(result))))
                     };
+                    // The edge (wasm32) has no coroutines: it blocks, as before.
+                    #[cfg(not(target_arch = "wasm32"))]
                     if crate::serve::coroutine::can_yield() {
-                        crate::serve::coroutine::drive(&rt, fut)
-                    } else {
-                        crate::serve::coroutine::note_blocking_wait();
-                        rt.block_on(fut)
+                        return crate::serve::coroutine::drive(&rt, fut);
                     }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::serve::coroutine::note_blocking_wait();
+                    rt.block_on(fut)
                 }
                 _ => Ok(spawn_soap_future(
                     url.to_string(),
