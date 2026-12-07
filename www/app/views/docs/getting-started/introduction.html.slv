@@ -372,11 +372,44 @@ pay_invoice_spec.sl           # never loaded by the server; run by soli test</co
         <code class="text-amber-400">post("/invoices/:id/pay", "billing/pay_invoice#create")</code>. Its file must declare a class ending in
         <code class="text-amber-400">Controller</code>, or the server refuses to boot.
     </p>
-    <p class="text-gray-400 mb-12">
+    <p class="text-gray-400 mb-4">
         <code class="text-amber-400">soli test</code> with no path runs <code class="text-amber-400">tests/</code> and the
         <code class="text-amber-400">*_spec.sl</code> of <code class="text-amber-400">app/features/</code>;
         <code class="text-amber-400">soli test app/features</code> runs only the slices&rsquo; specs. The classic folders keep working beside it:
         a slice may extend <code class="text-amber-400">ApplicationController</code> or use any model of <code class="text-amber-400">app/models/</code>.
+    </p>
+
+    <h3 id="ports-and-adapters" class="text-xl font-semibold text-white mb-4 mt-8 scroll-mt-24">Ports and adapters</h3>
+    <p class="text-gray-400 mb-4">
+        A port is an <code class="text-amber-400">interface</code> declared in a bounded context: what the domain needs from the outside world, in its own words.
+        An adapter is a class that <code class="text-amber-400">implements</code> it.
+    </p>
+    <pre data-filename="app/services/billing/payment_gateway.sl"><code class="language-soli text-sm">module Billing
+  interface PaymentGateway
+    def charge(amount: Amount, token: String) -&gt; String
+  end
+end</code></pre>
+    <p class="text-gray-400 mb-4 mt-4">
+        <code class="text-amber-400">config/adapters.sl</code> binds each port to the block that builds its adapter, and
+        <code class="text-amber-400">config/adapters/&lt;APP_ENV&gt;.sl</code> binds a port again for that environment
+        (<code class="text-amber-400">config/adapters/edge.sl</code> comes in between on a Cloudflare Worker):
+    </p>
+    <pre data-filename="config/adapters.sl"><code class="language-soli text-sm">adapt(Billing::PaymentGateway) do
+  Billing::StripeGateway.new(getenv("STRIPE_SECRET_KEY"))
+end</code></pre>
+    <pre data-filename="config/adapters/test.sl"><code class="language-soli text-sm">adapt(Billing::PaymentGateway) do
+  Billing::FakeGateway.new
+end</code></pre>
+    <p class="text-gray-400 mb-4 mt-4">
+        The application asks for the port, never for a provider: <code class="text-amber-400">adapter(Billing::PaymentGateway)</code>
+        (or <code class="text-amber-400">adapter(PaymentGateway)</code> inside <code class="text-amber-400">module Billing</code>). The block runs the first time a worker asks,
+        and what it gives must implement the port; the worker keeps it. A spec stands in for one adapter for a moment with
+        <code class="text-amber-400">with_adapter(Billing::PaymentGateway, DecliningGateway.new) do … end</code> (in <code class="text-amber-400">soli test</code> only).
+    </p>
+    <p class="text-gray-400 mb-12">
+        <code class="text-amber-400">soli serve</code> refuses to boot when the application calls <code class="text-amber-400">adapter(X)</code> for an interface that no adapter file
+        of this environment binds. Let an adapter translate its provider&rsquo;s errors into the context&rsquo;s own
+        <code class="text-amber-400">DomainError</code>s (<code class="text-amber-400">CardRefused</code>), so the domain never sees an HTTP status of Stripe&rsquo;s.
     </p>
 
     <h2 class="text-2xl font-bold text-white mb-6">Quick Example</h2>

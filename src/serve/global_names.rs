@@ -185,17 +185,7 @@ pub(crate) fn parsed_under(root: &Path, dirs: &[&str]) -> Vec<(PathBuf, Program,
             if crate::app_layout::is_slice_spec(&path) {
                 continue;
             }
-            let Ok(bytes) = crate::platform::fs::read(&path) else {
-                continue;
-            };
-            if crate::bundle::is_ast_blob(&bytes) {
-                continue;
-            }
-            let source = String::from_utf8_lossy(&bytes);
-            let Ok(tokens) = crate::lexer::Scanner::new(&source).scan_tokens() else {
-                continue;
-            };
-            let Ok(program) = crate::parser::Parser::new(tokens).parse() else {
+            let Some(program) = parsed_file(&path) else {
                 continue;
             };
             let controller = *dir == "app/controllers" || crate::is_feature_controller(&path);
@@ -203,6 +193,26 @@ pub(crate) fn parsed_under(root: &Path, dirs: &[&str]) -> Vec<(PathBuf, Program,
         }
     }
     out
+}
+
+/// `paths` parsed, as [`parsed_under`] parses a folder's (none a controller).
+fn parsed_files(paths: &[PathBuf]) -> Vec<(PathBuf, Program, bool)> {
+    paths
+        .iter()
+        .filter_map(|path| parsed_file(path).map(|program| (path.clone(), program, false)))
+        .collect()
+}
+
+/// A file's program; `None` when it cannot be read or parsed (its load
+/// reports that) or is a protected bundle's AST.
+fn parsed_file(path: &Path) -> Option<Program> {
+    let bytes = crate::platform::fs::read(path).ok()?;
+    if crate::bundle::is_ast_blob(&bytes) {
+        return None;
+    }
+    let source = String::from_utf8_lossy(&bytes);
+    let tokens = crate::lexer::Scanner::new(&source).scan_tokens().ok()?;
+    crate::parser::Parser::new(tokens).parse().ok()
 }
 
 /// The declarations of `files` (from [`parsed_under`]). Controllers'
@@ -247,15 +257,32 @@ pub fn check_app(root: &Path) -> Result<(), String> {
             .iter()
             .map(|b| b.message(root)),
     );
-    if problems.is_empty() {
+    let contract_count = problems.len() - duplicate_count;
+    // `adapter(Port)` with no `adapt(Port)` for this environment.
+    let adapter_files = parsed_files(&crate::serve::app_loader::adapter_files(root, false));
+    let unbound: Vec<String> = crate::serve::adapter_bindings::find(&application, &adapter_files)
+        .iter()
+        .map(|u| u.message(root))
+        .collect();
+    if problems.is_empty() && unbound.is_empty() {
         return Ok(());
     }
-    let heading = match (duplicate_count, problems.len() - duplicate_count) {
-        (_, 0) => "duplicate top-level names",
-        (0, _) => "classes missing a method of an interface or an abstract class",
-        _ => "duplicate top-level names and classes missing a method of an interface or an abstract class",
-    };
-    Err(format!("{heading}:\n  - {}", problems.join("\n  - ")))
+    let mut sections = Vec::new();
+    if !problems.is_empty() {
+        let heading = match (duplicate_count, contract_count) {
+            (_, 0) => "duplicate top-level names",
+            (0, _) => "classes missing a method of an interface or an abstract class",
+            _ => "duplicate top-level names and classes missing a method of an interface or an abstract class",
+        };
+        sections.push(format!("{heading}:\n  - {}", problems.join("\n  - ")));
+    }
+    if !unbound.is_empty() {
+        sections.push(format!(
+            "ports with no adapter:\n  - {}",
+            unbound.join("\n  - ")
+        ));
+    }
+    Err(sections.join("\n"))
 }
 
 #[cfg(test)]

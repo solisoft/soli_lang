@@ -1470,6 +1470,48 @@ pub(crate) fn load_subscribers(worker_id: usize, interpreter: &mut Interpreter, 
             );
         }
     }
+    // The adapters are wired with the subscribers: both name the classes of
+    // the application, and both are loaded again on each reload.
+    if let Some(root) = app_dir.parent() {
+        if let Err(e) = load_adapters(interpreter, root, false) {
+            eprintln!("Worker {}: Error loading adapters: {}", worker_id, e);
+        }
+    }
+}
+
+/// `config/adapters.sl`, then `config/adapters/edge.sl` on a Worker, then
+/// `config/adapters/<APP_ENV>.sl`: each binds ports again for its target, the
+/// last one winning. Without `APP_ENV` no environment's file is read: a
+/// production that forgot it gets `config/adapters.sl`, never a fake of
+/// `development.sl`.
+pub fn adapter_files(root: &Path, edge: bool) -> Vec<PathBuf> {
+    let config = root.join("config");
+    let mut files = vec![config.join("adapters.sl")];
+    if edge {
+        files.push(config.join("adapters").join("edge.sl"));
+    }
+    if let Ok(env) = crate::platform::env::var("APP_ENV") {
+        if !env.is_empty() && env != "edge" {
+            files.push(config.join("adapters").join(format!("{env}.sl")));
+        }
+    }
+    files
+        .into_iter()
+        .filter(|path| crate::platform::fs::exists(path))
+        .collect()
+}
+
+/// Forget the bindings, then run [`adapter_files`].
+pub(crate) fn load_adapters(
+    interpreter: &mut Interpreter,
+    root: &Path,
+    edge: bool,
+) -> Result<(), RuntimeError> {
+    crate::interpreter::adapters::clear();
+    for path in adapter_files(root, edge) {
+        execute_file(interpreter, &path)?;
+    }
+    Ok(())
 }
 
 /// Load the application into a freshly built worker interpreter.

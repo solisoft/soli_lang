@@ -1370,6 +1370,9 @@ impl Vm {
             NativeSpecial::StateMachineEvent => return self.call_sm_event_block(args, span),
             NativeSpecial::Subscribe => return self.call_subscribe_block(args, span),
             NativeSpecial::Publish => return self.call_publish_block(args, span),
+            NativeSpecial::Adapt => return self.call_adapt(args, span),
+            NativeSpecial::Adapter => return self.call_adapter(args, span),
+            NativeSpecial::WithAdapter => return self.call_with_adapter_block(args, span),
             _ => {}
         }
         // `Xml.build(…) do |root| … end`, `node.add(…) do |child| … end`.
@@ -1725,6 +1728,54 @@ impl Vm {
         let val = crate::interpreter::events::subscribe_with_globals(&args, snapshot)
             .map_err(|e| RuntimeError::from_native(e, span))?;
         self.push(val);
+        Ok(())
+    }
+
+    /// `adapt(Port) { … }`: the block may run on another VM (a request's),
+    /// so its open upvalues are closed first, as for `subscribe`.
+    fn call_adapt(&mut self, mut args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
+        self.snapshot_escaping_args(&mut args);
+        let val = crate::interpreter::adapters::adapt(&args)
+            .map_err(|e| RuntimeError::from_native(e, span))?;
+        self.push(val);
+        Ok(())
+    }
+
+    /// `adapter(Port)`: the adapter, built on this VM the first time.
+    fn call_adapter(&mut self, args: Vec<Value>, span: Span) -> Result<(), RuntimeError> {
+        use crate::interpreter::adapters::{lookup, settle, Lookup};
+        let general = |message: String| RuntimeError::from_native(message, span);
+        let value = match lookup(&args).map_err(general)? {
+            Lookup::Ready(value) => value,
+            Lookup::Build { port, block } => {
+                let built = self.invoke_callable(block, &[], span)?;
+                settle(&port, built).map_err(general)?
+            }
+        };
+        self.push(value);
+        Ok(())
+    }
+
+    /// `with_adapter(Port, fake) do … end`: `fake` stands in for the block.
+    fn call_with_adapter_block(
+        &mut self,
+        mut args: Vec<Value>,
+        span: Span,
+    ) -> Result<(), RuntimeError> {
+        let block = match args.pop() {
+            Some(block) if Self::is_callable_block(&block) => block,
+            _ => {
+                return Err(RuntimeError::new(
+                    "with_adapter(Port, adapter) do … end takes a block",
+                    span,
+                ))
+            }
+        };
+        let stand_in = crate::interpreter::adapters::stand_in(&args)
+            .map_err(|e| RuntimeError::from_native(e, span))?;
+        let result = self.invoke_callable(block, &[], span);
+        drop(stand_in);
+        self.push(result?);
         Ok(())
     }
 

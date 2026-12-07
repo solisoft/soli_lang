@@ -292,8 +292,9 @@ pub fn strip_connection_declaration(source: &str) -> String {
     out.join("\n")
 }
 
-/// Collect `.sl` files under `app/models` and `app/services` for use as
-/// interpreter preambles when running migrations (or seeds).
+/// Collect `.sl` files under `app/models` and `app/services`, then the
+/// adapter files of `config/`, for use as interpreter preambles when running
+/// migrations (or seeds, or `soli runner`).
 ///
 /// In the order `soli serve` loads them ([`crate::serve::sl_load_order`]):
 /// value objects, enums and mixin modules first, then each directory's files
@@ -307,6 +308,14 @@ pub fn collect_model_preamble_files(app_path: &Path) -> Vec<(PathBuf, String)> {
                 let absolute = path.canonicalize().unwrap_or(path);
                 out.push((absolute, content));
             }
+        }
+    }
+    // The ports a service asks `adapter(...)` for, bound as the server binds
+    // them: an `adapt` only notes its block, so a migration pays nothing.
+    for path in crate::serve::adapter_files(app_path, false) {
+        if let Ok(content) = fs::read_to_string(&path) {
+            let absolute = path.canonicalize().unwrap_or(path);
+            out.push((absolute, content));
         }
     }
     out

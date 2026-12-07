@@ -783,8 +783,11 @@ pub fn run_test(
         "features:jobs",
         "subscribers",
         "features:subscribers",
+        // `config/adapters.sl`, then `config/adapters/test.sl`: the ports a
+        // service asks `adapter(...)` for, bound as the test server binds them.
+        "config:adapters",
     ] {
-        let features = sub.starts_with("features");
+        let features = sub.starts_with("features") || sub == "config:adapters";
         let dir = app_dir.join("app").join(sub);
         if !features && !dir.is_dir() {
             continue;
@@ -817,6 +820,7 @@ pub fn run_test(
             "features:subscribers" => {
                 solilang::serve::feature_files(&app_dir.join("app")).subscribers
             }
+            "config:adapters" => solilang::serve::adapter_files(&app_dir, false),
             _ => solilang::serve::sl_load_order(&dir),
         };
         for path in files {

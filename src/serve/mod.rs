@@ -102,6 +102,7 @@ mod dev_tests;
 pub fn dev_token() -> &'static str {
     dev_routes::dev_repl_auth_token()
 }
+pub mod adapter_bindings;
 mod dev_slow_queries;
 mod dev_spam;
 pub mod dev_store;
@@ -163,7 +164,8 @@ pub mod websocket;
 // Modularized subcomponents
 pub mod app_loader;
 pub use app_loader::{
-    controller_load_order, feature_controller_key, feature_files, sl_load_order, FeatureFiles,
+    adapter_files, controller_load_order, feature_controller_key, feature_files, sl_load_order,
+    FeatureFiles,
 };
 pub use uploads_prelude::uploads_prelude_source;
 pub mod background_jobs;

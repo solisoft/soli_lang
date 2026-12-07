@@ -41,6 +41,8 @@ const INTERCEPTED_CALLS: &[&str] = &[
     "with_tenant",
     "with_role",
     "assert_raises",
+    "adapter",
+    "with_adapter",
     "event",
     "Factory",
 ];

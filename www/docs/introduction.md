@@ -157,6 +157,49 @@ declare a class ending in `Controller`, or the server refuses to boot.
 working beside it: a slice may extend `ApplicationController` or use any model
 of `app/models/`.
 
+### Ports and adapters
+
+A port is an `interface` declared in a bounded context: what the domain needs
+from the outside world, in its own words. An adapter is a class that
+`implements` it.
+
+```soli
+# app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(amount: Amount, token: String) -> String
+  end
+end
+```
+
+`config/adapters.sl` binds each port to the block that builds its adapter, and
+`config/adapters/<APP_ENV>.sl` binds a port again for that environment
+(`config/adapters/edge.sl` comes in between on a Cloudflare Worker):
+
+```soli
+# config/adapters.sl
+adapt(Billing::PaymentGateway) do
+  Billing::StripeGateway.new(getenv("STRIPE_SECRET_KEY"))
+end
+
+# config/adapters/test.sl
+adapt(Billing::PaymentGateway) do
+  Billing::FakeGateway.new
+end
+```
+
+The application asks for the port, never for a provider:
+`adapter(Billing::PaymentGateway)` (or `adapter(PaymentGateway)` inside
+`module Billing`). The block runs the first time a worker asks, and what it
+gives must implement the port; the worker keeps it. A spec stands in for one
+adapter for a moment with `with_adapter(Billing::PaymentGateway,
+DecliningGateway.new) do … end` (in `soli test` only).
+
+`soli serve` refuses to boot when the application calls `adapter(X)` for an
+interface that no adapter file of this environment binds. Let an adapter
+translate its provider's errors into the context's own `DomainError`s
+(`CardRefused`), so the domain never sees an HTTP status of Stripe's.
+
 ## Quick Example
 
 **1. Define a route** (`config/routes.sl`):

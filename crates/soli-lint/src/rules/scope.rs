@@ -175,6 +175,9 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     // Domain events and after-commit work
     "publish",
     "subscribe",
+    "adapt",
+    "adapter",
+    "with_adapter",
     "after_commit",
     "h",
     "h!",

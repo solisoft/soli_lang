@@ -97,6 +97,7 @@ pub fn boot(folder: &Path) -> Result<(), RuntimeError> {
         }
     }
     crate::serve::app_loader::load_feature_code(&mut boot, &app_dir)?;
+    crate::serve::app_loader::load_adapters(&mut boot, folder, true)?;
     if crate::platform::fs::exists(&middleware_dir) {
         load_middleware(&mut boot, &middleware_dir)?;
     }

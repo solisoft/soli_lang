@@ -4,7 +4,9 @@
 //! adapters, and a feature slice in one app — the app of the blog post
 //! "Domain-driven, hexagonal or sliced?". The port is declared in its bounded
 //! context (`Billing::PaymentGateway`, #1303) and its adapters in other files
-//! of the module, which name it bare.
+//! of the module, which name it bare. `config/adapters.sl` binds the port
+//! to Stripe, `config/adapters/test.sl` and `development.sl` to the fake
+//! (#1300).
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +62,7 @@ fn serve_command(root: &Path, port: u16) -> std::process::Command {
             format!("sqlite://{}/app.sqlite3", root.display()),
         )
         .env("SOLI_FAIL_ON_VM_DEMOTION", "1")
+        .env("APP_ENV", "development")
         .env_remove("STRIPE_SECRET_KEY");
     command
 }
@@ -142,7 +145,7 @@ fn its_specs_pass_on_both_engines() -> TestResult {
             output.status.success(),
             "soli test --engine {engine}:\n{text}"
         );
-        assert!(text.contains("3 tests"), "--engine {engine}:\n{text}");
+        assert!(text.contains("5 tests"), "--engine {engine}:\n{text}");
     }
     Ok(())
 }
@@ -199,6 +202,27 @@ fn an_adapter_missing_an_argument_stops_the_boot() -> TestResult {
     assert!(
         stderr.contains(
             "class `Billing::FakeGateway` (app/services/billing/fake_gateway.sl:3) implements `Billing::PaymentGateway`, whose `charge` takes 2 arguments, but its own `charge` takes 1 argument"
+        ),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+/// A port the use case asks for, bound for no environment, stops the boot
+/// with the call and the files to bind it in.
+#[test]
+fn a_port_without_an_adapter_stops_the_boot() -> TestResult {
+    let dir = billing_app()?;
+    for file in ["config/adapters.sl", "config/adapters/development.sl"] {
+        std::fs::remove_file(dir.path().join(file))?;
+    }
+    let port = port_not_given_before()?;
+    let output = serve_command(dir.path(), port).output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(
+            "adapter(Billing::PaymentGateway) (app/features/billing/pay_by_card/pay_by_card.sl:4) has no adapter: bind one in config/adapters.sl (or config/adapters/development.sl)"
         ),
         "{stderr}"
     );

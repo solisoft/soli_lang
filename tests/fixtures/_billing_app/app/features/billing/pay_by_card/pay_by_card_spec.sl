@@ -26,6 +26,33 @@ describe("The payment port") do
   test("both adapters implement it") do
     assert(Billing::FakeGateway.implements?(Billing::PaymentGateway))
     assert(Billing::StripeGateway.implements?(Billing::PaymentGateway))
-    assert(Billing::Payments.gateway.is_a?(Billing::PaymentGateway))
+  end
+
+  test("the test environment binds the fake") do
+    assert(adapter(Billing::PaymentGateway).is_a?(Billing::FakeGateway))
+  end
+
+  test("the use case asks the port, which a spec can stand in for") do
+    invoice = Billing::Invoice.create({
+      "number": "F-11",
+      "total": Amount.new(500),
+      "status": "open"
+    })
+    with_adapter(Billing::PaymentGateway, Billing::DecliningGateway.new) do
+      assert_raises("always declined") do
+        Billing::PayByCard.call(invoice._key, "tok_visa")
+      end
+    end
+    paid = Billing::PayByCard.call(invoice._key, "tok_visa")
+    assert_eq(paid.payment_id, "pay_fake_500")
+  end
+end
+
+module Billing
+
+  class DecliningGateway implements PaymentGateway
+    def charge(amount: Amount, token: String) -> String
+      throw CardRefused.new("always declined")
+    end
   end
 end

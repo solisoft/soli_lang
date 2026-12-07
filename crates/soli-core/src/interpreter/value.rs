@@ -1855,6 +1855,12 @@ pub enum NativeSpecial {
     Subscribe,
     /// `publish(event)` domain event dispatch.
     Publish,
+    /// `adapt(Port) { … }`: binds a port to the block building its adapter.
+    Adapt,
+    /// `adapter(Port)`: may run the block that builds the adapter.
+    Adapter,
+    /// `with_adapter(Port, fake) do … end` in a spec.
+    WithAdapter,
 }
 
 impl NativeSpecial {
@@ -1880,6 +1886,9 @@ impl NativeSpecial {
             "event" => Self::StateMachineEvent,
             "subscribe" => Self::Subscribe,
             "publish" => Self::Publish,
+            "adapt" => Self::Adapt,
+            "adapter" => Self::Adapter,
+            "with_adapter" => Self::WithAdapter,
             _ if crate::hooks::xml_takes_block(name) => Self::XmlBlock,
             _ => Self::None,
         }

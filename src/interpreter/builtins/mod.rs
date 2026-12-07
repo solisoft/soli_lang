@@ -1553,6 +1553,32 @@ fn register_event_builtins(env: &mut Environment) {
             crate::interpreter::events::subscribe(args)
         })),
     );
+    // Ports and adapters (`interpreter::adapters`). Both engines run
+    // `adapter` and `with_adapter` themselves, to call the blocks; these
+    // natives answer when they cannot (a call through `send`).
+    env.define(
+        "adapt".to_string(),
+        Value::NativeFunction(NativeFunction::new("adapt", Some(2), |args| {
+            crate::interpreter::adapters::adapt(args)
+        })),
+    );
+    env.define(
+        "adapter".to_string(),
+        Value::NativeFunction(NativeFunction::new("adapter", Some(1), |args| {
+            match crate::interpreter::adapters::lookup(args)? {
+                crate::interpreter::adapters::Lookup::Ready(value) => Ok(value),
+                crate::interpreter::adapters::Lookup::Build { port, .. } => Err(format!(
+                    "adapter({port}) is built on its first direct call: write adapter({port})"
+                )),
+            }
+        })),
+    );
+    env.define(
+        "with_adapter".to_string(),
+        Value::NativeFunction(NativeFunction::new("with_adapter", None, |_| {
+            Err("with_adapter(Port, adapter) do … end takes a block".to_string())
+        })),
+    );
     // The job a stream subscription enqueues: appends the event to its ES
     // topic once the transaction that published it has committed.
     let mut statics: HashMap<String, Rc<NativeFunction>> = HashMap::new();

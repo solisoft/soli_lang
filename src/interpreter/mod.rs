@@ -1,5 +1,6 @@
 //! Interpreter module for Solilang.
 
+pub mod adapters;
 pub mod builtins;
 pub mod domain;
 pub mod events;

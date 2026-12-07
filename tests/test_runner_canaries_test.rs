@@ -673,3 +673,16 @@ fn specs_run_in_the_default_locale_of_the_application() -> TestResult {
     assert_eq!(code, 0, "{text}");
     Ok(())
 }
+
+/// A port no `config/adapters*.sl` binds (#1300): the spec asking for its
+/// adapter fails, with the binding to write.
+#[test]
+fn a_port_without_an_adapter_fails_its_spec() -> TestResult {
+    let reason = "no adapter for Mail::Sender";
+    run_all(&[canary(
+        "unbound port",
+        "module Mail\n  interface Sender\n    def deliver(to: String) -> String\n  end\nend\n\ndescribe(\"x\") do\n  test(\"t\") do\n    assert_eq(adapter(Mail::Sender).deliver(\"a\"), \"ok\")\n  end\nend\n",
+        Fails(reason),
+        Fails(reason),
+    )])
+}

@@ -190,6 +190,10 @@ src/interpreter/domain.rs ERROR_CLASSES
 src/interpreter/domain.rs CLASSES
 src/interpreter/domain.rs PRIVATE_CLASSES
 src/interpreter/events.rs SUBSCRIBERS
+# Ports and adapters (#1300): bound and built once per worker, like the subscribers; the with_adapter stand-ins exist only in a spec, which runs alone on its thread
+src/interpreter/adapters.rs FACTORIES
+src/interpreter/adapters.rs INSTANCES
+src/interpreter/adapters.rs OVERRIDES
 src/interpreter/executor/calls/user_methods.rs USER_METHOD_TABLES
 src/serve/middleware.rs MIDDLEWARE
 # The coroutine scheduler's own bookkeeping (serve::coroutine): the running

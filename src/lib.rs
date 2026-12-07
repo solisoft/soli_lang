@@ -371,6 +371,8 @@ impl MigrationSession {
         // `app/subscribers/` is not part of this preamble, but a model may
         // subscribe at load time: start from an empty per-thread registry.
         crate::interpreter::events::clear_subscribers();
+        // ports bound by an earlier spec file, and the adapters it built.
+        crate::interpreter::adapters::clear();
         run_preamble_files(&mut interpreter, preamble_files, false)?;
         let preamble_globals = interpreter
             .environment
@@ -1037,6 +1039,8 @@ fn run_app_script_on_vm_inner(
     crate::interpreter::events::ensure_prelude(interpreter);
     interpreter::builtins::policy::ensure_prelude(interpreter);
     crate::interpreter::events::clear_subscribers();
+    // ports bound by an earlier spec file, and the adapters it built.
+    crate::interpreter::adapters::clear();
 
     run_preamble_files(interpreter, preamble_files, false)?;
 
@@ -1426,6 +1430,8 @@ fn run_with_path_and_coverage_inner(
     // thread: without this, every spec file a worker ran subscribed the
     // handlers again, holding closures of interpreters long gone.
     crate::interpreter::events::clear_subscribers();
+    // ports bound by an earlier spec file, and the adapters it built.
+    crate::interpreter::adapters::clear();
 
     run_preamble_files(interpreter, preamble_files, type_check)?;
 
