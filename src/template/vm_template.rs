@@ -46,6 +46,11 @@ pub struct VmTemplate {
     /// a missing free read defers to the tree-walker so undefined-variable
     /// errors stay exact.
     free_reads: Vec<bool>,
+    /// For each of `params`, whether the template reads it only as an `@ivar`
+    /// (`@flash`), never bare. Both compile to the same name, but `@flash` is
+    /// the data's or the controller's field, else nil: never the `flash`
+    /// builtin or a helper of that name, which a bare read would then call.
+    ivar_only: Vec<bool>,
     /// The bare-call builtins (`clock`) the template reads. They are not
     /// parameters: the bytecode reads each as a global and calls it where it
     /// is read bare (see [`VmTemplate::bare_call_unresolved`]).
@@ -140,6 +145,7 @@ impl VmTemplate {
             .iter()
             .map(|name| free_reads.contains(name))
             .collect();
+        let ivar_only = ivar_only_reads(&body, &params);
         // A bare read of a parameter calls a zero-argument helper it holds
         // (`<% if signed_in? %>`), as the tree-walker's renderer does. The
         // bare-call builtins kept as globals are called by the compiler.
@@ -153,6 +159,7 @@ impl VmTemplate {
             closure: Value::VmClosure(Rc::new(VmClosure::new(proto, Vec::new()))),
             params,
             free_reads,
+            ivar_only,
             bare_calls,
             asks_scope,
             exports,
@@ -189,7 +196,7 @@ impl VmTemplate {
             ));
         }
         let names = std::mem::take(&mut vm.globals);
-        let args = self.bind(data, inherited, &[], &names, false);
+        let args = self.bind(data, inherited, &[], &names, &names, false);
         vm.globals = names;
         // A read that failed inside `grouped` and reaches the view unread is
         // an error here, not the nil the page would be rendered on.
@@ -229,7 +236,8 @@ impl VmTemplate {
     /// The template's arguments: each free name's value in `assigned` (what a
     /// layout's view assigned), else its data value, else the inherited
     /// controller's `@ivar` of that name, else its value in `names` (the
-    /// view's scope past its data), else nil.
+    /// view's scope past its data), else an app class in `globals` (the
+    /// worker's), else nil.
     ///
     /// Under `strict` undefined-variable checking, a free read none of them
     /// binds is [`Unbound::Missing`]: the tree-walker renders the view, so
@@ -243,6 +251,7 @@ impl VmTemplate {
         inherited: Option<&Rc<RefCell<Instance>>>,
         assigned: &[(String, Value)],
         names: &ahash::AHashMap<String, Value>,
+        globals: &ahash::AHashMap<String, Value>,
         strict: bool,
     ) -> Result<Vec<Value>, Unbound<'_>> {
         let hash = match data {
@@ -251,7 +260,12 @@ impl VmTemplate {
         };
         let controller = inherited.map(|controller| controller.borrow());
         let mut args = Vec::with_capacity(self.params.len());
-        for (name, &free) in self.params.iter().zip(&self.free_reads) {
+        for ((name, &free), &ivar_only) in self
+            .params
+            .iter()
+            .zip(&self.free_reads)
+            .zip(&self.ivar_only)
+        {
             let name = name.as_str();
             let in_data = || hash.as_ref().and_then(|map| map.get(&StrKey(name)));
             let found = if let Some((_, value)) = assigned.iter().find(|(n, _)| n == name) {
@@ -274,8 +288,18 @@ impl VmTemplate {
                 Some(value.clone())
             } else if let Some(value) = controller.as_ref().and_then(|c| inherited_field(c, name)) {
                 Some(value)
+            } else if ivar_only {
+                None
             } else {
-                bound(names, name)
+                // Past the view's scope, the app's classes (a service in
+                // `app/services`), which only the worker's globals hold: the
+                // tree-walker read them from the interpreter that loaded
+                // them. Only classes: an unset `@flash` is the free name
+                // `flash` too, and must stay nil, not the `flash` builtin.
+                bound(names, name).or_else(|| match globals.get(name) {
+                    Some(class @ Value::Class(_)) => Some(class.clone()),
+                    _ => None,
+                })
             };
             match found {
                 Some(value) => args.push(value),
@@ -362,6 +386,27 @@ fn bound(map: &ahash::AHashMap<String, Value>, name: &str) -> Option<Value> {
 /// Whether `value` is the builtin function `name` itself.
 fn is_builtin(value: Option<&Value>, name: &str) -> bool {
     matches!(value, Some(Value::NativeFunction(native)) if native.name == name)
+}
+
+/// For each of `params`, whether `body` reads it as `@name` and never bare.
+fn ivar_only_reads(body: &[Stmt], params: &[String]) -> Vec<bool> {
+    let mut ivars = HashSet::new();
+    let mut bare = HashSet::new();
+    crate::ast::walk::walk_stmts(body, &mut |_| {}, &mut |expr| match &expr.kind {
+        ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
+            if matches!(object.kind, ExprKind::This) =>
+        {
+            ivars.insert(name.clone());
+        }
+        ExprKind::Variable(name) => {
+            bare.insert(name.clone());
+        }
+        _ => {}
+    });
+    params
+        .iter()
+        .map(|name| ivars.contains(name) && !bare.contains(name))
+        .collect()
 }
 
 fn compile_function(
@@ -744,7 +789,14 @@ pub(crate) fn component_frame(
         return Ok(None);
     }
     let strict = !crate::interpreter::executor::template_lenient_vars_enabled();
-    let args = match compiled.bind(&data, inherited.as_ref(), &[], names, strict) {
+    let args = match compiled.bind(
+        &data,
+        inherited.as_ref(),
+        &[],
+        names,
+        vm.globals.as_map(),
+        strict,
+    ) {
         Ok(args) => args,
         Err(Unbound::Missing(_)) => return Ok(None),
         Err(Unbound::Failed(message)) => return Err(message),
@@ -1043,7 +1095,14 @@ fn render_on_vm(
     // (which would bind only the names it reads, and render), and the view
     // stays compiled.
     let strict = !layout && !crate::interpreter::executor::template_lenient_vars_enabled();
-    let args = match compiled.bind(data, inherited, &assigned, &view_vm.names, strict) {
+    let args = match compiled.bind(
+        data,
+        inherited,
+        &assigned,
+        &view_vm.names,
+        view_vm.vm.globals.as_map(),
+        strict,
+    ) {
         Ok(args) => args,
         Err(Unbound::Missing(missing)) => {
             view_vm.put_back();
@@ -1724,6 +1783,65 @@ pub(crate) mod tests {
             .into_iter()
             .collect();
         vm
+    }
+
+    /// A class of the app (`app/services/campfire_view.sl`) is in the
+    /// worker's globals only: a view or a partial a controller renders reads
+    /// it there. bonfire's card sidebar answered "Undefined variable:
+    /// CampfireView" once the tree-walker no longer rendered it.
+    #[test]
+    fn a_view_reads_an_app_class_from_the_worker_globals() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let names: ahash::AHashMap<String, Value> =
+            crate::template::core_eval::template_env_bindings()
+                .into_iter()
+                .collect();
+        let mut worker = names.clone();
+        let class = Value::Class(Rc::new(crate::interpreter::value::Class {
+            name: "AppServiceThing".to_string(),
+            ..Default::default()
+        }));
+        worker.insert("AppServiceThing".to_string(), class.clone());
+        // A builtin only the worker has, taking two arguments: an unset
+        // `@ivar` of its name stays nil, it is not called with none.
+        let builtin = Value::NativeFunction(crate::interpreter::value::NativeFunction::new(
+            "worker_only_builtin",
+            Some(2),
+            |_| Ok(Value::Int(1)),
+        ));
+        worker.insert("worker_only_builtin".to_string(), builtin);
+        let nodes = parse_template("<%= AppServiceThing %><%= @worker_only_builtin %>")?;
+        let compiled = VmTemplate::compile(&nodes)?;
+        let data = hash(vec![]);
+        let args = compiled
+            .bind(&data, None, &[], &names, &worker, false)
+            .map_err(|_| "the app's class was not bound")?;
+        assert!(matches!(args.as_slice(), [Value::Class(_), Value::Null]));
+        // Nothing binds it: still an undefined variable.
+        assert!(compiled
+            .bind(&data, None, &[], &names, &names, true)
+            .is_err());
+
+        // `@flash` the controller did not set is nil, not the `flash(type,
+        // message)` builtin of the template env, which `@flash.blank?` then
+        // called with no arguments (bonfire's admin subscription page). A
+        // bare `flash` is still the builtin.
+        assert!(matches!(names.get("flash"), Some(Value::NativeFunction(_))));
+        let nodes = parse_template("<% if !@flash.blank? %><%= @flash %><% end %>")?;
+        let compiled = VmTemplate::compile(&nodes)?;
+        let args = compiled
+            .bind(&data, None, &[], &names, &worker, false)
+            .map_err(|_| "@flash did not bind")?;
+        assert_eq!(args, vec![Value::Null]);
+        let nodes = parse_template("<% f = flash %><%= @flash %>")?;
+        let compiled = VmTemplate::compile(&nodes)?;
+        let args = compiled
+            .bind(&data, None, &[], &names, &worker, false)
+            .map_err(|_| "flash did not bind")?;
+        assert!(args
+            .iter()
+            .any(|arg| matches!(arg, Value::NativeFunction(_))));
+        Ok(())
     }
 
     /// Serve copies the *worker* globals onto the view VM. Those never held
