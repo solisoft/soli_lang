@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.0] - 2026-12-07
+
 ### Added
 - **Optional builtin modules load on first use.** The ~70 optional modules (PDF, S3, SAML, Markdown, UUID, Imap, …) are no longer registered in every interpreter, template scope and worker: the first lookup of one of their names registers its module on that thread, on both engines. A `soli new` app with 16 workers boots in 6.8 MB less memory (−5.7 %) and holds 13 MB less after serving pages (−8.9 %), at unchanged throughput (`dist` build, same binary A/B). `SOLI_LAZY_BUILTINS=0` registers them all up front, as before.
 - **Feature slices: `app/features/`, one folder per use case.** A slice keeps its models, value objects, service, controller, job, subscribers and spec side by side; the server loads each file by its name (`*_controller.sl` with the controllers, `*_job.sl` with the jobs, a file calling `subscribe(…)` with the subscribers, `*_spec.sl` never, the rest with the models, value objects first), at boot, on `--dev` hot reload, in the job workers, on the edge and in protected bundles. A slice's controller is keyed by its class (`Billing::PayInvoiceController` → `billing/pay_invoice`) and keeps its hooks. `soli test` with no path runs `tests/` and the slices' specs, and preloads the slices as the server loads them; `soli check`, `soli lint`, the language server and the duplicate-global check read `app/features` too. (#1295)
