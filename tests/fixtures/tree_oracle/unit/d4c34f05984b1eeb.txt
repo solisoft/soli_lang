@@ -1,0 +1,2 @@
+ok
+String("<a href=\"/posts?a=1&amp;b=2\">Posts &lt;all&gt;</a>")

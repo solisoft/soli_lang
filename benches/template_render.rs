@@ -1,4 +1,4 @@
-//! Microbench for rendering a parsed template (`render_nodes`), no HTTP.
+//! Microbench for rendering a compiled template on the VM, no HTTP.
 //!
 //! `rows50` is the gap bench's `/view` page: a 50-row table, three output
 //! expressions per row. The other cases keep the loop and one kind of
@@ -12,7 +12,6 @@ use std::rc::Rc;
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use solilang::interpreter::value::{HashKey, HashPairs, Value};
 use solilang::template::parser::parse_template;
-use solilang::template::renderer::render_nodes;
 use solilang::template::vm_template::VmTemplate;
 use solilang::vm::Vm;
 
@@ -54,21 +53,7 @@ const CASES: &[(&str, &str)] = &[
     ("dot", "<% for row in rows %><td><%= row.title %></td><% end %>"),
 ];
 
-fn bench_render(c: &mut Criterion) {
-    let mut group = c.benchmark_group("template_render");
-    for (name, source) in CASES {
-        let nodes = parse_template(source).expect("template parses");
-        let data = data();
-        render_nodes(&nodes, &data, None).expect("template renders");
-        group.bench_function(*name, |b| {
-            b.iter(|| render_nodes(black_box(&nodes), black_box(&data), None).unwrap())
-        });
-    }
-    group.finish();
-}
-
-/// The same cases compiled to the VM (`template::vm_template`). Each must
-/// render byte for byte what the tree-walker renders before it is timed.
+/// The cases compiled to the VM (`template::vm_template`).
 fn bench_render_vm(c: &mut Criterion) {
     let mut group = c.benchmark_group("template_render_vm");
     let mut vm = Vm::new();
@@ -76,12 +61,9 @@ fn bench_render_vm(c: &mut Criterion) {
         let nodes = parse_template(source).expect("template parses");
         let data = data();
         let compiled = VmTemplate::compile(&nodes).expect("template compiles to the VM");
-        let tree = render_nodes(&nodes, &data, None).expect("template renders");
-        let on_vm = compiled
+        compiled
             .render(&mut vm, &data)
-            .expect("VM template renders")
-            .html;
-        assert_eq!(on_vm, tree, "{name}: the VM and the tree-walker disagree");
+            .expect("VM template renders");
         group.bench_function(*name, |b| {
             b.iter(|| compiled.render(&mut vm, black_box(&data)).unwrap())
         });
@@ -89,5 +71,5 @@ fn bench_render_vm(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_render, bench_render_vm);
+criterion_group!(benches, bench_render_vm);
 criterion_main!(benches);

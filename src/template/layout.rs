@@ -1,68 +1,34 @@
-//! Layout support for templates.
-//!
-//! Handles wrapping rendered content with layout templates that use `<%= yield %>`.
-//! The request path renders the view and its layout with one interpreter.
-//! Writes directly into a shared output buffer (no intermediate String allocations).
-
-use crate::interpreter::executor::Interpreter;
-use crate::interpreter::value::Value;
-use crate::template::parser::TemplateNode;
-
-/// Type alias for partial renderer callback to reduce type complexity.
-type PartialRenderer<'a> = Option<&'a dyn Fn(&str, &Value) -> Result<String, String>>;
-
-/// Render layout nodes with an existing interpreter (avoids creating a new one).
-/// Used to share a single interpreter across view + layout rendering.
-pub fn render_layout_with_interpreter(
-    interpreter: &mut Interpreter,
-    nodes: &[TemplateNode],
-    content: &str,
-    data: &Value,
-    partial_renderer: PartialRenderer<'_>,
-    layout_path: Option<&str>,
-) -> Result<String, String> {
-    crate::tree_log::note("view", || layout_path.unwrap_or("<layout>").to_string());
-    // Pre-allocate: layout wraps content, so output ≈ content + layout overhead
-    let mut output = String::with_capacity(content.len() + 2048);
-    crate::template::renderer::render_walker(
-        interpreter,
-        nodes,
-        data,
-        partial_renderer,
-        layout_path,
-        &mut output,
-        crate::template::renderer::YieldMode::Layout { content },
-    )?;
-    Ok(output)
-}
+//! A layout around a page, rendered on the view VM the way a request
+//! renders it (`TemplateCache::render_layout` → `vm_template::render_layout`).
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::interpreter::value::{HashKey, HashPairs};
+    use crate::interpreter::value::{HashKey, HashPairs, Value};
     use crate::template::core_eval;
-    use crate::template::parser::parse_template;
+    use crate::template::vm_template::{render_layout, ViewRender};
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// Parse `layout` and render it around `content` the way a request does:
-    /// one template interpreter, through `render_layout_with_interpreter`.
-    fn render_with_layout(
-        layout: &str,
-        content: &str,
-        data: &Value,
-        partial_renderer: PartialRenderer<'_>,
-    ) -> Result<String, String> {
-        let nodes = parse_template(layout)?;
-        let mut interpreter = core_eval::create_template_interpreter(data);
-        render_layout_with_interpreter(
-            &mut interpreter,
+    /// Render `layout` around `content` with `data`, as a request does.
+    fn render_with_layout(layout: &str, content: &str, data: &Value) -> Result<String, String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let path = dir.path().join("application.html.slv");
+        std::fs::write(&path, layout).map_err(|e| e.to_string())?;
+        let cache = crate::template::TemplateCache::new(dir.path());
+        let nodes = std::sync::Arc::new(crate::template::parser::parse_template(layout)?);
+        let interpreter = core_eval::create_template_interpreter(data);
+        let mut page = content.to_string();
+        match render_layout(
             &nodes,
-            content,
             data,
-            partial_renderer,
-            None,
-        )
+            &interpreter.environment,
+            &cache,
+            &path,
+            &mut page,
+        ) {
+            ViewRender::Rendered(rendered) => Ok(rendered.html),
+            ViewRender::Failed(message) => Err(message),
+        }
     }
 
     fn make_hash(pairs: Vec<(&str, Value)>) -> Value {
@@ -79,7 +45,7 @@ mod tests {
         let content = "<h1>Hello</h1>";
         let data = make_hash(vec![]);
 
-        let result = render_with_layout(layout, content, &data, None).unwrap();
+        let result = render_with_layout(layout, content, &data).unwrap();
         assert_eq!(
             result,
             "<!DOCTYPE html><html><body><h1>Hello</h1></body></html>"
@@ -92,7 +58,7 @@ mod tests {
         let content = "Page content";
         let data = make_hash(vec![("title", Value::String("My Page".into()))]);
 
-        let result = render_with_layout(layout, content, &data, None).unwrap();
+        let result = render_with_layout(layout, content, &data).unwrap();
         assert_eq!(
             result,
             "<!DOCTYPE html><title>My Page</title><body>Page content</body>"
@@ -105,7 +71,7 @@ mod tests {
         let content = "Content";
         let data = make_hash(vec![("show_nav", Value::Bool(true))]);
 
-        let result = render_with_layout(layout, content, &data, None).unwrap();
+        let result = render_with_layout(layout, content, &data).unwrap();
         assert_eq!(result, "<nav>Nav</nav>Content");
     }
 
@@ -116,7 +82,7 @@ mod tests {
         content_store::append("head", "<script src=\"/a.js\"></script>");
 
         let layout = "<head><%= yield \"head\" %></head><body><%= yield %></body>";
-        let result = render_with_layout(layout, "<h1>Hi</h1>", &make_hash(vec![]), None).unwrap();
+        let result = render_with_layout(layout, "<h1>Hi</h1>", &make_hash(vec![])).unwrap();
         assert_eq!(
             result,
             "<head><script src=\"/a.js\"></script></head><body><h1>Hi</h1></body>"
@@ -129,7 +95,7 @@ mod tests {
         let _frame = content_store::ensure_frame();
 
         let layout = "<head><%= yield \"head\" %></head><%= yield %>";
-        let result = render_with_layout(layout, "Body", &make_hash(vec![]), None).unwrap();
+        let result = render_with_layout(layout, "Body", &make_hash(vec![])).unwrap();
         assert_eq!(result, "<head></head>Body");
     }
 
@@ -142,7 +108,7 @@ mod tests {
         content_store::append("head", "<meta content=\"a&b\">");
 
         let layout = "<%= yield \"head\" %>|<%- yield \"head\" %>";
-        let result = render_with_layout(layout, "", &make_hash(vec![]), None).unwrap();
+        let result = render_with_layout(layout, "", &make_hash(vec![])).unwrap();
         assert_eq!(result, "<meta content=\"a&b\">|<meta content=\"a&b\">");
     }
 
@@ -152,7 +118,7 @@ mod tests {
         let _frame = content_store::ensure_frame();
 
         let layout = "<% content_for \"foot\" do %><footer></footer><% end %><%= yield \"foot\" %>";
-        let result = render_with_layout(layout, "", &make_hash(vec![]), None).unwrap();
+        let result = render_with_layout(layout, "", &make_hash(vec![])).unwrap();
         assert_eq!(result, "<footer></footer>");
     }
 
@@ -169,7 +135,7 @@ mod tests {
         let widget = Value::Instance(Rc::new(RefCell::new(Instance::new(class))));
         let layout = "<body><%= widget %></body>";
         let data = make_hash(vec![("widget", widget)]);
-        let result = render_with_layout(layout, "", &data, None).unwrap();
+        let result = render_with_layout(layout, "", &data).unwrap();
         assert_eq!(result, "<body>&lt;Widget instance&gt;</body>");
     }
 }

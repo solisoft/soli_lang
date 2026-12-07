@@ -71,6 +71,7 @@ impl ViewHelper {
                 let value = closure.get(name).unwrap_or(Value::Null);
                 *cell
                     .try_borrow_mut()
+                    // ignored: a BorrowMutError says no more than this message
                     .map_err(|_| format!("view helper '{}': its scope is in use", func.name))? =
                     Upvalue::Closed(value);
             }
@@ -436,11 +437,25 @@ mod tests {
             .map(|(name, value)| (name.as_str(), value.clone()))
             .collect();
         let on_vm = on_view_vm(&source, &globals);
-        let on_tree_walker = crate::interpreter::Interpreter::for_bound_body()
-            .call_function_with_this(func, None, args.to_vec());
+        // What the helper reads from its closure that a test changes between
+        // calls: the request names.
+        let request: Vec<Option<Value>> = HELPER_REQUEST_NAMES
+            .iter()
+            .map(|name| func.closure.borrow().get(name))
+            .collect();
+        let key = format!(
+            "helper {}({args:?}) request {request:?}\n{:?}\n{:?}",
+            func.name, func.params, func.body
+        );
+        let on_tree_walker = crate::test_oracle::tree(&key, || {
+            crate::interpreter::Interpreter::for_bound_body()
+                .call_function_with_this(func, None, args.to_vec())
+                .map(|value| format!("{value:?}"))
+                .map_err(|e| e.to_string())
+        });
         match (on_vm, on_tree_walker) {
             (Ok(vm), Ok(tree)) => {
-                assert_eq!(vm, tree, "{source}: the engines disagree");
+                assert_eq!(format!("{vm:?}"), tree, "{source}: the engines disagree");
                 vm
             }
             (vm, tree) => panic!("{source}: vm {vm:?}, tree-walker {tree:?}"),
@@ -680,19 +695,8 @@ mod tests {
         assert_eq!(decided(&helpers["nav"]), Some(true));
 
         // A lambda handed to a helper that reads its parameter bare is a
-        // value, on both engines; the helper stays compiled.
-        let mut interpreter = crate::interpreter::Interpreter::new();
-        let tokens = Scanner::new("callback = fn() { \"called\" }\n")
-            .scan_tokens()
-            .expect("lexer error");
-        let program = Parser::new(tokens).parse().expect("parser error");
-        interpreter.interpret(&program).expect("runs");
-        let callback = interpreter
-            .environment
-            .borrow()
-            .get("callback")
-            .expect("the lambda");
-        // Not `on_both`: a function is equal to nothing, itself included.
+        // value: it is not called.
+        let callback = on_view_vm("let x = fn() { \"called\" }", &[]).expect("a lambda");
         let on_vm = on_view_vm(
             "let x = kept(a0)",
             &[
@@ -701,12 +705,10 @@ mod tests {
             ],
         )
         .expect("runs");
-        let on_tree_walker = crate::interpreter::Interpreter::for_bound_body()
-            .call_function_with_this(&helpers["kept"], None, vec![callback.clone()])
-            .expect("runs");
-        for answer in [on_vm, on_tree_walker] {
-            assert!(matches!(answer, Value::Function(func) if func.name == "<lambda>"));
-        }
+        assert!(
+            matches!(&on_vm, Value::VmClosure(func) if func.proto.name == "<lambda>"),
+            "{on_vm:?}"
+        );
         assert_eq!(decided(&helpers["kept"]), Some(true));
 
         // A compiled view reading the helper bare calls it.
@@ -833,7 +835,7 @@ mod tests {
         assert_eq!(decided(&grouped), Some(true));
     }
 
-    /// The tree-walker checks a declared return type; the view VM does too.
+    /// The view VM checks a helper's declared return type.
     #[test]
     fn a_declared_return_type_is_checked_on_the_view_vm() {
         let env = builtins_env();
@@ -845,41 +847,15 @@ mod tests {
         assert_eq!(on_both(&label, &[Value::Int(2)]), Value::str("2"));
         assert_eq!(decided(&label), Some(true));
 
-        let tree = crate::interpreter::Interpreter::for_bound_body()
-            .call_function_with_this(&label, None, vec![Value::Int(0)])
-            .expect_err("the tree-walker raises");
         let on_vm = on_view_vm(
             "let x = label(0)",
             &[("label", Value::Function(Rc::clone(&label)))],
         )
         .expect_err("the view VM raises");
         assert!(
-            tree.to_string().contains("expected to return String"),
-            "{tree}"
-        );
-        assert!(
             on_vm.to_string().contains("expected to return String"),
             "{on_vm}"
         );
-    }
-
-    /// `inner(x, sep: …)` called with `labels` on the tree-walker, the way
-    /// its `evaluate_call` binds them.
-    fn named_on_tree_walker(
-        func: &Rc<Function>,
-        positional: Vec<Value>,
-        named: &[(&str, Value)],
-    ) -> Result<Value, RuntimeError> {
-        crate::interpreter::Interpreter::for_bound_body().call_value_with_named(
-            Value::Function(Rc::clone(func)),
-            positional,
-            named
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.clone()))
-                .collect(),
-            None,
-            crate::span::Span::default(),
-        )
     }
 
     const SEPARATED: &str = "def inner(x, sep: String = \"-\")\n  x + sep + req\nend\n\
@@ -912,50 +888,30 @@ mod tests {
     /// The view itself calling a helper with labels: bound on the view VM,
     /// a default filled by the helper's prologue.
     #[test]
-    fn a_view_calling_a_helper_with_a_named_argument_agrees_with_the_tree_walker() {
+    fn a_view_calling_a_helper_with_a_named_argument_binds_it() {
         let env = builtins_env();
         env.borrow_mut().define("req".to_string(), Value::str("R"));
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
         let helpers = define_helpers(SEPARATED, &env);
         let inner = &helpers["inner"];
         let globals = [("inner", Value::Function(Rc::clone(inner)))];
-        // The source, then the same call as positional and labelled values.
-        type Case<'a> = (&'a str, Vec<Value>, Vec<(&'a str, Value)>);
-        let cases: &[Case] = &[
-            (
-                "let x = inner(\"a\", sep: \"+\")",
-                vec![Value::str("a")],
-                vec![("sep", Value::str("+"))],
-            ),
-            (
-                "let x = inner(sep: \"/\", x: \"b\")",
-                vec![],
-                vec![("sep", Value::str("/")), ("x", Value::str("b"))],
-            ),
-            (
-                "let x = inner(x: \"c\")",
-                vec![],
-                vec![("x", Value::str("c"))],
-            ),
+        let cases = [
+            ("let x = inner(\"a\", sep: \"+\")", "a+R"),
+            ("let x = inner(sep: \"/\", x: \"b\")", "b/R"),
+            ("let x = inner(x: \"c\")", "c-R"),
         ];
-        for (source, positional, named) in cases {
+        for (source, expected) in cases {
             let on_vm = on_view_vm(source, &globals).unwrap_or_else(|e| panic!("{source}: {e}"));
-            let tree = named_on_tree_walker(inner, positional.clone(), named)
-                .unwrap_or_else(|e| panic!("{source}: tree-walker {e}"));
-            assert_eq!(on_vm, tree, "{source}: the engines disagree");
+            assert_eq!(on_vm, Value::str(expected), "{source}");
         }
         assert_eq!(decided(inner), Some(true));
-        // An unknown label raises on both, and is no engine fallback.
+        // An unknown label raises.
         let on_vm = on_view_vm("let x = inner(\"a\", nope: 1)", &globals)
             .expect_err("an unknown label raises");
-        let tree = named_on_tree_walker(inner, vec![Value::str("a")], &[("nope", Value::Int(1))])
-            .expect_err("an unknown label raises");
-        for err in [&on_vm, &tree] {
-            assert!(
-                matches!(err, RuntimeError::UndefinedVariable(name, _, _) if name == "nope"),
-                "{err:?}"
-            );
-        }
+        assert!(
+            matches!(&on_vm, RuntimeError::UndefinedVariable(name, _, _) if name == "nope"),
+            "{on_vm:?}"
+        );
     }
 
     /// A named call runs on the view VM with its labels: a helper declaring

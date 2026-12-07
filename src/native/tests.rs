@@ -7,7 +7,6 @@ use rand::{Rng, SeedableRng};
 use super::eligibility::analyze;
 use super::*;
 use crate::interpreter::value::Value;
-use crate::interpreter::Interpreter;
 
 fn parse(source: &str) -> Program {
     let tokens = crate::lexer::Scanner::new(source)
@@ -368,7 +367,7 @@ fn same_value(a: &Value, b: &Value) -> bool {
 }
 
 #[test]
-fn generated_code_agrees_with_the_tree_walker() {
+fn generated_code_agrees_with_the_bytecode() {
     let ints = [0, 1, -1, 2, -7, 3, i64::MAX, i64::MIN, 1 << 32];
     let floats = [0.0, -0.0, 1.5, -2.5, f64::NAN, f64::INFINITY, 1e300];
     let mut fuzz = Fuzz {
@@ -422,11 +421,11 @@ fn generated_code_agrees_with_the_tree_walker() {
             _ => None,
         };
 
-        let mut interp = Interpreter::new();
-        interp.interpret(&program).expect("define k");
-        let Some(Value::Function(func)) = interp.environment.borrow().get("k") else {
-            panic!("k is not a function");
-        };
+        // The reference is the same program as plain bytecode: no kernel.
+        let module = crate::vm::Compiler::compile(&program).expect("compile");
+        let mut vm = crate::vm::Vm::new();
+        vm.execute(&module.main).expect("define k");
+        let func = vm.globals.get("k").cloned().expect("k is defined");
 
         for i in 0..24 {
             let a = ints[(case + i) % ints.len()];
@@ -439,22 +438,27 @@ fn generated_code_agrees_with_the_tree_walker() {
                 Value::Float(x),
                 Value::Float(y),
             ];
-            let reference = interp.call_function(&func, args.clone());
+            let reference = vm.call_value_direct(func.clone(), &args, crate::span::Span::default());
+            if reference.is_err() {
+                // A call that raised leaves the VM mid-frame: start afresh.
+                vm = crate::vm::Vm::new();
+                vm.execute(&module.main).expect("define k");
+            }
             let native = k.try_call(&args, 0, bound);
             match (&reference, &native) {
                 (Ok(want), Some(got)) => assert!(
                     same_value(want, got),
-                    "{source}\nwith a={a} b={b} x={x} y={y}: tree-walker {want:?}, kernel {got:?}"
+                    "{source}\nwith a={a} b={b} x={x} y={y}: bytecode {want:?}, kernel {got:?}"
                 ),
                 (Ok(want), None) => {
                     declined_on_success += 1;
                     if declined_on_success <= 5 {
-                        eprintln!("declined, tree-walker gave {want:?}: a={a} b={b} x={x} y={y}\n{source}");
+                        eprintln!("declined, bytecode gave {want:?}: a={a} b={b} x={x} y={y}\n{source}");
                     }
                 }
                 (Err(_), None) => {}
                 (Err(e), Some(got)) => panic!(
-                    "{source}\nwith a={a} b={b} x={x} y={y}: tree-walker raised `{e}`, kernel returned {got:?}"
+                    "{source}\nwith a={a} b={b} x={x} y={y}: bytecode raised `{e}`, kernel returned {got:?}"
                 ),
             }
             compared += 1;

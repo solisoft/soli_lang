@@ -1,90 +1,10 @@
-//! Template renderer that executes template AST with a data context.
-//!
-//! Uses a single interpreter per render call for optimal performance.
-//! Writes directly into a shared output buffer (no intermediate String allocations).
+//! What templates write their output with: the page buffers the views' VM
+//! renders into, and the escapes (`h`, `j`, attributes, URLs).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::rc::Rc;
 
-use crate::interpreter::executor::Interpreter;
-use crate::interpreter::value::{HashKey, HashPairs, Value};
-use crate::span::Span;
-use crate::template::core_eval;
-use crate::template::parser::TemplateNode;
-
-/// Type alias for partial renderer callbacks to reduce type complexity.
-pub type PartialRenderer<'a> = Option<&'a dyn Fn(&str, &Value) -> Result<String, String>>;
-
-/// How `<%= yield %>` resolves while walking template nodes. In a view /
-/// partial / component the default `yield` pulls `data["content"]` and a
-/// missing *named* yield is an error; in a layout the default `yield` splices
-/// the surrounding page `content` and a missing named yield renders empty.
-#[derive(Clone, Copy)]
-pub(crate) enum YieldMode<'a> {
-    View,
-    Layout { content: &'a str },
-}
-
-/// Render a template AST with the given data context.
-pub fn render_nodes(
-    nodes: &[TemplateNode],
-    data: &Value,
-    partial_renderer: PartialRenderer<'_>,
-) -> Result<String, String> {
-    render_nodes_with_path(nodes, data, partial_renderer, None)
-}
-
-/// Render a template AST with the given data context and template path for error reporting.
-pub fn render_nodes_with_path(
-    nodes: &[TemplateNode],
-    data: &Value,
-    partial_renderer: PartialRenderer<'_>,
-    template_path: Option<&str>,
-) -> Result<String, String> {
-    crate::tree_log::note("view", || template_path.unwrap_or("<inline>").to_string());
-    let mut interpreter = core_eval::create_template_interpreter(data);
-    let mut output = String::with_capacity(2048);
-    render_walker(
-        &mut interpreter,
-        nodes,
-        data,
-        partial_renderer,
-        template_path,
-        &mut output,
-        YieldMode::View,
-    )?;
-    Ok(output)
-}
-
-/// Render a template AST with an existing interpreter (avoids creating a new one).
-/// Used to share a single interpreter across view + layout rendering.
-pub fn render_with_interpreter(
-    interpreter: &mut Interpreter,
-    nodes: &[TemplateNode],
-    data: &Value,
-    partial_renderer: PartialRenderer<'_>,
-    template_path: Option<&str>,
-) -> Result<String, String> {
-    // A render does not suspend its request (`serve::coroutine`).
-    #[cfg(not(target_arch = "wasm32"))]
-    let _no_yield = crate::serve::coroutine::NoYield::enter();
-    crate::tree_log::note("view", || template_path.unwrap_or("<inline>").to_string());
-    // 4096 bytes even for a partial of a few dozen. Small results are copied
-    // out and the buffer returns here; a result that fills it is returned as
-    // the buffer, so a full view is not copied on the way out.
-    let mut output = RenderBuf::with_capacity(4096);
-    render_walker(
-        interpreter,
-        nodes,
-        data,
-        partial_renderer,
-        template_path,
-        output.buf(),
-        YieldMode::View,
-    )?;
-    Ok(output.finish())
-}
+use crate::interpreter::value::Value;
 
 const RENDER_BUFFER_POOL_LIMIT: usize = 64;
 const RENDER_BUFFER_MAX_CAPACITY: usize = 256 * 1024;
@@ -94,29 +14,6 @@ const TIGHT_COPY_BELOW: usize = 1024;
 
 thread_local! {
     static RENDER_BUFFERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-}
-
-struct RenderBuf {
-    buf: Option<String>,
-}
-
-impl RenderBuf {
-    fn with_capacity(min_capacity: usize) -> Self {
-        Self {
-            buf: Some(take_render_buffer(min_capacity)),
-        }
-    }
-
-    // `buf` is `Some` from construction until `finish` (which consumes the
-    // buffer) or `Drop` takes it: neither accessor can see `None`, and neither
-    // panics if it ever did.
-    fn buf(&mut self) -> &mut String {
-        self.buf.get_or_insert_with(String::new)
-    }
-
-    fn finish(mut self) -> String {
-        finish_render_buffer(self.buf.take().unwrap_or_default())
-    }
 }
 
 /// An empty page buffer of at least `min_capacity` bytes from this thread's
@@ -162,14 +59,6 @@ pub(crate) fn page_into_value(page: String) -> Value {
     value
 }
 
-impl Drop for RenderBuf {
-    fn drop(&mut self) {
-        if let Some(buf) = self.buf.take() {
-            recycle_render_buffer(buf);
-        }
-    }
-}
-
 fn recycle_render_buffer(mut buf: String) {
     buf.clear();
     if buf.capacity() > RENDER_BUFFER_MAX_CAPACITY {
@@ -186,375 +75,6 @@ fn recycle_render_buffer(mut buf: String) {
 #[cfg(test)]
 pub(crate) fn pooled_render_buffers() -> usize {
     RENDER_BUFFERS.with(|pool| pool.borrow().len())
-}
-
-/// Internal render function that writes directly into the output buffer.
-/// Reuses a single interpreter and avoids intermediate String allocations.
-pub(crate) fn render_walker(
-    interpreter: &mut Interpreter,
-    nodes: &[TemplateNode],
-    data: &Value,
-    partial_renderer: PartialRenderer<'_>,
-    template_path: Option<&str>,
-    output: &mut String,
-    yield_mode: YieldMode<'_>,
-) -> Result<(), String> {
-    for node in nodes {
-        let node_line = match node {
-            TemplateNode::If { line, .. } => Some(*line),
-            TemplateNode::For { line, .. } => Some(*line),
-            TemplateNode::Partial { line, .. } => Some(*line),
-            TemplateNode::CoreCodeBlock { line, .. } => Some(*line),
-            TemplateNode::CoreOutput { line, .. } => Some(*line),
-            TemplateNode::ContentFor { line, .. } => Some(*line),
-            TemplateNode::FormWith { line, .. } => Some(*line),
-            TemplateNode::Component { line, .. } => Some(*line),
-            _ => None,
-        };
-
-        let result: Result<(), String> = (|| {
-            match node {
-                TemplateNode::Literal(s) => {
-                    output.push_str(s);
-                }
-                TemplateNode::If {
-                    condition,
-                    body,
-                    else_body,
-                    line: _,
-                } => {
-                    let cond_value = interpreter
-                        .evaluate(condition)
-                        .map_err(|e| format!("Evaluation error: {}", e))?;
-                    // Auto-call methods so `<% if items.empty? %>` works without parens
-                    let cond_value = auto_call_if_callable(interpreter, cond_value)?;
-                    if cond_value.is_truthy() {
-                        render_walker(
-                            interpreter,
-                            body,
-                            data,
-                            partial_renderer,
-                            template_path,
-                            output,
-                            yield_mode,
-                        )?;
-                    } else if let Some(else_nodes) = else_body {
-                        render_walker(
-                            interpreter,
-                            else_nodes,
-                            data,
-                            partial_renderer,
-                            template_path,
-                            output,
-                            yield_mode,
-                        )?;
-                    }
-                }
-                TemplateNode::For {
-                    var,
-                    index_var,
-                    iterable,
-                    body,
-                    line: _,
-                } => {
-                    let iterable_value = interpreter
-                        .evaluate(iterable)
-                        .map_err(|e| format!("Evaluation error: {}", e))?;
-                    // An `@ivar` assigned inside `grouped(fn() { ... })` reaches
-                    // the view as a Deferred placeholder. Resolve it so
-                    // `<% for post in posts %>` iterates the rows instead of
-                    // falling through to the error arm, whose `type_name()`
-                    // forces the deferred and reports the resolved type — the
-                    // contradictory "Cannot iterate over array".
-                    // Guarded so the common (non-deferred) case does no extra work.
-                    // A query (`<% for post in user.posts %>`) runs here.
-                    let iterable_value = match iterable_value {
-                        Value::Deferred(_) => iterable_value
-                            .force_checked()
-                            .map_err(|e| format!("Evaluation error: {}", e))?,
-                        Value::QueryBuilder(ref qb) => {
-                            crate::interpreter::builtins::model::query_rows(qb)
-                                .map_err(|e| format!("Evaluation error: {}", e))?
-                        }
-                        other => other,
-                    };
-                    match &iterable_value {
-                        Value::Array(arr) => {
-                            core_eval::push_scope(interpreter);
-                            for (i, item) in arr.borrow().iter().enumerate() {
-                                core_eval::define_var(interpreter, var, item.clone());
-                                if let Some(idx_var) = index_var {
-                                    core_eval::define_var(
-                                        interpreter,
-                                        idx_var,
-                                        Value::Int(i as i64),
-                                    );
-                                }
-                                render_walker(
-                                    interpreter,
-                                    body,
-                                    data,
-                                    partial_renderer,
-                                    template_path,
-                                    output,
-                                    yield_mode,
-                                )?;
-                            }
-                            core_eval::pop_scope(interpreter);
-                        }
-                        Value::Hash(hash) => {
-                            core_eval::push_scope(interpreter);
-                            for (k, v) in hash.borrow().iter() {
-                                let pair = Value::Array(Rc::new(RefCell::new(vec![
-                                    k.to_value(),
-                                    v.clone(),
-                                ])));
-                                core_eval::define_var(interpreter, var, pair);
-                                render_walker(
-                                    interpreter,
-                                    body,
-                                    data,
-                                    partial_renderer,
-                                    template_path,
-                                    output,
-                                    yield_mode,
-                                )?;
-                            }
-                            core_eval::pop_scope(interpreter);
-                        }
-                        _ => {
-                            return Err(format!(
-                                "Cannot iterate over {}: expected Array or Hash",
-                                iterable_value.type_name()
-                            ));
-                        }
-                    }
-                }
-                TemplateNode::Yield(name) => {
-                    match name {
-                        // Named yield: splice content captured by `content_for`
-                        // (component named slots / layouts). Missing → empty in a
-                        // layout, but an error in a view/component context.
-                        Some(n) => {
-                            if let Some(c) = crate::template::content_store::get(n) {
-                                output.push_str(&c);
-                            } else if matches!(yield_mode, YieldMode::View) {
-                                return Err(
-                                    "yield encountered outside of layout context".to_string()
-                                );
-                            }
-                        }
-                        // Default yield: the surrounding page content in a layout,
-                        // or the component/partial default slot (`data["content"]`)
-                        // in a view context.
-                        None => match yield_mode {
-                            YieldMode::Layout { content } => output.push_str(content),
-                            YieldMode::View => {
-                                let slot = match data {
-                                    Value::Hash(h) => {
-                                        h.borrow().get(&HashKey::String("content".into())).cloned()
-                                    }
-                                    _ => None,
-                                };
-                                match slot {
-                                    Some(c) => write_value_to_output(&c, false, output),
-                                    None => {
-                                        return Err("yield encountered outside of layout context"
-                                            .to_string())
-                                    }
-                                }
-                            }
-                        },
-                    }
-                }
-                TemplateNode::ContentFor { name, body, .. } => {
-                    // Capture into the content_for store, not the page output.
-                    // Same recursion as the main body: locals/loop vars stay in
-                    // scope and interpolations are escaped once, at capture time.
-                    let mut captured = String::with_capacity(256);
-                    render_walker(
-                        interpreter,
-                        body,
-                        data,
-                        partial_renderer,
-                        template_path,
-                        &mut captured,
-                        yield_mode,
-                    )?;
-                    crate::template::content_store::append(name, &captured);
-                }
-                TemplateNode::FormWith {
-                    parts,
-                    body,
-                    line: _,
-                } => {
-                    // Bind the builder in a child scope, then wrap the body
-                    // in its open()/close() output (raw — the builder emits
-                    // HTML and escapes field values itself).
-                    core_eval::push_scope(interpreter);
-                    let builder = interpreter
-                        .evaluate(&parts.builder_expr)
-                        .map_err(|e| format!("Evaluation error: {}", e))?;
-                    core_eval::define_var(interpreter, &parts.var, builder);
-                    let open_html = interpreter
-                        .evaluate(&parts.open_expr)
-                        .map_err(|e| format!("Evaluation error: {}", e))?;
-                    write_value_to_output(&open_html, false, output);
-                    render_walker(
-                        interpreter,
-                        body,
-                        data,
-                        partial_renderer,
-                        template_path,
-                        output,
-                        yield_mode,
-                    )?;
-                    let close_html = interpreter
-                        .evaluate(&parts.close_expr)
-                        .map_err(|e| format!("Evaluation error: {}", e))?;
-                    write_value_to_output(&close_html, false, output);
-                    core_eval::pop_scope(interpreter);
-                }
-                TemplateNode::Component { parts, body, .. } => {
-                    // Evaluate name expr to get the component name (string)
-                    let name_val = interpreter
-                        .evaluate(&parts.name)
-                        .map_err(|e| format!("Evaluation error in component name: {}", e))?;
-                    let comp_name = match &name_val {
-                        Value::String(s) => s.to_string(),
-                        other => {
-                            return Err(format!(
-                                "component name must evaluate to string, got {}",
-                                other.type_name()
-                            ))
-                        }
-                    };
-
-                    // Render the block body into captured default slot content
-                    let mut captured = String::new();
-                    render_walker(
-                        interpreter,
-                        body,
-                        data,
-                        partial_renderer,
-                        template_path,
-                        &mut captured,
-                        yield_mode,
-                    )?;
-
-                    // Build props data + content for default slot
-                    let mut comp_map: HashPairs = HashPairs::default();
-                    if let Some(props_expr) = &parts.props {
-                        if let Ok(Value::Hash(h)) = interpreter.evaluate(props_expr) {
-                            for (k, v) in h.borrow().iter() {
-                                comp_map.insert(k.clone(), v.clone());
-                            }
-                        }
-                    }
-                    comp_map.insert(
-                        HashKey::String("content".into()),
-                        Value::String(captured.into()),
-                    );
-                    let comp_data = Value::Hash(Rc::new(RefCell::new(comp_map)));
-
-                    // Resolve like the component() helper: a `/`- or `.`-bearing
-                    // name is app/views-relative and verbatim; a bare name
-                    // resolves under components/. render_partial keeps components/
-                    // paths clean (no `_`) and tags them as components in the dev bar.
-                    let comp_path = if comp_name.contains('/') || comp_name.contains('.') {
-                        comp_name.clone()
-                    } else {
-                        format!("components/{}", comp_name)
-                    };
-                    if let Some(r) = partial_renderer {
-                        let html = r(&comp_path, &comp_data)?;
-                        output.push_str(&html);
-                        recycle_include_page(html);
-                    } else {
-                        return Err(format!(
-                            "Component rendering not available for '{}'",
-                            comp_name
-                        ));
-                    }
-                }
-                TemplateNode::Partial {
-                    name,
-                    context,
-                    line: _,
-                } => {
-                    if let Some(renderer) = partial_renderer {
-                        let partial_data = if let Some(ctx_expr) = context {
-                            match interpreter.evaluate(ctx_expr) {
-                                Ok(v) => v,
-                                Err(e) => {
-                                    if e.is_undefined_variable() {
-                                        Value::Null
-                                    } else {
-                                        return Err(format!("Evaluation error: {}", e));
-                                    }
-                                }
-                            }
-                        } else {
-                            data.clone()
-                        };
-                        let html = renderer(name, &partial_data)?;
-                        output.push_str(&html);
-                        recycle_include_page(html);
-                    } else {
-                        return Err(format!("Partial rendering not available for '{}'", name));
-                    }
-                }
-                TemplateNode::CoreCodeBlock { stmts, line: _ } => {
-                    for stmt in stmts {
-                        interpreter
-                            .execute(stmt)
-                            .map_err(|e| format!("Evaluation error: {}", e))?;
-                    }
-                }
-                TemplateNode::CoreOutput {
-                    expr,
-                    escaped,
-                    line: _,
-                } => {
-                    let value = match interpreter.evaluate(expr) {
-                        Ok(v) => v,
-                        Err(e) => {
-                            if e.is_undefined_variable() {
-                                Value::Null
-                            } else {
-                                return Err(format!("Evaluation error: {}", e));
-                            }
-                        }
-                    };
-                    // Auto-call methods/functions with no args (parentheses optional in templates)
-                    let value = auto_call_if_callable(interpreter, value)?;
-                    let value = interpreter
-                        .text_of(value, expr.span)
-                        .map_err(|e| format!("Evaluation error: {e}"))?;
-                    write_value_to_output(&value, *escaped, output);
-                }
-            }
-            Ok(())
-        })();
-
-        if let Err(e) = result {
-            if let Some(path) = template_path {
-                if !e.contains(".html.slv")
-                    && !e.contains(".slv")
-                    && !e.contains(".html.erb")
-                    && !e.contains(".erb")
-                {
-                    if let Some(line) = node_line {
-                        return Err(format!("{} at {}:{}", e, path, line));
-                    }
-                    return Err(format!("{} in {}", e, path));
-                }
-            }
-            return Err(e);
-        }
-    }
-
-    Ok(())
 }
 
 /// Write a Value directly to the output buffer, applying HTML escaping if needed.
@@ -774,30 +294,17 @@ pub fn url_escape(s: &str) -> Cow<'_, str> {
     urlencoding::encode(s)
 }
 
-/// Auto-call callable values (Function, NativeFunction, Method) with no arguments.
-/// This allows templates to omit parentheses for no-arg method calls: `<%= now.to_iso %>`.
-///
-/// Only callables that actually accept zero arguments are invoked — the same
-/// rule the interpreter applies to a bare name. This used to call *every*
-/// callable, so a template naming a helper that needs arguments
-/// (`<%= patch %>`) ran its body with an empty argument slice; helpers that
-/// read `args[0]` directly then panicked instead of raising. A callable that
-/// cannot take zero arguments is left alone and renders as its value.
-#[inline]
-fn auto_call_if_callable(interpreter: &mut Interpreter, value: Value) -> Result<Value, String> {
-    if crate::interpreter::executor::can_auto_invoke_with_no_args(&value) {
-        return interpreter
-            .call_value(value, vec![], Span::default())
-            .map_err(|e| format!("Evaluation error: {}", e));
-    }
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::interpreter::value::{HashKey, HashPairs};
-    use crate::template::parser::parse_template;
+    use crate::template::parser::{parse_template, TemplateNode};
+    use std::rc::Rc;
+
+    /// `nodes` rendered on the view VM, as a view is.
+    fn render_nodes(nodes: &[TemplateNode], data: &Value, _: Option<()>) -> Result<String, String> {
+        crate::template::vm_template::tests::render_nodes_on_view_vm(nodes, data)
+    }
 
     fn make_hash(pairs: Vec<(&str, Value)>) -> Value {
         let hash: HashPairs = pairs
@@ -884,9 +391,8 @@ mod tests {
         };
         let data = make_hash(vec![("name", Value::String("ada".into()))]);
         let before = pooled_render_buffers();
-        let mut interp = crate::template::core_eval::create_template_interpreter(&data);
 
-        let html = render_with_interpreter(&mut interp, &nodes, &data, None, None)?;
+        let html = render_nodes(&nodes, &data, None)?;
         assert_eq!(html, "ada");
         assert!(
             html.capacity() < 1024,
@@ -895,7 +401,7 @@ mod tests {
         );
         assert_eq!(pooled_render_buffers(), before + 1);
 
-        let html = render_with_interpreter(&mut interp, &nodes, &data, None, None)?;
+        let html = render_nodes(&nodes, &data, None)?;
         assert_eq!(html, "ada");
         assert_eq!(pooled_render_buffers(), before + 1);
         Ok(())
@@ -927,8 +433,7 @@ mod tests {
             panic!("template should parse");
         };
         let before = pooled_render_buffers();
-        let mut interp = crate::template::core_eval::create_template_interpreter(&Value::Null);
-        let html = render_with_interpreter(&mut interp, &nodes, &Value::Null, None, None)?;
+        let html = render_nodes(&nodes, &Value::Null, None)?;
         assert_eq!(html.len(), 1100);
         assert!(
             html.capacity() >= 4096,
@@ -977,7 +482,10 @@ mod tests {
         let nodes = parse_template("<% for x in n %>y<% end %>").unwrap();
         let data = make_hash(vec![("n", Value::Int(3))]);
         let err = render_nodes(&nodes, &data, None).unwrap_err();
-        assert!(err.contains("Cannot iterate over"), "was: {err}");
+        assert!(
+            err.to_lowercase().contains("cannot iterate over"),
+            "was: {err}"
+        );
     }
 
     #[test]
@@ -1755,47 +1263,6 @@ mod tests {
         let field_token = token_of("value=\"");
         assert_eq!(meta_token, field_token);
         assert_eq!(meta_token.len(), 32);
-    }
-
-    #[test]
-    fn component_block_renders_with_props_and_content() {
-        // Mock component renderer that reads BOTH the prop (title) and the
-        // default slot (content) straight from the data hash, so the assertion
-        // proves props actually flow through (not a hardcoded value).
-        let component_renderer: PartialRenderer = Some(&|name: &str, data: &Value| {
-            if name != "components/card" {
-                return Err(format!("unknown component: {}", name));
-            }
-            let Value::Hash(h) = data else {
-                return Ok("<div class=\"card\"></div>".to_string());
-            };
-            let borrowed = h.borrow();
-            let field = |key: &str| match borrowed.get(&HashKey::String(key.into())) {
-                Some(Value::String(s)) => s.to_string(),
-                _ => String::new(),
-            };
-            Ok(format!(
-                "<div class=\"card\"><h3>{}</h3>{}</div>",
-                field("title"),
-                field("content")
-            ))
-        });
-
-        // Named-arg form: `title: "Stats"` must reach the component as a prop
-        // (regression guard for the previously-dropped Named argument).
-        let nodes =
-            parse_template("<%- component \"card\", title: \"Stats\" do %>body here<% end %>")
-                .unwrap();
-        let result = render_nodes(&nodes, &make_hash(vec![]), component_renderer).unwrap();
-        assert_eq!(result, "<div class=\"card\"><h3>Stats</h3>body here</div>");
-
-        // Paren form with an explicit positional hash must render identically.
-        let nodes2 = parse_template(
-            "<%- component(\"card\", { \"title\": \"Stats\" }) do %>body here<% end %>",
-        )
-        .unwrap();
-        let result2 = render_nodes(&nodes2, &make_hash(vec![]), component_renderer).unwrap();
-        assert_eq!(result2, "<div class=\"card\"><h3>Stats</h3>body here</div>");
     }
 
     #[test]

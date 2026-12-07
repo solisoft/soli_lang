@@ -528,10 +528,10 @@ mod tests {
         reset_builtins_rc();
     }
 
-    /// Render `source` on the tree-walker, as a layout or a small view is.
+    /// Render `source` on a view VM.
     fn render(source: &str, data: &Value) -> Result<String, String> {
         let nodes = crate::template::parser::parse_template(source)?;
-        crate::template::renderer::render_nodes(&nodes, data, None).map_err(|e| e.to_string())
+        crate::template::vm_template::tests::render_nodes_on_view_vm(&nodes, data)
     }
 
     /// A bare assignment in a template assigned up the scope chain into the

@@ -368,16 +368,19 @@ mod tests {
     /// each result shown.
     fn on_both_engines(src: &str) -> (String, String) {
         let program = parse(src);
-        let mut interpreter = crate::interpreter::Interpreter::new();
-        let tree = match interpreter.interpret(&program) {
-            Ok(()) => interpreter
-                .environment
-                .borrow()
-                .get("result")
-                .map(|value| value.to_string())
-                .unwrap_or_else(|| "no result".to_string()),
-            Err(err) => format!("error: {err}"),
-        };
+        let tree = crate::test_oracle::tree(&format!("script result\n{src}"), || {
+            let mut interpreter = crate::interpreter::Interpreter::new();
+            Ok(match interpreter.interpret(&program) {
+                Ok(()) => interpreter
+                    .environment
+                    .borrow()
+                    .get("result")
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "no result".to_string()),
+                Err(err) => format!("error: {err}"),
+            })
+        })
+        .unwrap_or_else(|e| e);
         let module = Compiler::compile(&program).expect("compile");
         let seed = crate::interpreter::Interpreter::new();
         let mut vm = crate::vm::Vm::new();

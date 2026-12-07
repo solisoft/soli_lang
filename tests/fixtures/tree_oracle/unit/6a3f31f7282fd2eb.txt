@@ -1,0 +1,2 @@
+ok
+3 0 HELLO &quot;WORLD&quot; 13

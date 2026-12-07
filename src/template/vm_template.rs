@@ -1232,7 +1232,12 @@ pub(crate) mod tests {
     use crate::template::parser::parse_template;
 
     use crate::interpreter::value::{HashKey, HashPairs};
-    use crate::template::renderer::render_nodes;
+
+    /// What the tree-walker rendered for `source` with `data`
+    /// ([`crate::test_oracle`]).
+    fn tree_render(source: &str, data: &Value) -> Result<String, String> {
+        crate::test_oracle::frozen(&format!("template\n{source}\n{data:?}"))
+    }
 
     fn hash(pairs: Vec<(&str, Value)>) -> Value {
         let mut map = HashPairs::default();
@@ -1306,7 +1311,7 @@ pub(crate) mod tests {
             ]),
         )]);
         let nodes = parse_template(source).unwrap_or_else(|e| panic!("{e}"));
-        let tree = render_nodes(&nodes, &data, None).unwrap_or_else(|e| panic!("{e}"));
+        let tree = tree_render(source, &data).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(tree, "abab;cc;");
         let compiled = VmTemplate::compile(&nodes).unwrap_or_else(|e| panic!("{e}"));
         let on_vm = compiled
@@ -1355,8 +1360,7 @@ pub(crate) mod tests {
         let data = data();
         for source in cases {
             let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-            let tree =
-                render_nodes(&nodes, &data, None).unwrap_or_else(|e| panic!("{source}: {e}"));
+            let tree = tree_render(source, &data).unwrap_or_else(|e| panic!("{source}: {e}"));
             let compiled = VmTemplate::compile(&nodes)
                 .unwrap_or_else(|e| panic!("{source}: does not compile: {e}"));
             let on_vm = compiled
@@ -1386,8 +1390,7 @@ pub(crate) mod tests {
                 .html
         };
         let bare = "<% count = count %><%= count %>|<%= ratio %>|<%= flag %>";
-        let nodes = parse_template(bare).unwrap_or_else(|e| panic!("{bare}: {e}"));
-        let tree = render_nodes(&nodes, &data, None).unwrap_or_else(|e| panic!("{bare}: {e}"));
+        let tree = tree_render(bare, &data).unwrap_or_else(|e| panic!("{bare}: {e}"));
         assert_eq!(tree, "3|2.5|true");
         assert_eq!(render_on_vm(bare), tree, "{bare}");
         let ivar = "<% @count = @count %><%= @count %>|<%= ratio %>|<%= flag %>";
@@ -1418,7 +1421,7 @@ pub(crate) mod tests {
         let source = "<% if order.status != paid %>unpaid<% else %>paid<% end %>|\
                       <% if order.status != shipped %>not shipped<% end %>";
         let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-        let tree = render_nodes(&nodes, &data, None).unwrap_or_else(|e| panic!("{source}: {e}"));
+        let tree = tree_render(source, &data).unwrap_or_else(|e| panic!("{source}: {e}"));
         assert_eq!(tree, "paid|not shipped");
         let compiled = VmTemplate::compile(&nodes)
             .unwrap_or_else(|e| panic!("{source}: does not compile: {e}"));
@@ -1480,8 +1483,7 @@ pub(crate) mod tests {
         let mut vm = Vm::new();
         for source in cases {
             let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-            let tree =
-                render_nodes(&nodes, &data, None).unwrap_or_else(|e| panic!("{source}: {e}"));
+            let tree = tree_render(source, &data).unwrap_or_else(|e| panic!("{source}: {e}"));
             let compiled = VmTemplate::compile(&nodes)
                 .unwrap_or_else(|e| panic!("{source}: does not compile: {e}"));
             let on_vm = compiled
@@ -1694,8 +1696,15 @@ pub(crate) mod tests {
     /// template env, the form builder), the form's honeypot ids restarted.
     pub(crate) fn render_on_view_vm(source: &str, data: &Value) -> Result<String, String> {
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
-        let nodes = parse_template(source)?;
-        let compiled = VmTemplate::compile(&nodes).map_err(|e| e.to_string())?;
+        render_nodes_on_view_vm(&parse_template(source)?, data)
+    }
+
+    /// `nodes` rendered on a view VM with the builtins and the form builder.
+    pub(crate) fn render_nodes_on_view_vm(
+        nodes: &[TemplateNode],
+        data: &Value,
+    ) -> Result<String, String> {
+        let compiled = VmTemplate::compile(nodes).map_err(|e| e.to_string())?;
         let mut vm = view_vm();
         let names: ahash::AHashMap<String, Value> =
             crate::template::core_eval::template_env_bindings()
@@ -1833,34 +1842,21 @@ pub(crate) mod tests {
         Rc::new(RefCell::new(instance))
     }
 
-    /// `source` on the tree-walker as an include with `inherited`'s `@ivars`
-    /// renders it, and on the VM.
-    fn render_include_on_both(
+    /// `source` rendered on the VM as an include with `inherited`'s `@ivars`.
+    fn render_include(
         source: &str,
         data: &Value,
         inherited: &Rc<RefCell<Instance>>,
-    ) -> Result<(String, Result<Rendered, RuntimeError>), Box<dyn std::error::Error>> {
+    ) -> Result<Result<Rendered, RuntimeError>, Box<dyn std::error::Error>> {
         let nodes = parse_template(source)?;
-        let mut interpreter =
-            crate::template::core_eval::template_interpreter(data, Some(inherited.clone()));
-        let tree = crate::template::renderer::render_with_interpreter(
-            &mut interpreter,
-            &nodes,
-            data,
-            None,
-            None,
-        )?;
-        drop(interpreter);
-        let on_vm =
-            VmTemplate::compile(&nodes)?.render_inheriting(&mut view_vm(), data, Some(inherited));
-        Ok((tree, on_vm))
+        Ok(VmTemplate::compile(&nodes)?.render_inheriting(&mut view_vm(), data, Some(inherited)))
     }
 
     /// A partial's free names bind the controller's `@ivars` past its data
-    /// and before the template env, the order the tree-walker's scope reads
-    /// them in. They used to be copied into the partial's data.
+    /// and before the template env. They used to be copied into the
+    /// partial's data.
     #[test]
-    fn an_include_binds_the_controller_ivars_as_the_tree_walker_reads_them(
+    fn an_include_binds_the_controller_ivars_past_its_data(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let inherited = controller(vec![
             ("title", Value::String("Posts".into())),
@@ -1890,22 +1886,22 @@ pub(crate) mod tests {
         ];
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
         for (source, expected) in cases {
-            let (tree, on_vm) = render_include_on_both(source, &data, &inherited)?;
-            assert_eq!(tree, expected, "{source}");
-            assert_eq!(on_vm?.html, tree, "{source}");
+            assert_eq!(
+                render_include(source, &data, &inherited)??.html,
+                expected,
+                "{source}"
+            );
         }
         Ok(())
     }
 
-    /// A controller's `@clock` is what an include's bare `clock` reads on the
-    /// tree-walker: the VM refuses that render rather than call the builtin.
+    /// A controller's `@clock` is what an include's bare `clock` reads: the
+    /// VM refuses that render rather than call the builtin.
     #[test]
-    fn an_inherited_clock_is_left_to_the_tree_walker() -> Result<(), Box<dyn std::error::Error>> {
+    fn an_inherited_clock_is_refused() -> Result<(), Box<dyn std::error::Error>> {
         let inherited = controller(vec![("clock", Value::Int(5))]);
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
-        let (tree, on_vm) = render_include_on_both("<%= clock + 1 %>", &hash(vec![]), &inherited)?;
-        assert_eq!(tree, "6");
-        match on_vm {
+        match render_include("<%= clock + 1 %>", &hash(vec![]), &inherited)? {
             Err(err) => assert!(err.to_string().contains("rename one of them"), "{err}"),
             Ok(rendered) => return Err(format!("the builtin was called: {}", rendered.html).into()),
         }
@@ -1934,8 +1930,7 @@ pub(crate) mod tests {
         let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
         // Each render as its own request: a form's honeypot ids restart.
         crate::interpreter::builtins::spam::reset_honeypot_ids();
-        let tree =
-            render_nodes(&nodes, data, None).unwrap_or_else(|e| panic!("{source}: tree: {e}"));
+        let tree = tree_render(source, data).unwrap_or_else(|e| panic!("{source}: tree: {e}"));
         let compiled =
             VmTemplate::compile(&nodes).unwrap_or_else(|e| panic!("{source}: compile: {e}"));
         let mut vm = view_vm();
@@ -2102,8 +2097,7 @@ pub(crate) mod tests {
         ];
         for (source, data) in cases {
             let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-            let render_partial = |name: &str, ctx: &Value| cache.render_partial(name, ctx);
-            let tree = render_nodes(&nodes, &data, Some(&render_partial))
+            let tree = tree_render(&format!("partials\n{source}"), &data)
                 .unwrap_or_else(|e| panic!("{source}: tree: {e}"));
             let compiled =
                 VmTemplate::compile(&nodes).unwrap_or_else(|e| panic!("{source}: compile: {e}"));
@@ -2160,7 +2154,7 @@ pub(crate) mod tests {
         let nodes = parse_template("<%= clock + 1 %>")?;
         let compiled = VmTemplate::compile(&nodes)?;
         let five = hash(vec![("clock", Value::Int(5))]);
-        assert_eq!(render_nodes(&nodes, &five, None)?, "6");
+        assert_eq!(tree_render("<%= clock + 1 %>", &five)?, "6");
         for data in [five, hash(vec![("clock", Value::Null)])] {
             let Err(err) = compiled.render(&mut view_vm(), &data) else {
                 return Err("a data-bound `clock` was called as the builtin".into());

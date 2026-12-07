@@ -13,7 +13,8 @@ pub mod core_eval;
 pub use soli_template_parser::declared_props;
 pub mod helpers;
 pub use soli_template_parser::ivars;
-pub mod layout;
+#[cfg(test)]
+mod layout;
 pub use soli_template_parser::parser;
 pub mod renderer;
 pub mod response_cache;
@@ -2573,6 +2574,15 @@ mod tests {
         .unwrap();
         let block = cache.render("index", &Value::Null, Some(None)).unwrap();
         assert_eq!(block.trim(), "<div class=\"card\"><h3>Stats</h3>body</div>");
+
+        // Paren form with a positional props hash renders the same.
+        fs::write(
+            views.join("paren.html.slv"),
+            "<%- component(\"card\", { \"title\": \"Stats\" }) do %>body<% end %>",
+        )
+        .unwrap();
+        let paren = cache.render("paren", &Value::Null, Some(None)).unwrap();
+        assert_eq!(paren.trim(), "<div class=\"card\"><h3>Stats</h3>body</div>");
 
         // Function form: props hash + an explicit `content` key for the slot.
         let mut data = HashPairs::default();

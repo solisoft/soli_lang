@@ -1199,7 +1199,6 @@ mod tests {
         use crate::interpreter::value::{HashKey, HashPairs, Value};
         use crate::template::core_eval::{reset_builtins_rc, template_env_bindings};
         use crate::template::parser::parse_template;
-        use crate::template::renderer::render_nodes;
         use crate::template::vm_template::VmTemplate;
         use std::cell::RefCell;
         use std::rc::Rc;
@@ -1250,7 +1249,6 @@ mod tests {
         // What serve's renderer enters: a name nothing defines reads as nil.
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
         let nodes = parse_template(source)?;
-        assert_eq!(render_nodes(&nodes, &data, None)?, expected);
 
         let compiled = VmTemplate::compile_for_serve(&nodes)?;
         let mut vm = crate::vm::Vm::new();

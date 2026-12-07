@@ -70,6 +70,8 @@ pub use soli_solidb::solidb_driver;
 pub use soli_solidb::solidb_http;
 pub use soli_syntax::span;
 pub mod template;
+#[cfg(test)]
+mod test_oracle;
 pub mod tree_log;
 pub mod types;
 pub mod update;

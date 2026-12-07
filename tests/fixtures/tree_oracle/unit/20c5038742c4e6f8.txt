@@ -1,0 +1,2 @@
+ok
+HELLO &quot;WORLD&quot;|4

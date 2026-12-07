@@ -13,7 +13,7 @@ crates/soli-solidb/src 1
 crates/soli-stdlib/src 10
 crates/soli-syntax/src 1
 crates/soli-xml/src 3
-src 28
+src 27
 src/cli 28
 src/dap 8
 src/debug 2
