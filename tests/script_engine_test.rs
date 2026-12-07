@@ -212,6 +212,15 @@ fn assert_as_the_tree_walker(key: &str, dir: &Path, args: &[&str]) {
     }
     let want = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("no tree-walker answer at {}: {e}\n{key}", path.display()));
+    // A Windows checkout may turn line ends into CRLF; the answers were
+    // recorded with a release build, whose recursion limit is 256 frames
+    // where a debug build's is 32 (`MAX_CALL_DEPTH`).
+    let want = want.replace("\r\n", "\n");
+    let want = if cfg!(debug_assertions) {
+        want.replace("(256 frames)", "(32 frames)")
+    } else {
+        want
+    };
     assert_eq!(shown(&soli(dir, args, false)), want, "for:\n{key}");
 }
 

@@ -134,22 +134,23 @@ pub fn ensure_connected() -> Result<(), String> {
 
 /// True when this thread holds an open SQL transaction (Postgres or MySQL).
 pub fn has_active_tx() -> bool {
-    if super::hyperdrive::has_active_tx() {
-        return true;
-    }
+    // One expression whichever adapters are built: with none, a chain of
+    // `if … { return true; }` ending in `false` is clippy's `needless_bool`.
+    #[allow(unused_mut)]
+    let mut active = super::hyperdrive::has_active_tx();
     #[cfg(feature = "postgres")]
-    if super::postgres::has_active_tx() {
-        return true;
+    {
+        active = active || super::postgres::has_active_tx();
     }
     #[cfg(feature = "mysql")]
-    if super::mysql::has_active_tx() {
-        return true;
+    {
+        active = active || super::mysql::has_active_tx();
     }
     #[cfg(feature = "sqlite")]
-    if super::sqlite::has_active_tx() {
-        return true;
+    {
+        active = active || super::sqlite::has_active_tx();
     }
-    false
+    active
 }
 
 pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String> {

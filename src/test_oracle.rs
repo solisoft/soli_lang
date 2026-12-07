@@ -30,6 +30,8 @@ pub(crate) fn frozen(key: &str) -> Result<String, String> {
             path.display()
         )
     });
+    // A Windows checkout may turn the file's line ends into CRLF.
+    let text = text.replace("\r\n", "\n");
     match text.split_once('\n') {
         Some(("ok", out)) => Ok(out.to_string()),
         Some(("err", err)) => Err(err.to_string()),

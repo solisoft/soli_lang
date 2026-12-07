@@ -1,0 +1,2 @@
+# The tree-walker's frozen answers are compared byte for byte.
+tests/fixtures/tree_oracle/** -text
