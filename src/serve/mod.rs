@@ -32,6 +32,23 @@ pub(crate) mod coroutine {
         false
     }
 
+    /// No coroutine runs here, so a wait never suspends: callers (`SOAP.call`)
+    /// block instead, and need no `cfg` of their own.
+    pub(crate) fn can_yield() -> bool {
+        false
+    }
+
+    /// Nothing to record: there is no scheduler to tell.
+    pub(crate) fn note_blocking_wait() {}
+
+    /// Never reached: [`can_yield`] is `false`.
+    pub(crate) fn drive<F: std::future::Future>(
+        _handle: &tokio::runtime::Handle,
+        _future: F,
+    ) -> F::Output {
+        unreachable!("coroutines are never enabled on wasm32")
+    }
+
     impl Scheduler {
         pub(crate) fn new(_global_env: Rc<RefCell<Environment>>) -> Self {
             unreachable!("coroutines are never enabled on wasm32")
