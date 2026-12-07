@@ -44,6 +44,9 @@
 ### Fixed
 - **VM: a method that assigns a local named like itself left a global.** On `--engine vm` and under `soli serve`, `static def lignes(data)` with `lignes = []` in its body created a global `lignes` the first time it ran; every method compiled after that took `lignes` for that global, so two methods shared one variable (a closure in one saw what the other had just assigned). The tree-walker was right. The method's name is no longer taken for a global when the VM compiles it. (#1262)
 
+### Fixed
+- **A file declaring a domain event beside its model no longer loads before the value objects.** `app/models/billing/invoice.sl` holding `class InvoicePaid < DomainEvent` and `class Invoice < Model` with `value_field(:total, Amount)` was taken for a file of values and loaded first, before `app/models/values/amount.sl`: the app stopped at boot with `Undefined variable 'Amount'`. Files of values alone load first, then files mixing values and other classes, then the rest.
+
 ## [3.1.0] - 2026-12-05
 
 ### Added

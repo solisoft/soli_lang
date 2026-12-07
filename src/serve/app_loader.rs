@@ -460,12 +460,14 @@ fn load_sl_dir_recursive(interpreter: &mut Interpreter, dir: &Path) -> Result<()
 fn ordered_sl_files(dir: &Path) -> Result<Vec<PathBuf>, RuntimeError> {
     let mut files = Vec::new();
     collect_sl_files(dir, &mut files)?;
-    let (first, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(|(_, values)| *values);
-    Ok(first
-        .into_iter()
-        .chain(rest)
-        .map(|(path, _)| path)
-        .collect())
+    Ok(in_rank_order(files))
+}
+
+/// `files` (from [`collect_sl_files`]) by [`ValueRank`], each rank keeping
+/// the folder order.
+fn in_rank_order(mut files: Vec<(PathBuf, ValueRank)>) -> Vec<PathBuf> {
+    files.sort_by_key(|(_, rank)| *rank);
+    files.into_iter().map(|(path, _)| path).collect()
 }
 
 /// The order `soli serve` loads `app/models`, `app/services` and the other
@@ -487,33 +489,58 @@ pub fn controller_load_order(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Whether a file's source declares a value object, an enum or a mixin
-/// module (no `class` in the file) — a textual look, before anything is parsed. A protected bundle's serialized AST is
-/// never matched: it loads in plain order.
-fn declares_values(source: &[u8]) -> bool {
+/// When a file loads among the others of its folder tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ValueRank {
+    /// Only value objects, domain events, enums or a mixin module: first,
+    /// wherever it sits — the classes a `value_field` or an `include`
+    /// elsewhere names when it loads.
+    Values,
+    /// A value object, event or enum beside other classes (an event declared
+    /// next to the model that records it): after the files of values alone,
+    /// whose classes its models may name — before, `value_field(:total,
+    /// Amount)` in `billing/invoice.sl` beside `class InvoicePaid <
+    /// DomainEvent` ran before `values/amount.sl` and the app did not boot.
+    Mixed,
+    /// Everything else, in folder order.
+    Plain,
+}
+
+/// The [`ValueRank`] of a file's source — a textual look, before anything is
+/// parsed. A protected bundle's serialized AST is never matched: it loads in
+/// plain order.
+fn value_rank(source: &[u8]) -> ValueRank {
     if crate::bundle::is_ast_blob(source) {
-        return false;
+        return ValueRank::Plain;
     }
     let text = String::from_utf8_lossy(source);
     let lines = || text.lines().map(str::trim_start);
+    let is_value_class = |line: &str| {
+        line.split_once('<')
+            .is_some_and(|(_, parent)| matches!(parent.trim(), "ValueObject" | "DomainEvent"))
+    };
     // A module that holds a class is a bounded context (`module Care` around
     // `class Entry < Model`), not a mixin: it keeps the plain order, after the
     // folder's own files — a `const` of `app/models/_vocabulary.sl` that its
     // validations read must exist first (2.36.0 regression).
     let declares_class = lines().any(|line| line.starts_with("class "));
-    lines().any(|line| {
+    let declares_values = lines().any(|line| {
         line.starts_with("enum ")
             || (line.starts_with("module ") && !declares_class)
-            || (line.starts_with("class ")
-                && line.split_once('<').is_some_and(|(_, parent)| {
-                    matches!(parent.trim(), "ValueObject" | "DomainEvent")
-                }))
-    })
+            || (line.starts_with("class ") && is_value_class(line))
+    });
+    let declares_other_class =
+        lines().any(|line| line.starts_with("class ") && !is_value_class(line));
+    match (declares_values, declares_other_class) {
+        (true, false) => ValueRank::Values,
+        (true, true) => ValueRank::Mixed,
+        (false, _) => ValueRank::Plain,
+    }
 }
 
 /// The `.sl` files under `dir`, in load order — each directory's files
-/// sorted, then its subdirectories — each with [`declares_values`].
-fn collect_sl_files(dir: &Path, out: &mut Vec<(PathBuf, bool)>) -> Result<(), RuntimeError> {
+/// sorted, then its subdirectories — each with its [`ValueRank`].
+fn collect_sl_files(dir: &Path, out: &mut Vec<(PathBuf, ValueRank)>) -> Result<(), RuntimeError> {
     let mut files: Vec<PathBuf> = Vec::new();
     let mut subdirs: Vec<PathBuf> = Vec::new();
 
@@ -543,8 +570,10 @@ fn collect_sl_files(dir: &Path, out: &mut Vec<(PathBuf, bool)>) -> Result<(), Ru
     subdirs.sort();
 
     for path in files {
-        let values = crate::platform::fs::read(&path).is_ok_and(|bytes| declares_values(&bytes));
-        out.push((path, values));
+        let rank = crate::platform::fs::read(&path)
+            .map(|bytes| value_rank(&bytes))
+            .unwrap_or(ValueRank::Plain);
+        out.push((path, rank));
     }
     for subdir in &subdirs {
         collect_sl_files(subdir, out)?;
@@ -582,8 +611,7 @@ pub fn feature_files(app_dir: &Path) -> FeatureFiles {
     let mut files = Vec::new();
     // ignored: an unreadable folder loads nothing, as for `app/models`.
     let _ = collect_sl_files(&dir, &mut files);
-    let (first, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(|(_, values)| *values);
-    for (path, _) in first.into_iter().chain(rest) {
+    for path in in_rank_order(files) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if name.ends_with("_spec.sl") {
             continue;
@@ -659,7 +687,7 @@ pub(crate) fn feature_controller_key_of(program: &crate::ast::Program) -> Option
 }
 
 /// Whether a file calls `subscribe(…)` at its top level (column 0) — a
-/// textual look, like [`declares_values`].
+/// textual look, like [`value_rank`].
 fn subscribes(source: &[u8]) -> bool {
     if crate::bundle::is_ast_blob(source) {
         return false;
@@ -1684,5 +1712,43 @@ mod controller_order_tests {
                 "account_controller.sl",
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod value_rank_tests {
+    use super::sl_load_order;
+
+    /// An event declared beside the model that records it does not pull the
+    /// model ahead of the value objects it names: `billing/invoice.sl`
+    /// (`InvoicePaid < DomainEvent` and `Invoice < Model`, with
+    /// `value_field(:total, Amount)`) loads after `values/amount.sl`.
+    #[test]
+    fn a_file_mixing_an_event_and_a_model_loads_after_the_values() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("billing"))?;
+        std::fs::create_dir_all(root.join("values"))?;
+        std::fs::write(
+            root.join("billing/invoice.sl"),
+            "module Billing\n  class InvoicePaid < DomainEvent\n  end\n\n  class Invoice < Model\n    value_field(:total, Amount)\n  end\nend\n",
+        )?;
+        std::fs::write(
+            root.join("values/amount.sl"),
+            "class Amount < ValueObject\n  cents: Int\nend\n",
+        )?;
+        std::fs::write(root.join("post.sl"), "class Post < Model\nend\n")?;
+        let order: Vec<String> = sl_load_order(root)
+            .iter()
+            .filter_map(|path| path.strip_prefix(root).ok())
+            .map(|path| {
+                path.components()
+                    .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .collect();
+        assert_eq!(order, ["values/amount.sl", "billing/invoice.sl", "post.sl"]);
+        Ok(())
     }
 }
