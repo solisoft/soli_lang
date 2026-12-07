@@ -435,21 +435,56 @@ pub(crate) fn evaluate_in_snapshot(
     source: &str,
 ) -> Result<Value, String> {
     let locals = match frames.last().map(|f| &f.scope) {
-        Some(FrameScope::Values(values)) => values.clone(),
-        _ => Vec::new(),
+        Some(FrameScope::Values(values)) => values.as_slice(),
+        _ => &[],
     };
-    let mut interpreter = Interpreter::new();
-    {
-        let mut global = interpreter.environment.borrow_mut();
-        for (name, value) in globals {
-            global.define(name.clone(), value.clone());
+    evaluate_on_scratch_vm(locals, globals, source)
+}
+
+/// Run `source` on a scratch VM whose globals are `globals`, then `locals`
+/// over them, without stopping inside it: the value of its last statement
+/// when that is an expression. An assignment changes the copy, not the
+/// program.
+fn evaluate_on_scratch_vm(
+    locals: &[(String, Value)],
+    globals: &[(String, Value)],
+    source: &str,
+) -> Result<Value, String> {
+    use crate::ast::{Expr, ExprKind, StmtKind};
+    const RESULT: &str = "__soli_dbg_value__";
+    let tokens = crate::lexer::Scanner::new(source)
+        .scan_tokens()
+        .map_err(|e| e.to_string())?;
+    let mut program = crate::parser::Parser::new(tokens)
+        .parse()
+        .map_err(|e| e.to_string())?;
+    // The value of the last statement, when it is an expression, is kept in
+    // a global the VM leaves behind.
+    if let Some(last) = program.statements.last_mut() {
+        if let StmtKind::Expression(expr) = &mut last.kind {
+            let span = expr.span;
+            let value = std::mem::replace(expr, Expr::new(ExprKind::Null, span));
+            *expr = Expr::new(
+                ExprKind::Assign {
+                    target: Box::new(Expr::new(ExprKind::Variable(RESULT.to_string()), span)),
+                    value: Box::new(value),
+                },
+                span,
+            );
         }
     }
-    let mut scope = Environment::with_enclosing(interpreter.environment.clone());
-    for (name, value) in locals {
-        scope.define(name, value);
+    let mut vm = crate::vm::Vm::new();
+    for (name, value) in globals {
+        vm.globals.insert(name.clone(), value.clone());
     }
-    run_source(&mut interpreter, Rc::new(RefCell::new(scope)), source)
+    for (name, value) in locals {
+        vm.globals.insert(name.clone(), value.clone());
+    }
+    vm.globals.insert(RESULT.to_string(), Value::Null);
+    let module = crate::vm::Compiler::compile_with_globals(&program, vm.globals.keys().cloned())
+        .map_err(|e| e.to_string())?;
+    unobserved(|| vm.execute(&module.main)).map_err(|e| e.to_string())?;
+    Ok(vm.globals.get(RESULT).cloned().unwrap_or(Value::Null))
 }
 
 /// The names defined before the program ran (builtins), as first seen.
@@ -496,7 +531,7 @@ pub(crate) fn vm_pause(
     STATE.with(|state| state.borrow_mut().vm_globals = None);
 }
 
-/// `evaluate` on a stopped VM: a scratch tree-walker gets the VM's globals
+/// `evaluate` on a stopped VM: a scratch VM gets the VM's globals
 /// and the frame's slots, so reading works; an assignment changes the copy,
 /// not the program.
 struct SnapshotEvaluator;
@@ -515,18 +550,7 @@ impl Paused for SnapshotEvaluator {
             };
             (locals, state.vm_globals.clone().unwrap_or_default())
         });
-        let mut interpreter = Interpreter::new();
-        {
-            let mut global = interpreter.environment.borrow_mut();
-            for (name, value) in globals {
-                global.define(name, value);
-            }
-        }
-        let mut scope = Environment::with_enclosing(interpreter.environment.clone());
-        for (name, value) in locals {
-            scope.define(name, value);
-        }
-        let value = run_source(&mut interpreter, Rc::new(RefCell::new(scope)), source)?;
+        let value = evaluate_on_scratch_vm(&locals, &globals, source)?;
         Ok(describe_result(&value))
     }
 }

@@ -431,9 +431,9 @@ pub fn load_view_helpers(helpers_dir: &Path) -> Result<usize, String> {
     if !constants.is_empty() {
         define_helpers_into(&helper_env);
         let mut interpreter = crate::interpreter::Interpreter::with_environment(helper_env.clone());
-        for (path, stmt) in &constants {
-            interpreter
-                .execute(stmt)
+        for (path, stmt) in constants {
+            let program = crate::ast::Program::new(vec![stmt]);
+            crate::serve::app_loader::load_on_vm(&mut interpreter, &program, &path)
                 .map_err(|e| format!("Error in helper {}: {}", path.display(), e))?;
         }
     }
@@ -519,15 +519,25 @@ fn load_component_classes(
         // `app/components/` and attributed no hit to it, so a component the
         // specs rendered stayed at 0 %.
         interpreter.set_source_path(path.clone());
-        for stmt in &program.statements {
-            if let StmtKind::Class(decl) = &stmt.kind {
-                interpreter
-                    .execute(stmt)
-                    .map_err(|e| format!("Error in component {}: {}", decl.name, e))?;
-                if let Some(class) = helper_env.borrow().get(&decl.name) {
-                    register_view_helper(decl.name.clone(), class);
-                    count += 1;
-                }
+        let classes: Vec<_> = program
+            .statements
+            .into_iter()
+            .filter(|stmt| matches!(stmt.kind, StmtKind::Class(_)))
+            .collect();
+        let names: Vec<String> = classes
+            .iter()
+            .filter_map(|stmt| match &stmt.kind {
+                StmtKind::Class(decl) => Some(decl.name.clone()),
+                _ => None,
+            })
+            .collect();
+        let program = crate::ast::Program::new(classes);
+        crate::serve::app_loader::load_on_vm(&mut interpreter, &program, &path)
+            .map_err(|e| format!("Error in component {}: {}", path.display(), e))?;
+        for name in names {
+            if let Some(class) = helper_env.borrow().get(&name) {
+                register_view_helper(name, class);
+                count += 1;
             }
         }
     }
@@ -1049,12 +1059,7 @@ pub(crate) fn form_builder_definitions() -> Result<Vec<(String, Value)>, String>
         crate::interpreter::builtins::register_builtins(&mut home_env, false);
         register_static_template_helpers(&mut home_env);
     }
-    let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
-    for stmt in &program.statements {
-        interpreter
-            .execute(stmt)
-            .map_err(|e| format!("form builder eval error: {}", e))?;
-    }
+    crate::interpreter::builtins::eval_prelude_on_vm(&home, &program, "form builder")?;
 
     let mut definitions = Vec::new();
     for stmt in &program.statements {
@@ -3549,14 +3554,19 @@ mod tests {
 
         // Compared as paths, not strings: Windows takes `/` and `\` alike.
         let expected = crate::coverage::coverage_path_key(&file);
-        let render = class.methods.borrow().get("render").cloned().unwrap();
+        // Bytecode: the methods' prototypes carry the file.
+        let render = class.vm_methods.borrow().get("render").cloned().unwrap();
         assert_eq!(
-            render.source_path.as_deref().map(Path::new),
+            render.proto.source_path.as_deref().map(|p| p.as_path()),
             Some(expected.as_path())
         );
-        let constructor = class.constructor.clone().unwrap();
+        let constructor = class.vm_init.borrow().clone().unwrap();
         assert_eq!(
-            constructor.source_path.as_deref().map(Path::new),
+            constructor
+                .proto
+                .source_path
+                .as_deref()
+                .map(|p| p.as_path()),
             Some(expected.as_path())
         );
     }

@@ -1171,6 +1171,13 @@ const FORM_BUILDER_GLOBALS: &[&str] = &[
     "csrf_field",
     "attr",
     "h",
+    // The builder's own natives (`register_static_template_helpers`): its
+    // functions are bytecode and read them from the VM that runs them.
+    "__soli_form_names",
+    "__soli_human_attribute",
+    "__soli_full_messages",
+    "__soli_bool_field",
+    "__soli_translation",
 ];
 
 /// A name the form builder defines itself is its own definition: on the
@@ -1262,7 +1269,7 @@ pub fn reset_thread() {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::template::parser::parse_template;
 
@@ -1725,6 +1732,26 @@ mod tests {
     /// A VM as serve builds one for a view: the form builder is Soli, so its
     /// functions run on the interpreter, and the template builtins are the
     /// globals a free name resolves in.
+    /// `source` rendered by a view VM seeded as serve seeds one (the
+    /// template env, the form builder), the form's honeypot ids restarted.
+    pub(crate) fn render_on_view_vm(source: &str, data: &Value) -> Result<String, String> {
+        let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
+        let nodes = parse_template(source)?;
+        let compiled = VmTemplate::compile(&nodes).map_err(|e| e.to_string())?;
+        let mut vm = view_vm();
+        let names: ahash::AHashMap<String, Value> =
+            crate::template::core_eval::template_env_bindings()
+                .into_iter()
+                .collect();
+        super::install_form_builder_globals(vm.globals.as_map_mut(), &names);
+        crate::interpreter::builtins::spam::reset_honeypot_ids();
+        let html = compiled
+            .render(&mut vm, data)
+            .map_err(|e| e.to_string())?
+            .html;
+        Ok(html)
+    }
+
     fn view_vm() -> Vm {
         let mut vm = Vm::new();
         vm.tree_walk_functions = true;
@@ -1773,27 +1800,24 @@ mod tests {
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
         let nodes = parse_template(source)?;
         // Each render as its own request: the form's honeypot ids restart.
-        crate::interpreter::builtins::spam::reset_honeypot_ids();
-        let tree = render_nodes(&nodes, &data, None)?;
         let compiled = VmTemplate::compile(&nodes)?;
         crate::interpreter::builtins::spam::reset_honeypot_ids();
         let on_vm = compiled
             .render(&mut view.vm, &data)
             .unwrap_or_else(|e| panic!("{e}"))
             .html;
-        // The form's spam timestamp is stamped to the second and signed: two
-        // renders that straddle a second differ there, and nowhere else.
-        fn without_timestamp(html: &str) -> String {
-            let marker = "name=\"_soli_ts\" value=\"";
-            match html.split_once(marker) {
-                Some((before, rest)) => {
-                    let after = rest.split_once('"').map(|(_, after)| after).unwrap_or("");
-                    format!("{before}{marker}…\"{after}")
-                }
-                None => html.to_string(),
-            }
-        }
-        assert_eq!(without_timestamp(&on_vm), without_timestamp(&tree));
+        assert!(
+            on_vm.contains(
+                "<input type=\"text\" id=\"title\" name=\"title\" value=\"Hi &lt;there&gt;\">"
+            ),
+            "{on_vm}"
+        );
+        assert!(
+            on_vm.contains(
+                "<input type=\"text\" id=\"author_name\" name=\"author[name]\" value=\"Ada\">"
+            ),
+            "{on_vm}"
+        );
         assert!(on_vm.contains("_soli_ts"), "{on_vm}");
 
         drop(view);
@@ -1823,12 +1847,12 @@ mod tests {
 
         let builder = crate::interpreter::builtins::template::form_builder_definitions()?;
         let own = builder.iter().find_map(|(name, value)| match value {
-            Value::Function(func) if name == "csrf_field" => Some(func.clone()),
+            Value::VmClosure(func) if name == "csrf_field" => Some(func.clone()),
             _ => None,
         });
         for table in [&globals, &seeded] {
             match (table.get("csrf_field"), &own) {
-                (Some(Value::Function(installed)), Some(own)) => {
+                (Some(Value::VmClosure(installed)), Some(own)) => {
                     assert!(Rc::ptr_eq(installed, own), "not the builder's csrf_field")
                 }
                 (installed, _) => return Err(format!("csrf_field installed as {installed:?}")),
@@ -1979,7 +2003,7 @@ mod tests {
     /// `form_with` / `fields_for` blocks, including the builder name put back
     /// when the block ends.
     #[test]
-    fn a_form_block_renders_what_the_tree_walker_renders() {
+    fn a_form_block_renders_on_the_view_vm() {
         let post = hash(vec![
             ("title", Value::String("Hi <there>".into())),
             ("author", hash(vec![("name", Value::String("Ada".into()))])),
@@ -2015,8 +2039,29 @@ mod tests {
                 hash(vec![]),
             ),
         ];
-        for (source, data) in cases {
-            assert_renders_same(source, &data);
+        let expected = [
+            "<form action=\"/posts\" method=\"GET\"><input type=\"text\" id=\"title\" name=\"title\" value=\"Hi &lt;there&gt;\"></form>",
+            "<form action=\"/search\" method=\"GET\"><input type=\"text\" id=\"q\" name=\"q\"></form>[]",
+            "before[hello]<form action=\"/search\" method=\"GET\">FormBuilder</form>after[hello]",
+            // A POST form: the CSRF token, the honeypot, the signed time.
+            "<form action=\"/x\" method=\"POST\">",
+            "<form action=\"/x\" method=\"GET\">[/x][][/x]</form>",
+            "<form action=\"/x\" method=\"GET\">a</form><form action=\"/x\" method=\"GET\">b</form>",
+            "<form action=\"/search\" method=\"GET\">FormBuilder</form><form action=\"/search\" method=\"GET\">FormBuilder</form>[]",
+        ];
+        for ((source, data), expected) in cases.iter().zip(expected) {
+            let html = render_on_view_vm(source, data).unwrap_or_else(|e| panic!("{source}: {e}"));
+            if expected.ends_with("method=\"POST\">") {
+                assert!(html.starts_with(expected), "{source}: {html}");
+                assert!(html.contains("name=\"_csrf_token\""), "{html}");
+                assert!(html.contains("name=\"_soli_ts\""), "{html}");
+                assert!(
+                    html.ends_with("<input type=\"text\" id=\"author_name\" name=\"author[name]\" value=\"Ada\"></form>"),
+                    "{html}"
+                );
+            } else {
+                assert_eq!(html, expected, "{source}");
+            }
         }
     }
 
@@ -2033,12 +2078,20 @@ mod tests {
         let _lenient = crate::interpreter::executor::enter_template_lenient_vars();
         let nodes = parse_template(source)?;
         let data = hash(vec![]);
-        let tree = render_nodes(&nodes, &data, None)?;
         let compiled = VmTemplate::compile(&nodes)?;
-        let rendered = compiled.render(&mut view_vm(), &data)?;
+        let mut vm = view_vm();
+        let names: ahash::AHashMap<String, Value> =
+            crate::template::core_eval::template_env_bindings()
+                .into_iter()
+                .collect();
+        super::install_form_builder_globals(vm.globals.as_map_mut(), &names);
+        let rendered = compiled.render(&mut vm, &data)?;
         let names: Vec<&str> = rendered.assigned.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["heading"]);
-        assert_eq!(rendered.html, tree);
+        assert_eq!(
+            rendered.html,
+            "<form action=\"/search\" method=\"GET\"></form>Posts"
+        );
         Ok(())
     }
 

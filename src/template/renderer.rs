@@ -1395,9 +1395,10 @@ mod tests {
 
     // --- form builder (form_with / csrf_field / button_to) ---------------
 
+    /// The form builder is bytecode: a form renders on the view VM.
     fn render_form(src: &str, data: Vec<(&str, Value)>) -> String {
-        let nodes = parse_template(src).unwrap();
-        render_nodes(&nodes, &make_hash(data), None).unwrap()
+        crate::template::vm_template::tests::render_on_view_vm(src, &make_hash(data))
+            .unwrap_or_else(|e| panic!("{src}: {e}"))
     }
 
     fn record_with_errors(pairs: Vec<(&str, Value)>, errors: Vec<(&str, &str)>) -> Value {

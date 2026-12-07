@@ -76,12 +76,7 @@ fn metrics_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String>
     if !all_present {
         register_metrics_natives(&mut home.borrow_mut());
     }
-    let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
-    for stmt in &program.statements {
-        interpreter
-            .execute(stmt)
-            .map_err(|e| format!("metrics stdlib eval error: {}", e))?;
-    }
+    crate::interpreter::builtins::eval_prelude_on_vm(&home, program, "metrics")?;
     let class = home
         .borrow()
         .get("Metrics")

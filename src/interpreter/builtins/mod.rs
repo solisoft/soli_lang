@@ -1736,6 +1736,23 @@ fn register_error_classes(env: &mut Environment) {
     crate::interpreter::domain::remember_error_classes(domain_error, invariant_violation);
 }
 
+/// Run a framework prelude (`retry.sl`, `metrics.sl`, the form builder, …) on
+/// a VM whose globals are `home`'s bindings, then bind in `home` what it
+/// defined: its classes and functions are bytecode.
+pub(crate) fn eval_prelude_on_vm(
+    home: &Rc<RefCell<Environment>>,
+    program: &crate::ast::Program,
+    name: &str,
+) -> Result<(), String> {
+    let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
+    crate::serve::app_loader::load_on_vm(
+        &mut interpreter,
+        program,
+        std::path::Path::new(&format!("<{name}>")),
+    )
+    .map_err(|e| format!("{name} stdlib eval error: {e}"))
+}
+
 #[cfg(test)]
 mod disabled_feature_stub_tests {
     use super::*;

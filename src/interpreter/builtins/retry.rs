@@ -85,12 +85,7 @@ fn retry_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String> {
     if !all_present {
         crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
     }
-    let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
-    for stmt in &program.statements {
-        interpreter
-            .execute(stmt)
-            .map_err(|e| format!("retry stdlib eval error: {}", e))?;
-    }
+    crate::interpreter::builtins::eval_prelude_on_vm(&home, program, "retry")?;
     let class = home
         .borrow()
         .get("Retry")

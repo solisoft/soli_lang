@@ -78,12 +78,7 @@ fn mock_class(source_env: &Rc<RefCell<Environment>>) -> Result<Value, String> {
         crate::interpreter::builtins::register_builtins(&mut home.borrow_mut(), false);
     }
     define_stub_natives(&home);
-    let mut interpreter = crate::interpreter::Interpreter::with_environment(home.clone());
-    for stmt in &program.statements {
-        interpreter
-            .execute(stmt)
-            .map_err(|e| format!("mock stdlib eval error: {}", e))?;
-    }
+    crate::interpreter::builtins::eval_prelude_on_vm(&home, program, "mock")?;
     let class = home
         .borrow()
         .get("Mock")

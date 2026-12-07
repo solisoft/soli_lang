@@ -286,6 +286,10 @@ pub fn view_globals() -> &'static [String] {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     NAMES.get_or_init(|| {
         use crate::interpreter::environment::Environment;
+        // The form builder is compiled to bytecode, and the compiler asks
+        // `is_shadowable_builtin`, whose set includes this one: it must
+        // answer `false` rather than wait on this initialisation.
+        let was_computing = COMPUTING_SHADOWABLE.with(|computing| computing.replace(true));
         let served = served_builtin_names();
         let mut env = Environment::with_builtins_capacity();
         crate::interpreter::builtins::template::register_template_builtins(&mut env);
@@ -316,6 +320,7 @@ pub fn view_globals() -> &'static [String] {
         );
         names.sort();
         names.dedup();
+        COMPUTING_SHADOWABLE.with(|computing| computing.set(was_computing));
         names
     })
 }
