@@ -598,7 +598,7 @@ error before its first line runs. The tree-walking interpreter that used to take
 | `--vm` | Run the script on the VM, with the script's typed numeric functions as native kernels: the default, named. | unset |
 | `--tree` | Accepted, for scripts that still pass it: it prints that the tree-walking interpreter was removed, and runs on the VM. | unset |
 | `SOLI_ENGINE` | `vm` or `auto` (the same since 3.2); `tree` prints that the tree-walking interpreter was removed, and runs on the VM. | `auto` |
-| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script (`engine: vm`). Under `soli serve` it logs, once each, the view helpers the interpreter runs, with the reason (see [Views](views.md#which-engine-renders-a-view)). | unset |
+| `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script (`engine: vm`). | unset |
 | `SOLI_LAZY_BUILTINS` | `0` / `off` / `false` registers every optional builtin module (PDF, S3, SAML, Markdown, UUID, …) in every interpreter and worker up front. By default a module is registered on a thread the first time one of its names is looked up, which saved about 0.4–0.8 MB per worker on a `soli new` app. | on |
 
 ## Native Kernels

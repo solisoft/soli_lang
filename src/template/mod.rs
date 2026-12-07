@@ -3140,7 +3140,10 @@ mod tests {
         let Value::Function(func) = helper else {
             return Err("status_name is not a function".into());
         };
-        assert!(crate::vm::vm_view_helpers::view_helper(&func).is_some());
+        assert!(matches!(
+            crate::vm::vm_view_helpers::view_helper(&func),
+            Ok(Some(_))
+        ));
 
         clear_view_helpers();
         crate::template::core_eval::reset_builtins_rc();

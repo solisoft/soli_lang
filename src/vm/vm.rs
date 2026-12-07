@@ -231,16 +231,9 @@ pub struct Vm {
     /// it (`Op::TemplateContentFor`): what a failed render puts back. Taken
     /// only then, so a render with no `content_for` copies nothing.
     pub template_content_before: Option<Option<std::collections::HashMap<String, String>>>,
-    /// Run a tree-walker function called from this VM on the tree-walker
-    /// instead of compiling it here. Set on the VM views render on: a view
-    /// helper resolves names such as the current `req` through its own
-    /// closure, which this VM's globals (copied once) would not follow.
-    /// A helper whose body names nothing outside its parameters still
-    /// compiles — it needs nothing from that closure.
-    pub tree_walk_functions: bool,
-    /// The environment those functions are called from: the template
-    /// interpreter's, for the render in progress. A helper that reads a name
-    /// its closure lacks finds it there, as when the tree-walker renders.
+    /// The scope of the view being rendered on this VM (its data and what
+    /// it is given): `defined("title")` / `const_get` in a view answer from
+    /// it before the globals.
     pub tree_walk_env: Option<Rc<RefCell<crate::interpreter::environment::Environment>>>,
     /// A view VM's names past a template's data (builtins, view helpers):
     /// what a component entered as a frame of the render binds its free
@@ -816,7 +809,6 @@ impl Vm {
             template_captures: Vec::new(),
             template_page: None,
             template_content_before: None,
-            tree_walk_functions: false,
             tree_walk_env: None,
             template_names: None,
             model_bodies: Vec::new(),
@@ -1909,7 +1901,7 @@ impl Vm {
                             }
                             (closure.clone(), false)
                         }
-                        Value::Function(func) if !self.tree_walk_functions => {
+                        Value::Function(func) => {
                             match super::vm_calls::cached_function_closure(func) {
                                 Some(closure)
                                     if closure.proto.param_names.len() == argc
@@ -2892,7 +2884,7 @@ impl Vm {
                     // tier's `Op::Call`) is called as that closure.
                     let (closure, from_function) = match &self.stack[callee_idx] {
                         Value::VmClosure(closure) => (Some(closure.clone()), false),
-                        Value::Function(func) if !self.tree_walk_functions => {
+                        Value::Function(func) => {
                             (super::vm_calls::cached_function_closure(func), true)
                         }
                         _ => (None, false),

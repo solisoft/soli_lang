@@ -531,6 +531,9 @@ impl Compiler {
     /// truthy: `return redirect("/login") unless signed_in?` served the page
     /// in production while --dev redirected.
     fn bare_read_may_call(&mut self, name: &str) -> bool {
+        if self.auto_invoke_bare_reads {
+            return !name.starts_with(|c: char| c.is_ascii_uppercase());
+        }
         if self.template_mode {
             return self
                 .template_free_names

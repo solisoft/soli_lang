@@ -1,27 +1,25 @@
-//! View helpers (`app/helpers`) run by the view VM itself.
+//! View helpers (`app/helpers`) run on the VM.
 //!
-//! A view runs with `tree_walk_functions`: a tree-walking function it calls
-//! keeps the interpreter, which reads names in that function's closure. A
-//! view helper's closure is the env every helper shares (builtins, the other
-//! helpers, component classes, and the request bindings the request lifecycle
-//! rebinds). The view VM's globals are not that env, so a helper compiles here
+//! A view helper's closure is the env every helper shares (builtins, the
+//! other helpers, component classes, and the request bindings the request
+//! lifecycle rebinds). A VM's globals are not that env, so a helper compiles
 //! with every name it reads from its closure turned into an upvalue of a
 //! synthetic scope, and those upvalues are filled from the closure on every
-//! call. The helper then reads exactly what the tree-walker would — the same
-//! builtins, the same sibling helpers, the current `req` — without the engine
-//! switch, and its body runs as bytecode.
+//! call: it reads the same builtins, the same sibling helpers, the current
+//! `req`, whichever VM calls it.
 //!
-//! A helper whose behavior on the VM could differ stays on the tree-walker:
-//! see [`compile`]. A call whose arguments the tree-walker would treat
-//! differently goes there too: see [`ViewHelper::bind`]. `SOLI_ENGINE_LOG=1`
-//! names a view helper kept there and what kept it.
+//! Every view helper runs here. A name its closure does not hold (a model
+//! class, an app function) and a call the VM dispatches by name are read
+//! from the globals of the VM running it. A bare read of a name calls a
+//! zero-argument def it holds (`Op::AutoInvoke`), and a name the helper
+//! assigns is its own for the call (#630): the shared closure is never
+//! written. A helper the compiler refuses is an error where it is called.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::ast::expr::{Argument, Expr, ExprKind};
 use crate::ast::stmt::{FunctionDecl, Parameter, Program, Stmt, StmtKind};
 use crate::ast::types::{TypeAnnotation, TypeKind};
 use crate::interpreter::builtins::template::HELPER_REQUEST_NAMES;
@@ -32,9 +30,8 @@ use super::compiler::Compiler;
 use super::opcode::Op;
 use super::upvalue::{Upvalue, VmClosure};
 
-/// Names the tree-walker dispatches by name before it looks the callee up
-/// (`Interpreter::evaluate_call`). Called through an upvalue, the VM would
-/// call the value instead, so a helper calling one stays interpreted.
+/// Names the VM dispatches by name rather than calling the value it reads:
+/// a helper reads them as globals, never as upvalues.
 const INTERCEPTED_CALLS: &[&str] = &[
     "respond_to",
     "render_json",
@@ -48,7 +45,7 @@ const INTERCEPTED_CALLS: &[&str] = &[
     "Factory",
 ];
 
-/// More free names than this and the helper stays interpreted: each is a
+/// More free names than this and the helper does not compile: each is a
 /// parameter of the synthetic scope.
 const MAX_FREE_NAMES: usize = 200;
 
@@ -59,42 +56,26 @@ pub(crate) struct ViewHelper {
     closure: Rc<VmClosure>,
     /// The closure name each upvalue holds, in upvalue order.
     names: Box<[String]>,
-    /// Parameters the body reads bare (not as a call's callee): an argument
-    /// the tree-walker would auto-invoke there sends the call to it.
-    bare_params: Box<[usize]>,
 }
 
 impl ViewHelper {
-    /// The compiled helper's prototype: what a named call binds its labels
-    /// against (`bind_named_arguments`) before [`ViewHelper::bind`].
-    pub(crate) fn proto(&self) -> &FunctionProto {
-        &self.closure.proto
-    }
-
-    /// The closure to call with `slots`, its upvalues holding what `func`'s
-    /// closure holds now. `slots` are the argument values in parameter order:
-    /// a positional call's arguments, or a named call's slots once its labels
-    /// are bound (a parameter left to its default is `nil` there). `None`:
-    /// this call runs on the tree-walker — a name the closure does not hold
-    /// yet (`req` before any request), or an argument the body reads bare
-    /// that the tree-walker would call.
-    pub(crate) fn bind(&self, func: &Function, slots: &[Value]) -> Option<Rc<VmClosure>> {
-        let auto_invoked = self.bare_params.iter().any(|&i| {
-            slots
-                .get(i)
-                .is_some_and(crate::interpreter::executor::can_auto_invoke_with_no_args)
-        });
-        if auto_invoked {
-            return None;
-        }
+    /// The closure to call, its upvalues holding what `func`'s closure holds
+    /// now: a name it does not hold yet (`req` before any request) is nil.
+    pub(crate) fn bind(&self, func: &Function) -> Result<Rc<VmClosure>, String> {
         if !self.names.is_empty() {
-            let closure = func.closure.try_borrow().ok()?;
+            let closure = func
+                .closure
+                .try_borrow()
+                .map_err(|_| format!("view helper '{}': its closure is in use", func.name))?;
             for (name, cell) in self.names.iter().zip(&self.closure.upvalues) {
-                let value = closure.get(name)?;
-                *cell.try_borrow_mut().ok()? = Upvalue::Closed(value);
+                let value = closure.get(name).unwrap_or(Value::Null);
+                *cell
+                    .try_borrow_mut()
+                    .map_err(|_| format!("view helper '{}': its scope is in use", func.name))? =
+                    Upvalue::Closed(value);
             }
         }
-        Some(Rc::clone(&self.closure))
+        Ok(Rc::clone(&self.closure))
     }
 }
 
@@ -104,7 +85,7 @@ impl ViewHelper {
 // allocator reused for some other function is never looked up.
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
-    static VIEW_HELPERS: RefCell<HashMap<usize, Option<Rc<ViewHelper>>>> =
+    static VIEW_HELPERS: RefCell<HashMap<usize, Result<Rc<ViewHelper>, String>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -114,62 +95,44 @@ pub(crate) fn clear_view_helper_vm_cache() {
     VIEW_HELPERS.with(|cache| cache.borrow_mut().clear());
 }
 
-/// `func` compiled for the view VM, or `None` when it runs on the
-/// tree-walker: a method, a function from anywhere but `app/helpers`, or a
-/// helper [`compile`] refuses.
-pub(crate) fn view_helper(func: &Function) -> Option<Rc<ViewHelper>> {
+/// `func` compiled for the view VM: `Ok(None)` for a function that is not
+/// a view helper (a method, a function from anywhere but `app/helpers`), an
+/// error for a helper the compiler refuses.
+pub(crate) fn view_helper(func: &Function) -> Result<Option<Rc<ViewHelper>>, String> {
     if func.is_method
         || !crate::interpreter::builtins::template::is_view_helper_closure(&func.closure)
     {
-        return None;
+        return Ok(None);
     }
     // The data address of the shared statements identifies the body.
     let key = func.body.as_ptr() as usize;
     if let Some(decided) = VIEW_HELPERS.with(|cache| cache.borrow().get(&key).cloned()) {
-        return decided;
+        return decided.map(Some);
     }
-    let decided = match compile(func) {
-        Ok(helper) => Some(Rc::new(helper)),
-        Err(why) => {
-            crate::template::vm_template::engine_log(|| {
-                format!("view helper '{}' runs on the interpreter: {why}", func.name)
-            });
-            None
-        }
-    };
+    let decided = compile(func)
+        .map(Rc::new)
+        .map_err(|why| format!("the VM cannot compile view helper '{}': {why}", func.name));
     VIEW_HELPERS.with(|cache| cache.borrow_mut().insert(key, decided.clone()));
-    decided
+    decided.map(Some)
 }
 
-/// Compile `func` for the view VM, or say why it stays on the tree-walker.
+/// Compile `func` for the view VM.
 ///
-/// It stays there when the VM could see something else than the tree-walker:
-/// the compiler refuses the body; it assigns a name its closure holds (the
-/// tree-walker writes the shared closure); it names something the closure
-/// does not hold, other than a request binding (the tree-walker resolves that
-/// its own way); it calls a name the tree-walker intercepts; it reads a free
-/// name bare whose value the tree-walker would call (`site_name` for a
-/// zero-argument helper); or it declares a function or keeps a lambda
-/// outside a call's arguments, either of which a bare read would call on the
-/// tree-walker and not on the VM.
+/// A first compile, with the closure's names as known globals, finds the
+/// free names and the ones the body assigns. Each assigned name, and each
+/// the closure holds (the request names among them), becomes an upvalue
+/// filled from the closure on every call; the rest (what the closure does
+/// not hold, a call the VM dispatches by name) stay globals of the VM that
+/// runs the helper.
 fn compile(func: &Function) -> Result<ViewHelper, String> {
-    let shape = BodyShape::of(func);
-    if shape.declares {
-        return Err("it declares a function or a class of its own".to_string());
-    }
-    if shape.loose_lambda {
-        return Err("it keeps a function outside a call's arguments".to_string());
-    }
     let bound = func.closure.borrow().get_all_bindings();
     let source_path = func
         .source_path
         .as_ref()
         .map(|p| Arc::new(std::path::PathBuf::from(p)));
 
-    // Every name the closure holds or may hold is a known global, so a read
-    // of one is recorded and an assignment to one compiles to a global write.
     let seen = Rc::new(RefCell::new(HashSet::new()));
-    // The builtins the closure's root registers on first use are among them.
+    // The builtins the closure's root registers on first use are held too.
     let lazy = func.closure.borrow().has_lazy_builtins();
     let lazy_names = lazy
         .then(crate::interpreter::builtins::lazy::names)
@@ -187,53 +150,26 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
         source_path.clone(),
         Rc::clone(&seen),
     )
-    .map_err(|e| format!("the compiler refused it: {e}"))?;
+    .map_err(|e| e.to_string())?;
     let proto = first_function(&module).ok_or("the compiler gave no function")?;
     let mut written = HashSet::new();
     global_writes(&proto, &mut written);
-    if !written.is_empty() {
-        return Err(format!("it assigns {}", quoted_names(&written)));
-    }
     let free = seen.take();
 
-    let intercepted = select(&free, |name| INTERCEPTED_CALLS.contains(&name));
-    if !intercepted.is_empty() {
-        return Err(format!(
-            "it calls {}, which the interpreter runs itself",
-            quoted_names(&intercepted)
-        ));
-    }
-    let unbound = select(&free, |name| {
-        !bound.contains_key(name)
-            && !HELPER_REQUEST_NAMES.contains(&name)
-            && !(lazy && crate::interpreter::environment::resolve_lazy_global(name).is_some())
+    let held = |name: &str| {
+        bound.contains_key(name)
+            || HELPER_REQUEST_NAMES.contains(&name)
+            || (lazy && crate::interpreter::environment::resolve_lazy_global(name).is_some())
+    };
+    let (mut names, globals): (Vec<String>, Vec<String>) = free.into_iter().partition(|name| {
+        written.contains(name) || (held(name) && !INTERCEPTED_CALLS.contains(&name.as_str()))
     });
-    if !unbound.is_empty() {
-        return Err(format!(
-            "it names {}, which its closure does not hold",
-            quoted_names(&unbound)
-        ));
-    }
-    let auto_invoked = select(&free, |name| {
-        shape.bare_reads.contains(name)
-            && (crate::interpreter::builtins::is_bare_call_builtin(name)
-                || func.closure.borrow().get(name).is_some_and(|value| {
-                    crate::interpreter::executor::can_auto_invoke_with_no_args(&value)
-                }))
-    });
-    if !auto_invoked.is_empty() {
-        return Err(format!(
-            "it reads {} without parentheses, which the interpreter calls",
-            quoted_names(&auto_invoked)
-        ));
-    }
-
-    let mut names: Vec<String> = free.into_iter().collect();
     if names.len() > MAX_FREE_NAMES {
         return Err(format!("it names {} things", names.len()));
     }
     names.sort_unstable();
-    let inner = compile_in_scope(func, &names, source_path)?;
+    let globals: HashSet<String> = globals.into_iter().collect();
+    let inner = compile_in_scope(func, &names, &globals, source_path)?;
     // Each upvalue is a parameter of the scope: slot 0 is the scope's own,
     // so parameter `i` is slot `i + 1`.
     let upvalue_names = inner
@@ -251,17 +187,9 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
         .iter()
         .map(|_| Rc::new(RefCell::new(Upvalue::Closed(Value::Null))))
         .collect();
-    let bare_params = func
-        .params
-        .iter()
-        .enumerate()
-        .filter(|(_, param)| shape.bare_reads.contains(&param.name))
-        .map(|(i, _)| i)
-        .collect();
     Ok(ViewHelper {
         closure: Rc::new(VmClosure::new(inner, cells)),
         names: upvalue_names,
-        bare_params,
     })
 }
 
@@ -271,6 +199,7 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
 fn compile_in_scope(
     func: &Function,
     names: &[String],
+    globals: &HashSet<String>,
     source_path: Option<Arc<std::path::PathBuf>>,
 ) -> Result<Arc<FunctionProto>, String> {
     let span = func.span.unwrap_or_default();
@@ -291,18 +220,24 @@ fn compile_in_scope(
         body: vec![function_stmt(helper_decl(func))].into(),
         span,
     };
-    // Nothing is a global now: what the helper does not hold as a local or
-    // a parameter is a scope local.
+    // What the helper does not hold as a local or a parameter is a scope
+    // local, or one of `globals`.
     let seen = Rc::new(RefCell::new(HashSet::new()));
-    let module = Compiler::compile_with_globals_recording(
+    let module = Compiler::compile_view_helper(
         &Program::new(vec![function_stmt(scope)]),
-        std::iter::empty(),
+        globals.iter().cloned(),
         source_path,
         Rc::clone(&seen),
     )
-    .map_err(|e| format!("the compiler refused it: {e}"))?;
-    if !seen.borrow().is_empty() {
-        return Err(format!("it names {}", quoted_names(&seen.borrow())));
+    .map_err(|e| e.to_string())?;
+    let stray: HashSet<String> = seen
+        .borrow()
+        .iter()
+        .filter(|name| !globals.contains(*name))
+        .cloned()
+        .collect();
+    if !stray.is_empty() {
+        return Err(format!("it names {}", quoted_names(&stray)));
     }
     let scope = first_function(&module).ok_or("the compiler gave no function")?;
     scope
@@ -378,75 +313,7 @@ fn global_writes(proto: &FunctionProto, written: &mut HashSet<String>) {
     }
 }
 
-fn select(names: &HashSet<String>, keep: impl Fn(&str) -> bool) -> HashSet<String> {
-    names
-        .iter()
-        .filter(|name| keep(name.as_str()))
-        .cloned()
-        .collect()
-}
-
-/// What a helper's body does that the two engines treat apart.
-#[derive(Default)]
-struct BodyShape {
-    /// Names read as a value, not as the callee of a call: the tree-walker
-    /// calls a zero-argument function read this way.
-    bare_reads: HashSet<String>,
-    /// A `def` or a `class` inside the body.
-    declares: bool,
-    /// A lambda that is not a call's argument: kept in a local, a hash, or
-    /// returned, it is a function a bare read would call on the tree-walker.
-    loose_lambda: bool,
-}
-
-impl BodyShape {
-    fn of(func: &Function) -> Self {
-        let mut shape = BodyShape::default();
-        // Parents are visited before their children, so a call has marked
-        // its callee and its arguments by the time they are reached.
-        let mut callees: HashSet<*const Expr> = HashSet::new();
-        let mut arguments: HashSet<*const Expr> = HashSet::new();
-        let mut declares = false;
-        let mut on_stmt = |stmt: &Stmt| {
-            if matches!(stmt.kind, StmtKind::Function(_) | StmtKind::Class(_)) {
-                declares = true;
-            }
-        };
-        let mut on_expr = |expr: &Expr| match &expr.kind {
-            ExprKind::Call {
-                callee,
-                arguments: args,
-            } => {
-                if matches!(callee.kind, ExprKind::Variable(_)) {
-                    callees.insert(&**callee as *const Expr);
-                }
-                for arg in args {
-                    let value = match arg {
-                        Argument::Positional(value) | Argument::Block(value) => value,
-                        Argument::Named(named) => &named.value,
-                    };
-                    arguments.insert(value as *const Expr);
-                }
-            }
-            ExprKind::Variable(name) if !callees.contains(&(expr as *const Expr)) => {
-                shape.bare_reads.insert(name.clone());
-            }
-            ExprKind::Lambda { .. } if !arguments.contains(&(expr as *const Expr)) => {
-                shape.loose_lambda = true;
-            }
-            _ => {}
-        };
-        crate::ast::walk::walk_stmts(&func.body, &mut on_stmt, &mut on_expr);
-        for default in func.params.iter().filter_map(|p| p.default_value.as_ref()) {
-            crate::ast::walk::walk_expr(default, &mut on_stmt, &mut on_expr);
-        }
-        shape.declares = declares;
-        shape
-    }
-}
-
-/// `` `a`, `b`, `c` ``, sorted, the first eight of them: the names that keep
-/// a view helper on the tree-walker, for `SOLI_ENGINE_LOG`.
+/// `` `a`, `b`, `c` ``, sorted, the first eight of them.
 fn quoted_names(names: &HashSet<String>) -> String {
     const SHOWN: usize = 8;
     let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -468,7 +335,7 @@ fn quoted_names(names: &HashSet<String>) -> String {
 #[cfg(test)]
 fn decided(func: &Function) -> Option<bool> {
     let key = func.body.as_ptr() as usize;
-    VIEW_HELPERS.with(|cache| cache.borrow().get(&key).map(Option::is_some))
+    VIEW_HELPERS.with(|cache| cache.borrow().get(&key).map(Result::is_ok))
 }
 
 #[cfg(test)]
@@ -538,14 +405,13 @@ mod tests {
             .expect("a function declaration")
     }
 
-    /// Run `source` (it binds `x`) on a VM set up as a view's: tree-walker
-    /// functions, return types checked, and `globals` defined.
+    /// Run `source` (it binds `x`) on a VM set up as a view's: return types
+    /// checked, and `globals` defined.
     fn on_view_vm(source: &str, globals: &[(&str, Value)]) -> Result<Value, RuntimeError> {
         let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
         let program = Parser::new(tokens).parse().expect("parser error");
         let module = Compiler::compile(&program).expect("compile error");
         let mut vm = Vm::new();
-        vm.tree_walk_functions = true;
         vm.check_return_types = true;
         for (name, value) in globals {
             vm.globals.insert(name.to_string(), value.clone());
@@ -589,18 +455,18 @@ mod tests {
 
         assert_eq!(on_both(&double, &[Value::Int(21)]), Value::Int(42));
         assert_eq!(decided(&double), Some(true));
-        let first = view_helper(&double).expect("compiled");
+        let first = view_helper(&double).expect("compiled").expect("a helper");
         // The second call is the cache hit: the same closure.
         assert_eq!(on_both(&double, &[Value::Int(22)]), Value::Int(44));
-        let second = view_helper(&double).expect("compiled");
+        let second = view_helper(&double).expect("compiled").expect("a helper");
         assert!(Rc::ptr_eq(&first.closure, &second.closure));
         // Nothing for the other callers of `jit_cache`, which expect a proto
         // with no upvalues.
         assert!(double.jit_cache.borrow().is_none());
     }
 
-    /// The scaffold's helpers call builtins and each other. They used to
-    /// stay on the tree-walker for it; they compile now, and say the same.
+    /// The scaffold's helpers call builtins and each other, and say on the
+    /// view VM what they say on the tree-walker.
     #[test]
     fn the_scaffold_helpers_run_on_the_view_vm() {
         let env = builtins_env();
@@ -664,9 +530,8 @@ mod tests {
     /// A helper's bare assignment to a name the shared env holds — a
     /// builtin like `h`, a sibling helper — defines a local, whichever
     /// engine runs it: the env is frozen once its helpers are loaded
-    /// (`load_view_helpers`). A builtin's name compiles to a local on the
-    /// view VM (#630); a helper that assigns a sibling's name stays on the
-    /// tree-walker. Neither may overwrite the env every later helper call on
+    /// (`load_view_helpers`). On the VM the name is an upvalue filled for the
+    /// call (#630): neither may overwrite the env every later helper call on
     /// the worker reads.
     #[test]
     fn a_helper_assigning_a_shared_name_defines_a_local() {
@@ -693,7 +558,7 @@ mod tests {
             );
         }
         assert_eq!(decided(&helpers["shout"]), Some(true));
-        assert_eq!(decided(&helpers["shadow"]), Some(false));
+        assert_eq!(decided(&helpers["shadow"]), Some(true));
         assert!(matches!(
             env.borrow().get("h"),
             Some(Value::NativeFunction(_))
@@ -737,42 +602,30 @@ mod tests {
         assert_eq!(on_both(&who, &[]), Value::str("Grace on 1"));
     }
 
-    /// Before any request the closure has no `req`: the call runs on the
-    /// tree-walker, and the helper stays compiled for later calls.
+    /// Before any request the closure has no `req`: the helper reads nil
+    /// there, as it does once `clear_helper_request_context` has run.
     #[test]
-    fn a_request_name_not_bound_yet_sends_that_call_to_the_tree_walker() {
+    fn a_request_name_not_bound_yet_reads_nil() {
         let env = empty_env();
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
         let who = helper("def who(fallback)\n  req ?? fallback\nend\n", &env);
-        let tree = crate::interpreter::Interpreter::for_bound_body().call_function_with_this(
-            &who,
-            None,
-            vec![Value::Int(1)],
-        );
         let on_vm = on_view_vm(
             "let x = who(1)",
             &[("who", Value::Function(Rc::clone(&who)))],
         );
-        // The tree-walker raises for the missing `req`, and so does the call
-        // the VM hands it.
-        let (Err(on_vm), Err(tree)) = (on_vm, tree) else {
-            panic!("both engines raise for an unbound req");
-        };
-        assert!(tree.to_string().contains("req"), "{tree}");
-        assert!(on_vm.to_string().contains("req"), "{on_vm}");
+        assert_eq!(on_vm.expect("runs"), Value::Int(1));
         assert_eq!(decided(&who), Some(true));
         env.borrow_mut()
             .define("req".to_string(), Value::str("Ada"));
         assert_eq!(on_both(&who, &[Value::Int(1)]), Value::str("Ada"));
     }
 
-    /// A helper that assigns a name its closure holds stays on the
-    /// tree-walker, which defines a local for it: the helper env is frozen
-    /// (`load_view_helpers`), so the shared `req` and `total` stay as they
-    /// were. Before 2.29.4 the tree-walker wrote them into the shared env,
-    /// and this test pinned that (`req` read "no" afterwards).
+    /// A helper that assigns a name its closure holds keeps the new value for
+    /// the call: the shared `req` and `total` stay as they were. Before 2.29.4
+    /// the tree-walker wrote them into the shared env, and this test pinned
+    /// that (`req` read "no" afterwards).
     #[test]
-    fn a_helper_that_assigns_a_closure_name_stays_interpreted() {
+    fn a_helper_that_assigns_a_closure_name_keeps_it_for_the_call() {
         let env = empty_env();
         env.borrow_mut()
             .define("req".to_string(), Value::str("Ada"));
@@ -796,7 +649,7 @@ mod tests {
             Some(Value::str("Ada")),
             "assigning req defines a local, not the helper env's req"
         );
-        assert_eq!(decided(&clobber), Some(false));
+        assert_eq!(decided(&clobber), Some(true));
 
         on_view_vm(
             "let x = bump([1, 2])",
@@ -804,7 +657,7 @@ mod tests {
         )
         .expect("runs");
         assert_eq!(env.borrow().get("total"), Some(Value::Int(0)));
-        assert_eq!(decided(&count), Some(false));
+        assert_eq!(decided(&count), Some(true));
     }
 
     /// A-2 (2.29.4) on the view VM's helpers: a zero-argument helper read
@@ -824,7 +677,7 @@ mod tests {
         );
         env.borrow_mut().freeze();
         assert_eq!(on_both(&helpers["nav"], &[]), Value::str("guest"));
-        assert_eq!(decided(&helpers["nav"]), Some(false));
+        assert_eq!(decided(&helpers["nav"]), Some(true));
 
         // A lambda handed to a helper that reads its parameter bare is a
         // value, on both engines; the helper stays compiled.
@@ -858,7 +711,6 @@ mod tests {
 
         // A compiled view reading the helper bare calls it.
         let mut vm = Vm::new();
-        vm.tree_walk_functions = true;
         for (name, value) in env.borrow().get_all_bindings() {
             vm.globals.insert(name, value);
         }
@@ -887,10 +739,10 @@ mod tests {
         assert_eq!(rendered.html, "called");
     }
 
-    /// A function declared in the body, or a lambda kept in a local, is a
-    /// function a bare read calls on the tree-walker and not on the VM.
+    /// A function declared in the body, or a lambda kept in a local: a bare
+    /// read calls the def, never the lambda, as the tree-walker does.
     #[test]
-    fn a_helper_declaring_a_function_or_keeping_a_lambda_stays_interpreted() {
+    fn a_helper_declaring_a_function_or_keeping_a_lambda_runs_on_the_vm() {
         let env = empty_env();
         env.borrow_mut()
             .define("req".to_string(), Value::str("Ada"));
@@ -901,11 +753,11 @@ mod tests {
             &env,
         );
         assert_eq!(on_both(&outer, &[]), Value::str("Ada"));
-        assert_eq!(decided(&outer), Some(false));
+        assert_eq!(decided(&outer), Some(true));
 
         let kept = helper("def kept()\n  f = fn() { 7 }\n  f()\nend\n", &env);
         assert_eq!(on_both(&kept, &[]), Value::Int(7));
-        assert_eq!(decided(&kept), Some(false));
+        assert_eq!(decided(&kept), Some(true));
 
         // A block handed to a call is fine.
         let block = helper("def doubled(xs)\n  xs.map { |x| x * 2 }\nend\n", &env);
@@ -914,10 +766,10 @@ mod tests {
         assert_eq!(decided(&block), Some(true));
     }
 
-    /// A zero-argument helper read without parentheses is called by the
-    /// tree-walker; an upvalue read would hand the function back.
+    /// A zero-argument helper read without parentheses is called
+    /// (`Op::AutoInvoke` after every bare read in a helper).
     #[test]
-    fn a_bare_zero_argument_sibling_keeps_the_helper_interpreted() {
+    fn a_bare_zero_argument_sibling_is_called() {
         let env = builtins_env();
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
         let helpers = define_helpers(
@@ -930,7 +782,7 @@ mod tests {
             on_both(&helpers["title"], &[Value::str("Home")]),
             Value::str("Home - Soli")
         );
-        assert_eq!(decided(&helpers["title"]), Some(false));
+        assert_eq!(decided(&helpers["title"]), Some(true));
         assert_eq!(
             on_both(&helpers["called"], &[Value::str("Home")]),
             Value::str("Home - Soli")
@@ -938,11 +790,10 @@ mod tests {
         assert_eq!(decided(&helpers["called"]), Some(true));
     }
 
-    /// A parameter read bare and given a zero-argument function: the
-    /// tree-walker calls it, so that call runs there. Other calls stay on
-    /// the VM.
+    /// A parameter read bare and given a zero-argument function calls it, as
+    /// the tree-walker does.
     #[test]
-    fn a_bare_parameter_given_a_function_sends_that_call_to_the_tree_walker() {
+    fn a_bare_parameter_given_a_function_calls_it() {
         let env = empty_env();
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
         let wrap = helper("def wrap(value)\n  value\nend\n", &env);
@@ -964,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn a_helper_naming_what_its_closure_lacks_or_an_intercepted_call_stays_interpreted() {
+    fn a_helper_naming_what_its_closure_lacks_or_an_intercepted_call_reads_the_vm_globals() {
         let env = builtins_env();
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
         let model = helper("def latest()\n  Post.first\nend\n", &env);
@@ -972,14 +823,14 @@ mod tests {
             "let x = latest()",
             &[("latest", Value::Function(Rc::clone(&model)))],
         );
-        assert_eq!(decided(&model), Some(false));
+        assert_eq!(decided(&model), Some(true));
 
         let grouped = helper("def both()\n  grouped(fn() { 1 })\nend\n", &env);
         let _ = on_view_vm(
             "let x = both()",
             &[("both", Value::Function(Rc::clone(&grouped)))],
         );
-        assert_eq!(decided(&grouped), Some(false));
+        assert_eq!(decided(&grouped), Some(true));
     }
 
     /// The tree-walker checks a declared return type; the view VM does too.
@@ -1107,28 +958,28 @@ mod tests {
         }
     }
 
-    /// A named call the VM does not run itself — a helper `compile` refuses,
-    /// a function from outside `app/helpers`, a labelled argument the body
-    /// reads bare that the tree-walker would call — runs on the tree-walker
-    /// with its labels, and is no engine fallback.
+    /// A named call runs on the view VM with its labels: a helper declaring
+    /// a function of its own, a function from outside `app/helpers` (it
+    /// reads the VM's globals), a labelled argument the body reads bare (a
+    /// zero-argument function given there is called, as it always was).
     #[test]
-    fn a_named_call_the_view_vm_does_not_run_goes_to_the_tree_walker() {
+    fn a_named_call_runs_on_the_view_vm() {
         let env = builtins_env();
         env.borrow_mut().define("req".to_string(), Value::str("R"));
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
-        let refused = helper(
+        let declares = helper(
             "def tag(x, sep: String = \"-\")\n  def nested()\n    1\n  end\n  x + sep + req\nend\n",
             &env,
         );
         assert_eq!(
             on_view_vm(
                 "let x = tag(\"a\", sep: \"+\")",
-                &[("tag", Value::Function(Rc::clone(&refused)))],
+                &[("tag", Value::Function(Rc::clone(&declares)))],
             )
-            .expect("runs on the tree-walker"),
+            .expect("runs"),
             Value::str("a+R")
         );
-        assert_eq!(decided(&refused), Some(false));
+        assert_eq!(decided(&declares), Some(true));
 
         let outside = empty_env();
         outside
@@ -1141,15 +992,18 @@ mod tests {
         assert_eq!(
             on_view_vm(
                 "let x = foreign(\"a\", sep: \"+\")",
-                &[("foreign", Value::Function(Rc::clone(&foreign)))],
+                &[
+                    ("foreign", Value::Function(Rc::clone(&foreign))),
+                    ("req", Value::str("O"))
+                ],
             )
-            .expect("runs on the tree-walker"),
+            .expect("runs"),
             Value::str("a+O")
         );
         assert_eq!(decided(&foreign), None);
 
-        // `value` is read bare: given a zero-argument function by label, the
-        // tree-walker calls it, so the call goes there.
+        // `value` is read bare: given a zero-argument function by label, it
+        // is called.
         let wrap = helper("def wrap(tail, value = nil)\n  value\nend\n", &env);
         let seven = helper("def seven()\n  7\nend\n", &empty_env());
         let globals = [
@@ -1167,8 +1021,11 @@ mod tests {
         );
     }
 
+    /// A function that is not a view helper is compiled against the globals
+    /// of the VM that calls it, as any function the VM runs: its closure's
+    /// `req` is not what it reads.
     #[test]
-    fn a_function_outside_the_helper_env_stays_interpreted() {
+    fn a_function_outside_the_helper_env_reads_the_vm_globals() {
         let closure = empty_env();
         closure
             .borrow_mut()
@@ -1180,18 +1037,20 @@ mod tests {
         assert_eq!(
             on_view_vm(
                 "let x = who()",
-                &[("who", Value::Function(Rc::clone(&who)))]
+                &[
+                    ("who", Value::Function(Rc::clone(&who))),
+                    ("req", Value::str("Grace"))
+                ]
             )
             .expect("runs"),
-            Value::str("Ada")
+            Value::str("Grace")
         );
         assert_eq!(decided(&who), None);
     }
 
-    /// What `SOLI_ENGINE_LOG` says kept a view helper on the tree-walker:
-    /// the names, sorted and quoted, the first eight of them.
+    /// The names an error lists: sorted and quoted, the first eight of them.
     #[test]
-    fn the_names_that_keep_a_helper_interpreted_read_sorted_and_capped() {
+    fn the_names_an_error_lists_read_sorted_and_capped() {
         fn names(list: &[&str]) -> HashSet<String> {
             list.iter().map(|name| name.to_string()).collect()
         }

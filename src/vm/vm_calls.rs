@@ -73,6 +73,16 @@ pub(crate) fn reads_captured_local(func: &Function) -> bool {
     reads.get()
 }
 
+/// `func` compiled as a view helper, its closure's names bound for a call,
+/// or `None` when it is not one (`vm_view_helpers::view_helper`).
+fn bound_view_helper(func: &Function, span: Span) -> Result<Option<Rc<VmClosure>>, RuntimeError> {
+    let helper =
+        super::vm_view_helpers::view_helper(func).map_err(|e| RuntimeError::new(e, span))?;
+    helper
+        .map(|helper| helper.bind(func).map_err(|e| RuntimeError::new(e, span)))
+        .transpose()
+}
+
 pub(crate) fn jit_compile_function<I: IntoIterator<Item = String>>(
     func: &Function,
     globals: I,
@@ -849,14 +859,23 @@ impl Vm {
         let callee_idx = self.stack.len() - 1 - argc;
         let compiled = match &self.stack[callee_idx] {
             Value::VmClosure(closure) => Some((closure.clone(), None)),
-            // A view's functions (`tree_walk_functions`) bind below.
-            Value::Function(func) if !self.tree_walk_functions => {
+            // A view helper reads its closure's names (`vm_view_helpers`);
+            // any other function is compiled against this VM's globals.
+            Value::Function(func) => {
                 let func = func.clone();
-                let proto =
-                    jit_compile_function(&func, self.globals.keys().cloned()).map_err(|e| {
-                        RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
-                    })?;
-                let closure = Rc::new(VmClosure::new(proto, Vec::new()));
+                let closure = match bound_view_helper(&func, span)? {
+                    Some(closure) => closure,
+                    None => {
+                        let proto = jit_compile_function(&func, self.globals.keys().cloned())
+                            .map_err(|e| {
+                                RuntimeError::new(
+                                    format!("the VM cannot compile function ({})", e),
+                                    span,
+                                )
+                            })?;
+                        Rc::new(VmClosure::new(proto, Vec::new()))
+                    }
+                };
                 self.stack[callee_idx] = Value::VmClosure(closure.clone());
                 Some((closure, None))
             }
@@ -991,45 +1010,6 @@ impl Vm {
                 }
                 let native = native.clone();
                 self.call_native(&native, count, span)
-            }
-            // A view (`tree_walk_functions`): a view helper binds its labels
-            // and runs here, its closure's names refilled as for a positional
-            // call; anything else, or a call `bind` refuses, runs on the
-            // tree-walker with its labels, as the positional path does.
-            // Compiling it against the view VM's globals would lose what the
-            // function reads from its closure (`req`, the other helpers).
-            Value::Function(ref func) if self.tree_walk_functions => {
-                if let Some(helper) = super::vm_view_helpers::view_helper(func) {
-                    let (slots, supplied) = bind_named_arguments(
-                        helper.proto(),
-                        positional.clone(),
-                        named.clone(),
-                        span,
-                    )?;
-                    if let Some(closure) = helper.bind(func, &slots) {
-                        self.stack[callee_idx] = Value::VmClosure(Rc::clone(&closure));
-                        return self.call_closure_with_slots(closure, slots, supplied, None);
-                    }
-                }
-                let func = Rc::clone(func);
-                let named: std::collections::HashMap<String, Value> = named
-                    .into_iter()
-                    .map(|(name, value)| (name.to_string(), value))
-                    .collect();
-                let mut interpreter = match &self.tree_walk_env {
-                    Some(env) => crate::interpreter::Interpreter::with_environment(env.clone()),
-                    None => crate::interpreter::Interpreter::for_bound_body(),
-                };
-                let result = interpreter.call_value_with_named(
-                    Value::Function(func),
-                    positional,
-                    named,
-                    None,
-                    span,
-                )?;
-                self.stack.pop();
-                self.push(result);
-                Ok(())
             }
             // `amount.with(cents: 600)` — the property read handed back a
             // marker for it (see `op_get_property`).
@@ -1288,7 +1268,7 @@ impl Vm {
                         func,
                         defining,
                         own,
-                    }) if !func.binds_this && !self.tree_walk_functions && name != "new" => {
+                    }) if !func.binds_this && name != "new" => {
                         let closure = self.compile_plain_static(&func, &defining, name, own)?;
                         self.stack[receiver_idx] = Value::VmClosure(closure.clone());
                         (closure, None)
@@ -2783,33 +2763,13 @@ impl Vm {
         argc: usize,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        // JIT-compile (or reuse the cached bytecode for) the tree-walking
-        // function. `jit_compile_function` returns the cached proto on a hit
-        // and compiles+caches on the first call.
-        //
-        // A compile failure is an error naming the function.
-        //
-        // A view sets this flag. A view helper compiles and runs here, its
-        // closure's names bound for this call (`vm_view_helpers`); every other
-        // function still takes the interpreter below, and so does a helper the
-        // compiler refuses or a call its arguments keep there.
-        if self.tree_walk_functions {
+        // A view helper runs with its closure's names bound for this call
+        // (`vm_view_helpers`). Any other function is JIT-compiled (or its
+        // cached bytecode reused): a compile failure is an error naming it.
+        if let Some(closure) = bound_view_helper(func, span)? {
             let callee_idx = self.stack.len() - 1 - argc;
-            if let Some(helper) = super::vm_view_helpers::view_helper(func) {
-                if let Some(closure) = helper.bind(func, &self.stack[callee_idx + 1..]) {
-                    self.stack[callee_idx] = Value::VmClosure(Rc::clone(&closure));
-                    return self.call_closure(closure, argc, span);
-                }
-            }
-            let args: Vec<Value> = self.stack.drain(callee_idx + 1..).collect();
-            self.stack.pop();
-            let mut interpreter = match &self.tree_walk_env {
-                Some(env) => crate::interpreter::Interpreter::with_environment(env.clone()),
-                None => crate::interpreter::Interpreter::for_bound_body(),
-            };
-            let result = interpreter.call_function_with_this(func, None, args)?;
-            self.push(result);
-            return Ok(());
+            self.stack[callee_idx] = Value::VmClosure(Rc::clone(&closure));
+            return self.call_closure(closure, argc, span);
         }
         let proto = jit_compile_function(func, self.globals.keys().cloned()).map_err(|e| {
             RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
@@ -3541,7 +3501,7 @@ impl Vm {
             // (a static run by the tree-walker in a view, a model native, a
             // static field, reflection, a finder) takes the property path
             // below, which looks the name up again.
-            match resolve_static_callee(&class, name, !self.tree_walk_functions) {
+            match resolve_static_callee(&class, name, true) {
                 Some(StaticCallee::Compiled(closure)) => {
                     return self.push_method_frame(closure, argc, Some(class));
                 }
@@ -3558,14 +3518,9 @@ impl Vm {
                         let closure = self.compile_tree_walking_static(&func, &defining, name)?;
                         return self.push_method_frame(closure, argc, Some(class));
                     }
-                    if !self.tree_walk_functions {
-                        let closure = self.compile_plain_static(&func, &defining, name, own)?;
-                        self.stack[receiver_idx] = Value::VmClosure(closure.clone());
-                        return self.push_method_frame(closure, argc, None);
-                    }
-                    // A view runs the other functions on the tree-walker
-                    // (`call_native_wrapper`): the property path hands it
-                    // the `Function`.
+                    let closure = self.compile_plain_static(&func, &defining, name, own)?;
+                    self.stack[receiver_idx] = Value::VmClosure(closure.clone());
+                    return self.push_method_frame(closure, argc, None);
                 }
                 None => {
                     // A native static: `Math.floor(x)`, `DateTime.utc()`. A
@@ -5633,16 +5588,14 @@ end
         assert!(svc.vm_plain_static_methods.get("twice").is_none());
     }
 
-    /// A view runs plain functions on the tree-walker; a static is no
-    /// exception, and is neither compiled nor cached there.
+    /// A view's VM compiles a plain static and caches it, as any VM does.
     #[test]
-    fn view_vm_leaves_plain_statics_to_the_tree_walker() {
+    fn a_view_vm_compiles_plain_statics_too() {
         let (interpreter, mut vm) = static_classes_vm();
-        vm.tree_walk_functions = true;
         let value = run_probe(&mut vm, "Svc.compute(1, 2)").expect("runs");
         assert_eq!(value, Value::Int(3));
         let svc = loaded_class(&interpreter, "Svc");
-        assert!(svc.vm_plain_static_methods.get("compute").is_none());
+        assert!(svc.vm_plain_static_methods.get("compute").is_some());
     }
 
     /// Arity is checked on the cached path as on the first call.

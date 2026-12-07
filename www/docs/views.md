@@ -1549,16 +1549,10 @@ The rules:
 - A layout compiles as a view does. It reads what its view assigned, then its data.
 - `defined("title")` answers for what the view is given and what it assigns: a name the data leaves out, or sets to nil, is not defined. A computed name (`defined("ti" + "tle")`, or one passed to `const_get`) does not compile: the render fails and says so.
 - A `for` over a hash yields `[key, value]` pairs.
-- A helper from `app/helpers` runs on the VM with the view. The names it reads from its closure — builtins, the other helpers, component classes, `req`, `params`, `session`, `cookies`, `headers` — are read from that closure on every call, so a helper still sees the current request. A helper stays on the interpreter when it assigns a name its closure holds (`req = …`, a local of that call there, as above), names something its closure does not hold (a model class), calls `respond_to`, `render_json`, `grouped`, `with_transaction`, `after_commit`, `with_tenant`, `assert_raises`, `event` or `Factory`, reads a zero-argument helper or builtin without parentheses (`site_name` rather than `site_name()`: the interpreter calls it), or declares a function or keeps a lambda anywhere but in a call's arguments. A call that passes a zero-argument function to a parameter the helper reads bare runs on the interpreter too.
+- A helper from `app/helpers` runs on the VM, whatever calls it. The names it reads from its closure — builtins, the other helpers, component classes, `req`, `params`, `session`, `cookies`, `headers` — are read from that closure on every call, so a helper still sees the current request (`req` is nil before a request binds it). A name its closure does not hold (a model class, an app function) is read from the app's globals. A name it assigns, even one its closure holds (`req = …`), is a local of that call. A zero-argument function it reads without parentheses — a helper, a builtin, a parameter given one, a `def` inside it — is called (`site_name` as `site_name()`); a lambda read bare is not. A helper the VM cannot compile fails where it is called, and the error names it.
 - A function the view calls that returns a value its declared return type does not admit (`def label(n) -> String` returning nil) raises, as it does on the interpreter.
 
 If a view fails while it renders, nothing it wrote is sent: the error is the request's, and the error page names the template. What it captured with `content_for` is taken back, but not a side effect it already had, such as a session value it deleted. Every template renders on the VM, under `--dev` too.
-
-`SOLI_ENGINE_LOG=1` says on stderr, once each, which view helpers run on the interpreter in production, with the reason:
-
-```text
-[soli engine] view helper 'title' runs on the interpreter: it reads `site_name` without parentheses, which the interpreter calls
-```
 
 ## View Best Practices
 

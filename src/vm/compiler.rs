@@ -195,6 +195,11 @@ pub struct Compiler {
     /// `Op::AutoInvoke`, so `<% if signed_in? %>` calls the helper, as the
     /// tree-walker's renderer does.
     pub template_free_names: Option<Rc<HashSet<String>>>,
+    /// In a view helper (`vm_view_helpers`), every bare read of a name is
+    /// followed by `Op::AutoInvoke`: a zero-argument def it holds is called,
+    /// whether it is a sibling helper, a parameter or a local, as a bare name
+    /// always was in a helper.
+    pub auto_invoke_bare_reads: bool,
     /// When set, every name resolved as a global is recorded here, nested
     /// functions included. A compiled template reads its free names this way
     /// and turns them into parameters (`template::vm_template`).
@@ -312,6 +317,7 @@ impl Compiler {
             program_globals: Rc::new(RefCell::new(HashSet::new())),
             program_variables: Rc::new(RefCell::new(HashSet::new())),
             template_free_names: None,
+            auto_invoke_bare_reads: false,
             referenced_globals: None,
             template_mode: false,
             kernels: None,
@@ -399,6 +405,21 @@ impl Compiler {
         let mut compiler = Compiler::new(FunctionType::Script, String::new());
         compiler.known_globals.borrow_mut().extend(globals);
         compiler.referenced_globals = Some(seen);
+        Self::compile_script(compiler, program, source_path, None)
+    }
+
+    /// [`Self::compile_with_globals_recording`] for a view helper: every bare
+    /// read is followed by `Op::AutoInvoke` (see `auto_invoke_bare_reads`).
+    pub fn compile_view_helper<I: IntoIterator<Item = String>>(
+        program: &Program,
+        globals: I,
+        source_path: Option<Arc<std::path::PathBuf>>,
+        seen: Rc<RefCell<HashSet<String>>>,
+    ) -> CompileResult<CompiledModule> {
+        let mut compiler = Compiler::new(FunctionType::Script, String::new());
+        compiler.known_globals.borrow_mut().extend(globals);
+        compiler.referenced_globals = Some(seen);
+        compiler.auto_invoke_bare_reads = true;
         Self::compile_script(compiler, program, source_path, None)
     }
 
@@ -1190,6 +1211,7 @@ impl Compiler {
         new_compiler.program_globals = self.program_globals.clone();
         new_compiler.program_variables = self.program_variables.clone();
         new_compiler.template_free_names = self.template_free_names.clone();
+        new_compiler.auto_invoke_bare_reads = self.auto_invoke_bare_reads;
         new_compiler.referenced_globals = self.referenced_globals.clone();
         new_compiler.promotion_guard = self.promotion_guard.clone();
         new_compiler.template_mode = self.template_mode;

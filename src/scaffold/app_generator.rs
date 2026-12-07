@@ -1254,7 +1254,6 @@ mod tests {
 
         let compiled = VmTemplate::compile_for_serve(&nodes)?;
         let mut vm = crate::vm::Vm::new();
-        vm.tree_walk_functions = true;
         vm.globals = template_env_bindings().into_iter().collect();
         assert_eq!(compiled.render(&mut vm, &data)?.html, expected);
 

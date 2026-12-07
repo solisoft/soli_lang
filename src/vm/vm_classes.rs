@@ -1590,8 +1590,7 @@ impl Vm {
             // compiles and runs here, as any of its functions the VM calls;
             // one reading a local it closed over, or that does not compile,
             // stays on the interpreter.
-            let compiles = !self.tree_walk_functions
-                && !super::vm_calls::reads_captured_local(&func)
+            let compiles = !super::vm_calls::reads_captured_local(&func)
                 && super::vm_calls::jit_compile_function(&func, self.globals.keys().cloned())
                     .is_ok();
             if compiles {

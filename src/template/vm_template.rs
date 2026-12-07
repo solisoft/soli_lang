@@ -911,53 +911,13 @@ pub enum ViewRender {
     Failed(String),
 }
 
-/// A template's name in `SOLI_ENGINE_LOG` lines: its path under the views
-/// directory, or the whole path when it lives elsewhere (an engine's views).
+/// A template's name in an error: its path under the views directory, or
+/// the whole path when it lives elsewhere (an engine's views).
 fn view_name(path: &std::path::Path, cache: &crate::template::TemplateCache) -> String {
     path.strip_prefix(cache.views_dir())
         .unwrap_or(path)
         .display()
         .to_string()
-}
-
-/// `SOLI_ENGINE_LOG=1`: say on stderr which templates render on the
-/// interpreter, and why.
-fn engine_log_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        crate::platform::env::var("SOLI_ENGINE_LOG")
-            .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-    })
-}
-
-/// Print `line` under `SOLI_ENGINE_LOG`, once per process: every worker
-/// thread decides about a template on its own, and they decide alike.
-pub(crate) fn engine_log(line: impl FnOnce() -> String) {
-    if crate::tree_log::enabled() {
-        let line = line();
-        crate::tree_log::note("why", || line.clone());
-        if engine_log_enabled() {
-            engine_log_print(line);
-        }
-        return;
-    }
-    if !engine_log_enabled() {
-        return;
-    }
-    engine_log_print(line());
-}
-
-fn engine_log_print(line: String) {
-    static PRINTED: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
-        std::sync::OnceLock::new();
-    let first = PRINTED
-        .get_or_init(Default::default)
-        .lock()
-        .map(|mut printed| printed.insert(line.clone()))
-        .unwrap_or(true);
-    if first {
-        eprintln!("[soli engine] {line}");
-    }
 }
 
 fn kind_name(layout: bool) -> &'static str {
@@ -1001,8 +961,7 @@ pub fn render_layout(
     render_on_vm(nodes, data, None, env, cache, path, Some(page))
 }
 
-/// `nodes` compiled for this thread (once), or `None` when it renders on the
-/// tree-walker; why is logged once under `SOLI_ENGINE_LOG`.
+/// `nodes` compiled for this thread (once), or why it does not compile.
 fn compiled_view(
     nodes: &Arc<Vec<TemplateNode>>,
     layout: bool,
@@ -1221,7 +1180,6 @@ impl ViewVm {
                 .into_iter()
                 .collect();
         let mut vm = Vm::new();
-        vm.tree_walk_functions = true;
         // As the tree-walker does: a function the view calls (a view helper
         // compiled here, a model method) that returns a value its declared
         // return type does not admit raises instead of handing it back.
@@ -1754,7 +1712,6 @@ pub(crate) mod tests {
 
     fn view_vm() -> Vm {
         let mut vm = Vm::new();
-        vm.tree_walk_functions = true;
         vm.check_return_types = true;
         vm.globals = crate::template::core_eval::template_env_bindings()
             .into_iter()
