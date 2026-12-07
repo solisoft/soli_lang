@@ -40,6 +40,9 @@
 - **The `/__soli/*` pages are one console.** Overview, errors, queries, spam, jobs, mobile, notifications, the mail inbox, the mailer and component catalogs and the tests page share a collapsible sidebar in two groups (Operations, Workbench), a breadcrumb bar and a Day/Night toggle, in the look of `soli serve` file mode and the docs site. Code blocks get a copy button, lists a quick filter (`/` focuses it), and the queries page an "N+1 only" filter; `[` folds the sidebar and `t` switches the theme. The stylesheet and script are served once, at `/__soli/shell.css` and `/__soli/shell.js` with an ETag, instead of inside every page.
 - **`/__soli/tests` with hundreds of spec files**: the page lists the files by theme (their folder, or the first word of their name), with how many tests passed, failed or did not run, and shows a file's scenarios on its own page. A search box finds tests by words of their name, steps, file or ref, and tabs keep the failed, passed or not run ones. Each spec file is parsed once until it changes: on an application with 488 spec files the page went from 3.6 MB and 4.6 s to 196 KB and 15 ms.
 
+### Fixed
+- **VM: a method that assigns a local named like itself left a global.** On `--engine vm` and under `soli serve`, `static def lignes(data)` with `lignes = []` in its body created a global `lignes` the first time it ran; every method compiled after that took `lignes` for that global, so two methods shared one variable (a closure in one saw what the other had just assigned). The tree-walker was right. The method's name is no longer taken for a global when the VM compiles it. (#1262)
+
 ## [3.1.0] - 2026-12-05
 
 ### Added
