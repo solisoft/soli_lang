@@ -350,7 +350,7 @@ click to zoom, double-click to reset.
 | view / partial | green | each `render(...)` / `render_partial(...)` |
 | db | purple | each query (name = first 80 chars) |
 | http | pink | each outbound `HTTP.*` call |
-| fn | slate | every Soli function call, on the VM and the tree-walker alike |
+| fn | slate | every Soli function call |
 
 X is request time in microseconds from request start; Y is stack depth, parents
 above children. Reading it:
@@ -381,8 +381,7 @@ Up to 64 KB it is inlined in the link; above that the link points at
 trace from the same ring buffer the requests panel reads (404 once the request
 has aged out).
 
-`fn` spans come from both engines: an action the VM runs shows its own
-functions, methods and blocks, as a tree-walked one does. A typed numeric
+`fn` spans show an action's own functions, methods and blocks. A typed numeric
 function compiled to a native kernel opens no frame, so its time stays in its
 caller's span.
 
@@ -422,9 +421,9 @@ On a script the flags may come before or after its name (`soli app.sl
 
 How it works, and what that means for reading it:
 
-- **Wall time, both engines.** A sampler thread ticks `--profile-hz` times a
-  second; the engine charges the ticks to the Soli stack it is in at its next
-  function entry or exit, tree-walker statement or VM loop check. A script
+- **Wall time.** A sampler thread ticks `--profile-hz` times a
+  second; the VM charges the ticks to the Soli stack it is in at its next
+  function entry or exit, or loop check. A script
   waiting on the database or the network shows that wait, charged to the
   function that made the call.
 - **Safepoint bias.** Time lands where the engine next checks, not at the

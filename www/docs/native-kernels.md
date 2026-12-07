@@ -2,8 +2,7 @@
 
 When a script loads, Soli compiles some of its functions to machine code: top-level functions typed
 `Int`, `Float` or `Bool` end to end, whose bodies only do arithmetic, comparisons, branches, loops
-and calls to other such functions. Everything else runs exactly as before, on the tree-walker or
-the bytecode VM. Nothing has to be turned on, and the results are the same either way — including
+and calls to other such functions. Everything else runs exactly as before, on the bytecode VM. Nothing has to be turned on, and the results are the same either way — including
 the errors.
 
 ```soli

@@ -69,7 +69,7 @@ Representative series (all Prometheus text format):
 | `soli_template_render_duration_seconds` | Views, layouts, partials |
 | `soli_middleware_duration_seconds` | Middleware totals, per request |
 | `soli_db_query_duration_seconds` | SoliDB / SolidB query time, per request |
-| `soli_vm_handler_demotions_total` | Actions, controller hooks and middleware that fell back from the VM to the tree-walker (cached per worker). `SOLI_ENGINE_LOG=1` prints one line per unique handler (for a script, it prints which engine runs it and why — see [Configuration](configuration.md#script-engine)); `SOLI_FAIL_ON_VM_DEMOTION=1` exits the process when the VM *refuses* a handler, so CI cannot ship a new refuse. Views are not counted: `SOLI_ENGINE_LOG=1` also names, once each, the templates the interpreter renders and why (see [Views](views.md#which-engine-renders-a-view)). The bytecode VM only runs outside `--dev`, so neither applies to `soli serve --dev` or `soli test`. |
+| `soli_vm_handler_demotions_total` | Actions, controller hooks and middleware that fell back from the VM to the tree-walking interpreter. Always 0 since 3.2, which removed that interpreter; kept so dashboards do not break. |
 | `soli_handler_panics_total` | Panics contained by the per-request `catch_unwind` (client got 500; worker stayed up) |
 | `soli_metrics_dropped_total` | App metric samples dropped: past a cardinality cap, or a full DogStatsD queue |
 

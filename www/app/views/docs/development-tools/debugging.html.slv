@@ -507,13 +507,13 @@ end</code></pre>
                     <tr><td class="py-2 px-4 font-mono text-emerald-300">view / partial</td><td class="py-2 px-4 text-gray-400">green</td><td class="py-2 px-4 text-gray-400">Each <code>render(...)</code> / <code>render_partial(...)</code></td></tr>
                     <tr><td class="py-2 px-4 font-mono text-orange-300">db</td><td class="py-2 px-4 text-gray-400">purple</td><td class="py-2 px-4 text-gray-400">Each AQL query (name = first 80 chars)</td></tr>
                     <tr><td class="py-2 px-4 font-mono text-orange-300">http</td><td class="py-2 px-4 text-gray-400">pink</td><td class="py-2 px-4 text-gray-400">Each outbound <code>HTTP.*</code> call</td></tr>
-                    <tr><td class="py-2 px-4 font-mono text-gray-400">fn</td><td class="py-2 px-4 text-gray-400">slate</td><td class="py-2 px-4 text-gray-400">Every Soli function call, on the VM and the tree-walker alike</td></tr>
+                    <tr><td class="py-2 px-4 font-mono text-gray-400">fn</td><td class="py-2 px-4 text-gray-400">slate</td><td class="py-2 px-4 text-gray-400">Every Soli function call</td></tr>
                 </tbody>
             </table>
         </div>
 
         <p class="text-gray-400 mb-6">
-            <code class="text-orange-400">fn</code> spans come from both engines: an action the VM runs shows its own functions, methods and blocks, as a tree-walked one does. A typed numeric function compiled to a native kernel opens no frame, so its time stays in its caller's span.
+            <code class="text-orange-400">fn</code> spans show an action's own functions, methods and blocks. A typed numeric function compiled to a native kernel opens no frame, so its time stays in its caller's span.
         </p>
 
         <h3 class="text-xl font-semibold text-white mb-4">Export to Perfetto / chrome://tracing</h3>
@@ -609,7 +609,7 @@ Profile written to soli-profile.folded</code></pre>
 
         <h3 class="text-xl font-semibold text-white mb-4">Reading a profile</h3>
         <ul class="list-disc pl-6 mb-6 space-y-2 text-gray-400">
-            <li><strong class="text-white">Wall time, both engines.</strong> A sampler thread ticks <code>--profile-hz</code> times a second; the engine charges the ticks to the Soli stack it is in at its next function entry or exit, tree-walker statement or VM loop check. A script waiting on the database or the network shows that wait, charged to the function that made the call.</li>
+            <li><strong class="text-white">Wall time.</strong> A sampler thread ticks <code>--profile-hz</code> times a second; the VM charges the ticks to the Soli stack it is in at its next function entry or exit, or loop check. A script waiting on the database or the network shows that wait, charged to the function that made the call.</li>
             <li><strong class="text-white">Safepoint bias.</strong> Time lands where the engine next checks, not at the instant the tick fired, so a very short function can absorb the time of the native call just before it returns. Totals are right; single-line precision is not the point.</li>
             <li><strong class="text-white">What has a frame.</strong> Functions, methods, constructors, lambdas and blocks. A typed numeric function compiled to a native kernel runs without a frame and is charged to its caller. <code>&lt;main&gt;</code> is the top level of the script.</li>
             <li><strong class="text-white"><code>soli test</code>.</strong> Every spec file's top level is its own <code>&lt;main&gt; (file)</code> root, and the specs' worker threads are added together, so the total can exceed the wall time. Request specs run their controllers in a separate test-server process, which is not profiled. <code>--profile</code> cannot be combined with <code>--watch</code>.</li>

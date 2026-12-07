@@ -1266,8 +1266,8 @@ A subscription to a class also receives its subclasses' events
   retries delivery. On Cloudflare Workers jobs go to a Queue, which is not
   transactional.
 
-A block handler must come from an application file; `subscribe` with a block
-in a standalone script runs that script on the tree-walker.
+A block handler runs on the bytecode VM, in an application file or a
+standalone script alike.
 
 **Streaming to ES.** `subscribe(OrderPaid, {"stream": "billing", "key": "number"})`
 appends each event to a topic of an [ES](/docs/builtins/es)
@@ -1622,12 +1622,10 @@ After-callbacks only fire when the persist call succeeds. If the native method r
 
 In the after-callbacks of `Model.create(attrs)`, `this` is the record `create` returns, so a field a callback sets is visible on it. For `Model.update(id, attrs)`, `this` holds the attributes passed (after the before-callbacks), plus `_key`/`id` and the metadata the database returned — not the whole stored row; load it with `find` when a callback needs the rest.
 
-Every callback in the table fires on both engines. A callback declared as a
-*method name* runs on the bytecode VM in production; a **closure-form**
-callback (`before_save do … end`) runs on the tree-walking interpreter, because
-it needs the scope it was declared in. The handler falls back automatically and
-before any write happens, so the only difference is speed — the callbacks
-themselves, and their ordering, are identical either way.
+Every callback runs on the bytecode VM, in development as in production. A
+**closure-form** callback (`before_save do … end`) runs in the scope it was
+declared in, as a callback declared by *method name* runs as a method of the
+record.
 
 On hard deletes, [`dependent:` cascades](#cascade-deletes) run between
 `before_delete` and the owner row's removal — a `before_delete` veto skips

@@ -21,8 +21,8 @@
 //! published when the record is next saved, so an aggregate method that
 //! raises an event before a refused save publishes nothing.
 //!
-//! Block handlers come from application files (`app/subscribers/`), which
-//! the tree-walker loads, so they are `Function`s this module runs itself.
+//! A block handler is a VM closure, or a tree `Function`; this module calls
+//! either on the VM.
 
 use std::cell::RefCell;
 use std::rc::Rc;

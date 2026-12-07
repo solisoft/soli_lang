@@ -253,7 +253,7 @@ Order.states()   # ["Pending", "Paid", "Shipped", "Delivered", "Cancelled"]</cod
             Production note
         </h4>
         <p class="text-amber-200/80 text-sm">
-            Under the production VM, event methods run on the bytecode path. A <code class="text-cyan-400">guard</code>, a <code class="text-cyan-400">before_transition</code> and an <code class="text-cyan-400">after_transition</code> are closures of the model's body: they run on the interpreter, in the scope they were declared in, and the rest of the handler stays on the VM. Behavior is identical in development and production. <code class="text-cyan-400">pay!</code> saves through <code class="text-cyan-400">save</code>, so the model's callbacks run.
+            Event methods, guards, <code class="text-cyan-400">before_transition</code> and <code class="text-cyan-400">after_transition</code> run on the bytecode VM, the guards and transition blocks in the scope of the model's body they were declared in. Behavior is identical in development and production. <code class="text-cyan-400">pay!</code> saves through <code class="text-cyan-400">save</code>, so the model's callbacks run.
         </p>
     </div>
 

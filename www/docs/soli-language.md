@@ -63,9 +63,6 @@ soli hello.sl one two
 # Or start it with #!/usr/bin/env soli, chmod +x it, and run it directly
 ./hello.sl one two
 
-# Run it on the tree-walking interpreter instead of the VM
-soli --tree hello.sl
-
 # Build one executable that runs it (--thin: a few KB, runs with the installed soli)
 soli build hello.sl
 
@@ -81,22 +78,16 @@ soli lint src/         # lint a directory
 soli lint app/main.sl  # lint a single file
 ```
 
-A script runs on the bytecode VM, the engine `soli serve` uses in production, unless it needs the
-tree-walking interpreter: it declares a model with its DSL (`validates`, `before_save`,
-`state_machine`, …), or it reads a builtin with no parameter without parentheses
-(`x = session_id`), which the interpreter calls and the VM would not. A bare `clock` runs on the
-VM. That is decided before the first line runs. `--tree` forces the interpreter, `--vm` the VM, and
-`SOLI_ENGINE_LOG=1` prints which one runs and why (see
-[Configuration](configuration.md#script-engine)). `soli test`, the REPL and `soli serve --dev` use
-the interpreter.
+A script runs on the bytecode VM, the engine `soli serve` uses in production; so do `soli test`, the
+REPL and `soli serve --dev`. A script the VM cannot compile stops with the compile error before its
+first line runs. The tree-walking interpreter was removed in 3.2: `--tree` is still accepted, says
+so and runs on the VM (see [Configuration](configuration.md#script-engine)).
 
-Errors read the same on both engines, at the same `line:column`, and a function's declared return
-type is checked on both, methods and lambdas included (`function 'f' expected to return Int, got
-null`; `soli serve` in production runs apps without that check, as it always has). One difference you may meet: on the
-VM, a variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
-a function when the branch did not run — where the interpreter raises *Undefined variable*. The
-type checker refuses that read either way, so it only shows under `--no-type-check`; `soli serve`
-has always behaved like the VM here.
+A function's declared return type is checked, methods and lambdas included (`function 'f' expected
+to return Int, got null`; `soli serve` in production runs apps without that check, as it always
+has). A variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
+a function when the branch did not run. The type checker refuses that read, so it only shows under
+`--no-type-check`.
 
 ---
 

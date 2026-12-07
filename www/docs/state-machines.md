@@ -178,4 +178,4 @@ The machine is validated when the model loads (at server boot, and under `soli t
 
 ## Production Note
 
-Under the production VM, event methods run on the bytecode path. A `guard`, a `before_transition` and an `after_transition` are closures of the model's body: they run on the interpreter, in the scope they were declared in, and the rest of the handler stays on the VM. Behavior is identical in development and production. `pay!` saves through `save`, so the model's callbacks run.
+Event methods, guards, `before_transition` and `after_transition` run on the bytecode VM, the guards and transition blocks in the scope of the model's body they were declared in. Behavior is identical in development and production. `pay!` saves through `save`, so the model's callbacks run.
