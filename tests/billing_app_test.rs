@@ -135,6 +135,12 @@ fn its_specs_pass_on_both_engines() -> TestResult {
             .current_dir(dir.path())
             .env("NO_COLOR", "1")
             .env_remove("STRIPE_SECRET_KEY")
+            // A SQLite app: the runner must not reset a SoliDB test database,
+            // which CI's SOLI_REQUIRE_DB=1 turns into a failure once no
+            // SoliDB answers at the address .env.test does not name.
+            .env_remove("SOLI_REQUIRE_DB")
+            .env_remove("SOLI_REQUIRE")
+            .env_remove("SOLI_TEST_SOLIDB_HOST")
             .output()?;
         let text = format!(
             "{}{}",

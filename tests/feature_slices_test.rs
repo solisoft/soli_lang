@@ -290,6 +290,12 @@ fn soli_test_runs_the_specs_of_the_slices() -> TestResult {
             .arg("--no-coverage")
             .current_dir(root)
             .env("NO_COLOR", "1")
+            // A SQLite app: the runner must not reset a SoliDB test database,
+            // which CI's SOLI_REQUIRE_DB=1 turns into a failure once no
+            // SoliDB answers at the address .env.test does not name.
+            .env_remove("SOLI_REQUIRE_DB")
+            .env_remove("SOLI_REQUIRE")
+            .env_remove("SOLI_TEST_SOLIDB_HOST")
             .output()?;
         let text = format!(
             "{}{}",
