@@ -367,6 +367,12 @@ receipt_job.sl                # loads with the jobs
 ledger.sl                     # calls subscribe(…): loads with the subscribers
 pay_invoice_spec.sl           # never loaded by the server; run by soli test</code></pre>
     <p class="text-gray-400 mb-4">
+        <code class="text-amber-400">soli generate feature billing/pay_invoice</code> writes a slice to start from: the use case (<code class="text-amber-400">Billing::PayInvoice.call</code>),
+        its controller (<code class="text-amber-400">Billing::PayInvoiceController</code>, <code class="text-amber-400">POST /billing/pay_invoice</code>) and its spec, and adds the route to
+        <code class="text-amber-400">config/routes.sl</code>. Under <code class="text-amber-400">soli serve --dev</code>, <code class="text-amber-400">/__soli/tests</code> lists the slices&rsquo; specs, and a slice&rsquo;s
+        feature page shows its files and its routes.
+    </p>
+    <p class="text-gray-400 mb-4">
         A slice&rsquo;s controller is named by its class, not its folder: <code class="text-amber-400">Billing::PayInvoiceController</code>
         is <code class="text-amber-400">billing/pay_invoice</code>, so <code class="text-amber-400">config/routes.sl</code> routes to it with
         <code class="text-amber-400">post("/invoices/:id/pay", "billing/pay_invoice#create")</code>. Its file must declare a class ending in

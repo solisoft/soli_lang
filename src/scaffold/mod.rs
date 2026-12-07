@@ -12,6 +12,7 @@ pub mod component_generator;
 pub mod controller_generator;
 pub mod devices_generator;
 pub mod engine;
+pub mod feature_generator;
 pub mod mailer_generator;
 pub mod migration_generator;
 pub mod model_generator;
@@ -268,6 +269,7 @@ pub use client_generator::{
 pub use component_generator::create_component;
 pub use devices_generator::{create_devices, print_devices_success_message};
 pub use engine::create_engine;
+pub use feature_generator::create_feature;
 pub use mailer_generator::create_mailer;
 pub use oauth_generator::create_oauth;
 pub use offline_generator::{create_offline, print_offline_success_message};

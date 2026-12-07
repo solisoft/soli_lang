@@ -1047,6 +1047,13 @@ pub fn run_generate_oauth(provider: &str, folder: &str) {
     }
 }
 
+pub fn run_generate_feature(name: &str, folder: &str) {
+    if let Err(e) = solilang::scaffold::create_feature(folder, name) {
+        eprintln!("Error: {}", e);
+        process::exit(1);
+    }
+}
+
 pub fn run_generate_mailer(name: &str, actions: &[String], folder: &str) {
     match solilang::scaffold::create_mailer(folder, name, actions) {
         Ok(()) => {}

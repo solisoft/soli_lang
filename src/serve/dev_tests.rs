@@ -206,6 +206,8 @@ fn outline_file(root: &Path, path: &Path) -> Result<Vec<Group>, String> {
 fn outline(root: &Path) -> (Vec<Group>, Vec<String>) {
     let mut files = Vec::new();
     spec_files(&root.join("tests"), &mut files);
+    // The specs of the feature slices, which `soli test` runs too.
+    spec_files(&root.join("app").join("features"), &mut files);
     let mut groups = Vec::new();
     let mut problems = Vec::new();
     let mut cache = OUTLINES
@@ -454,7 +456,10 @@ const SHOWN: usize = 200;
 /// a file right in `tests/`, the first word of its name (`dossier_fees_spec.sl`
 /// is with the other `dossier_` files).
 fn theme_of(file: &str) -> String {
-    let inner = file.strip_prefix("tests/").unwrap_or(file);
+    let inner = file
+        .strip_prefix("tests/")
+        .or_else(|| file.strip_prefix("app/"))
+        .unwrap_or(file);
     match inner.rsplit_once('/') {
         Some((folder, _)) => folder.to_string(),
         None => {
@@ -931,6 +936,9 @@ fn feature_page(root: &Path, file: &str, name: &str) -> String {
         html_escape(&group.file),
         replay_form(&group.file, &group.name, "Replay all", false, false)
     ));
+    if let Some(slice) = slice_html(root, &group.file) {
+        body.push_str(&slice);
+    }
     body.push_str("<div class=\"diagram\">");
     body.push_str(&test_report::feature_svg(&group.name, &refs));
     body.push_str("</div>");
@@ -968,6 +976,64 @@ merge request or a wiki page: GitHub and GitLab draw a <code>```mermaid</code> b
         html_escape(&mermaid)
     ));
     operator_shell::page(Section::Tests, &group.name, INTRO, &body)
+}
+
+/// A spec of `app/features/`: its slice's files and the routes to the
+/// slice's controller (read from `config/routes.sl` by the controller's
+/// key). `None` for a spec of `tests/`.
+fn slice_html(root: &Path, spec: &str) -> Option<String> {
+    let folder = Path::new(spec).parent()?;
+    if !folder.starts_with("app/features") {
+        return None;
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(folder))
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let mut keys = Vec::new();
+    let mut items = String::new();
+    for path in &files {
+        let name = path.file_name()?.to_string_lossy().to_string();
+        let role = if name.ends_with("_spec.sl") {
+            "spec"
+        } else if name.ends_with("_controller.sl") {
+            if let Ok(key) = crate::serve::feature_controller_key(path) {
+                keys.push(key);
+            }
+            "controller"
+        } else if name.ends_with("_job.sl") {
+            "job"
+        } else if name.ends_with(".sl") {
+            "code"
+        } else {
+            "file"
+        };
+        items.push_str(&format!(
+            "<li><code>{}</code> <span class=\"muted\">{role}</span></li>",
+            html_escape(&name)
+        ));
+    }
+    let routes: Vec<String> = std::fs::read_to_string(root.join("config/routes.sl"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.starts_with('#') && keys.iter().any(|key| line.contains(&format!("\"{key}#")))
+        })
+        .map(|line| format!("<li><code>{}</code></li>", html_escape(line)))
+        .collect();
+    let routes = if routes.is_empty() {
+        "<p class=\"muted\">No route in <code>config/routes.sl</code> names its controller.</p>"
+            .to_string()
+    } else {
+        format!("<ul>{}</ul>", routes.join(""))
+    };
+    Some(format!(
+        "<h3>Slice <code>{}</code></h3><ul>{items}</ul><h3>Routes</h3>{routes}",
+        html_escape(&folder.to_string_lossy().replace('\\', "/"))
+    ))
 }
 
 // --- replays -------------------------------------------------------------
@@ -1363,6 +1429,57 @@ mod tests {
         assert_eq!(theme_of("tests/owner_spec.sl"), "owner");
         assert_eq!(theme_of("tests/browser/login_spec.sl"), "browser");
         assert_eq!(theme_of("tests/models/admin/role_spec.sl"), "models/admin");
+        assert_eq!(
+            theme_of("app/features/billing/pay_invoice/pay_invoice_spec.sl"),
+            "features/billing/pay_invoice"
+        );
+    }
+
+    /// A spec of a slice shows the slice's files and the route to its
+    /// controller, found by the controller's class; a spec of `tests/` none.
+    #[test]
+    fn a_slice_spec_shows_its_files_and_route() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let slice = root.join("app/features/billing/pay_invoice");
+        std::fs::create_dir_all(&slice)?;
+        std::fs::create_dir_all(root.join("config"))?;
+        std::fs::write(
+            slice.join("pay_invoice.sl"),
+            "module Billing\n  class PayInvoice\n  end\nend\n",
+        )?;
+        std::fs::write(
+            slice.join("pay_invoice_controller.sl"),
+            "module Billing\n  class PayInvoiceController < Controller\n  end\nend\n",
+        )?;
+        std::fs::write(
+            slice.join("pay_invoice_spec.sl"),
+            "feature(\"Pay\") do\nend\n",
+        )?;
+        std::fs::write(
+            root.join("config/routes.sl"),
+            "get(\"/\", \"home#index\")\n# billing/pay_invoice#create\npost(\"/billing/pay_invoice\", \"billing/pay_invoice#create\")\n",
+        )?;
+        let html = slice_html(root, "app/features/billing/pay_invoice/pay_invoice_spec.sl")
+            .ok_or("no slice section")?;
+        assert!(
+            html.contains(
+                "<code>pay_invoice_controller.sl</code> <span class=\"muted\">controller</span>"
+            ),
+            "{html}"
+        );
+        assert!(
+            html.contains("<code>pay_invoice.sl</code> <span class=\"muted\">code</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("post(&quot;/billing/pay_invoice&quot;"),
+            "{html}"
+        );
+        assert!(!html.contains("home#index"), "{html}");
+        assert!(!html.contains("# billing"), "{html}");
+        assert!(slice_html(root, "tests/home_spec.sl").is_none());
+        Ok(())
     }
 
     #[test]

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **`soli generate feature billing/pay_invoice`** writes a feature slice to start from: `app/features/billing/pay_invoice/` with the use case (`Billing::PayInvoice.call`), its controller (`Billing::PayInvoiceController`, `POST /billing/pay_invoice`) and its spec (`feature` / `scenario`), and adds the route to `config/routes.sl`. The leading segments are the bounded context (`billing/refunds/issue_credit` → `Billing::Refunds::IssueCredit`). The output passes `soli fmt`, `soli lint` and `soli check`, and its spec passes in a fresh app. (#1297)
+- **`/__soli/tests` lists the specs of `app/features/`**, grouped under their slice, and a slice's feature page shows the slice's files (use case, controller, job, spec) and the routes of `config/routes.sl` that name its controller. (#1297)
+
 ## [3.2.0] - 2026-12-07
 
 ### Added

@@ -40,6 +40,7 @@ with no argument for the real list.
 | Migration | `soli db:migrate generate create_posts` |
 | Seed | `soli db:seed generate demo_posts` |
 | View component | `soli generate component post_card` |
+| Feature slice (use case, controller, spec, route) in `app/features/` | `soli generate feature billing/pay_invoice` |
 | A model, controller or spec alone | write it by hand, next to the existing ones |
 
 - `soli generate` writes into the **nearest project above the cwd**. Never run

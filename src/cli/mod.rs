@@ -100,6 +100,7 @@ pub fn run() {
         Command::GenerateOauth { provider, folder } => {
             commands::run_generate_oauth(provider, folder)
         }
+        Command::GenerateFeature { name, folder } => commands::run_generate_feature(name, folder),
         Command::GenerateMailer {
             name,
             actions,

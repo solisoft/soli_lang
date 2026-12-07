@@ -146,6 +146,13 @@ app/features/billing/pay_invoice/
 └── pay_invoice_spec.sl           # never loaded by the server; run by soli test
 ```
 
+`soli generate feature billing/pay_invoice` writes a slice to start from:
+the use case (`Billing::PayInvoice.call`), its controller
+(`Billing::PayInvoiceController`, `POST /billing/pay_invoice`) and its spec,
+and adds the route to `config/routes.sl`. Under `soli serve --dev`,
+`/__soli/tests` lists the slices' specs, and a slice's feature page shows its
+files and its routes.
+
 A slice's controller is named by its class, not its folder:
 `Billing::PayInvoiceController` is `billing/pay_invoice`, so
 `config/routes.sl` routes to it with

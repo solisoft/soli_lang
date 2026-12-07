@@ -145,6 +145,13 @@ pub enum Command {
         actions: Vec<String>,
         folder: String,
     },
+    /// `soli generate feature <context/use_case> [folder]` — a feature slice:
+    /// app/features/<context>/<use_case>/ with the use case, its controller
+    /// and its spec, and the route in config/routes.sl.
+    GenerateFeature {
+        name: String,
+        folder: String,
+    },
     /// `soli generate component <name> [--class] [folder]` — scaffold a view component
     /// (app/views/components/<name>.html.slv).
     GenerateComponent {
@@ -837,6 +844,7 @@ pub fn print_usage() {
     eprintln!(
         "       soli generate oauth <apple|github|google|gitlab|discord|linkedin|microsoft> [folder]"
     );
+    eprintln!("       soli generate feature <context/use_case> [folder]");
     eprintln!("       soli generate component <name> [folder]");
     eprintln!("       soli generate devices [folder]");
     eprintln!("       soli generate client <android|ios|linux|windows> [--url URL] [--package ID] [--scheme S] [--fcm] [folder]");
@@ -1420,6 +1428,23 @@ pub fn parse_args() -> Options {
                             actions,
                             folder,
                         };
+                        return options;
+                    }
+                    "feature" => {
+                        i += 1;
+                        if i >= args.len() {
+                            eprintln!("generate feature requires context/use_case (e.g. billing/pay_invoice)");
+                            print_usage();
+                            process::exit(64);
+                        }
+                        let name = args[i].clone();
+                        i += 1;
+                        let folder = if i < args.len() && !args[i].starts_with('-') {
+                            args[i].clone()
+                        } else {
+                            ".".to_string()
+                        };
+                        options.command = Command::GenerateFeature { name, folder };
                         return options;
                     }
                     "component" => {
