@@ -481,10 +481,11 @@ mod tests {
     fn the_scaffold_helpers_run_on_the_view_vm() {
         let env = builtins_env();
         let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
-        let helpers = define_helpers(
-            include_str!("../scaffold/templates/application_helper.sl"),
-            &env,
-        );
+        // A Windows checkout gives the file CRLF line ends: the spans in the
+        // oracle's key would move, and its answer would not be found.
+        let source =
+            include_str!("../scaffold/templates/application_helper.sl").replace("\r\n", "\n");
+        let helpers = define_helpers(&source, &env);
         let s = |text: &str| Value::str(text);
         let cases: &[(&str, Vec<Value>)] = &[
             ("link_to", vec![s("Posts <all>"), s("/posts?a=1&b=2")]),
