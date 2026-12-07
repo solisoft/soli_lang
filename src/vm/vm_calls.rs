@@ -3180,9 +3180,17 @@ impl Vm {
                     // (`bind_native_static_to_model_class`), and a static
                     // field of the same name is read first, as
                     // `op_get_property` orders them: both stay on that path.
+                    // Except a controller's hook declaration: a bare
+                    // `this.before_action = fn(req) { … }` leaves a field of
+                    // that name, and the `this.before_action(:show) = fn …`
+                    // after it must still reach the no-op native, not call
+                    // the first hook with the action names.
                     let native = class.find_native_static_method(name);
                     if let Some(native) = &native {
-                        if !is_model && !class.static_fields.borrow().contains_key(name) {
+                        if !is_model
+                            && (is_hook_declaration(native)
+                                || !class.static_fields.borrow().contains_key(name))
+                        {
                             let native = (**native).clone();
                             let span = self.current_span();
                             self.stack[receiver_idx] = Value::NativeFunction(native.clone());
@@ -4893,6 +4901,15 @@ result = [defined("Widget"), const_get("Widget") == Widget]
         assert_eq!(result.to_string(), "[true, true]");
         assert_eq!(calls, 0, "an intercepted native took the plain path");
     }
+}
+
+/// `Controller.before_action` / `after_action`: a declaration the registry
+/// reads from the source, a no-op when the static block runs.
+fn is_hook_declaration(native: &NativeFunction) -> bool {
+    matches!(
+        native.name.as_str(),
+        "Controller.before_action" | "Controller.after_action"
+    )
 }
 
 #[cfg(test)]

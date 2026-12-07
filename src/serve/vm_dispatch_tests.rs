@@ -461,3 +461,32 @@ fn labelled_and_cached_calls_reach_the_subclass_override() {
         );
     }
 }
+
+/// A bare `this.before_action = fn(req) { … }` leaves a static field of that
+/// name; the `this.before_action(:create, :answer) = fn …` after it is the
+/// call `before_action(:create, :answer, fn)`, which must reach the
+/// controller's no-op declaration and not the stored one-argument hook
+/// (bonfire's `CheckinsController` stopped the boot with "expected 1, got 3").
+const HOOKS: &str = r#"
+class CheckinsController < Controller
+  static {
+    this.before_action = fn(req) { req }
+    this.before_action(:create, :answer) = fn(req) { req }
+    this.after_action = fn(req, response) { response }
+    this.after_action(:create) = fn(req, response) { response }
+  }
+
+  def index
+    "listed"
+  end
+end
+"#;
+
+#[test]
+fn a_bare_hook_then_hooks_for_some_actions_load_and_serve() {
+    let mut app = ServedApp::load(HOOKS);
+    assert_eq!(
+        app.call("CheckinsController", "index"),
+        Value::String("listed".into())
+    );
+}
