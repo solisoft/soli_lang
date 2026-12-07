@@ -336,6 +336,7 @@ soli serve . --dev</code></pre>
 ├── app/
 │   ├── controllers/      # Request handlers
 │   │   └── home_controller.sl
+│   ├── features/          # One folder per use case (optional)
 │   ├── jobs/              # Background jobs
 │   ├── middleware/        # Request interceptors
 │   ├── views/             # HTML templates
@@ -352,6 +353,31 @@ soli serve . --dev</code></pre>
 ├── public/
 │   └── css/               # Compiled CSS output
 └── soli.toml              # Project manifest (no package.json, no npm)</code></pre>
+
+    <h3 id="feature-slices" class="text-xl font-semibold text-white mb-4 mt-8 scroll-mt-24">Feature slices</h3>
+    <p class="text-gray-400 mb-4">
+        <code class="text-amber-400">app/features/</code> holds one folder per use case, with every file it needs side by side:
+        its models and value objects, the service that carries it out, its controller, its job, its subscribers and its spec.
+        The server loads each file by its name, as it does elsewhere:
+    </p>
+    <pre data-filename="app/features/billing/pay_invoice/"><code class="language-text text-sm">invoice.sl                    # loads with the models
+pay_invoice.sl                # a service: loads with the models
+pay_invoice_controller.sl     # loads with the controllers
+receipt_job.sl                # loads with the jobs
+ledger.sl                     # calls subscribe(…): loads with the subscribers
+pay_invoice_spec.sl           # never loaded by the server; run by soli test</code></pre>
+    <p class="text-gray-400 mb-4">
+        A slice&rsquo;s controller is named by its class, not its folder: <code class="text-amber-400">Billing::PayInvoiceController</code>
+        is <code class="text-amber-400">billing/pay_invoice</code>, so <code class="text-amber-400">config/routes.sl</code> routes to it with
+        <code class="text-amber-400">post("/invoices/:id/pay", "billing/pay_invoice#create")</code>. Its file must declare a class ending in
+        <code class="text-amber-400">Controller</code>, or the server refuses to boot.
+    </p>
+    <p class="text-gray-400 mb-12">
+        <code class="text-amber-400">soli test</code> with no path runs <code class="text-amber-400">tests/</code> and the
+        <code class="text-amber-400">*_spec.sl</code> of <code class="text-amber-400">app/features/</code>;
+        <code class="text-amber-400">soli test app/features</code> runs only the slices&rsquo; specs. The classic folders keep working beside it:
+        a slice may extend <code class="text-amber-400">ApplicationController</code> or use any model of <code class="text-amber-400">app/models/</code>.
+    </p>
 
     <h2 class="text-2xl font-bold text-white mb-6">Quick Example</h2>
     <p class="text-gray-400 mb-6">Here's how the pieces fit together in a simple Soli application:</p>

@@ -492,6 +492,19 @@ fn resolve_app_dir(test_path: &Path, is_file: bool) -> PathBuf {
     if let Some(root) = start.and_then(find_app_root) {
         return root;
     }
+    // A spec in a slice (`app/features/billing/pay/pay_spec.sl`, or `soli
+    // test app/features`): the root is the parent of its `app/`, however deep.
+    if let Some(root) = test_path
+        .ancestors()
+        .find(|dir| dir.file_name().is_some_and(|name| name == "app"))
+        .and_then(Path::parent)
+    {
+        return if root.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            root.to_path_buf()
+        };
+    }
 
     let parent_chain = if is_file {
         test_path.parent().and_then(|p| p.parent())
@@ -539,9 +552,7 @@ pub fn run_test(
     known_failures: Option<&str>,
 ) {
     let test_paths: Vec<PathBuf> = if paths.is_empty() {
-        vec![std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join("tests")]
+        default_test_paths(&std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     } else {
         paths.iter().map(PathBuf::from).collect()
     };
@@ -674,7 +685,11 @@ pub fn run_test(
         if p.is_file() {
             test_files.push(p.clone());
         } else {
-            test_files.extend(collect_test_files(p));
+            test_files.extend(
+                collect_test_files(p)
+                    .into_iter()
+                    .filter(|file| is_spec_file(file, &app_dir)),
+            );
         }
     }
     // De-duplicate in case overlapping paths were passed (e.g. `tests/` and
@@ -756,14 +771,22 @@ pub fn run_test(
         "policies",
         "services",
         "mailers",
+        // `app/features/`, one folder per use case, splits by file name as
+        // the server loads it (`feature_files`): its model-like files after
+        // the mailers, its jobs after `app/jobs/`, its subscribers last.
+        "features",
         "controllers",
+        "features:controllers",
         "helpers",
         "middleware",
         "jobs",
+        "features:jobs",
         "subscribers",
+        "features:subscribers",
     ] {
+        let features = sub.starts_with("features");
         let dir = app_dir.join("app").join(sub);
-        if !dir.is_dir() {
+        if !features && !dir.is_dir() {
             continue;
         }
         // The framework's upload prelude (`AttachmentsController`, the
@@ -784,10 +807,17 @@ pub fn run_test(
         // order put `account_controller.sl` (`< AccountDashboardController`)
         // before `account/dashboard_controller.sl`, and every spec of the
         // app failed with "Undefined variable 'AccountDashboardController'".
-        let files = if sub == "controllers" {
-            solilang::serve::controller_load_order(&dir)
-        } else {
-            solilang::serve::sl_load_order(&dir)
+        let files = match sub {
+            "controllers" => solilang::serve::controller_load_order(&dir),
+            "features" => solilang::serve::feature_files(&app_dir.join("app")).code,
+            "features:controllers" => {
+                solilang::serve::feature_files(&app_dir.join("app")).controllers
+            }
+            "features:jobs" => solilang::serve::feature_files(&app_dir.join("app")).jobs,
+            "features:subscribers" => {
+                solilang::serve::feature_files(&app_dir.join("app")).subscribers
+            }
+            _ => solilang::serve::sl_load_order(&dir),
         };
         for path in files {
             if let Ok(content) = fs::read_to_string(&path) {
@@ -796,7 +826,7 @@ pub fn run_test(
                 // like a helper's — unless one is named after the test DSL: a
                 // function-style `def delete(req)` loaded here would replace
                 // the spec's own `delete("/posts/1")`. Such a file stays out.
-                if sub == "controllers" && redefines_builtin(&content) {
+                if sub.ends_with("controllers") && redefines_builtin(&content) {
                     continue;
                 }
                 let absolute = solilang::coverage::coverage_path_key(&path);
@@ -851,7 +881,10 @@ pub fn run_test(
     // isolation: tests on worker `i` write to `{base}_w{i}` and hit
     // `127.0.0.1:{port_i}`, so concurrent workers don't trample each
     // other's rows or sessions.
-    let needs_test_server = app_dir.join("app").join("controllers").is_dir();
+    let needs_test_server = app_dir.join("app").join("controllers").is_dir()
+        || !solilang::serve::feature_files(&app_dir.join("app"))
+            .controllers
+            .is_empty();
 
     // Spawning a `soli serve` subprocess per worker is the dominant cost
     // when controllers are present: 8 parallel boots take ~12× a single
@@ -3191,6 +3224,41 @@ fn create_test_database(
     Ok(())
 }
 
+/// What `soli test` runs with no path: `tests/`, and the specs that live in
+/// the slices of `app/features/` beside the code they test. `tests/` alone
+/// when neither exists, so the error names the usual folder.
+fn default_test_paths(root: &Path) -> Vec<PathBuf> {
+    let tests = root.join("tests");
+    let features = root.join("app").join("features");
+    let mut paths = Vec::new();
+    if tests.exists() || !features.is_dir() {
+        paths.push(tests);
+    }
+    if features.is_dir() {
+        paths.push(features);
+    }
+    paths
+}
+
+/// Whether a file found under a directory `soli test` was given is a spec.
+/// Under `tests/` every `.sl` is one; under the application's `app/`
+/// (`soli test app/features`) only a `*_spec.sl` is — the models, handlers
+/// and jobs beside it are what it tests.
+fn is_spec_file(file: &Path, app_dir: &Path) -> bool {
+    let app = app_dir.join("app");
+    let inside_app = file.starts_with(&app)
+        || file
+            .canonicalize()
+            .ok()
+            .zip(app.canonicalize().ok())
+            .is_some_and(|(file, app)| file.starts_with(app));
+    !inside_app
+        || file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.ends_with("_spec.sl"))
+}
+
 pub fn collect_test_files(dir: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
 
@@ -3764,6 +3832,21 @@ mod tests {
             resolve_app_dir(&root.join("tests/browser/home_spec.sl"), true),
             root
         );
+    }
+
+    /// A spec in a slice of `app/features/` belongs to the app above `app/`,
+    /// marker or not.
+    #[test]
+    fn resolve_app_dir_finds_the_root_above_a_slice() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("app/features/billing/pay"))?;
+        assert_eq!(resolve_app_dir(&root.join("app/features"), false), root);
+        assert_eq!(
+            resolve_app_dir(&root.join("app/features/billing/pay/pay_spec.sl"), true),
+            root
+        );
+        Ok(())
     }
 
     /// The layouts that already worked keep working, now for a better reason.

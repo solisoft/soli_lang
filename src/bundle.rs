@@ -278,27 +278,43 @@ impl BundleBuilder {
 
             // The controller registry (actions, before/after hooks, layouts)
             // is scraped from source text at boot — precompute it.
-            if let Some(rel) = path.strip_prefix("app/controllers/") {
-                let stem = rel.trim_end_matches(".sl");
-                let file_name = stem.rsplit('/').next().unwrap_or(stem);
-                if file_name.ends_with("_controller") {
-                    let route_key = {
+            // A slice's controller (`app/features/…`) is keyed by its class,
+            // as `soli serve` keys it: without this its hooks — its guards —
+            // were missing from a protected bundle.
+            let slice_controller =
+                path.starts_with("app/features/") && path.ends_with("_controller.sl");
+            let found = if slice_controller {
+                let file_name = path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&path)
+                    .trim_end_matches(".sl");
+                let route_key = crate::serve::app_loader::feature_controller_key_of(&program)
+                    .ok_or_else(|| format!("{}: declares no `…Controller` class", path))?;
+                Some((file_name.to_string(), route_key))
+            } else {
+                path.strip_prefix("app/controllers/").and_then(|rel| {
+                    let stem = rel.trim_end_matches(".sl");
+                    let file_name = stem.rsplit('/').next().unwrap_or(stem);
+                    file_name.ends_with("_controller").then(|| {
                         let mut segments: Vec<&str> = stem.split('/').collect();
                         if let Some(last) = segments.last_mut() {
                             *last = last.strip_suffix("_controller").unwrap_or(last);
                         }
-                        segments.join("/")
-                    };
-                    let (info, parent) =
-                        crate::interpreter::builtins::controller::registry::parse_controller_source(
-                            &source, file_name, &route_key,
-                        )
-                        .map_err(|e| format!("{}: {}", path, e))?;
-                    if let Some(parent) = parent {
-                        meta.controller_superclasses.insert(route_key, parent);
-                    }
-                    meta.controllers.push(info);
+                        (file_name.to_string(), segments.join("/"))
+                    })
+                })
+            };
+            if let Some((file_name, route_key)) = found {
+                let (info, parent) =
+                    crate::interpreter::builtins::controller::registry::parse_controller_source(
+                        &source, &file_name, &route_key,
+                    )
+                    .map_err(|e| format!("{}: {}", path, e))?;
+                if let Some(parent) = parent {
+                    meta.controller_superclasses.insert(route_key, parent);
                 }
+                meta.controllers.push(info);
             }
 
             entries.insert(path, serialize_program(&program)?);
@@ -984,6 +1000,39 @@ mod tests {
         blob[5] = AST_FORMAT_VERSION + 1;
         let err = deserialize_program(&blob).unwrap_err();
         assert!(err.contains("rebuild the bundle"), "got: {err}");
+    }
+
+    /// A slice's controller keeps its hooks in a protected bundle, under the
+    /// route key its class gives it, as `soli serve` keys it.
+    #[test]
+    fn build_protected_keys_a_slice_controller_by_its_class() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let slice = dir.path().join("app/features/billing/paying");
+        fs::create_dir_all(&slice).map_err(|e| e.to_string())?;
+        fs::write(
+            slice.join("pay_invoice_controller.sl"),
+            "module Billing\n  class PayInvoiceController < Controller\n    static {\n      \
+             this.before_action = fn(req) { req }\n    }\n\n    \
+             # POST /pay\n    def create(req)\n      \"paid\"\n    end\n  end\nend\n",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let bundle = BundleBuilder::build_protected(dir.path())?;
+        let reader = BundleReader::new(&bundle)?;
+        let (_, meta_bytes) = reader
+            .entries()
+            .iter()
+            .find(|(p, _)| p == BUNDLE_META_ENTRY)
+            .cloned()
+            .ok_or("no meta entry")?;
+        let meta: BundleMeta = serde_json::from_slice(meta_bytes).map_err(|e| e.to_string())?;
+        let [info] = meta.controllers.as_slice() else {
+            return Err(format!("controllers: {:?}", meta.controllers.len()));
+        };
+        assert_eq!(info.name, "PayInvoiceController");
+        assert_eq!(info.class_name, "billing/pay_invoice");
+        assert_eq!(info.before_actions.len(), 1);
+        Ok(())
     }
 
     #[test]

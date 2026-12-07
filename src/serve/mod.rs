@@ -145,7 +145,9 @@ pub mod websocket;
 
 // Modularized subcomponents
 pub mod app_loader;
-pub use app_loader::{controller_load_order, sl_load_order};
+pub use app_loader::{
+    controller_load_order, feature_controller_key, feature_files, sl_load_order, FeatureFiles,
+};
 pub use uploads_prelude::uploads_prelude_source;
 pub mod background_jobs;
 pub mod edge;
@@ -938,13 +940,16 @@ pub fn serve_folder_with_options_and_hooks(
     }
     boot_trace("mailers loaded");
 
-    // Load background-job classes (app/jobs/*_job.sl) before controllers so
-    // controllers can reference them. Worker 0 also syncs `static cron`
-    // declarations to SolidB.
+    // The model-like files of `app/features/` (one folder per use case),
+    // after the classic folders whose classes they use.
+    app_loader::load_feature_code(&mut interpreter, &app_dir)?;
+    boot_trace("features loaded");
+
+    // Load background-job classes (app/jobs/*_job.sl and the `*_job.sl` of
+    // app/features/) before controllers so controllers can reference them.
+    // Worker 0 also syncs `static cron` declarations to SolidB.
     let jobs_dir = app_dir.join("jobs");
-    if jobs_dir.exists() {
-        app_loader::load_jobs_in_worker(0, &mut interpreter, &jobs_dir, true);
-    }
+    app_loader::load_jobs_in_worker(0, &mut interpreter, &jobs_dir, true);
     boot_trace("jobs loaded");
     app_loader::load_subscribers(0, &mut interpreter, &app_dir);
 
@@ -988,6 +993,8 @@ pub fn serve_folder_with_options_and_hooks(
     for controller_path in &controller_files {
         load_controller(&mut interpreter, &controllers_dir, controller_path)?;
     }
+    // The slices' controllers, after the ones they may extend.
+    app_loader::load_feature_controllers(&mut interpreter, &app_dir)?;
     boot_trace("controllers loaded");
 
     // Mounted before the controllers are scanned: an engine's have hooks too.
@@ -2183,9 +2190,7 @@ fn worker_loop(
 
         if current_jobs != last_jobs_version {
             last_jobs_version = current_jobs;
-            if jobs_dir.exists() {
-                app_loader::load_jobs_in_worker(worker_id, interpreter, &jobs_dir, true);
-            }
+            app_loader::load_jobs_in_worker(worker_id, interpreter, &jobs_dir, true);
             if let Some(app_dir) = _models_dir.parent() {
                 app_loader::load_subscribers(worker_id, interpreter, app_dir);
             }

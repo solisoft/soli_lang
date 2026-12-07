@@ -264,6 +264,12 @@ fn build_job_interpreter(id: usize, interpreter: &mut Interpreter, config: &Pool
                 }
             }
         }
+        if let Err(e) = crate::serve::app_loader::load_feature_code(interpreter, parent) {
+            eprintln!(
+                "Background job worker {}: error loading features: {}",
+                id, e
+            );
+        }
     }
 
     if let Err(e) = uploads_prelude::define_uploads_prelude(interpreter) {
@@ -279,10 +285,8 @@ fn build_job_interpreter(id: usize, interpreter: &mut Interpreter, config: &Pool
     }
 
     // Job classes + `__soli_get_class`/callback prelude registration.
-    if config.jobs_dir.exists() {
-        // `false`: never sync `static cron` — web worker 0 already did.
-        load_jobs_in_worker(id, interpreter, &config.jobs_dir, false);
-    }
+    // `false`: never sync `static cron` — web worker 0 already did.
+    load_jobs_in_worker(id, interpreter, &config.jobs_dir, false);
     // A job that publishes an event reaches its subscribers.
     if let Some(app_dir) = config.models_dir.parent() {
         crate::serve::app_loader::load_subscribers(id, interpreter, app_dir);

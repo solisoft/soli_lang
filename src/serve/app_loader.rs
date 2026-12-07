@@ -297,13 +297,17 @@ pub(crate) fn load_jobs_in_worker(
     // never duplicate the cron registration the web pool already performed.
     sync_cron: bool,
 ) {
-    let job_files = match scan_jobs(jobs_dir) {
+    let mut job_files = match scan_jobs(jobs_dir) {
         Ok(files) => files,
         Err(e) => {
             eprintln!("Worker {}: Error scanning jobs directory: {}", worker_id, e);
             return;
         }
     };
+    // The `*_job.sl` files of `app/features/`, after `app/jobs/`.
+    if let Some(app_dir) = jobs_dir.parent() {
+        job_files.extend(feature_files(app_dir).jobs);
+    }
 
     // `static cron` schedules this loader upserts, written after the loop on a
     // thread of their own (see `sync_static_crons`).
@@ -548,6 +552,134 @@ fn collect_sl_files(dir: &Path, out: &mut Vec<(PathBuf, bool)>) -> Result<(), Ru
     Ok(())
 }
 
+/// The `.sl` files of `app/features/`, one folder per use case
+/// (`app/features/billing/pay_invoice/`), sorted by what loads them.
+///
+/// A slice holds every kind of file a use case needs, so the folder no longer
+/// says what a file is: its name does, as everywhere else in an application —
+/// `*_controller.sl` with the controllers, `*_job.sl` with the jobs,
+/// `*_spec.sl` with the specs (never loaded by the server). A file calling
+/// `subscribe(…)` at its top level registers subscribers, which run after
+/// the jobs they name. Everything else (models, value objects, services,
+/// policies, mailers) loads with the models, value objects and enums first,
+/// as [`sl_load_order`] does.
+#[derive(Debug, Default, PartialEq)]
+pub struct FeatureFiles {
+    pub code: Vec<PathBuf>,
+    pub controllers: Vec<PathBuf>,
+    pub jobs: Vec<PathBuf>,
+    pub subscribers: Vec<PathBuf>,
+}
+
+/// [`FeatureFiles`] of the application whose `app/` is `app_dir`: empty
+/// without `app/features/`, or when it cannot be read.
+pub fn feature_files(app_dir: &Path) -> FeatureFiles {
+    let dir = app_dir.join("features");
+    let mut out = FeatureFiles::default();
+    if !crate::platform::fs::is_dir(&dir) {
+        return out;
+    }
+    let mut files = Vec::new();
+    // ignored: an unreadable folder loads nothing, as for `app/models`.
+    let _ = collect_sl_files(&dir, &mut files);
+    let (first, rest): (Vec<_>, Vec<_>) = files.into_iter().partition(|(_, values)| *values);
+    for (path, _) in first.into_iter().chain(rest) {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with("_spec.sl") {
+            continue;
+        }
+        if name.ends_with("_controller.sl") {
+            out.controllers.push(path);
+        } else if name.ends_with("_job.sl") {
+            out.jobs.push(path);
+        } else if crate::platform::fs::read(&path).is_ok_and(|bytes| subscribes(&bytes)) {
+            out.subscribers.push(path);
+        } else {
+            out.code.push(path);
+        }
+    }
+    sort_controllers_by_dependency(&mut out.controllers);
+    out.jobs.sort();
+    out
+}
+
+/// The route key of a slice's controller, read from its class, since the
+/// slice's folder is named after the use case: `Billing::PayInvoiceController`
+/// → `billing/pay_invoice`, `InvoicesController` → `invoices` — the key under
+/// which `config/routes.sl` names it (`"billing/pay_invoice#create"`) and
+/// under which `app/controllers/billing/pay_invoice_controller.sl` would be
+/// found. An error names the file when it declares no `…Controller` class.
+pub fn feature_controller_key(path: &Path) -> Result<String, String> {
+    let program = parse_app_file(path).map_err(|e| format!("{}: {}", path.display(), e))?;
+    feature_controller_key_of(&program).ok_or_else(|| {
+        format!(
+            "{}: a controller in app/features/ declares a class named `…Controller`, which gives its route key",
+            path.display()
+        )
+    })
+}
+
+/// [`feature_controller_key`] of a parsed file — a protected bundle's build
+/// reads it from the source it is about to serialize.
+pub(crate) fn feature_controller_key_of(program: &crate::ast::Program) -> Option<String> {
+    fn find(class: &crate::ast::ClassDecl, modules: &mut Vec<String>) -> Option<String> {
+        if !class.is_module && class.name.ends_with("Controller") {
+            let stem = class.name.trim_end_matches("Controller");
+            let mut parts: Vec<String> = modules
+                .iter()
+                .map(|m| crate::interpreter::builtins::jobs::class_name_to_snake(m))
+                .collect();
+            parts.push(crate::interpreter::builtins::jobs::class_name_to_snake(
+                stem,
+            ));
+            return Some(parts.join("/"));
+        }
+        if class.is_module {
+            modules.push(class.name.clone());
+        }
+        let found = class
+            .nested_classes
+            .iter()
+            .find_map(|nested| find(nested, modules));
+        if class.is_module {
+            modules.pop();
+        }
+        found
+    }
+    program.statements.iter().find_map(|stmt| {
+        let mut stmt = stmt;
+        while let crate::ast::StmtKind::Export(inner) = &stmt.kind {
+            stmt = inner;
+        }
+        match &stmt.kind {
+            crate::ast::StmtKind::Class(class) => find(class, &mut Vec::new()),
+            _ => None,
+        }
+    })
+}
+
+/// Whether a file calls `subscribe(…)` at its top level (column 0) — a
+/// textual look, like [`declares_values`].
+fn subscribes(source: &[u8]) -> bool {
+    if crate::bundle::is_ast_blob(source) {
+        return false;
+    }
+    String::from_utf8_lossy(source)
+        .lines()
+        .any(|line| line.starts_with("subscribe(") || line.starts_with("subscribe "))
+}
+
+/// Run the model-like files of `app/features/` (see [`FeatureFiles::code`]).
+pub(crate) fn load_feature_code(
+    interpreter: &mut Interpreter,
+    app_dir: &Path,
+) -> Result<(), RuntimeError> {
+    for path in feature_files(app_dir).code {
+        execute_file(interpreter, &path)?;
+    }
+    Ok(())
+}
+
 /// Load all middleware files and register middleware functions.
 pub(crate) fn load_middleware(
     interpreter: &mut Interpreter,
@@ -628,6 +760,33 @@ pub(crate) fn load_controller(
     controller_path: &Path,
 ) -> Result<(), RuntimeError> {
     let controller_key = controller_key_from_path(controllers_dir, controller_path);
+    load_controller_keyed(interpreter, &controller_key, controller_path)
+}
+
+/// The controllers of the application's slices ([`FeatureFiles::controllers`]),
+/// each under the route key its class gives it
+/// ([`feature_controller_key`]), after `app/controllers/`.
+pub(crate) fn load_feature_controllers(
+    interpreter: &mut Interpreter,
+    app_dir: &Path,
+) -> Result<(), RuntimeError> {
+    for path in feature_files(app_dir).controllers {
+        let key = feature_controller_key(&path).map_err(|message| RuntimeError::General {
+            message,
+            span: Span::default(),
+        })?;
+        load_controller_keyed(interpreter, &key, &path)?;
+    }
+    Ok(())
+}
+
+/// [`load_controller`], under a route key already known.
+fn load_controller_keyed(
+    interpreter: &mut Interpreter,
+    controller_key: &str,
+    controller_path: &Path,
+) -> Result<(), RuntimeError> {
+    let controller_key = controller_key.to_string();
 
     // Derive routes from the controller (pass the full key so nested
     // controllers get a base path like `/admin/merchants`).
@@ -983,6 +1142,7 @@ pub(crate) fn load_controllers_in_worker(
     controllers_dir: &Path,
 ) {
     load_controller_files(worker_id, interpreter, controllers_dir);
+    load_feature_controllers_in_worker(worker_id, interpreter, controllers_dir);
     crate::serve::engine_loader::load_engines_in_worker(worker_id, interpreter);
 
     // Rescan controller metadata (before/after hooks, layout, inheritance) so
@@ -1059,50 +1219,64 @@ pub(crate) fn load_controller_files(
     sort_controllers_by_dependency(&mut controller_files);
 
     for path in &controller_files {
-        let load_ok = match execute_file(interpreter, path) {
-            Ok(()) => true,
-            Err(e) => {
-                eprintln!(
-                    "Worker {}: Error loading {}: {}",
-                    worker_id,
-                    path.display(),
-                    e
-                );
-                false
-            }
-        };
-
-        // Only register controller actions if the file loaded successfully.
-        // If execute_file failed, the environment may have stale functions
-        // from a previously loaded controller, leading to wrong handler registration.
-        if !load_ok {
-            continue;
-        }
-
-        // Also register controller actions in this worker (only for function-based controllers)
         let controller_key = controller_key_from_path(controllers_dir, path);
-        // Check if this is an OOP controller (class-based)
-        let is_oop_controller =
-            crate::serve::router::lookup_controller_class(&controller_key, |name| {
-                interpreter.environment.borrow().get(name)
-            })
-            .is_some();
+        load_worker_controller(worker_id, interpreter, &controller_key, path);
+    }
+}
 
-        // Only register actions for function-based controllers
-        // OOP controllers have their methods resolved at runtime
-        if !is_oop_controller {
-            let route_input = format!("{}_controller", controller_key);
-            let routes = derive_routes_for_file(path, &route_input).unwrap_or_default();
-            for route in routes {
-                if let Some(func_value) = interpreter.environment.borrow().get(&route.function_name)
-                {
-                    register_controller_action(
-                        &controller_key,
-                        &route.function_name,
-                        func_value.clone(),
-                    );
-                }
-            }
+/// One controller file in a worker, under `controller_key`: run it, then
+/// register the actions of a function-based controller (a class-based one
+/// has its methods resolved at request time). The worker's routes come from
+/// the boot thread, so none is registered here.
+fn load_worker_controller(
+    worker_id: usize,
+    interpreter: &mut Interpreter,
+    controller_key: &str,
+    path: &Path,
+) {
+    if let Err(e) = execute_file(interpreter, path) {
+        // Nothing registered: the environment may hold stale functions from
+        // a previous load, which would be registered as the wrong handlers.
+        eprintln!(
+            "Worker {}: Error loading {}: {}",
+            worker_id,
+            path.display(),
+            e
+        );
+        return;
+    }
+
+    let is_oop_controller = crate::serve::router::lookup_controller_class(controller_key, |name| {
+        interpreter.environment.borrow().get(name)
+    })
+    .is_some();
+    if is_oop_controller {
+        return;
+    }
+    let route_input = format!("{}_controller", controller_key);
+    let routes = derive_routes_for_file(path, &route_input).unwrap_or_default();
+    for route in routes {
+        if let Some(func_value) = interpreter.environment.borrow().get(&route.function_name) {
+            register_controller_action(controller_key, &route.function_name, func_value.clone());
+        }
+    }
+}
+
+/// The controllers of the application's slices, after `app/controllers/`
+/// (whose `ApplicationController` they may extend). A file whose route key
+/// cannot be read is reported and skipped.
+fn load_feature_controllers_in_worker(
+    worker_id: usize,
+    interpreter: &mut Interpreter,
+    controllers_dir: &Path,
+) {
+    let Some(app_dir) = controllers_dir.parent() else {
+        return;
+    };
+    for path in feature_files(app_dir).controllers {
+        match feature_controller_key(&path) {
+            Ok(key) => load_worker_controller(worker_id, interpreter, &key, &path),
+            Err(e) => eprintln!("Worker {}: {}", worker_id, e),
         }
     }
 }
@@ -1240,6 +1414,11 @@ pub(crate) fn load_models_and_siblings(
             eprintln!("Worker {}: Error {} {}: {}", worker_id, verb, sibling, e);
         }
     }
+    // Features: the model-like files of `app/features/`, after the classic
+    // folders whose classes they use.
+    if let Err(e) = load_feature_code(interpreter, parent) {
+        eprintln!("Worker {}: Error {} features: {}", worker_id, verb, e);
+    }
 }
 
 /// `app/subscribers/`: the `subscribe(...)` calls of the application, run
@@ -1248,11 +1427,20 @@ pub(crate) fn load_models_and_siblings(
 pub(crate) fn load_subscribers(worker_id: usize, interpreter: &mut Interpreter, app_dir: &Path) {
     crate::interpreter::events::clear_subscribers();
     let dir = app_dir.join("subscribers");
-    if !crate::platform::fs::exists(&dir) {
-        return;
+    if crate::platform::fs::exists(&dir) {
+        if let Err(e) = load_models(interpreter, &dir) {
+            eprintln!("Worker {}: Error loading subscribers: {}", worker_id, e);
+        }
     }
-    if let Err(e) = load_models(interpreter, &dir) {
-        eprintln!("Worker {}: Error loading subscribers: {}", worker_id, e);
+    for path in feature_files(app_dir).subscribers {
+        if let Err(e) = execute_file(interpreter, &path) {
+            eprintln!(
+                "Worker {}: Error loading subscribers {}: {}",
+                worker_id,
+                path.display(),
+                e
+            );
+        }
     }
 }
 
@@ -1311,9 +1499,7 @@ pub(crate) fn load_app_in_worker(
     // to the callback dispatcher and to controller code that calls
     // `XJob.perform_later(...)`. Worker 0 also syncs `static cron`
     // declarations to SolidB.
-    if crate::platform::fs::exists(jobs_dir) {
-        load_jobs_in_worker(worker_id, interpreter, jobs_dir, true);
-    }
+    load_jobs_in_worker(worker_id, interpreter, jobs_dir, true);
     if let Some(app_dir) = models_dir.parent() {
         load_subscribers(worker_id, interpreter, app_dir);
     }
@@ -1355,6 +1541,11 @@ pub(crate) fn reload_controllers_in_worker(
                 controller_path.display(),
                 e
             );
+        }
+    }
+    if let Some(app_dir) = controllers_dir.parent() {
+        if let Err(e) = load_feature_controllers(interpreter, app_dir) {
+            eprintln!("Worker {}: Error reloading controller {}", worker_id, e);
         }
     }
     crate::serve::engine_loader::load_engines_in_worker(worker_id, interpreter);

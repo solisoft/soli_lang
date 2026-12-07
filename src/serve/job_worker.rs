@@ -52,7 +52,10 @@ pub fn run_worker(folder: &Path, cli_workers: Option<usize>) -> Result<(), Strin
 
     // Register `static cron` once on this process so a worker-only deploy
     // still picks up class-body schedules (web worker 0 is not running).
-    if jobs_dir.exists() {
+    let has_feature_jobs = jobs_dir
+        .parent()
+        .is_some_and(|app_dir| !super::app_loader::feature_files(app_dir).jobs.is_empty());
+    if jobs_dir.exists() || has_feature_jobs {
         let mut interpreter = Interpreter::new_for_serve();
         mailer::ensure_prelude(&mut interpreter);
         crate::interpreter::events::ensure_prelude(&mut interpreter);

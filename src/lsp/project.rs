@@ -137,6 +137,9 @@ impl ProjectIndex {
         };
         'dirs: for dir in APP_GLOBAL_DIRS.iter().chain(HELPER_DIRS) {
             for path in crate::app_layout::files_with_extension(&root.join(dir), "sl") {
+                if crate::app_layout::is_slice_spec(&path) {
+                    continue;
+                }
                 if index.files.len() >= MAX_FILES {
                     log::warn!("soli lsp: more than {MAX_FILES} files under app/, the rest are not indexed");
                     break 'dirs;

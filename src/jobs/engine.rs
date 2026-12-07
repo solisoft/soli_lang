@@ -113,6 +113,12 @@ pub fn wanted_at_boot(jobs_dir: &std::path::Path, mailer_configured: bool) -> bo
         || crate::serve::app_loader::scan_jobs(jobs_dir)
             .map(|files| !files.is_empty())
             .unwrap_or(true)
+        // A `*_job.sl` in a feature slice is a job file too.
+        || jobs_dir.parent().is_some_and(|app_dir| {
+            !crate::serve::app_loader::feature_files(app_dir)
+                .jobs
+                .is_empty()
+        })
 }
 
 /// A start that `soli serve` set aside because the app had nothing to run.

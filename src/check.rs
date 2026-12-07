@@ -189,6 +189,9 @@ pub fn project(targets: &[PathBuf]) -> Project {
                 continue;
             }
             for path in source_files(&dir) {
+                if crate::app_layout::is_slice_spec(&path) {
+                    continue;
+                }
                 let key = path.canonicalize().unwrap_or_else(|_| path.clone());
                 if !seen_files.insert(key) {
                     continue;
@@ -203,7 +206,7 @@ pub fn project(targets: &[PathBuf]) -> Project {
                     continue;
                 };
                 crate::lint::rules::scope::collect_program_names(&program.statements, &mut names);
-                if dir.ends_with("app/controllers") {
+                if dir.ends_with("app/controllers") || crate::is_feature_controller(&path) {
                     for stmt in &program.statements {
                         if let StmtKind::Function(decl) = &stmt.kind {
                             controller_functions.insert(decl.name.clone());

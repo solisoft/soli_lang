@@ -183,6 +183,16 @@ pub fn scan_controllers(controllers_dir: &Path) -> Result<(), String> {
                 .map(|path| (relative_route_key(&path, &dir), path)),
         );
     }
+    // The slices' controllers, keyed by their class (a slice's folder is
+    // named after its use case). One whose key cannot be read is refused.
+    if let Some(app_dir) = controllers_dir.parent() {
+        for path in crate::serve::app_loader::feature_files(app_dir).controllers {
+            match crate::serve::app_loader::feature_controller_key(&path) {
+                Ok(key) => scanned.push((key, path)),
+                Err(e) => refused.push(e),
+            }
+        }
+    }
     let mut owners: HashMap<String, std::path::PathBuf> = HashMap::new();
     CONTROLLER_REGISTRY.write(|registry| {
         for (key, path) in scanned {

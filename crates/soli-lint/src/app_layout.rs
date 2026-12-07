@@ -21,6 +21,9 @@ pub const APP_GLOBAL_DIRS: &[&str] = &[
     "app/middleware",
     "app/jobs",
     "app/subscribers",
+    // One folder per use case; its `*_spec.sl` files are specs, not
+    // application code (see [`is_slice_spec`]).
+    "app/features",
 ];
 
 /// Directories loaded into the views' helper environment, a namespace of its
@@ -123,7 +126,7 @@ pub fn top_level_names(root: &Path, dirs: &[&str], except: Option<&Path>) -> Has
     let mut names = HashSet::new();
     for dir in dirs {
         for path in files_with_extension(&root.join(dir), "sl") {
-            if except.is_some_and(|except| except == path) {
+            if except.is_some_and(|except| except == path) || is_slice_spec(&path) {
                 continue;
             }
             let Ok(source) = std::fs::read_to_string(&path) else {
@@ -139,6 +142,15 @@ pub fn top_level_names(root: &Path, dirs: &[&str], except: Option<&Path>) -> Has
         }
     }
     names
+}
+
+/// A spec kept in a slice of `app/features/` beside the code it tests: found
+/// under an auto-loaded directory, but never loaded by the server, so its
+/// names are not the application's.
+pub fn is_slice_spec(path: &Path) -> bool {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|stem| stem.ends_with("_spec"))
 }
 
 /// Whether a path is one `soli test` would run, and so may call the test DSL.

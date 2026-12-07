@@ -284,12 +284,32 @@ pub(crate) fn job_class_of(path: &std::path::Path) -> Option<String> {
     let in_jobs_dir = path
         .parent()
         .and_then(|dir| dir.file_name())
-        .is_some_and(|dir| dir == "jobs");
+        .is_some_and(|dir| dir == "jobs")
+        || in_features(path);
     let is_job_file = path
         .file_name()
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.ends_with("_job.sl"));
     (in_jobs_dir && is_job_file).then(|| serve::app_loader::job_class_name_from_path(path))
+}
+
+/// Whether `path` sits in a slice of `app/features/` (one folder per use
+/// case, see `serve::app_loader::feature_files`).
+pub(crate) fn in_features(path: &std::path::Path) -> bool {
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str()).collect();
+    parts
+        .windows(2)
+        .any(|w| w[0] == "app" && w[1] == "features")
+}
+
+/// A `*_controller.sl` of a slice: its top-level `def`s are actions, as in
+/// `app/controllers/`.
+pub(crate) fn is_feature_controller(path: &std::path::Path) -> bool {
+    in_features(path)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with("_controller.sl"))
 }
 
 /// Give an `app/jobs/*_job.sl` class the facade the server injects when it
@@ -1087,6 +1107,7 @@ pub const AUTOLOADED_DIRS: &[&str] = &[
     "app/middleware",
     "app/jobs",
     "app/subscribers",
+    "app/features",
     "config",
     "stdlib",
 ];

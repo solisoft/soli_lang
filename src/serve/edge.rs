@@ -96,6 +96,7 @@ pub fn boot(folder: &Path) -> Result<(), RuntimeError> {
             load_models(&mut boot, &dir)?;
         }
     }
+    crate::serve::app_loader::load_feature_code(&mut boot, &app_dir)?;
     if crate::platform::fs::exists(&middleware_dir) {
         load_middleware(&mut boot, &middleware_dir)?;
     }
@@ -106,6 +107,7 @@ pub fn boot(folder: &Path) -> Result<(), RuntimeError> {
     for controller in scan_controllers(&controllers_dir)? {
         load_controller(&mut boot, &controllers_dir, &controller)?;
     }
+    crate::serve::app_loader::load_feature_controllers(&mut boot, &app_dir)?;
     crate::interpreter::builtins::controller::registry::scan_controllers(&controllers_dir)
         .map_err(general)?;
     init_templates(views_dir);

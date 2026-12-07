@@ -34,6 +34,10 @@ pub(super) struct WatchPaths {
     pub mailers: PathBuf,
     /// `app/subscribers`: reloaded with the models (they name model events).
     pub subscribers: PathBuf,
+    /// `app/features`: one folder per use case. A `*_job.sl` reloads with
+    /// the jobs, any other `.sl` with the models (see
+    /// `app_loader::feature_files`).
+    pub features: PathBuf,
     pub jobs: PathBuf,
     pub public: PathBuf,
     pub routes_file: PathBuf,
@@ -73,6 +77,7 @@ impl WatchPaths {
             policies: folder.join("app/policies"),
             mailers: folder.join("app/mailers"),
             subscribers: folder.join("app/subscribers"),
+            features: folder.join("app/features"),
             jobs: jobs.to_path_buf(),
             public: public.to_path_buf(),
             routes_file: routes_file.to_path_buf(),
@@ -117,6 +122,7 @@ pub(super) fn spawn(
         policies: watch_policies_dir,
         mailers: watch_mailers_dir,
         subscribers: watch_subscribers_dir,
+        features: watch_features_dir,
         jobs: watch_jobs_dir,
         public: watch_public_dir,
         routes_file: watch_routes_file,
@@ -203,6 +209,13 @@ pub(super) fn spawn(
         if watch_mailers_dir.exists()
             && watcher
                 .watch(&watch_mailers_dir, RecursiveMode::Recursive)
+                .is_ok()
+        {
+            watch_count += 1;
+        }
+        if watch_features_dir.exists()
+            && watcher
+                .watch(&watch_features_dir, RecursiveMode::Recursive)
                 .is_ok()
         {
             watch_count += 1;
@@ -328,6 +341,11 @@ pub(super) fn spawn(
             ),
             (
                 &watch_mailers_dir,
+                RecursiveMode::Recursive,
+                LateDir::Models,
+            ),
+            (
+                &watch_features_dir,
                 RecursiveMode::Recursive,
                 LateDir::Models,
             ),
@@ -563,6 +581,14 @@ pub(super) fn spawn(
                         models_changed = true;
                     } else if name.ends_with("_job.sl") && path.starts_with(&watch_jobs_dir) {
                         jobs_changed = true;
+                    } else if name.ends_with(".sl") && path.starts_with(&watch_features_dir) {
+                        // A slice's spec is not loaded by the server; its job
+                        // reloads with the jobs, the rest with the models.
+                        if name.ends_with("_job.sl") {
+                            jobs_changed = true;
+                        } else if !name.ends_with("_spec.sl") {
+                            models_changed = true;
+                        }
                     } else if name.ends_with(".erb")
                         || name.ends_with(".slv")
                         || name.ends_with(".md")

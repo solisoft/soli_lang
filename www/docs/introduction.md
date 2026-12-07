@@ -114,6 +114,7 @@ Your app is now running at `http://localhost:5011`. No `npm install` needed to g
 my_app/
 ├── app/
 │   ├── controllers/       # Request handlers
+│   ├── features/           # One folder per use case (optional)
 │   ├── jobs/               # Background jobs
 │   ├── middleware/         # Request interceptors
 │   ├── views/              # HTML templates (.html.slv)
@@ -127,6 +128,34 @@ my_app/
 │   └── css/                # Compiled CSS output (committed; no npm needed)
 └── soli.toml               # Project manifest
 ```
+
+### Feature slices
+
+`app/features/` holds one folder per use case, with every file it needs side
+by side: its models and value objects, the service that carries it out, its
+controller, its job, its subscribers and its spec. The server loads each file
+by its name, as it does elsewhere:
+
+```
+app/features/billing/pay_invoice/
+├── invoice.sl                    # loads with the models
+├── pay_invoice.sl                # a service: loads with the models
+├── pay_invoice_controller.sl     # loads with the controllers
+├── receipt_job.sl                # loads with the jobs
+├── ledger.sl                     # calls subscribe(…): loads with the subscribers
+└── pay_invoice_spec.sl           # never loaded by the server; run by soli test
+```
+
+A slice's controller is named by its class, not its folder:
+`Billing::PayInvoiceController` is `billing/pay_invoice`, so
+`config/routes.sl` routes to it with
+`post("/invoices/:id/pay", "billing/pay_invoice#create")`. Its file must
+declare a class ending in `Controller`, or the server refuses to boot.
+
+`soli test` with no path runs `tests/` and the `*_spec.sl` of `app/features/`;
+`soli test app/features` runs only the slices' specs. The classic folders keep
+working beside it: a slice may extend `ApplicationController` or use any model
+of `app/models/`.
 
 ## Quick Example
 

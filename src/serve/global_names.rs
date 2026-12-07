@@ -174,6 +174,9 @@ pub(crate) fn parsed_under(root: &Path, dirs: &[&str]) -> Vec<(PathBuf, Program,
     let mut out = Vec::new();
     for dir in dirs {
         for path in sl_files(&root.join(dir)) {
+            if crate::app_layout::is_slice_spec(&path) {
+                continue;
+            }
             let Ok(bytes) = crate::platform::fs::read(&path) else {
                 continue;
             };
@@ -187,7 +190,8 @@ pub(crate) fn parsed_under(root: &Path, dirs: &[&str]) -> Vec<(PathBuf, Program,
             let Ok(program) = crate::parser::Parser::new(tokens).parse() else {
                 continue;
             };
-            out.push((path, program, *dir == "app/controllers"));
+            let controller = *dir == "app/controllers" || crate::is_feature_controller(&path);
+            out.push((path, program, controller));
         }
     }
     out
