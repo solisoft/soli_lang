@@ -967,18 +967,38 @@ impl Printer<'_> {
                     p.print_method_decl(m);
                 }
             }
-            // Nested classes
-            if !decl.nested_classes.is_empty() {
+            // Nested interfaces and classes, in the order written.
+            enum Nested<'a> {
+                Interface(&'a InterfaceDecl),
+                Class(&'a ClassDecl),
+            }
+            let mut nested: Vec<(usize, Nested)> = decl
+                .nested_interfaces
+                .iter()
+                .map(|i| (i.span.line_usize(), Nested::Interface(i)))
+                .chain(
+                    decl.nested_classes
+                        .iter()
+                        .map(|c| (c.span.line_usize(), Nested::Class(c))),
+                )
+                .collect();
+            nested.sort_by_key(|(line, _)| *line);
+            if !nested.is_empty() {
                 p.blank_line();
-                for (i, n) in decl.nested_classes.iter().enumerate() {
+                for (i, (line, item)) in nested.into_iter().enumerate() {
                     if i > 0 {
                         p.blank_line();
                     }
-                    p.flush_comments_before(n.span.line_usize());
-                    if n.is_private {
-                        p.write("private ");
+                    p.flush_comments_before(line);
+                    match item {
+                        Nested::Interface(interface) => p.print_interface_decl(interface),
+                        Nested::Class(class) => {
+                            if class.is_private {
+                                p.write("private ");
+                            }
+                            p.print_class_decl(class);
+                        }
                     }
-                    p.print_class_decl(n);
                 }
             }
             // A comment after the last member is still inside the class: flush

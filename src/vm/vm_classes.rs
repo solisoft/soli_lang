@@ -96,7 +96,8 @@ pub(crate) fn class_implements_fn(class: Rc<Class>) -> Value {
                 Some(Value::String(name)) | Some(Value::Symbol(name)) => {
                     Ok(Value::Bool(class.implements(name.as_ref())))
                 }
-                _ => Err("implements? expects an interface name as a string".to_string()),
+                Some(Value::Class(interface)) => Ok(Value::Bool(class.implements(&interface.name))),
+                _ => Err("implements? expects an interface, or its name as a string".to_string()),
             }
         },
     ))
@@ -454,12 +455,17 @@ impl Vm {
                             "is_a?",
                             Some(1),
                             move |args: &[Value]| -> Result<Value, String> {
-                                let class_name = match args.first() {
-                                    Some(Value::String(s)) => s.clone(),
-                                    _ => return Err("is_a? expects a string argument".to_string()),
-                                };
+                                let class_name =
+                                    match args.first() {
+                                        Some(Value::String(s)) => s.to_string(),
+                                        Some(Value::Class(class)) => class.name.clone(),
+                                        _ => return Err(
+                                            "is_a? expects a class or an interface, or its name"
+                                                .to_string(),
+                                        ),
+                                    };
                                 let inst_ref = inst_clone.borrow();
-                                Ok(Value::Bool(inst_ref.class.is_a_name(class_name.as_ref())))
+                                Ok(Value::Bool(inst_ref.class.is_a_name(&class_name)))
                             },
                         )));
                     }

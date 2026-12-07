@@ -274,7 +274,15 @@ impl Linter {
             }
         }
 
-        // Lint nested classes
+        // Lint nested interfaces and classes
+        for interface in &decl.nested_interfaces {
+            rules::naming::check_class_name(
+                "interface",
+                &interface.name,
+                interface.span,
+                &mut self.diagnostics,
+            );
+        }
         for nested in &decl.nested_classes {
             self.lint_class_decl(nested);
         }

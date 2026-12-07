@@ -129,6 +129,11 @@ fn collect<'a>(files: &'a [(PathBuf, Program, bool)]) -> Collected<'a> {
     };
 
     fn add_class<'a>(decl: &'a ClassDecl, name: String, file: &'a Path, found: &mut Collected<'a>) {
+        for interface in &decl.nested_interfaces {
+            found
+                .interfaces
+                .insert(format!("{name}::{}", interface.name), interface);
+        }
         for nested in &decl.nested_classes {
             add_class(nested, format!("{name}::{}", nested.name), file, found);
         }
@@ -211,11 +216,12 @@ pub fn find_in_files(files: &[(PathBuf, Program, bool)]) -> Vec<Broken> {
         if decl.is_module {
             continue;
         }
-        for interface_name in &decl.interfaces {
+        for written in &decl.interfaces {
+            let interface_name = resolve(namespace_of(class_name), written, &interfaces);
             let Some(interface) = interfaces.get(interface_name.as_str()) else {
                 continue;
             };
-            for wanted in interface_methods(interface, &interfaces) {
+            for wanted in interface_methods(&interface_name, interface, &interfaces) {
                 let (wanted_arity, _) = arity(&wanted.params);
                 let (method, closed) = find_method(decl, &wanted.name, &units);
                 let found_arity = match method {
@@ -249,29 +255,53 @@ pub fn find_in_files(files: &[(PathBuf, Program, bool)]) -> Vec<Broken> {
 /// The signatures of `interface` and of the interfaces it extends (those
 /// declared in the application), each name once — its own win.
 fn interface_methods<'a>(
+    full_name: &str,
     interface: &'a InterfaceDecl,
     interfaces: &HashMap<String, &'a InterfaceDecl>,
 ) -> Vec<&'a crate::ast::stmt::InterfaceMethod> {
     let mut out: Vec<&crate::ast::stmt::InterfaceMethod> = Vec::new();
-    let mut queue = vec![interface];
-    let mut seen: Vec<&str> = Vec::new();
-    while let Some(current) = queue.pop() {
-        if seen.contains(&current.name.as_str()) {
+    let mut queue = vec![(full_name.to_string(), interface)];
+    let mut seen: Vec<String> = Vec::new();
+    while let Some((name, current)) = queue.pop() {
+        if seen.contains(&name) {
             continue;
         }
-        seen.push(&current.name);
         for method in &current.methods {
             if !out.iter().any(|m| m.name == method.name) {
                 out.push(method);
             }
         }
         for parent in &current.extends {
+            let parent = resolve(namespace_of(&name), parent, interfaces);
             if let Some(decl) = interfaces.get(parent.as_str()) {
-                queue.push(decl);
+                queue.push((parent, decl));
             }
         }
+        seen.push(name);
     }
     out
+}
+
+/// The module part of a qualified name: `Billing` for
+/// `Billing::StripeGateway`, `""` at the top level.
+fn namespace_of(name: &str) -> &str {
+    name.rsplit_once("::")
+        .map_or("", |(namespace, _)| namespace)
+}
+
+/// The interface `name`, written in `namespace`, means: the nearest module
+/// out that declares it, else the name as written — as the engines resolve
+/// it (`value::resolve_interface_name`).
+fn resolve(namespace: &str, name: &str, interfaces: &HashMap<String, &InterfaceDecl>) -> String {
+    let mut scope = namespace;
+    while !scope.is_empty() {
+        let candidate = format!("{scope}::{name}");
+        if interfaces.contains_key(&candidate) {
+            return candidate;
+        }
+        scope = namespace_of(scope);
+    }
+    name.to_string()
 }
 
 /// The class in `start`'s chain (itself, its included modules, then its

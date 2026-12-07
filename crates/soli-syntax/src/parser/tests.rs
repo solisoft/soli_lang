@@ -1890,6 +1890,49 @@ mod depth_limit_tests {
         parse(&source).expect("40-deep grouping parses");
     }
 
+    /// A port of a bounded context: an interface inside a module, kept apart
+    /// from the nested classes, with qualified names after `implements` and
+    /// `extends` (#1303).
+    #[test]
+    fn an_interface_is_declared_inside_a_module() -> Result<(), String> {
+        let module = class_of(
+            "module Billing\n  interface PaymentGateway extends Shared::Port\n    def charge(cents: Int) -> String\n  end\n\n  class Fake implements PaymentGateway, Audit::Logged\n  end\nend\n",
+        )?;
+        assert_eq!(module.nested_interfaces.len(), 1);
+        let port = &module.nested_interfaces[0];
+        assert_eq!(port.name, "PaymentGateway");
+        assert_eq!(port.extends, vec!["Shared::Port".to_string()]);
+        assert_eq!(module.nested_classes.len(), 1);
+        assert_eq!(
+            module.nested_classes[0].interfaces,
+            vec!["PaymentGateway".to_string(), "Audit::Logged".to_string()]
+        );
+        let names: Vec<String> = module
+            .nested_declarations()
+            .iter()
+            .map(|decl| format!("{}:{}", decl.name, decl.is_interface))
+            .collect();
+        assert_eq!(names, vec!["PaymentGateway:true", "Fake:false"]);
+        Ok(())
+    }
+
+    /// `-> Billing::Invoice`, `gateway: Billing::PaymentGateway?`: a type
+    /// annotation names a class or an interface of a module in full.
+    #[test]
+    fn a_type_annotation_takes_a_qualified_name() -> Result<(), String> {
+        let class = class_of(
+            "class Payments\n  def pick(gateway: Billing::PaymentGateway?) -> Billing::Invoice\n    nil\n  end\nend\n",
+        )?;
+        let method = &class.methods[0];
+        assert_eq!(
+            method.params[0].type_annotation.to_string(),
+            "Billing::PaymentGateway?"
+        );
+        let returned = method.return_type.as_ref().ok_or("no return type")?;
+        assert_eq!(returned.to_string(), "Billing::Invoice");
+        Ok(())
+    }
+
     fn interface_of(source: &str) -> Result<crate::ast::InterfaceDecl, String> {
         let tokens = Scanner::new(source)
             .scan_tokens()

@@ -351,6 +351,8 @@ mod tests {
             concern_class_methods: vec![],
             invariants: Vec::new(),
             is_private: false,
+            nested_interfaces: Vec::new(),
+            is_interface: false,
             span: span(),
         };
         let mut d = Vec::new();
@@ -404,6 +406,8 @@ mod tests {
             concern_class_methods: vec![],
             invariants: Vec::new(),
             is_private: false,
+            nested_interfaces: Vec::new(),
+            is_interface: false,
             span: span(),
         };
         let mut d = Vec::new();

@@ -236,7 +236,7 @@ fn note_class(decl: &ClassDecl, note: &dyn Fn(&str)) {
             note(&param.name);
         }
     }
-    for nested in &decl.nested_classes {
+    for nested in decl.nested_declarations().iter() {
         note_class(nested, note);
     }
 }

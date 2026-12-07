@@ -3101,15 +3101,54 @@ return may be narrower), and requires no more arguments than the parent. A
 type error naming `A#area`. Unannotated types match anything; a builtin or
 framework parent (`Model#save`) and a private one are not judged.
 
-**At run time**, `is_a?` takes an interface name as well as a class name, and a
-class answers `implements?`:
+**At run time** an interface is a value: it prints as `<interface Repository>`,
+cannot be instantiated, and `is_a?` and `implements?` take it (or its name, as a
+string). A return type that names an interface admits an instance of any class
+that implements it.
 
 ```soli
 repo = CachedRepository.new
-repo.is_a?("Repository")                    # true — through MemoryRepository
-CachedRepository.implements?("Repository")  # true
+repo.is_a?(Repository)                      # true — through MemoryRepository
+CachedRepository.implements?(Repository)    # true
 MemoryRepository.implements?("Notifier")    # false
+Repository.new                              # raises: cannot instantiate interface Repository
 ```
+
+**Interfaces in a module.** A module that is a bounded context declares its
+ports next to its classes. Inside the module (and in its other files) the
+interface is named bare; outside it, in full. Annotations take the full name too
+(`-> Billing::Invoice`, `gateway: Billing::PaymentGateway?`).
+
+```soli
+# app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(cents: Int) -> String
+  end
+end
+
+# app/services/billing/fake_gateway.sl
+module Billing
+  class FakeGateway implements PaymentGateway
+    def charge(cents: Int) -> String
+      "pay_#{cents}"
+    end
+  end
+end
+
+# elsewhere
+class StripeGateway implements Billing::PaymentGateway
+  def charge(cents: Int) -> String
+    "ch_#{cents}"
+  end
+end
+
+Billing::FakeGateway.implements?(Billing::PaymentGateway)   # true
+```
+
+A bare name inside a module means the module's interface when it declares one of
+that name, else the same name one module out, up to the top level. The boot check
+below reads it the same way.
 
 **When the contract is checked.** `soli run`, `soli check` and `soli test` type-check
 the class against the interface: a missing method, or one whose signature

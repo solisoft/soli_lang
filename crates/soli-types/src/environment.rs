@@ -3628,6 +3628,11 @@ impl TypeEnvironment {
         if let Some(class) = self.classes.get(name) {
             return Some(Type::Class(class.clone()));
         }
+        // An interface read as a value (`implements?(PaymentGateway)`): the
+        // engines declare one, which has no member the checker models.
+        if self.interfaces.contains_key(name) {
+            return Some(Type::Any);
+        }
 
         // Fall back to the shared static base environment
         let base = static_base();
@@ -4019,12 +4024,14 @@ mod tests {
     }
 
     #[test]
-    fn interface_does_not_resolve_via_get_as_type() {
-        // get() falls back to functions and classes — but NOT interfaces.
-        // (The TypeChecker resolves interfaces directly via get_interface.)
+    fn an_interface_read_as_a_value_is_any() {
+        // `implements?(OnlyIface)`: the engines declare a value for an
+        // interface (#1303), which get() reads as `Any`. Its type, for an
+        // annotation, still comes from get_interface.
         let mut env = fresh();
         env.define_interface(InterfaceType::new("OnlyIface".to_string()));
-        assert!(env.get("OnlyIface").is_none());
+        assert_eq!(env.get("OnlyIface"), Some(Type::Any));
+        assert!(env.get_interface("OnlyIface").is_some());
     }
 
     // ---------- current class context ----------

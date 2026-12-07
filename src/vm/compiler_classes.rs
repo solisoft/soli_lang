@@ -68,6 +68,7 @@ impl Compiler {
         let prev_namespace = self.proto.namespace.clone();
         if qualified.contains("::")
             || !decl.nested_classes.is_empty()
+            || !decl.nested_interfaces.is_empty()
             || crate::interpreter::domain::has_private_statics(decl)
         {
             self.proto.namespace = Some(std::sync::Arc::from(qualified.as_str()));
@@ -143,6 +144,9 @@ impl Compiler {
         if decl.is_abstract {
             self.emit(Op::Abstract, line);
         }
+        if decl.is_interface {
+            self.emit(Op::Interface, line);
+        }
         for module_name in &decl.extends {
             self.compile_module_ref(module_name, line)?;
             self.emit(Op::Extend, line);
@@ -210,7 +214,7 @@ impl Compiler {
         // Compile nested classes: each is stored on its parent
         // (`[parent, parent, nested]` → SetProperty → `[parent, nested]`),
         // then the copy is dropped.
-        for nested in &decl.nested_classes {
+        for nested in decl.nested_declarations().iter() {
             self.emit(Op::Dup, line); // parent class on stack
             self.compiling_nested_class = true;
             self.class_namespace.push(qualified.clone());

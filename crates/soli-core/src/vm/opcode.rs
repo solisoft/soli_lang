@@ -233,6 +233,10 @@ pub enum Op {
     /// Mark the class on top of the stack `abstract` (`X.new` raises).
     /// Leaves the class.
     Abstract,
+    /// Mark the class on top of the stack as the value of an interface
+    /// (`X.new` raises) and record it with the interfaces it extends (its
+    /// `interfaces`, set by the `Op::Implements` before). Leaves the class.
+    Interface,
     /// Add a method to a class. Name from constant index.
     Method(u16),
     /// Add a static method to a class. Name from constant index.

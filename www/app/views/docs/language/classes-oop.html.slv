@@ -945,11 +945,44 @@ end</code></pre>
         <section id="interface-runtime" class="scroll-mt-20 mb-6">
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <h3 class="text-lg font-semibold text-white mb-3">At run time</h3>
-                <p class="text-gray-400 mb-3"><code class="text-orange-400">is_a?</code> takes an interface name as well as a class name, and a class answers <code class="text-orange-400">implements?</code>.</p>
+                <p class="text-gray-400 mb-3">An interface is a value: it prints as <code class="text-orange-400">&lt;interface Repository&gt;</code>, cannot be instantiated, and <code class="text-orange-400">is_a?</code> and <code class="text-orange-400">implements?</code> take it (or its name, as a string). A return type that names an interface admits an instance of any class that implements it.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">repo = CachedRepository.new
-repo.is_a?("Repository")                    # true — through MemoryRepository
-CachedRepository.implements?("Repository")  # true
-MemoryRepository.implements?("Notifier")    # false</code></pre>
+repo.is_a?(Repository)                      # true — through MemoryRepository
+CachedRepository.implements?(Repository)    # true
+MemoryRepository.implements?("Notifier")    # false
+Repository.new                              # raises: cannot instantiate interface Repository</code></pre>
+            </div>
+        </section>
+
+        <section id="interface-in-module" class="scroll-mt-20 mb-6">
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <h3 class="text-lg font-semibold text-white mb-3">Interfaces in a module</h3>
+                <p class="text-gray-400 mb-3">A module that is a bounded context declares its ports next to its classes. Inside the module (and in its other files) the interface is named bare; outside it, in full. Annotations take the full name too (<code class="text-orange-400">-&gt; Billing::Invoice</code>, <code class="text-orange-400">gateway: Billing::PaymentGateway?</code>).</p>
+                <pre data-filename="Example"><code class="language-soli text-sm"># app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(cents: Int) -&gt; String
+  end
+end
+
+# app/services/billing/fake_gateway.sl
+module Billing
+  class FakeGateway implements PaymentGateway
+    def charge(cents: Int) -&gt; String
+      "pay_#{cents}"
+    end
+  end
+end
+
+# elsewhere
+class StripeGateway implements Billing::PaymentGateway
+  def charge(cents: Int) -&gt; String
+    "ch_#{cents}"
+  end
+end
+
+Billing::FakeGateway.implements?(Billing::PaymentGateway)   # true</code></pre>
+                <p class="text-gray-400 mt-3">A bare name inside a module means the module&rsquo;s interface when it declares one of that name, else the same name one module out, up to the top level. The boot check below reads it the same way.</p>
             </div>
         </section>
 

@@ -196,6 +196,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::Include => out.push_str("INCLUDE"),
         Op::Extend => out.push_str("EXTEND"),
         Op::Abstract => out.push_str("ABSTRACT"),
+        Op::Interface => out.push_str("INTERFACE"),
         Op::InterfaceParent(child, parent) => {
             out.push_str(&format!(
                 "IFACE_PARENT {:>5} ({}) < {} ({})",

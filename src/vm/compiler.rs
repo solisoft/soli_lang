@@ -1656,7 +1656,7 @@ fn stack_effect(op: Op) -> i32 {
         // Classes (class value stays on the stack; method/field defs pop one).
         Class(_) | Module(_) => 1,
         // Records an interface on the class on top of the stack; leaves it.
-        Implements(_) | Abstract | InterfaceParent(_, _) => 0,
+        Implements(_) | Abstract | Interface | InterfaceParent(_, _) => 0,
         Inherit | Include | Extend | Method(_) | StaticMethod(_) | Field(_) | StaticField(_)
         | ConstField(_) | StaticConstField(_) => -1,
         DupSecond => 1,
@@ -4437,6 +4437,7 @@ mod stack_effect_tests {
             (&[], Class(KEY)),
             (&[Class(KEY)], Implements(STR)),
             (&[Class(KEY)], Abstract),
+            (&[Class(KEY)], Interface),
             (&[Constant(INT), Constant(STR)], DupSecond),
             (&[], InterfaceParent(STR, STR)),
             (&[Constant(INT)], Print(1)),

@@ -484,6 +484,7 @@ pub fn register_expectation_class(env: &mut Environment) {
         is_module: false,
         interfaces: RefCell::new(Vec::new()),
         is_abstract: std::cell::Cell::new(false),
+        is_interface: std::cell::Cell::new(false),
         included_modules: Rc::new(RefCell::new(Vec::new())),
         vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
         vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),

@@ -286,6 +286,20 @@ fn interface_round_trips() {
     );
 }
 
+/// An interface inside a module (a port of a bounded context) is kept, with
+/// its comment, in the order written among the module's classes: `soli fmt`
+/// once wrote the module back without it.
+#[test]
+fn an_interface_in_a_module_is_kept() {
+    assert_fmt(
+        "module Billing\n  # The port.\n  interface PaymentGateway extends Billing::Port\n    def charge(cents: Int) -> String\n  end\n\n  class Fake implements PaymentGateway\n  end\nend\n",
+        "module Billing\n\n  # The port.\n  interface PaymentGateway extends Billing::Port\n    def charge(cents: Int) -> String\n  end\n\n  class Fake implements PaymentGateway\n  end\nend\n",
+    );
+    assert_idempotent(
+        "module Billing\n  class Fake\n  end\n\n  interface Port\n    def x -> Int\n  end\nend\n",
+    );
+}
+
 // ---- Bug 4: postfix `if` / `unless` must round-trip in postfix form ----
 
 #[test]

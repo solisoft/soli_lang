@@ -362,7 +362,36 @@ pub struct ClassDecl {
     /// that module (its bounded context).
     #[serde(default)]
     pub is_private: bool,
+    /// `interface PaymentGateway … end` inside a module: a port of that
+    /// bounded context, named `Billing::PaymentGateway` at run time. The
+    /// engines declare each one through [`InterfaceDecl::lower_to_class`];
+    /// the checker and the linters read them as interfaces.
+    #[serde(default)]
+    pub nested_interfaces: Vec<InterfaceDecl>,
+    /// Set only by [`InterfaceDecl::lower_to_class`]: the class is the
+    /// run-time value of an interface (`Op::Interface`), which cannot be
+    /// instantiated and whose `interfaces` are the ones it extends.
+    #[serde(default)]
+    pub is_interface: bool,
     pub span: Span,
+}
+
+impl ClassDecl {
+    /// What the engines declare inside this class or module: its nested
+    /// interfaces (as classes, first, so a sibling class can name one) and
+    /// its nested classes. Borrowed when there is no interface.
+    pub fn nested_declarations(&self) -> std::borrow::Cow<'_, [ClassDecl]> {
+        if self.nested_interfaces.is_empty() {
+            return std::borrow::Cow::Borrowed(&self.nested_classes);
+        }
+        let mut all: Vec<ClassDecl> = self
+            .nested_interfaces
+            .iter()
+            .map(InterfaceDecl::lower_to_class)
+            .collect();
+        all.extend(self.nested_classes.iter().cloned());
+        std::borrow::Cow::Owned(all)
+    }
 }
 
 /// `invariant("cents must not be negative") { @cents >= 0 }`, optionally
@@ -615,7 +644,45 @@ impl EnumDecl {
             concern_class_methods: Vec::new(),
             invariants: Vec::new(),
             is_private: false,
+            nested_interfaces: Vec::new(),
+            is_interface: false,
             span,
+        }
+    }
+}
+
+impl InterfaceDecl {
+    /// The class an engine declares for this interface: a value named like
+    /// one (`Billing::PaymentGateway` inside `module Billing`) that cannot be
+    /// instantiated, whose `interfaces` are the ones it extends. Its methods
+    /// are signatures only: the checker and the boot check read them from
+    /// the declaration, not from this class.
+    pub fn lower_to_class(&self) -> ClassDecl {
+        ClassDecl {
+            type_params: Vec::new(),
+            name: self.name.clone(),
+            superclass: None,
+            interfaces: self.extends.clone(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            constructor: None,
+            static_block: None,
+            class_statements: Vec::new(),
+            nested_classes: Vec::new(),
+            is_module: false,
+            is_abstract: false,
+            abstract_methods: Vec::new(),
+            interface_type_args: Vec::new(),
+            includes: Vec::new(),
+            extends: Vec::new(),
+            included_hooks: Vec::new(),
+            extended_hooks: Vec::new(),
+            concern_class_methods: Vec::new(),
+            invariants: Vec::new(),
+            is_private: false,
+            nested_interfaces: Vec::new(),
+            is_interface: true,
+            span: self.span,
         }
     }
 }

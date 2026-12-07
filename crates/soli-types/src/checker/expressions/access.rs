@@ -178,11 +178,11 @@ impl TypeChecker {
                 match name {
                     "class" | "inspect" | "to_s" | "to_string" => return Ok(Type::String),
                     "nil?" | "blank?" | "present?" => return Ok(Type::Bool),
-                    // `x.is_a?("Repository")` (a class or an interface name),
-                    // `Klass.implements?("Repository")`.
+                    // `x.is_a?("Repository")` (a class or an interface, or its
+                    // name), `Klass.implements?(Billing::PaymentGateway)`.
                     "is_a?" | "implements?" => {
                         return Ok(Type::Function {
-                            params: vec![Type::String],
+                            params: vec![Type::Any],
                             return_type: Box::new(Type::Bool),
                         })
                     }
@@ -248,7 +248,11 @@ impl TypeChecker {
                 match name {
                     "class" | "inspect" | "to_s" | "to_string" => Ok(Type::String),
                     "nil?" | "blank?" | "present?" => Ok(Type::Bool),
-                    "is_a?" | "respond_to?" => Ok(Type::Function {
+                    "is_a?" => Ok(Type::Function {
+                        params: vec![Type::Any],
+                        return_type: Box::new(Type::Bool),
+                    }),
+                    "respond_to?" => Ok(Type::Function {
                         params: vec![Type::String],
                         return_type: Box::new(Type::Bool),
                     }),

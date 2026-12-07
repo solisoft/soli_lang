@@ -863,11 +863,15 @@ impl Interpreter {
                             return Err("is_a? expects 1 argument".to_string());
                         }
                         let class_name = match &args[0] {
-                            Value::String(s) => s.as_ref(),
-                            _ => return Err("is_a? expects a string argument".to_string()),
+                            Value::String(s) => s.to_string(),
+                            Value::Class(class) => class.name.clone(),
+                            _ => {
+                                return Err("is_a? expects a class or an interface, or its name"
+                                    .to_string())
+                            }
                         };
                         let inst_ref = inst_clone.borrow();
-                        Ok(Value::Bool(inst_ref.class.is_a_name(class_name)))
+                        Ok(Value::Bool(inst_ref.class.is_a_name(&class_name)))
                     },
                 )));
             }
@@ -1727,9 +1731,15 @@ impl Interpreter {
             return Ok(value);
         }
         match name {
-            "inspect" => return Ok(Value::String(format!("<class {}>", class.name).into())),
+            "inspect" => {
+                return Ok(Value::String(
+                    format!("<{} {}>", class.kind_word(), class.name).into(),
+                ))
+            }
             "to_s" | "to_string" => {
-                return Ok(Value::String(format!("<class {}>", class.name).into()))
+                return Ok(Value::String(
+                    format!("<{} {}>", class.kind_word(), class.name).into(),
+                ))
             }
             // Metaprogramming: respond_to? (checks if class has static method)
             "respond_to?" => {

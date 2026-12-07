@@ -357,12 +357,16 @@ impl TypeChecker {
         // of a global of the same name: a builtin class added later (2.42's
         // `Policy`) must not take over a name the module already uses. Their
         // bodies are not checked here, so they read as `Any`.
-        if decl.nested_classes.is_empty() {
+        if decl.nested_classes.is_empty() && decl.nested_interfaces.is_empty() {
             return self.check_class_members(decl);
         }
         self.env.push_scope();
         for nested in &decl.nested_classes {
             self.env.define(nested.name.clone(), Type::Any);
+        }
+        // Its interfaces too (`PaymentGateway` in `module Billing`).
+        for interface in &decl.nested_interfaces {
+            self.env.define(interface.name.clone(), Type::Any);
         }
         let result = self.check_class_members(decl);
         self.env.pop_scope();

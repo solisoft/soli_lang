@@ -689,6 +689,18 @@ impl Indexer<'_> {
         for stmt in declarations {
             self.dsl_declaration(stmt, class);
         }
+        // A port of the module (`Billing::PaymentGateway`): found by name,
+        // as a top-level interface is.
+        for interface in &decl.nested_interfaces {
+            self.push(
+                &interface.name,
+                IndexedKind::Class,
+                Some(class),
+                interface.span.start_usize(),
+                Some(format!("interface {}", interface.name)),
+                None,
+            );
+        }
         for nested in &decl.nested_classes {
             self.class(nested, Some(class));
         }

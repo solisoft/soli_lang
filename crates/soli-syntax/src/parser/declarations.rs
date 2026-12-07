@@ -263,7 +263,7 @@ impl Parser {
                 let mut interfaces = Vec::new();
                 loop {
                     let span = self.current_span();
-                    let name = self.expect_identifier()?;
+                    let name = self.expect_qualified_name()?;
                     if self.check(&TokenKind::Less) {
                         let applied = self.parse_type_arguments(name.clone(), span)?;
                         if let crate::ast::types::TypeKind::Generic(generic) = applied.kind {
@@ -305,6 +305,8 @@ impl Parser {
                     concern_class_methods: Vec::new(),
                     invariants: Vec::new(),
                     is_private: false,
+                    nested_interfaces: Vec::new(),
+                    is_interface: false,
                     span,
                 }),
                 span,
@@ -322,6 +324,7 @@ impl Parser {
         let mut static_block = None;
         let mut class_statements = Vec::new();
         let mut nested_classes = Vec::new();
+        let mut nested_interfaces = Vec::new();
         let mut includes = Vec::new();
         let mut extends = Vec::new();
         let mut included_hooks = Vec::new();
@@ -390,6 +393,12 @@ impl Parser {
                 let method = self.parse_abstract_method(method_visibility, is_static)?;
                 abstract_methods.push(method.name.clone());
                 methods.push(method);
+            } else if self.check(&TokenKind::Interface) {
+                // A port of this module: `Billing::PaymentGateway`.
+                let interface = self.interface_declaration()?;
+                if let StmtKind::Interface(decl) = interface.kind {
+                    nested_interfaces.push(*decl);
+                }
             } else if self.check(&TokenKind::Class)
                 || self.check(&TokenKind::Module)
                 || self.at_abstract_before(&TokenKind::Class)
@@ -454,6 +463,8 @@ impl Parser {
                 concern_class_methods,
                 invariants,
                 is_private: false,
+                nested_interfaces,
+                is_interface: false,
                 span,
             }),
             span,
@@ -1258,6 +1269,16 @@ impl Parser {
         Ok(())
     }
 
+    /// `PaymentGateway` or `Billing::PaymentGateway`: a name, as written.
+    fn expect_qualified_name(&mut self) -> ParseResult<String> {
+        let mut name = self.expect_identifier()?;
+        while self.match_token(&TokenKind::DoubleColon) {
+            name.push_str("::");
+            name.push_str(&self.expect_identifier()?);
+        }
+        Ok(name)
+    }
+
     pub(crate) fn interface_declaration(&mut self) -> ParseResult<Stmt> {
         let start_span = self.current_span();
         self.expect(&TokenKind::Interface)?;
@@ -1282,9 +1303,9 @@ impl Parser {
         // `interface Person extends Named, Aged` (or `<`, as for a class).
         let mut extends = Vec::new();
         if self.match_token(&TokenKind::Extends) || self.match_token(&TokenKind::Less) {
-            extends.push(self.expect_identifier()?);
+            extends.push(self.expect_qualified_name()?);
             while self.match_token(&TokenKind::Comma) {
-                extends.push(self.expect_identifier()?);
+                extends.push(self.expect_qualified_name()?);
             }
         }
         // Two forms: `interface X { … }` and, like a class, `interface X … end`.

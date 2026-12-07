@@ -387,9 +387,25 @@ impl TypeChecker {
 }
 
 fn note_class_names(decl: &ClassDecl, names: &mut std::collections::HashSet<String>) {
+    note_qualified_names(decl, &decl.name, names);
+}
+
+/// The names a class, its nested classes and interfaces are known by: short
+/// (`PaymentGateway`, read inside the module) and in full
+/// (`Billing::PaymentGateway`).
+fn note_qualified_names(
+    decl: &ClassDecl,
+    qualified: &str,
+    names: &mut std::collections::HashSet<String>,
+) {
     names.insert(decl.name.clone());
+    names.insert(qualified.to_string());
+    for interface in &decl.nested_interfaces {
+        names.insert(interface.name.clone());
+        names.insert(format!("{qualified}::{}", interface.name));
+    }
     for nested in &decl.nested_classes {
-        note_class_names(nested, names);
+        note_qualified_names(nested, &format!("{qualified}::{}", nested.name), names);
     }
 }
 

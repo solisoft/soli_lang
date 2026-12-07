@@ -4440,6 +4440,12 @@ impl Vm {
                         class.is_abstract.set(true);
                     }
                 }
+                Op::Interface => {
+                    if let Some(Value::Class(class)) = self.stack.last() {
+                        class.is_interface.set(true);
+                        crate::interpreter::value::declare_interface_class(class);
+                    }
+                }
                 Op::Implements(idx) => {
                     let interface = self.read_string_constant_owned(idx);
                     if let Some(Value::Class(class)) = self.stack.last() {

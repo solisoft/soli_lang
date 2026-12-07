@@ -98,6 +98,13 @@ struct Classes {
 
 fn collect_classes(files: &[(PathBuf, Program, bool)]) -> Classes {
     fn add(decl: &ClassDecl, qualified: String, context: &str, enclosing: &str, out: &mut Classes) {
+        // An interface is a type of its context (`Billing::PaymentGateway`),
+        // named across contexts as a class is.
+        for interface in &decl.nested_interfaces {
+            out.by_name
+                .entry(format!("{qualified}::{}", interface.name))
+                .or_insert((context.to_string(), None, qualified.clone()));
+        }
         for nested in &decl.nested_classes {
             add(
                 nested,

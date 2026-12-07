@@ -72,8 +72,23 @@ impl Parser {
                 TypeAnnotation::new(TypeKind::Named("Null".to_string()), start_span)
             }
             TokenKind::Identifier(name) => {
-                let name = name.clone();
+                let mut name = name.clone();
                 self.advance();
+                // `Billing::Invoice`, `Billing::PaymentGateway?`: a class or
+                // an interface of a module, named in full.
+                while self.check(&TokenKind::DoubleColon)
+                    && matches!(
+                        self.tokens.get(self.current + 1).map(|t| &t.kind),
+                        Some(TokenKind::Identifier(_))
+                    )
+                {
+                    self.advance();
+                    if let TokenKind::Identifier(part) = &self.peek().kind {
+                        name.push_str("::");
+                        name.push_str(part);
+                    }
+                    self.advance();
+                }
                 if name == "Fn" && self.check(&TokenKind::LeftParen) {
                     self.parse_function_type(start_span)?
                 } else if self.type_params.contains(&name) {

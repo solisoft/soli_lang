@@ -1171,7 +1171,9 @@ impl Value {
                 s.push('>');
             }
             Value::Class(class) => {
-                s.push_str("<class ");
+                s.push('<');
+                s.push_str(class.kind_word());
+                s.push(' ');
                 s.push_str(&class.name);
                 s.push('>');
             }
@@ -1546,7 +1548,7 @@ impl Value {
             }
             Value::Function(func) => write!(f, "<fn {}>", func.name),
             Value::NativeFunction(func) => write!(f, "<native fn {}>", func.name),
-            Value::Class(class) => write!(f, "<class {}>", class.name),
+            Value::Class(class) => write!(f, "<{} {}>", class.kind_word(), class.name),
             Value::Instance(inst) => {
                 let inst_ref = inst.borrow();
                 if let Some(xml) = crate::hooks::xml_display(&inst_ref) {
@@ -2117,7 +2119,59 @@ pub fn register_interface_parent(name: &str, parent: &str) {
     }
 }
 
+/// Every interface declared so far, by its full name (`Billing::PaymentGateway`
+/// for one declared inside `module Billing`). Filled when an interface's
+/// class is declared (both engines); read by [`resolve_interface_name`].
+static DECLARED_INTERFACES: std::sync::LazyLock<std::sync::RwLock<HashSet<String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// What declaring an interface's class records, on both engines: its full
+/// name, and the interfaces it extends (its `interfaces`, as written).
+pub fn declare_interface_class(class: &Class) {
+    register_interface(&class.name);
+    for parent in class.interfaces.borrow().iter() {
+        register_interface_parent(&class.name, parent);
+    }
+}
+
+/// Record that an interface named `full_name` exists.
+pub fn register_interface(full_name: &str) {
+    if let Ok(mut set) = DECLARED_INTERFACES.write() {
+        set.insert(full_name.to_string());
+    }
+}
+
+/// The module part of a class name: `Billing` for `Billing::StripeGateway`,
+/// `""` for a top-level class.
+fn namespace_of(class_name: &str) -> &str {
+    class_name
+        .rsplit_once("::")
+        .map_or("", |(namespace, _)| namespace)
+}
+
+/// The interface a name written in `namespace` means: `PaymentGateway` in
+/// `Billing` is `Billing::PaymentGateway` when such an interface was
+/// declared, else the same name one module out, and so on up to the top
+/// level; as written when none matches. Resolved when asked, not when the
+/// class is declared: the interface may live in a file loaded later.
+pub fn resolve_interface_name(namespace: &str, name: &str) -> String {
+    let Ok(set) = DECLARED_INTERFACES.read() else {
+        return name.to_string();
+    };
+    let mut scope = namespace;
+    while !scope.is_empty() {
+        let candidate = format!("{scope}::{name}");
+        if set.contains(&candidate) {
+            return candidate;
+        }
+        scope = namespace_of(scope);
+    }
+    name.to_string()
+}
+
 /// Whether interface `name` is `wanted` or extends it, directly or not.
+/// `name` is a full name; the parents an interface names are resolved
+/// from its own module.
 pub fn interface_is_or_extends(name: &str, wanted: &str) -> bool {
     if name == wanted {
         return true;
@@ -2132,10 +2186,14 @@ pub fn interface_is_or_extends(name: &str, wanted: &str) -> bool {
             continue;
         }
         if let Some(parents) = map.get(&current) {
-            if parents.iter().any(|p| p == wanted) {
-                return true;
+            let namespace = namespace_of(&current);
+            for parent in parents {
+                let parent = resolve_interface_name(namespace, parent);
+                if parent == wanted {
+                    return true;
+                }
+                queue.push(parent);
             }
-            queue.extend(parents.iter().cloned());
         }
         seen.push(current);
     }
@@ -2224,6 +2282,9 @@ pub struct Class {
     /// `abstract class X`: `X.new` raises (see [`Class::instantiation_refusal`]).
     /// A `Cell` for the same reason as `interfaces` (`Op::Abstract`).
     pub is_abstract: Cell<bool>,
+    /// The value of an `interface` declaration (`Op::Interface`): never
+    /// instantiated; its `interfaces` are the ones it extends.
+    pub is_interface: Cell<bool>,
     /// Modules mixed into this class via `include` (instance methods).
     pub included_modules: Rc<RefCell<Vec<Rc<Class>>>>,
     /// `included do … end` bodies the VM compiled: each is run with the
@@ -2477,6 +2538,7 @@ impl Default for Class {
             is_module: false,
             interfaces: RefCell::new(Vec::new()),
             is_abstract: Cell::new(false),
+            is_interface: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
@@ -2525,6 +2587,7 @@ impl Class {
             is_module: false,
             interfaces: RefCell::new(Vec::new()),
             is_abstract: Cell::new(false),
+            is_interface: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
@@ -2775,6 +2838,12 @@ impl Class {
         if self.is_module {
             return Some(format!("cannot instantiate module {}", self.name));
         }
+        if self.is_interface.get() {
+            return Some(format!(
+                "cannot instantiate interface {}: instantiate a class that implements it",
+                self.name
+            ));
+        }
         if self.is_abstract.get() {
             return Some(format!(
                 "cannot instantiate abstract class {}: instantiate a subclass that defines its abstract methods",
@@ -2807,17 +2876,45 @@ impl Class {
     pub fn implements(&self, interface: &str) -> bool {
         let mut current = Some(self);
         while let Some(class) = current {
-            if class
-                .interfaces
-                .borrow()
-                .iter()
-                .any(|i| interface_is_or_extends(i, interface))
-            {
+            if class.implements_directly(interface) {
                 return true;
             }
             current = class.superclass.as_deref();
         }
         false
+    }
+
+    /// Whether one of the interfaces this class names (not its superclasses')
+    /// is `wanted` or extends it. A name is resolved from the class's module.
+    fn implements_directly(&self, wanted: &str) -> bool {
+        let namespace = namespace_of(&self.name);
+        self.interfaces
+            .borrow()
+            .iter()
+            .any(|i| interface_is_or_extends(&resolve_interface_name(namespace, i), wanted))
+    }
+
+    /// Whether this class (not its superclasses) implements an interface
+    /// named `name` in full or, written inside its context, by its short
+    /// name: a type annotation (`-> PaymentGateway` in `module Billing`)
+    /// names an interface as it names a class.
+    fn answers_to_interface(&self, name: &str) -> bool {
+        let namespace = namespace_of(&self.name);
+        self.interfaces.borrow().iter().any(|written| {
+            interface_ancestry(&resolve_interface_name(namespace, written))
+                .iter()
+                .any(|full| full == name || short_name(full) == name)
+        })
+    }
+
+    /// `interface` for the value of an interface, `class` otherwise: the
+    /// word `print` and `inspect` show (`<interface Billing::PaymentGateway>`).
+    pub fn kind_word(&self) -> &'static str {
+        if self.is_interface.get() {
+            "interface"
+        } else {
+            "class"
+        }
     }
 
     /// `is_a?(name)` for an instance of this class: the class itself, a
@@ -2826,13 +2923,7 @@ impl Class {
     pub fn is_a_name(&self, name: &str) -> bool {
         let mut current = Some(self);
         while let Some(class) = current {
-            if class.name == name
-                || class
-                    .interfaces
-                    .borrow()
-                    .iter()
-                    .any(|i| interface_is_or_extends(i, name))
-            {
+            if class.name == name || class.implements_directly(name) {
                 return true;
             }
             current = class.superclass.as_deref();
@@ -4264,16 +4355,41 @@ use crate::ast::TypeKind;
 /// Check if a runtime value matches an expected type annotation.
 /// Used for runtime return type enforcement.
 fn class_answers_to(class: &Class, name: &str) -> bool {
-    let named = class.name == name
-        || class
-            .name
-            .rsplit_once("::")
-            .is_some_and(|(_, short)| short == name);
+    let named = class.name == name || short_name(&class.name) == name;
     named
+        || class.answers_to_interface(name)
         || class
             .superclass
             .as_ref()
             .is_some_and(|superclass| class_answers_to(superclass, name))
+}
+
+/// The last part of a qualified name: `Invoice` for `Billing::Invoice`.
+fn short_name(name: &str) -> &str {
+    name.rsplit_once("::").map_or(name, |(_, short)| short)
+}
+
+/// `name` (a full name) and every interface it extends, directly or not,
+/// each by its full name.
+fn interface_ancestry(name: &str) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    let Ok(map) = INTERFACE_PARENTS.read() else {
+        return out;
+    };
+    let mut next = 0;
+    while next < out.len() {
+        let current = out[next].clone();
+        next += 1;
+        if let Some(parents) = map.get(&current) {
+            for parent in parents {
+                let parent = resolve_interface_name(namespace_of(&current), parent);
+                if !out.contains(&parent) {
+                    out.push(parent);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Whether a declared return type is `Void`.

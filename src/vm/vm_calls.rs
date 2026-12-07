@@ -3408,10 +3408,11 @@ impl Vm {
             return None;
         }
         if name == "is_a?" {
-            let Value::String(class_name) = arg else {
-                return None;
+            return match arg {
+                Value::String(class_name) => Some(inst.class.is_a_name(class_name.as_str())),
+                Value::Class(class) => Some(inst.class.is_a_name(&class.name)),
+                _ => None,
             };
-            return Some(inst.class.is_a_name(class_name.as_str()));
         }
         let method = match arg {
             Value::String(method) | Value::Symbol(method) => method.as_str(),

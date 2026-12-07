@@ -498,7 +498,7 @@ impl BundleBuilder {
 pub const AST_BLOB_MAGIC: &[u8; 5] = b"SLAST";
 /// Bump on ANY change to the AST types: rmp of derived enums is not stable
 /// across variant/field reordering, so a mismatch must be a hard error.
-pub const AST_FORMAT_VERSION: u8 = 3; // 2: ClassDecl.invariants; 3: ClassDecl.is_private
+pub const AST_FORMAT_VERSION: u8 = 4; // 2: ClassDecl.invariants; 3: ClassDecl.is_private; 4: ClassDecl.nested_interfaces, is_interface
 
 /// True when the bytes are a serialized-AST blob rather than source text.
 pub fn is_ast_blob(data: &[u8]) -> bool {

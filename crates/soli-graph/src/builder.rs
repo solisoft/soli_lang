@@ -688,6 +688,9 @@ impl GraphBuilder {
             .or_default()
             .push((id.clone(), actions));
 
+        for interface in &decl.nested_interfaces {
+            self.extract_interface(interface, relpath, src);
+        }
         for nested in &decl.nested_classes {
             self.extract_class(nested, relpath, role, src, Some(&qualified));
         }

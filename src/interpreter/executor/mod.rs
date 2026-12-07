@@ -526,7 +526,7 @@ impl Interpreter {
         match value {
             Value::Function(_) => "\"<function>\"".to_string(),
             Value::NativeFunction(_) => "\"<native function>\"".to_string(),
-            Value::Class(c) => format!("\"<class {}>\"", c.name),
+            Value::Class(c) => format!("\"<{} {}>\"", c.kind_word(), c.name),
             Value::Future(_) => "\"<future>\"".to_string(),
             Value::Method(_) => "\"<method>\"".to_string(),
             Value::Breakpoint => "\"<breakpoint>\"".to_string(),

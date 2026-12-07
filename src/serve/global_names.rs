@@ -115,6 +115,14 @@ fn nested_declarations(
     file: &Path,
     out: &mut Vec<Declaration>,
 ) {
+    for interface in &decl.nested_interfaces {
+        out.push(Declaration {
+            name: format!("{qualifier}::{}", interface.name),
+            kind: "interface",
+            file: file.to_path_buf(),
+            line: interface.span.line,
+        });
+    }
     for nested in &decl.nested_classes {
         let name = format!("{qualifier}::{}", nested.name);
         nested_declarations(nested, &name, file, out);
