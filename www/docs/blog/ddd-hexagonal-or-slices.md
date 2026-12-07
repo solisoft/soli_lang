@@ -94,33 +94,42 @@ the use cases that drive them) must not depend on Stripe, on an SMTP server
 or on the clock. It states what it needs as a **port**, and the outside
 world plugs **adapters** into it.
 
-In Soli a port is an interface, written in billing's own words:
+In Soli a port is an interface, written in billing's own words and
+declared inside its bounded context:
 
 ```soli
-# app/services/payment_gateway.sl
-interface PaymentGateway
-  def charge(amount: Amount, token: String) -> String
+# app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(amount: Amount, token: String) -> String
+  end
 end
 ```
 
-Two adapters implement it. The real one talks to Stripe:
+Inside `module Billing` it is `PaymentGateway`, in any file of the module;
+anywhere else it is `Billing::PaymentGateway`. Two adapters implement it.
+The real one talks to Stripe, and turns Stripe's error into billing's own
+`CardRefused` (a `DomainError` answering 402), so nothing past the adapter
+ever sees an HTTP status of Stripe's:
 
 ```soli
-# app/services/stripe_gateway.sl
-class StripeGateway implements PaymentGateway
-  def new(secret: String)
-    @secret = secret
-  end
+# app/services/billing/stripe_gateway.sl
+module Billing
+  class StripeGateway implements PaymentGateway
+    def new(secret: String)
+      @secret = secret
+    end
 
-  def charge(amount: Amount, token: String) -> String
-    response = HTTP.post_json("https://api.stripe.com/v1/charges", {
-      "amount": amount.cents,
-      "currency": amount.currency.downcase,
-      "source": token
-    }, {"Authorization": "Bearer #{@secret}"})
-    throw CardRefused.new(response["error"]["message"]) if response["error"]
+    def charge(amount: Amount, token: String) -> String
+      response = HTTP.post_json("https://api.stripe.com/v1/charges", {
+        "amount": amount.cents,
+        "currency": amount.currency.downcase,
+        "source": token
+      }, {"Authorization": "Bearer #{@secret}"})
+      throw CardRefused.new(response["error"]["message"]) if response["error"]
 
-    response["id"]
+      response["id"]
+    end
   end
 end
 ```
@@ -128,41 +137,59 @@ end
 The other one answers instantly, for development and specs:
 
 ```soli
-# app/services/fake_gateway.sl
-class FakeGateway implements PaymentGateway
-  def charge(amount: Amount, token: String) -> String
-    throw CardRefused.new("card declined") if token == "tok_declined"
+# app/services/billing/fake_gateway.sl
+module Billing
+  class FakeGateway implements PaymentGateway
+    def charge(amount: Amount, token: String) -> String
+      throw CardRefused.new("card declined") if token == "tok_declined"
 
-    "pay_fake_#{amount.cents}"
+      "pay_fake_#{amount.cents}"
+    end
   end
 end
 ```
 
-And one place picks which:
+Which adapter runs is configuration. `config/adapters.sl` binds the port
+to the block that builds its adapter, and `config/adapters/<APP_ENV>.sl`
+binds it again for one environment:
 
 ```soli
-# app/services/payments.sl
-class Payments
-  static def gateway -> PaymentGateway
-    secret = getenv("STRIPE_SECRET_KEY")
-    return FakeGateway.new if secret.blank?
-
-    StripeGateway.new(secret)
-  end
+# config/adapters.sl
+adapt(Billing::PaymentGateway) do
+  Billing::StripeGateway.new(getenv("STRIPE_SECRET_KEY"))
 end
 ```
 
-`implements` is checked when the app boots, not when the first payment
-fails. Drop the `token` parameter from `FakeGateway.charge` and
-`soli serve` refuses to start:
+```soli
+# config/adapters/test.sl (and development.sl)
+adapt(Billing::PaymentGateway) do
+  Billing::FakeGateway.new
+end
+```
+
+The code asks for the port, never for a provider:
+`adapter(Billing::PaymentGateway)`. The block runs the first time a worker
+asks, and what it returns must implement the port.
+
+Both are checked when the app boots, not when the first payment fails.
+Drop the `token` parameter from `FakeGateway.charge` and `soli serve`
+refuses to start:
 
 ```
 Error: classes missing a method of an interface or an abstract class:
-  - class `FakeGateway` (app/services/fake_gateway.sl:1) implements `PaymentGateway`, whose `charge` takes 2 arguments, but its own `charge` takes 1 argument
+  - class `Billing::FakeGateway` (app/services/billing/fake_gateway.sl:3) implements `Billing::PaymentGateway`, whose `charge` takes 2 arguments, but its own `charge` takes 1 argument
 ```
 
-**What it costs**: an interface and a class per external system, plus the
-place that chooses. **When to skip it**: for anything that is not an
+Forget to bind the port for an environment and it refuses as well, naming
+the call:
+
+```
+Error: ports with no adapter:
+  - adapter(Billing::PaymentGateway) (app/features/billing/pay_by_card/pay_by_card.sl:4) has no adapter: bind one in config/adapters.sl (or config/adapters/development.sl) — adapt(Billing::PaymentGateway) { … }
+```
+
+**What it costs**: an interface and a class per external system, plus a
+line per environment in `config/adapters/`. **When to skip it**: for anything that is not an
 external effect. Soli does **not** put a port in front of the database:
 `Invoice.find` and `invoice.save` stay on the model. A repository layer
 over an ORM you already trust doubles the code and hides the queries; the
@@ -192,7 +219,7 @@ The use case is the one place that drives the aggregate and the port:
 # app/features/billing/pay_by_card/pay_by_card.sl
 module Billing
   class PayByCard
-    static def call(invoice_key: String, token: String, gateway: PaymentGateway = Payments.gateway) -> Invoice
+    static def call(invoice_key: String, token: String, gateway: PaymentGateway = adapter(PaymentGateway)) -> Invoice
       invoice = Invoice.find(invoice_key)
       invoice.ensure_open
       payment_id = gateway.charge(invoice.total, token)
@@ -229,8 +256,8 @@ end
 post("/invoices/:id/pay_by_card", "billing/pay_by_card#create")
 ```
 
-The spec sits next to the code it tests, and hands the fake adapter in
-directly:
+The spec sits next to the code it tests. The test environment already
+binds the fake, and a spec can also hand an adapter in directly:
 
 ```soli
 # app/features/billing/pay_by_card/pay_by_card_spec.sl
@@ -242,7 +269,7 @@ describe("Paying an invoice by card") do
       "status": "open"
     })
     assert_raises("card declined") do
-      Billing::PayByCard.call(invoice._key, "tok_declined", FakeGateway.new)
+      Billing::PayByCard.call(invoice._key, "tok_declined", Billing::FakeGateway.new)
     end
     assert_eq(Billing::Invoice.find(invoice._key).status, "open")
   end
@@ -253,7 +280,7 @@ describe("Paying an invoice by card") do
       "total": Amount.new(1200),
       "status": "open"
     })
-    paid = Billing::PayByCard.call(invoice._key, "tok_visa", FakeGateway.new)
+    paid = Billing::PayByCard.call(invoice._key, "tok_visa", Billing::FakeGateway.new)
     assert_eq(paid.payment_id, "pay_fake_1200")
   end
 end
@@ -311,17 +338,15 @@ No line of that controller mentions a status code.
 
 ## What comes next
 
-Writing this post found a bug: a file declaring a domain event beside its
+Writing this post changed Soli. A file declaring a domain event beside its
 model (`invoice.sl` above) was loaded before the value objects that model
-names, and the app stopped at boot with `Undefined variable 'Amount'`.
-It is fixed on `main`.
+names, and the app stopped at boot with `Undefined variable 'Amount'`;
+that is fixed. Interfaces can now be declared inside a `module`, so the
+port is `Billing::PaymentGateway` and stays in its context. And ports and
+adapters became configuration, `config/adapters.sl` checked at boot,
+instead of a hand-written class choosing the adapter. All three ship in
+Soli 3.2.
 
-Three things are planned, tracked on the board:
-
-- interfaces declarable inside a `module`, so a port can be named
-  `Billing::PaymentGateway` and stay in its context;
-- ports and adapters as configuration: a `config/adapters.sl` that binds
-  each port to an adapter per environment, checked at boot, replacing the
-  hand-written `Payments.gateway` above;
-- `soli generate feature billing/pay_by_card`, which writes the slice's
-  three files.
+One thing is still planned, tracked on the board:
+`soli generate feature billing/pay_by_card`, which writes the slice's three
+files.
