@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576" role="img" aria-label="Three ways to arrange a Soli app. Domain-driven design answers where the rules live: Amount, Invoice, InvoicePaid. Hexagonal answers what the core depends on: a PaymentGateway port with Stripe and Fake adapters. Feature slices answer how files are grouped: app/features/billing/pay_by_card holding the service, the controller and the spec. They combine: contexts outside, slices inside, ports at the edge.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d0f12"/>
+      <stop offset="1" stop-color="#08090b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="576" fill="url(#bg)"/>
+
+  <text x="512" y="70" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">Domain-driven, hexagonal or sliced?</text>
+  <text x="512" y="100" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" fill="#8b929e">Three questions about one billing app, not three rival styles</text>
+
+  <!-- DDD -->
+  <rect x="40" y="130" width="300" height="330" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="190" y="166" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#f59e0b">Domain-driven</text>
+  <text x="190" y="190" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#8b929e">where do the rules live?</text>
+  <g font-family="ui-monospace, SFMono-Regular, monospace" font-size="14">
+    <rect x="70" y="215" width="240" height="44" rx="10" fill="#0b0d0f" stroke="#d97706"/>
+    <text x="190" y="242" text-anchor="middle" fill="#e5e7eb">Amount  ≥ 0</text>
+    <rect x="70" y="275" width="240" height="44" rx="10" fill="#0b0d0f" stroke="#d97706"/>
+    <text x="190" y="302" text-anchor="middle" fill="#e5e7eb">Invoice.mark_paid</text>
+    <rect x="70" y="335" width="240" height="44" rx="10" fill="#0b0d0f" stroke="#d97706"/>
+    <text x="190" y="362" text-anchor="middle" fill="#e5e7eb">InvoicePaid → Shipping</text>
+  </g>
+  <text x="190" y="420" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">value objects · aggregates</text>
+  <text x="190" y="440" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">events · bounded contexts</text>
+
+  <!-- Hexagonal -->
+  <rect x="362" y="130" width="300" height="330" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="512" y="166" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#f59e0b">Hexagonal</text>
+  <text x="512" y="190" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#8b929e">what does the core depend on?</text>
+  <polygon points="512,222 572,256 572,324 512,358 452,324 452,256" fill="#0b0d0f" stroke="#d97706" stroke-width="2"/>
+  <text x="512" y="286" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, monospace" font-size="13" fill="#e5e7eb">billing</text>
+  <text x="512" y="306" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, monospace" font-size="11" fill="#8b929e">PaymentGateway</text>
+  <line x1="572" y1="290" x2="610" y2="270" stroke="#2b3038" stroke-width="2"/>
+  <line x1="572" y1="290" x2="610" y2="330" stroke="#2b3038" stroke-width="2"/>
+  <g font-family="ui-monospace, SFMono-Regular, monospace" font-size="12">
+    <rect x="590" y="252" width="62" height="30" rx="8" fill="#0b0d0f" stroke="#22c55e"/>
+    <text x="621" y="272" text-anchor="middle" fill="#e5e7eb">Stripe</text>
+    <rect x="590" y="316" width="62" height="30" rx="8" fill="#0b0d0f" stroke="#22c55e"/>
+    <text x="621" y="336" text-anchor="middle" fill="#e5e7eb">Fake</text>
+  </g>
+  <text x="512" y="400" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">a port is an interface</text>
+  <text x="512" y="420" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">an adapter implements it</text>
+  <text x="512" y="440" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">one place picks which</text>
+
+  <!-- Slices -->
+  <rect x="684" y="130" width="300" height="330" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="834" y="166" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="700" fill="#f59e0b">Feature slices</text>
+  <text x="834" y="190" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#8b929e">how are the files grouped?</text>
+  <g font-family="ui-monospace, SFMono-Regular, monospace" font-size="13" fill="#e5e7eb">
+    <text x="710" y="232" fill="#8b929e">app/features/billing/</text>
+    <text x="722" y="256" fill="#f59e0b">pay_by_card/</text>
+    <text x="740" y="282">pay_by_card.sl</text>
+    <text x="740" y="306">…_controller.sl</text>
+    <text x="740" y="330">…_spec.sl</text>
+    <text x="722" y="360" fill="#f59e0b">refund/</text>
+    <text x="740" y="384">…</text>
+  </g>
+  <text x="834" y="420" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">one folder per use case</text>
+  <text x="834" y="440" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" fill="#8b929e">each file loaded by its name</text>
+
+  <text x="512" y="510" text-anchor="middle" font-family="ui-sans-serif, system-ui, sans-serif" font-size="16" fill="#e5e7eb">They combine: <tspan fill="#f59e0b">contexts</tspan> outside, <tspan fill="#f59e0b">slices</tspan> inside, <tspan fill="#22c55e">ports</tspan> at the edge.</text>
+</svg>
