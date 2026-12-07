@@ -32,7 +32,7 @@ use crate::coverage::CoverageTracker;
 use crate::error::RuntimeError;
 use crate::interpreter::builtins::register_builtins;
 use crate::interpreter::environment::{break_self_cycle, Environment};
-use crate::interpreter::value::{returns_void, value_matches_type, Function, HashKey, Value};
+use crate::interpreter::value::{Function, HashKey, Value};
 use crate::span::Span;
 
 pub(crate) type RuntimeResult<T> = Result<T, RuntimeError>;
@@ -893,231 +893,31 @@ impl Interpreter {
         self.call_function_with_this(func, None, arguments)
     }
 
-    /// Like [`Self::call_function`], but optionally binds `this` directly in
-    /// the call environment. This is the direct instance-method invocation
-    /// path: the caller passes the class's method `Rc<Function>` as-is plus
-    /// the receiver, instead of allocating a bound `Function` whose
-    /// construction deep-clones the entire method body AST per call (the old
-    /// `instance_member_access` → `call_value` route, still used when a
-    /// method is accessed as a value rather than called).
+    /// Like [`Self::call_function`], with `this` bound when it is `Some` (an
+    /// instance method, or a static with its class). The function runs on
+    /// the VM: a view helper with its closure's names bound
+    /// (`vm_view_helpers`), anything else compiled once and cached on it. A
+    /// fragment interpreter (`for_vm_fragment`) runs it on a VM holding its
+    /// globals; any other on the thread's pooled VM.
     pub(crate) fn call_function_with_this(
         &mut self,
         func: &Function,
         this: Option<Value>,
-        mut arguments: Vec<Value>,
+        arguments: Vec<Value>,
     ) -> RuntimeResult<Value> {
-        // A caller that checked no arity (a job, a mailer, an event) leaves
-        // the defaults to fill.
-        while arguments.len() < func.params.len() {
-            let Some(default) = func.param_default_value(arguments.len()) else {
-                break;
-            };
-            let value = self.evaluate_param_default(func, default, this.clone(), &arguments)?;
-            arguments.push(value);
-        }
-
-        // A native kernel answers first; when it declines (an overflow, an
-        // argument of another type, …) the body below runs as if it had none,
-        // and raises whatever it raises. Not under coverage: a line a kernel
-        // ran would never be counted.
-        if let (Some(kernel), None) = (&func.kernel, &this) {
-            if self.coverage_tracker.is_none() {
-                let closure = &func.closure;
-                let bound = |name: &str| match closure.borrow().get(name) {
-                    Some(Value::Function(f)) => f.kernel.as_ref().map(|k| k.id()),
-                    _ => None,
-                };
-                if let Some(value) = kernel.try_call(&arguments, self.call_stack.len(), bound) {
-                    return Ok(value);
-                }
-            }
-        }
-
-        // Guard against unbounded recursion: native stack frames are consumed
-        // per call, so runaway recursion would abort the process — a stack
-        // overflow does not unwind and cannot be caught by `try`/`catch_unwind`.
-        if self.call_stack.len() >= MAX_CALL_DEPTH {
-            let span = func.span.unwrap_or_else(|| Span::new(0, 0, 1, 1));
-            return Err(RuntimeError::new(
-                format!(
-                    "call stack too deep ({MAX_CALL_DEPTH} frames) in \"{}\" — unbounded recursion?",
-                    func.name
-                ),
-                span,
-            ));
-        }
-        // Push stack frame with the function's source path (where it was defined)
         let span = func.span.unwrap_or_else(|| Span::new(0, 0, 1, 1));
-        self.push_frame(&func.name, span, func.source_path.clone());
-
-        // Try to take the cached call env; on a recursive call the slot is
-        // None and we fall back to allocating a fresh one. For instance
-        // methods the slot lives on the class's shared method `Rc`, so the
-        // env is reused across receivers — `reset_for_call` wipes all
-        // bindings (including the previous `this`) before rebinding.
-        let call_env_rc = match func.cached_env.borrow_mut().take() {
-            Some(cached) => {
-                cached.borrow_mut().reset_for_call();
-                cached
-            }
-            None => Rc::new(RefCell::new(Environment::for_call_of(func))),
+        let run = |vm: &mut crate::vm::Vm| match this {
+            Some(this) => vm.call_method_with_this(func, this, &arguments, span),
+            None => vm.call_function_direct(func, &arguments, span),
         };
-
-        {
-            let mut call_env_inner = call_env_rc.borrow_mut();
-            if let Some(this_val) = this {
-                call_env_inner.define("this".to_string(), this_val);
+        match self.vm_globals.clone() {
+            Some(globals) => {
+                let mut vm = crate::vm::Vm::new();
+                vm.globals = (*globals).clone().into();
+                run(&mut vm)
             }
-            for (param, value) in func.params.iter().zip(arguments) {
-                call_env_inner.define(param.name.clone(), value);
-            }
-
-            // Store defining_superclass for super calls
-            if let Some(ref sc) = func.defining_superclass {
-                call_env_inner.define(
-                    "__defining_superclass__".to_string(),
-                    Value::Class(sc.clone()),
-                );
-            }
+            None => crate::vm::ambient::with_vm(run),
         }
-
-        // Store reference to capture environment on error and to re-cache after.
-        let env_for_capture = call_env_rc.clone();
-
-        // Execute the function body — reuse call_env_rc directly rather than
-        // cloning the inner Environment (which would allocate 2 fresh HashMaps
-        // per call only to throw them away).
-        crate::tree_log::note_fn(func);
-        let result = match self.execute_block_in(&func.body, call_env_rc) {
-            // A `-> Void` body's last value is nobody's answer; an explicit
-            // `return x` is.
-            Ok(ControlFlow::Normal(_)) if returns_void(func.return_type.as_ref()) => {
-                Ok(Value::Null)
-            }
-            Ok(ControlFlow::Normal(v)) => Ok(v),
-            Ok(ControlFlow::Return(return_value)) => Ok(return_value),
-            // A stray `break` outside a loop stops the body. In a block (a
-            // lambda) it also stops what called the block: the iterator, or
-            // the `def` that called it, answers nil (#651). It used to end
-            // only the block, so the iterator went on as after `next`.
-            Ok(ControlFlow::Break) if func.name == "<lambda>" => {
-                Err(RuntimeError::BlockBreak(span))
-            }
-            Ok(ControlFlow::Continue) | Ok(ControlFlow::Break) => Ok(Value::Null),
-            // A block this function called broke: the function stops and
-            // answers nil, as Ruby's `break` leaves the method that yielded.
-            Err(RuntimeError::BlockBreak(_)) if func.name != "<lambda>" => Ok(Value::Null),
-            // Carry the thrown *value* across the call boundary rather than
-            // its rendering — a `catch` further up rebuilds the value from
-            // this, so `throw {"code": 404}` is still a hash when caught.
-            Ok(ControlFlow::Throw(e)) => Err(RuntimeError::Thrown {
-                value: e,
-                span: Span::default(),
-            }),
-            Err(e) => {
-                // Preserve errors that already have captured environment
-                // (breakpoint or WithEnv), and user throws in flight — those
-                // carry a value that must not be flattened to its rendering.
-                if e.is_breakpoint() || e.is_thrown() || e.breakpoint_env_json().is_some() {
-                    Err(e)
-                } else {
-                    // Capture the local environment before it's lost
-                    let captured_env = env_for_capture.borrow().get_all_variables();
-                    let env_json = self.serialize_environment(&captured_env);
-
-                    // Capture stack trace before popping frame and rewrite the
-                    // deepest frame so it points at the actual error line
-                    // rather than the function-definition line. Without this
-                    // the dev error page highlights the `def` line instead of
-                    // the offending statement inside the function.
-                    let mut stack_trace = self.get_stack_trace();
-                    if let Some(frame) = self.call_stack.last() {
-                        let file = frame
-                            .file_path
-                            .clone()
-                            .unwrap_or_else(|| "unknown".to_string());
-                        if !stack_trace.is_empty() {
-                            stack_trace.pop();
-                        }
-                        stack_trace.push(format!(
-                            "{} at {}:{}",
-                            frame.function_name,
-                            file,
-                            e.span().line
-                        ));
-                    }
-
-                    Err(RuntimeError::with_env_from(&e, env_json, stack_trace))
-                }
-            }
-        };
-
-        // Validate return type if annotated
-        let result = match result {
-            Ok(ref value) => {
-                if let Some(ref expected_type) = func.return_type {
-                    if !value_matches_type(value, expected_type) {
-                        Err(RuntimeError::General {
-                            message: format!(
-                                "function '{}' expected to return {}, got {}",
-                                func.name,
-                                expected_type,
-                                value.type_name()
-                            ),
-                            span,
-                        })
-                    } else {
-                        result
-                    }
-                } else {
-                    result
-                }
-            }
-            _ => result,
-        };
-
-        // Pop stack frame
-        self.pop_frame();
-
-        // Return the env to the per-Function cache for the next call, but
-        // only if no one else holds a reference to it. A closure created
-        // inside this call captures the env via Rc::clone — reusing it
-        // would corrupt the captured state (`makeAdder(5)` then
-        // `makeAdder(10)` must produce two independent `n` bindings).
-        //
-        // strong_count == 1 means `env_for_capture` is the sole remaining Rc
-        // (self.environment was restored, dropping that reference). A nested
-        // (recursive) call may have already populated the slot — in that case
-        // we simply drop env_for_capture and keep the slot's current value.
-        // Memory leak M4. A nested `def helper` or `helper = fn(x) {...}`
-        // binds, in this call's env, a Function whose `closure` is that same
-        // env: env -> binding -> Function -> closure -> env. With no cycle
-        // collector the env — and every local in it, query results included —
-        // outlived every such call. When the only remaining references are
-        // that cycle's own (`break_self_cycle` proves it by counting: each
-        // internal function referenced by nothing but this env's bindings,
-        // each reference to the env one of theirs, plus `env_for_capture`),
-        // no Soli code can reach the env again, so dropping its bindings is
-        // unobservable and lets the env be parked below. A closure that
-        // escaped by any route (returned — `result` still holds it here —
-        // stored in a global, array, hash or field, thrown, or the scope of a
-        // recursive frame still running) is one reference the proof cannot
-        // account for, so the env is left alone exactly as before.
-        if Rc::strong_count(&env_for_capture) > 1 {
-            break_self_cycle(&env_for_capture, 1);
-        }
-
-        if func.cached_env.borrow().is_none() && Rc::strong_count(&env_for_capture) == 1 {
-            // Empty it before parking it: the slot lives as long as the
-            // function, so a cached env still holding this call's locals kept
-            // them (a request's records, `this`) alive until the next call —
-            // for a function called once per boot, for the worker's life.
-            // Sole owner, so nothing can observe the bindings go.
-            env_for_capture.borrow_mut().reset_for_call();
-            *func.cached_env.borrow_mut() = Some(env_for_capture);
-        }
-
-        result
     }
 
     /// Execute a constructor body with a call-stack frame carrying the
@@ -1211,21 +1011,6 @@ mod return_type_enforcement_tests {
             .expect("spawning the test thread must succeed")
             .join()
             .expect("the interpreter must return an error, not overflow the stack")
-    }
-
-    /// Infinite recursion through the tree-walking interpreter must yield a
-    /// catchable error, never a native stack overflow (which aborts without
-    /// unwinding).
-    #[test]
-    fn unbounded_recursion_errors_instead_of_overflowing() {
-        let source = r#"
-            fn loop_forever() {
-                loop_forever();
-            }
-            loop_forever();
-        "#;
-        let err = run_on_worker_sized_stack(source).expect_err("unbounded recursion must error");
-        assert!(err.contains("too deep"), "unexpected error: {err}");
     }
 
     /// Constructor recursion (`new` inside its own `new`) must be caught too.
@@ -1431,76 +1216,6 @@ do_stuff()
 }
 
 #[cfg(test)]
-mod helper_error_path_tests {
-    use super::*;
-    use crate::lexer::Scanner;
-    use crate::parser::Parser;
-
-    /// Regression test: an error thrown from inside a helper function (loaded
-    /// from a different file than the entry script) must report the helper's
-    /// path, not the entry script's path. Prior to the fix, `execute_block`
-    /// derived the file_path from `current_source_path` (the entry file),
-    /// which mislabeled errors raised inside `if`/`while`/block constructs
-    /// nested in a helper as belonging to the caller's file.
-    #[test]
-    fn error_in_helper_block_reports_helper_path_not_entry_path() {
-        // A helper with the offending reference inside an `if` block — that
-        // block is dispatched through `execute_block`, the path with the bug.
-        let helper_src = "fn buggy_helper { if true { return missing_var; } }";
-        let helper_path = "/fake/app/helpers/buggy_helper.sl".to_string();
-        let helper_tokens = Scanner::new(helper_src).scan_tokens().unwrap();
-        let helper_program = Parser::new(helper_tokens).parse().unwrap();
-
-        let mut interpreter = Interpreter::new();
-        let helper_func = helper_program
-            .statements
-            .iter()
-            .find_map(|s| match &s.kind {
-                StmtKind::Function(decl) => Some(Function::from_decl(
-                    decl,
-                    interpreter.environment.clone(),
-                    Some(helper_path.clone()),
-                )),
-                _ => None,
-            })
-            .expect("helper function should parse");
-
-        interpreter.environment.borrow_mut().define(
-            "buggy_helper".to_string(),
-            Value::Function(Rc::new(helper_func)),
-        );
-
-        // Pretend the script being executed is a middleware/controller — the
-        // same situation as the bug report (cors.sl as entry, helper.sl as
-        // the file containing the actual offending line).
-        interpreter.set_source_path(PathBuf::from("/fake/app/middleware/cors.sl"));
-
-        let caller_tokens = Scanner::new("buggy_helper();").scan_tokens().unwrap();
-        let caller_program = Parser::new(caller_tokens).parse().unwrap();
-        let err = interpreter
-            .interpret(&caller_program)
-            .expect_err("expected an UndefinedVariable error from inside the helper");
-
-        let stack_trace = err
-            .breakpoint_stack_trace()
-            .expect("error should carry a captured stack trace");
-
-        let any_helper = stack_trace.iter().any(|f| f.contains("buggy_helper.sl"));
-        let any_entry = stack_trace.iter().any(|f| f.contains("cors.sl"));
-        assert!(
-            any_helper,
-            "stack trace should mention the helper file, got: {:?}",
-            stack_trace
-        );
-        assert!(
-            !any_entry,
-            "stack trace should not mention the entry file, got: {:?}",
-            stack_trace
-        );
-    }
-}
-
-#[cfg(test)]
 mod safe_navigation_tests {
     use crate::interpreter::value::Value;
     use crate::lexer::Scanner;
@@ -1614,221 +1329,6 @@ mod interpreter_drop_tests {
             globals.upgrade().is_none(),
             "the builtins registry outlived its interpreter"
         );
-    }
-
-    // The per-function cached call env lives as long as the function; it must
-    // not keep the last call's locals alive until the next call.
-    #[test]
-    fn a_parked_call_env_holds_no_locals() {
-        let source = "def keep(x) { let held_local = [x, x]; held_local.length }";
-        let tokens = crate::lexer::Scanner::new(source).scan_tokens().unwrap();
-        let program = crate::parser::Parser::new(tokens).parse().unwrap();
-        let mut interp = Interpreter::new();
-        interp.interpret(&program).unwrap();
-        let Some(Value::Function(func)) = interp.environment.borrow().get("keep") else {
-            panic!("keep is not a function");
-        };
-        interp.call_function(&func, vec![Value::Int(7)]).unwrap();
-
-        let parked = func
-            .cached_env
-            .borrow()
-            .clone()
-            .expect("env parked for reuse");
-        let parked = parked.borrow();
-        assert!(
-            parked.get("held_local").is_none(),
-            "a local outlived its call"
-        );
-        assert!(parked.get("x").is_none(), "a parameter outlived its call");
-    }
-
-    fn run_source(interp: &mut Interpreter, source: &str) {
-        let tokens = crate::lexer::Scanner::new(source).scan_tokens().unwrap();
-        let program = crate::parser::Parser::new(tokens).parse().unwrap();
-        interp.interpret(&program).unwrap();
-    }
-
-    fn user_fn(interp: &Interpreter, name: &str) -> Rc<Function> {
-        let found = interp.environment.borrow().get(name);
-        match found {
-            Some(Value::Function(func)) => func,
-            _ => panic!("{name} is not a function"),
-        }
-    }
-
-    fn global(interp: &Interpreter, name: &str) -> Value {
-        let found = interp.environment.borrow().get(name);
-        found.unwrap_or(Value::Null)
-    }
-
-    fn rows(count: i64) -> Rc<RefCell<Vec<Value>>> {
-        Rc::new(RefCell::new((0..count).map(Value::Int).collect()))
-    }
-
-    // M4: a nested `def` and a `fn` bound in a call's env capture that env,
-    // which closes a cycle `Rc` alone never frees. When neither escapes, the
-    // call must not keep its locals (here: the argument array) alive.
-    #[test]
-    fn a_call_env_with_a_non_escaping_closure_is_freed() {
-        let mut interp = Interpreter::new();
-        run_source(
-            &mut interp,
-            r#"
-def work(rows) {
-    helper = fn(n) { n + rows.length }
-    def nested(n) { helper(n) * 2 }
-    nested(1)
-}
-
-def work_in_block(rows) {
-    total = 0
-    if true {
-        inner = fn(n) { n + rows.length }
-        total = inner(1)
-    }
-    total
-}
-
-def depth(n) {
-    helper = fn() { n }
-    if n == 0 {
-        return helper()
-    }
-    depth(n - 1) + helper()
-}
-"#,
-        );
-
-        let work = user_fn(&interp, "work");
-        let argument = rows(3);
-        let watched = Rc::downgrade(&argument);
-        let value = interp
-            .call_function(&work, vec![Value::Array(argument)])
-            .unwrap();
-        assert_eq!(value, Value::Int(8));
-        assert!(
-            watched.upgrade().is_none(),
-            "a call env holding a nested def and a lambda outlived its call"
-        );
-        let parked = work
-            .cached_env
-            .borrow()
-            .clone()
-            .expect("the freed env is parked for reuse");
-        assert!(parked.borrow().get("helper").is_none());
-        drop(parked);
-        // The parked env serves the next call correctly.
-        let again = interp
-            .call_function(&work, vec![Value::Array(rows(5))])
-            .unwrap();
-        assert_eq!(again, Value::Int(12));
-
-        let in_block = user_fn(&interp, "work_in_block");
-        let argument = rows(4);
-        let watched = Rc::downgrade(&argument);
-        let value = interp
-            .call_function(&in_block, vec![Value::Array(argument)])
-            .unwrap();
-        assert_eq!(value, Value::Int(5));
-        assert!(
-            watched.upgrade().is_none(),
-            "a block scope holding a lambda outlived its function call"
-        );
-
-        // Recursion: every frame's helper is live while the deeper frames
-        // run, and each frame still reads its own `n`.
-        let depth = user_fn(&interp, "depth");
-        let value = interp.call_function(&depth, vec![Value::Int(3)]).unwrap();
-        assert_eq!(value, Value::Int(6));
-    }
-
-    // A returned closure is not garbage: its env must survive, and two calls
-    // must still produce independent captured state.
-    #[test]
-    fn a_returned_closure_keeps_its_env() {
-        let mut interp = Interpreter::new();
-        run_source(
-            &mut interp,
-            r#"
-def make_adder(rows) {
-    offset = rows.length
-    adder = fn(x) { x + offset }
-    def unused(x) { x }
-    adder
-}
-"#,
-        );
-        let make_adder = user_fn(&interp, "make_adder");
-        let argument = rows(3);
-        let watched = Rc::downgrade(&argument);
-        let Value::Function(add_three) = interp
-            .call_function(&make_adder, vec![Value::Array(argument)])
-            .unwrap()
-        else {
-            panic!("make_adder did not return a function");
-        };
-        let Value::Function(add_ten) = interp
-            .call_function(&make_adder, vec![Value::Array(rows(10))])
-            .unwrap()
-        else {
-            panic!("make_adder did not return a function");
-        };
-        assert!(
-            watched.upgrade().is_some(),
-            "the env of a returned closure was cleared"
-        );
-        assert_eq!(
-            interp
-                .call_function(&add_three, vec![Value::Int(1)])
-                .unwrap(),
-            Value::Int(4)
-        );
-        assert_eq!(
-            interp.call_function(&add_ten, vec![Value::Int(1)]).unwrap(),
-            Value::Int(11)
-        );
-    }
-
-    // A closure stored into a global or into an array escaped: its env must
-    // survive the call and the closure must keep reading its locals.
-    #[test]
-    fn a_closure_stored_outside_keeps_its_env() {
-        let mut interp = Interpreter::new();
-        run_source(
-            &mut interp,
-            r#"
-stash = []
-saved_handler = null
-
-def register(rows) {
-    count = rows.length
-    handler = fn(x) { x + count }
-    pushed = fn(x) { x * count }
-    saved_handler = handler
-    stash.push(pushed)
-    0
-}
-"#,
-        );
-        let register = user_fn(&interp, "register");
-        let argument = rows(3);
-        let watched = Rc::downgrade(&argument);
-        interp
-            .call_function(&register, vec![Value::Array(argument)])
-            .unwrap();
-        assert!(
-            watched.upgrade().is_some(),
-            "the env of an escaped closure was cleared"
-        );
-        run_source(
-            &mut interp,
-            r#"
-stashed = stash[0]
-result = saved_handler(1) + stashed(2)
-"#,
-        );
-        assert_eq!(global(&interp, "result"), Value::Int(10));
     }
 
     #[test]

@@ -1,0 +1,2 @@
+ok
+EUR EUR EUR USD EUR 900 10 € true

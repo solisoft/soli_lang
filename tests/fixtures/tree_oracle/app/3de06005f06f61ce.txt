@@ -1,0 +1,2 @@
+ok
+init-ran ann [1, 2] bo [] cy init-ran

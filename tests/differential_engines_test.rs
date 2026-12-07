@@ -8464,8 +8464,37 @@ fn parse(source: &str) -> solilang::ast::Program {
         .expect("the case must parse")
 }
 
-/// `Probe.new().run()` on the tree-walker.
+/// What `Probe.new().run()` answered on the tree-walker, frozen in
+/// `tests/fixtures/tree_oracle/app/` (named after a hash of `source`).
+/// `SOLI_RECORD_TREE_ORACLE=1` rewrites an answer while the interpreter still
+/// evaluates the AST; without it, a missing answer fails the test.
 fn run_app_on_tree_walker(source: &str) -> Result<String, String> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in source.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/tree_oracle/app")
+        .join(format!("{hash:016x}.txt"));
+    if std::env::var("SOLI_RECORD_TREE_ORACLE").is_ok_and(|v| v == "1") {
+        let text = match record_app_on_tree_walker(source) {
+            Ok(out) => format!("ok\n{out}"),
+            Err(err) => format!("err\n{err}"),
+        };
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("oracle dir");
+        std::fs::write(&path, text).expect("write the oracle");
+    }
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("no tree-walker answer at {}: {e}\n{source}", path.display()));
+    match text.split_once('\n') {
+        Some(("ok", out)) => Ok(out.to_string()),
+        Some(("err", err)) => Err(err.to_string()),
+        _ => panic!("malformed oracle {}", path.display()),
+    }
+}
+
+fn record_app_on_tree_walker(source: &str) -> Result<String, String> {
     let program = parse(&format!("{source}\nprobe_result = Probe.new().run()\n"));
     let mut interpreter = solilang::interpreter::Interpreter::new();
     interpreter.interpret(&program).map_err(|e| e.to_string())?;
@@ -8475,29 +8504,21 @@ fn run_app_on_tree_walker(source: &str) -> Result<String, String> {
         .ok_or_else(|| "no probe_result".to_string())
 }
 
-/// `Probe#run` as a served request runs an action: the classes defined by the
-/// tree-walker, the action on a VM seeded with the interpreter's globals.
+/// `Probe.new().run()` on the VM, its classes loaded by the VM as an app's
+/// are.
 fn run_app_on_served_vm(source: &str) -> Result<String, String> {
-    use solilang::interpreter::value::{Instance, Value};
-    let program = parse(source);
-    let mut interpreter = solilang::interpreter::Interpreter::new();
-    interpreter.interpret(&program).map_err(|e| e.to_string())?;
+    let program = parse(&format!("{source}\nprobe_result = Probe.new().run()\n"));
+    let module = solilang::vm::Compiler::compile(&program).map_err(|e| e.to_string())?;
+    let seed = solilang::interpreter::Interpreter::new();
     let mut vm = solilang::vm::Vm::new();
-    for (name, value) in interpreter.global_env().borrow().get_all_bindings() {
+    for (name, value) in seed.global_env().borrow().get_all_bindings() {
         vm.globals.insert(name, value);
     }
-    let Some(Value::Class(probe)) = vm.globals.get("Probe").cloned() else {
-        return Err("no class Probe".to_string());
-    };
-    let run = probe
-        .find_method("run")
-        .ok_or_else(|| "no Probe#run".to_string())?;
-    let instance = Value::Instance(std::rc::Rc::new(std::cell::RefCell::new(Instance::new(
-        probe,
-    ))));
-    vm.call_method_bound(&run, instance, None, solilang::span::Span::default())
+    vm.execute(&module.main).map_err(|e| e.to_string())?;
+    vm.globals
+        .get("probe_result")
         .map(|value| value.to_string())
-        .map_err(|e| e.to_string())
+        .ok_or_else(|| "no probe_result".to_string())
 }
 
 #[test]

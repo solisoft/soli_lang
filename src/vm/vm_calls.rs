@@ -4230,6 +4230,50 @@ impl Vm {
         self.call_method_bound_in(method, instance, args, span, None)
     }
 
+    /// `method` with `this` and `args`, the frame recording the class that
+    /// declares it when `this` is an instance (for `super`).
+    pub(crate) fn call_method_with_this(
+        &mut self,
+        method: &Function,
+        this: Value,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let declaring = match &this {
+            Value::Instance(inst) => inst.borrow().class.declaring_class_of(method),
+            _ => None,
+        };
+        self.call_method_bound_in(method, this, args, span, declaring)
+    }
+
+    /// A tree `Function` (a view helper, a test body) called with `args`,
+    /// run to completion: a view helper with its closure's names bound, any
+    /// other compiled once (`jit_compile_function`).
+    pub(crate) fn call_function_direct(
+        &mut self,
+        func: &Function,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, RuntimeError> {
+        let closure = match bound_view_helper(func, span)? {
+            Some(closure) => closure,
+            None => {
+                let proto =
+                    jit_compile_function(func, self.globals.keys().cloned()).map_err(|e| {
+                        RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
+                    })?;
+                function_closure(func, proto)
+            }
+        };
+        self.run_to_completion(|vm| {
+            vm.push(Value::VmClosure(Rc::clone(&closure)));
+            for arg in args {
+                vm.push(arg.clone());
+            }
+            vm.call_closure(closure, args.len(), span)
+        })
+    }
+
     /// `call_method_bound_args`, with `class` — the class declaring `method`,
     /// when known — on the frame.
     fn call_method_bound_in(
