@@ -86,7 +86,7 @@ pub struct FunctionProto {
     pub namespace: Option<std::sync::Arc<str>>,
     /// The index of a `&block` parameter, when the function declares one. A
     /// labelled method call binds its block there and no argument to it,
-    /// as the tree-walker's `call_value_with_named` does.
+    /// as the tree-walker did.
     pub block_param: Option<u16>,
     /// The names of the function's locals (parameters included) and of the
     /// enclosing functions' (captured or not), for a "did you mean" on an undefined name

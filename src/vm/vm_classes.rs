@@ -415,9 +415,7 @@ impl Vm {
                 if let Some(val) = inst_ref.fields.get(name).filter(|_| !universal) {
                     // A field holding a `grouped {}` deferred query result is
                     // forced on read, so `@posts` / `this.posts` hands back
-                    // materialised data. The tree-walker does the same (see
-                    // `evaluate_member`'s `was_instance` branch in
-                    // executor/access/member.rs) — without it the VM leaks a
+                    // materialised data. Without it the VM leaks a
                     // `Value::Deferred` into for-loops, indexing and natives.
                     if let Value::Deferred(cell) = val {
                         let cell = cell.clone();
@@ -1454,8 +1452,6 @@ impl Vm {
                 new_class.is_abstract.set(current.is_abstract.get());
                 new_class.included_modules = current.included_modules.clone();
                 new_class.mixin_static_methods = current.mixin_static_methods.clone();
-                new_class.included_hook_stmts = current.included_hook_stmts.clone();
-                new_class.extended_hook_stmts = current.extended_hook_stmts.clone();
                 new_class.vm_included_hooks = current.vm_included_hooks.clone();
                 new_class.vm_extended_hooks = current.vm_extended_hooks.clone();
                 new_class.loaded_at.set(current.loaded_at.get());
@@ -1552,21 +1548,6 @@ impl Vm {
         including: bool,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        let hooks = if including {
-            module.included_hook_stmts.borrow().clone()
-        } else {
-            module.extended_hook_stmts.borrow().clone()
-        };
-        if !hooks.is_empty() {
-            // Seeded from the VM's globals: a hook body is AST, so it runs in a
-            // tree-walking interpreter, and a bare `Interpreter::new()` saw only
-            // builtins — a hook calling an application helper died with
-            // `Undefined variable` under `--vm` but worked under `--dev`.
-            let mut interp = Interpreter::for_vm_fragment(&self.globals);
-            for body in hooks {
-                interp.execute_class_level_calls(class, &body)?;
-            }
-        }
         // The bodies the VM compiled run here, with the includer as `this`.
         let compiled = if including {
             module.vm_included_hooks.borrow().clone()

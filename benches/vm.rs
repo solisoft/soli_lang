@@ -1,7 +1,6 @@
-//! Benchmarks comparing tree-walking interpreter vs bytecode VM.
+//! Bytecode VM benchmarks.
 
 use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
-use solilang::interpreter::Interpreter;
 use solilang::lexer::Scanner;
 use solilang::parser::Parser;
 use solilang::vm::{Compiler, Vm};
@@ -11,13 +10,6 @@ use std::fs;
 fn parse(source: &str) -> solilang::ast::Program {
     let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
     Parser::new(tokens).parse().expect("parser error")
-}
-
-/// Run via tree-walking interpreter.
-fn run_treewalk(source: &str) {
-    let program = parse(source);
-    let mut interpreter = Interpreter::new();
-    interpreter.interpret(&program).expect("runtime error");
 }
 
 /// Run via bytecode VM (compile + execute).
@@ -88,7 +80,6 @@ fn fibonacci_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("fib_recursive_comparison");
     let source = load_program("fib_recursive");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -98,7 +89,6 @@ fn fib_iterative_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("fib_iterative_comparison");
     let source = load_program("fib_iterative");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -108,7 +98,6 @@ fn loop_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("loop_sum_comparison");
     let source = load_program("loop_sum");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -131,9 +120,6 @@ let result = fib({});
             n
         );
 
-        group.bench_with_input(BenchmarkId::new("treewalk", n), &source, |b, src| {
-            b.iter(|| run_treewalk(black_box(src)))
-        });
         group.bench_with_input(BenchmarkId::new("vm", n), &source, |b, src| {
             b.iter(|| run_vm(black_box(src)))
         });
@@ -167,7 +153,6 @@ fn json_ops_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("json_ops_comparison");
     let source = load_program("json_ops");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -177,7 +162,6 @@ fn json_ops_large_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("json_ops_large_comparison");
     let source = load_program("json_ops_large");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -187,7 +171,6 @@ fn array_ops_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("array_ops_comparison");
     let source = load_program("array_ops");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -197,7 +180,6 @@ fn string_ops_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("string_ops_comparison");
     let source = load_program("string_ops");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -207,7 +189,6 @@ fn hash_ops_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("hash_ops_comparison");
     let source = load_program("hash_ops");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -217,7 +198,6 @@ fn range_iter_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("range_iter_comparison");
     let source = load_program("range_iter");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -227,7 +207,6 @@ fn array_iter_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("array_iter_comparison");
     let source = load_program("array_iter");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();
@@ -237,7 +216,6 @@ fn class_ops_comparison(c: &mut Criterion) {
     let mut group = c.benchmark_group("class_ops_comparison");
     let source = load_program("class_ops");
 
-    group.bench_function("treewalk", |b| b.iter(|| run_treewalk(black_box(&source))));
     group.bench_function("vm", |b| b.iter(|| run_vm(black_box(&source))));
 
     group.finish();

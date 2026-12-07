@@ -1,5 +1,3 @@
-//! Access expression modules (member, index, qualified name).
+//! Member access on a value: the method and field dispatch the VM shares.
 
-mod index;
 pub(crate) mod member;
-mod qualified;

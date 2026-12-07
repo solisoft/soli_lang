@@ -1,7 +1,5 @@
 //! Function call evaluation.
 
-use crate::ast::expr::Argument;
-use crate::ast::{Expr, ExprKind};
 use crate::error::RuntimeError;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::executor::{Interpreter, RuntimeResult};
@@ -9,7 +7,6 @@ use crate::interpreter::value::{HashKey, Instance, Value};
 use crate::span::Span;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 /// SEC-086a: stamp `_errors = [{"message": "...callback aborted persistence"}]`
@@ -134,44 +131,6 @@ pub(crate) fn callback_names_for(class_name: &str, events: &[&str]) -> Vec<Strin
             _ => Vec::new(),
         })
         .collect()
-}
-
-/// Member names handled inline by `instance_member_access` before any
-/// field/method lookup (the "universal methods" match at its top). The
-/// direct instance-method call fast path must never claim these. Keep in
-/// sync with that match — a name missing here would shadow the universal
-/// behavior with a user method of the same name (which the slow path
-/// resolves the other way around).
-fn is_universal_instance_member(name: &str) -> bool {
-    matches!(
-        name,
-        "inspect"
-            | "class"
-            | "is_a?"
-            | "nil?"
-            | "blank?"
-            | "present?"
-            | "respond_to?"
-            | "send"
-            | "instance_variables"
-            | "instance_variable_get"
-            | "instance_variable_set"
-            | "define_method"
-            | "alias_method"
-            | "instance_eval"
-            | "methods"
-    )
-}
-
-/// Universal members that take no arguments, in the sense the VM's dispatchers
-/// enforce. Kept beside [`is_universal_instance_member`] so the two lists are
-/// read together; this one exists only to turn a wrong call into a wrong-arity
-/// error rather than a confusing "cannot call non-function value".
-fn is_universal_zero_arg_member(name: &str) -> bool {
-    // `to_s`/`to_string` are deliberately absent: on an Int they take an
-    // optional radix (`255.to_s(16)` is `"ff"`), so they are not universally
-    // zero-argument and must not be reported as such.
-    matches!(name, "class" | "nil?" | "blank?" | "present?" | "inspect")
 }
 
 /// Hash method names eligible for the direct `h.method(args)` dispatch in
@@ -350,600 +309,7 @@ pub(crate) fn builtin_outranks_user_method(receiver: &Value, name: &str) -> bool
     }
 }
 
-/// A call's positional, named and block arguments.
-type CallArguments = (Vec<Value>, HashMap<String, Value>, Option<Value>);
-
 impl Interpreter {
-    /// Direct invocation of a user-defined instance method: same
-    /// arity/default handling as `call_value`'s `Function` arm, then
-    /// `call_function_with_this` binds the receiver and executes the
-    /// method body in place — no bound-`Function` allocation and no deep
-    /// clone of the body AST (the dominant cost of the old route).
-    pub(crate) fn invoke_instance_method(
-        &mut self,
-        inst: &Rc<RefCell<Instance>>,
-        method: &Rc<crate::interpreter::value::Function>,
-        mut arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let required_arity = method.arity();
-        let full_arity = method.full_arity();
-
-        if arguments.len() < required_arity {
-            return Err(RuntimeError::wrong_arity(
-                required_arity,
-                arguments.len(),
-                span,
-            ));
-        }
-        if arguments.len() > full_arity {
-            return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));
-        }
-        while arguments.len() < full_arity {
-            if let Some(default_expr) = method.param_default_value(arguments.len()) {
-                let this = Value::Instance(inst.clone());
-                let default_value =
-                    self.evaluate_param_default(method, default_expr, Some(this), &arguments)?;
-                arguments.push(default_value);
-            } else {
-                return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));
-            }
-        }
-
-        self.call_function_with_this(method, Some(Value::Instance(inst.clone())), arguments)
-    }
-
-    /// Evaluate a function call expression.
-    pub(crate) fn evaluate_call(
-        &mut self,
-        callee: &Expr,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        // Variable-callee interceptor: `respond_to(req, block)` runs through
-        // a custom dispatcher that can invoke user lambdas (a NativeFunction
-        // can't reach `&mut Interpreter`). Intentionally checked before
-        // `evaluate_callee` so a local `respond_to` can't shadow the magic.
-        if let ExprKind::Variable(name) = &callee.kind {
-            if name == "respond_to" {
-                if let Some(result) = self.try_evaluate_respond_to(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // SEC-013b: `render_json(instance)` auto-dispatches through a
-            // user-defined `def as_json` on the instance's class. Without
-            // this interceptor, the native `render_json` closure has no
-            // interpreter handle and can't call user methods, so the
-            // override only worked for `render_json(user.as_json())`.
-            if name == "render_json" {
-                if let Some(result) = self.try_evaluate_render_json_with_as_json(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `grouped(fn() { ... })` runs the block with a request-coalescing
-            // batch active so DB reads inside are combined into one round-trip.
-            // Like `respond_to`, the block must run with `&mut Interpreter`, so
-            // it's dispatched here rather than through the native placeholder.
-            if name == "grouped" {
-                if let Some(result) = self.try_evaluate_grouped(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            if name == "with_transaction" {
-                if let Some(result) = self.try_evaluate_with_transaction(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            if name == "after_commit" {
-                if let Some(result) = self.try_evaluate_after_commit(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `with_tenant(key) do … end` runs its block under that tenant.
-            if name == "with_tenant" {
-                if let Some(result) = self.try_evaluate_with_tenant(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `across_tenants("why") do … end`: the block's queries may cross
-            // the tenants of `tenant_owned` models.
-            if name == "across_tenants" {
-                if let Some(result) = self.try_evaluate_across_tenants(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `with_role("reading") do … end`: the block's reads may use a replica.
-            if name == "with_role" {
-                if let Some(result) = self.try_evaluate_with_role(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `assert_raises(...)` runs its block and judges the error, so it
-            // needs `&mut Interpreter` like `with_transaction`.
-            if name == "assert_raises" {
-                if let Some(result) = self.try_evaluate_assert_raises(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-            // `event :name do … end` inside a `state_machine` block. Scoped to an
-            // active builder so a stray `event(...)` elsewhere falls through to
-            // the native placeholder (which raises a clear error). The block must
-            // run with `&mut Interpreter`, hence the interceptor.
-            if name == "event"
-                && crate::interpreter::builtins::model::state_machine::builder_active()
-            {
-                if let Some(result) = self.try_evaluate_sm_event(arguments, span)? {
-                    return Ok(result);
-                }
-            }
-        }
-
-        // Factory.create / create_with / create_list / insert need the
-        // interpreter to invoke callable factory templates and persist via
-        // Model.create — handled here before member dispatch.
-        if let ExprKind::Member { object, name } = &callee.kind {
-            if let ExprKind::Variable(prefix) = &object.kind {
-                if prefix == "Factory"
-                    && matches!(
-                        name.as_str(),
-                        "create" | "create_with" | "create_list" | "insert"
-                    )
-                {
-                    if let Some(result) = self.try_evaluate_factory_call(name, arguments, span)? {
-                        return Ok(result);
-                    }
-                }
-            }
-        }
-
-        // Member-callee interceptor: `<ModelClass>.transaction(fn() { ... })`
-        // (or a trailing `do … end` / `{ … }` block) runs the block inside a DB
-        // transaction (begin → run → commit, or rollback + re-raise on throw).
-        // A NativeFunction can't reach `&mut Interpreter` to invoke the block,
-        // so — like `respond_to` — it's handled here. Keyed on a *block*
-        // argument, so the string (AQL) and no-arg (handle) forms, and any
-        // unrelated `.transaction` call, fall through to normal dispatch with no
-        // double evaluation.
-        if let ExprKind::Member { object, name } = &callee.kind {
-            if name == "transaction" && arguments.len() == 1 {
-                // A bare identifier is accepted alongside the literal forms so
-                // `Order.transaction(run_it)` opens a transaction here too. The
-                // VM intercepts on the *runtime value* (any callable), so
-                // keying purely on a literal lambda meant that call committed a
-                // real transaction in production while `--dev` fell through to
-                // plain native dispatch and ran the block untransacted.
-                //
-                // Only re-evaluable shapes qualify: when the value turns out not
-                // to be callable, `try_evaluate_model_transaction` returns
-                // `Ok(None)` and normal dispatch evaluates the argument again —
-                // harmless for a lambda literal or a variable read, not for an
-                // arbitrary expression. A computed callee (`transaction(make())`)
-                // therefore still differs between the engines.
-                let block_expr = match &arguments[0] {
-                    Argument::Block(e) => Some(e),
-                    Argument::Positional(e)
-                        if matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::Variable(_)) =>
-                    {
-                        Some(e)
-                    }
-                    _ => None,
-                };
-                if let Some(block_expr) = block_expr {
-                    if let Some(result) =
-                        self.try_evaluate_model_transaction(object, block_expr, span)?
-                    {
-                        return Ok(result);
-                    }
-                    // Not a model class → fall through to normal dispatch.
-                }
-            }
-        }
-
-        // Member-callee interceptor: `<ModelClass>.find_each(fn(r) { ... })`.
-        // Same reason as `.transaction` above — the block has to be invoked with
-        // `&mut Interpreter`, which a registered `NativeFunction` static cannot
-        // reach. The chained form (`Model.where(...).find_each(...)`) needs
-        // nothing here; it already arrives as a QueryBuilder method.
-        //
-        // Keyed on a bare-identifier receiver (`User.find_each(...)`), which is
-        // how a model class is always named. Declining re-evaluates `object`
-        // under normal dispatch, and re-evaluating a variable read is free —
-        // an arbitrary computed receiver would not be, so it is left alone.
-        if let ExprKind::Member { object, name } = &callee.kind {
-            if matches!(object.kind, ExprKind::Variable(_))
-                && matches!(
-                    name.as_str(),
-                    "find_each" | "in_batches" | "find_in_batches"
-                )
-            {
-                if let Some(result) =
-                    self.try_evaluate_model_batch_iterate(object, name, arguments, span)?
-                {
-                    return Ok(result);
-                }
-                // Not a model class → fall through to normal dispatch.
-            }
-        }
-
-        // Controller static-block DSL is declarative. `this.layout(...)`,
-        // `this.before_action(...)` and `this.after_action(...)` are parsed
-        // out of the source into the controller registry — they are not
-        // executed for effect. Inside a `static {}` block `this` is the class,
-        // so when one of these is *called* on a `Value::Class` we treat it as
-        // a no-op. Without this, `this.layout("x", only: [...])` would try to
-        // invoke the string that `this.layout = "..."` assigned to the field
-        // ("string is not callable"), and the filtered-hook call form would
-        // spuriously invoke whatever function the field happens to hold.
-        if let ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } =
-            &callee.kind
-        {
-            if matches!(object.kind, ExprKind::This)
-                && matches!(name.as_str(), "layout" | "before_action" | "after_action")
-            {
-                if let Ok(Value::Class(_)) = self.evaluate(object) {
-                    return Ok(Value::Null);
-                }
-            }
-        }
-
-        // Unified Member/SafeMember call dispatch.
-        //
-        // The receiver expression is evaluated EXACTLY ONCE here, then every
-        // interceptor and fast path works on the evaluated value. The old
-        // design (separate model / hash / string interceptors that each
-        // evaluated the object and returned None on a type mismatch) ran a
-        // side-effectful receiver expression twice — `make().map(f)` called
-        // `make()` two times.
-        //
-        // Direct dispatch by receiver type:
-        // - Hash / String / Array with a known builtin method name → the
-        //   `call_*_method_on_rc` / string method dispatchers, skipping the
-        //   member-access route (which boxes a ValueMethod per call).
-        // - Non-model Instance with a user-defined method → direct
-        //   `invoke_instance_method` (binds `this` in the call env; no bound
-        //   `Function`, no method-body AST clone).
-        // - Model receivers first get the callback interceptors, then the
-        //   regular member route.
-        // Anything else falls through to member resolution on the
-        // already-evaluated value, then the generic call path below.
-        let mut missing_hash_member: Option<String> = None;
-        let mut member_call_name: Option<String> = None;
-        // A spied method called with named arguments: the real method takes
-        // them by name, and the spy's record of the call is written below.
-        let mut spied: Option<(Value, String)> = None;
-        let callee_val = match &callee.kind {
-            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
-                // Mirror `evaluate_member`'s template-lenient `@ivar`
-                // special case: that path must stay on the slow route.
-                if !(matches!(object.kind, ExprKind::This)
-                    && crate::interpreter::executor::template_lenient_vars_enabled()
-                    && self.environment.borrow().get("this").is_none()) =>
-            {
-                let safe_navigation = matches!(callee.kind, ExprKind::SafeMember { .. });
-                let obj_val = self.evaluate(object)?;
-                if safe_navigation && matches!(obj_val, Value::Null) {
-                    return Ok(Value::Null);
-                }
-                self.check_private_access(object, &obj_val, name, span)?;
-
-                // `Klass.new(args)`: the constructor, as `new Klass(args)` —
-                // or, for no arguments / one hash, the attribute form.
-                if name == "new" {
-                    if let Value::Class(class) = &obj_val {
-                        if crate::interpreter::executor::access::member::intercepts_new(class) {
-                            let class = class.clone();
-                            return self.class_new(&class, arguments, span);
-                        }
-                    }
-                }
-
-                // `obj.send("name", args…)` is `obj.name(args…)`.
-                if name == "send" && !arguments.is_empty() && has_universal_send(&obj_val) {
-                    return self.evaluate_send(obj_val, arguments, span);
-                }
-
-                // `amount.with(cents: 600)` on a value object with no `with`
-                // of its own: rebuilt through its constructor.
-                if name == "with" && crate::interpreter::domain::value_objects_declared() {
-                    if let Value::Instance(inst) = &obj_val {
-                        let class = inst.borrow().class.clone();
-                        if class.is_value_object() && class.find_method("with").is_none() {
-                            let inst = inst.clone();
-                            return self.value_object_with(&inst, arguments, span);
-                        }
-                    }
-                }
-
-                // Model callback interceptors (Class.create/update, instance
-                // save/update/delete chains). Cheap name filters up front;
-                // they consume the evaluated receiver, never re-evaluate it.
-                //
-                // A stubbed model method answers from its Mock, so the
-                // interceptors — which run the real persistence — must not see
-                // the call. A spy still runs them (the real method, callbacks
-                // included) and records the call on its Mock.
-                if !safe_navigation {
-                    if let Some(result) =
-                        self.run_model_call_hooks(&obj_val, name, arguments, span)?
-                    {
-                        return Ok(result);
-                    }
-                    if let Value::Super(superclass) = &obj_val {
-                        let superclass = superclass.clone();
-                        if let Some(result) =
-                            self.run_model_super_hooks(&superclass, name, arguments, span)?
-                        {
-                            return Ok(result);
-                        }
-                    }
-                }
-
-                let all_positional = arguments
-                    .iter()
-                    .all(|a| matches!(a, Argument::Positional(_)));
-
-                if all_positional {
-                    match &obj_val {
-                        Value::Hash(hash) if is_direct_hash_method(name) => {
-                            let hash = hash.clone();
-                            let mut arg_values = Vec::with_capacity(arguments.len());
-                            for arg in arguments {
-                                if let Argument::Positional(expr) = arg {
-                                    arg_values.push(self.evaluate(expr)?);
-                                }
-                            }
-                            return super::super::stop_on_block_break(
-                                self.call_hash_method_on_rc(&hash, name, arg_values, span),
-                            );
-                        }
-                        Value::Array(arr) if is_direct_array_method(name) => {
-                            let arr = arr.clone();
-                            let mut arg_values = Vec::with_capacity(arguments.len());
-                            for arg in arguments {
-                                if let Argument::Positional(expr) = arg {
-                                    arg_values.push(self.evaluate(expr)?);
-                                }
-                            }
-                            return super::super::stop_on_block_break(
-                                self.call_array_method_on_rc(&arr, name, arg_values, span),
-                            );
-                        }
-                        Value::String(s) if is_direct_string_method(name) => {
-                            let s = s.clone();
-                            let mut arg_values = Vec::with_capacity(arguments.len());
-                            for arg in arguments {
-                                if let Argument::Positional(expr) = arg {
-                                    arg_values.push(self.evaluate(expr)?);
-                                }
-                            }
-                            if let Some(result) =
-                                self.call_string_method_borrowed(&s, name, &arg_values, span)
-                            {
-                                return super::super::stop_on_block_break(result);
-                            }
-                            return super::super::stop_on_block_break(
-                                self.call_string_method(&s, name, arg_values, span),
-                            );
-                        }
-                        Value::Instance(inst)
-                            if !is_universal_instance_member(name)
-                                && !(crate::interpreter::builtins::mock::stubs_active()
-                                    && crate::interpreter::builtins::mock::lookup_stub(
-                                        &inst.borrow().class,
-                                        name,
-                                        true,
-                                    )
-                                    .is_some()) =>
-                        {
-                            // Prefer native instance methods (same order as
-                            // instance_member_access: fields → native → user).
-                            // Natives apply to models too (`save`, `update`, …);
-                            // user-method direct call stays non-model only so
-                            // relation/translated-field access keeps the slow path.
-                            let direct_native = {
-                                let inst_ref = inst.borrow();
-                                if inst_ref.fields.contains_key(name.as_str()) {
-                                    None
-                                } else {
-                                    inst_ref.class.find_native_method_unshadowed(name)
-                                }
-                            };
-                            if let Some(native) = direct_native {
-                                let inst = inst.clone();
-                                let mut arg_values = Vec::with_capacity(arguments.len());
-                                for arg in arguments {
-                                    if let Argument::Positional(expr) = arg {
-                                        arg_values.push(self.evaluate(expr)?);
-                                    }
-                                }
-                                // `node.add("x", fn(c) { … })`: the XML block builder.
-                                if crate::interpreter::builtins::xml::block::takes_block(
-                                    &native.name,
-                                ) {
-                                    let mut args = Vec::with_capacity(arg_values.len() + 1);
-                                    args.push(Value::Instance(inst));
-                                    args.extend(arg_values);
-                                    return self.call_xml_block_native(&native, args, span);
-                                }
-                                if let Some(expected) = native.arity {
-                                    if arg_values.len() != expected {
-                                        return Err(RuntimeError::wrong_arity(
-                                            expected,
-                                            arg_values.len(),
-                                            span,
-                                        ));
-                                    }
-                                }
-                                let _native_span =
-                                    crate::serve::span_log::maybe_instrument_native(&native.name);
-                                let result = crate::interpreter::executor::access::member::call_native_instance_method(
-                                    &inst, &native, &arg_values,
-                                )
-                                .map_err(|msg| RuntimeError::from_native(msg, span))?;
-                                drop(_native_span);
-                                return Ok(result);
-                            }
-                            let direct_method = {
-                                let inst_ref = inst.borrow();
-                                if !inst_ref.class.is_model_subclass()
-                                    && !inst_ref.fields.contains_key(name.as_str())
-                                {
-                                    inst_ref.class.find_method(name)
-                                } else {
-                                    None
-                                }
-                            };
-                            if let Some(method) = direct_method {
-                                let inst = inst.clone();
-                                let mut arg_values = Vec::with_capacity(arguments.len());
-                                for arg in arguments {
-                                    if let Argument::Positional(expr) = arg {
-                                        arg_values.push(self.evaluate(expr)?);
-                                    }
-                                }
-                                return self
-                                    .invoke_instance_method(&inst, &method, arg_values, span);
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                // A lazy receiver is forced here by the VM's own helper, as
-                // its CallMethod forces one before it looks at the name: an
-                // HTTP `Future` (`HTTP.get_json` with no tokio runtime) or a
-                // `grouped` `Deferred`. A hash it resolves to then follows the
-                // rules below like a literal one: `body.size()` is the entry
-                // count even when the body has a `size` key, and
-                // `body.lenght()` raises. `evaluate_member_on_value` used to
-                // force it at this same point, by the bare-read rule.
-                let obj_val = if matches!(obj_val, Value::Future(_) | Value::Deferred(_)) {
-                    crate::vm::Vm::force_lazy_receiver(&obj_val, callee.span)?
-                } else {
-                    obj_val
-                };
-                // Remember an absent hash key so the zero-arg fallback below
-                // can tell "this member resolved to null" from "there is no
-                // such member at all" — see the check after this match.
-                if let Value::Hash(h) = &obj_val {
-                    if !h
-                        .borrow()
-                        .contains_key(&crate::interpreter::value::HashKey::String(name.into()))
-                    {
-                        missing_hash_member = Some(name.to_string());
-                    }
-                }
-                member_call_name = Some(name.to_string());
-                match obj_val {
-                    // A call names the method: `row.key("abc")` is `Hash#key`
-                    // even on a row with a `key` field, which the bare
-                    // `row.key` reads (`hash_member_value`). The VM's
-                    // CallMethod resolves a builtin name the same way.
-                    Value::Hash(ref hash) => Self::hash_callee_value(hash, name, obj_val.clone()),
-                    other => {
-                        if !all_positional && crate::interpreter::builtins::mock::stubs_active() {
-                            spied = crate::interpreter::builtins::mock::stub_for(&other, name)
-                                .filter(|(_, spy)| *spy)
-                                .map(|(mock, _)| (mock, name.to_string()));
-                        }
-                        if spied.is_some() {
-                            crate::interpreter::builtins::mock::with_stubs_bypassed(|| {
-                                self.evaluate_member_on_value(other, name, callee.span)
-                            })?
-                        } else {
-                            self.evaluate_member_on_value(other, name, callee.span)?
-                        }
-                    }
-                }
-            }
-            _ => self.evaluate_callee(callee)?,
-        };
-
-        // Safe navigation: if &.method() and object was null, propagate null
-        if matches!(callee.kind, ExprKind::SafeMember { .. }) && matches!(callee_val, Value::Null) {
-            return Ok(Value::Null);
-        }
-
-        // `n.abs()` / `x.to_f()` — explicit empty parens on a member whose
-        // access already evaluated to a plain value (primitive zero-arg
-        // builtins return their result directly). Treat the parens form
-        // like the bare form, Ruby-style, instead of "cannot call
-        // non-function value". Only member callees: `5()` stays an error.
-        // A hash member access is a key lookup, so a typo — `h.lenght()` —
-        // resolves to null and the fallback below would hand that null straight
-        // back, silently. The VM raises, and `soli serve` runs the VM while
-        // `soli test` runs this interpreter, so the typo passed the whole suite
-        // and failed only in production. Raise the same error the VM does.
-        //
-        // Checked here rather than before the member access so that anything the
-        // member access *can* resolve — `shift`, methods added by
-        // `define_method`, universal members like `nil?` — still wins. Only a
-        // name that is neither a key nor resolvable to anything is an error.
-        // `x.nil?("junk")` — a universal zero-argument method handed an
-        // argument. Member access already resolved it to its answer, so calling
-        // that answer reports "cannot call non-function value", which says
-        // nothing about the actual mistake. The VM reports a wrong-arity error;
-        // say the same thing here so a wrong call reads identically whichever
-        // engine ran it.
-        if !arguments.is_empty() && !callee_val.is_callable() {
-            if let Some(name) = &member_call_name {
-                if is_universal_zero_arg_member(name) {
-                    return Err(RuntimeError::wrong_arity(0, arguments.len(), span));
-                }
-            }
-        }
-
-        if let Some(name) = &missing_hash_member {
-            if matches!(callee_val, Value::Null) {
-                return Err(RuntimeError::no_such_property(
-                    "Hash".to_string(),
-                    name.clone(),
-                    span,
-                ));
-            }
-        }
-
-        if arguments.is_empty()
-            && matches!(
-                callee.kind,
-                ExprKind::Member { .. } | ExprKind::SafeMember { .. }
-            )
-            && !callee_val.is_callable()
-        {
-            return Ok(callee_val);
-        }
-
-        // Common fast path: all-positional arguments (no named, no block),
-        // and the callee is a value `call_value` can dispatch (Function,
-        // NativeFunction, Class, Method). Value::Super is specifically
-        // handled only in `call_value_with_named`, so exclude it here.
-        let all_positional = arguments
-            .iter()
-            .all(|a| matches!(a, Argument::Positional(_)));
-        let fast_path_callable = !matches!(callee_val, Value::Super(_));
-        if all_positional && fast_path_callable {
-            let mut arg_values = Vec::with_capacity(arguments.len());
-            for arg in arguments {
-                if let Argument::Positional(expr) = arg {
-                    arg_values.push(self.evaluate(expr)?);
-                }
-            }
-            return self.call_value(callee_val, arg_values, span);
-        }
-
-        let (arg_values, named_args, block_arg) = self.evaluate_arguments(Vec::new(), arguments)?;
-
-        if let Some((mock, name)) = spied {
-            crate::interpreter::builtins::mock::record_labelled_call(
-                &mock,
-                &name,
-                &arg_values,
-                named_args.iter().map(|(k, v)| (k.as_str(), v.clone())),
-                block_arg.as_ref(),
-            );
-        }
-        self.call_value_with_named(callee_val, arg_values, named_args, block_arg, span)
-    }
-
     /// The arguments of `str`, `print`, `puts` and `println`, as text.
     fn native_text_args(
         &mut self,
@@ -959,115 +325,22 @@ impl Interpreter {
         self.items_as_text(&arguments, span)
     }
 
-    /// A call's positional, named and block arguments, after the `arg_values`
-    /// that are already there (the left side of a pipe).
-    pub(crate) fn evaluate_arguments(
-        &mut self,
-        mut arg_values: Vec<Value>,
-        arguments: &[Argument],
-    ) -> RuntimeResult<CallArguments> {
-        let mut named_args = HashMap::new();
-        let mut block_arg: Option<Value> = None;
-
-        for arg in arguments {
-            match arg {
-                Argument::Positional(expr) => {
-                    arg_values.push(self.evaluate(expr)?);
-                }
-                Argument::Named(named) => {
-                    if named_args.contains_key(&named.name) {
-                        return Err(RuntimeError::type_error(
-                            format!("duplicate named argument '{}'", named.name),
-                            named.span,
-                        ));
-                    }
-                    named_args.insert(named.name.clone(), self.evaluate(&named.value)?);
-                }
-                Argument::Block(expr) => {
-                    block_arg = Some(self.evaluate(expr)?);
-                }
-            }
-        }
-
-        Ok((arg_values, named_args, block_arg))
-    }
-
-    /// `obj.send("name", args…)` / `Klass.send(…)`: the call `name` would be,
-    /// callbacks, stubs and `method_missing` included, private methods too.
-    fn evaluate_send(
-        &mut self,
-        receiver: Value,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let target = match &arguments[0] {
-            Argument::Positional(expr) => self.evaluate(expr)?,
-            _ => Value::Null,
-        };
-        let (Value::String(target) | Value::Symbol(target)) = target else {
-            return Err(RuntimeError::new(
-                "send expects a method name as first argument",
-                span,
-            ));
-        };
-
-        // Evaluated once; the callback interceptors read the values back
-        // through variables bound in a scope of their own.
-        let mut scope = Environment::with_enclosing(self.environment.clone());
-        let mut bound = Vec::with_capacity(arguments.len() - 1);
-        for (i, argument) in arguments[1..].iter().enumerate() {
-            let variable = format!("__soli_send_arg_{i}");
-            let read = Expr::new(ExprKind::Variable(variable.clone()), span);
-            let (value, argument) = match argument {
-                Argument::Positional(expr) => (self.evaluate(expr)?, Argument::Positional(read)),
-                Argument::Block(expr) => (self.evaluate(expr)?, Argument::Block(read)),
-                Argument::Named(named) => {
-                    let mut argument = named.clone();
-                    argument.value = read;
-                    (self.evaluate(&named.value)?, Argument::Named(argument))
-                }
-            };
-            scope.define(variable, value);
-            bound.push(argument);
-        }
-        let outer = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(scope)));
-        let result = self.call_member(receiver, &target, &bound, span);
-        self.environment = outer;
-        result
-    }
-
-    /// `receiver.name(arguments)` with the arguments read from variables.
+    /// `receiver.name` called with no arguments, through the model hooks.
     pub(crate) fn call_member(
         &mut self,
         receiver: Value,
         name: &str,
-        arguments: &[Argument],
         span: Span,
     ) -> RuntimeResult<Value> {
-        if let Some(result) = self.run_model_call_hooks(&receiver, name, arguments, span)? {
+        if let Some(result) = self.run_model_call_hooks(&receiver, name, &[], span)? {
             return Ok(result);
         }
         let member = self.evaluate_member_on_value(receiver, name, span)?;
         // A field's value, or a method already called by the read.
-        if arguments.is_empty() && !member.is_callable() {
+        if !member.is_callable() {
             return Ok(member);
         }
-        let mut positional = Vec::new();
-        let mut named = HashMap::new();
-        let mut block = None;
-        for argument in arguments {
-            match argument {
-                Argument::Positional(expr) => positional.push(self.evaluate_callee(expr)?),
-                Argument::Block(expr) => block = Some(self.evaluate_callee(expr)?),
-                Argument::Named(argument) => {
-                    named.insert(
-                        argument.name.clone(),
-                        self.evaluate_callee(&argument.value)?,
-                    );
-                }
-            }
-        }
-        self.call_value_with_named(member, positional, named, block, span)
+        self.call_value(member, Vec::new(), span)
     }
 
     /// Intercept `SomeModel.create(data)` / `SomeModel.update(id, data)` when
@@ -1086,7 +359,7 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         if let Some(result) = self.try_run_model_before_save(obj_val, name, arguments, span)? {
@@ -1127,7 +400,7 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         match model_stub_for_call(obj_val, name) {
@@ -1174,32 +447,6 @@ impl Interpreter {
         }
     }
 
-    /// `super.save()` / `super.delete()` from a model's override of that
-    /// method: the persistence the override defers to, with its callbacks,
-    /// veto and cascades — the interceptors `record.save()` runs when nothing
-    /// overrides it. `None` when the call is not that, or no hook claims it
-    /// (the superclass's native then runs as for any `super.name()`).
-    pub(crate) fn run_model_super_hooks(
-        &mut self,
-        superclass: &Rc<crate::interpreter::value::Class>,
-        name: &str,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        if !is_model_instance_mutator(name)
-            || superclass.find_native_method_unshadowed(name).is_none()
-        {
-            return Ok(None);
-        }
-        let this = self.environment.borrow().get("this");
-        match this {
-            Some(this @ Value::Instance(_)) if is_model_instance(&this) => {
-                self.run_model_interceptors(&this, name, arguments, span)
-            }
-            _ => Ok(None),
-        }
-    }
-
     /// A spied model method: record the call on `mock`, then run the real one
     /// — through the callback interceptors when they claim it, so a spy on
     /// `save` still runs `before_save`. Each argument is evaluated once: the
@@ -1211,36 +458,18 @@ impl Interpreter {
         obj_val: &Value,
         mock: &Value,
         name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
-        let mut values = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            let Argument::Positional(expr) = argument else {
-                return Ok(None);
-            };
-            values.push(self.evaluate(expr)?);
-        }
+        let values = arguments.to_vec();
         crate::interpreter::builtins::mock::record_call(mock, name, &values);
 
-        let mut scope = Environment::with_enclosing(self.environment.clone());
-        let mut bound = Vec::with_capacity(values.len());
-        for (i, value) in values.iter().enumerate() {
-            let variable = format!("__soli_spy_arg_{i}");
-            scope.define(variable.clone(), value.clone());
-            bound.push(Argument::Positional(Expr::new(
-                ExprKind::Variable(variable),
-                span,
-            )));
-        }
-        let outer = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(scope)));
         let intercepted = if overrides_model_native(obj_val, name) {
-            Ok(None)
+            None
         } else {
-            self.run_model_interceptors(obj_val, name, &bound, span)
+            self.run_model_interceptors(obj_val, name, &values, span)?
         };
-        self.environment = outer;
-        if let Some(result) = intercepted? {
+        if let Some(result) = intercepted {
             return Ok(Some(result));
         }
 
@@ -1254,20 +483,12 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         method_name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         use crate::interpreter::builtins::model::get_or_create_metadata;
 
         if !matches!(method_name, "create" | "update") {
-            return Ok(None);
-        }
-
-        // All-positional args only (the common case).
-        let all_positional = arguments
-            .iter()
-            .all(|a| matches!(a, Argument::Positional(_)));
-        if !all_positional {
             return Ok(None);
         }
 
@@ -1312,13 +533,7 @@ impl Interpreter {
             return Ok(None);
         }
 
-        // Evaluate all arguments upfront.
-        let mut arg_values: Vec<Value> = Vec::with_capacity(arguments.len());
-        for arg in arguments {
-            if let Argument::Positional(expr) = arg {
-                arg_values.push(self.evaluate(expr)?);
-            }
-        }
+        let mut arg_values = arguments.to_vec();
 
         // For `create(data)` the data is args[0]; for `update(id, data)` it's args[1].
         let data_index = if method_name == "create" { 0 } else { 1 };
@@ -1401,7 +616,7 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         method_name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         use crate::interpreter::builtins::model::get_or_create_metadata;
@@ -1498,7 +713,7 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         method_name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         use crate::interpreter::builtins::model::{
@@ -1518,12 +733,7 @@ impl Interpreter {
         if !has_dependents && !has_attachments {
             return Ok(None);
         }
-        // From here on we own the call: arguments are evaluated exactly once.
-        let id_val = match &arguments[0] {
-            Argument::Positional(expr) => self.evaluate(expr)?,
-            _ => return Ok(None),
-        };
-        let id = match &id_val {
+        let id = match &arguments[0] {
             Value::String(s) => s.to_string(),
             other => {
                 return Err(RuntimeError::new(
@@ -1592,7 +802,7 @@ impl Interpreter {
         &mut self,
         obj_val: &Value,
         method_name: &str,
-        arguments: &[Argument],
+        arguments: &[Value],
         span: Span,
     ) -> RuntimeResult<Option<Value>> {
         use crate::interpreter::builtins::model::get_or_create_metadata;
@@ -1603,15 +813,6 @@ impl Interpreter {
         ) {
             return Ok(None);
         }
-        // Named args / blocks: defer to default dispatch. We don't want to
-        // half-run before-callbacks and then bail.
-        if arguments
-            .iter()
-            .any(|a| !matches!(a, Argument::Positional(_)))
-        {
-            return Ok(None);
-        }
-
         let instance = match obj_val {
             Value::Instance(inst) if inst.borrow().class.is_model_subclass() => inst.clone(),
             _ => return Ok(None),
@@ -1666,16 +867,9 @@ impl Interpreter {
             return Ok(Some(Value::Bool(false)));
         }
 
-        // Evaluate the original arguments and dispatch the native method on
-        // the already-evaluated receiver.
+        // Dispatch the native method on the receiver with the arguments.
         let callee_val = self.model_persistence_callee(&instance, method_name, span)?;
-        let mut arg_values = Vec::with_capacity(arguments.len());
-        for arg in arguments {
-            if let Argument::Positional(expr) = arg {
-                arg_values.push(self.evaluate(expr)?);
-            }
-        }
-        let result = self.call_value(callee_val, arg_values, span)?;
+        let result = self.call_value(callee_val, arguments.to_vec(), span)?;
 
         // Native methods that report failure return `Bool(false)` (update,
         // save, restore on validation/DB error). `increment`/`decrement`/
@@ -1737,104 +931,6 @@ impl Interpreter {
     }
 
     // ----- State machine DSL -------------------------------------------------
-
-    /// Define a state machine declared in a model class body. Pushes a builder,
-    /// runs the `do … end` block (its `initial`/`event`/`transition`/`guard`/
-    /// `before_transition`/`after_transition` calls record onto it), then
-    /// finalizes + registers it. Tears the builder down on any error so a failed
-    /// declaration can't leak a frame onto the per-worker stack.
-    pub(crate) fn define_state_machine(
-        &mut self,
-        class: Rc<crate::interpreter::value::Class>,
-        field_expr: &Expr,
-        block_expr: &Expr,
-        span: Span,
-    ) -> RuntimeResult<()> {
-        use crate::interpreter::builtins::model::state_machine as sm;
-
-        let field = match self.evaluate(field_expr)? {
-            Value::Symbol(s) => s.to_string(),
-            Value::String(s) => s.to_string(),
-            other => {
-                return Err(RuntimeError::type_error(
-                    format!(
-                        "state_machine expects a field name symbol, got {}",
-                        other.type_name()
-                    ),
-                    span,
-                ))
-            }
-        };
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Err(RuntimeError::type_error(
-                "state_machine expects a `do … end` block".to_string(),
-                span,
-            ));
-        }
-
-        sm::push_builder(field);
-        if let Err(e) = self.call_value(block, Vec::new(), span) {
-            sm::abort_builder();
-            return Err(e);
-        }
-        sm::finalize(&class.name).map_err(|e| RuntimeError::General { message: e, span })
-    }
-
-    /// Handle `event :name do … end` inside a `state_machine` block: open an
-    /// event frame, run the block (its `transition`/`guard` calls record onto
-    /// it), then close it. Returns `Ok(None)` when the argument shape doesn't
-    /// match so the call falls through to the native placeholder.
-    fn try_evaluate_sm_event(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::model::state_machine as sm;
-
-        let block = arguments.iter().find_map(|a| match a {
-            Argument::Block(e) => Some(e),
-            Argument::Positional(e) if matches!(e.kind, ExprKind::Lambda { .. }) => Some(e),
-            _ => None,
-        });
-        let name_expr = arguments.iter().find_map(|a| match a {
-            Argument::Positional(e) if !matches!(e.kind, ExprKind::Lambda { .. }) => Some(e),
-            _ => None,
-        });
-        let (Some(name_expr), Some(block_expr)) = (name_expr, block) else {
-            return Ok(None);
-        };
-        if arguments.len() > 2 {
-            return Err(RuntimeError::type_error(
-                format!(
-                    "event takes a name and a block, got {} arguments",
-                    arguments.len()
-                ),
-                span,
-            ));
-        }
-
-        let event_name = match self.evaluate(name_expr)? {
-            Value::Symbol(s) => s.to_string(),
-            Value::String(s) => s.to_string(),
-            other => {
-                return Err(RuntimeError::type_error(
-                    format!("event expects a name symbol, got {}", other.type_name()),
-                    span,
-                ))
-            }
-        };
-        let block = self.evaluate(block_expr)?;
-        sm::begin_event(event_name).map_err(|e| RuntimeError::General { message: e, span })?;
-        // On block error, leave the half-built event; the enclosing
-        // define_state_machine aborts the whole builder. Surface the error.
-        self.call_value(block, Vec::new(), span)?;
-        sm::end_event().map_err(|e| RuntimeError::General { message: e, span })?;
-        Ok(Some(Value::Null))
-    }
 
     /// Map a zero-arg method name on a model instance to a state machine
     /// event / predicate and run it. Returns `Ok(None)` when the class has no
@@ -1985,7 +1081,7 @@ impl Interpreter {
 
         if persist {
             // `record.save()`: its callbacks run.
-            self.call_member(Value::Instance(inst.clone()), "save", &[], span)?;
+            self.call_member(Value::Instance(inst.clone()), "save", span)?;
         }
 
         for hook in sm::lookup_after(&class_name, &to_tag) {
@@ -2053,501 +1149,6 @@ impl Interpreter {
         self.call_value(Value::Function(Rc::new(bound)), Vec::new(), span)
     }
 
-    /// Run the block form `<ModelClass>.transaction(fn() { ... })`: begin a DB
-    /// transaction, execute the block, commit on success, or roll back and
-    /// **re-raise the original error** if the block throws. The block's value is
-    /// the call's value.
-    ///
-    /// Nested calls *join* the outer transaction: only the outermost
-    /// `transaction` begins/commits/rolls back (SolidB has no savepoints). After
-    /// a commit/rollback that itself errors, the thread-local tx state is force-
-    /// cleared so a half-finished transaction can't leak into the next request
-    /// on a reused worker thread.
-    ///
-    /// Called from `evaluate_call` only when the sole argument is a block (an
-    /// `fn` literal or a trailing `do … end` / `{ … }`). Returns `Ok(None)` when
-    /// the receiver isn't a model class so an unrelated `.transaction(block)`
-    /// method falls through to normal dispatch; the AQL-string and no-arg handle
-    /// forms never reach here.
-    fn try_evaluate_model_transaction(
-        &mut self,
-        object: &Expr,
-        block_expr: &Expr,
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        // Only a model class gets the transaction-block treatment; anything else
-        // is some unrelated `.transaction` method → let normal dispatch handle it.
-        let receiver = self.evaluate(object)?;
-        let class_name = match &receiver {
-            Value::Class(class) if class.is_model_subclass() => class.name.clone(),
-            _ => return Ok(None),
-        };
-
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-
-        crate::interpreter::builtins::model::crud::with_model_transaction(
-            &class_name,
-            || self.call_value(block, Vec::new(), span),
-            |e| RuntimeError::General {
-                message: format!("transaction: failed to begin: {}", e),
-                span,
-            },
-            |e| RuntimeError::General {
-                message: format!("transaction: commit failed: {}", e),
-                span,
-            },
-            |e| e,
-        )
-        .and_then(|value| {
-            for block in crate::interpreter::events::take_after_commit() {
-                self.call_value(block, Vec::new(), span)?;
-            }
-            Ok(Some(value))
-        })
-    }
-
-    /// `after_commit { … }`: queued for the outermost commit inside a
-    /// transaction, run now outside one.
-    fn try_evaluate_after_commit(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        let [Argument::Block(block_expr) | Argument::Positional(block_expr)] = arguments else {
-            return Ok(None);
-        };
-        let block = self.evaluate(block_expr)?;
-        if !matches!(block, Value::Function(_) | Value::VmClosure(_)) {
-            return Ok(None);
-        }
-        if crate::interpreter::builtins::model::crud::has_active_tx() {
-            crate::interpreter::events::queue_after_commit(block)
-                .map_err(|message| RuntimeError::new(message, span))?;
-        } else {
-            self.call_value(block, Vec::new(), span)?;
-        }
-        Ok(Some(Value::Null))
-    }
-
-    /// `<ModelClass>.find_each(...)` / `.in_batches(...)`: build the same
-    /// unfiltered QueryBuilder the class-level statics would, then hand it to
-    /// the ordinary query-builder path so both spellings share one
-    /// implementation.
-    ///
-    /// `Ok(None)` when the receiver is not a model class, so an unrelated
-    /// `.find_each` on some other value falls through to normal dispatch.
-    fn try_evaluate_model_batch_iterate(
-        &mut self,
-        object: &Expr,
-        method_name: &str,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        let receiver = self.evaluate(object)?;
-        let Value::Class(class) = &receiver else {
-            return Ok(None);
-        };
-        if !class.is_model_subclass() {
-            return Ok(None);
-        }
-        let qb = model_batch_builder(class, method_name, span)?;
-
-        // Positional and trailing-block arguments only; `find_each(x: 1)` is a
-        // usage error rather than something to forward.
-        let mut args = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            match argument {
-                Argument::Positional(expr) | Argument::Block(expr) => {
-                    args.push(self.evaluate(expr)?)
-                }
-                Argument::Named(_) => {
-                    return Err(RuntimeError::General {
-                        message: format!("{}() does not take named arguments", method_name),
-                        span,
-                    })
-                }
-            }
-        }
-
-        self.call_query_builder_method(qb, method_name, args, span)
-            .map(Some)
-    }
-
-    /// Implement `grouped(fn() { ... })` — run the block with a request-
-    /// coalescing batch active. DB reads inside the block register themselves
-    /// instead of firing, and are combined into a single round-trip when the
-    /// batch flushes: at block end, or the first time one of the deferred
-    /// results is read inside the block (auto-flush).
-    ///
-    /// Returns `Ok(None)` when the sole argument isn't a callable block, so the
-    /// call falls through to the native `grouped` placeholder (which raises a
-    /// clear usage error). A nested `grouped` joins the outer batch; only the
-    /// outermost call begins/flushes it.
-    fn try_evaluate_with_transaction(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::model::crud::{
-            begin_transaction, clear_current_tx, has_active_tx, rollback_transaction,
-        };
-
-        if arguments.len() != 1 {
-            return Ok(None);
-        }
-        let block_expr = match &arguments[0] {
-            Argument::Block(e) | Argument::Positional(e) => e,
-            _ => return Ok(None),
-        };
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-
-        if has_active_tx() {
-            return self.call_value(block, Vec::new(), span).map(Some);
-        }
-
-        begin_transaction(None).map_err(|e| RuntimeError::General {
-            message: format!("with_transaction: failed to begin: {}", e),
-            span,
-        })?;
-
-        match self.call_value(block, Vec::new(), span) {
-            Ok(value) => {
-                if let Err(e) = rollback_transaction() {
-                    clear_current_tx();
-                    return Err(RuntimeError::General {
-                        message: format!("with_transaction: rollback failed: {}", e),
-                        span,
-                    });
-                }
-                Ok(Some(value))
-            }
-            Err(err) => {
-                // ignored: the block's own error is raised
-                let _ = rollback_transaction();
-                clear_current_tx();
-                Err(err)
-            }
-        }
-    }
-
-    /// `with_tenant(key, options?) do … end`: the block under that tenant, then
-    /// the tenant before it. `Ok(None)` without a block, so the call reaches
-    /// the native and its usage error.
-    fn try_evaluate_with_tenant(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        let Some((last, leading)) = arguments.split_last() else {
-            return Ok(None);
-        };
-        let block_expr = match last {
-            Argument::Block(e) | Argument::Positional(e) => e,
-            _ => return Ok(None),
-        };
-        let mut values = Vec::with_capacity(leading.len());
-        for argument in leading {
-            match argument {
-                Argument::Positional(e) => values.push(self.evaluate(e)?),
-                _ => return Ok(None),
-            }
-        }
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-        let general = |message: String| RuntimeError::General { message, span };
-        let tenant =
-            crate::interpreter::builtins::tenancy::tenant_from_args(&values, "with_tenant")
-                .map_err(general)?;
-        crate::interpreter::builtins::tenancy::with_tenant(
-            tenant,
-            || self.call_value(block, Vec::new(), span),
-            general,
-        )
-        .map(Some)
-    }
-
-    /// `across_tenants("why") do … end`: the block's queries on `tenant_owned`
-    /// models may read every tenant, for that reason. `Ok(None)` without a
-    /// block, so the call reaches the native and its usage error.
-    fn try_evaluate_across_tenants(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        let [Argument::Positional(reason), Argument::Block(block_expr) | Argument::Positional(block_expr)] =
-            arguments
-        else {
-            return Ok(None);
-        };
-        let reason = self.evaluate(reason)?;
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-        let reason = crate::interpreter::builtins::model::tenant_guard::reason_from(Some(&reason))
-            .map_err(|message| RuntimeError::General { message, span })?;
-        let _bypass = crate::interpreter::builtins::model::tenant_guard::BlockBypass::enter(reason);
-        self.call_value(block, Vec::new(), span).map(Some)
-    }
-
-    /// `with_role(role) do … end`: the block under that database role, then the
-    /// role before it. `Ok(None)` without a block, so the call reaches the
-    /// native and its usage error.
-    fn try_evaluate_with_role(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        let Some((last, leading)) = arguments.split_last() else {
-            return Ok(None);
-        };
-        let block_expr = match last {
-            Argument::Block(e) | Argument::Positional(e) => e,
-            _ => return Ok(None),
-        };
-        let mut values = Vec::with_capacity(leading.len());
-        for argument in leading {
-            match argument {
-                Argument::Positional(e) => values.push(self.evaluate(e)?),
-                _ => return Ok(None),
-            }
-        }
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-        let general = |message: String| RuntimeError::General { message, span };
-        let role =
-            crate::interpreter::builtins::db_roles::role_from_args(&values).map_err(general)?;
-        crate::interpreter::builtins::db_roles::with_role(
-            role,
-            || self.call_value(block, Vec::new(), span),
-            general,
-        )
-        .map(Some)
-    }
-
-    /// `assert_raises(fn() { ... })` / `assert_raises("fragment") do ... end`.
-    ///
-    /// Returns `Ok(None)` when the arguments are not one of those shapes, so the
-    /// call falls through to the native placeholder and its usage error.
-    fn try_evaluate_assert_raises(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::assertions;
-
-        let mut values = Vec::with_capacity(arguments.len());
-        for argument in arguments {
-            match argument {
-                Argument::Positional(expr) | Argument::Block(expr) => {
-                    values.push(self.evaluate(expr)?)
-                }
-                Argument::Named(_) => return Ok(None),
-            }
-        }
-        let Some((fragment, block)) = assertions::assert_raises_args(values) else {
-            return Ok(None);
-        };
-        assertions::clear_assertion_failed();
-        let outcome = self.call_value(block, Vec::new(), span);
-        assertions::judge_raised(outcome, fragment.as_deref(), span).map(Some)
-    }
-
-    fn try_evaluate_factory_call(
-        &mut self,
-        method: &str,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::factories;
-
-        let mut arg_values = Vec::new();
-        for arg in arguments {
-            match arg {
-                Argument::Positional(expr) | Argument::Block(expr) => {
-                    arg_values.push(self.evaluate(expr)?);
-                }
-                Argument::Named(_) => return Ok(None),
-            }
-        }
-
-        factories::call(method, &arg_values, span, &mut |callee, args| {
-            self.call_value(callee, args, span)
-        })
-        .transpose()
-    }
-
-    fn try_evaluate_grouped(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        use crate::interpreter::builtins::model::batch;
-
-        if arguments.len() != 1 {
-            return Ok(None);
-        }
-        let block_expr = match &arguments[0] {
-            Argument::Block(e) | Argument::Positional(e) => e,
-            _ => return Ok(None),
-        };
-        let block = self.evaluate(block_expr)?;
-        if !matches!(
-            block,
-            Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_)
-        ) {
-            return Ok(None);
-        }
-
-        let coalesce = batch::should_coalesce(
-            crate::interpreter::builtins::template::is_dev_mode(),
-            crate::interpreter::builtins::test_server::is_test_runner_process(),
-        );
-        batch::with_grouped_block(
-            coalesce,
-            || self.call_value(block, Vec::new(), span),
-            |e| RuntimeError::General {
-                message: format!("grouped: failed to flush queries: {}", e),
-                span,
-            },
-        )
-        .map(Some)
-    }
-
-    /// Implement `respond_to(req, block_or_hash)` — Ruby-style content negotiation.
-    ///
-    /// Two argument forms:
-    /// - DSL:  `respond_to(req, fn(format) { format.html(...); ... })`
-    /// - Hash: `respond_to(req, {"html": fn() ..., "json": fn() ...})`
-    ///
-    /// Returns `Ok(Some(response))` on success, `Ok(None)` if signature doesn't
-    /// match (so the caller can fall through to normal dispatch).
-    fn try_evaluate_respond_to(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        // Anything but `(request, block or hash)` is the placeholder's to refuse.
-        let [Argument::Positional(req), Argument::Positional(second) | Argument::Block(second)] =
-            arguments
-        else {
-            return Ok(None);
-        };
-        let req = self.evaluate(req)?;
-        let second = self.evaluate(second)?;
-        crate::interpreter::builtins::respond_to::run(&req, &second, span, |callee, args| {
-            self.call_value(callee, args, span)
-        })
-        .map(Some)
-    }
-
-    /// SEC-013b: when `render_json` is called with an `Instance` whose class
-    /// declares its own `def as_json`, dispatch the user method first and
-    /// forward the resulting Hash to `render_json` instead of the raw
-    /// instance. This is the auto-dispatch the SEC-013a documented
-    /// convention couldn't deliver — the native `render_json` closure has
-    /// no `&mut Interpreter` handle, so this interception lives at the
-    /// call-evaluation layer where one is in scope.
-    ///
-    /// Returns `Ok(None)` to fall through to the default builtin in three
-    /// cases: no arguments, first arg isn't a Soli `Value::Instance`, or
-    /// the instance's class doesn't define `as_json`. Existing
-    /// `render_json(hash_or_array)` callers and `render_json(user)`
-    /// callers on classes without an override are untouched.
-    fn try_evaluate_render_json_with_as_json(
-        &mut self,
-        arguments: &[Argument],
-        span: Span,
-    ) -> RuntimeResult<Option<Value>> {
-        if arguments.is_empty() {
-            return Ok(None);
-        }
-        // Bail out *before* evaluating anything if this isn't a shape we
-        // handle. Named/spread/block arguments fall through to normal
-        // dispatch, which will evaluate them itself.
-        if !arguments
-            .iter()
-            .all(|a| matches!(a, Argument::Positional(_)))
-        {
-            return Ok(None);
-        }
-
-        // From here on the arguments are evaluated exactly once and this
-        // function MUST return `Some(..)`. Returning `None` after evaluating
-        // would send `evaluate_call` down the normal dispatch path, which
-        // evaluates the same expressions a second time — and when the first
-        // argument is a query builder (`render_json(Post.pluck(...).all)`)
-        // that means the database query is issued twice per request. That is
-        // exactly what this used to do: it evaluated the first argument to
-        // test whether it was an instance, then discarded the value and
-        // returned None for everything that wasn't.
-        let mut args = Vec::with_capacity(arguments.len());
-        for arg in arguments {
-            if let Argument::Positional(e) = arg {
-                args.push(self.evaluate(e)?);
-            }
-        }
-
-        // SEC-013b: `render_json(instance)` dispatches through a user-defined
-        // `def as_json` on the instance's class when there is one.
-        let as_json_method = match &args[0] {
-            Value::Instance(instance) => instance.borrow().class.find_method("as_json"),
-            _ => None,
-        };
-        if let (Some(as_json_method), Value::Instance(instance)) = (as_json_method, args[0].clone())
-        {
-            let mut bound_env = Environment::for_call(as_json_method.closure.clone());
-            bound_env.define("this".to_string(), Value::Instance(instance));
-            let bound = crate::interpreter::value::Function {
-                name: as_json_method.name.clone(),
-                params: as_json_method.params.clone(),
-                body: as_json_method.body.clone(),
-                closure: Rc::new(RefCell::new(bound_env)),
-                is_method: true,
-                span: as_json_method.span,
-                defined_at: as_json_method.defined_at,
-                ..Default::default()
-            };
-            args[0] = self.call_value(Value::Function(Rc::new(bound)), Vec::new(), span)?;
-        }
-
-        let render_json_val = self
-            .environment
-            .borrow()
-            .get("render_json")
-            .ok_or_else(|| RuntimeError::General {
-                message: "render_json builtin missing from environment".to_string(),
-                span,
-            })?;
-        let result = self.call_value(render_json_val, args, span)?;
-        Ok(Some(result))
-    }
-
     /// A block-taking XML native (`Xml.build`, `node.add`): the native runs,
     /// then the block with the root or the new child. See
     /// `builtins::xml::block`.
@@ -2564,325 +1165,6 @@ impl Interpreter {
             |block, subject| self.call_value(block, vec![subject], span),
             span,
         )
-    }
-
-    /// Call a value with both positional and named arguments.
-    pub(crate) fn call_value_with_named(
-        &mut self,
-        callee: Value,
-        positional_args: Vec<Value>,
-        mut named_args: HashMap<String, Value>,
-        mut block_arg: Option<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        match callee {
-            Value::Function(func) => {
-                // Filter out block parameters from the regular params for arity calculation
-                let non_block_params: Vec<_> =
-                    func.params.iter().filter(|p| !p.is_block_param).collect();
-                let required_arity = non_block_params
-                    .iter()
-                    .filter(|p| p.default_value.is_none())
-                    .count();
-                let full_arity = non_block_params.len();
-
-                let param_names: Vec<String> =
-                    non_block_params.iter().map(|p| p.name.clone()).collect();
-
-                // Find block parameter if any
-                let block_param_index = func.params.iter().position(|p| p.is_block_param);
-                let block_param_name = block_param_index.map(|i| func.params[i].name.clone());
-
-                // Check for unknown named arguments
-                for name in named_args.keys() {
-                    if !param_names.contains(name) {
-                        return Err(RuntimeError::undefined_variable_hinted(
-                            name.clone(),
-                            span,
-                            crate::error::Hint::ready(crate::error::suggest::best_match(
-                                name,
-                                &param_names,
-                            )),
-                        ));
-                    }
-                }
-
-                // Without a `&block` parameter, a block fills the last
-                // parameter when no argument did, and is dropped otherwise:
-                // the VM's rule too (`vm_calls::block_parameter`). It used to
-                // be dropped always, so `with_cb() do … end` on
-                // `def with_cb(cb)` was an arity error here and ran there.
-                if block_param_name.is_none() {
-                    if let Some(block_val) = block_arg.take() {
-                        let target = crate::vm::vm_calls::block_parameter(
-                            param_names.len(),
-                            None,
-                            positional_args.len(),
-                            |index| named_args.contains_key(&param_names[index]),
-                        );
-                        if let Some(index) = target {
-                            named_args.insert(param_names[index].clone(), block_val);
-                        }
-                    }
-                }
-
-                // Build final argument list
-                let mut final_args = Vec::new();
-                let mut used_params = std::collections::HashSet::new();
-
-                // Add positional arguments
-                for (i, arg_val) in positional_args.iter().enumerate() {
-                    if i < param_names.len() {
-                        final_args.push(arg_val.clone());
-                        used_params.insert(param_names[i].clone());
-                    } else {
-                        return Err(RuntimeError::wrong_arity(
-                            full_arity,
-                            positional_args.len() + named_args.len(),
-                            span,
-                        ));
-                    }
-                }
-
-                // Fill in named arguments and defaults
-                for (i, param_name) in param_names.iter().enumerate() {
-                    if used_params.contains(param_name) {
-                        continue;
-                    }
-
-                    if let Some(named_val) = named_args.get(param_name) {
-                        final_args.push(named_val.clone());
-                    } else if let Some(default_expr) = func.param_default_value(i) {
-                        let default_value =
-                            self.evaluate_param_default(&func, default_expr, None, &final_args)?;
-                        final_args.push(default_value);
-                    } else {
-                        return Err(RuntimeError::wrong_arity(
-                            required_arity,
-                            final_args.len(),
-                            span,
-                        ));
-                    }
-                }
-
-                // Handle block argument - bind to block parameter if exists
-                if let Some(ref block_param) = block_param_name {
-                    if let Some(block_val) = block_arg {
-                        // Add block as a named argument for the block parameter
-                        let block_idx = func
-                            .params
-                            .iter()
-                            .position(|n| n.name == *block_param)
-                            .unwrap();
-                        if block_idx < final_args.len() {
-                            final_args[block_idx] = block_val;
-                        } else {
-                            final_args.push(block_val);
-                        }
-                    } else if !named_args.contains_key(block_param) {
-                        // Block param exists but no block was passed
-                        // This is OK - block will be nil/null
-                        final_args.push(Value::Null);
-                    }
-                }
-
-                self.call_function(&func, final_args)
-            }
-
-            Value::NativeFunction(native) => {
-                let mut all_args = positional_args.clone();
-
-                // Ruby-style: trailing named arguments collapse into a single
-                // trailing hash positional arg. This lets native DSL helpers
-                // accept keyword-style calls (`transition from: X, to: Y`),
-                // mirroring the class-body desugaring in `execute_class`. Keys
-                // are accessed by name by the receiver, so HashMap order is fine.
-                if !named_args.is_empty() {
-                    let mut pairs = crate::interpreter::value::HashPairs::default();
-                    for (key, value) in &named_args {
-                        pairs.insert(HashKey::String(key.clone().into()), value.clone());
-                    }
-                    all_args.push(Value::Hash(Rc::new(RefCell::new(pairs))));
-                }
-
-                // Add block argument as last positional arg for native functions
-                if let Some(block_val) = block_arg {
-                    all_args.push(block_val);
-                }
-
-                // `Xml.build(…) do |root| … end`, `node.add(…) do |child| … end`.
-                if crate::interpreter::builtins::xml::block::takes_block(&native.name) {
-                    return self.call_xml_block_native(&native, all_args, span);
-                }
-
-                // `step("Given …") do … end` in a spec. Matched on the value, not
-                // the name: an application's own `step` is called as written.
-                if native.vm_special == crate::interpreter::value::NativeSpecial::Step {
-                    if let Some((text, block)) =
-                        crate::interpreter::builtins::test_report::step_args(all_args.clone())
-                    {
-                        return crate::interpreter::builtins::test_report::run_step(
-                            text,
-                            block,
-                            |block| self.call_value(block, Vec::new(), span),
-                        );
-                    }
-                }
-
-                if all_args.len() != native.arity.unwrap_or(all_args.len()) {
-                    return Err(RuntimeError::wrong_arity(
-                        native.arity.unwrap_or(0),
-                        all_args.len(),
-                        span,
-                    ));
-                }
-
-                // Set current env so `defined()` can inspect the scope chain
-                let _current_env = crate::interpreter::executor::variables::set_current_env(
-                    self.environment.clone(),
-                );
-                // Wrap the call in a flamegraph `Fn` span when the native
-                // is on the request-path whitelist (render, redirect, …).
-                // Otherwise no-op so cheap builtins (`len`, `str`, …) don't
-                // flood the chart from inside iteration loops.
-                let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
-                let all_args = self.native_text_args(&native, all_args, span)?;
-                let result =
-                    (native.func)(&all_args).map_err(|msg| RuntimeError::from_native(msg, span))?;
-                drop(_native_span);
-
-                Ok(result)
-            }
-
-            Value::Class(class) => {
-                self.instantiate_class(&class, positional_args, named_args, span)
-            }
-
-            Value::Instance(inst) => {
-                // Callable instance. The method is taken out first: matching
-                // on `inst.borrow()` would keep the instance borrowed while
-                // `call` runs, and a `call` that sets a field would panic.
-                let call = inst.borrow().get_method("call");
-                match call {
-                    Some(method) => match method {
-                        Value::Function(func) => {
-                            let required_arity = func.arity();
-                            let full_arity = func.full_arity();
-
-                            let param_names: Vec<String> =
-                                func.params.iter().map(|p| p.name.clone()).collect();
-
-                            for name in named_args.keys() {
-                                if !param_names.contains(name) {
-                                    return Err(RuntimeError::undefined_variable_hinted(
-                                        name.clone(),
-                                        span,
-                                        crate::error::Hint::ready(
-                                            crate::error::suggest::best_match(name, &param_names),
-                                        ),
-                                    ));
-                                }
-                            }
-
-                            let mut method_args = vec![Value::Instance(inst.clone())];
-                            let mut used_params = std::collections::HashSet::new();
-
-                            for (i, arg_val) in positional_args.iter().enumerate() {
-                                if i + 1 < param_names.len() {
-                                    method_args.push(arg_val.clone());
-                                    used_params.insert(param_names[i + 1].clone());
-                                } else {
-                                    return Err(RuntimeError::wrong_arity(
-                                        full_arity,
-                                        positional_args.len() + named_args.len() + 1,
-                                        span,
-                                    ));
-                                }
-                            }
-
-                            for (i, param_name) in param_names.iter().enumerate() {
-                                if i == 0 {
-                                    continue;
-                                }
-                                if used_params.contains(param_name) {
-                                    continue;
-                                }
-                                if let Some(named_val) = named_args.get(param_name) {
-                                    method_args.push(named_val.clone());
-                                } else if let Some(default_expr) = func.param_default_value(i) {
-                                    let this = Value::Instance(inst.clone());
-                                    let default_value = self.evaluate_param_default(
-                                        &func,
-                                        default_expr,
-                                        Some(this),
-                                        &method_args,
-                                    )?;
-                                    method_args.push(default_value);
-                                } else {
-                                    return Err(RuntimeError::wrong_arity(
-                                        required_arity,
-                                        method_args.len() - 1,
-                                        span,
-                                    ));
-                                }
-                            }
-
-                            self.call_function(&func, method_args)
-                        }
-                        _ => Err(RuntimeError::type_error(
-                            "callable object method is not a function",
-                            span,
-                        )),
-                    },
-                    _ => Err(RuntimeError::type_error("instance is not callable", span)),
-                }
-            }
-
-            Value::Super(superclass) => {
-                // Super constructor call
-                let this_val =
-                    self.environment.borrow().get("this").ok_or_else(|| {
-                        RuntimeError::type_error("'super' outside of class", span)
-                    })?;
-
-                let instance = match this_val {
-                    Value::Instance(inst) => inst,
-                    _ => return Err(RuntimeError::type_error("'super' outside of class", span)),
-                };
-
-                // The nearest constructor up from the superclass, native ones
-                // included — `super(message)` in an `Error` subclass reaches
-                // `Error`'s.
-                self.run_constructor(&instance, &superclass, positional_args, named_args, span)?;
-
-                Ok(Value::Null)
-            }
-
-            Value::Method(method) => {
-                let mut args = positional_args;
-                // Ruby-style: trailing named arguments collapse into a single
-                // trailing hash positional arg, mirroring the NativeFunction
-                // arm above. Built-in method receivers (QueryBuilder chaining,
-                // `.time_bucket("1h", avg: "value")`, …) read the keys by name.
-                if !named_args.is_empty() {
-                    let mut pairs = crate::interpreter::value::HashPairs::default();
-                    for (key, value) in &named_args {
-                        pairs.insert(HashKey::String(key.clone().into()), value.clone());
-                    }
-                    args.push(Value::Hash(Rc::new(RefCell::new(pairs))));
-                }
-                // Forward block argument as last positional arg for method calls
-                if let Some(block_val) = block_arg {
-                    args.push(block_val);
-                }
-                self.call_method(method, args, span)
-            }
-
-            _ => Err(RuntimeError::type_error(
-                format!("{} is not callable", callee.type_name()),
-                span,
-            )),
-        }
     }
 
     /// Call a value with positional arguments only.
@@ -2915,13 +1197,13 @@ impl Interpreter {
                     return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));
                 }
 
+                // The VM's prologue runs the defaults of the parameters left
+                // out; a `&block` reached first is nil.
                 while arguments.len() < full_arity {
                     if block_index == Some(arguments.len()) {
                         arguments.push(Value::Null);
-                    } else if let Some(default_expr) = func.param_default_value(arguments.len()) {
-                        let default_value =
-                            self.evaluate_param_default(&func, default_expr, None, &arguments)?;
-                        arguments.push(default_value);
+                    } else if func.param_default_value(arguments.len()).is_some() {
+                        break;
                     } else {
                         return Err(RuntimeError::wrong_arity(full_arity, arguments.len(), span));
                     }
@@ -2943,7 +1225,7 @@ impl Interpreter {
                 let _current_env = crate::interpreter::executor::variables::set_current_env(
                     self.environment.clone(),
                 );
-                // See call_value_with_named above — same whitelist gating.
+                // A native on the span log's whitelist gets a span.
                 let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
                 let arguments = self.native_text_args(&native, arguments, span)?;
                 let result = (native.func)(&arguments)
@@ -2954,28 +1236,14 @@ impl Interpreter {
             }
 
             Value::Class(class) => {
-                self.instantiate_class(&class, arguments, std::collections::HashMap::new(), span)
+                self.on_vm(|vm| vm.call_value_direct(Value::Class(class), &arguments, span))
             }
 
             Value::Method(method) => self.call_method(method, arguments, span),
 
-            // A bytecode function reached from a tree-walked AST fragment —
-            // a concern hook body calling an application helper under `--vm`.
-            // Run it in a VM seeded with the same globals the fragment sees.
-            // Only reachable when this interpreter was built by
-            // `for_vm_fragment`; a standalone interpreter never holds one.
+            // A function the VM built (an app file it loaded).
             Value::VmClosure(closure) => {
-                let Some(globals) = self.vm_globals.clone() else {
-                    // A function the VM built (an app file it loaded): run
-                    // on the thread's pooled VM, which holds the worker's
-                    // globals.
-                    return crate::vm::ambient::with_vm(|vm| {
-                        vm.call_value_direct(Value::VmClosure(closure), &arguments, span)
-                    });
-                };
-                let mut vm = crate::vm::Vm::new();
-                vm.globals = (*globals).clone().into();
-                vm.call_value_direct(Value::VmClosure(closure), &arguments, span)
+                self.on_vm(|vm| vm.call_value_direct(Value::VmClosure(closure), &arguments, span))
             }
 
             _ => Err(RuntimeError::not_callable(span)),
@@ -2991,10 +1259,6 @@ pub(crate) fn is_model_instance_mutator(name: &str) -> bool {
         name,
         "save" | "update" | "delete" | "restore" | "touch" | "increment" | "decrement"
     )
-}
-
-fn is_model_instance(value: &Value) -> bool {
-    matches!(value, Value::Instance(inst) if inst.borrow().class.is_model_subclass())
 }
 
 /// Does the model instance `obj_val` override the native `name` with a method

@@ -10,8 +10,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::environment::Environment;
-use crate::interpreter::executor::{ControlFlow, Interpreter, RuntimeResult};
+use crate::interpreter::executor::{Interpreter, RuntimeResult};
 use crate::interpreter::value::Value;
 use crate::span::Span;
 
@@ -25,151 +24,17 @@ impl Interpreter {
         span: Span,
     ) -> RuntimeResult<Value> {
         match method_name {
-            "times" => self.int_times(n, arguments, span),
-            "upto" => self.int_upto(n, arguments, span),
-            "downto" => self.int_downto(n, arguments, span),
+            "times" => crate::vm::ambient::with_vm(|vm| {
+                vm.vm_call_int_method(n, method_name, &arguments, span)
+            }),
+            "upto" => crate::vm::ambient::with_vm(|vm| {
+                vm.vm_call_int_method(n, method_name, &arguments, span)
+            }),
+            "downto" => crate::vm::ambient::with_vm(|vm| {
+                vm.vm_call_int_method(n, method_name, &arguments, span)
+            }),
             _ => call_int_method_impl(n, method_name, &arguments, span),
         }
-    }
-
-    fn int_times(&mut self, n: i64, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "times expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        for i in 0..n {
-            let mut call_env = Environment::for_call_of(&func);
-            call_env.define(param_name.clone(), Value::Int(i));
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block(&func.body, call_env)? {
-                ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-        }
-
-        Ok(Value::Int(n))
-    }
-
-    fn int_upto(&mut self, n: i64, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        if arguments.len() != 2 {
-            return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-        }
-        let limit = match &arguments[0] {
-            Value::Int(m) => *m,
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "upto expects an integer limit",
-                    span,
-                ))
-            }
-        };
-        let func = match &arguments[1] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "upto expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        for i in n..=limit {
-            let mut call_env = Environment::for_call_of(&func);
-            call_env.define(param_name.clone(), Value::Int(i));
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block(&func.body, call_env)? {
-                ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-        }
-
-        Ok(Value::Int(n))
-    }
-
-    fn int_downto(&mut self, n: i64, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        if arguments.len() != 2 {
-            return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-        }
-        let limit = match &arguments[0] {
-            Value::Int(m) => *m,
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "downto expects an integer limit",
-                    span,
-                ))
-            }
-        };
-        let func = match &arguments[1] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "downto expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        let mut i = n;
-        while i >= limit {
-            let mut call_env = Environment::for_call_of(&func);
-            call_env.define(param_name.clone(), Value::Int(i));
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block(&func.body, call_env)? {
-                ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-            i -= 1;
-        }
-
-        Ok(Value::Int(n))
     }
 }
 

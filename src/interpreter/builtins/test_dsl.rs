@@ -495,8 +495,6 @@ pub fn register_expectation_class(env: &mut Environment) {
         is_abstract: std::cell::Cell::new(false),
         included_modules: Rc::new(RefCell::new(Vec::new())),
         mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
-        included_hook_stmts: Rc::new(RefCell::new(Vec::new())),
-        extended_hook_stmts: Rc::new(RefCell::new(Vec::new())),
         vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
         vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
         loaded_at: std::cell::Cell::new(0),

@@ -1421,8 +1421,6 @@ pub(crate) mod tests {
         let source = "<% if order.status != paid %>unpaid<% else %>paid<% end %>|\
                       <% if order.status != shipped %>not shipped<% end %>";
         let nodes = parse_template(source).unwrap_or_else(|e| panic!("{source}: {e}"));
-        let tree = tree_render(source, &data).unwrap_or_else(|e| panic!("{source}: {e}"));
-        assert_eq!(tree, "paid|not shipped");
         let compiled = VmTemplate::compile(&nodes)
             .unwrap_or_else(|e| panic!("{source}: does not compile: {e}"));
         let Value::VmClosure(closure) = &compiled.closure else {
@@ -1440,7 +1438,7 @@ pub(crate) mod tests {
             .render(&mut Vm::new(), &data)
             .unwrap_or_else(|e| panic!("{source}: {e}"))
             .html;
-        assert_eq!(on_vm, tree);
+        assert_eq!(on_vm, "paid|not shipped");
     }
 
     /// Money arithmetic and a set difference render on the VM, as on the

@@ -4,11 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::executor::{ControlFlow, Interpreter, RuntimeResult};
+use crate::interpreter::executor::{Interpreter, RuntimeResult};
 use crate::interpreter::value::{Function, HashKey, Value};
 use crate::span::Span;
 
-use crate::interpreter::environment::Environment;
 use crate::interpreter::value::HashPairs;
 
 impl Interpreter {
@@ -42,72 +41,47 @@ impl Interpreter {
         }
     }
 
-    /// Invoke a `(key, value)` hash closure, reusing `env` across entries to
-    /// avoid allocating a fresh `Environment` per iteration (matching the array
-    /// iterators). Binds two params when the closure declares >= 2, else a
-    /// single `[key, value]` pair. Maps control flow to a value
-    /// (`Continue` -> Null, `Throw` -> error).
+    /// Call a `(key, value)` hash closure on the VM: two arguments when it
+    /// declares two parameters or more, else a single `[key, value]` pair.
     #[inline]
     fn invoke_hash_kv(
         &mut self,
         func: &Rc<Function>,
-        env: &Rc<RefCell<Environment>>,
         key_value: Value,
         value: Value,
         span: Span,
     ) -> RuntimeResult<Value> {
-        {
-            let mut e = env.borrow_mut();
-            if func.params.len() >= 2 {
-                e.define_or_update(&func.params[0].name, key_value);
-                e.define_or_update(&func.params[1].name, value);
-            } else if func.params.len() == 1 {
-                let pair = Value::Array(Rc::new(RefCell::new(vec![key_value, value])));
-                e.define_or_update(&func.params[0].name, pair);
-            }
-        }
+        let args = match func.params.len() {
+            0 => Vec::new(),
+            1 => vec![Value::Array(Rc::new(RefCell::new(vec![key_value, value])))],
+            _ => vec![key_value, value],
+        };
         crate::tree_log::note_fn(func);
-        match self.execute_block_in(&func.body, env.clone())? {
-            ControlFlow::Return(v) | ControlFlow::Normal(v) => Ok(v),
-            ControlFlow::Continue => Ok(Value::Null),
-            ControlFlow::Break => Err(RuntimeError::BlockBreak(span)),
-            ControlFlow::Throw(v) => {
-                // Carry the thrown value out of the callback.
-                // Replacing it with a generic message destroyed both the
-                // payload and the message the author wrote.
-                Err(RuntimeError::Thrown { value: v, span })
-            }
-        }
+        self.call_function(func, args).map_err(|e| match e {
+            RuntimeError::BlockBreak(_) => RuntimeError::BlockBreak(span),
+            other => other,
+        })
     }
 
-    /// Invoke a single-argument hash closure (`transform_values`/`transform_keys`/
-    /// `each_key`/`each_value`), reusing `env`. Binds the closure's first param
-    /// (or `it`) to `bound`.
+    /// Call a single-argument hash closure (`transform_values`/`transform_keys`/
+    /// `each_key`/`each_value`) on the VM with `bound`.
     #[inline]
     fn invoke_hash_single(
         &mut self,
         func: &Rc<Function>,
-        env: &Rc<RefCell<Environment>>,
         bound: Value,
         span: Span,
     ) -> RuntimeResult<Value> {
-        {
-            let mut e = env.borrow_mut();
-            let param = func.params.first().map(|p| p.name.as_str()).unwrap_or("it");
-            e.define_or_update(param, bound);
-        }
+        let args = if func.params.is_empty() {
+            Vec::new()
+        } else {
+            vec![bound]
+        };
         crate::tree_log::note_fn(func);
-        match self.execute_block_in(&func.body, env.clone())? {
-            ControlFlow::Return(v) | ControlFlow::Normal(v) => Ok(v),
-            ControlFlow::Continue => Ok(Value::Null),
-            ControlFlow::Break => Err(RuntimeError::BlockBreak(span)),
-            ControlFlow::Throw(v) => {
-                // Carry the thrown value out of the callback.
-                // Replacing it with a generic message destroyed both the
-                // payload and the message the author wrote.
-                Err(RuntimeError::Thrown { value: v, span })
-            }
-        }
+        self.call_function(func, args).map_err(|e| match e {
+            RuntimeError::BlockBreak(_) => RuntimeError::BlockBreak(span),
+            other => other,
+        })
     }
 
     fn hash_map(
@@ -129,10 +103,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let v = self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let v = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if let Value::Array(arr) = v {
                 let arr = arr.borrow();
                 if arr.len() == 2 {
@@ -166,11 +139,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if result_value.is_truthy() {
                 result.insert(key.clone(), value.clone());
             }
@@ -198,9 +169,8 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         for (key, value) in entries {
-            self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
         }
 
         let result: HashPairs = entries.iter().cloned().collect();
@@ -226,10 +196,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let new_value = self.invoke_hash_single(&func, &call_env, value.clone(), span)?;
+            let new_value = self.invoke_hash_single(&func, value.clone(), span)?;
             result.insert(key.clone(), new_value);
         }
 
@@ -255,10 +224,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let new_key = self.invoke_hash_single(&func, &call_env, key.to_value(), span)?;
+            let new_key = self.invoke_hash_single(&func, key.to_value(), span)?;
             let new_hash_key = new_key.to_hash_key().ok_or_else(|| {
                 RuntimeError::type_error("transformed key must be hashable", span)
             })?;
@@ -287,11 +255,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if result_value.is_truthy() {
                 result.insert(key.clone(), value.clone());
             }
@@ -319,11 +285,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if !result_value.is_truthy() {
                 result.insert(key.clone(), value.clone());
             }
@@ -351,9 +315,8 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         for (key, _value) in entries {
-            self.invoke_hash_single(&func, &call_env, key.to_value(), span)?;
+            self.invoke_hash_single(&func, key.to_value(), span)?;
         }
 
         let result: HashPairs = entries.iter().cloned().collect();
@@ -379,9 +342,8 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         for (_key, value) in entries {
-            self.invoke_hash_single(&func, &call_env, value.clone(), span)?;
+            self.invoke_hash_single(&func, value.clone(), span)?;
         }
 
         let result: HashPairs = entries.iter().cloned().collect();
@@ -407,11 +369,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if result_value.is_truthy() {
                 result.insert(key.clone(), value.clone());
             }
@@ -439,11 +399,9 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         let mut result: HashPairs = HashPairs::default();
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if !result_value.is_truthy() {
                 result.insert(key.clone(), value.clone());
             }
@@ -474,10 +432,8 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if !result_value.is_truthy() {
                 return Ok(Value::Bool(false));
             }
@@ -508,10 +464,8 @@ impl Interpreter {
             }
         };
 
-        let call_env = Rc::new(RefCell::new(Environment::for_call_of(&func)));
         for (key, value) in entries {
-            let result_value =
-                self.invoke_hash_kv(&func, &call_env, key.to_value(), value.clone(), span)?;
+            let result_value = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
             if result_value.is_truthy() {
                 return Ok(Value::Bool(true));
             }

@@ -311,8 +311,8 @@ mod tests {
     use std::rc::Rc;
 
     /// Evaluate `source` the way `<%= … %>` does (`TemplateNode::CoreOutput`):
-    /// through the core parser and the interpreter, an undefined name reading
-    /// as `nil`.
+    /// on the VM, with the names `interp`'s scope answers, an undefined name
+    /// reading as `nil`.
     fn eval(source: &str, interp: &mut Interpreter) -> Result<Value, String> {
         use crate::ast::stmt::StmtKind;
         let tokens = crate::lexer::Scanner::new(source)
@@ -321,15 +321,51 @@ mod tests {
         let program = crate::parser::Parser::new(tokens)
             .parse()
             .map_err(|e| e.to_string())?;
-        let Some(StmtKind::Expression(expr)) =
-            program.statements.into_iter().next().map(|s| s.kind)
-        else {
+        let Some(StmtKind::Expression(_)) = program.statements.first().map(|s| &s.kind) else {
             return Err(format!("{source:?} is not an expression"));
         };
-        match interp.evaluate(&expr) {
-            Ok(value) => Ok(value),
-            Err(e) if e.is_undefined_variable() => Ok(Value::Null),
-            Err(e) => Err(e.to_string()),
+        let assigned = format!("__core_eval_result = ({source})");
+        let tokens = crate::lexer::Scanner::new(&assigned)
+            .scan_tokens()
+            .map_err(|e| e.to_string())?;
+        let program = crate::parser::Parser::new(tokens)
+            .parse()
+            .map_err(|e| e.to_string())?;
+        let module = crate::vm::Compiler::compile(&program).map_err(|e| e.to_string())?;
+        // On the VM, each name the scope answers (a binding, or a key of the
+        // render's data) given to it as it asks for one.
+        let mut seeded: std::collections::HashMap<String, Value> = {
+            let env = interp.environment.borrow();
+            env.get_all_bindings()
+                .into_keys()
+                .filter_map(|name| env.get(&name).map(|value| (name, value)))
+                .collect()
+        };
+        loop {
+            let mut vm = crate::vm::Vm::new();
+            for (name, value) in &seeded {
+                vm.globals.insert(name.clone(), value.clone());
+            }
+            match vm.execute(&module.main) {
+                Ok(_) => {
+                    return Ok(vm
+                        .globals
+                        .get("__core_eval_result")
+                        .cloned()
+                        .unwrap_or(Value::Null))
+                }
+                Err(crate::error::RuntimeError::UndefinedVariable(name, ..))
+                    if !seeded.contains_key(&name) =>
+                {
+                    let value = interp.environment.borrow().get(&name);
+                    match value {
+                        Some(value) => seeded.insert(name, value),
+                        None => return Ok(Value::Null),
+                    };
+                }
+                Err(e) if e.is_undefined_variable() => return Ok(Value::Null),
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
 

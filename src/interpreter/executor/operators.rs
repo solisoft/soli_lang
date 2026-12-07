@@ -14,7 +14,6 @@ use std::rc::Rc;
 
 use rust_decimal::prelude::ToPrimitive;
 
-use crate::ast::*;
 use crate::error::RuntimeError;
 use crate::interpreter::value::Value;
 use crate::span::Span;
@@ -26,8 +25,6 @@ use super::{Interpreter, RuntimeResult};
 pub(crate) enum OrdOp {
     Less,
     LessEqual,
-    Greater,
-    GreaterEqual,
 }
 
 /// Integer arithmetic that reports overflow instead of wrapping or panicking.
@@ -160,131 +157,6 @@ pub(crate) fn shovels_into_association(
 }
 
 impl Interpreter {
-    pub(crate) fn evaluate_binary(
-        &mut self,
-        left: &Expr,
-        op: BinaryOp,
-        right: &Expr,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        // Shovel must inspect the unevaluated LHS shape to dispatch to HABTM
-        // mutators when the LHS is `<model_instance>.<habtm_relation>`.
-        if op == BinaryOp::Shovel {
-            return self.eval_shovel(left, right, span);
-        }
-
-        let left_val = self.evaluate(left)?;
-        let right_val = self.evaluate(right)?;
-
-        // Auto-resolve Futures before binary operations
-        let left_val = left_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
-        let right_val = right_val
-            .resolve()
-            .map_err(|e| RuntimeError::new(e, span))?;
-
-        if op == BinaryOp::Add {
-            return self.add_operands(left_val, right_val, span);
-        }
-        self.evaluate_binary_values(&left_val, op, &right_val, span)
-    }
-
-    /// The bounds of a range `left..right` that a `for` loop or a
-    /// comprehension counts through rather than builds: evaluated and checked
-    /// as [`Self::evaluate_binary`] does for `..` (Futures resolved, then two
-    /// integers required, with `eval_range`'s error), but with no
-    /// `SOLI_MAX_RANGE_LEN` limit, since no array is made. `span` is the
-    /// range's own, without any parentheses around it.
-    pub(crate) fn evaluate_range_bounds(
-        &mut self,
-        left: &Expr,
-        right: &Expr,
-        excludes_end: bool,
-        span: Span,
-    ) -> RuntimeResult<(i64, i64)> {
-        let left_val = self.evaluate(left)?;
-        let right_val = self.evaluate(right)?;
-        let left_val = left_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
-        let right_val = right_val
-            .resolve()
-            .map_err(|e| RuntimeError::new(e, span))?;
-        range_bounds(&left_val, &right_val, excludes_end, span)
-    }
-
-    fn eval_shovel(&mut self, left: &Expr, right: &Expr, span: Span) -> RuntimeResult<Value> {
-        // `name << "x"` appends into the variable. Strings are values, so this
-        // has to write the binding back; pushing into a clone would not.
-        if let ExprKind::Variable(name) = &left.kind {
-            let before = self.evaluate(left)?;
-            let before = before.resolve().map_err(|e| RuntimeError::new(e, span))?;
-            let right_val = self.evaluate(right)?;
-            let right_val = right_val
-                .resolve()
-                .map_err(|e| RuntimeError::new(e, span))?;
-            // Only two strings can append; a number skips the call.
-            let left_val = if matches!((&before, &right_val), (Value::String(_), Value::String(_)))
-            {
-                match self.append_to_unchanged_binding(name, before, &right_val, span)? {
-                    Ok(updated) => return Ok(updated),
-                    Err(left_val) => left_val,
-                }
-            } else {
-                before
-            };
-            if matches!(left_val, Value::String(_)) {
-                if matches!(right_val, Value::String(_)) {
-                    // The right-hand side rebound `name`: append to the
-                    // string read first, like `name = name + rhs`.
-                    let joined = self.evaluate_binary_values(
-                        &left_val,
-                        crate::ast::BinaryOp::Add,
-                        &right_val,
-                        span,
-                    )?;
-                    self.assign_to_target(left, joined.clone(), span)?;
-                    return Ok(joined);
-                }
-                return Err(RuntimeError::type_error(
-                    format!("string << expects a string, got {}", right_val.type_name()),
-                    span,
-                ));
-            }
-            return self.shovel_array_push(&left_val, right_val, span);
-        }
-
-        // `<instance>.<relation> << <value>` writes the association.
-        if let ExprKind::Member { object, name } = &left.kind {
-            let obj_val = self.evaluate(object)?;
-            let obj_val = obj_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
-            if let Value::Instance(inst) = &obj_val {
-                if shovels_into_association(inst, name) {
-                    let right_val = self.evaluate(right)?;
-                    let right_val = right_val
-                        .resolve()
-                        .map_err(|e| RuntimeError::new(e, span))?;
-                    self.shovel_into_association(inst, name, &right_val, span)?;
-                    // Re-read, so the value reflects the new state.
-                    return self.evaluate(left);
-                }
-            }
-            // Fall through: evaluate LHS via member access, then push.
-            let left_val = self.evaluate(left)?;
-            let left_val = left_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
-            let right_val = self.evaluate(right)?;
-            let right_val = right_val
-                .resolve()
-                .map_err(|e| RuntimeError::new(e, span))?;
-            return self.shovel_array_push(&left_val, right_val, span);
-        }
-
-        let left_val = self.evaluate(left)?;
-        let left_val = left_val.resolve().map_err(|e| RuntimeError::new(e, span))?;
-        let right_val = self.evaluate(right)?;
-        let right_val = right_val
-            .resolve()
-            .map_err(|e| RuntimeError::new(e, span))?;
-        self.shovel_array_push(&left_val, right_val, span)
-    }
-
     /// `owner.relation << value`, for an `owner` and a name that
     /// [`shovels_into_association`] accepts: the join row of a HABTM, the
     /// join record of a through relation (counter caches bumped), or the
@@ -386,76 +258,6 @@ create the record first, or use {}.create({{...}})",
             }
         }
         Ok(())
-    }
-
-    fn shovel_array_push(&self, left: &Value, right: Value, span: Span) -> RuntimeResult<Value> {
-        match left {
-            Value::Array(arr) => {
-                arr.borrow_mut().push(right);
-                Ok(left.clone())
-            }
-            other => Err(RuntimeError::type_error(
-                format!("<< expects an array on the left, got {}", other.type_name()),
-                span,
-            )),
-        }
-    }
-
-    /// Evaluate a binary operation on already-evaluated values.
-    pub(crate) fn evaluate_binary_values(
-        &self,
-        left_val: &Value,
-        op: BinaryOp,
-        right_val: &Value,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let ordered = |op: OrdOp| Self::compare_ordered(left_val, op, right_val, span);
-        match op {
-            BinaryOp::Add => Self::eval_add(left_val, right_val, span),
-            BinaryOp::Subtract => Self::eval_subtract(left_val, right_val, span),
-            BinaryOp::Multiply => Self::eval_multiply(left_val, right_val, span),
-            BinaryOp::Divide => Self::eval_divide(left_val, right_val, span),
-            BinaryOp::Modulo => Self::eval_modulo(left_val, right_val, span),
-            BinaryOp::Equal => Ok(Value::Bool(crate::interpreter::value::enum_aware_equal(
-                left_val, right_val,
-            ))),
-            BinaryOp::NotEqual => Ok(Value::Bool(!crate::interpreter::value::enum_aware_equal(
-                left_val, right_val,
-            ))),
-            BinaryOp::Less => ordered(OrdOp::Less).map(Value::Bool),
-            BinaryOp::LessEqual => ordered(OrdOp::LessEqual).map(Value::Bool),
-            BinaryOp::Greater => ordered(OrdOp::Greater).map(Value::Bool),
-            BinaryOp::GreaterEqual => ordered(OrdOp::GreaterEqual).map(Value::Bool),
-            BinaryOp::Range => self.eval_range(left_val, right_val, false, span),
-            BinaryOp::RangeExclusive => self.eval_range(left_val, right_val, true, span),
-            BinaryOp::Shovel => match left_val {
-                Value::Array(arr) => {
-                    arr.borrow_mut().push(right_val.clone());
-                    Ok(left_val.clone())
-                }
-                _ => Err(RuntimeError::type_error(
-                    format!(
-                        "<< expects an array on the left, got {}",
-                        left_val.type_name()
-                    ),
-                    span,
-                )),
-            },
-        }
-    }
-
-    fn eval_range(
-        &self,
-        left: &Value,
-        right: &Value,
-        excludes_end: bool,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let (start, end) = range_bounds(left, right, excludes_end, span)?;
-        crate::interpreter::limits::check_range(start, end, range_name(excludes_end))
-            .map_err(|message| RuntimeError::General { message, span })?;
-        let arr: Vec<Value> = (start..end).map(Value::Int).collect();
-        Ok(Value::Array(Rc::new(RefCell::new(arr))))
     }
 
     /// `left + right`, on both engines (see the module docs).
@@ -812,76 +614,7 @@ create the record first, or use {}.create({{...}})",
         Ok(ordering.is_some_and(|ordering| match op {
             OrdOp::Less => ordering.is_lt(),
             OrdOp::LessEqual => ordering.is_le(),
-            OrdOp::Greater => ordering.is_gt(),
-            OrdOp::GreaterEqual => ordering.is_ge(),
         }))
-    }
-
-    pub(crate) fn evaluate_unary(
-        &mut self,
-        op: UnaryOp,
-        operand: &Expr,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let val = self.evaluate(operand)?;
-
-        match op {
-            UnaryOp::Negate => match val {
-                Value::Int(n) => n
-                    .checked_neg()
-                    .map(Value::Int)
-                    .ok_or_else(|| int_negate_overflow(n, span)),
-                Value::Float(n) => Ok(Value::Float(-n)),
-                Value::Decimal(n) => {
-                    use crate::interpreter::value::DecimalValue;
-                    Ok(Value::Decimal(DecimalValue(-n.0, n.1)))
-                }
-                _ => Err(RuntimeError::type_error(
-                    format!("Cannot negate {}", val.type_name()),
-                    span,
-                )),
-            },
-            UnaryOp::Not => Ok(Value::Bool(!val.is_truthy())),
-        }
-    }
-
-    pub(crate) fn evaluate_logical_and(
-        &mut self,
-        left: &Expr,
-        right: &Expr,
-    ) -> RuntimeResult<Value> {
-        let left_val = self.evaluate(left)?;
-        if !left_val.is_truthy() {
-            Ok(left_val)
-        } else {
-            self.evaluate(right)
-        }
-    }
-
-    pub(crate) fn evaluate_logical_or(
-        &mut self,
-        left: &Expr,
-        right: &Expr,
-    ) -> RuntimeResult<Value> {
-        let left_val = self.evaluate(left)?;
-        if left_val.is_truthy() {
-            Ok(left_val)
-        } else {
-            self.evaluate(right)
-        }
-    }
-
-    pub(crate) fn evaluate_nullish_coalescing(
-        &mut self,
-        left: &Expr,
-        right: &Expr,
-    ) -> RuntimeResult<Value> {
-        let left_val = self.evaluate(left)?;
-        if matches!(left_val, Value::Null) {
-            self.evaluate(right)
-        } else {
-            Ok(left_val)
-        }
     }
 }
 
@@ -890,17 +623,16 @@ mod tests {
     use super::*;
     use crate::interpreter::value::DecimalValue;
 
-    /// `<`, `<=`, `>` and `>=` of `left` against `right`.
+    /// `<`, `<=`, `>` and `>=` of `left` against `right` (`a > b` is `b < a`).
     fn order(left: &Value, right: &Value) -> [bool; 4] {
+        let cmp =
+            |a, op, b| Interpreter::compare_ordered(a, op, b, Span::default()).expect("comparable");
         [
-            OrdOp::Less,
-            OrdOp::LessEqual,
-            OrdOp::Greater,
-            OrdOp::GreaterEqual,
+            cmp(left, OrdOp::Less, right),
+            cmp(left, OrdOp::LessEqual, right),
+            cmp(right, OrdOp::Less, left),
+            cmp(right, OrdOp::LessEqual, left),
         ]
-        .map(|op| {
-            Interpreter::compare_ordered(left, op, right, Span::default()).expect("comparable")
-        })
     }
 
     /// Two instants 10 ns apart, 2026-01-01T00:00:00.000000100Z and …110Z.

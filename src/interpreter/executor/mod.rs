@@ -4,7 +4,6 @@ pub mod debugger;
 mod expressions;
 pub(crate) use expressions::set_instance_field;
 pub(crate) mod literals;
-mod loop_capture;
 pub(crate) mod operators;
 pub(crate) mod pattern_matching;
 pub(crate) mod statements;
@@ -19,19 +18,16 @@ pub use variables::{
 /// two surfaces cannot disagree about which callables take zero arguments.
 pub mod access;
 pub mod calls;
-pub mod control;
-pub mod objects;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use crate::ast::*;
 use crate::coverage::CoverageTracker;
 use crate::error::RuntimeError;
 use crate::interpreter::builtins::register_builtins;
-use crate::interpreter::environment::{break_self_cycle, Environment};
+use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Function, HashKey, Value};
 use crate::span::Span;
 
@@ -64,15 +60,6 @@ pub struct StackFrame {
     /// saw this frame open; handed back to `crate::debug::return_to` when it
     /// closes.
     pub(crate) debug_mark: Option<usize>,
-}
-
-/// Internal result type that can carry return values and exceptions.
-pub(crate) enum ControlFlow {
-    Normal(Value),
-    Return(Value),
-    Throw(Value),
-    Continue,
-    Break,
 }
 
 /// An interpreter's state between two units of work, taken by
@@ -332,6 +319,25 @@ impl Interpreter {
 
     pub fn global_env(&self) -> &Rc<RefCell<Environment>> {
         &self.environment
+    }
+
+    /// Tests only: run `program` on a VM seeded with this interpreter's
+    /// globals, then define what the program left in the VM's globals here,
+    /// so a test reads them as before (the tree-walker that ran it is gone).
+    #[cfg(test)]
+    pub(crate) fn interpret(&mut self, program: &crate::ast::Program) -> RuntimeResult<()> {
+        let module = crate::vm::Compiler::compile(program)
+            .map_err(|e| RuntimeError::new(e.to_string(), Span::default()))?;
+        let mut vm = crate::vm::Vm::new();
+        for (name, value) in self.environment.borrow().get_all_bindings() {
+            vm.globals.insert(name, value);
+        }
+        let result = vm.execute(&module.main);
+        let mut env = self.environment.borrow_mut();
+        for (name, value) in &vm.globals {
+            env.define(name.clone(), value.clone());
+        }
+        result.map(|_| ())
     }
 
     pub fn increment_assertion_count(&mut self) {
@@ -643,247 +649,6 @@ impl Interpreter {
             .collect()
     }
 
-    /// Interpret a complete program.
-    pub fn interpret(&mut self, program: &Program) -> RuntimeResult<()> {
-        for stmt in &program.statements {
-            // A `throw` at the top level, with no enclosing `try`, is an
-            // uncaught exception and must stop the program. This discarded the
-            // control-flow result, so the throw evaporated and the *next
-            // statement ran*: `throw "boom"` followed by anything printed that
-            // anything and exited 0. Only the tree-walker did this — the VM has
-            // always reported it — so a script that raised passed under
-            // `soli run` and `soli test` and failed under `soli serve`.
-            //
-            // A top-level `return` ends the program, which is what the VM has
-            // always done and what the construct can only mean at file scope.
-            // This engine ignored it, so a script guarding its own work —
-            //
-            //     unless reachable
-            //         print("nothing to measure")
-            //         return
-            //     end
-            //
-            // — printed the message and then fell straight into the code the
-            // guard was written to skip. Two engines, two answers, and the
-            // wrong one was the one `soli run` and `soli test` used.
-            //
-            // Break/Continue outside a loop stay ignored: unlike `return` they
-            // name no sensible whole-program action.
-            match self.execute(stmt)? {
-                ControlFlow::Throw(value) => {
-                    return Err(RuntimeError::Thrown {
-                        value,
-                        span: stmt.span,
-                    });
-                }
-                ControlFlow::Return(_) => return Ok(()),
-                ControlFlow::Normal(_) | ControlFlow::Break | ControlFlow::Continue => {}
-            }
-        }
-        Ok(())
-    }
-
-    /// Execute `statements` in an environment already wrapped in Rc<RefCell<>>.
-    ///
-    /// Reuses the caller's `Rc<RefCell<Environment>>` — no per-call allocation
-    /// of the Rc or the inner HashMaps. Intended for hot iterator callbacks
-    /// (array_map/filter/each/reduce) where the same lambda env is used across
-    /// many iterations; callers are expected to update the loop-variable slot
-    /// in-place via `define_or_update` between calls.
-    pub(crate) fn execute_block_in(
-        &mut self,
-        statements: &[Stmt],
-        env: Rc<RefCell<Environment>>,
-    ) -> RuntimeResult<ControlFlow> {
-        let previous = std::mem::replace(&mut self.environment, env);
-        let mut result = Ok(ControlFlow::Normal(Value::Null));
-        for stmt in statements {
-            // Release the previous statement's value first. Held across the
-            // next statement, a copy of `buf` from `buf = buf + x` shares the
-            // buffer, so the following `buf << y` has to copy the whole string.
-            if let Ok(ControlFlow::Normal(value)) = &mut result {
-                *value = Value::Null;
-            }
-            result = self.execute(stmt);
-            match result {
-                Err(_) => break,
-                Ok(ControlFlow::Return(_)) => break,
-                Ok(ControlFlow::Throw(_)) => break,
-                Ok(ControlFlow::Normal(_)) => {}
-                Ok(ControlFlow::Continue) => break,
-                // Stop running statements and hand `Break` to the caller so it
-                // reaches the enclosing loop.
-                Ok(ControlFlow::Break) => break,
-            }
-        }
-        self.environment = previous;
-        result
-    }
-
-    pub(crate) fn execute_block(
-        &mut self,
-        statements: &[Stmt],
-        env: Environment,
-    ) -> RuntimeResult<ControlFlow> {
-        let previous = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(env)));
-
-        let mut result = Ok(ControlFlow::Normal(Value::Null));
-        for stmt in statements {
-            // Release the previous statement's value first. Held across the
-            // next statement, a copy of `buf` from `buf = buf + x` shares the
-            // buffer, so the following `buf << y` has to copy the whole string.
-            if let Ok(ControlFlow::Normal(value)) = &mut result {
-                *value = Value::Null;
-            }
-            result = self.execute(stmt);
-            match result {
-                Err(_) => break,
-                Ok(ControlFlow::Return(_)) => break,
-                Ok(ControlFlow::Throw(_)) => break,
-                Ok(ControlFlow::Normal(_)) => {}
-                Ok(ControlFlow::Continue) => break,
-                // Stop running statements and hand `Break` to the caller so it
-                // reaches the enclosing loop.
-                Ok(ControlFlow::Break) => break,
-            }
-        }
-
-        // Capture environment and stack trace BEFORE restoring if there's an error
-        // This preserves local variables for debugging
-        let result = match result {
-            // `Thrown` is exempt alongside breakpoints: wrapping it would
-            // replace the thrown value with its rendering, and the `catch`
-            // that unwraps it would get a string. It also skips serializing
-            // the environment for a throw that is about to be caught.
-            //
-            // Measured through a server, all responses 200 so no error page is
-            // involved, median of 250 requests (X-Soli-Render-Us):
-            //
-            //     no error raised                      26 us
-            //     throw caught      (exempt, this arm) 29 us   +3 us
-            //     forbidden() caught (env captured)   108 us  +82 us
-            //
-            // So the capture costs ~80 us — three times the entire cost of a
-            // successful handler — and every error that is NOT a user `throw`
-            // still pays it, including the RecordNotFound behind every 404 and
-            // the forbidden() behind every 403.
-            //
-            // Do NOT "optimise" this away by gating it on dev mode. The obvious
-            // reading — that the capture only feeds the dev error page — is
-            // wrong: `serve::error_logging::log_production_error` writes this
-            // JSON into the production error log under `env:`, and its call
-            // sites are not dev-gated. Skipping the capture in production would
-            // turn every logged error's locals into
-            // `<no environment captured>`.
-            //
-            // It has to be captured *here*, at the raise site, rather than at
-            // the top: by the time the serve layer handles the error the inner
-            // frames are gone, so its `serialize_environment_for_debug()`
-            // fallback can only see the outermost one. The 80 us buys the
-            // locals of the frame that actually failed.
-            //
-            // So the trade is "80 us per error" against "locals in production
-            // error logs", not against nothing.
-            //
-            // Verified, not inferred: a non-dev server serving a handler that
-            // raises writes `env: {"secret_local": "...", "bad": [1], ...}` —
-            // the failing frame's locals, by value. Which is also worth a
-            // second look on its own merits: a local holding a token or a
-            // password ends up in the log. That is a policy question separate
-            // from the cost, and it cuts the other way from "keep capturing".
-            // See
-            // tasks/todo/error-paths-serialize-the-environment-in-production.md
-            // (untracked — `tasks*` is gitignored — so this lives here).
-            Err(e) if !e.is_breakpoint() && !e.is_thrown() && e.breakpoint_env_json().is_none() => {
-                let captured_env = self.environment.borrow().get_all_variables();
-                let env_json = self.serialize_environment(&captured_env);
-
-                // Get current file path for error location.
-                // Prefer the top stack frame's file (e.g., a helper's source
-                // path) over `current_source_path`, which is the entry
-                // script and would otherwise mislabel errors thrown from
-                // helpers/imported functions with the caller's filename.
-                let file_path = self
-                    .current_file_path()
-                    .map(|p| p.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "unknown".to_string());
-
-                // Capture stack trace and update the last frame with actual error line
-                let mut stack_trace = self.get_stack_trace();
-
-                // Get the current function name from the last stack frame
-                let func_name = self
-                    .call_stack
-                    .last()
-                    .map(|f| f.function_name.clone())
-                    .unwrap_or_else(|| "unknown".to_string());
-
-                // Replace the last frame with one that has the actual error line number
-                if !stack_trace.is_empty() {
-                    stack_trace.pop();
-                }
-                stack_trace.push(format!("{} at {}:{}", func_name, file_path, e.span().line));
-
-                Err(RuntimeError::with_env_from(&e, env_json, stack_trace))
-            }
-            other => other,
-        };
-
-        let block_env = std::mem::replace(&mut self.environment, previous);
-        // This frame owned the block's scope. Anything still holding it
-        // captured it — usually legitimately, but a `fn`/`def` bound in the
-        // block that captures the block is a cycle `Rc` never frees; see
-        // `break_self_cycle` for when dropping the bindings is unobservable.
-        // Must run after the restore (the replaced `self.environment` was one
-        // more reference) and before `result` is dropped (a returned or
-        // thrown closure is one more reference on the function, which is
-        // what marks it as escaped).
-        if Rc::strong_count(&block_env) > 1 {
-            break_self_cycle(&block_env, 1);
-        }
-        result
-    }
-
-    /// The value of a parameter's default, for a call of `func` whose earlier
-    /// parameters are `bound`. Evaluated in a scope of the call, as the VM
-    /// does: it reads `this`, the parameters before it and what the function
-    /// closes over, not the caller's locals.
-    pub(crate) fn evaluate_param_default(
-        &mut self,
-        func: &Function,
-        default: &Expr,
-        this: Option<Value>,
-        bound: &[Value],
-    ) -> RuntimeResult<Value> {
-        if matches!(
-            default.kind,
-            ExprKind::IntLiteral(_)
-                | ExprKind::FloatLiteral(_)
-                | ExprKind::StringLiteral(_)
-                | ExprKind::BoolLiteral(_)
-                | ExprKind::Null
-        ) {
-            return self.evaluate(default);
-        }
-        let mut env = Environment::for_call_of(func);
-        if let Some(this) = this {
-            env.define("this".to_string(), this);
-        }
-        for (param, value) in func.params.iter().zip(bound) {
-            env.define(param.name.clone(), value.clone());
-        }
-        if let Some(ref superclass) = func.defining_superclass {
-            env.define(
-                "__defining_superclass__".to_string(),
-                Value::Class(superclass.clone()),
-            );
-        }
-        let caller = std::mem::replace(&mut self.environment, Rc::new(RefCell::new(env)));
-        let value = self.evaluate(default);
-        self.environment = caller;
-        value
-    }
-
     /// Call a function with the given arguments and return the result.
     pub(crate) fn call_function(
         &mut self,
@@ -906,10 +671,16 @@ impl Interpreter {
         arguments: Vec<Value>,
     ) -> RuntimeResult<Value> {
         let span = func.span.unwrap_or_else(|| Span::new(0, 0, 1, 1));
-        let run = |vm: &mut crate::vm::Vm| match this {
+        self.on_vm(|vm| match this {
             Some(this) => vm.call_method_with_this(func, this, &arguments, span),
             None => vm.call_function_direct(func, &arguments, span),
-        };
+        })
+    }
+
+    /// `run` on the VM this interpreter stands for: a fragment interpreter
+    /// (`for_vm_fragment`) on one holding its globals, any other on the
+    /// thread's pooled VM.
+    pub(crate) fn on_vm<R>(&self, run: impl FnOnce(&mut crate::vm::Vm) -> R) -> R {
         match self.vm_globals.clone() {
             Some(globals) => {
                 let mut vm = crate::vm::Vm::new();
@@ -917,45 +688,6 @@ impl Interpreter {
                 run(&mut vm)
             }
             None => crate::vm::ambient::with_vm(run),
-        }
-    }
-
-    /// Execute a constructor body with a call-stack frame carrying the
-    /// constructor's defining file, so coverage, stack traces, and the
-    /// flamegraph attribute constructor-body lines to the class's source
-    /// file — exactly like `call_function_with_this` does for methods.
-    /// Without the frame, constructor hits attribute to the *caller* and
-    /// are dropped from coverage as test-directory lines.
-    pub(crate) fn execute_constructor_body(
-        &mut self,
-        ctor: &Function,
-        ctor_env: Environment,
-    ) -> RuntimeResult<()> {
-        let span = ctor.span.unwrap_or_else(|| Span::new(0, 0, 1, 1));
-        if self.call_stack.len() >= MAX_CALL_DEPTH {
-            return Err(RuntimeError::new(
-                format!(
-                    "call stack too deep ({MAX_CALL_DEPTH} frames) in \"{}\" — unbounded recursion?",
-                    ctor.name
-                ),
-                span,
-            ));
-        }
-        self.push_frame(&ctor.name, span, ctor.source_path.clone());
-        // No `?` between push and pop, so the frame is always popped — but
-        // real errors must propagate: discarding them here silently swallowed
-        // failures raised inside constructor bodies (e.g. the call-depth
-        // guard), turning runaway recursion into a silent no-op.
-        crate::tree_log::note_fn(ctor);
-        let result = self.execute_block(&ctor.body, ctor_env);
-        self.pop_frame();
-        match result {
-            // A real error (e.g. the call-depth guard) must propagate — the
-            // old unconditional discard silently swallowed failures raised
-            // inside constructor bodies. Ordinary completion, `return`, and
-            // user `throw` control flow all collapse to `Ok(())` here.
-            Err(e) => Err(e),
-            Ok(_) => Ok(()),
         }
     }
 }

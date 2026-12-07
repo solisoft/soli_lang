@@ -335,8 +335,7 @@ pub(crate) fn plan_named_binding<'a>(
         // A label that names an already-positionally-filled parameter is
         // dropped, and the positional value wins. That is not an obviously good
         // rule — arguably `f(3, a: 9)` should be an error — but it is what the
-        // tree-walking interpreter does (`used_params.contains(...) { continue }`
-        // in `call_value_with_named`), and the engines must agree.
+        // tree-walking interpreter did, and programs keep behaving as they did.
         if index < 64 && supplied & (1u64 << index) != 0 {
             *target = DROPPED_LABEL;
             continue;
@@ -455,8 +454,7 @@ fn resolve_static_callee(class: &Rc<Class>, name: &str, plain: bool) -> Option<S
 }
 
 /// [`bind_named_arguments`] for a method call that may carry a block
-/// (`obj.m(k: v) do … end`), as the tree-walker's `call_value_with_named`
-/// binds it. With no `&block` parameter the block is dropped and the rest binds
+/// (`obj.m(k: v) do … end`), as the tree-walker bound it. With no `&block` parameter the block is dropped and the rest binds
 /// as for a function. With one, the block (or `nil`) goes to that parameter,
 /// which takes no positional or labelled argument and does not count in the
 /// arity an error reports.
@@ -821,10 +819,9 @@ impl Vm {
     /// Call the value on the stack beneath `argc` argument slots, where
     /// `labels[i]` names slot `i` (or is `None` when that slot is positional).
     ///
-    /// Mirrors the tree-walking interpreter's `call_value_with_named`, which
-    /// applies two different conventions depending on what the callee turns out
-    /// to be — hence the dispatch happens here, at call time, rather than in the
-    /// compiler. A callee with no binding rule of its own (a native
+    /// As the tree-walking interpreter did, it applies two different
+    /// conventions depending on what the callee turns out to be — hence the
+    /// dispatch happens here, at call time, rather than in the compiler. A callee with no binding rule of its own (a native
     /// constructor, a function value) gets the named arguments as a trailing
     /// hash.
     pub(crate) fn call_value_named(
@@ -5065,290 +5062,6 @@ end
         assert_eq!(inst.borrow().get("log"), Some(Value::str("root;base;")));
     }
 
-    /// `name` of a fresh `class_name` instance on the VM, entered as a served
-    /// action is.
-    fn call_on_vm(vm: &mut Vm, class_name: &str, name: &str) -> Value {
-        let Some(Value::Class(class)) = vm.globals.get(class_name).cloned() else {
-            panic!("{class_name} is a class");
-        };
-        let method = class.find_method(name).expect("the method exists");
-        let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class))));
-        let result = vm
-            .call_method_bound(&method, instance, None, Span::default())
-            .unwrap_or_else(|err| panic!("{class_name}#{name}: {err}"));
-        vm.reset();
-        result
-    }
-
-    /// A tree-walker constructor runs with the class that declares it on its
-    /// frame, inherited or not, and so does a method reached through
-    /// `super.m()`: each `super` goes one level up, past a class that only
-    /// inherits. With no class there, the first `super` raised "super used
-    /// outside of a subclass method"; with the class it was looked up from
-    /// instead, K1's would have called itself.
-    #[test]
-    fn super_in_tree_walker_constructors_and_methods_climbs_the_chain() {
-        let mut vm = vm_with_app_classes(
-            r##"
-class K0
-  def tag
-    "k0"
-  end
-
-  new(a)
-    @k0 = a
-  end
-end
-
-class K1 < K0
-  def tag
-    "k1>" + super.tag()
-  end
-
-  new(a)
-    super(a + 1)
-    @k1 = a
-  end
-end
-
-class K2 < K1
-end
-
-class K3 < K2
-  def tag
-    "k3>" + super.tag()
-  end
-
-  new(a)
-    super(a * 2)
-    @k3 = a
-  end
-end
-
-class Probe
-  def built
-    k = K3.new(3)
-    "#{k.k0} #{k.k1} #{k.k3}"
-  end
-
-  def tagged
-    K3.new(1).tag()
-  end
-end
-"##,
-        );
-        assert_eq!(call_on_vm(&mut vm, "Probe", "built"), Value::str("7 6 3"));
-        assert_eq!(
-            call_on_vm(&mut vm, "Probe", "tagged"),
-            Value::str("k3>k1>k0")
-        );
-    }
-
-    /// A class the tree-walker defined (a served app's) gets its fields on
-    /// the VM: a literal default copied per instance, one that is not a
-    /// literal run per instance, nil without one — by every spelling. The
-    /// plan is built from the AST on the first instance and kept. The VM set
-    /// none of them: the first read raised "Cannot access property".
-    #[test]
-    fn a_served_class_gets_literal_computed_and_nil_fields() {
-        let mut vm = vm_with_app_classes(
-            r##"
-calls = 0
-
-def tick()
-  calls = calls + 1
-  calls
-end
-
-class Ticket
-  n: Int = tick()
-  tags: Array = []
-  note: String
-  seen: Any
-
-  new()
-    @seen = @note.nil?
-  end
-end
-
-class Probe
-  def run
-    a = Ticket.new()
-    b = new Ticket()
-    a.tags.push(1)
-    "#{a.n} #{b.n} #{a.tags.length} #{b.tags.length} #{b.note.nil?} #{b.seen}"
-  end
-end
-"##,
-        );
-        assert_eq!(
-            call_on_vm(&mut vm, "Probe", "run"),
-            Value::str("1 2 1 0 true true")
-        );
-        let Some(Value::Class(ticket)) = vm.globals.get("Ticket").cloned() else {
-            panic!("Ticket is a class");
-        };
-        let init = ticket
-            .field_init
-            .borrow()
-            .clone()
-            .expect("built on the first instance");
-        let names: Vec<&str> = init.fields.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["n", "tags", "note", "seen"]);
-        assert!(init.computed.is_some(), "`n` is computed by one method");
-        assert_eq!(
-            call_on_vm(&mut vm, "Probe", "run"),
-            Value::str("3 4 1 0 true true")
-        );
-        let again = ticket.field_init.borrow().clone().expect("kept");
-        assert!(Rc::ptr_eq(&init, &again), "built once per class");
-    }
-
-    /// `class` built from `args` the way `new Klass(args)` builds it:
-    /// `call_class` must leave the constructor as one more frame of this
-    /// dispatch loop (not run it to completion itself), and the loop then
-    /// returns the instance.
-    fn construct_as_a_frame(vm: &mut Vm, class: &Rc<Class>, args: &[Value]) -> Value {
-        vm.push(Value::Class(class.clone()));
-        for arg in args {
-            vm.push(arg.clone());
-        }
-        let frames = vm.frames.len();
-        vm.call_class(class, args.len(), Span::default())
-            .expect("the constructor starts");
-        assert_eq!(
-            vm.frames.len(),
-            frames + 1,
-            "{}'s constructor is a frame of the running loop, not a nested run",
-            class.name
-        );
-        vm.run().expect("the constructor runs")
-    }
-
-    fn field_of(value: &Value, name: &str) -> Option<Value> {
-        match value {
-            Value::Instance(instance) => instance.borrow().get(name),
-            other => panic!("expected an instance, got {}", other.type_name()),
-        }
-    }
-
-    /// A served class's tree-walker constructor is compiled once, in
-    /// constructor mode, kept on the class that declares it, and entered as
-    /// an ordinary frame by every construction and by a subclass's
-    /// `super(...)`. It was compiled into a fresh closure and run in a nested
-    /// `run()` on every `new`, which threw its value away.
-    #[test]
-    fn a_served_constructor_runs_as_a_frame_of_one_cached_closure() {
-        let mut vm = vm_with_app_classes(
-            r##"
-class Pt
-  x: Int
-  y: Int
-
-  new(x, y)
-    @x = x
-    @y = y
-  end
-end
-
-class Diagonal < Pt
-  new(n)
-    super(n, n)
-  end
-end
-"##,
-        );
-        let Some(Value::Class(pt)) = vm.globals.get("Pt").cloned() else {
-            panic!("Pt is a class");
-        };
-        let Some(Value::Class(diagonal)) = vm.globals.get("Diagonal").cloned() else {
-            panic!("Diagonal is a class");
-        };
-        assert!(
-            pt.vm_constructor.borrow().is_none(),
-            "compiled on first use"
-        );
-
-        let first = construct_as_a_frame(&mut vm, &pt, &[Value::Int(1), Value::Int(2)]);
-        assert_eq!(field_of(&first, "x"), Some(Value::Int(1)));
-        assert_eq!(field_of(&first, "y"), Some(Value::Int(2)));
-        let (compiled_from, closure) = pt
-            .vm_constructor
-            .borrow()
-            .clone()
-            .expect("kept on the class");
-        let declared = pt.constructor.clone().expect("Pt declares one");
-        assert!(
-            Rc::ptr_eq(&compiled_from, &declared),
-            "compiled from Pt's own constructor"
-        );
-
-        let second = construct_as_a_frame(&mut vm, &pt, &[Value::Int(3), Value::Int(4)]);
-        assert_eq!(field_of(&second, "x"), Some(Value::Int(3)));
-        let diagonal_built = construct_as_a_frame(&mut vm, &diagonal, &[Value::Int(5)]);
-        assert_eq!(field_of(&diagonal_built, "x"), Some(Value::Int(5)));
-        assert_eq!(field_of(&diagonal_built, "y"), Some(Value::Int(5)));
-
-        let (_, kept) = pt.vm_constructor.borrow().clone().expect("still kept");
-        assert!(
-            Rc::ptr_eq(&closure, &kept),
-            "the next `new` and the subclass's `super(...)` reuse Pt's closure"
-        );
-        assert!(
-            diagonal.vm_constructor.borrow().is_some(),
-            "Diagonal keeps its own constructor"
-        );
-    }
-
-    /// The frame a served constructor runs in returns its instance however
-    /// the body ends — a guard's early `return`, a `return` inside
-    /// `try`/`finally` — by every spelling. Run to completion, its value was
-    /// thrown away; as a frame, constructor mode is what keeps `new` from
-    /// evaluating to what the body returned.
-    #[test]
-    fn a_served_constructor_returning_early_yields_the_instance() {
-        let mut vm = vm_with_app_classes(
-            r##"
-class Guarded
-  x: Int
-
-  new(a)
-    @x = a
-    return if a > 1
-
-    @x = 0
-  end
-end
-
-class Finally
-  log: String
-
-  new
-    @log = ""
-    try
-      @log = @log + "t"
-      return
-    finally
-      @log = @log + "f"
-    end
-  end
-end
-
-class Probe
-  def run
-    "#{Guarded.new(5).x} #{new Guarded(0).x} #{Guarded(9).x} #{Finally.new().log}"
-  end
-end
-"##,
-        );
-        assert_eq!(call_on_vm(&mut vm, "Probe", "run"), Value::str("5 0 9 tf"));
-        let Some(Value::Class(guarded)) = vm.globals.get("Guarded").cloned() else {
-            panic!("Guarded is a class");
-        };
-        let early = construct_as_a_frame(&mut vm, &guarded, &[Value::Int(7)]);
-        assert_eq!(field_of(&early, "x"), Some(Value::Int(7)));
-    }
-
     #[test]
     fn jit_compile_function_caches_proto() {
         // An empty-bodied function is enough to exercise the compile path.
@@ -5371,109 +5084,6 @@ end
         // ...and a second call returns the same cached proto (no recompile).
         let again = jit_compile_function(&func, std::iter::empty()).expect("cached compile");
         assert!(Arc::ptr_eq(&proto.unwrap(), &again));
-    }
-
-    /// An app-level `def` under serve is a tree-walker `Function` in the VM
-    /// globals. Its first VM call compiles it and keeps the closure; every
-    /// later call runs that same closure — in the fast tier, in the general
-    /// arm (an omitted default), recursively — instead of allocating one per
-    /// call, and returns what the tree-walker returns.
-    #[test]
-    fn a_tree_walker_def_is_called_through_its_cached_closure() {
-        use crate::lexer::Scanner;
-        use crate::parser::Parser;
-        use crate::vm::Compiler;
-
-        let mut vm = vm_with_app_classes(
-            r#"
-def util_add(acc, i)
-  acc + i
-end
-
-def with_default(a, b = 10)
-  a + b
-end
-
-def fact(n)
-  return 1 if n < 2
-
-  n * fact(n - 1)
-end
-"#,
-        );
-        let function = |vm: &Vm, name: &str| match vm.globals.get(name) {
-            Some(Value::Function(func)) => Rc::clone(func),
-            other => panic!("{name} is a tree-walker function, got {other:?}"),
-        };
-        let run = |vm: &mut Vm, source: &str| -> Result<Value, RuntimeError> {
-            let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
-            let program = Parser::new(tokens).parse().expect("parser error");
-            let module = Compiler::compile(&program).expect("compile error");
-            vm.reset();
-            vm.execute(&module.main)?;
-            Ok(vm.globals.get("x").cloned().unwrap_or(Value::Null))
-        };
-        let loop_source = "let x = 0\nfor i in 0...1000\n  x = util_add(x, i)\nend\n\
-                           x = x + with_default(1) + with_default(1, 2) + fact(10)";
-        let expected = Value::Int(499_500 + 11 + 3 + 3_628_800);
-
-        assert_eq!(run(&mut vm, loop_source).unwrap(), expected);
-        let add = function(&vm, "util_add");
-        let closure = add
-            .jit_closure
-            .borrow()
-            .clone()
-            .expect("the closure is kept");
-        assert!(Arc::ptr_eq(
-            &closure.proto,
-            add.jit_cache.borrow().as_ref().unwrap()
-        ));
-        let defaults = function(&vm, "with_default");
-        let defaults_closure = cached_function_closure(&defaults).expect("kept");
-        let fact = function(&vm, "fact");
-        let fact_closure = cached_function_closure(&fact).expect("kept");
-
-        // A second run reuses each closure.
-        assert_eq!(run(&mut vm, loop_source).unwrap(), expected);
-        assert!(Rc::ptr_eq(
-            &closure,
-            &cached_function_closure(&add).unwrap()
-        ));
-        assert!(Rc::ptr_eq(
-            &defaults_closure,
-            &cached_function_closure(&defaults).unwrap()
-        ));
-        assert!(Rc::ptr_eq(
-            &fact_closure,
-            &cached_function_closure(&fact).unwrap()
-        ));
-
-        // The function itself is still what the globals hold: `type` and
-        // arity probes see a function, not the closure.
-        assert!(matches!(
-            vm.globals.get("util_add"),
-            Some(Value::Function(_))
-        ));
-
-        // A wrong argument count is the arity error it was.
-        let err = run(&mut vm, "let x = util_add(1)").unwrap_err();
-        assert!(
-            matches!(
-                err,
-                RuntimeError::WrongArity {
-                    expected: 2,
-                    got: 1,
-                    ..
-                }
-            ),
-            "an arity error: {err}"
-        );
-
-        // A closure over a proto that is no longer the cached one is never
-        // trusted: the next call makes a new one over the current proto.
-        let fresh = jit_compile_function(&Function::default(), std::iter::empty()).unwrap();
-        *add.jit_cache.borrow_mut() = Some(fresh);
-        assert!(cached_function_closure(&add).is_none());
     }
 
     // --- Static calls on classes the tree-walker loaded (`soli serve`) ---
@@ -5563,35 +5173,6 @@ end
         vm.execute(&proto)
     }
 
-    /// A `static def` that does not read `this` is compiled once and kept on
-    /// its class: the next call reuses that closure instead of resolving the
-    /// name through the property path and allocating a new one. It is not a
-    /// bytecode static, which runs under another calling convention.
-    #[test]
-    fn plain_tree_walker_static_is_compiled_once_and_cached() {
-        let (interpreter, mut vm) = static_classes_vm();
-        let svc = loaded_class(&interpreter, "Svc");
-        assert!(svc.vm_plain_static_methods.get("compute").is_none());
-
-        let value = run_probe(&mut vm, "Svc.compute(1) + Svc.compute(2, 3)").expect("runs");
-        assert_eq!(value, Value::Int(16));
-        let cached = svc
-            .vm_plain_static_methods
-            .get("compute")
-            .expect("compute is cached on Svc");
-        assert!(!svc.vm_static_methods.borrow().contains_key("compute"));
-
-        let again = run_probe(&mut vm, "Svc.compute(4)").expect("runs");
-        assert_eq!(again, Value::Int(14));
-        let still = svc.vm_plain_static_methods.get("compute").expect("cached");
-        assert!(Rc::ptr_eq(&cached, &still), "the closure is reused");
-
-        assert_eq!(
-            run_probe(&mut vm, "Svc.fact(5)").expect("runs"),
-            Value::Int(120)
-        );
-    }
-
     /// `Base.who` reads `this`, so its first call registers it as a bytecode
     /// static of `Base`. `Svc.who` hides it. The bytecode lookup used to walk
     /// the whole chain before any tree-walker static, so once `Base.who` had
@@ -5609,18 +5190,6 @@ end
         assert_eq!(value, Value::str("svc"));
     }
 
-    /// An inherited static is cached on the class that defines it.
-    #[test]
-    fn inherited_plain_static_is_cached_on_its_defining_class() {
-        let (interpreter, mut vm) = static_classes_vm();
-        let value = run_probe(&mut vm, "Svc.label(4)").expect("runs");
-        assert_eq!(value, Value::str("base 4"));
-        let base = loaded_class(&interpreter, "Base");
-        let svc = loaded_class(&interpreter, "Svc");
-        assert!(base.vm_plain_static_methods.get("label").is_some());
-        assert!(svc.vm_plain_static_methods.get("label").is_none());
-    }
-
     /// A method `extend` mixed in runs, but is not cached: a reopened module
     /// replaces those entries, and nothing would tell the cache.
     #[test]
@@ -5630,16 +5199,6 @@ end
         assert_eq!(value, Value::Int(42));
         let svc = loaded_class(&interpreter, "Svc");
         assert!(svc.vm_plain_static_methods.get("twice").is_none());
-    }
-
-    /// A view's VM compiles a plain static and caches it, as any VM does.
-    #[test]
-    fn a_view_vm_compiles_plain_statics_too() {
-        let (interpreter, mut vm) = static_classes_vm();
-        let value = run_probe(&mut vm, "Svc.compute(1, 2)").expect("runs");
-        assert_eq!(value, Value::Int(3));
-        let svc = loaded_class(&interpreter, "Svc");
-        assert!(svc.vm_plain_static_methods.get("compute").is_some());
     }
 
     /// Arity is checked on the cached path as on the first call.
@@ -5795,7 +5354,7 @@ result = [defined("Widget"), const_get("Widget") == Widget]
 #[cfg(test)]
 mod bind_method_arguments_tests {
     //! C583: a labelled method call binds its block to the `&block` parameter
-    //! (as the tree-walker's `call_value_with_named` does), or drops it.
+    //! (as the tree-walker did), or drops it.
     use super::{bind_method_arguments, FunctionProto};
     use crate::interpreter::value::Value;
     use crate::span::Span;

@@ -116,11 +116,6 @@ impl Compiler {
             crate::interpreter::mixin_registry::register(
                 decl.name.clone(),
                 crate::interpreter::mixin_registry::ModuleHookRecord {
-                    // Compiled below and kept on the module
-                    // (`Op::AddMixinHook`): no body is left for an
-                    // interpreter to replay.
-                    included: Vec::new(),
-                    extended: Vec::new(),
                     concern_method_names: decl
                         .concern_class_methods
                         .iter()
@@ -203,9 +198,8 @@ impl Compiler {
         }
 
         // Class-level DSL calls (`belongs_to`, `validates`, `column`,
-        // `enum_field`, `translate`, `state_machine`…), matching the
-        // tree-walker's `execute_class_level_calls`. The class sits on top of
-        // the stack throughout.
+        // `enum_field`, `translate`, `state_machine`…). The class sits on top
+        // of the stack throughout.
         self.compile_class_statements(&decl.class_statements, decl.superclass.is_some())?;
 
         self.compile_attribute_types(decl, line)?;
@@ -518,8 +512,7 @@ impl Compiler {
     }
 
     /// Compile class-body DSL calls (`validates`, `belongs_to`, `has_many`,
-    /// `column`, `enum_field`, `translate`, `state_machine`…), matching the
-    /// tree-walker's `execute_class_level_calls`.
+    /// `column`, `enum_field`, `translate`, `state_machine`…).
     ///
     /// Expects the class value on top of the stack and leaves it there.
     fn compile_class_statements(

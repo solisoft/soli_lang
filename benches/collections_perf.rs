@@ -8,8 +8,13 @@ fn run_program(source: &str) {
     let mut parser = Parser::new(tokens);
     let program = parser.parse().expect("parser error");
 
-    let mut interpreter = Interpreter::new();
-    interpreter.interpret(&program).expect("runtime error");
+    let module = solilang::vm::Compiler::compile(&program).expect("compile error");
+    let seed = Interpreter::new();
+    let mut vm = solilang::vm::Vm::new();
+    for (name, value) in seed.global_env().borrow().get_all_bindings() {
+        vm.globals.insert(name, value);
+    }
+    vm.execute(&module.main).expect("runtime error");
 }
 
 fn array_read_heavy(c: &mut Criterion) {

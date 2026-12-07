@@ -10,5 +10,5 @@ src/interpreter/builtins/xml/node.rs 0
 src/interpreter/builtins/xml/query.rs 0
 src/interpreter/builtins/xml/reader.rs 0
 src/interpreter/builtins/xml/value.rs 0
-src/template 192
+src/template 188
 yaml/src 0

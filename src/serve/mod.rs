@@ -6886,54 +6886,6 @@ end
         crate::interpreter::builtins::trust_proxy::TRUST_PROXY_ENABLED.write(|on| *on = prev_trust);
     }
 
-    /// Regression test: controller actions dispatched via `call_class_method`
-    /// must have `this` bound to the instance. Previously the dispatcher
-    /// called the method as a plain function, so any `this.xxx()` inside an
-    /// action threw "'this' outside of class" at runtime.
-    #[test]
-    fn test_call_class_method_binds_this_interpreter_path() {
-        use crate::interpreter::value::Instance;
-        use crate::lexer::Scanner;
-        use crate::parser::Parser;
-
-        let source = r#"
-            class Foo {
-                fn action(req) {
-                    return this.helper()
-                }
-                fn helper() {
-                    return 42
-                }
-            }
-        "#;
-
-        let tokens = Scanner::new(source).scan_tokens().unwrap();
-        let program = Parser::new(tokens).parse().unwrap();
-        let mut interpreter = Interpreter::new();
-        interpreter.interpret(&program).unwrap();
-
-        let class_val = interpreter.environment.borrow().get("Foo").unwrap();
-        let class_rc = match class_val {
-            Value::Class(c) => c,
-            _ => panic!("Foo did not resolve to a class"),
-        };
-
-        let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class_rc.clone()))));
-        let request_hash = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
-
-        let result = call_class_method(
-            &mut interpreter,
-            None,
-            &class_rc,
-            &instance,
-            "action",
-            &request_hash,
-        )
-        .expect("call_class_method should succeed when this is bound");
-
-        assert_eq!(result, Value::Int(42));
-    }
-
     /// Same regression coverage for the VM (production) dispatch path.
     #[test]
     fn test_call_class_method_binds_this_vm_path() {

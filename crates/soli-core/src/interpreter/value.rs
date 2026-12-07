@@ -2270,10 +2270,6 @@ pub struct Class {
     pub included_modules: Rc<RefCell<Vec<Rc<Class>>>>,
     /// Instance methods copied from `extend Module` as class methods.
     pub mixin_static_methods: Rc<RefCell<HashMap<String, Rc<Function>>>>,
-    /// `included do … end` bodies, replayed on each includer.
-    pub included_hook_stmts: Rc<RefCell<Vec<Vec<crate::ast::Stmt>>>>,
-    /// `extended do … end` bodies, replayed on each extender.
-    pub extended_hook_stmts: Rc<RefCell<Vec<Vec<crate::ast::Stmt>>>>,
     /// `included do … end` bodies the VM compiled: each is run with the
     /// includer as `this`.
     pub vm_included_hooks: Rc<RefCell<Vec<Rc<VmClosure>>>>,
@@ -2584,8 +2580,6 @@ impl Default for Class {
             is_abstract: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
             mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
-            included_hook_stmts: Rc::new(RefCell::new(Vec::new())),
-            extended_hook_stmts: Rc::new(RefCell::new(Vec::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
             loaded_at: Cell::new(0),
@@ -2649,8 +2643,6 @@ impl Class {
             is_abstract: Cell::new(false),
             included_modules: Rc::new(RefCell::new(Vec::new())),
             mixin_static_methods: Rc::new(RefCell::new(HashMap::new())),
-            included_hook_stmts: Rc::new(RefCell::new(Vec::new())),
-            extended_hook_stmts: Rc::new(RefCell::new(Vec::new())),
             vm_included_hooks: Rc::new(RefCell::new(Vec::new())),
             vm_extended_hooks: Rc::new(RefCell::new(Vec::new())),
             loaded_at: Cell::new(0),

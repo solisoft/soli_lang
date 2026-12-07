@@ -1,9 +1,8 @@
 //! What the tree-walker answered, for the tests that compared the VM with it.
 //!
 //! Each answer is a file in `tests/fixtures/tree_oracle/unit/`, named after a
-//! hash of what was asked (`key`: the source and its inputs). Run the tests
-//! with `SOLI_RECORD_TREE_ORACLE=1` on a build that still has the tree-walker
-//! to (re)write them; without it, a missing answer fails the test.
+//! hash of what was asked (`key`: the source and its inputs), recorded
+//! before the tree-walker was removed.
 
 use std::path::PathBuf;
 
@@ -19,34 +18,15 @@ fn answer_path(key: &str) -> PathBuf {
         .join(format!("{hash:016x}.txt"))
 }
 
-fn recording() -> bool {
-    std::env::var("SOLI_RECORD_TREE_ORACLE").is_ok_and(|v| v == "1")
-}
-
-/// The tree-walker's answer to `key`: `record` runs it when recording, the
-/// frozen file answers otherwise. `Ok` is what it rendered or returned,
-/// `Err` the error it raised, as text.
-pub(crate) fn tree(
-    key: &str,
-    record: impl FnOnce() -> Result<String, String>,
-) -> Result<String, String> {
+/// The tree-walker's answer to `key`, frozen before it was removed: `Ok` is
+/// what it rendered or returned, `Err` the error it raised, as text. A key
+/// with no answer fails the test: nothing can record one any more.
+pub(crate) fn frozen(key: &str) -> Result<String, String> {
     let path = answer_path(key);
-    if recording() {
-        let text = match record() {
-            Ok(out) => format!("ok\n{out}"),
-            Err(err) => format!("err\n{err}"),
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)
-                .unwrap_or_else(|e| panic!("oracle dir {}: {e}", dir.display()));
-        }
-        std::fs::write(&path, text)
-            .unwrap_or_else(|e| panic!("write the oracle {}: {e}", path.display()));
-    }
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
         panic!(
-            "no frozen tree-walker answer at {} ({e}); record it with \
-             SOLI_RECORD_TREE_ORACLE=1 on a build that has the tree-walker\n{key}",
+            "no frozen tree-walker answer at {} ({e}): the tree-walker is gone, \
+             nothing can record one\n{key}",
             path.display()
         )
     });
@@ -55,11 +35,4 @@ pub(crate) fn tree(
         Some(("err", err)) => Err(err.to_string()),
         _ => panic!("malformed oracle {}", path.display()),
     }
-}
-
-/// [`tree`] once the code that answered is gone: the frozen answer only.
-pub(crate) fn frozen(key: &str) -> Result<String, String> {
-    tree(key, || {
-        panic!("{key}: the tree-walker is gone, nothing can record this answer")
-    })
 }

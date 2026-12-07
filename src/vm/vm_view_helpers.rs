@@ -447,12 +447,7 @@ mod tests {
             "helper {}({args:?}) request {request:?}\n{:?}\n{:?}",
             func.name, func.params, func.body
         );
-        let on_tree_walker = crate::test_oracle::tree(&key, || {
-            crate::interpreter::Interpreter::for_bound_body()
-                .call_function_with_this(func, None, args.to_vec())
-                .map(|value| format!("{value:?}"))
-                .map_err(|e| e.to_string())
-        });
+        let on_tree_walker = crate::test_oracle::frozen(&key);
         match (on_vm, on_tree_walker) {
             (Ok(vm), Ok(tree)) => {
                 assert_eq!(format!("{vm:?}"), tree, "{source}: the engines disagree");

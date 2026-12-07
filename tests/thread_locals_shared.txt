@@ -19,7 +19,6 @@ src/interpreter/builtins/model/callbacks.rs DECLARING
 src/interpreter/builtins/model/engine_context.rs ENGINE_CONTEXT
 src/interpreter/builtins/model/state_machine.rs SM_BUILDER_STACK
 src/interpreter/builtins/template.rs VIEW_HELPER_ENV
-src/interpreter/executor/statements.rs NAMESPACE
 src/serve/query_stats.rs LOCAL
 src/serve/usage.rs LOCAL
 src/serve/usage.rs ROUTE_CACHE
@@ -192,7 +191,6 @@ src/interpreter/domain.rs CLASSES
 src/interpreter/domain.rs PRIVATE_CLASSES
 src/interpreter/events.rs SUBSCRIBERS
 src/interpreter/executor/calls/user_methods.rs USER_METHOD_TABLES
-src/interpreter/executor/statements.rs NESTED_CLASS_ENVS
 src/serve/middleware.rs MIDDLEWARE
 # The coroutine scheduler's own bookkeeping (serve::coroutine): the running
 # coroutine (cleared while it is suspended), the worker's wake channel and

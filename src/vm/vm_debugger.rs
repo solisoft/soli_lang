@@ -159,10 +159,9 @@ impl Vm {
             vars.insert(name, val);
         }
         if let Some(top) = self.debugger_frames(line).into_iter().last() {
-            if let FrameScope::Values(locals) = top.scope {
-                for (name, val) in locals {
-                    vars.insert(name, val);
-                }
+            let FrameScope::Values(locals) = top.scope;
+            for (name, val) in locals {
+                vars.insert(name, val);
             }
         }
         let mut map = serde_json::Map::new();

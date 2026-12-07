@@ -3162,22 +3162,6 @@ mod spec_file_release_tests {
 
     const APP_CLASS: &str = "class Ledger\n  def total(x)\n    x + 1\n  end\nend\n";
 
-    /// Why the runner releases a spec file's globals: a class's methods close
-    /// over the global scope that binds the class, so dropping the
-    /// interpreter alone frees nothing.
-    #[test]
-    fn a_dropped_interpreter_keeps_its_globals_alive() -> Result<(), SolilangError> {
-        let (interp, globals) = ran(APP_CLASS)?;
-        drop(interp);
-        let leaked = globals.upgrade();
-        assert!(leaked.is_some(), "the global scope was freed on its own");
-        // Free it here, or this test leaks what it shows.
-        if let Some(env) = leaked {
-            interpreter::environment::release_bindings(&env);
-        }
-        Ok(())
-    }
-
     #[test]
     fn released_globals_are_freed_with_the_interpreter() -> Result<(), SolilangError> {
         let (interp, globals) = ran(APP_CLASS)?;
@@ -3201,29 +3185,6 @@ mod spec_file_release_tests {
             Some(interpreter::value::Value::Class(class)) => Some(std::rc::Rc::downgrade(&class)),
             _ => None,
         }
-    }
-
-    /// The scope a class nested in a module is declared in binds the module,
-    /// whose nested classes close over that scope: a cycle that emptying the
-    /// global scope does not reach.
-    #[test]
-    fn a_module_outlives_its_emptied_global_scope() -> Result<(), SolilangError> {
-        let (interp, _) = ran(BOUNDED_CONTEXT)?;
-        let module = class_named(&interp, "Billing");
-        assert!(module.is_some(), "Billing is not a class");
-        interpreter::environment::release_bindings(interp.global_env());
-        drop(interp);
-        let leaked = module.and_then(|weak| weak.upgrade());
-        assert!(leaked.is_some(), "the module was freed on its own");
-        // Free it here, or this test leaks what it shows.
-        if let Some(module) = leaked {
-            for nested in module.nested_classes.borrow().values() {
-                for method in nested.methods.borrow().values() {
-                    interpreter::environment::release_bindings(&method.closure);
-                }
-            }
-        }
-        Ok(())
     }
 
     #[test]

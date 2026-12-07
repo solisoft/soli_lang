@@ -1,6 +1,5 @@
-//! Value objects on the VM: construction, then freeze, then invariants — the
-//! same protocol the tree-walker follows (`Interpreter::instantiate_class`),
-//! built on `interpreter::domain`.
+//! Value objects on the VM: construction, then freeze, then invariants, built
+//! on `interpreter::domain`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

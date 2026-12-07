@@ -1,30 +1,24 @@
-//! The tree-walker's side of the step debugger (`crate::debug::session`).
+//! The engine-neutral side of the step debugger (`crate::debug::session`).
 //!
-//! [`Interpreter::debugger_statement`] runs before every statement on the
-//! debuggee thread: it records where each frame is, asks the session whether
-//! to stop, and while stopped serves the adapter's commands. The inspection
-//! helpers below (stack, scopes, variables, evaluate) run inside those
-//! commands, on this thread.
+//! The VM records where each frame is before every statement
+//! ([`vm_statement`]), asks the session whether to stop, and while stopped
+//! serves the adapter's commands. The inspection helpers below (stack,
+//! scopes, variables, evaluate) run inside those commands, on this thread.
 //!
 //! Variables handed to the adapter are kept in a handle table that lives
 //! until the program resumes, as DAP's `variablesReference` requires.
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use serde_json::{json, Value as Json};
 
-use super::{ControlFlow, Interpreter};
 use crate::debug::session::{self, Command, Event, Location, StepMode};
-use crate::interpreter::environment::Environment;
 use crate::interpreter::value::Value;
 
 /// Where a frame's variables come from.
 #[derive(Clone)]
 pub(crate) enum FrameScope {
-    /// The tree-walker's live scope chain.
-    Env(Rc<RefCell<Environment>>),
     /// The VM's slots, read when the program stopped.
     Values(Vec<(String, Value)>),
 }
@@ -48,12 +42,6 @@ pub trait Paused {
 /// Something the adapter can expand.
 #[derive(Clone)]
 enum Handle {
-    /// The bindings of `env` and its enclosing scopes, up to the global one
-    /// (`locals`), or of the global scope alone, without the builtins.
-    Scope {
-        env: Rc<RefCell<Environment>>,
-        locals: bool,
-    },
     /// A fixed list of bindings (a VM frame's slots, the VM's globals).
     List(Vec<(String, Value)>),
     Value(Value),
@@ -94,160 +82,6 @@ pub fn stop_on_entry() {
     STATE.with(|state| state.borrow_mut().mode = StepMode::In);
 }
 
-fn global_env(env: &Rc<RefCell<Environment>>) -> Rc<RefCell<Environment>> {
-    let mut current = env.clone();
-    loop {
-        let next = current.borrow().enclosing();
-        match next {
-            Some(parent) => current = parent,
-            None => return current,
-        }
-    }
-}
-
-impl Interpreter {
-    /// Before a statement on the debuggee thread: note where the frame is,
-    /// and stop if the session says so. Callers check
-    /// `crate::debug::is_debuggee()` first.
-    pub(crate) fn debugger_statement(&mut self, file: Option<String>, line: usize) {
-        let evaluating = STATE.with(|state| state.borrow().evaluating);
-        if evaluating {
-            return;
-        }
-        // A statement with no file is the engine's own prelude (the mailer
-        // and event classes), never the program's: not a place to stop.
-        let Some(file) = file else {
-            return;
-        };
-        let depth = self.call_stack.len();
-        let line = u32::try_from(line).unwrap_or(u32::MAX);
-        let name = match depth {
-            0 => "<main>".to_string(),
-            _ => {
-                let name = &self.call_stack[depth - 1].function_name;
-                if name.is_empty() {
-                    "<anonymous>".to_string()
-                } else {
-                    name.clone()
-                }
-            }
-        };
-        let here = Location {
-            file: file.clone(),
-            line,
-            depth,
-        };
-        let (last, mode) = STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            if state.builtins.is_none() {
-                let globals = global_env(&self.environment);
-                let names: HashSet<String> = globals
-                    .borrow()
-                    .own_bindings()
-                    .into_iter()
-                    .map(|(name, _)| name)
-                    .collect();
-                state.builtins = Some(names);
-            }
-            state.frames.truncate(depth + 1);
-            let frame = FrameState {
-                name,
-                file,
-                line,
-                scope: FrameScope::Env(self.environment.clone()),
-            };
-            if state.frames.len() == depth + 1 {
-                state.frames[depth] = frame;
-            } else {
-                // A frame entered without a statement in between (an
-                // expression-bodied lambda): pad with the caller's view.
-                while state.frames.len() < depth {
-                    // Named after the call it is, from the call stack.
-                    let at = state.frames.len();
-                    let call = at.checked_sub(1).and_then(|i| self.call_stack.get(i));
-                    let filler = FrameState {
-                        name: call
-                            .map(|c| c.function_name.clone())
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or_else(|| "<anonymous>".to_string()),
-                        file: call
-                            .and_then(|c| c.file_path.clone())
-                            .map(|p| session::normalize_path(&p))
-                            .unwrap_or_else(|| frame.file.clone()),
-                        line: call.map(|c| c.line as u32).unwrap_or(frame.line),
-                        scope: frame.scope.clone(),
-                    };
-                    state.frames.push(filler);
-                }
-                state.frames.push(frame);
-            }
-            let last = state.last.replace(here.clone());
-            (last, state.mode)
-        });
-        let Some(stop) = session::should_stop(&here, last.as_ref(), mode) else {
-            return;
-        };
-        if let session::Stop::Breakpoint(breakpoint) = &stop {
-            let env = self.environment.clone();
-            let mut evaluate = |source: &str| run_source(self, env.clone(), source);
-            if !breakpoint_stops(breakpoint, &here, &mut evaluate) {
-                return;
-            }
-        }
-        self.debugger_pause(stop.reason(), format!("{}:{}", here.file, here.line));
-    }
-
-    /// `debug()` reached with a debugger attached: stop here instead of
-    /// unwinding to the dev error page.
-    pub(crate) fn debugger_breakpoint_call(&mut self) {
-        let description = STATE.with(|state| {
-            state
-                .borrow()
-                .last
-                .as_ref()
-                .map(|l| format!("debug() at {}:{}", l.file, l.line))
-                .unwrap_or_else(|| "debug()".to_string())
-        });
-        self.debugger_pause("breakpoint", description);
-    }
-
-    fn debugger_pause(&mut self, reason: &'static str, description: String) {
-        let depth = self.call_stack.len();
-        serve_pause(self, depth, reason, description);
-    }
-
-    /// DAP `evaluate` in the frame at `depth` (the innermost when `None`):
-    /// the source runs with that frame's scope, and its last expression's
-    /// value is the result. It can assign: that is how a variable is changed
-    /// from the debug console.
-    pub fn debugger_evaluate(
-        &mut self,
-        source: &str,
-        depth: Option<usize>,
-    ) -> Result<Json, String> {
-        let env = STATE.with(|state| {
-            let state = state.borrow();
-            let frame = match depth {
-                Some(depth) => state.frames.get(depth),
-                None => state.frames.last(),
-            };
-            match frame.map(|f| &f.scope) {
-                Some(FrameScope::Env(env)) => Some(env.clone()),
-                _ => None,
-            }
-        });
-        let env = env.unwrap_or_else(|| self.environment.clone());
-        let value = run_source(self, env, source)?;
-        Ok(describe_result(&value))
-    }
-}
-
-impl Paused for Interpreter {
-    fn evaluate(&mut self, source: &str, depth: Option<usize>) -> Result<Json, String> {
-        self.debugger_evaluate(source, depth)
-    }
-}
-
 /// Stopped: tell the adapter, then serve its commands until one resumes.
 /// `depth` is the stopped frame's, for step over and step out.
 fn serve_pause(target: &mut dyn Paused, depth: usize, reason: &'static str, description: String) {
@@ -277,41 +111,6 @@ fn serve_pause(target: &mut dyn Paused, depth: usize, reason: &'static str, desc
     });
     // The request's budget does not run while it is stopped.
     crate::interpreter::deadline::extend(started.elapsed());
-}
-
-/// Run `source` in `env` on `interpreter`, without stopping inside it; the
-/// value of its last statement.
-fn run_source(
-    interpreter: &mut Interpreter,
-    env: Rc<RefCell<Environment>>,
-    source: &str,
-) -> Result<Value, String> {
-    let tokens = crate::lexer::Scanner::new(source)
-        .scan_tokens()
-        .map_err(|e| e.to_string())?;
-    let program = crate::parser::Parser::new(tokens)
-        .parse()
-        .map_err(|e| e.to_string())?;
-    let saved = std::mem::replace(&mut interpreter.environment, env);
-    STATE.with(|state| state.borrow_mut().evaluating = true);
-    let mut result = Ok(Value::Null);
-    for stmt in &program.statements {
-        match interpreter.execute(stmt) {
-            Ok(ControlFlow::Normal(value)) | Ok(ControlFlow::Return(value)) => result = Ok(value),
-            Ok(ControlFlow::Throw(value)) => {
-                result = Err(format!("{}", value));
-                break;
-            }
-            Ok(_) => {}
-            Err(e) => {
-                result = Err(e.to_string());
-                break;
-            }
-        }
-    }
-    STATE.with(|state| state.borrow_mut().evaluating = false);
-    interpreter.environment = saved;
-    result
 }
 
 fn describe_result(value: &Value) -> Json {
@@ -595,16 +394,6 @@ pub fn scopes(depth: usize) -> Json {
                 return json!({"scopes": []});
             };
             let (locals, globals) = match &frame.scope {
-                FrameScope::Env(env) => (
-                    Handle::Scope {
-                        env: env.clone(),
-                        locals: true,
-                    },
-                    Handle::Scope {
-                        env: global_env(env),
-                        locals: false,
-                    },
-                ),
                 FrameScope::Values(values) => (
                     Handle::List(values.clone()),
                     Handle::List(state.vm_globals.clone().unwrap_or_default()),
@@ -633,9 +422,6 @@ pub fn variables(reference: usize) -> Json {
                 return json!({"variables": []});
             };
             let entries: Vec<(String, Value)> = match handle {
-                Handle::Scope { env, locals } => {
-                    scope_entries(&env, locals, state.builtins.as_ref())
-                }
                 Handle::List(values) => values,
                 Handle::Value(value) => children(&value),
             };
@@ -651,46 +437,6 @@ pub fn variables(reference: usize) -> Json {
 fn push_handle(state: &mut DebuggerState, handle: Handle) -> usize {
     state.handles.push(handle);
     state.handles.len()
-}
-
-/// The bindings of one scope view, sorted by name.
-fn scope_entries(
-    env: &Rc<RefCell<Environment>>,
-    locals: bool,
-    builtins: Option<&HashSet<String>>,
-) -> Vec<(String, Value)> {
-    let mut seen = HashSet::new();
-    let mut entries = Vec::new();
-    let mut current = Some(env.clone());
-    while let Some(scope) = current {
-        let parent = scope.borrow().enclosing();
-        // The global scope is the one with no parent: Locals stop before
-        // it, Globals are only it.
-        if locals && parent.is_none() {
-            break;
-        }
-        for (name, value) in scope.borrow().own_bindings() {
-            // `__…` names are the engine's own bookkeeping.
-            if name.starts_with("__") {
-                continue;
-            }
-            if seen.insert(name.clone()) {
-                if !locals && builtins.is_some_and(|b| b.contains(&name)) {
-                    continue;
-                }
-                if matches!(value, Value::NativeFunction(_)) {
-                    continue;
-                }
-                entries.push((name, value));
-            }
-        }
-        if !locals {
-            break;
-        }
-        current = parent;
-    }
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries
 }
 
 /// The parts of a value the adapter can expand into.

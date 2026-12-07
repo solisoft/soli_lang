@@ -5,8 +5,8 @@
 //!
 //! A native cannot call Soli code, so the engines intercept these natives
 //! by name at every site where a native is invoked with its arguments
-//! (tree-walker: `call_value`, `call_value_with_named` and the direct
-//! instance-native path; VM: `call_native` and the direct instance-native
+//! (interpreter: `call_value` and the direct instance-native path; VM:
+//! `call_native` and the direct instance-native
 //! path of `call_method_slow_path`) and hand them to [`run`], with a closure
 //! that calls a Soli value. Without a block the call is the plain native
 //! call.

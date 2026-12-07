@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::interpreter::environment::Environment;
-use crate::interpreter::executor::{ControlFlow, Interpreter};
+use crate::error::RuntimeError;
+use crate::interpreter::executor::Interpreter;
 use crate::interpreter::value::{Class, Function, HashKey, HashPairs, Instance, Value};
 
 /// Persistence operation names used for `validates ... on:` matching.
@@ -130,16 +130,12 @@ fn invoke_validator_value(
                 "custom validator",
             ),
             None => {
-                let mut env_inner = Environment::for_call_of(func);
-                // Bind positional params: (value), (value, record), or fewer.
-                let mut params = func.params.iter();
-                if let Some(p) = params.next() {
-                    env_inner.define(p.name.clone(), field_value.clone());
-                }
-                if let Some(p) = params.next() {
-                    env_inner.define(p.name.clone(), record.clone());
-                }
-                run_validator_body(func, env_inner, "custom validator")
+                // Positional params: (value), (value, record), or fewer.
+                let args = [field_value.clone(), record.clone()]
+                    .into_iter()
+                    .take(func.params.len())
+                    .collect();
+                run_validator_body(func, None, args, "custom validator")
             }
         },
         other => Err(format!(
@@ -149,23 +145,17 @@ fn invoke_validator_value(
     }
 }
 
-/// Execute a validator's body in `env` on a fresh interpreter.
-/// No builtin registry (`Interpreter::for_bound_body`): a model with four
-/// closure rules used to rebuild it four times per save, about a millisecond.
-fn run_validator_body(func: &Function, env: Environment, what: &str) -> Result<Value, String> {
-    let mut interp = Interpreter::for_bound_body();
-    // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-    // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-    // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-    // fichier, quel que soit le nombre d'appels.
-    if let Some(ref declaring_file) = func.source_path {
-        interp.current_source_path = Some(std::path::PathBuf::from(declaring_file));
-    }
+/// Run a validator `Function` on the VM with `this` (a method) and `args`.
+fn run_validator_body(
+    func: &Function,
+    this: Option<Value>,
+    args: Vec<Value>,
+    what: &str,
+) -> Result<Value, String> {
     crate::tree_log::note_fn(func);
-    match interp.execute_block(&func.body, env) {
-        Ok(ControlFlow::Return(v)) | Ok(ControlFlow::Normal(v)) => Ok(v),
-        Ok(ControlFlow::Continue) | Ok(ControlFlow::Break) => Ok(Value::Bool(true)),
-        Ok(ControlFlow::Throw(e)) => Err(format!("{} threw: {}", what, e)),
+    match Interpreter::for_bound_body().call_function_with_this(func, this, args) {
+        Ok(value) => Ok(value),
+        Err(RuntimeError::Thrown { value, .. }) => Err(format!("{} threw: {}", what, value)),
         Err(e) => Err(format!("{} error: {}", what, e)),
     }
 }
@@ -283,12 +273,13 @@ fn run_custom_method(
         )?
     } else {
         let func = tree_method.expect("checked above");
-        let mut env = Environment::for_call_of(&func);
-        env.define("this".to_string(), Value::Instance(record.clone()));
-        if let Some(p) = func.params.first() {
-            env.define(p.name.clone(), field_val);
-        }
-        run_validator_body(&func, env, "custom validation method")?
+        let args = std::iter::once(field_val).take(func.params.len()).collect();
+        run_validator_body(
+            &func,
+            Some(Value::Instance(record.clone())),
+            args,
+            "custom validation method",
+        )?
     };
 
     // Whatever the method pushed onto `@_errors`.
@@ -1017,11 +1008,10 @@ fn invoke_condition(func: &Value, record: &Value) -> Result<bool, String> {
             )
             .map(|v| v.is_truthy()),
             None => {
-                let mut env = Environment::for_call_of(func);
-                if let Some(p) = func.params.first() {
-                    env.define(p.name.clone(), record.clone());
-                }
-                run_validator_body(func, env, "validation condition").map(|v| v.is_truthy())
+                let args = std::iter::once(record.clone())
+                    .take(func.params.len())
+                    .collect();
+                run_validator_body(func, None, args, "validation condition").map(|v| v.is_truthy())
             }
         },
         other => Err(format!(
@@ -1470,9 +1460,12 @@ fn run_model_invariants(
         {
             run_vm_validator_method(vm_method, defining, record.clone(), None, "invariant")?
         } else if let Some(func) = class.find_method(&invariant.method) {
-            let mut env = Environment::for_call_of(&func);
-            env.define("this".to_string(), Value::Instance(record.clone()));
-            run_validator_body(&func, env, "invariant")?
+            run_validator_body(
+                &func,
+                Some(Value::Instance(record.clone())),
+                Vec::new(),
+                "invariant",
+            )?
         } else {
             return Err(format!(
                 "{class_name}: invariant method '{}' not found for \"{}\"",

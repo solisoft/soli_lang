@@ -4,87 +4,19 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::environment::Environment;
-use crate::interpreter::executor::{ControlFlow, Interpreter, RuntimeResult};
+use crate::interpreter::executor::{Interpreter, RuntimeResult};
 use crate::interpreter::value::{HashKey, HashPairs, Value, ValueMethod};
 use crate::span::Span;
 
-/// A slice (a snapshot, or a pipeline temporary) or the live receiver.
-///
-/// Closure-taking methods read one element at a time and drop the borrow
-/// before running user code, matching the VM: a callback that shrinks the
-/// array stops the loop at the new length, and one that grows it cannot
-/// extend the loop past the length captured at the start.
-trait ArrayView {
-    fn len(&self) -> usize;
-    fn get(&self, index: usize) -> Option<Value>;
-    fn to_vec(&self) -> Vec<Value>;
-    fn view_array(&self) -> Value;
-}
-
-impl ArrayView for [Value] {
-    fn len(&self) -> usize {
-        <[Value]>::len(self)
-    }
-    fn get(&self, index: usize) -> Option<Value> {
-        <[Value]>::get(self, index).cloned()
-    }
-    fn to_vec(&self) -> Vec<Value> {
-        <[Value]>::to_vec(self)
-    }
-    fn view_array(&self) -> Value {
-        Value::Array(Rc::new(RefCell::new(<[Value]>::to_vec(self))))
-    }
-}
-
-impl ArrayView for Rc<RefCell<Vec<Value>>> {
-    fn len(&self) -> usize {
-        self.borrow().len()
-    }
-    fn get(&self, index: usize) -> Option<Value> {
-        let borrowed = self.borrow();
-        if index >= borrowed.len() {
-            None
-        } else {
-            Some(borrowed[index].clone())
-        }
-    }
-    fn to_vec(&self) -> Vec<Value> {
-        self.borrow().clone()
-    }
-    fn view_array(&self) -> Value {
-        Value::Array(Rc::clone(self))
-    }
-}
-
-/// `[item, index]` — one element of a block-less `each_with_index`.
-fn with_index_pair(item: Value, index: usize) -> Value {
-    Value::Array(Rc::new(RefCell::new(vec![item, Value::Int(index as i64)])))
-}
-
-/// Bind one array element to an iteration block's parameters. A block that
-/// declares two or more parameters and receives an array element destructures
-/// it, as a Ruby block does: `pairs.map { |x, i| … }` binds `x` and `i` from
-/// each `[x, i]` (missing positions read as nil). Any other block binds the
-/// element whole to its first parameter.
-fn bind_block_item(
-    env: &Rc<RefCell<Environment>>,
-    params: &[crate::ast::stmt::Parameter],
-    first: &str,
-    item: Value,
-) {
-    if params.len() >= 2 {
-        if let Value::Array(parts) = &item {
-            let parts = parts.borrow();
-            let mut env = env.borrow_mut();
-            for (index, param) in params.iter().enumerate() {
-                let part = parts.get(index).cloned().unwrap_or(Value::Null);
-                env.define_or_update(&param.name, part);
-            }
-            return;
-        }
-    }
-    env.borrow_mut().define_or_update(first, item);
+/// A block-taking array method, run by the VM's implementation: the block
+/// (a tree `Function` too) is called on the VM.
+fn block_method_on_vm(
+    arr: &Rc<RefCell<Vec<Value>>>,
+    method_name: &str,
+    arguments: &[Value],
+    span: Span,
+) -> RuntimeResult<Value> {
+    crate::vm::ambient::with_vm(|vm| vm.vm_call_array_method(arr, method_name, arguments, span))
 }
 
 impl Interpreter {
@@ -300,15 +232,10 @@ impl Interpreter {
         span: Span,
     ) -> RuntimeResult<Value> {
         match method_name {
-            "map" => self.array_map(arr, arguments, span),
-            "filter" | "select" => self.array_filter(arr, arguments, method_name, span),
-            "each" => self.array_each(arr, arguments, span),
-            "each_with_index" => self.array_each_with_index(arr, arguments, span),
-            "reduce" | "fold" => self.array_reduce(arr, arguments, method_name, span),
-            "find" => self.array_find(arr, arguments, span),
-            "any?" => self.array_any(arr, arguments, span),
-            "all?" => self.array_all(arr, arguments, span),
-            "sort_by" => self.array_sort_by(arr, arguments, span),
+            "map" | "filter" | "select" | "each" | "each_with_index" | "reduce" | "fold"
+            | "find" | "any?" | "all?" | "sort_by" => {
+                block_method_on_vm(arr, method_name, &arguments, span)
+            }
             _ => {
                 let items = arr.borrow().clone();
                 self.call_array_method(&items, method_name, arguments, span)
@@ -614,10 +541,30 @@ impl Interpreter {
         span: Span,
     ) -> RuntimeResult<Value> {
         match method_name {
-            "map" => self.array_map(items, arguments, span),
-            "filter" | "select" => self.array_filter(items, arguments, method_name, span),
-            "each" => self.array_each(items, arguments, span),
-            "each_with_index" => self.array_each_with_index(items, arguments, span),
+            "map" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "filter" | "select" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "each" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "each_with_index" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
             "index_of" => {
                 if arguments.len() != 1 {
                     return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
@@ -629,12 +576,42 @@ impl Interpreter {
                     .unwrap_or(-1);
                 Ok(Value::Int(idx))
             }
-            "reduce" | "fold" => self.array_reduce(items, arguments, method_name, span),
-            "find" => self.array_find(items, arguments, span),
-            "any?" => self.array_any(items, arguments, span),
-            "all?" => self.array_all(items, arguments, span),
-            "sort" => self.array_sort(items, arguments, span),
-            "sort_by" => self.array_sort_by(items, arguments, span),
+            "reduce" | "fold" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "find" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "any?" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "all?" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "sort" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "sort_by" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
             "reverse" => self.array_reverse(items, arguments, span),
             "uniq" => self.array_uniq(items, arguments, span),
             "intersection" => self.array_intersection(items, arguments, span),
@@ -667,11 +644,31 @@ impl Interpreter {
             "unshift" => self.array_unshift(items, arguments, span),
             "insert" => self.array_insert(items, arguments, span),
             "rotate" => self.array_rotate(items, arguments, span),
-            "reject" => self.array_reject(items, arguments, span),
-            "none?" => self.array_none(items, arguments, span),
-            "one?" => self.array_one(items, arguments, span),
+            "reject" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "none?" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
+            "one?" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
             "values_at" => self.array_values_at(items, arguments, span),
-            "count" => self.array_count(items, arguments, span),
+            "count" => block_method_on_vm(
+                &Rc::new(RefCell::new(items.to_vec())),
+                method_name,
+                &arguments,
+                span,
+            ),
             "get" => self.array_get(items, arguments, span),
             "dig" => self.array_dig(items, arguments, span),
             "pluck" => Self::array_pluck(items, arguments, span),
@@ -764,678 +761,6 @@ impl Interpreter {
                 span,
             )),
         }
-    }
-
-    fn array_map<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "map expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        let mut result = Vec::with_capacity(n);
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item);
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => result.push(v),
-                ControlFlow::Normal(v) => result.push(v),
-                // `next` gives this element no value: nil, as the VM and
-                // every other mapping method here answer, not one element
-                // fewer.
-                ControlFlow::Continue => result.push(Value::Null),
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-        }
-
-        Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn array_filter<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        method_name: &str,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    format!("{method_name} expects a function argument"),
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        let mut result = Vec::with_capacity(n);
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-
-            crate::tree_log::note_fn(&func);
-            let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => v,
-                ControlFlow::Normal(v) => v,
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            };
-
-            if result_value.is_truthy() {
-                result.push(item);
-            }
-        }
-
-        Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn array_each<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "each expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item);
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-        }
-
-        Ok(items.view_array())
-    }
-
-    fn array_each_with_index<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        // Without a block: the `[item, index]` pairs, so a chain reads as in
-        // Ruby — `xs.each_with_index.map { |x, i| … }` (see `bind_block_item`).
-        if arguments.is_empty() {
-            let pairs: Vec<Value> = (0..items.len())
-                .filter_map(|i| items.get(i).map(|item| with_index_pair(item, i)))
-                .collect();
-            return Ok(Value::Array(Rc::new(RefCell::new(pairs))));
-        }
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "each_with_index expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        let param0_name = func.params.first().map(|p| p.name.clone());
-        let param1_name = func.params.get(1).map(|p| p.name.clone());
-        if let Some(ref n) = param0_name {
-            call_env_rc.borrow_mut().define(n.clone(), Value::Null);
-        }
-        if let Some(ref n) = param1_name {
-            call_env_rc.borrow_mut().define(n.clone(), Value::Null);
-        }
-
-        let n = items.len();
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            match (&param0_name, &param1_name) {
-                (Some(n0), Some(n1)) => {
-                    let mut env = call_env_rc.borrow_mut();
-                    env.define_or_update(n0, item);
-                    env.define_or_update(n1, Value::Int(i as i64));
-                }
-                (Some(n0), None) => {
-                    call_env_rc.borrow_mut().define_or_update(n0, item);
-                }
-                _ => {}
-            }
-
-            crate::tree_log::note_fn(&func);
-            match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(_) | ControlFlow::Normal(_) | ControlFlow::Continue => {}
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            }
-        }
-
-        Ok(items.view_array())
-    }
-
-    fn array_reduce<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        method_name: &str,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() || arguments.len() > 2 {
-            return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    format!("{method_name} expects a function argument"),
-                    span,
-                ))
-            }
-        };
-
-        let n = items.len();
-        let mut acc = if arguments.len() == 2 {
-            arguments[1].clone()
-        } else if n > 0 {
-            items.get(0).unwrap_or(Value::Null)
-        } else {
-            return Err(RuntimeError::type_error(
-                "reduce on empty array requires initial value",
-                span,
-            ));
-        };
-
-        let start_idx = if arguments.len() == 2 { 0 } else { 1 };
-
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        let param0_name = func.params.first().map(|p| p.name.clone());
-        let param1_name = func.params.get(1).map(|p| p.name.clone());
-        if let Some(ref n) = param0_name {
-            call_env_rc.borrow_mut().define(n.clone(), Value::Null);
-        }
-        if let Some(ref n) = param1_name {
-            call_env_rc.borrow_mut().define(n.clone(), Value::Null);
-        }
-
-        for i in start_idx..n {
-            let Some(item) = items.get(i) else { break };
-            match (&param0_name, &param1_name) {
-                (Some(n0), Some(n1)) => {
-                    let mut env = call_env_rc.borrow_mut();
-                    env.define_or_update(n0, acc.clone());
-                    env.define_or_update(n1, item.clone());
-                }
-                (Some(n0), None) => {
-                    let pair = Value::Array(Rc::new(RefCell::new(vec![acc.clone(), item.clone()])));
-                    call_env_rc.borrow_mut().define_or_update(n0, pair);
-                }
-                _ => {}
-            }
-
-            crate::tree_log::note_fn(&func);
-            acc = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => v,
-                ControlFlow::Normal(v) => v,
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            };
-        }
-
-        Ok(acc)
-    }
-
-    fn array_find<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "find expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-
-            crate::tree_log::note_fn(&func);
-            let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => v,
-                ControlFlow::Normal(v) => v,
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            };
-
-            if result_value.is_truthy() {
-                return Ok(item);
-            }
-        }
-
-        Ok(Value::Null)
-    }
-
-    fn array_any<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() {
-            let values = (0..items.len()).filter_map(|i| items.get(i));
-            return Ok(super::array_ops::truthy_elements("any?", values));
-        }
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "any? expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item);
-
-            crate::tree_log::note_fn(&func);
-            let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => v,
-                ControlFlow::Normal(v) => v,
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            };
-
-            if result_value.is_truthy() {
-                return Ok(Value::Bool(true));
-            }
-        }
-
-        Ok(Value::Bool(false))
-    }
-
-    fn array_all<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() {
-            let values = (0..items.len()).filter_map(|i| items.get(i));
-            return Ok(super::array_ops::truthy_elements("all?", values));
-        }
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "all? expects a function argument",
-                    span,
-                ))
-            }
-        };
-
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-
-        let n = items.len();
-        for i in 0..n {
-            let Some(item) = items.get(i) else { break };
-            bind_block_item(&call_env_rc, &func.params, &param_name, item);
-
-            crate::tree_log::note_fn(&func);
-            let result_value = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) => v,
-                ControlFlow::Normal(v) => v,
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                ControlFlow::Throw(v) => {
-                    // Carry the thrown value out of the callback.
-                    // Replacing it with a generic message destroyed both the
-                    // payload and the message the author wrote.
-                    return Err(RuntimeError::Thrown { value: v, span });
-                }
-            };
-
-            if !result_value.is_truthy() {
-                return Ok(Value::Bool(false));
-            }
-        }
-
-        Ok(Value::Bool(true))
-    }
-
-    fn array_sort(
-        &mut self,
-        items: &[Value],
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let mut result = items.to_vec();
-        if arguments.len() > 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-
-        if let Some(func_val) = arguments.first() {
-            let func = match func_val {
-                Value::Function(f) => f.clone(),
-                _ => {
-                    return Err(RuntimeError::type_error(
-                        "sort expects a function argument",
-                        span,
-                    ))
-                }
-            };
-
-            // A user comparator can be inconsistent (it runs arbitrary Soli
-            // code); `slice::sort_by` panics on that, so use the tolerant sort.
-            // One that raises ends the sort, and the error propagates (#636):
-            // it used to count as "equal" and the sort went on.
-            let mut failure: Option<RuntimeError> = None;
-            crate::interpreter::executor::calls::array_ops::stable_sort_by(&mut result, |a, b| {
-                if failure.is_some() {
-                    return std::cmp::Ordering::Equal;
-                }
-                let mut call_env = Environment::for_call_of(&func);
-
-                if func.params.len() >= 2 {
-                    call_env.define(func.params[0].name.clone(), a.clone());
-                    call_env.define(func.params[1].name.clone(), b.clone());
-                }
-
-                crate::tree_log::note_fn(&func);
-                match self.execute_block(&func.body, call_env) {
-                    Ok(ControlFlow::Return(Value::Int(n)))
-                    | Ok(ControlFlow::Normal(Value::Int(n))) => n.cmp(&0),
-                    Ok(ControlFlow::Return(Value::Float(n)))
-                    | Ok(ControlFlow::Normal(Value::Float(n))) => {
-                        if n < 0.0 {
-                            std::cmp::Ordering::Less
-                        } else if n > 0.0 {
-                            std::cmp::Ordering::Greater
-                        } else {
-                            std::cmp::Ordering::Equal
-                        }
-                    }
-                    Ok(ControlFlow::Throw(value)) => {
-                        failure = Some(RuntimeError::Thrown { value, span });
-                        std::cmp::Ordering::Equal
-                    }
-                    Err(error) => {
-                        failure = Some(error);
-                        std::cmp::Ordering::Equal
-                    }
-                    _ => std::cmp::Ordering::Equal,
-                }
-            });
-            if let Some(error) = failure {
-                return Err(error);
-            }
-        } else {
-            // Same helper as the VM: a total-order fast path for homogeneous
-            // arrays, the tolerant merge sort otherwise (the default ordering
-            // answers `Equal` across types, which is not transitive).
-            crate::interpreter::executor::calls::array_ops::sort_values_default(&mut result);
-        }
-
-        Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn array_sort_by<A: ArrayView + ?Sized>(
-        &mut self,
-        items: &A,
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-
-        let mut result = items.to_vec();
-
-        match &arguments[0] {
-            Value::String(key) => {
-                let hash_key = HashKey::String(key.clone());
-                // The tolerant merge sort, not std's: the keys are user data,
-                // `compare_sort_values` is no total order over mixed types or
-                // NaN, and std's sort panics on that — past rescue's reach.
-                crate::interpreter::executor::calls::array_ops::stable_sort_by(
-                    &mut result,
-                    |a, b| {
-                        let val_a = Self::extract_hash_value(a, &hash_key);
-                        let val_b = Self::extract_hash_value(b, &hash_key);
-                        Self::compare_sort_values(&val_a, &val_b)
-                    },
-                );
-            }
-            Value::Function(func) => {
-                let func = func.clone();
-                let param_name = func
-                    .params
-                    .first()
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| "it".to_string());
-
-                // Extract key values for each item using the function.
-                // Reuse a single lambda env across iterations to avoid re-allocating
-                // HashMaps and the parameter's String per item.
-                let call_env_rc = Rc::new(RefCell::new(Environment::for_call_of(&func)));
-                call_env_rc
-                    .borrow_mut()
-                    .define(param_name.clone(), Value::Null);
-
-                let n = items.len();
-                let mut keyed: Vec<(Value, Value)> = Vec::with_capacity(n);
-                for i in 0..n {
-                    let Some(item) = items.get(i) else { break };
-                    bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-
-                    // Propagate with `?`, exactly as `reject`/`none?`/`one?`/
-                    // `count` already do. Matching on the whole `Result` instead
-                    // swallowed every error the key expression raised and gave
-                    // that element a null key — so `sort_by(fn(x) x.typo())`
-                    // returned the list *unsorted* and silent, and the VM raised
-                    // on the same code.
-                    crate::tree_log::note_fn(&func);
-                    let key_val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                        ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-                        // A `throw` is not an `Err`, so the `?` above never saw
-                        // it and this arm gave the element a null key —
-                        // `sort_by(fn(x) { throw ... })` returned the list
-                        // unsorted with the exception silently gone, while the
-                        // VM raised. Same swallow the comment above describes,
-                        // through the one door that fix did not cover.
-                        ControlFlow::Throw(v) => {
-                            return Err(RuntimeError::Thrown { value: v, span });
-                        }
-                        ControlFlow::Continue => Value::Null,
-                        ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                    };
-                    keyed.push((item, key_val));
-                }
-
-                crate::interpreter::executor::calls::array_ops::stable_sort_by(
-                    &mut keyed,
-                    |a, b| Self::compare_sort_values(&a.1, &b.1),
-                );
-                result = keyed.into_iter().map(|(item, _)| item).collect();
-            }
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "sort_by expects a string key or a function argument",
-                    span,
-                ))
-            }
-        }
-
-        Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn extract_hash_value(value: &Value, key: &HashKey) -> Value {
-        match value {
-            Value::Hash(hash) => hash.borrow().get(key).cloned().unwrap_or(Value::Null),
-            _ => Value::Null,
-        }
-    }
-
-    /// Delegates to the canonical comparator so `sort_by`, `max_by` and
-    /// `min_by` order values identically across both engines.
-    fn compare_sort_values(a: &Value, b: &Value) -> std::cmp::Ordering {
-        super::array_ops::compare_sort_values(a, b)
     }
 
     fn array_reverse(
@@ -2178,155 +1503,6 @@ impl Interpreter {
         Ok(Value::Array(Rc::new(RefCell::new(rotated))))
     }
 
-    fn array_reject(
-        &mut self,
-        items: &[Value],
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "reject expects a function argument",
-                    span,
-                ))
-            }
-        };
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-        let mut result = Vec::new();
-        for item in items {
-            bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-            crate::tree_log::note_fn(&func);
-            let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-                ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-            };
-            if !val.is_truthy() {
-                result.push(item.clone());
-            }
-        }
-        Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn array_none(
-        &mut self,
-        items: &[Value],
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() {
-            return Ok(super::array_ops::truthy_elements(
-                "none?",
-                items.iter().cloned(),
-            ));
-        }
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "none? expects a function argument",
-                    span,
-                ))
-            }
-        };
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-        for item in items {
-            bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-            crate::tree_log::note_fn(&func);
-            let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-                ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-            };
-            if val.is_truthy() {
-                return Ok(Value::Bool(false));
-            }
-        }
-        Ok(Value::Bool(true))
-    }
-
-    fn array_one(
-        &mut self,
-        items: &[Value],
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() {
-            return Ok(super::array_ops::truthy_elements(
-                "one?",
-                items.iter().cloned(),
-            ));
-        }
-        if arguments.len() != 1 {
-            return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
-        }
-        let func = match &arguments[0] {
-            Value::Function(f) => f.clone(),
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "one? expects a function argument",
-                    span,
-                ))
-            }
-        };
-        let param_name = func
-            .params
-            .first()
-            .map(|p| p.name.clone())
-            .unwrap_or_else(|| "it".to_string());
-        let call_env = Environment::for_call_of(&func);
-        let call_env_rc = Rc::new(RefCell::new(call_env));
-        call_env_rc
-            .borrow_mut()
-            .define(param_name.clone(), Value::Null);
-        let mut found = false;
-        for item in items {
-            bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-            crate::tree_log::note_fn(&func);
-            let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-                ControlFlow::Throw(v) => return Err(RuntimeError::Thrown { value: v, span }),
-                ControlFlow::Continue => Value::Null,
-                ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-            };
-            if val.is_truthy() {
-                if found {
-                    return Ok(Value::Bool(false));
-                }
-                found = true;
-            }
-        }
-        Ok(Value::Bool(found))
-    }
-
     fn array_values_at(
         &mut self,
         items: &[Value],
@@ -2370,52 +1546,6 @@ impl Interpreter {
             }
         }
         Ok(Value::Array(Rc::new(RefCell::new(result))))
-    }
-
-    fn array_count(
-        &mut self,
-        items: &[Value],
-        arguments: Vec<Value>,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        if arguments.is_empty() {
-            return Ok(Value::Int(items.len() as i64));
-        }
-        if arguments.len() == 1 {
-            if let Value::Function(func) = &arguments[0] {
-                let func = func.clone();
-                let param_name = func
-                    .params
-                    .first()
-                    .map(|p| p.name.clone())
-                    .unwrap_or_else(|| "it".to_string());
-                let call_env = Environment::for_call_of(&func);
-                let call_env_rc = Rc::new(RefCell::new(call_env));
-                call_env_rc
-                    .borrow_mut()
-                    .define(param_name.clone(), Value::Null);
-                let mut count = 0i64;
-                for item in items {
-                    bind_block_item(&call_env_rc, &func.params, &param_name, item.clone());
-                    crate::tree_log::note_fn(&func);
-                    let val = match self.execute_block_in(&func.body, call_env_rc.clone())? {
-                        ControlFlow::Return(v) | ControlFlow::Normal(v) => v,
-                        ControlFlow::Throw(v) => {
-                            return Err(RuntimeError::Thrown { value: v, span })
-                        }
-                        ControlFlow::Continue => Value::Null,
-                        ControlFlow::Break => return Err(RuntimeError::BlockBreak(span)),
-                    };
-                    if val.is_truthy() {
-                        count += 1;
-                    }
-                }
-                return Ok(Value::Int(count));
-            }
-            let c = items.iter().filter(|v| *v == &arguments[0]).count() as i64;
-            return Ok(Value::Int(c));
-        }
-        Err(RuntimeError::wrong_arity(1, arguments.len(), span))
     }
 
     fn cache_fetch(&mut self, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {

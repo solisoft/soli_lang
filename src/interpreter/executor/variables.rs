@@ -3,13 +3,10 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use crate::ast::{Expr, ExprKind};
-use crate::error::RuntimeError;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::Value;
-use crate::span::Span;
 
-use super::{Interpreter, RuntimeResult};
+use super::Interpreter;
 
 crate::request_local! {
     /// When true, undefined variable lookups return Null instead of raising.
@@ -105,113 +102,6 @@ impl Interpreter {
             Some(Value::String(ns)) => Some(ns.to_string()),
             _ => None,
         }
-    }
-
-    /// `name` read unqualified in code written in a module: the class nested
-    /// there under that name (`interpreter::domain`), which wins over a
-    /// global of the same name.
-    pub(crate) fn resolve_in_current_namespace(&self, name: &str) -> Option<Value> {
-        // Read on every variable access: a lowercase name is never a class,
-        // so it skips the walk to the namespace binding.
-        if !name.starts_with(char::is_uppercase) {
-            return None;
-        }
-        let namespace = self.current_namespace()?;
-        let env = self.environment.clone();
-        crate::interpreter::domain::resolve_in_namespace(&namespace, name, |global| {
-            env.borrow().get(global)
-        })
-    }
-
-    /// Inside an instance method, is `name` — which resolved to no variable or
-    /// function — a method of `this`? Then the bare `name` means `@name`.
-    /// Only consulted after a lookup failed, so resolved names cost nothing.
-    ///
-    /// Native methods count too: `save` in a `< Model` method is `Model#save`,
-    /// inherited as a native, and raised "Undefined variable 'save'" while a
-    /// method written in Soli resolved.
-    pub(crate) fn implicit_self_method(&self, name: &str) -> bool {
-        match self.environment.borrow().get("this") {
-            Some(Value::Instance(inst)) => {
-                let inst = inst.borrow();
-                inst.class.find_method(name).is_some()
-                    || inst.class.find_native_method(name).is_some()
-            }
-            // A module's function called on the module: its siblings.
-            Some(Value::Class(module)) => {
-                module.is_module && module.find_static_method(name).is_some()
-            }
-            _ => false,
-        }
-    }
-
-    /// `@name` for a bare `name` that resolved to nothing (see
-    /// [`Self::implicit_self_method`]): the member read, no auto-invoke.
-    pub(crate) fn implicit_self_member(&mut self, name: &str, span: Span) -> RuntimeResult<Value> {
-        let this = Expr::new(ExprKind::This, span);
-        self.evaluate_member(&this, name, span)
-    }
-
-    /// Evaluate variable access expressions.
-    pub(crate) fn evaluate_variable(&mut self, name: &str, expr: &Expr) -> RuntimeResult<Value> {
-        let looked_up = self.environment.borrow().get(name);
-        if let Some(v) = looked_up {
-            // Reading a `grouped {}` deferred result forces it: flush the batch
-            // (auto-flush) and yield the materialised value. Flush/transform
-            // errors (e.g. `find`'s RecordNotFound) surface here.
-            if let Value::Deferred(cell) = &v {
-                return crate::interpreter::builtins::model::batch::force(cell).map_err(|e| {
-                    RuntimeError::General {
-                        message: e,
-                        span: expr.span,
-                    }
-                });
-            }
-            return Ok(v);
-        }
-        if TEMPLATE_LENIENT_VARS.with(|c| c.get()) {
-            return Ok(Value::Null);
-        }
-        Err(RuntimeError::undefined_variable_hinted(
-            name,
-            expr.span,
-            self.undefined_name_hint(name),
-        ))
-    }
-
-    /// A lazy "did you mean" hint for an undefined name: the names bound in
-    /// scope, and the members of `this` when inside a method. Lazy because
-    /// an undefined name is control flow in places (a template reads it as
-    /// `nil`, the implicit-self fallback retries it) — the search only runs
-    /// when the message is shown.
-    pub(crate) fn undefined_name_hint(&self, name: &str) -> crate::error::Hint {
-        let env = self.environment.clone();
-        let name = name.to_string();
-        crate::error::Hint::lazy(move || {
-            let mut scopes = Vec::new();
-            // A message can be formatted anywhere, borrows included: never
-            // panic for a hint.
-            let Ok(env) = env.try_borrow() else {
-                return None;
-            };
-            env.collect_name_scopes(&mut scopes);
-            // The builtins not registered yet ([`lazy`]) are globals too.
-            //
-            // [`lazy`]: crate::interpreter::builtins::lazy
-            if env.has_lazy_builtins() {
-                if let Some(globals) = scopes.last_mut() {
-                    globals.extend(crate::interpreter::builtins::lazy::names().map(String::from));
-                }
-            }
-            // The members of `this` sit between the method's locals and the
-            // globals.
-            if let Some(Value::Instance(inst)) = env.get("this") {
-                let members = inst.borrow().class.instance_member_names();
-                let at = scopes.len().saturating_sub(1);
-                scopes.insert(at, members);
-            }
-            crate::error::suggest::best_match_scoped(&name, scopes)
-        })
     }
 }
 

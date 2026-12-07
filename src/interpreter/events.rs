@@ -28,8 +28,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::environment::Environment;
-use crate::interpreter::executor::{ControlFlow, Interpreter};
+use crate::interpreter::executor::Interpreter;
 use crate::interpreter::value::{Class, Function, Value};
 use crate::span::Span;
 
@@ -431,22 +430,13 @@ impl Drop for DepthLevel {
 /// Run a handler block with the event as its parameter. A `throw` in it
 /// keeps its value, so an uncaught `DomainError` still answers its status.
 fn call_block(func: &Function, event: &Value) -> Result<(), RuntimeError> {
-    let mut env = Environment::for_call_of(func);
-    if let Some(param) = func.params.first() {
-        env.define(param.name.clone(), event.clone());
-    }
-    let mut interp = Interpreter::for_bound_body();
-    if let Some(ref file) = func.source_path {
-        interp.current_source_path = Some(std::path::PathBuf::from(file));
-    }
     crate::tree_log::note_fn(func);
-    match interp.execute_block(&func.body, env)? {
-        ControlFlow::Throw(value) => Err(RuntimeError::Thrown {
-            value,
-            span: func.span.unwrap_or_default(),
-        }),
-        _ => Ok(()),
-    }
+    let args = std::iter::once(event.clone())
+        .take(func.params.len())
+        .collect();
+    Interpreter::for_bound_body()
+        .call_function(func, args)
+        .map(|_| ())
 }
 
 /// After the outermost commit: run the block handlers of the events
@@ -710,22 +700,12 @@ pub fn class_static_native(args: &[Value]) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-/// Call a tree-walker function with positional arguments.
-fn call_function(func: &Function, args: Vec<Value>) -> Result<Value, RuntimeError> {
-    let mut env = Environment::for_call_of(func);
-    for (param, arg) in func.params.iter().zip(args) {
-        env.define(param.name.clone(), arg);
-    }
-    let mut interp = Interpreter::for_bound_body();
+/// Call a tree `Function` with positional arguments, on the VM: the ones
+/// past its parameters are dropped.
+fn call_function(func: &Function, mut args: Vec<Value>) -> Result<Value, RuntimeError> {
     crate::tree_log::note_fn(func);
-    match interp.execute_block(&func.body, env)? {
-        ControlFlow::Throw(value) => Err(RuntimeError::Thrown {
-            value,
-            span: func.span.unwrap_or_default(),
-        }),
-        ControlFlow::Return(v) | ControlFlow::Normal(v) => Ok(v),
-        _ => Ok(Value::Null),
-    }
+    args.truncate(func.params.len());
+    Interpreter::for_bound_body().call_function(func, args)
 }
 
 /// Event-sourced aggregates, in Soli: the state of an `EventSourced`

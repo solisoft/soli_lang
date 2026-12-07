@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::ast::Expr;
 use crate::error::RuntimeError;
 use crate::interpreter::builtins::i18n::helpers as i18n_helpers;
 use crate::interpreter::builtins::model::crud::json_doc_to_instance;
@@ -86,25 +85,14 @@ pub(crate) fn is_hash_method_name(name: &str) -> bool {
     )
 }
 
-/// Run a body bound to its receiver in `env`, for a native that stands for it:
-/// what it raises or throws reaches the native's caller as it was
-/// ([`RuntimeError::for_native`]).
-fn run_bound_body(
-    interpreter: &mut Interpreter,
-    body: &[crate::ast::Stmt],
-    env: Environment,
-) -> Result<Value, String> {
-    use crate::interpreter::executor::ControlFlow;
-    match interpreter.execute_block(body, env) {
-        Ok(ControlFlow::Return(v) | ControlFlow::Normal(v)) => Ok(v),
-        Ok(ControlFlow::Continue | ControlFlow::Break) => Ok(Value::Null),
-        Ok(ControlFlow::Throw(value)) => Err(RuntimeError::Thrown {
-            value,
-            span: Span::default(),
-        }
-        .for_native()),
-        Err(e) => Err(e.for_native()),
-    }
+/// `func` run on the VM with `this` and `args` (those past its parameters
+/// dropped), for a native that stands for it: what it raises or throws
+/// reaches the native's caller as it was ([`RuntimeError::for_native`]).
+fn run_bound_function(func: &Function, this: Value, args: &[Value]) -> Result<Value, String> {
+    let args = args.iter().take(func.params.len()).cloned().collect();
+    Interpreter::for_bound_body()
+        .call_function_with_this(func, Some(this), args)
+        .map_err(|e| e.for_native())
 }
 
 pub(crate) fn bind_scope_to_receiver(receiver: Value, scope: Value) -> Value {
@@ -153,29 +141,7 @@ pub(crate) fn bind_user_method_to_receiver(receiver: Value, func: Rc<Function>) 
         name,
         arity,
         move |args: &[Value]| -> Result<Value, String> {
-            let call_env = Environment::for_call_of(&func);
-            let mut env_inner = call_env;
-            env_inner.define("this".to_string(), receiver.clone());
-            env_inner.define("self".to_string(), receiver.clone());
-            for (param, value) in func.params.iter().zip(args) {
-                env_inner.define(param.name.clone(), value.clone());
-            }
-            let env_rc = Rc::new(RefCell::new(env_inner));
-            let env_clone = env_rc.borrow().clone();
-
-            let mut interp = Interpreter::for_bound_body();
-            // COUVERTURE : ce corps appartient au fichier QUI LE DECLARE.
-            //
-            // L'interpreteur cree ici est NEUF — pile d'appel vide,
-            // `current_source_path` a `None`. Sans ce report, aucune ligne
-            // d'un corps de scope (`scope("for_x", fn(...) { ... })`) n'etait
-            // jamais imputee a quoi que ce soit : le scope pouvait etre appele
-            // des centaines de fois et ses lignes restaient a zero hit, dans
-            // tous les modeles et tous les projets.
-            if let Some(ref declaring_file) = func.source_path {
-                interp.current_source_path = Some(std::path::PathBuf::from(declaring_file));
-            }
-            run_bound_body(&mut interp, &func.body, env_clone)
+            run_bound_function(&func, receiver.clone(), args)
         },
     ))
 }
@@ -364,30 +330,25 @@ pub(crate) fn bind_native_static_to_model_class(
     Value::NativeFunction(bound_func)
 }
 
-/// Class-level `method_missing` as a bound native so `UserMailer.welcome(user)`
-/// works from both engines. The body still runs on a fresh tree-walker (it
-/// needs `&mut Interpreter`); the important part is the VM no longer demotes
-/// the whole handler just to reach this wrapper.
-/// Bind an instance `method_missing`'s parameters. The first is the method
-/// name. A last parameter named `args` (after at least the name) receives every
-/// remaining argument as an array, like the class-level form, so a catch-all can
-/// take any arity. Any other parameter the call did not supply is `nil` rather
-/// than left unbound.
-fn bind_instance_method_missing_params(
-    env: &mut Environment,
+/// `method_missing`'s arguments for its parameters: the method name, then
+/// the call's arguments, a last `args` parameter taking them all as an array.
+fn instance_method_missing_args(
     params: &[crate::ast::stmt::Parameter],
     mm_args: &[Value],
-) {
-    for (i, param) in params.iter().enumerate() {
-        let value = if i > 0 && i + 1 == params.len() && param.name == "args" {
-            Value::Array(Rc::new(RefCell::new(
-                mm_args[1.min(mm_args.len())..].to_vec(),
-            )))
-        } else {
-            mm_args.get(i).cloned().unwrap_or(Value::Null)
-        };
-        env.define(param.name.clone(), value);
-    }
+) -> Vec<Value> {
+    params
+        .iter()
+        .enumerate()
+        .map(|(i, param)| {
+            if i > 0 && i + 1 == params.len() && param.name == "args" {
+                Value::Array(Rc::new(RefCell::new(
+                    mm_args[1.min(mm_args.len())..].to_vec(),
+                )))
+            } else {
+                mm_args.get(i).cloned().unwrap_or(Value::Null)
+            }
+        })
+        .collect()
 }
 
 pub(crate) fn bind_class_method_missing(
@@ -421,23 +382,7 @@ pub(crate) fn bind_class_method_missing(
                 Value::String(method_name.clone().into()),
                 Value::Array(Rc::new(RefCell::new(args.to_vec()))),
             ];
-            let mut env_inner = Environment::for_call_of(&mm_method);
-            env_inner.define("this".to_string(), class_val.clone());
-            env_inner.define("self".to_string(), class_val.clone());
-            for (i, param) in mm_method.params.iter().enumerate() {
-                let value = mm_args.get(i).cloned().unwrap_or(Value::Null);
-                env_inner.define(param.name.clone(), value);
-            }
-            let env_clone = env_inner.clone();
-            let mut interpreter = Interpreter::for_bound_body();
-            // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-            // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-            // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-            // fichier, quel que soit le nombre d'appels.
-            if let Some(ref declaring_file) = mm_method.source_path {
-                interpreter.current_source_path = Some(std::path::PathBuf::from(declaring_file));
-            }
-            run_bound_body(&mut interpreter, &mm_method.body, env_clone)
+            run_bound_function(&mm_method, class_val.clone(), &mm_args)
         },
     )))
 }
@@ -610,104 +555,6 @@ pub(crate) fn dynamic_finder_value(
 }
 
 impl Interpreter {
-    /// Evaluate safe navigation: object&.name (returns null if object is null)
-    pub(crate) fn evaluate_safe_member(
-        &mut self,
-        object: &Expr,
-        name: &str,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        let obj_val = self.evaluate(object)?;
-        self.check_private_access(object, &obj_val, name, span)?;
-        if matches!(obj_val, Value::Null) {
-            return Ok(Value::Null);
-        }
-        self.evaluate_member_on_value(obj_val, name, span)
-    }
-
-    /// Evaluate member access expression: object.name
-    /// `receiver.name` where `name` is a restricted method. A private one only
-    /// `self` may call — `@name`, `this.name`, or the bare `name` inside the
-    /// class. A protected one, also code running in an instance of the
-    /// declaring class or a subclass, on any receiver. The rest is refused.
-    pub(crate) fn check_private_access(
-        &self,
-        object: &crate::ast::Expr,
-        obj_val: &Value,
-        name: &str,
-        span: Span,
-    ) -> RuntimeResult<()> {
-        if matches!(object.kind, crate::ast::ExprKind::This) {
-            return Ok(());
-        }
-        if let Value::Class(class) = obj_val {
-            return crate::interpreter::domain::check_static_access(class, name, || {
-                self.current_namespace()
-            })
-            .map_err(|message| RuntimeError::type_error(message, span));
-        }
-        if let Value::Instance(inst) = obj_val {
-            let inst = inst.borrow();
-            if let Some((access, defining)) = inst.class.restricted_method(name) {
-                let caller = match self.environment.borrow().get("this") {
-                    Some(Value::Instance(this)) => Some(this.borrow().class.clone()),
-                    _ => None,
-                };
-                if !access.allows(defining, false, caller.as_deref()) {
-                    let is_field = inst.fields.contains_key(name);
-                    return Err(RuntimeError::General {
-                        message: access.refusal(name, &inst.class.name, is_field),
-                        span,
-                    });
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn evaluate_member(
-        &mut self,
-        object: &Expr,
-        name: &str,
-        span: Span,
-    ) -> RuntimeResult<Value> {
-        // In views, `@foo` parses to `this.foo`, but a template has no class
-        // context. Rather than erroring with "'this' outside of class", let it
-        // fall back to the bare `foo` local — controllers expose their `@ivars`
-        // as view locals of the same name (see inject_controller_instance_vars),
-        // so `<%= @title %>` resolves just like `<%= title %>`. A missing local
-        // yields Null, matching how templates treat other absent locals.
-        if matches!(object.kind, crate::ast::ExprKind::This)
-            && crate::interpreter::executor::template_lenient_vars_enabled()
-            && self.environment.borrow().get("this").is_none()
-        {
-            let v = self.environment.borrow().get(name).unwrap_or(Value::Null);
-            // A controller `@ivar` injected as a view local may hold a
-            // `grouped {}` deferred — resolve it before handing it to the view.
-            if let Value::Deferred(cell) = &v {
-                return crate::interpreter::builtins::model::batch::force(cell)
-                    .map_err(|e| RuntimeError::General { message: e, span });
-            }
-            return Ok(v);
-        }
-        let obj_val = self.evaluate(object)?;
-        self.check_private_access(object, &obj_val, name, span)?;
-        // Reading a field off an instance that holds a deferred query result
-        // (`@posts`, `this.posts`) forces it, so for-loops/indexing/etc. see
-        // materialised data. Producing a deferred via a class/QueryBuilder
-        // method (`Post.all`, `where().count`) goes through the non-instance
-        // branches below and is left unforced — that's the value being stored.
-        let was_instance = matches!(obj_val, Value::Instance(_));
-        let result = self.evaluate_member_on_value(obj_val, name, span)?;
-        if was_instance {
-            if let Value::Deferred(cell) = &result {
-                return crate::interpreter::builtins::model::batch::force(cell)
-                    .map_err(|e| RuntimeError::General { message: e, span });
-            }
-        }
-        Ok(result)
-    }
-
     /// Shared member access logic on an already-evaluated value.
     pub(crate) fn evaluate_member_on_value(
         &mut self,
@@ -1190,29 +1037,12 @@ impl Interpreter {
                             let mut mm_args = vec![Value::String(method_name.clone())];
                             mm_args.extend(call_args);
 
-                            let mut bound_env = Environment::for_call_of(&mm_method);
-                            bound_env
-                                .define("this".to_string(), Value::Instance(inst_clone.clone()));
-
-                            bind_instance_method_missing_params(
-                                &mut bound_env,
-                                &mm_method.params,
-                                &mm_args,
-                            );
-
-                            let call_env_rc = Rc::new(RefCell::new(bound_env));
-                            let env_clone = call_env_rc.borrow().clone();
-
-                            let mut interpreter = Interpreter::for_bound_body();
-                            // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-                            // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-                            // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-                            // fichier, quel que soit le nombre d'appels.
-                            if let Some(ref declaring_file) = mm_method.source_path {
-                                interpreter.current_source_path =
-                                    Some(std::path::PathBuf::from(declaring_file));
-                            }
-                            run_bound_body(&mut interpreter, &mm_method.body, env_clone)
+                            let args = instance_method_missing_args(&mm_method.params, &mm_args);
+                            run_bound_function(
+                                &mm_method,
+                                Value::Instance(inst_clone.clone()),
+                                &args,
+                            )
                         } else {
                             Err(format!("undefined method `{}`", method_name))
                         }
@@ -1348,26 +1178,7 @@ impl Interpreter {
                             }
                         };
 
-                        // Create environment with self bound to instance
-                        let mut eval_env = Environment::for_call(block.closure.clone());
-                        eval_env.define("this".to_string(), Value::Instance(inst_clone.clone()));
-
-                        // Also define 'self' as alias for 'this'
-                        eval_env.define("self".to_string(), Value::Instance(inst_clone.clone()));
-
-                        let eval_env_rc = Rc::new(RefCell::new(eval_env));
-                        let env_clone = eval_env_rc.borrow().clone();
-
-                        let mut interpreter = Interpreter::for_bound_body();
-                        // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-                        // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-                        // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-                        // fichier, quel que soit le nombre d'appels.
-                        if let Some(ref declaring_file) = block.source_path {
-                            interpreter.current_source_path =
-                                Some(std::path::PathBuf::from(declaring_file));
-                        }
-                        run_bound_body(&mut interpreter, &block.body, env_clone)
+                        run_bound_function(&block, Value::Instance(inst_clone.clone()), &[])
                     },
                 )));
             }
@@ -1947,21 +1758,8 @@ impl Interpreter {
                     let mut mm_args = vec![Value::String(method_name.clone().into())];
                     mm_args.extend_from_slice(args);
 
-                    // Build environment for method_missing execution
-                    let call_env = Environment::for_call_of(&mm_method);
-                    let mut env_inner = call_env;
-                    env_inner.define("this".to_string(), Value::Instance(inst_clone.clone()));
-
-                    bind_instance_method_missing_params(
-                        &mut env_inner,
-                        &mm_method.params,
-                        &mm_args,
-                    );
-                    let call_env_rc = Rc::new(RefCell::new(env_inner));
-                    let env_clone = call_env_rc.borrow().clone();
-
-                    let mut interpreter = Interpreter::for_bound_body();
-                    run_bound_body(&mut interpreter, &mm_method.body, env_clone)
+                    let args = instance_method_missing_args(&mm_method.params, &mm_args);
+                    run_bound_function(&mm_method, Value::Instance(inst_clone.clone()), &args)
                 },
             )));
         }
@@ -2236,24 +2034,7 @@ impl Interpreter {
                             _ => return Err("class_eval requires a class".to_string()),
                         };
 
-                        // Create environment with self bound to class
-                        let mut eval_env = Environment::for_call(block.closure.clone());
-                        eval_env.define("this".to_string(), Value::Class(class_rc.clone()));
-                        eval_env.define("self".to_string(), Value::Class(class_rc.clone()));
-
-                        let eval_env_rc = Rc::new(RefCell::new(eval_env));
-                        let env_clone = eval_env_rc.borrow().clone();
-
-                        let mut interpreter = Interpreter::for_bound_body();
-                        // COUVERTURE : reporter le fichier QUI DECLARE la fonction.
-                        // L'interpreteur cree ici est neuf — pile vide, `current_source_path`
-                        // a `None` — si bien qu'aucune ligne de ce corps n'etait imputee a un
-                        // fichier, quel que soit le nombre d'appels.
-                        if let Some(ref declaring_file) = block.source_path {
-                            interpreter.current_source_path =
-                                Some(std::path::PathBuf::from(declaring_file));
-                        }
-                        run_bound_body(&mut interpreter, &block.body, env_clone)
+                        run_bound_function(&block, Value::Class(class_rc.clone()), &[])
                     },
                 )));
             }
@@ -2453,19 +2234,6 @@ impl Interpreter {
         obj_val: Value,
     ) -> Value {
         Self::hash_member(hash, name, obj_val, true)
-    }
-
-    /// The callee of a call `hash.name(…)` on the tree-walker. A call names
-    /// the method, so a builtin method or a universal member is resolved as
-    /// one even when the hash has that key — `{"key": "abc"}.key("abc")` calls
-    /// `Hash#key`, as the VM's `CallMethod` does — and any other name is the
-    /// key's value (a function stored there is then called) or `null`.
-    pub(crate) fn hash_callee_value(
-        hash: &Rc<RefCell<crate::interpreter::value::HashPairs>>,
-        name: &str,
-        obj_val: Value,
-    ) -> Value {
-        Self::hash_member(hash, name, obj_val, false)
     }
 
     /// `hash_member_value` (`key_first`) and `hash_callee_value` (not): the
@@ -3678,25 +3446,11 @@ mod hash_member_tests {
         assert_eq!(read("missing"), Value::Null);
     }
 
-    /// `row.key("abc")` calls `Hash#key` even on a row with a `key` field, as
-    /// the VM's CallMethod does; a name that is no method is still the key.
-    #[test]
-    fn a_call_resolves_a_method_name_to_the_method() {
-        let (hash, row) = row();
-        let callee = |name: &str| Interpreter::hash_callee_value(&hash, name, row.clone());
-        assert_eq!(method_name(&callee("size")), Some("size"));
-        assert_eq!(method_name(&callee("key")), Some("key"));
-        assert_eq!(method_name(&callee("values")), Some("values"));
-        assert_eq!(callee("class"), Value::String("hash".into()));
-        assert_eq!(callee("title"), Value::String("x".into()));
-        assert_eq!(callee("missing"), Value::Null);
-    }
-
-    /// The same rules end to end on the tree-walker: a bare read is the key,
+    /// The same rules end to end: a bare read is the key,
     /// parentheses (with arguments, a block, or none) are the method, and a
     /// compound assignment reads — and writes back — the key.
     #[test]
-    fn the_tree_walker_reads_the_key_and_calls_the_method() {
+    fn a_row_reads_the_key_and_calls_the_method() {
         let source = r#"
 row = {"size": 2048, "key": "abc", "update": 5}
 counts = {"size": nil}

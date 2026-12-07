@@ -1,5 +1,6 @@
-//! Side table so the VM can attach `included do` / `class_methods` metadata
-//! when a module is created from bytecode (the AST is gone by then).
+//! Side table so the VM can attach `class_methods` metadata when a module is
+//! created from bytecode (the AST is gone by then); `included do` bodies are
+//! compiled and kept on the module (`Op::AddMixinHook`).
 //!
 //! Two properties this table must have, both learned the hard way:
 //!
@@ -12,8 +13,7 @@
 //!   module declared inside a function, a re-entered scope). A `remove` handed
 //!   the hooks to the first execution and nothing to the rest.
 //!
-//! Records are keyed by module name. `Stmt` is `Send + Sync`, so the map can be
-//! shared across threads directly.
+//! Records are keyed by module name.
 //!
 //! **Deliberately not per-tenant**, unlike the other registries that moved
 //! behind `serve::tenant`. It cannot be keyed per application on its own: the
@@ -33,12 +33,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use crate::ast::Stmt;
-
 #[derive(Clone, Default)]
 pub struct ModuleHookRecord {
-    pub included: Vec<Vec<Stmt>>,
-    pub extended: Vec<Vec<Stmt>>,
     pub concern_method_names: Vec<String>,
 }
 

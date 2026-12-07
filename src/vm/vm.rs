@@ -4422,8 +4422,6 @@ impl Vm {
                         ..Default::default()
                     };
                     if let Some(hooks) = crate::interpreter::mixin_registry::get(&name) {
-                        *class.included_hook_stmts.borrow_mut() = hooks.included;
-                        *class.extended_hook_stmts.borrow_mut() = hooks.extended;
                         *class.concern_method_names.borrow_mut() = hooks.concern_method_names;
                     }
                     self.stack.push(Value::Class(Rc::new(class)));
@@ -13506,62 +13504,6 @@ result = readings(meter, __N__)
             let (result, general) = run(READINGS, n, vec![("meter".to_string(), meter())]);
             assert_eq!(result, Value::Int(total), "n = {n}");
             assert_eq!(general, n, "n = {n}");
-        }
-    }
-
-    const PRICING_CLASS: &str = r#"
-class Pricing
-  rate: Int
-
-  new(rate: Int)
-    @rate = rate
-  end
-
-  def total(n)
-    n * @rate
-  end
-end
-
-pricing = new Pricing(2)
-"#;
-
-    const PRICES: &str = r#"
-def sum(pricing, n)
-  acc = 0
-  i = 0
-  while i < n
-    acc = acc + pricing.total(i)
-    i = i + 1
-  end
-  acc
-end
-
-result = sum(pricing, __N__)
-"#;
-
-    /// A class the tree-walker defined, as serve loads an app's classes, has
-    /// its methods as AST only. The first call goes to the general arm,
-    /// which compiles `total` and registers it on the class; that change
-    /// stales the site's remembered miss, and every later call finds the
-    /// compiled method and stays in the fast tier.
-    #[test]
-    fn an_ast_method_stays_in_the_fast_tier_once_compiled() {
-        for (n, total) in [(3, 6), (30, 870)] {
-            let tokens = crate::lexer::Scanner::new(PRICING_CLASS)
-                .scan_tokens()
-                .expect("lex");
-            let program = crate::parser::Parser::new(tokens).parse().expect("parse");
-            let mut interpreter = crate::interpreter::executor::Interpreter::new();
-            interpreter.interpret(&program).expect("interpret");
-            let globals = interpreter
-                .environment
-                .borrow()
-                .get_all_bindings()
-                .into_iter()
-                .collect();
-            let (result, general) = run(PRICES, n, globals);
-            assert_eq!(result, Value::Int(total), "n = {n}");
-            assert_eq!(general, 1, "n = {n}");
         }
     }
 
