@@ -1,0 +1,58 @@
+<svg style="font-variant-ligatures:none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576" role="img" aria-label="Soli 3.2, architecture in the app, one engine underneath. On the left, a feature slice: the folder app/features/billing/pay_by_card holding pay_by_card.sl, pay_by_card_controller.sl and pay_by_card_spec.sl; below it config/adapters.sl binding Billing::PaymentGateway to Billing::StripeGateway, and config/adapters/test.sl binding it to Billing::FakeGateway. On the right, five cards: Feature slices (one folder per use case, each file loaded by its name); Ports in their context (interface PaymentGateway inside module Billing, interfaces are values); Adapters per environment (adapt, adapter, with_adapter in specs, the boot refuses an unbound port); One engine (the tree-walker removed, nothing re-run, a failing action runs once); Lighter (builtins loaded on first use, 13 MB less after serving pages, components rendered inside their page).">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0f12"/><stop offset="1" stop-color="#08090b"/></linearGradient></defs>
+<rect width="1024" height="576" fill="url(#bg)"/>
+<text x="40" y="66" font-family="ui-sans-serif,system-ui,sans-serif" font-size="28" font-weight="700" fill="#e5e7eb">Soli 3.2 <tspan fill="#f59e0b">· architecture in the app, one engine underneath</tspan></text>
+<text x="40" y="94" font-family="ui-sans-serif,system-ui,sans-serif" font-size="15" fill="#8b929e">Feature slices, ports declared in their bounded context, adapters bound per environment. Everything on the VM.</text>
+
+<!-- The slice -->
+<rect x="40" y="118" width="440" height="200" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="60" y="146" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="700" fill="#8b929e" letter-spacing="1">A FEATURE SLICE</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" xml:space="preserve">
+<text x="60" y="176" fill="#f59e0b">app/features/billing/pay_by_card/</text>
+<text x="60" y="204" fill="#e5e7eb">├── pay_by_card.sl            <tspan fill="#8b929e"># use case</tspan></text>
+<text x="60" y="230" fill="#e5e7eb">├── pay_by_card_controller.sl <tspan fill="#8b929e"># HTTP</tspan></text>
+<text x="60" y="256" fill="#e5e7eb">└── pay_by_card_spec.sl       <tspan fill="#8b929e"># its spec</tspan></text>
+<text x="60" y="292" fill="#8b929e">gateway = <tspan fill="#22c55e">adapter</tspan>(PaymentGateway)</text>
+</g>
+
+<!-- The adapters -->
+<rect x="40" y="334" width="440" height="200" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="60" y="362" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="700" fill="#8b929e" letter-spacing="1">CONFIG/ADAPTERS.SL</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="13" xml:space="preserve">
+<text x="60" y="388" fill="#e5e7eb"><tspan fill="#22c55e">adapt</tspan>(Billing::PaymentGateway) do</text>
+<text x="60" y="408" fill="#e5e7eb">  Billing::StripeGateway.new(…)</text>
+<text x="60" y="428" fill="#e5e7eb">end</text>
+<text x="60" y="458" fill="#8b929e"># config/adapters/test.sl</text>
+<text x="60" y="478" fill="#e5e7eb"><tspan fill="#22c55e">adapt</tspan>(Billing::PaymentGateway) do</text>
+<text x="60" y="498" fill="#e5e7eb">  Billing::FakeGateway.new</text>
+<text x="60" y="518" fill="#e5e7eb">end</text>
+</g>
+
+<!-- Cards -->
+<g font-family="ui-sans-serif,system-ui,sans-serif">
+<rect x="504" y="118" width="480" height="76" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="524" y="146" font-size="16" font-weight="700" fill="#f59e0b">Feature slices</text>
+<text x="524" y="170" font-size="13" fill="#e5e7eb">app/features/, one folder per use case</text>
+<text x="524" y="186" font-size="12" fill="#8b929e">each file loaded by its name; soli test runs the slices' specs</text>
+
+<rect x="504" y="202" width="480" height="76" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="524" y="230" font-size="16" font-weight="700" fill="#f59e0b">Ports in their context</text>
+<text x="524" y="254" font-size="13" fill="#e5e7eb"><tspan font-family="ui-monospace,SFMono-Regular,Menlo,monospace">module Billing</tspan> declares <tspan font-family="ui-monospace,SFMono-Regular,Menlo,monospace">interface PaymentGateway</tspan></text>
+<text x="524" y="270" font-size="12" fill="#8b929e">interfaces are values: is_a?, implements?, qualified type names</text>
+
+<rect x="504" y="286" width="480" height="76" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="524" y="314" font-size="16" font-weight="700" fill="#f59e0b">Adapters per environment</text>
+<text x="524" y="338" font-size="13" fill="#e5e7eb"><tspan font-family="ui-monospace,SFMono-Regular,Menlo,monospace">adapt</tspan> · <tspan font-family="ui-monospace,SFMono-Regular,Menlo,monospace">adapter</tspan> · <tspan font-family="ui-monospace,SFMono-Regular,Menlo,monospace">with_adapter</tspan> in specs</text>
+<text x="524" y="354" font-size="12" fill="#ef4444">the boot refuses a port no adapter file binds</text>
+
+<rect x="504" y="370" width="480" height="76" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="524" y="398" font-size="16" font-weight="700" fill="#f59e0b">One engine</text>
+<text x="524" y="422" font-size="13" fill="#e5e7eb">the tree-walking interpreter is gone: everything on the VM</text>
+<text x="524" y="438" font-size="12" fill="#8b929e">nothing re-run on a fallback; a failing action runs once</text>
+
+<rect x="504" y="454" width="480" height="80" rx="14" fill="#101319" stroke="#2b3038"/>
+<text x="524" y="482" font-size="16" font-weight="700" fill="#f59e0b">Lighter</text>
+<text x="524" y="506" font-size="13" fill="#e5e7eb">optional builtins load on first use: <tspan fill="#22c55e">−13 MB</tspan> after serving pages</text>
+<text x="524" y="522" font-size="12" fill="#8b929e">components render inside their page: <tspan fill="#22c55e">+12.7 %</tspan> req/s on 50 of them</text>
+</g>
+</svg>
