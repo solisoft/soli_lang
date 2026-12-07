@@ -223,8 +223,6 @@ fn register_math_class(env: &mut Environment) {
         native_static_methods: math_static_methods,
         native_methods: HashMap::new(),
         static_fields,
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

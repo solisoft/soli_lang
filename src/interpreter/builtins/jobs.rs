@@ -1025,8 +1025,6 @@ pub fn inject_facade_methods(class: &Class) -> Class {
         native_statics,
         class.native_methods.clone(),
         class.static_fields.clone(),
-        class.fields.clone(),
-        class.constructor.clone(),
         class.nested_classes.clone(),
     );
     // A job class the VM built keeps its bytecode methods (`static def

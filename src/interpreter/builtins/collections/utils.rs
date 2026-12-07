@@ -34,8 +34,6 @@ fn register_string_class(env: &mut Environment) {
         native_static_methods: HashMap::new(),
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::String),
         ..Default::default()
@@ -496,8 +494,6 @@ fn register_string_class(env: &mut Environment) {
         native_static_methods: string_static_methods,
         native_methods: string_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::String),
         ..Default::default()
@@ -630,8 +626,6 @@ pub fn register_base64_class(env: &mut Environment) {
         native_static_methods: base64_static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

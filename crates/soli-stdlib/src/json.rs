@@ -98,8 +98,6 @@ pub fn register_json_class(env: &mut Environment) {
         native_static_methods: json_static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

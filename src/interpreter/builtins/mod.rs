@@ -1684,8 +1684,6 @@ fn register_error_classes(env: &mut Environment) {
         native_static_methods: HashMap::new(),
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     });
@@ -1700,8 +1698,6 @@ fn register_error_classes(env: &mut Environment) {
             native_static_methods: HashMap::new(),
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),
-            fields: HashMap::new(),
-            constructor: None,
             nested_classes: Rc::new(RefCell::new(HashMap::new())),
             ..Default::default()
         })

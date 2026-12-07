@@ -16,8 +16,6 @@ pub fn register_array_class(env: &mut Environment) {
         native_static_methods: HashMap::new(),
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::Array),
         ..Default::default()
@@ -775,8 +773,6 @@ pub fn register_array_class(env: &mut Environment) {
         native_static_methods: array_static_methods,
         native_methods: array_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::Array),
         ..Default::default()

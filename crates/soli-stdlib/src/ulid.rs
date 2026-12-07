@@ -58,8 +58,6 @@ pub fn register_ulid_builtins(env: &mut Environment) {
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Default::default(),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Default::default(),
         ..Default::default()
     };

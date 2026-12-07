@@ -1069,8 +1069,6 @@ pub fn register_xml_builtins(env: &mut Environment) {
         native_static_methods: xml_static_methods,
         native_methods: std::collections::HashMap::new(),
         static_fields: Rc::new(RefCell::new(std::collections::HashMap::new())),
-        fields: std::collections::HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(std::collections::HashMap::new())),
         ..Default::default()
     };

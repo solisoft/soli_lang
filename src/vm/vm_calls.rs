@@ -24,9 +24,7 @@ use super::vm::{positional_supplied_mask, CallFrame, FrameReturn, Vm};
 /// The constructor a construction runs, as the VM runs it
 /// ([`Vm::resolve_constructor`]).
 pub(crate) enum Constructor {
-    /// A compiled constructor and the class that declares it: the bytecode
-    /// `init` of a class the VM compiled, or a tree-walker constructor
-    /// compiled in constructor mode ([`Vm::compiled_constructor`]). It runs
+    /// The bytecode `init` of a class and the class that declares it. It runs
     /// as an ordinary frame with `this` in the callee slot, and returns it.
     Compiled(Rc<VmClosure>, Rc<Class>),
     /// A native one (`__construct__`, e.g. `Error`'s message): it fills the
@@ -878,18 +876,14 @@ impl Vm {
             }
             // `Config(port: 3000)` — bind against the compiled constructor and
             // let it run with `this` in the callee slot. The constructor is
-            // the one a positional `new` runs (`resolve_constructor`): the
-            // VM's own, or the tree-walker's compiled in constructor mode —
-            // every class an app loads under `soli serve` has the latter, and
-            // `Point.new(x: 1)` there fell back to the interpreter, re-running
-            // the action (a 500 once it had written) (#638).
+            // the one a positional `new` runs (`resolve_constructor`) (#638).
             Value::Class(class)
                 if !(crate::interpreter::domain::value_objects_declared()
                     && class.is_value_object())
                     && class.instantiation_refusal().is_none() =>
             {
                 let class = class.clone();
-                match self.resolve_constructor(&class, span)? {
+                match self.resolve_constructor(&class) {
                     Constructor::Compiled(ctor, defining_class) => {
                         Some((ctor, Some((class, defining_class))))
                     }
@@ -1039,21 +1033,7 @@ impl Vm {
                     self.stack.truncate(callee_idx);
                     return self.build_value_object(class, positional, named, span);
                 }
-                if let Some((ctor, defining)) = class.find_constructor_with_class() {
-                    let closure = self.compiled_constructor(&ctor, &defining, span)?;
-                    let (slots, supplied) =
-                        bind_named_arguments(&closure.proto, positional, named, span)?;
-                    let instance = Rc::new(RefCell::new(Instance::new(class.clone())));
-                    let instance_val = Value::Instance(instance.clone());
-                    self.init_fields(class, &instance, span)?;
-                    self.stack.truncate(callee_idx);
-                    self.push(instance_val.clone());
-                    self.run_to_completion(|vm| {
-                        vm.call_closure_with_slots(closure, slots, supplied, Some(defining))
-                    })?;
-                    self.push(instance_val);
-                    Ok(())
-                } else if class.find_native_method(NATIVE_CONSTRUCTOR).is_none() {
+                if class.find_native_method(NATIVE_CONSTRUCTOR).is_none() {
                     // No constructor anywhere to bind them to (`new Point(x: 1)`
                     // on a class that only declares fields).
                     let given = positional.len() + named.len();
@@ -2810,7 +2790,7 @@ impl Vm {
             .map(|plan| (plan, instance.clone()));
         let instance_val = Value::Instance(instance);
 
-        match self.resolve_constructor(class, span)? {
+        match self.resolve_constructor(class) {
             // A compiled constructor — the class's bytecode one, or a
             // tree-walker one compiled once in constructor mode — returns
             // `this`. The instance takes the callee slot, so it becomes slot
@@ -2854,60 +2834,24 @@ impl Vm {
     }
 
     /// The constructor a construction of `class` runs: the nearest class up
-    /// the chain that declares one — compiled by the VM (`Class::vm_init`)
-    /// or by the tree-walker (`Class::constructor`) — else a native one. A
+    /// the chain that declares one (`Class::vm_init`), else a native one. A
     /// method, whatever its name, is never the constructor.
-    pub(crate) fn resolve_constructor(
-        &self,
-        class: &Rc<Class>,
-        span: Span,
-    ) -> Result<Constructor, RuntimeError> {
+    pub(crate) fn resolve_constructor(&self, class: &Rc<Class>) -> Constructor {
         let mut level = class.clone();
         loop {
             let compiled = level.vm_init.borrow().clone();
             if let Some(init) = compiled {
-                return Ok(Constructor::Compiled(init, level));
-            }
-            if let Some(ctor) = level.constructor.clone() {
-                let closure = self.compiled_constructor(&ctor, &level, span)?;
-                return Ok(Constructor::Compiled(closure, level));
+                return Constructor::Compiled(init, level);
             }
             match level.superclass.clone() {
                 Some(superclass) => level = superclass,
                 None => break,
             }
         }
-        Ok(match class.find_native_method(NATIVE_CONSTRUCTOR) {
+        match class.find_native_method(NATIVE_CONSTRUCTOR) {
             Some(init) => Constructor::Native(init),
             None => Constructor::Absent,
-        })
-    }
-
-    /// `ctor`, the tree-walker constructor `declaring` declares (every class
-    /// of an app under `soli serve` has its constructor as AST), compiled in
-    /// constructor mode: the frame returns `this` however the body ends, so
-    /// it runs as one ordinary frame, like the `init` of a class the VM
-    /// compiled. Compiled the first time it runs and kept on the class
-    /// (`Class::vm_constructor`); it was compiled as a method, wrapped in a
-    /// new closure and run to completion in a nested `run()` on every `new`.
-    pub(crate) fn compiled_constructor(
-        &self,
-        ctor: &Rc<Function>,
-        declaring: &Class,
-        span: Span,
-    ) -> Result<Rc<VmClosure>, RuntimeError> {
-        if let Some((compiled_from, closure)) = declaring.vm_constructor.borrow().as_ref() {
-            if Rc::ptr_eq(compiled_from, ctor) {
-                return Ok(closure.clone());
-            }
         }
-        let proto = Compiler::compile_constructor_standalone(ctor, self.globals.keys().cloned())
-            .map_err(|e| {
-                RuntimeError::new(format!("the VM cannot compile function ({})", e), span)
-            })?;
-        let closure = Rc::new(VmClosure::new(Arc::new(proto), Vec::new()));
-        *declaring.vm_constructor.borrow_mut() = Some((ctor.clone(), closure.clone()));
-        Ok(closure)
     }
 
     /// Run `class`'s constructor on the instance in the callee slot
@@ -2921,11 +2865,11 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         let receiver_idx = self.stack.len() - 1 - argc;
-        match self.resolve_constructor(class, span)? {
+        match self.resolve_constructor(class) {
             // A compiled constructor — `this` is already in the callee slot,
-            // and the frame returns it. A tree-walker one may be inherited
-            // (`class K2 < K1` with no `new` of its own): it runs as K1's, so
-            // a `super(...)` in it reaches K1's superclass, not K1 again.
+            // and the frame returns it. An inherited one (`class K2 < K1`
+            // with no `new` of its own) runs as K1's, so a `super(...)` in it
+            // reaches K1's superclass, not K1 again.
             Constructor::Compiled(ctor, defining_class) => {
                 self.call_closure_in_class(ctor, argc, span, Some(defining_class))?;
             }
@@ -2992,7 +2936,7 @@ impl Vm {
         let cached = class.construct_plan.borrow().clone();
         let plan = match cached {
             Some(plan) => plan,
-            None => self.construct_plan(class, span)?,
+            None => self.construct_plan(class),
         };
         if plan.class_by_class {
             self.init_fields_class_by_class(class, instance, span)?;
@@ -3053,7 +2997,7 @@ impl Vm {
         }
         let modules = class.included_modules.borrow().clone();
         for level in modules.iter().chain(std::iter::once(class)) {
-            let Some(init) = self.field_init_of(level, span)? else {
+            let Some(init) = self.field_init_of(level) else {
                 continue;
             };
             init.start(&mut instance.borrow_mut());
@@ -3066,11 +3010,7 @@ impl Vm {
 
     /// `class`'s [`ConstructPlan`], built from the [`FieldInit`] of each
     /// class of its chain and kept on the class.
-    fn construct_plan(
-        &mut self,
-        class: &Rc<Class>,
-        span: Span,
-    ) -> Result<Rc<ConstructPlan>, RuntimeError> {
+    fn construct_plan(&mut self, class: &Rc<Class>) -> Rc<ConstructPlan> {
         let mut chain = Vec::new();
         let mut level = Some(class.clone());
         while let Some(current) = level {
@@ -3084,7 +3024,7 @@ impl Vm {
         let mut plan = ConstructPlan::default();
         let mut computed_above = false;
         for current in &chain {
-            let Some(init) = self.field_init_of(current, span)? else {
+            let Some(init) = self.field_init_of(current) else {
                 continue;
             };
             if computed_above && !init.fields.is_empty() {
@@ -3104,76 +3044,13 @@ impl Vm {
         }
         let plan = Rc::new(plan);
         *class.construct_plan.borrow_mut() = Some(plan.clone());
-        Ok(plan)
+        plan
     }
 
-    /// `class`'s [`FieldInit`], or `None` when it declares no instance
-    /// field. The VM records it when it compiles a class; a class the
-    /// tree-walker defined (every class of a served app) gets one the first
-    /// time the VM builds an instance of it, from its AST: the literal
-    /// defaults, and one method compiled for the others.
-    fn field_init_of(
-        &mut self,
-        class: &Rc<Class>,
-        span: Span,
-    ) -> Result<Option<Rc<FieldInit>>, RuntimeError> {
-        if let Some(init) = class.field_init.borrow().as_ref() {
-            return Ok(Some(init.clone()));
-        }
-        if class.fields.is_empty() {
-            return Ok(None);
-        }
-        let names = crate::interpreter::executor::access::member::declared_field_order(class);
-        let mut fields = Vec::with_capacity(names.len());
-        let mut computed = Vec::new();
-        for name in names {
-            let default = class.fields.get(&name).and_then(Option::as_ref);
-            let start = match default {
-                None => Value::Null,
-                Some(expr) => {
-                    match crate::interpreter::executor::access::member::literal_value(expr) {
-                        Some(value) => value,
-                        None => {
-                            computed.push((name.clone(), expr.clone()));
-                            Value::Null
-                        }
-                    }
-                }
-            };
-            fields.push((name.as_str().into(), start));
-        }
-
-        let computed = if computed.is_empty() {
-            None
-        } else {
-            // Compiled as one of the class's methods: in their environment
-            // (its namespace) and their file.
-            let sample = class
-                .constructor
-                .clone()
-                .or_else(|| class.methods.borrow().values().next().cloned());
-            let context = Function {
-                closure: match (&class.defaults_env, &sample) {
-                    (Some(env), _) => env.clone(),
-                    (None, Some(sample)) => sample.closure.clone(),
-                    (None, None) => Function::default().closure,
-                },
-                source_path: sample.and_then(|f| f.source_path.clone()),
-                ..Function::default()
-            };
-            let proto = Compiler::compile_field_defaults_standalone(
-                &computed,
-                &context,
-                self.globals.keys().cloned(),
-            )
-            .map_err(|e| {
-                RuntimeError::new(format!("the VM cannot compile field default ({})", e), span)
-            })?;
-            Some(Rc::new(VmClosure::new(Arc::new(proto), Vec::new())))
-        };
-        let init = Rc::new(FieldInit { fields, computed });
-        *class.field_init.borrow_mut() = Some(init.clone());
-        Ok(Some(init))
+    /// The field starts and computed defaults of `class` itself, as the VM
+    /// compiled them with the class (`Class::field_init`).
+    fn field_init_of(&self, class: &Rc<Class>) -> Option<Rc<FieldInit>> {
+        class.field_init.borrow().clone()
     }
 
     /// `object.name << right`: a model's association is written, as the

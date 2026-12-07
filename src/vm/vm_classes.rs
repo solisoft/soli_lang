@@ -1322,8 +1322,6 @@ impl Vm {
                 sub.native_static_methods.clone(),
                 sub.native_methods.clone(),
                 sub.static_fields.clone(),
-                sub.fields.clone(),
-                sub.constructor.clone(),
                 sub.nested_classes.clone(),
             );
             // Preserve the shared bytecode-method maps across rebuilds.
@@ -1439,8 +1437,6 @@ impl Vm {
                     current.native_static_methods.clone(),
                     current.native_methods.clone(),
                     current.static_fields.clone(),
-                    current.fields.clone(),
-                    current.constructor.clone(),
                     current.nested_classes.clone(),
                 );
                 // Preserve the shared bytecode-method maps across rebuilds.

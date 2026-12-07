@@ -2161,8 +2161,6 @@ pub struct Class {
     pub native_static_methods: HashMap<String, Rc<NativeFunction>>,
     pub native_methods: HashMap<String, Rc<NativeFunction>>,
     pub static_fields: Rc<RefCell<HashMap<String, Value>>>,
-    pub fields: HashMap<String, Option<Expr>>,
-    pub constructor: Option<Rc<Function>>,
     /// Nested classes defined within this class - using RefCell for interior mutability
     pub nested_classes: Rc<RefCell<HashMap<String, Rc<Class>>>>,
     /// Instance field names declared as `const` (immutable after initialization).
@@ -2233,21 +2231,9 @@ pub struct Class {
     /// it builds an instance of a class the tree-walker defined. `None` until
     /// then, and for a class that declares no instance field.
     pub field_init: RefCell<Option<Rc<FieldInit>>>,
-    /// The VM's compiled form of [`Class::constructor`] (a tree-walker
-    /// constructor: every class of a served app), with the function it was
-    /// compiled from. Compiled once, in constructor mode, the first time the
-    /// VM runs it (`Vm::compiled_constructor`); every construction then
-    /// enters it as one frame. A copy of the class given another
-    /// constructor compiles its own: the function is compared by pointer.
-    pub vm_constructor: RefCell<Option<(Rc<Function>, Rc<VmClosure>)>>,
     /// How the VM starts the declared fields of a new instance of this
     /// class ([`ConstructPlan`]): built on the first one, kept for the next.
     pub construct_plan: RefCell<Option<Rc<ConstructPlan>>>,
-    /// The environment a class the tree-walker defined evaluates its field
-    /// defaults that are not literals in — its methods' — with `this` the
-    /// new instance. `None` for a class without such defaults (and for one
-    /// the VM compiled, whose defaults are bytecode).
-    pub defaults_env: Option<Rc<RefCell<Environment>>>,
     /// Memo for [`Class::intercepts_new`]: always `Default::default()`
     /// outside this module.
     pub intercepts_new_memo: InterceptsNewMemo,
@@ -2553,8 +2539,6 @@ impl Default for Class {
             native_static_methods: HashMap::new(),
             native_methods: HashMap::new(),
             static_fields: Rc::new(RefCell::new(HashMap::new())),
-            fields: HashMap::new(),
-            constructor: None,
             nested_classes: Rc::new(RefCell::new(HashMap::new())),
             const_fields: RefCell::new(HashSet::new()),
             model_resolved_members: RefCell::new(None),
@@ -2570,9 +2554,7 @@ impl Default for Class {
             model_subclass_memo: Cell::new(None),
             value_object_memo: Cell::new(None),
             field_init: RefCell::new(None),
-            vm_constructor: RefCell::new(None),
             construct_plan: RefCell::new(None),
-            defaults_env: None,
             intercepts_new_memo: InterceptsNewMemo::default(),
             declared_fields: Rc::new(RefCell::new(Vec::new())),
             is_module: false,
@@ -2604,8 +2586,6 @@ impl Class {
         native_static_methods: HashMap<String, Rc<NativeFunction>>,
         native_methods: HashMap<String, Rc<NativeFunction>>,
         static_fields: Rc<RefCell<HashMap<String, Value>>>,
-        fields: HashMap<String, Option<Expr>>,
-        constructor: Option<Rc<Function>>,
         nested_classes: Rc<RefCell<HashMap<String, Rc<Class>>>>,
     ) -> Self {
         Self {
@@ -2616,8 +2596,6 @@ impl Class {
             native_static_methods,
             native_methods,
             static_fields,
-            fields,
-            constructor,
             nested_classes,
             const_fields: RefCell::new(HashSet::new()),
             model_resolved_members: RefCell::new(None),
@@ -2633,9 +2611,7 @@ impl Class {
             model_subclass_memo: Cell::new(None),
             value_object_memo: Cell::new(None),
             field_init: RefCell::new(None),
-            vm_constructor: RefCell::new(None),
             construct_plan: RefCell::new(None),
-            defaults_env: None,
             intercepts_new_memo: InterceptsNewMemo::default(),
             declared_fields: Rc::new(RefCell::new(Vec::new())),
             is_module: false,
@@ -2733,7 +2709,6 @@ impl Class {
             }
             if class.methods.borrow().contains_key(name)
                 || class.vm_methods.borrow().contains_key(name)
-                || class.fields.contains_key(name)
             {
                 return None;
             }
@@ -2909,34 +2884,6 @@ impl Class {
         self.superclass
             .as_ref()
             .and_then(|superclass| superclass.find_vm_static_method(name))
-    }
-
-    /// Find a constructor in this class or its superclass chain.
-    pub fn find_constructor(&self) -> Option<Rc<Function>> {
-        if let Some(ref ctor) = self.constructor {
-            return Some(ctor.clone());
-        }
-        if let Some(ref superclass) = self.superclass {
-            return superclass.find_constructor();
-        }
-        None
-    }
-
-    /// [`Self::find_constructor`], with the class that declares the
-    /// constructor. The VM runs a tree-walker constructor with that class on
-    /// its frame, so the `super(...)` inside it reaches *that* class's
-    /// superclass — the one the tree-walker binds as `__defining_superclass__`
-    /// where the class is declared — and not the instance's, or the
-    /// subclass's the search started from.
-    pub fn find_constructor_with_class(self: &Rc<Self>) -> Option<(Rc<Function>, Rc<Class>)> {
-        let mut current = self.clone();
-        loop {
-            if let Some(ctor) = current.constructor.clone() {
-                return Some((ctor, current));
-            }
-            let next = current.superclass.clone()?;
-            current = next;
-        }
     }
 
     /// The nearest tree-walker method `name` up the chain, with the class that
@@ -3392,12 +3339,11 @@ impl Class {
 
     /// How many instance fields a new instance starts with, at least: the
     /// ones this class and its ancestors declare, which both engines set
-    /// before any constructor runs. A class the tree-walker defined lists its
-    /// own in `fields` (and `declared_fields`), one the VM compiled in
-    /// `declared_fields` only. [`Instance::new`] sizes its field map with it,
-    /// so starting them never regrows the map.
+    /// before any constructor runs, listed in `declared_fields`.
+    /// [`Instance::new`] sizes its field map with it, so starting them never
+    /// regrows the map.
     pub fn declared_field_count(&self) -> usize {
-        let own = self.fields.len().max(self.declared_fields.borrow().len());
+        let own = self.declared_fields.borrow().len();
         own + self
             .superclass
             .as_deref()
@@ -3416,7 +3362,6 @@ impl Class {
             out.extend(class.methods.borrow().keys().cloned());
             out.extend(class.native_methods.keys().cloned());
             out.extend(class.vm_methods.borrow().keys().cloned());
-            out.extend(class.fields.keys().cloned());
             out.extend(class.declared_fields.borrow().iter().cloned());
             for module in class.included_modules.borrow().iter() {
                 out.extend(module.instance_member_names());
@@ -6256,16 +6201,12 @@ mod construction_tests {
 
     /// A new instance has room for every field its class and their
     /// ancestors declare: a construction sets all of them before any
-    /// constructor runs. A class the VM compiled lists its own in
-    /// `declared_fields` only; a model row passes its column count.
+    /// constructor runs, listed in `declared_fields`; a model row passes its
+    /// column count.
     #[test]
     fn a_new_instance_has_room_for_every_declared_field() {
         let parent = Rc::new(Class {
             name: "Parent".to_string(),
-            fields: ["a", "b", "c"]
-                .iter()
-                .map(|name| (name.to_string(), None))
-                .collect(),
             ..Default::default()
         });
         *parent.declared_fields.borrow_mut() = vec!["a".into(), "b".into(), "c".into()];

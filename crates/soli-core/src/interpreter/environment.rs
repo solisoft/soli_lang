@@ -846,9 +846,6 @@ fn collect_class_scopes(
     for func in class.static_methods.values() {
         add(func);
     }
-    if let Some(constructor) = &class.constructor {
-        add(constructor);
-    }
     if declared_here {
         owned.classes.push(class.clone());
     }

@@ -2317,8 +2317,6 @@ impl Model {
             native_static_methods,
             native_methods,
             static_fields: Rc::new(RefCell::new(HashMap::new())),
-            fields: HashMap::new(),
-            constructor: None,
             nested_classes: Rc::new(RefCell::new(HashMap::new())),
             ..Default::default()
         };

@@ -3074,23 +3074,9 @@ fn start_own_literal_defaults(
     class: &crate::interpreter::value::Class,
     instance: &mut crate::interpreter::value::Instance,
 ) {
-    if class.fields.is_empty() {
-        // A model the VM compiled keeps its starts in `field_init`, where a
-        // field without a literal default starts as `nil`.
-        if let Some(init) = class.field_init.borrow().as_ref() {
-            init.start_literals(instance);
-        }
-        return;
-    }
-    for name in declared_field_order(class) {
-        if let Some(value) = class
-            .fields
-            .get(&name)
-            .and_then(Option::as_ref)
-            .and_then(literal_value)
-        {
-            instance.set(name, value);
-        }
+    // A field without a literal default starts as `nil`.
+    if let Some(init) = class.field_init.borrow().as_ref() {
+        init.start_literals(instance);
     }
 }
 
@@ -3169,39 +3155,9 @@ fn start_own_declared_fields(
     class: &crate::interpreter::value::Class,
     instance: &mut crate::interpreter::value::Instance,
 ) {
-    // A class the VM compiled keeps its literal defaults here.
     if let Some(init) = class.field_init.borrow().as_ref() {
         init.start(instance);
-        return;
     }
-    for (name, default) in &class.fields {
-        let value = default
-            .as_ref()
-            .and_then(literal_value)
-            .unwrap_or(Value::Null);
-        instance.set(name.clone(), value);
-    }
-}
-
-/// The instance fields `class` itself declares, in declaration order, then
-/// any it lists without declaring them in order (sorted) — the order both
-/// engines start them and evaluate their defaults in.
-pub(crate) fn declared_field_order(class: &crate::interpreter::value::Class) -> Vec<String> {
-    let declared = class.declared_fields.borrow();
-    let mut names: Vec<String> = declared
-        .iter()
-        .filter(|name| class.fields.contains_key(*name))
-        .cloned()
-        .collect();
-    let mut rest: Vec<String> = class
-        .fields
-        .keys()
-        .filter(|name| !declared.contains(*name))
-        .cloned()
-        .collect();
-    rest.sort();
-    names.extend(rest);
-    names
 }
 
 /// Whether a field's default is a literal (see [`literal_value`]): a value
@@ -3267,11 +3223,11 @@ pub fn is_attribute_new(positional: &[Value], has_named: bool) -> bool {
     }
 }
 
-/// Whether `class` (or an ancestor) declares a constructor, on either
-/// engine: a class with one builds every `Klass.new(...)` through it, as
-/// `new Klass(...)` does — the attribute form is for classes without.
+/// Whether `class` (or an ancestor) declares a constructor: a class with
+/// one builds every `Klass.new(...)` through it, as `new Klass(...)` does —
+/// the attribute form is for classes without.
 pub fn has_constructor(class: &crate::interpreter::value::Class) -> bool {
-    class.has_vm_init() || class.find_constructor().is_some()
+    class.has_vm_init()
 }
 
 /// Whether `Klass.new(...)` on `class` is answered by the engines' call

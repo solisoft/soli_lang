@@ -16,8 +16,6 @@ pub fn register_hash_class(env: &mut Environment) {
         native_static_methods: HashMap::new(),
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::Hash),
         ..Default::default()
@@ -325,8 +323,6 @@ pub fn register_hash_class(env: &mut Environment) {
         native_static_methods: hash_static_methods,
         native_methods: hash_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         primitive: Some(crate::interpreter::value::PrimType::Hash),
         ..Default::default()

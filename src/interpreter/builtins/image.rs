@@ -945,8 +945,6 @@ fn build_image_class() -> Rc<Class> {
         native_static_methods: static_methods,
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };
@@ -1171,8 +1169,6 @@ fn build_image_plan_class() -> Rc<Class> {
         native_static_methods: HashMap::new(),
         native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

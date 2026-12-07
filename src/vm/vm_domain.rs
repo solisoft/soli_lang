@@ -94,37 +94,7 @@ impl Vm {
                         vm.call_closure_with_slots(ctor, slots, supplied, Some(defining))
                     })?;
                 }
-                None => match class.find_constructor_with_class() {
-                    // A constructor the tree-walker defined (a class loaded
-                    // from app files): compiled once for the class, and run
-                    // as the class that declares it, for the `super(...)` in
-                    // it.
-                    Some((ctor, defining)) => {
-                        let closure = self.compiled_constructor(&ctor, &defining, span)?;
-                        if named.is_empty() {
-                            let argc = positional.len();
-                            self.push(instance_val.clone());
-                            for value in positional {
-                                self.push(value);
-                            }
-                            self.run_to_completion(|vm| {
-                                vm.call_closure_in_class(closure, argc, span, Some(defining))
-                            })?;
-                        } else {
-                            let (slots, supplied) = super::vm_calls::bind_named_arguments(
-                                &closure.proto,
-                                positional,
-                                named,
-                                span,
-                            )?;
-                            self.push(instance_val.clone());
-                            self.run_to_completion(|vm| {
-                                vm.call_closure_with_slots(closure, slots, supplied, Some(defining))
-                            })?;
-                        }
-                    }
-                    None => bind_to_fields(&instance, positional, named, span)?,
-                },
+                None => bind_to_fields(&instance, positional, named, span)?,
             }
             domain::fill_declared_fields(&instance);
         }
@@ -251,12 +221,9 @@ impl Vm {
         span: Span,
     ) -> Result<(), RuntimeError> {
         let class = instance.borrow().class.clone();
-        let params: Option<Vec<String>> = match class.find_vm_init_with_class() {
-            Some((ctor, _)) => Some(ctor.proto.param_names.clone()),
-            None => class
-                .find_constructor()
-                .map(|ctor| ctor.params.iter().map(|p| p.name.clone()).collect()),
-        };
+        let params: Option<Vec<String>> = class
+            .find_vm_init_with_class()
+            .map(|(ctor, _)| ctor.proto.param_names.clone());
         let named = domain::with_arguments(&instance.borrow(), params.as_deref(), &changes)
             .map_err(|e| RuntimeError::new(e, span))?;
         let named = named

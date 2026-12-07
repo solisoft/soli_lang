@@ -1039,8 +1039,6 @@ fn build_spreadsheet_class() -> Rc<Class> {
         native_static_methods: static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

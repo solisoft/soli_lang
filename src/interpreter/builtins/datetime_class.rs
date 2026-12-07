@@ -860,8 +860,6 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
         native_static_methods: dt_static_methods,
         native_methods: dt_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     });
@@ -1016,8 +1014,6 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
         native_static_methods: dur_static_methods,
         native_methods: dur_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     });

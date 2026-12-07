@@ -17,8 +17,6 @@ pub fn register_set_class(env: &mut Environment) {
         native_static_methods: HashMap::new(),
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     });
@@ -55,8 +53,6 @@ pub fn register_set_class(env: &mut Environment) {
         native_static_methods: set_static_methods,
         native_methods: set_native_methods,
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     };

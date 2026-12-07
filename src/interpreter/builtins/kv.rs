@@ -1381,8 +1381,6 @@ pub fn register_kv_builtins(env: &mut Environment) {
         native_static_methods: kv_static_methods,
         native_methods: HashMap::new(),
         static_fields: Rc::new(RefCell::new(HashMap::new())),
-        fields: HashMap::new(),
-        constructor: None,
         nested_classes: Rc::new(RefCell::new(HashMap::new())),
         ..Default::default()
     });

@@ -1230,8 +1230,8 @@ fn instantiate_component_class(resolved_name: &str, data: &Value) -> Result<Opti
     // A declared field the caller did not pass reads as nil, not as an error.
     let mut declaring = Some(class.clone());
     while let Some(current) = declaring {
-        for field in current.fields.keys() {
-            instance.set(field.to_string(), Value::Null);
+        for field in current.declared_fields.borrow().iter() {
+            instance.set(field.clone(), Value::Null);
         }
         declaring = current.superclass.clone();
     }
