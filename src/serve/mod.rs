@@ -1412,6 +1412,10 @@ fn run_hyper_server_worker_pool(
     // Get routes in main thread and convert to worker-safe formats
     let routes = get_routes();
     let worker_routes = routes_to_worker_routes(&routes);
+    // `soli test` reports the share of these its e2e specs reached.
+    if crate::platform::env::var("SOLI_COVERAGE_ENABLED").is_ok() {
+        coverage::register_routes(&routes);
+    }
 
     // Receive tokio runtime handle from the tokio thread (blocks until available)
     let runtime_handle = runtime_handle_rx

@@ -592,6 +592,24 @@ src/models/user.sl           ▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░
 src/controllers/posts.sl     ▓▓▓▓▓▓░░░░░░░░░░░░░░░  78.5%
 ```
 
+### Route coverage
+
+When the specs call the app (`get("/posts")`, `post(...)`), the report also
+says what share of the app's routes they reached, and names the ones they did
+not — the first ten, every one with `--show-uncovered`:
+
+```
+Route coverage: 87.6% (438/500 routes reached by e2e specs)
+  Not reached:
+    GET /pricing        pages#pricing
+    GET /help/:slug     pages#help_article
+    … and 60 more (--show-uncovered lists them all)
+```
+
+A route counts as reached when a request matched it, whatever it answered (a
+404 from `Post.find` or a redirect to sign-in still reached it). A route is a
+pattern: `GET /posts/:id` is reached by `get("/posts/42")`.
+
 ### What a new app starts with
 
 `soli new` writes specs for the code it generates — the home controller, the

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- **Route coverage in `soli test`.** When the specs call the app, the coverage report says what share of its routes they reached (`Route coverage: 87.6% (438/500 routes reached by e2e specs)`) and names the routes they did not: the first ten, every one with `--show-uncovered`.
+
 ### Changed
 - **`soli serve` on a plain folder starts one worker** instead of one per CPU core: it runs no app code, and the extra workers only cost memory. `--workers N` or `SOLI_WORKERS` still sets the count; an app keeps its default.
 

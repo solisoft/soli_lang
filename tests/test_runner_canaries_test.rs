@@ -686,3 +686,36 @@ fn a_port_without_an_adapter_fails_its_spec() -> TestResult {
         Fails(reason),
     )])
 }
+
+/// With coverage on, a run that starts the test server says what share of the
+/// app's routes its e2e specs reached, and names the ones they did not.
+#[test]
+fn coverage_reports_the_routes_the_specs_reached() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), READS_ONLY_THE_RESPONSE)?;
+    add_controller(dir.path(), "    render_text(\"home\")")?;
+    fs::write(
+        dir.path().join("config/routes.sl"),
+        "get(\"/\", \"home#index\")\nget(\"/about\", \"home#about\")\n",
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .args(["test", "tests", "--coverage"])
+        .current_dir(dir.path())
+        .env_remove("SOLI_REQUIRE")
+        .env_remove("SOLI_REQUIRE_DB")
+        .env_remove("SOLI_TEST_SOLIDB_HOST")
+        .output()?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("Route coverage: 50.0% (1/2 routes reached by e2e specs)"),
+        "{text}"
+    );
+    let missed = text.split("Not reached:").nth(1).unwrap_or_default();
+    assert!(
+        missed.contains("GET /about") && missed.contains("home#about"),
+        "{text}"
+    );
+    assert!(!missed.contains("GET / "), "{text}");
+    Ok(())
+}

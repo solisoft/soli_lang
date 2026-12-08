@@ -1421,6 +1421,15 @@ src/controllers/posts.sl     ▓▓▓▓▓▓▓▓▓░░░░░░░░
             </div>
         </div>
 
+        <h3 class="text-xl font-semibold text-white mb-3" id="section-coverage-routes">Route coverage</h3>
+        <p class="text-gray-400 mb-4">When the specs call the app (<code>get("/posts")</code>, <code>post(...)</code>), the report also says what share of the app&rsquo;s routes they reached, and names the ones they did not &mdash; the first ten, every one with <code class="text-emerald-300">--show-uncovered</code>.</p>
+        <pre data-filename="Route coverage"><code class="language-text text-sm">Route coverage: 87.6% (438/500 routes reached by e2e specs)
+  Not reached:
+    GET /pricing        pages#pricing
+    GET /help/:slug     pages#help_article
+    … and 60 more (--show-uncovered lists them all)</code></pre>
+        <p class="text-gray-400 mb-12">A route counts as reached when a request matched it, whatever it answered (a 404 from <code>Post.find</code> or a redirect to sign-in still reached it). A route is a pattern: <code>GET /posts/:id</code> is reached by <code>get("/posts/42")</code>.</p>
+
         <h3 class="text-xl font-semibold text-white mb-3" id="section-coverage-new-app">What a new app starts with</h3>
         <p class="text-gray-400 mb-6"><code>soli new</code> writes specs for the code it generates &mdash; the home controller, the application helper and the sample <code>authenticate</code> middleware (and, with <code>--eui</code>, the counter component) &mdash; and <code>soli generate scaffold</code> a controller spec that creates its own records. A fresh app&rsquo;s first <code>soli test</code> covers 100% of its lines, scaffolds included. Without <code class="text-emerald-300">--coverage-min</code>, a report under 80% is marked &#10060; but the run still exits 0.</p>
 

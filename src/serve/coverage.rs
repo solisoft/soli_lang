@@ -7,7 +7,9 @@
 //! boot rather than per request, but it exists only so that this endpoint's
 //! answer counts the lines that were never hit as well as the ones that were.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 use bytes::Bytes;
 use hyper::{HeaderMap, Response, StatusCode};
@@ -81,6 +83,63 @@ fn coverage_request_authorized(expected: Option<&str>, provided: &str) -> bool {
     crate::interpreter::builtins::crypto::do_secure_compare(tok, provided)
 }
 
+/// The routes the app declares and how often each answered a request, kept
+/// only when the test runner asked for coverage: `soli test` reports the share
+/// of routes its e2e specs reached. A label is `GET /posts/:id`.
+struct RouteCoverage {
+    /// Every declared route, in table order, with its handler (`posts#show`).
+    all: Vec<(String, String)>,
+    hits: HashMap<String, u64>,
+}
+
+static ROUTE_COVERAGE: OnceLock<Mutex<RouteCoverage>> = OnceLock::new();
+
+/// The app's route table, at boot (coverage runs only).
+pub(super) fn register_routes(routes: &[crate::interpreter::builtins::server::Route]) {
+    let all = routes
+        .iter()
+        .map(|route| {
+            (
+                format!("{} {}", route.method, route.path_pattern),
+                route.handler_name.clone(),
+            )
+        })
+        .collect();
+    let table = RouteCoverage {
+        all,
+        hits: HashMap::new(),
+    };
+    if ROUTE_COVERAGE.set(Mutex::new(table)).is_err() {
+        // ignored: a second boot in one process keeps the first table
+    }
+}
+
+/// The route at `index` (as `find_route` returned it) answered a request.
+/// One atomic load when coverage is off.
+#[inline]
+pub(super) fn note_route(index: usize) {
+    let Some(table) = ROUTE_COVERAGE.get() else {
+        return;
+    };
+    let Some(label) = crate::interpreter::builtins::server::route_label(index) else {
+        return;
+    };
+    if let Ok(mut table) = table.lock() {
+        *table.hits.entry(label).or_insert(0) += 1;
+    }
+}
+
+/// `{"all": [[label, handler], …], "hits": {label: n}}`, or `null`.
+fn routes_json() -> serde_json::Value {
+    let Some(table) = ROUTE_COVERAGE.get() else {
+        return serde_json::Value::Null;
+    };
+    let Ok(table) = table.lock() else {
+        return serde_json::Value::Null;
+    };
+    serde_json::json!({ "all": table.all, "hits": table.hits })
+}
+
 /// Build a JSON response that enumerates every recorded line hit on the
 /// server-side global coverage tracker. Consumed by the test runner right
 /// before it kills the subprocess so the parent process can merge the data
@@ -118,7 +177,9 @@ fn coverage_dump_json() -> String {
         }
         out.push_str("]}");
     }
-    out.push_str("]}");
+    out.push_str("],\"routes\":");
+    out.push_str(&routes_json().to_string());
+    out.push('}');
     out
 }
 

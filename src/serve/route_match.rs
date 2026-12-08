@@ -84,6 +84,7 @@ pub(super) fn resolve(
     // The pattern answered, whatever the action turns out to be: usage is
     // counted per route pattern, never per raw path.
     super::usage::note_route(route_index);
+    super::coverage::note_route(route_index);
 
     // Expand wildcard action pattern (e.g., "docs#*" → "docs#routing")
     // Skip expansion entirely when handler doesn't use wildcards (common case)

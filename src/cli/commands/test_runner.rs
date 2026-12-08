@@ -1729,6 +1729,11 @@ pub fn run_test(
         // global tracker). Merge those hits into the parent tracker so
         // they show up in the combined report. Do this BEFORE killing the
         // child via ChildGuard::drop.
+        // Routes the app declares and how often the e2e specs reached each,
+        // summed over every worker's test server.
+        let mut route_table: Vec<(String, String)> = Vec::new();
+        let mut route_hits: std::collections::HashMap<String, u64> =
+            std::collections::HashMap::new();
         if needs_test_server {
             if let Some(ref tracker_rc) = tracker {
                 for env in &worker_envs {
@@ -1762,10 +1767,17 @@ pub fn run_test(
                                 .map_err(|e| format!("malformed JSON: {}", e))
                         })
                         .and_then(|json| {
-                            json.get("files")
+                            let files = json
+                                .get("files")
                                 .and_then(|v| v.as_array())
                                 .cloned()
-                                .ok_or_else(|| "no \"files\" in the dump".to_string())
+                                .ok_or_else(|| "no \"files\" in the dump".to_string())?;
+                            merge_route_coverage(
+                                json.get("routes"),
+                                &mut route_table,
+                                &mut route_hits,
+                            );
+                            Ok(files)
                         });
                     let files = match dump {
                         Ok(files) => files,
@@ -1803,6 +1815,7 @@ pub fn run_test(
                 }
             }
         }
+        print_route_coverage(&route_table, &route_hits, show_uncovered);
         if let Some(ref tracker_rc) = tracker {
             let coverage = tracker_rc.lock().unwrap().get_aggregated_coverage();
 
@@ -3596,6 +3609,87 @@ fn print_failure_frame(frames: &[(String, String)], failure: &str, indent: &str)
             println!("{indent}{line}");
         }
     }
+}
+
+/// Fold one test server's `"routes"` dump (`{"all": [[label, handler], …],
+/// "hits": {label: n}}`) into the run's: every server holds the same table.
+fn merge_route_coverage(
+    dump: Option<&serde_json::Value>,
+    table: &mut Vec<(String, String)>,
+    hits: &mut std::collections::HashMap<String, u64>,
+) {
+    let Some(dump) = dump else {
+        return;
+    };
+    if table.is_empty() {
+        if let Some(all) = dump.get("all").and_then(|v| v.as_array()) {
+            for entry in all {
+                let label = entry.get(0).and_then(|v| v.as_str());
+                let handler = entry.get(1).and_then(|v| v.as_str());
+                if let (Some(label), Some(handler)) = (label, handler) {
+                    table.push((label.to_string(), handler.to_string()));
+                }
+            }
+        }
+    }
+    if let Some(counts) = dump.get("hits").and_then(|v| v.as_object()) {
+        for (label, count) in counts {
+            *hits.entry(label.clone()).or_insert(0) += count.as_u64().unwrap_or(0);
+        }
+    }
+}
+
+/// The share of the app's routes the e2e specs reached, and the ones they
+/// did not (the first ten, every one with `--show-uncovered`).
+fn print_route_coverage(
+    table: &[(String, String)],
+    hits: &std::collections::HashMap<String, u64>,
+    show_all: bool,
+) {
+    if table.is_empty() {
+        return;
+    }
+    let missed: Vec<&(String, String)> = table
+        .iter()
+        .filter(|(label, _)| hits.get(label).copied().unwrap_or(0) == 0)
+        .collect();
+    let covered = table.len() - missed.len();
+    println!(
+        "\nRoute coverage: {:.1}% ({}/{} routes reached by e2e specs)",
+        route_coverage_percent(covered, table.len()),
+        covered,
+        table.len()
+    );
+    if missed.is_empty() {
+        return;
+    }
+    let width = missed
+        .iter()
+        .map(|(label, _)| label.len())
+        .max()
+        .unwrap_or(0);
+    let shown = if show_all {
+        missed.len()
+    } else {
+        missed.len().min(10)
+    };
+    println!("  Not reached:");
+    for (label, handler) in &missed[..shown] {
+        println!("    {label:<width$}  {handler}");
+    }
+    if shown < missed.len() {
+        println!(
+            "    … and {} more (--show-uncovered lists them all)",
+            missed.len() - shown
+        );
+    }
+}
+
+fn route_coverage_percent(covered: usize, total: usize) -> f64 {
+    if total == 0 {
+        return 100.0;
+    }
+    covered as f64 * 100.0 / total as f64
 }
 
 #[cfg(test)]
