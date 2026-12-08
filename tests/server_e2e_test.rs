@@ -3378,3 +3378,38 @@ end
         assert!(body.contains(&expected), "{expected} in {body}");
     }
 }
+
+/// `soli serve` on a plain folder (Markdown, files) opens no database: it
+/// used to log in to SoliDB at boot all the same and print "JWT login failed"
+/// whenever none answered. The SoliDB named here is unreachable, so a login
+/// attempt would say so.
+#[test]
+fn a_plain_folder_is_served_without_logging_in_to_solidb() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(root.join("ping.md"), "# pong\n").expect("write ping.md");
+    let stderr_path = root.join("stderr.log");
+    let port = pick_port();
+    let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_soli")))
+        .arg("serve")
+        .arg(root)
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--workers")
+        .arg("1")
+        .env("SOLIDB_HOST", "http://127.0.0.1:1")
+        .env("SOLIDB_USERNAME", "admin")
+        .env("SOLIDB_PASSWORD", "admin")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&stderr_path).expect("stderr file"))
+        .spawn()
+        .expect("spawn soli serve");
+    let server = ServerProcess { child, port };
+    server.wait_ready();
+    let body = body_string(ureq::get(&server.url("/ping")).call().expect("GET /ping"));
+    assert!(body.contains("pong"), "{body}");
+    drop(server);
+
+    let log = std::fs::read_to_string(&stderr_path).expect("server stderr");
+    assert!(!log.contains("JWT login"), "{log}");
+}

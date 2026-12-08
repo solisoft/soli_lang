@@ -1585,17 +1585,25 @@ fn run_hyper_server_worker_pool(
     // liveness 200 and switching traffic into the cold-connection window.
     crate::interpreter::builtins::session::spawn_session_readiness_probe(runtime_handle.clone());
 
+    // A plain directory (`serve_folder_as_files`) has no database: nothing to
+    // keep warm, no SoliDB to log in to. It logged in all the same, and a
+    // folder of Markdown printed "JWT login failed" at boot whenever no SoliDB
+    // answered on the loopback default.
+    let app_mode = files::files_root().is_none();
+
     // Keep that session connection warm. The readiness probe above performs
     // the one-shot boot warm; on a quiet server a network-backed session
     // store's pooled connection still idles out between requests (the model DB
     // keep-warm below only pings the model host), so the next request pays a
     // cold reconnect — surfacing as intermittent latency spikes on trivial
     // routes like a `/session/ping` heartbeat. No-op for in-memory/disk.
-    crate::interpreter::builtins::session::spawn_session_keep_warm(runtime_handle.clone());
+    if app_mode {
+        crate::interpreter::builtins::session::spawn_session_keep_warm(runtime_handle.clone());
 
-    // Login to SoliDB once to get a JWT token (uses ureq, no tokio needed).
-    // Must be after .env loading and DB config init.
-    crate::interpreter::builtins::model::core::init_jwt_token();
+        // Login to SoliDB once to get a JWT token (uses ureq, no tokio needed).
+        // Must be after .env loading and DB config init.
+        crate::interpreter::builtins::model::core::init_jwt_token();
+    }
 
     // Keep the model-DB connection pool warm. Pooled connections idle out
     // after `SOLI_DB_POOL_IDLE_SECS` (default 90s); on a quiet server the
@@ -1609,7 +1617,7 @@ fn run_hyper_server_worker_pool(
     let db_configured = crate::platform::env::var("SOLIDB_HOST").is_ok()
         || crate::platform::env::var("SOLIDB_USERNAME").is_ok()
         || crate::platform::env::var("SOLIDB_API_KEY").is_ok();
-    if db_configured {
+    if app_mode && db_configured {
         crate::interpreter::builtins::model::db_config::spawn_db_keep_warm(&runtime_handle);
     }
 

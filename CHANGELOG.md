@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`soli serve` on a plain folder (Markdown, files) no longer logs in to SoliDB.** It printed `Warning: JWT login failed` at boot when no SoliDB answered; a folder that is not an app opens no database.
+
 ## [3.2.4] - 2026-12-08
 
 ### Fixed
