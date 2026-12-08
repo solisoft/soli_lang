@@ -49,6 +49,7 @@
         <a href="#databases">Databases</a>
         <a href="#liveview">LiveView</a>
         <a href="#benchmarks">Benchmarks</a>
+        <a href="/docs/blog">Blog</a>
         <a href="/docs/getting-started/comparison">vs Rails</a>
       </nav>
       <div class="nav-actions">
@@ -66,6 +67,7 @@
       <a href="#databases" onclick="closeHomeMenu()">Databases</a>
       <a href="#liveview" onclick="closeHomeMenu()">LiveView</a>
       <a href="#benchmarks" onclick="closeHomeMenu()">Benchmarks</a>
+      <a href="/docs/blog" onclick="closeHomeMenu()">Blog</a>
       <a href="/ai" onclick="closeHomeMenu()">Built for AI</a>
       <a href="/docs/getting-started/comparison" onclick="closeHomeMenu()">vs Rails</a>
       <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener">GitHub</a>
