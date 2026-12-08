@@ -15,7 +15,6 @@
                 <a href="/ai">AI</a>
                 <a href="/demos">Demos</a>
                 <a href="/docs/getting-started/benchmarks">Benchmarks</a>
-                <a href="/docs/getting-started/comparison">vs Rails</a>
                 <a href="/docs/getting-started/changelog">Changelog</a>
                 <a href="/docs/blog">Blog</a>
             </div>
@@ -47,7 +46,6 @@
             <a href="/ai">AI</a>
             <a href="/demos">Demos</a>
             <a href="/docs/getting-started/benchmarks">Benchmarks</a>
-            <a href="/docs/getting-started/comparison">vs Rails</a>
             <a href="/docs/getting-started/changelog">Changelog</a>
             <a href="/docs/blog">Blog</a>
             <button type="button" onclick="openSearchModal()">Search</button>
