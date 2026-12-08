@@ -26,6 +26,10 @@
             <li><strong class="text-white"><code class="text-cyan-400">soli generate feature billing/pay_invoice</code></strong> writes a feature slice to start from: the use case (<code class="text-cyan-400">Billing::PayInvoice.call</code>), its controller (<code class="text-cyan-400">POST /billing/pay_invoice</code>) and its spec, and adds the route to <code class="text-cyan-400">config/routes.sl</code>. <a class="text-cyan-400" href="/docs/getting-started/introduction#feature-slices">Feature slices</a></li>
             <li><strong class="text-white"><code class="text-cyan-400">/__soli/tests</code> lists the slices&rsquo; specs</strong>, and a slice&rsquo;s feature page shows its files and the routes to its controller.</li>
         </ul>
+        <h3 id="unreleased-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">The production error log names where an action failed again</strong>: since actions run on the VM, a failing action was logged with <code class="text-cyan-400">&lt;no stack frames captured&gt;</code>. The log and the <code class="text-cyan-400">--dev</code> error page now show <code class="text-cyan-400">LogController#boom at app/controllers/log_controller.sl:4</code>, under <code class="text-cyan-400">soli serve</code> and on the edge.</li>
+        </ul>
     </section>
 
     <section id="v3-2-0" class="mb-16 scroll-mt-24">

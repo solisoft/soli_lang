@@ -5269,13 +5269,18 @@ fn call_oop_controller_action(
 
     // Call the action method on the class
     // For OOP controllers, the method is inside the class, not in the global environment
-    let action_result = call_class_method(
+    let mut failure_context: FailureContext = None;
+    let action_result = call_class_method_traced(
         vm.as_deref_mut(),
         &class_rc,
         &controller_instance,
         action_name,
         request_hash,
-    );
+    )
+    .map_err(|(err, context)| {
+        failure_context = context;
+        err
+    });
 
     // If the action succeeded but its return value isn't a response hash, try the
     // auto-render path. A template-not-found falls through to raw value serialization;
@@ -5316,14 +5321,19 @@ fn call_oop_controller_action(
             if let Some(resp) = raised_response(&e) {
                 resp
             } else {
-                let stack_trace: Vec<String> = e
-                    .breakpoint_stack_trace()
-                    .map(|st| st.to_vec())
-                    .unwrap_or_else(|| interpreter.get_stack_trace());
-                let env_json: Option<String> = e
-                    .breakpoint_env_json()
-                    .map(|s| s.to_string())
-                    .or_else(|| Some(interpreter.serialize_environment_for_debug()));
+                // What the VM held when the action raised; a failure of the
+                // auto-render that follows has no VM frames of its own.
+                let (stack_trace, env_json) = match failure_context.take() {
+                    Some((stack, env)) => (stack, Some(env)),
+                    None => (
+                        e.breakpoint_stack_trace()
+                            .map(|st| st.to_vec())
+                            .unwrap_or_else(|| interpreter.get_stack_trace()),
+                        e.breakpoint_env_json()
+                            .map(|s| s.to_string())
+                            .or_else(|| Some(interpreter.serialize_environment_for_debug())),
+                    ),
+                };
                 let request_id = Uuid::new_v4().to_string();
                 error_response::handler_failure(
                     dev_mode,
@@ -5356,6 +5366,7 @@ fn call_oop_controller_action(
 }
 
 /// Call a method on a class instance.
+#[cfg(test)]
 fn call_class_method(
     vm: Option<&mut crate::vm::Vm>,
     class: &Rc<crate::interpreter::value::Class>,
@@ -5363,41 +5374,80 @@ fn call_class_method(
     method_name: &str,
     request_hash: &Value,
 ) -> Result<Value, RuntimeError> {
+    call_class_method_traced(vm, class, instance, method_name, request_hash).map_err(|(e, _)| e)
+}
+
+/// The stack (`Class#method at file:line`, innermost first) and the locals
+/// of a failed action, read from the VM before it is reset.
+type FailureContext = Option<(Vec<String>, String)>;
+
+/// [`call_class_method`], and on failure what the VM held when the action
+/// raised: the production log and the dev page show where it failed. Read
+/// after `vm.reset()` it was gone, and every failing action was logged with
+/// `<no stack frames captured>` (#1304).
+fn call_class_method_traced(
+    vm: Option<&mut crate::vm::Vm>,
+    class: &Rc<crate::interpreter::value::Class>,
+    instance: &Value,
+    method_name: &str,
+    request_hash: &Value,
+) -> Result<Value, (RuntimeError, FailureContext)> {
     // A method the VM built (an app file loaded on the VM) runs there: it
     // has no tree-walker body to fall back on.
     if let Some((closure, defining)) = class.find_vm_method_first(method_name) {
         let Some(vm) = vm else {
-            return Err(RuntimeError::General {
-                message: format!(
-                    "{}#{}: a method compiled for the VM needs a worker VM",
-                    class.name, method_name
-                ),
-                span: Span::default(),
-            });
+            return Err((
+                RuntimeError::General {
+                    message: format!(
+                        "{}#{}: a method compiled for the VM needs a worker VM",
+                        class.name, method_name
+                    ),
+                    span: Span::default(),
+                },
+                None,
+            ));
         };
         crate::interpreter::builtins::model::crud::clear_durable_commit();
         let Value::Instance(receiver) = instance else {
-            return Err(RuntimeError::General {
-                message: format!("{}#{}: no controller instance", class.name, method_name),
-                span: Span::default(),
-            });
+            return Err((
+                RuntimeError::General {
+                    message: format!("{}#{}: no controller instance", class.name, method_name),
+                    span: Span::default(),
+                },
+                None,
+            ));
         };
         let args = if closure.proto.param_names.is_empty() {
             Vec::new()
         } else {
             vec![request_hash.clone()]
         };
-        let result = vm.call_vm_method(closure, defining, receiver.clone(), args);
+        let result = vm
+            .call_vm_method(closure, defining, receiver.clone(), args)
+            .map_err(|err| {
+                let stack = err
+                    .breakpoint_stack_trace()
+                    .map(|st| st.to_vec())
+                    .unwrap_or_else(|| vm.debug_stack_trace());
+                let env = err
+                    .breakpoint_env_json()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| vm.serialize_environment_for_debug());
+                (err, Some((stack, env)))
+            });
         vm.reset();
         return result;
     }
-    Err(RuntimeError::General {
-        message: format!(
-            "Method '{}' not found in class '{}'",
-            method_name, class.name
-        ),
-        span: Span::default(),
-    })
+    Err((
+        RuntimeError::General {
+            message: format!(
+                "Method '{}' not found in class '{}'",
+                method_name, class.name
+            ),
+            span: Span::default(),
+        },
+        None,
+    ))
 }
 
 /// Get a field from a hash value. Uses a borrowed `StrKey` so a serve-path

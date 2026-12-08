@@ -195,20 +195,30 @@ impl Vm {
         serde_json::Value::Object(map).to_string()
     }
 
-    /// Stack frames formatted for `debug()` / dev error pages, innermost first.
+    /// Stack frames formatted for `debug()` / dev error pages and the
+    /// production error log, innermost first. A method's frame is named with
+    /// the class defining it (`LogController#boom`), as the tree-walker named
+    /// it: a bare `boom` does not say which controller failed.
     pub(crate) fn debug_stack_trace(&self) -> Vec<String> {
         let line = self.current_span().line;
         let frames = self.debugger_frames(line);
         frames
             .into_iter()
+            .zip(self.frames.iter())
             .rev()
-            .map(|f| {
+            .map(|(f, frame)| {
                 let file = if f.file.is_empty() {
                     "unknown"
                 } else {
                     f.file.as_str()
                 };
-                format!("{} at {}:{}", f.name, file, f.line)
+                let name = match &frame.class {
+                    Some(class) if !f.name.starts_with('<') => {
+                        format!("{}#{}", class.name, f.name)
+                    }
+                    _ => f.name.clone(),
+                };
+                format!("{} at {}:{}", name, file, f.line)
             })
             .collect()
     }

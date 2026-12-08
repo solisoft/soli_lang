@@ -490,3 +490,37 @@ fn a_bare_hook_then_hooks_for_some_actions_load_and_serve() {
         Value::String("listed".into())
     );
 }
+
+/// #1304: a failed action is reported with the frame it failed in, named by
+/// its controller — read from the VM before the worker resets it. The production log printed `<no stack frames captured>`
+/// for every failing action once actions ran on the VM.
+#[test]
+fn a_failed_action_keeps_its_frame() -> Result<(), String> {
+    let mut app = ServedApp::load(
+        r#"
+class LogController < Controller
+  def boom
+    reason = "the action is broken"
+    throw reason
+  end
+end
+"#,
+    );
+    let class = match app.interpreter.environment.borrow().get("LogController") {
+        Some(Value::Class(class)) => class,
+        other => return Err(format!("LogController is not a class: {other:?}")),
+    };
+    let instance = Value::Instance(Rc::new(RefCell::new(Instance::new(class.clone()))));
+    let request = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
+    let Err((err, context)) =
+        super::call_class_method_traced(Some(&mut app.vm), &class, &instance, "boom", &request)
+    else {
+        return Err("the action raised nothing".to_string());
+    };
+    assert!(err.to_string().contains("the action is broken"), "{err}");
+    let (stack, _env) = context.ok_or("no context captured")?;
+    let top = stack.first().ok_or("no frame captured")?;
+    assert!(top.starts_with("LogController#boom at "), "{stack:?}");
+    assert!(top.ends_with(":5"), "{stack:?}");
+    Ok(())
+}
