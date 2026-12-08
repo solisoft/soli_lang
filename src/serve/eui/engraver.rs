@@ -107,8 +107,8 @@ pub struct Pin {
 
 /// The engraver this Soli downloads.
 pub const PINNED: Pin = Pin {
-    tag: "engraver-PENDING",
-    sha256: "PENDING",
+    tag: "engraver-ae1e3ba",
+    sha256: "ae8a760a97bfb3642daff85085856b30c26e171324a1db7d7ba15def30e27386",
 };
 
 /// Where eui publishes it; `SOLI_ENGRAVER_BASE_URL` names a mirror (the
