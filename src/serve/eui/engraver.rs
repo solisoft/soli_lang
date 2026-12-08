@@ -544,13 +544,13 @@ mod tests {
     }
 
     #[test]
-    fn eui_score_parse_says_a_module_before_parse_cannot_read_a_source_back() {
-        // The docs site's module (eui 372e1ac) predates the door's `parse`.
-        let src = crate::interpreter::value::Value::String("{ c'4 }".into());
-        let err = crate::serve::eui::score::parse(&[src])
-            .err()
-            .unwrap_or_default();
-        assert!(err.contains("cannot read a source back"), "{err}");
+    fn eui_score_parse_reads_a_source_back_with_the_docs_sites_module() -> Res {
+        // The docs site's module (eui ae1e3ba) has the door's `parse`.
+        let src = crate::interpreter::value::Value::String("{ c'4 d'8 }".into());
+        let read = crate::serve::eui::score::parse(&[src])?;
+        let text = format!("{read:?}");
+        assert!(text.contains("staves"), "{text}");
+        Ok(())
     }
 
     #[test]
