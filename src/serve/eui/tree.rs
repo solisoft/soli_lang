@@ -1325,6 +1325,9 @@ impl Encoder {
     /// 9 or 10, whose engraver would refuse it: the engraver's `protocol` says
     /// which client a source needs, and an older one is sent the picture.
     fn score_for_protocol(&mut self, node: TNode) -> Result<TNode, String> {
+        if node.kind == NodeKind::Math {
+            return self.math_for_protocol(node);
+        }
         if node.kind != NodeKind::Score || self.protocol() >= 11 {
             return Ok(node);
         }
@@ -1414,6 +1417,64 @@ impl Encoder {
             column.children.push(Child::Fresh(canvas));
         }
         Ok(column)
+    }
+
+    /// EUI 03 §1.5: a `math` is the source, typeset by the client — from
+    /// protocol 12. A session below it is sent the same formula as a canvas
+    /// of the paths the engraver module's `eui-math` sets here, `width` ×
+    /// (`height` + `depth`) px, in `colour`. Without a `size` it is set at
+    /// 16 px, the body size: an older client cannot say what its node's
+    /// font is. A source the engine refuses takes no room, as a client
+    /// gives it none (the catalogue's `math()` throws it before it is sent).
+    fn math_for_protocol(&mut self, node: TNode) -> Result<TNode, String> {
+        if self.protocol() >= 12 {
+            return Ok(node);
+        }
+        let prop = |enc: &mut Self, name: &str| -> Option<WireValue> {
+            let atom = enc.atom(name);
+            node.props
+                .iter()
+                .find(|(a, _)| *a == atom)
+                .map(|(_, v)| v.clone())
+        };
+        let src = match prop(self, "src") {
+            Some(WireValue::Str(s)) => s,
+            _ => String::new(),
+        };
+        let display = matches!(prop(self, "display"), Some(WireValue::Bool(true)));
+        let size = match prop(self, "size") {
+            Some(WireValue::Int(n)) => n as f64,
+            Some(WireValue::Float(f)) => f,
+            _ => 16.0,
+        };
+        let ink = prop(self, "colour").unwrap_or(WireValue::Str("text.default".into()));
+        let set = super::engraver::call(&serde_json::json!({
+            "fn": "math", "src": src, "display": display, "size": size,
+        }))?;
+        let mut canvas = node;
+        canvas.props.clear();
+        if set.get("error").is_some() {
+            canvas.kind = NodeKind::Box;
+            return Ok(canvas);
+        }
+        let dim = |k: &str| {
+            set.get(k)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0)
+        };
+        let px = |v: f64| {
+            eui_proto::Dim::Px(u16::try_from(v.ceil().max(0.0) as i64).unwrap_or(u16::MAX))
+        };
+        canvas.kind = NodeKind::Canvas;
+        canvas.style = self.style(StyleRecord {
+            width: px(dim("width")),
+            height: px(dim("height") + dim("depth")),
+            ..StyleRecord::default()
+        });
+        let paths = score_band_paths(&set, &ink, None, None);
+        let paths_atom = self.atom("paths");
+        canvas.props.push((paths_atom, WireValue::List(paths)));
+        Ok(canvas)
     }
 
     /// The width a style id gives a node, when it gives one in pixels.
@@ -2089,6 +2150,7 @@ fn kind_of(name: &str) -> Result<NodeKind, String> {
         "video" => NodeKind::Video,
         "scene" => NodeKind::Scene,
         "score" => NodeKind::Score,
+        "math" => NodeKind::Math,
         other => return Err(format!("EUI: unknown node kind '{other}'")),
     })
 }
@@ -3402,6 +3464,63 @@ mod tests {
             vec![NodeKind::Score],
             "the old subset is still the client's to engrave"
         );
+    }
+
+    /// EUI 03 §1.5 and 09 §14: a `math` goes as its source to a session of
+    /// 12, and to an older one as a canvas of the formula's paths, the size
+    /// of its ink box, in its colour. A refused source takes no room.
+    #[test]
+    fn a_math_is_sent_as_a_canvas_before_12() -> Result<(), String> {
+        let view = json!({"k": "math", "p": {"src": "\\frac{a}{b}", "display": true, "size": 20, "colour": "accent.base"}});
+        let mount =
+            |protocol: u32, view: &serde_json::Value| -> Result<eui_proto::Subtree, String> {
+                let mut enc = Encoder::default();
+                enc.set_protocol(protocol);
+                enc.render(view, false)?
+                    .into_iter()
+                    .flat_map(|b| b.ops)
+                    .find_map(|op| match op {
+                        Op::Mount(t) => Some(t),
+                        _ => None,
+                    })
+                    .ok_or_else(|| "no mount".to_string())
+            };
+        let new = mount(12, &view)?;
+        assert_eq!(
+            new.nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
+            vec![NodeKind::Math],
+            "12 typesets it"
+        );
+        assert_eq!(
+            new.props.len(),
+            4,
+            "the source and its three props, and no paths"
+        );
+        let old = mount(11, &view)?;
+        assert_eq!(
+            old.nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
+            vec![NodeKind::Canvas],
+            "11 is sent the picture"
+        );
+        let [(_, WireValue::List(paths))] = old.props.as_slice() else {
+            return Err(format!("one paths prop: {:?}", old.props));
+        };
+        assert!(paths.len() >= 3, "a, b and the bar: {paths:?}");
+        assert!(
+            paths.iter().all(|p| matches!(p, WireValue::List(v) if v.get(1) == Some(&WireValue::Str("accent.base".into())))),
+            "each path in the formula's colour"
+        );
+        assert!(
+            paths.iter().any(|p| matches!(p, WireValue::List(v) if v.first() == Some(&WireValue::Int(1)) && v.len() == 7)),
+            "the bar is a rectangle with its radius"
+        );
+        let refused = mount(11, &json!({"k": "math", "p": {"src": "\\foo"}}))?;
+        assert_eq!(
+            refused.nodes.iter().map(|n| n.kind).collect::<Vec<_>>(),
+            vec![NodeKind::Box]
+        );
+        assert!(refused.props.is_empty());
+        Ok(())
     }
 
     #[test]

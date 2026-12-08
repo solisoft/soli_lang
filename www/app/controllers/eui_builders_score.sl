@@ -120,14 +120,19 @@ end
 
 # A formula (spec 03 §1.5), in the subset of LaTeX the engraver module's math
 # engine reads: `\frac{a}{b}`, `x^2_i`, `\sqrt[3]{x}`, `\sum_{k=0}^n`,
-# `\left( … \right)`, `\begin{pmatrix} … \end{pmatrix}`, `\text{…}`. Drawn
-# as one canvas in `colour`, so every client shows it. `opts`: `display`
-# (a block, with limits above and below a sum), `size` (the em in px, 16),
-# `colour`. A source outside the subset is thrown: "math: unknown command
-# \foo (at character 12)".
+# `\left( … \right)`, `\begin{pmatrix} … \end{pmatrix}`, `\text{…}`. A
+# `math` node: a client of protocol 12 typesets it, and an older one is sent
+# the same paths as a canvas by the server. `opts`: `display` (a block, with
+# limits above and below a sum), `size` (the em in px; absent, the node's
+# font size, 16 for an older client), `colour`. A source outside the subset
+# is thrown here, before it is sent: "math: unknown command \foo (at
+# character 12)".
 def math(src, opts = {})
-  set = math_set(src, opts)
-  canvas(int(Math.ceil(set["width"])), int(Math.ceil(set["height"] + set["depth"])), set["paths"])
+  math_set(src, opts)
+  props = {"src": src, "display": opts["display"] ?? false}
+  props["size"] = opts["size"] unless opts["size"].nil?
+  props["colour"] = opts["colour"] unless opts["colour"].nil?
+  {"k": "math", "p": props}
 end
 
 # The same formula as SVG, for a PDF: `{svg, width, height, depth}` in pt at

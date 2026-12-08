@@ -684,7 +684,9 @@ here, as an older one is, and a source of the old subset still goes as itself.
 ## Formulas
 
 `math(src, opts)` sets a formula written in a subset of LaTeX, without `$`
-delimiters, and draws it as one canvas, so every client shows it:
+delimiters. It answers a `math` node: a client of EUI protocol 12 typesets
+the formula itself from the source, and an older one is sent the same paths
+as a canvas by the server, so every client shows it:
 
 ```soli
 math("\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}", {"display": true, "size": 20})
@@ -693,7 +695,7 @@ math("\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}", {"display": true
 | Option | Default | Meaning |
 |---|---|---|
 | `display` | `false` | Set as a block: full-size fractions, limits above and below `\sum` and `\lim` |
-| `size` | `16` | The em, in px |
+| `size` | the node's font size | The em, in px; an older client is sent 16 |
 | `colour` | `text.default` | The ink, a role, so the formula follows the theme |
 
 The engine is eui's `eui-math`, run by the same WebAssembly module as the
@@ -720,8 +722,11 @@ SVG paths in pt (`size`, default 12), its baseline `height` from the top. A
 PDF template sets it on the baseline of its paragraph or as a block, and stays
 vector.
 
-The spec names a `math` node the client typesets itself from the source
-(03 §1.5, a draft): until a client ships it, `math()` sends the paths.
+The node is the formula's ink box and reports its baseline, so a `row`
+aligned on baselines sets a formula in a line of text (EUI 03 §1.5). A
+view can also write it as `{"k": "math", "p": {"src": "…"}}`; `math()`
+checks the source on the server first, so a refusal is thrown and never
+sent.
 
 ## Dev bar
 
