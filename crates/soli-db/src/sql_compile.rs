@@ -191,6 +191,7 @@ pub enum ListOp {
 
 impl ListOp {
     /// How many times MySQL's statement binds the value (before the key).
+    #[cfg(feature = "mysql")]
     pub(crate) fn mysql_value_binds(self) -> usize {
         match self {
             ListOp::Push | ListOp::Pull => 1,
@@ -414,6 +415,7 @@ impl Dialect {
     }
 
     /// The list a MySQL [`Dialect::list_op_sql`] wrote, bound to the key.
+    #[cfg(feature = "mysql")]
     pub(crate) fn list_read_sql(self, table_q: &str, field: &str) -> String {
         format!(
             "SELECT JSON_EXTRACT(doc, '$.{field}') FROM {table_q} WHERE _key = ? \
