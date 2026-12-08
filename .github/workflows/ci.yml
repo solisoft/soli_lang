@@ -657,9 +657,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # A re-run of a failed tag finds its draft already there.
+        #
+        # The notes are the version's section of CHANGELOG.md. `--generate-notes`
+        # alone lists merged pull requests, and this repository pushes to main:
+        # every release through 3.2.0 was published with nothing but the
+        # compare link. A tag whose version has no section stops here.
         run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            index($0, "## [" v "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::CHANGELOG.md has no section for $version (## [$version] - date)"
+            exit 1
+          fi
+          slug="v${version//./-}"
+          {
+            echo "[Changelog on the site](https://soli.solisoft.net/docs/getting-started/changelog#$slug)"
+            echo
+            cat notes.md
+          } > body.md
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --draft --generate-notes
+            || gh release create "$GITHUB_REF_NAME" --draft --notes-file body.md --generate-notes
 
   release:
     # The gate. Tag releases wait for the full set, not just test/clippy/fmt:
