@@ -256,3 +256,42 @@ pub fn parse(args: &[Value]) -> Result<Value, String> {
     }
     json_to_value(answer)
 }
+
+/// `eui_math(src, opts)`: a formula typeset by the engraver module's math
+/// engine (eui-math, #1261). `opts`: `display` (a block, or within a line),
+/// `size` (the em, in px or pt), `colour` (the ink of its paths). Answers
+/// `{width, height, depth, paths, svg}` — the baseline `height` from the
+/// top, the paths as a canvas takes them, the SVG for a PDF — or
+/// `{error: "math: … (at character N)"}`.
+pub fn math(args: &[Value]) -> Result<Value, String> {
+    let src = string_arg(args, 0, "eui_math()")?;
+    let opts = args.get(1).cloned().unwrap_or(Value::Null);
+    let display = matches!(get(&opts, "display"), Some(Value::Bool(true)));
+    let size = num(get(&opts, "size").as_ref()).unwrap_or(16.0);
+    let ink = get(&opts, "colour").unwrap_or_else(|| Value::String("text.default".into()));
+    let answer = engraver::call(&json!({"fn": "math", "src": src, "display": display, "size": size})).map_err(|e| {
+        if e.contains("no function") {
+            "eui_math(): this engraver module has no math engine (eui-score-server before `math`); rebuild it at a newer eui".to_string()
+        } else {
+            e
+        }
+    })?;
+    if let Some(message) = answer.get("error").and_then(Json::as_str) {
+        return Ok(hash_from_pairs([("error", Value::String(message.into()))]));
+    }
+    let paths = answer
+        .get("paths")
+        .and_then(Json::as_array)
+        .map_or(&[][..], Vec::as_slice)
+        .iter()
+        .map(|p| path_value(p, &ink))
+        .collect::<Result<Vec<_>, _>>()?;
+    let field = |k: &str| json_to_value(answer.get(k).cloned().unwrap_or(Json::Null));
+    Ok(hash_from_pairs([
+        ("width", field("width")?),
+        ("height", field("height")?),
+        ("depth", field("depth")?),
+        ("paths", array(paths)),
+        ("svg", field("svg")?),
+    ]))
+}

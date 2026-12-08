@@ -569,6 +569,38 @@ mod tests {
         Ok(())
     }
 
+    /// #1261: the module typesets a formula, and a refusal comes back as
+    /// `{error}` for the catalogue to throw.
+    #[test]
+    fn eui_math_typesets_a_formula_with_the_docs_sites_module() -> Res {
+        use crate::interpreter::value::{hash_from_pairs, hash_get_value, Value};
+        let opts = hash_from_pairs([("display", Value::Bool(true)), ("size", Value::Float(20.0))]);
+        let set =
+            crate::serve::eui::score::math(&[Value::String("\\frac{a}{b}".into()), opts.clone()])?;
+        let Value::Hash(pairs) = &set else {
+            return Err("eui_math answered no hash".into());
+        };
+        let get = |k: &str| hash_get_value(&pairs.borrow(), &Value::String(k.into())).cloned();
+        assert!(
+            matches!(get("width"), Some(Value::Float(w)) if w > 0.0),
+            "{set:?}"
+        );
+        assert!(
+            matches!(get("paths"), Some(Value::Array(p)) if !p.borrow().is_empty()),
+            "{set:?}"
+        );
+        assert!(
+            matches!(get("svg"), Some(Value::String(s)) if s.starts_with("<svg")),
+            "{set:?}"
+        );
+        let refused = crate::serve::eui::score::math(&[Value::String("\\foo".into()), opts])?;
+        assert!(
+            format!("{refused:?}").contains("unknown command"),
+            "{refused:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn eui_score_parse_reads_a_source_back_with_the_docs_sites_module() -> Res {
         // The docs site's module (eui 1828bf0) has the door's `parse`.

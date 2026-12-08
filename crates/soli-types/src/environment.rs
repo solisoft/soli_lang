@@ -1518,6 +1518,7 @@ impl TypeEnvironment {
                 ("eui_score_midi", 2),
                 ("eui_score_pdf", 2),
                 ("eui_score_parse", 1),
+                ("eui_math", 2),
             ] {
                 self.functions.insert(
                     name.to_string(),

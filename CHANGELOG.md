@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **EUI: formulas.** `math(src, opts)` sets a formula written in a subset of LaTeX (scripts, fractions, roots, sums and integrals with their limits, stretched delimiters, matrices and `cases`, accents, `\text`, `\mathbb`…) and draws it as a canvas; `math_svg(src, opts)` gives the same as SVG for a PDF, on its baseline. eui's `eui-math` typesets it with STIX Two Math, in the engraver module this Soli already downloads (`eui_math(src, opts)`). A source outside the subset throws `math: … (at character N)`. (#1261)
 - **`eui_score_parse(src)`** reads a LilyPond source back for an editor: its header, its staves (events, props, lyrics) and groups, each note with its pitches, value, ties, slurs, dynamics, articulations and tuplet. EUI's score editor reads a source with it. (#1263)
 - **The score engraver is downloaded, not built in.** The Soli binary no longer carries eui's engraver module: an EUI app that names none in `soli.toml` (`[eui] score_wasm`) gets the one this Soli pins, downloaded from eui's releases the first time a score is engraved, checked against its sha256 and kept in `~/.cache/soli/engraver/`. The engraver is under eui's licence (AGPL or commercial), not Soli's. Offline, the error says where to put the file. (#1263)
 - **EUI's `score()` engraves only with eui-score.** The catalogue's Soli engraver (4,700 lines) is gone; `score()`, `score_midi()`, `score_pdf()` and the editor call the `eui_score_*` builtins, and a server without them says so. `score_parse` is now the native reader. (#1263)

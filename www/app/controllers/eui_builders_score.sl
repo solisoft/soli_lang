@@ -118,6 +118,34 @@ def score_parse(src)
   read
 end
 
+# A formula (spec 03 §1.5), in the subset of LaTeX the engraver module's math
+# engine reads: `\frac{a}{b}`, `x^2_i`, `\sqrt[3]{x}`, `\sum_{k=0}^n`,
+# `\left( … \right)`, `\begin{pmatrix} … \end{pmatrix}`, `\text{…}`. Drawn
+# as one canvas in `colour`, so every client shows it. `opts`: `display`
+# (a block, with limits above and below a sum), `size` (the em in px, 16),
+# `colour`. A source outside the subset is thrown: "math: unknown command
+# \foo (at character 12)".
+def math(src, opts = {})
+  set = math_set(src, opts)
+  canvas(int(Math.ceil(set["width"])), int(Math.ceil(set["height"] + set["depth"])), set["paths"])
+end
+
+# The same formula as SVG, for a PDF: `{svg, width, height, depth}` in pt at
+# `opts["size"]` (12), the baseline `height` from its top, so a template sets
+# it on the baseline of its paragraph or as a block. The PDF stays vector.
+def math_svg(src, opts = {})
+  set = math_set(src, opts.merge({"size": opts["size"] ?? 12}))
+  {"svg": set["svg"], "width": set["width"], "height": set["height"], "depth": set["depth"]}
+end
+
+def math_set(src, opts)
+  score_native("eui_math")
+  set = eui_math(src, {"display": opts["display"] ?? false, "size": opts["size"] ?? 16, "colour": opts["colour"] ?? "text.default"})
+  throw set["error"] unless set["error"].nil?
+
+  set
+end
+
 # Throws, unless this server has the native door `name`.
 def score_native(name)
   throw "score: this server has no #{name}: it takes a Soli that runs eui-score" unless defined(name)

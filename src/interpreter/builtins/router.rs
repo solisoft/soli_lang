@@ -1350,6 +1350,15 @@ pub fn register_router_builtins(env: &mut Environment) {
                 crate::serve::eui::score::parse,
             )),
         );
+        // eui_math(src, opts) — a formula, typeset by the same module (#1261).
+        env.define(
+            "eui_math".to_string(),
+            Value::NativeFunction(NativeFunction::new(
+                "eui_math",
+                Some(2),
+                crate::serve::eui::score::math,
+            )),
+        );
     }
 
     // eui_wake(component) — render every other live session of an EUI
