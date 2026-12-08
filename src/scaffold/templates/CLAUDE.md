@@ -65,6 +65,8 @@ matches); `docs/builtins.md` is indexed by its headings (`grep -n "^##"`).
 | Forms, nested params, validation schemas | `form_with`, `permit`, `V.*` | `docs/forms.md`, `docs/request-params.md`, `docs/validation.md` |
 | Rate limit, circuit breaker, retry; spam without captcha | `RateLimiter`, `CircuitBreaker`, `Retry.with_backoff`; `spam_check(req)` | `docs/builtins.md`, `docs/security/spam.md` |
 | Cache, KV, feature flags | `Cache.*`, `KV`, `FeatureFlags.enabled?` | `docs/builtins.md`, `docs/feature-flags.md` |
+| One folder per use case; an endpoint that declares its own route | `app/features/`, `soli generate feature`, `class X < Action` | `docs/vertical-slices.md` |
+| A provider behind an interface, swapped per environment / in specs | `adapt(Port)`, `adapter(Port)`, `with_adapter` | `docs/ports-and-adapters.md` |
 | Uploads, S3, image resize | `find_uploaded_file(req, …)`, `S3.*`, `Image` | `docs/builtins.md`, `app/models/CLAUDE.md` |
 | PDF, invoices, Factur-X | `PDF.render`, `PDF.facturx` | `docs/builtins/pdf.md` |
 | Email out / in | `soli generate mailer`, `Imap`, `Pop3` | `docs/mailer.md` |

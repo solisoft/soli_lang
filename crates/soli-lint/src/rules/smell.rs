@@ -472,3 +472,220 @@ mod duplicate_methods_tests {
         );
     }
 }
+
+/// The domain classes `smell/impure-domain` holds to: no I/O in them.
+const DOMAIN_BASES: &[&str] = &["ValueObject", "DomainEvent", "DomainError"];
+
+/// What a domain class may not reach, by capability: a global it names, or
+/// `Receiver.method` / `.method` it calls. One table, read by
+/// [`check_impure_domain`].
+fn capability_of(expr: &Expr) -> Option<(&'static str, String)> {
+    const GLOBALS: &[(&str, &str)] = &[
+        ("db", "db"),
+        ("Solidb", "db"),
+        ("HTTP", "http"),
+        ("Mailer", "mail"),
+        ("getenv", "env"),
+        ("File", "fs"),
+        ("KV", "kv"),
+        ("Cache", "kv"),
+        ("S3", "fs"),
+        ("clock", "clock"),
+        ("uuid_v4", "random"),
+        ("broadcast", "broadcast"),
+        ("adapter", "adapter"),
+    ];
+    const CALLS: &[(&str, &str, &str)] = &[
+        ("DateTime", "now", "clock"),
+        ("DateTime", "utc", "clock"),
+        ("DateTime", "today", "clock"),
+        ("Date", "today", "clock"),
+        ("Crypto", "random_hex", "random"),
+        ("Crypto", "random_token", "random"),
+        ("Crypto", "random_bytes", "random"),
+    ];
+    // A query on a model (`Invoice.find(...)`): a capitalized receiver.
+    const QUERIES: &[&str] = &[
+        "find",
+        "find_by",
+        "first_by",
+        "where",
+        "all",
+        "create",
+        "find_or_create_by",
+    ];
+    const ANY_RECEIVER: &[(&str, &str)] = &[
+        ("deliver_later", "mail"),
+        ("deliver_now", "mail"),
+        ("perform_later", "jobs"),
+        ("perform_in", "jobs"),
+        ("perform_at", "jobs"),
+        ("enqueue", "jobs"),
+    ];
+    match &expr.kind {
+        ExprKind::Variable(name) => GLOBALS
+            .iter()
+            .find(|(global, _)| global == name)
+            .map(|(global, what)| (*what, global.to_string())),
+        ExprKind::SdqlBlock { .. } => Some(("db", "@sdbql".to_string())),
+        ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
+            if let Some((_, what)) = ANY_RECEIVER.iter().find(|(m, _)| m == name) {
+                return Some((*what, format!(".{name}")));
+            }
+            let ExprKind::Variable(receiver) = &object.kind else {
+                return None;
+            };
+            if let Some((_, _, what)) = CALLS.iter().find(|(r, m, _)| r == receiver && m == name) {
+                return Some((*what, format!("{receiver}.{name}")));
+            }
+            let is_class = receiver.starts_with(|c: char| c.is_ascii_uppercase())
+                && !GLOBALS.iter().any(|(global, _)| global == receiver)
+                && !["DateTime", "Date", "Crypto"].contains(&receiver.as_str());
+            (is_class && QUERIES.contains(&name.as_str()))
+                .then(|| ("db", format!("{receiver}.{name}")))
+        }
+        _ => None,
+    }
+}
+
+/// `smell/impure-domain`: a `ValueObject`, `DomainEvent` or `DomainError`
+/// subclass — or an `invariant` of any class — that reaches I/O: the
+/// database, HTTP, mail, the environment, files, the clock, randomness, jobs,
+/// broadcasts or an adapter. A domain object computes from what it is given;
+/// it is tested without a database or a clock. The way out: pass the value in
+/// (a time, an id), or go through a port.
+pub fn check_impure_domain(class: &ClassDecl, diagnostics: &mut Vec<LintDiagnostic>) {
+    let domain_base = class
+        .superclass
+        .as_deref()
+        .filter(|base| DOMAIN_BASES.contains(base));
+    let report = |owner: String, expr: &Expr, diagnostics: &mut Vec<LintDiagnostic>| {
+        let Some((what, used)) = capability_of(expr) else {
+            return;
+        };
+        diagnostics.push(LintDiagnostic {
+            rule: "smell/impure-domain",
+            message: format!(
+                "{owner} uses `{used}` ({what}): domain code stays free of I/O — pass the value as a parameter, or go through a port"
+            ),
+            span: expr.span,
+            severity: Severity::Warning,
+        });
+    };
+    let walk = |owner: &str, stmts: &[Stmt], diagnostics: &mut Vec<LintDiagnostic>| {
+        let mut found: Vec<Expr> = Vec::new();
+        soli_syntax::ast::walk::walk_stmts(stmts, &mut |_| {}, &mut |expr| {
+            if capability_of(expr).is_some() {
+                found.push(expr.clone());
+            }
+        });
+        for expr in &found {
+            report(owner.to_string(), expr, diagnostics);
+        }
+    };
+    for invariant in &class.invariants {
+        walk(
+            &format!("an invariant of `{}`", class.name),
+            &invariant.body,
+            diagnostics,
+        );
+    }
+    let Some(base) = domain_base else {
+        return;
+    };
+    let owner = format!("`{}` (a {base})", class.name);
+    if let Some(constructor) = &class.constructor {
+        walk(&owner, &constructor.body, diagnostics);
+    }
+    for method in &class.methods {
+        walk(&owner, &method.body, diagnostics);
+    }
+    for field in &class.fields {
+        if let Some(initializer) = &field.initializer {
+            let mut found: Vec<Expr> = Vec::new();
+            soli_syntax::ast::walk::walk_expr(initializer, &mut |_| {}, &mut |expr| {
+                if capability_of(expr).is_some() {
+                    found.push(expr.clone());
+                }
+            });
+            for expr in &found {
+                report(owner.clone(), expr, diagnostics);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod impure_domain_tests {
+    use crate::Linter;
+    use soli_syntax::lexer::Scanner;
+    use soli_syntax::parser::Parser;
+
+    fn messages(src: &str) -> Result<Vec<String>, String> {
+        let tokens = Scanner::new(src).scan_tokens().map_err(|e| e.to_string())?;
+        let program = Parser::new(tokens).parse().map_err(|e| e.to_string())?;
+        Ok(Linter::new(src)
+            .lint(&program)
+            .into_iter()
+            .filter(|d| d.rule == "smell/impure-domain")
+            .map(|d| format!("{}: {}", d.span.line, d.message))
+            .collect())
+    }
+
+    #[test]
+    fn a_value_object_reaching_io_is_reported() -> Result<(), String> {
+        let found = messages(
+            r#"class Money < ValueObject
+  amount: Int
+
+  def converted(to)
+    rate = HTTP.get("https://rates.example/" + to)
+    Rate.find_by("code", to)
+    @amount * rate
+  end
+
+  def stamped
+    {"at": DateTime.now, "id": uuid_v4()}
+  end
+end
+"#,
+        )?;
+        let lines: Vec<&str> = found
+            .iter()
+            .map(|m| m.split(':').next().unwrap_or(""))
+            .collect();
+        assert_eq!(lines, vec!["5", "6", "11", "11"], "{found:?}");
+        assert!(
+            found[0].contains("`Money` (a ValueObject) uses `HTTP` (http)"),
+            "{found:?}"
+        );
+        assert!(found[2].contains("`DateTime.now` (clock)"), "{found:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn pure_domain_code_and_other_classes_are_free() -> Result<(), String> {
+        let found = messages(
+            r#"class Money < ValueObject
+  amount: Int
+
+  def plus(other)
+    Money.new(@amount + other.amount)
+  end
+
+  def at(time)
+    DateTime.parse(time)
+  end
+end
+
+class InvoicesController < Controller
+  def index
+    Invoice.all
+  end
+end
+"#,
+        )?;
+        assert!(found.is_empty(), "{found:?}");
+        Ok(())
+    }
+}

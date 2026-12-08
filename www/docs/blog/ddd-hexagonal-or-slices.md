@@ -347,6 +347,9 @@ adapters became configuration, `config/adapters.sl` checked at boot,
 instead of a hand-written class choosing the adapter. All three ship in
 Soli 3.2.
 
-One thing is still planned, tracked on the board:
 `soli generate feature billing/pay_by_card`, which writes the slice's three
-files.
+files, shipped in Soli 3.2.1. Since then the slice can also keep its views
+beside it, declare its endpoint as an `Action` with its own route, and be
+held apart from the other slices and from I/O by `soli lint`: see
+[Vertical Slices](/docs/core-concepts/vertical-slices) and
+[Ports and Adapters](/docs/core-concepts/ports-and-adapters).

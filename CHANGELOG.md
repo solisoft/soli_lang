@@ -5,6 +5,9 @@
 ### Added
 - **`class PayInvoice < Action`: a controller with one action that declares its own route.** In its body, `post "/invoices/:id/pay"` (or `get` / `put` / `patch` / `delete`) routes to its `call(req)`. An Action is a `Controller` (hooks, CSRF, `render`), keyed by its class (`Billing::PayInvoice` → `billing/pay_invoice#call`), with a path helper (`billing_pay_invoice_path`); `soli routes` and the edge read its routes from the file. A route that `config/routes.sl` or another Action declares too stops the boot, naming both; a route line in a class that is not an Action is an error. (#1298)
 - **A feature slice's views sit beside its code.** A view named `billing/pay_invoice/show` is looked up in the folder of the slice controller keyed `billing/pay_invoice` (or `app/features/billing/pay_invoice/`) before `app/views/billing/pay_invoice/`: an action's implicit view, a bare `render("receipt")` and `partial("billing/pay_invoice/line")` find the slice's files, under `soli serve`, in jobs and mailers. Layouts stay in `app/views/layouts/`. (#1296)
+- **`smell/slice-coupling`**: with a `[slices]` table in `soli.toml`, `soli lint` reports a feature slice that names a class another slice declares (its use case, controller, local service), by name or in a `class_name:` string. The table lists the exceptions (`"billing/refund" = ["billing/pay_invoice"]`); without it nothing is checked. (#1299)
+- **`smell/impure-domain`**: `soli lint` reports a `ValueObject`, `DomainEvent` or `DomainError` subclass, or an `invariant`, that reaches I/O — the database, `HTTP`, mail, `getenv`, `File`, the clock (`DateTime.now`), randomness, jobs, `broadcast`, `adapter`: pass the value in, or go through a port. (#1301)
+- **Docs: Vertical Slices and Ports and Adapters pages** (`/docs/core-concepts/…`, and `docs/vertical-slices.md`, `docs/ports-and-adapters.md` in every new app). (#1302)
 
 ## [3.2.1] - 2026-12-08
 

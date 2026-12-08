@@ -1574,6 +1574,35 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
             );
         }
 
+        // A feature slice naming a class another slice declares, when
+        // `soli.toml` has a [slices] table (#1299).
+        let couplings = solilang::serve::slice_map::find_in_app(target);
+        files_with_issues += couplings.len();
+        total_issues += couplings.len();
+        for coupling in &couplings {
+            if format == OutputFormat::Json {
+                json_findings.push(serde_json::json!({
+                    "severity": "warning",
+                    "code": "smell/slice-coupling",
+                    "name": null,
+                    "message": coupling.message,
+                    "file": coupling.file.display().to_string(),
+                    "line": coupling.line,
+                    "column": 1,
+                    "hint": null,
+                    "secondary": [],
+                    "notes": [],
+                }));
+                continue;
+            }
+            println!(
+                "{}:{}:1 - [smell/slice-coupling] {}",
+                coupling.file.display(),
+                coupling.line,
+                coupling.message
+            );
+        }
+
         // A class missing a method of an interface it implements: the type
         // checker never runs on an app's files, so this is where it shows.
         let broken = solilang::serve::interface_contracts::find_in_app(target);

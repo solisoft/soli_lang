@@ -1,0 +1,99 @@
+<div class="space-y-12">
+    <div class="border-b border-white/10 pb-8">
+        <h1 class="text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400">Ports and Adapters</span>
+        </h1>
+        <p class="text-xl text-gray-400 max-w-2xl leading-relaxed">The domain names what it needs in its own words; each environment decides who provides it.</p>
+    </div>
+        <p class="text-gray-400 mb-4 leading-relaxed">The domain says what it needs from the outside world in its own words; the application decides, per environment, who provides it. Stripe in production, a fake in the specs, a test account on staging: the use case does not change.</p>
+    <section>
+        <h2 id="a-port" class="text-2xl font-bold text-white mb-6 scroll-mt-24">A port</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">A port is an <code class="text-amber-400">interface</code> declared in a bounded context:</p>
+        <pre data-filename="app/services/billing/payment_gateway.sl" class="mb-6"><code class="language-soli text-sm"># app/services/billing/payment_gateway.sl
+module Billing
+  interface PaymentGateway
+    def charge(amount: Amount, token: String) -&gt; String
+  end
+end</code></pre>
+    </section>
+    <section>
+        <h2 id="adapters" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Adapters</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">An adapter is a class that <code class="text-amber-400">implements</code> the port. It translates its provider's world into the context's: its errors become the context's own <code class="text-amber-400">DomainError</code>s, so the domain never sees an HTTP status of Stripe's.</p>
+        <pre data-filename="app/services/billing/stripe_gateway.sl" class="mb-6"><code class="language-soli text-sm"># app/services/billing/stripe_gateway.sl
+module Billing
+  class CardRefused &lt; DomainError
+  end
+
+  class StripeGateway implements PaymentGateway
+    new(client: StripeClient)
+      @client = client
+    end
+
+    def charge(amount: Amount, token: String) -&gt; String
+      charge = @client.create_charge(amount.cents, amount.currency, token)
+      throw CardRefused.new(charge["error"]) if charge["status"] == "declined"
+
+      charge["id"]
+    end
+  end
+
+  class FakeGateway implements PaymentGateway
+    def charge(amount: Amount, token: String) -&gt; String
+      throw CardRefused.new("declined") if token == "tok_declined"
+
+      "ch_fake_" + token
+    end
+  end
+end</code></pre>
+    </section>
+    <section>
+        <h2 id="binding-a-port" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Binding a port</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">config/adapters.sl</code> binds each port to the block that builds its adapter. <code class="text-amber-400">config/adapters/&lt;APP_ENV&gt;.sl</code> binds a port again for that environment (<code class="text-amber-400">config/adapters/edge.sl</code> comes in between on a Cloudflare Worker):</p>
+        <pre data-filename="config/adapters.sl" class="mb-6"><code class="language-soli text-sm"># config/adapters.sl
+adapt(Billing::PaymentGateway) do
+  Billing::StripeGateway.new(StripeClient.new(getenv("STRIPE_SECRET_KEY")))
+end
+
+# config/adapters/test.sl
+adapt(Billing::PaymentGateway) do
+  Billing::FakeGateway.new
+end</code></pre>
+    </section>
+    <section>
+        <h2 id="asking-for-it" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Asking for it</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">The application asks for the port, never for a provider:</p>
+        <pre class="mb-6"><code class="language-soli text-sm">module Billing
+  class PayByCard
+    static def call(invoice, token)
+      charge_id = adapter(PaymentGateway).charge(invoice.amount, token)
+      invoice.update({"status": "paid", "charge_id": charge_id})
+    end
+  end
+end</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">adapter(Billing::PaymentGateway)</code> (or <code class="text-amber-400">adapter(PaymentGateway)</code> inside <code class="text-amber-400">module Billing</code>) runs the block the first time a worker asks; what it gives must implement the port, and the worker keeps it.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli serve</code> refuses to boot when the application calls <code class="text-amber-400">adapter(X)</code> for an interface that no adapter file of this environment binds.</p>
+    </section>
+    <section>
+        <h2 id="in-specs" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In specs</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">config/adapters/test.sl</code> sets the default for <code class="text-amber-400">soli test</code>. A spec stands in for one adapter for a moment with <code class="text-amber-400">with_adapter</code> (in <code class="text-amber-400">soli test</code> only):</p>
+        <pre class="mb-6"><code class="language-soli text-sm">test("a refused card leaves the invoice open") do
+  with_adapter(Billing::PaymentGateway, DecliningGateway.new) do
+    assert_raises() do
+      Billing::PayByCard.call(invoice, "tok_visa")
+    end
+  end
+  assert_eq(invoice.reload.status, "open")
+end</code></pre>
+    </section>
+    <section>
+        <h2 id="a-pure-domain" class="text-2xl font-bold text-white mb-6 scroll-mt-24">A pure domain</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">Ports keep I/O at the edge; <code class="text-amber-400">soli lint</code> keeps it out of the domain's own objects. A <code class="text-amber-400">ValueObject</code>, <code class="text-amber-400">DomainEvent</code> or <code class="text-amber-400">DomainError</code> subclass, or an <code class="text-amber-400">invariant</code> of any class, that reaches I/O — the database (<code class="text-amber-400">db</code>, <code class="text-amber-400">@sdbql</code>, <code class="text-amber-400">Invoice.find</code>…), <code class="text-amber-400">HTTP</code>, mail, <code class="text-amber-400">getenv</code>, <code class="text-amber-400">File</code>, the clock (<code class="text-amber-400">DateTime.now</code>), randomness (<code class="text-amber-400">uuid_v4</code>, <code class="text-amber-400">Crypto.random_*</code>), jobs, <code class="text-amber-400">broadcast</code>, <code class="text-amber-400">adapter</code> — is reported as <code class="text-amber-400">smell/impure-domain</code>. Pass the value in (a time, an id), or go through a port.</p>
+    </section>
+    <section>
+        <h2 id="see-also" class="text-2xl font-bold text-white mb-6 scroll-mt-24">See also</h2>
+        <ul class="list-disc pl-6 space-y-2 text-gray-400 mb-4">
+            <li><a href="/docs/core-concepts/vertical-slices" class="text-amber-400 hover:underline">Vertical Slices</a>: one folder per use case.</li>
+            <li><a href="/docs/database/domain-events" class="text-amber-400 hover:underline">Domain events and the context map</a>.</li>
+        </ul>
+    </section>
+</div>

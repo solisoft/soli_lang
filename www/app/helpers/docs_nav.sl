@@ -45,7 +45,9 @@ def docs_nav_sections()
         { "path": "/docs/core-concepts/request-params", "label": "Request Parameters" },
         { "path": "/docs/core-concepts/error-pages", "label": "Error Pages" },
         { "path": "/docs/core-concepts/engines", "label": "Engines" },
-        { "path": "/docs/core-concepts/feature-flags", "label": "Feature Flags" }
+        { "path": "/docs/core-concepts/feature-flags", "label": "Feature Flags" },
+        { "path": "/docs/core-concepts/vertical-slices", "label": "Vertical Slices" },
+        { "path": "/docs/core-concepts/ports-and-adapters", "label": "Ports and Adapters" }
       ]
     },
     {

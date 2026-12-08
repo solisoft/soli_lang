@@ -221,6 +221,16 @@ end</code></pre>
             </div>
 
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <code class="text-amber-400 font-mono text-sm">smell/impure-domain</code>
+                <p class="text-gray-400 mt-2">A <code>ValueObject</code>, <code>DomainEvent</code> or <code>DomainError</code> subclass, or an <code>invariant</code> of any class, reaches I/O: the database (<code>db</code>, <code>@sdbql</code>, <code>Invoice.find</code>&hellip;), <code>HTTP</code>, mail, <code>getenv</code>, <code>File</code>, the clock (<code>DateTime.now</code>), randomness (<code>uuid_v4</code>, <code>Crypto.random_*</code>), jobs, <code>broadcast</code>, <code>adapter</code>. Pass the value as a parameter, or go through a port.</p>
+            </div>
+
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <code class="text-amber-400 font-mono text-sm">smell/slice-coupling</code>
+                <p class="text-gray-400 mt-2">A feature slice (<code>app/features/&lt;context&gt;/&lt;slice&gt;/</code>) names a class another slice declares &mdash; its use case, controller or local service &mdash; by name or in a string. Move what both need into the context (<code>app/features/&lt;context&gt;/</code>, <code>app/models</code>) or publish an event. <code>[slices]</code> in <code>soli.toml</code> lists the exceptions (<code>"billing/refund" = ["billing/pay_invoice"]</code>). Without the table nothing is checked.</p>
+            </div>
+
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-amber-400 font-mono text-sm">smell/context-boundary</code>
                 <p class="text-gray-400 mt-2">Code in a bounded context (a top-level <code>module</code>) uses another context that the <code>[contexts]</code> table of <code>soli.toml</code> does not let it use &mdash; a qualified name (<code>Billing::Invoice</code>) or a string naming its class. <code>"Billing:events"</code> allows only Billing&rsquo;s domain events. Without the table nothing is checked. See <a href="/docs/database/domain-events#context-map" class="text-amber-400 hover:underline">the context map</a>.</p>
             </div>

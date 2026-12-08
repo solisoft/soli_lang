@@ -683,6 +683,57 @@
       ]
     },
     {
+      "title": "Vertical Slices",
+      "type": "guide",
+      "category": "Core Concepts",
+      "path": "/docs/core-concepts/vertical-slices",
+      "signature": "app/features/<context>/<slice>/",
+      "description": "One folder per use case: its service, its controller or Action, its views, its job and its spec; Action declares its own route; [slices] and smell/slice-coupling keep slices apart",
+      "keywords": [
+        "vertical slices",
+        "feature slices",
+        "app/features",
+        "Action",
+        "use case",
+        "generate feature",
+        "slice-coupling",
+        "architecture"
+      ]
+    },
+    {
+      "title": "Action",
+      "type": "class",
+      "category": "Core Concepts",
+      "path": "/docs/core-concepts/vertical-slices#an-action-one-endpoint-its-own-route",
+      "signature": "class PayInvoice < Action; post \"/invoices/:id/pay\"",
+      "description": "A controller with one action, call(req), that declares its own route in its body",
+      "keywords": [
+        "Action",
+        "route",
+        "call",
+        "single action controller",
+        "slice"
+      ]
+    },
+    {
+      "title": "Ports and Adapters",
+      "type": "guide",
+      "category": "Core Concepts",
+      "path": "/docs/core-concepts/ports-and-adapters",
+      "signature": "adapt(Port) do ... end; adapter(Port)",
+      "description": "A port is an interface of a bounded context; config/adapters.sl binds it per environment; with_adapter swaps it in specs; smell/impure-domain keeps I/O out of domain objects",
+      "keywords": [
+        "ports and adapters",
+        "hexagonal",
+        "adapt",
+        "adapter",
+        "with_adapter",
+        "interface",
+        "impure-domain",
+        "architecture"
+      ]
+    },
+    {
       "title": "FeatureFlags",
       "type": "class",
       "category": "FeatureFlags",

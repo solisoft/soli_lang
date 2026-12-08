@@ -201,6 +201,16 @@ def core_concepts_feature_flags
   render_docs("docs/core-concepts/feature-flags", "Feature Flags", "core_concepts", "feature_flags")
 end
 
+# GET /docs/core-concepts/vertical-slices
+def core_concepts_vertical_slices
+  render_docs("docs/core-concepts/vertical-slices", "Vertical Slices", "core_concepts", "vertical_slices")
+end
+
+# GET /docs/core-concepts/ports-and-adapters
+def core_concepts_ports_and_adapters
+  render_docs("docs/core-concepts/ports-and-adapters", "Ports and Adapters", "core_concepts", "ports_and_adapters")
+end
+
 # ============================================================================
 # Database
 # ============================================================================

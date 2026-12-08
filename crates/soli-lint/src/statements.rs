@@ -195,6 +195,7 @@ impl Linter {
     fn lint_class_decl(&mut self, decl: &ClassDecl) {
         rules::naming::check_class_name("class", &decl.name, decl.span, &mut self.diagnostics);
         rules::smell::check_duplicate_methods(decl, &mut self.diagnostics);
+        rules::smell::check_impure_domain(decl, &mut self.diagnostics);
 
         // Instance code by default; the static block, `static def`s and the
         // class-level statements below see the class as `this`.

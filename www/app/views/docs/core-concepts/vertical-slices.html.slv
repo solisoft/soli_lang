@@ -1,0 +1,64 @@
+<div class="space-y-12">
+    <div class="border-b border-white/10 pb-8">
+        <h1 class="text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400">Vertical Slices</span>
+        </h1>
+        <p class="text-xl text-gray-400 max-w-2xl leading-relaxed">One use case per folder: its service, its Action, its views, its job and its spec, side by side under app/features/.</p>
+    </div>
+        <p class="text-gray-400 mb-4 leading-relaxed">A vertical slice holds one use case: its service, its controller or <code class="text-amber-400">Action</code>, its views, its job and its spec, in one folder under <code class="text-amber-400">app/features/</code>. A change to "pay an invoice" touches one folder instead of five.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli new</code> writes the classic layout (<code class="text-amber-400">app/models</code>, <code class="text-amber-400">app/controllers</code>, <code class="text-amber-400">app/views</code>). Slices are opt-in and live beside it: a slice may extend <code class="text-amber-400">ApplicationController</code>, use any model of <code class="text-amber-400">app/models/</code>, render with <code class="text-amber-400">app/views/layouts/</code>. Move one use case at a time.</p>
+    <section>
+        <h2 id="a-slice" class="text-2xl font-bold text-white mb-6 scroll-mt-24">A slice</h2>
+        <pre class="mb-6"><code class="language-text text-sm">app/features/billing/pay_invoice/
+├── pay_invoice_use_case.sl       # a service: loads with the models
+├── pay_invoice.sl                # class PayInvoice &lt; Action: loads with the controllers
+├── receipt.html.slv              # its views, beside it
+├── _line.html.slv                # its partials
+├── receipt_job.sl                # loads with the jobs
+├── ledger.sl                     # calls subscribe(…): loads with the subscribers
+└── pay_invoice_spec.sl           # never loaded by the server; run by soli test</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">The folder does not say what a file is: its name and contents do, as elsewhere. <code class="text-amber-400">*_controller.sl</code> and a class <code class="text-amber-400">&lt; Action</code> load with the controllers, <code class="text-amber-400">*_job.sl</code> with the jobs, a file calling <code class="text-amber-400">subscribe(…)</code> at its top level with the subscribers, <code class="text-amber-400">*_spec.sl</code> only under <code class="text-amber-400">soli test</code>. Everything else (models, value objects, services, policies, mailers) loads with the models.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli generate feature billing/pay_invoice</code> writes a slice to start from: the use case (<code class="text-amber-400">Billing::PayInvoice.call</code>), its controller (<code class="text-amber-400">Billing::PayInvoiceController</code>, <code class="text-amber-400">POST /billing/pay_invoice</code>) and its spec, and adds the route to <code class="text-amber-400">config/routes.sl</code>.</p>
+    </section>
+    <section>
+        <h2 id="an-action-one-endpoint-its-own-route" class="text-2xl font-bold text-white mb-6 scroll-mt-24">An Action: one endpoint, its own route</h2>
+        <pre data-filename="app/features/billing/pay_invoice/pay_invoice.sl" class="mb-6"><code class="language-soli text-sm"># app/features/billing/pay_invoice/pay_invoice.sl
+module Billing
+  class PayInvoice &lt; Action
+    post "/invoices/:id/pay"
+
+    # POST /invoices/:id/pay
+    def call(req)
+      @invoice = PayInvoiceUseCase.call(params["id"])
+      render("billing/pay_invoice/receipt")
+    end
+  end
+end</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">An <code class="text-amber-400">Action</code> is a <code class="text-amber-400">Controller</code> with one action, <code class="text-amber-400">call</code>. Its body declares its route (<code class="text-amber-400">get</code>, <code class="text-amber-400">post</code>, <code class="text-amber-400">put</code>, <code class="text-amber-400">patch</code>, <code class="text-amber-400">delete</code>, one line each), so the route sits beside the code that answers it. It is keyed by its class (<code class="text-amber-400">Billing::PayInvoice</code> → <code class="text-amber-400">billing/pay_invoice#call</code>), keeps hooks, CSRF and <code class="text-amber-400">render</code>, and gets a path helper named after its key: <code class="text-amber-400">billing_pay_invoice_path({"id": 7})</code>. <code class="text-amber-400">soli routes</code> lists it.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A route that <code class="text-amber-400">config/routes.sl</code> or another Action declares too stops the boot, naming both. A route line in a class that is not <code class="text-amber-400">&lt; Action</code> is an error.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A slice may keep a classic controller instead. It is named by its class, not its folder: <code class="text-amber-400">Billing::PayInvoiceController</code> is <code class="text-amber-400">billing/pay_invoice</code>, routed from <code class="text-amber-400">config/routes.sl</code> with <code class="text-amber-400">post("/invoices/:id/pay", "billing/pay_invoice#create")</code>.</p>
+    </section>
+    <section>
+        <h2 id="views-beside-the-code" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Views beside the code</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">A view named <code class="text-amber-400">billing/pay_invoice/receipt</code> is first looked up in the folder of the slice controller keyed <code class="text-amber-400">billing/pay_invoice</code> (or in <code class="text-amber-400">app/features/billing/pay_invoice/</code>), then in <code class="text-amber-400">app/views/billing/pay_invoice/</code>. An action's implicit view, <code class="text-amber-400">render("billing/pay_invoice/receipt")</code> and <code class="text-amber-400">partial("billing/pay_invoice/line")</code> (<code class="text-amber-400">_line.html.slv</code>) all find the slice's files, under <code class="text-amber-400">soli serve</code>, in jobs and in mailers. Layouts stay in <code class="text-amber-400">app/views/layouts/</code>.</p>
+    </section>
+    <section>
+        <h2 id="specs" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Specs</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli test</code> with no path runs <code class="text-amber-400">tests/</code> and the <code class="text-amber-400">*_spec.sl</code> of <code class="text-amber-400">app/features/</code>; <code class="text-amber-400">soli test app/features</code> runs only the slices'. Under <code class="text-amber-400">soli serve --dev</code>, <code class="text-amber-400">/__soli/tests</code> lists them, and a slice's feature page shows its files and routes.</p>
+    </section>
+    <section>
+        <h2 id="keeping-slices-apart" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Keeping slices apart</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">Slices stay independent when nothing of one is named by another. What two slices need belongs to the context, outside both: <code class="text-amber-400">app/features/billing/rules.sl</code> (a file right in the context's folder), <code class="text-amber-400">app/models</code>, a value object, or an event one publishes and the other subscribes to.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">With a <code class="text-amber-400">[slices]</code> table in <code class="text-amber-400">soli.toml</code>, <code class="text-amber-400">soli lint</code> holds the code to it: a slice that names a class another slice declares (its use case, controller, local service), by name or in a <code class="text-amber-400">class_name:</code> string, is reported as <code class="text-amber-400">smell/slice-coupling</code>. The table lists the exceptions, slice → the slices it may use:</p>
+        <pre class="mb-6"><code class="language-toml text-sm">[slices]
+"billing/refund" = ["billing/pay_invoice"]</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">Without the table nothing is checked. Contexts have their own rule, <code class="text-amber-400">[contexts]</code> (<code class="text-amber-400">smell/context-boundary</code>): see the context map in <a href="/docs/database/domain-events#context-map" class="text-amber-400 hover:underline">Models</a>.</p>
+    </section>
+    <section>
+        <h2 id="see-also" class="text-2xl font-bold text-white mb-6 scroll-mt-24">See also</h2>
+        <ul class="list-disc pl-6 space-y-2 text-gray-400 mb-4">
+            <li><a href="/docs/core-concepts/ports-and-adapters" class="text-amber-400 hover:underline">Ports and Adapters</a>: what a slice needs from the outside world, behind an interface.</li>
+            <li><a href="/docs/development-tools/linting" class="text-amber-400 hover:underline">Linting</a>: <code class="text-amber-400">smell/slice-coupling</code>, <code class="text-amber-400">smell/impure-domain</code>.</li>
+        </ul>
+    </section>
+</div>

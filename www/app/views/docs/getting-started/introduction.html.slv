@@ -355,6 +355,7 @@ soli serve . --dev</code></pre>
 └── soli.toml              # Project manifest (no package.json, no npm)</code></pre>
 
     <h3 id="feature-slices" class="text-xl font-semibold text-white mb-4 mt-8 scroll-mt-24">Feature slices</h3>
+    <p class="text-gray-400 mb-4">The full guide: <a href="/docs/core-concepts/vertical-slices" class="text-amber-400 hover:underline">Vertical Slices</a>.</p>
     <p class="text-gray-400 mb-4">
         <code class="text-amber-400">app/features/</code> holds one folder per use case, with every file it needs side by side:
         its models and value objects, the service that carries it out, its controller, its job, its subscribers and its spec.
@@ -405,6 +406,14 @@ end</code></pre>
         A route that <code class="text-amber-400">config/routes.sl</code> or another Action declares too stops the boot, naming both.
     </p>
     <p class="text-gray-400 mb-4">
+        Slices stay independent when nothing of one is named by another: what two slices need belongs to the context
+        (<code class="text-amber-400">app/features/billing/rules.sl</code>, <code class="text-amber-400">app/models</code>) or travels as an event.
+        With a <code class="text-amber-400">[slices]</code> table in <code class="text-amber-400">soli.toml</code>, <code class="text-amber-400">soli lint</code> holds the code to it
+        (<code class="text-amber-400">smell/slice-coupling</code>); the table lists the exceptions:
+    </p>
+    <pre data-filename="soli.toml"><code class="language-toml text-sm">[slices]
+"billing/refund" = ["billing/pay_invoice"]</code></pre>
+    <p class="text-gray-400 mb-4">
         <code class="text-amber-400">soli test</code> with no path runs <code class="text-amber-400">tests/</code> and the
         <code class="text-amber-400">*_spec.sl</code> of <code class="text-amber-400">app/features/</code>;
         <code class="text-amber-400">soli test app/features</code> runs only the slices&rsquo; specs. The classic folders keep working beside it:
@@ -412,6 +421,7 @@ end</code></pre>
     </p>
 
     <h3 id="ports-and-adapters" class="text-xl font-semibold text-white mb-4 mt-8 scroll-mt-24">Ports and adapters</h3>
+    <p class="text-gray-400 mb-4">The full guide: <a href="/docs/core-concepts/ports-and-adapters" class="text-amber-400 hover:underline">Ports and Adapters</a>.</p>
     <p class="text-gray-400 mb-4">
         A port is an <code class="text-amber-400">interface</code> declared in a bounded context: what the domain needs from the outside world, in its own words.
         An adapter is a class that <code class="text-amber-400">implements</code> it.

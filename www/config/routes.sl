@@ -53,6 +53,8 @@ get("/docs/core-concepts/request-params", "docs#core_concepts_request_params")
 get("/docs/core-concepts/error-pages", "docs#core_concepts_error_pages")
 get("/docs/core-concepts/engines", "docs#core_concepts_engines")
 get("/docs/core-concepts/feature-flags", "docs#core_concepts_feature_flags")
+get("/docs/core-concepts/vertical-slices", "docs#core_concepts_vertical_slices")
+get("/docs/core-concepts/ports-and-adapters", "docs#core_concepts_ports_and_adapters")
 
 # Database
 get("/docs/database/configuration", "docs#database_configuration")

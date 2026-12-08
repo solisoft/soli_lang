@@ -131,6 +131,8 @@ my_app/
 
 ### Feature slices
 
+The full guide: [Vertical Slices](/docs/core-concepts/vertical-slices).
+
 `app/features/` holds one folder per use case, with every file it needs side
 by side: its models and value objects, the service that carries it out, its
 controller, its job, its subscribers and its spec. The server loads each file
@@ -189,12 +191,25 @@ feature (hooks, CSRF, `render`), and gets a path helper named after its key
 declare the other verbs, one line each. A route that `config/routes.sl` or
 another Action declares too stops the boot, naming both.
 
+Slices stay independent when nothing of one is named by another: what two
+slices need belongs to the context (`app/features/billing/rules.sl`,
+`app/models`) or travels as an event. With a `[slices]` table in `soli.toml`,
+`soli lint` holds the code to it (`smell/slice-coupling`); the table lists the
+exceptions:
+
+```toml
+[slices]
+"billing/refund" = ["billing/pay_invoice"]
+```
+
 `soli test` with no path runs `tests/` and the `*_spec.sl` of `app/features/`;
 `soli test app/features` runs only the slices' specs. The classic folders keep
 working beside it: a slice may extend `ApplicationController` or use any model
 of `app/models/`.
 
 ### Ports and adapters
+
+The full guide: [Ports and Adapters](/docs/core-concepts/ports-and-adapters).
 
 A port is an `interface` declared in a bounded context: what the domain needs
 from the outside world, in its own words. An adapter is a class that
