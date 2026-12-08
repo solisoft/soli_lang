@@ -616,7 +616,17 @@ pub fn feature_files(app_dir: &Path) -> FeatureFiles {
         if name.ends_with("_spec.sl") {
             continue;
         }
-        if name.ends_with("_controller.sl") {
+        let action = if name.ends_with("_controller.sl") {
+            None
+        } else {
+            feature_action(&path)
+        };
+        if let Some(action) = &action {
+            // Known before its file loads: the loader looks its class up by
+            // key to tell a class-based controller from a function one.
+            note_action(action);
+        }
+        if name.ends_with("_controller.sl") || action.is_some() {
             out.controllers.push(path);
         } else if name.ends_with("_job.sl") {
             out.jobs.push(path);
@@ -650,6 +660,9 @@ pub fn feature_controller_key(path: &Path) -> Result<String, String> {
 /// [`feature_controller_key`] of a parsed file — a protected bundle's build
 /// reads it from the source it is about to serialize.
 pub(crate) fn feature_controller_key_of(program: &crate::ast::Program) -> Option<String> {
+    if let Some(action) = action_of(program) {
+        return Some(action.key);
+    }
     fn find(class: &crate::ast::ClassDecl, modules: &mut Vec<String>) -> Option<String> {
         if !class.is_module && class.name.ends_with("Controller") {
             let stem = class.name.trim_end_matches("Controller");
@@ -684,6 +697,187 @@ pub(crate) fn feature_controller_key_of(program: &crate::ast::Program) -> Option
             _ => None,
         }
     })
+}
+
+/// A slice's `class PayInvoice < Action` (#1298): a controller with one
+/// action, `call`, that declares its routes in its body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeatureAction {
+    /// `billing/pay_invoice`, from `Billing::PayInvoice`: the route key.
+    pub key: String,
+    /// `Billing::PayInvoice`
+    pub class_name: String,
+    /// `("POST", "/invoices/:id/pay")`, in the order written.
+    pub routes: Vec<(String, String)>,
+}
+
+/// The [`FeatureAction`] a file of `app/features/` declares, if it does. A
+/// textual look first (`< Action`), so the other files are not parsed.
+pub fn feature_action(path: &Path) -> Option<FeatureAction> {
+    let bytes = crate::platform::fs::read(path).ok()?;
+    if !crate::bundle::is_ast_blob(&bytes) && !String::from_utf8_lossy(&bytes).contains("< Action")
+    {
+        return None;
+    }
+    action_of(&parse_app_file(path).ok()?)
+}
+
+/// [`feature_action`] of a parsed file.
+pub(crate) fn action_of(program: &crate::ast::Program) -> Option<FeatureAction> {
+    fn find(class: &crate::ast::ClassDecl, modules: &mut Vec<String>) -> Option<FeatureAction> {
+        if !class.is_module && class.superclass.as_deref() == Some("Action") {
+            let mut parts: Vec<String> = modules
+                .iter()
+                .map(|m| crate::interpreter::builtins::jobs::class_name_to_snake(m))
+                .collect();
+            parts.push(crate::interpreter::builtins::jobs::class_name_to_snake(
+                &class.name,
+            ));
+            let mut qualified = modules.clone();
+            qualified.push(class.name.clone());
+            let routes = class
+                .class_statements
+                .iter()
+                .filter_map(|stmt| {
+                    let crate::ast::StmtKind::Expression(expr) = &stmt.kind else {
+                        return None;
+                    };
+                    let crate::ast::ExprKind::Call { callee, arguments } = &expr.kind else {
+                        return None;
+                    };
+                    let crate::ast::ExprKind::Variable(verb) = &callee.kind else {
+                        return None;
+                    };
+                    if !["get", "post", "put", "patch", "delete"].contains(&verb.as_str()) {
+                        return None;
+                    }
+                    match arguments.first() {
+                        Some(crate::ast::expr::Argument::Positional(path)) => match &path.kind {
+                            crate::ast::ExprKind::StringLiteral(path) => {
+                                Some((verb.to_uppercase(), path.clone()))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                })
+                .collect();
+            return Some(FeatureAction {
+                key: parts.join("/"),
+                class_name: qualified.join("::"),
+                routes,
+            });
+        }
+        if class.is_module {
+            modules.push(class.name.clone());
+        }
+        let found = class
+            .nested_classes
+            .iter()
+            .find_map(|nested| find(nested, modules));
+        if class.is_module {
+            modules.pop();
+        }
+        found
+    }
+    program.statements.iter().find_map(|stmt| {
+        let mut stmt = stmt;
+        while let crate::ast::StmtKind::Export(inner) = &stmt.kind {
+            stmt = inner;
+        }
+        match &stmt.kind {
+            crate::ast::StmtKind::Class(class) => find(class, &mut Vec::new()),
+            _ => None,
+        }
+    })
+}
+
+/// The `Action`s the application declares, by route key (`billing/pay_invoice`
+/// → `Billing::PayInvoice`): [`crate::serve::router::lookup_controller_class`]
+/// reads it, since an Action's class name does not end in `Controller`.
+static ACTIONS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn note_action(action: &FeatureAction) {
+    if let Ok(mut known) = ACTIONS.write() {
+        known.insert(action.key.clone(), action.class_name.clone());
+    }
+}
+
+/// The class of the `Action` keyed `key`, if one is declared.
+pub(crate) fn action_class_name(key: &str) -> Option<String> {
+    ACTIONS.read().ok()?.get(key).cloned()
+}
+
+/// Register the routes the `Action`s of `app/features/` declare, after
+/// `config/routes.sl`: `post "/invoices/:id/pay"` in `Billing::PayInvoice`
+/// is `POST /invoices/:id/pay` → `billing/pay_invoice#call`, named
+/// `billing_pay_invoice` (`billing_pay_invoice_path`). A route that
+/// `config/routes.sl` or another Action already declares stops the boot,
+/// naming both.
+pub fn register_action_routes(app_dir: &Path) -> Result<(), String> {
+    let actions: Vec<(PathBuf, FeatureAction)> = feature_files(app_dir)
+        .controllers
+        .into_iter()
+        .filter_map(|path| feature_action(&path).map(|action| (path, action)))
+        .collect();
+    if let Ok(mut known) = ACTIONS.write() {
+        known.clear();
+        for (_, action) in &actions {
+            known.insert(action.key.clone(), action.class_name.clone());
+        }
+    }
+    let existing = crate::interpreter::builtins::server::get_routes();
+    let mut declared: Vec<(String, String, String)> = Vec::new();
+    for (path, action) in &actions {
+        if action.routes.is_empty() {
+            return Err(format!(
+                "{}: {} is an Action with no route: declare one in its body, e.g. `post \"/{}\"`",
+                path.display(),
+                action.class_name,
+                action.key
+            ));
+        }
+        for (verb, route_path) in &action.routes {
+            if let Some(route) = existing
+                .iter()
+                .find(|r| r.method.eq_ignore_ascii_case(verb) && r.path_pattern == *route_path)
+            {
+                return Err(format!(
+                    "{verb} {route_path} is declared twice: by {} ({}) and by config/routes.sl (\"{}\")",
+                    action.class_name,
+                    path.display(),
+                    route.handler_name
+                ));
+            }
+            if let Some((_, _, other)) = declared
+                .iter()
+                .find(|(v, p, _)| v == verb && p == route_path)
+            {
+                return Err(format!(
+                    "{verb} {route_path} is declared twice: by {} and by {other}",
+                    action.class_name
+                ));
+            }
+            declared.push((verb.clone(), route_path.clone(), action.class_name.clone()));
+        }
+    }
+    for (_, action) in &actions {
+        let name = action.key.replace('/', "_");
+        for (index, (verb, route_path)) in action.routes.iter().enumerate() {
+            crate::interpreter::builtins::server::register_route_with_name(
+                verb,
+                route_path,
+                format!("{}#call", action.key),
+                // The helper names the first route; a second verb on the
+                // same path shares it, as resources do.
+                (index == 0).then(|| name.clone()),
+                Vec::new(),
+                Vec::new(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Whether a file calls `subscribe(…)` at its top level (column 0) — a
@@ -1676,6 +1870,14 @@ pub(crate) fn reload_routes_in_worker(
     } else {
         Ok(())
     };
+    // The slices' `Action`s declare theirs (#1298).
+    let reload_result = reload_result.and_then(|()| match controllers_dir.parent() {
+        Some(app_dir) => register_action_routes(app_dir).map_err(|message| RuntimeError::General {
+            message,
+            span: Span::default(),
+        }),
+        None => Ok(()),
+    });
 
     // 5. Load engine routes (if engines are configured)
     if let Err(e) = crate::serve::engine_loader::load_engine_routes(interpreter) {

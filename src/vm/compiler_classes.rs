@@ -8,6 +8,10 @@ use super::chunk::Constant;
 use super::compiler::{CompileResult, Compiler, FunctionType};
 use super::opcode::Op;
 
+/// The native a class-body `get` / `post` / `put` / `patch` / `delete`
+/// compiles to: `__soli_action_route(class, "POST", "/path")`.
+pub(crate) const ACTION_ROUTE_NATIVE: &str = "__soli_action_route";
+
 impl Compiler {
     /// Compile a class declaration.
     pub fn compile_class_decl(&mut self, decl: &ClassDecl, line: usize) -> CompileResult<()> {
@@ -572,6 +576,33 @@ impl Compiler {
                             }
                         }
                     }
+
+                    // `post "/invoices/:id/pay"` in an `Action`: the route is
+                    // read from the file by the loader; at run time it only
+                    // checks the class is an `Action` (#1298). Not the routes
+                    // DSL's global `post`.
+                    let routed;
+                    let (callee, arguments) = match &callee.kind {
+                        ExprKind::Variable(fname)
+                            if ["get", "post", "put", "patch", "delete"]
+                                .contains(&fname.as_str()) =>
+                        {
+                            let mut with_verb = vec![Argument::Positional(crate::ast::Expr::new(
+                                ExprKind::StringLiteral(fname.to_uppercase()),
+                                callee.span,
+                            ))];
+                            with_verb.extend(arguments.iter().cloned());
+                            routed = (
+                                crate::ast::Expr::new(
+                                    ExprKind::Variable(ACTION_ROUTE_NATIVE.to_string()),
+                                    callee.span,
+                                ),
+                                with_verb,
+                            );
+                            (&routed.0, routed.1.as_slice())
+                        }
+                        _ => (callee.as_ref(), arguments.as_slice()),
+                    };
 
                     // Generic class-level DSL call: evaluate callee, duplicate
                     // the class underneath as arg 0, evaluate positional args,

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+- **`class PayInvoice < Action`: a controller with one action that declares its own route.** In its body, `post "/invoices/:id/pay"` (or `get` / `put` / `patch` / `delete`) routes to its `call(req)`. An Action is a `Controller` (hooks, CSRF, `render`), keyed by its class (`Billing::PayInvoice` → `billing/pay_invoice#call`), with a path helper (`billing_pay_invoice_path`); `soli routes` and the edge read its routes from the file. A route that `config/routes.sl` or another Action declares too stops the boot, naming both; a route line in a class that is not an Action is an error. (#1298)
+- **A feature slice's views sit beside its code.** A view named `billing/pay_invoice/show` is looked up in the folder of the slice controller keyed `billing/pay_invoice` (or `app/features/billing/pay_invoice/`) before `app/views/billing/pay_invoice/`: an action's implicit view, a bare `render("receipt")` and `partial("billing/pay_invoice/line")` find the slice's files, under `soli serve`, in jobs and mailers. Layouts stay in `app/views/layouts/`. (#1296)
+
 ## [3.2.1] - 2026-12-08
 
 ### Added

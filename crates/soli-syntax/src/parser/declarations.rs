@@ -780,6 +780,12 @@ impl Parser {
                 // and/or an existing physical table (column mode).
                 "connection",
                 "table",
+                // An `Action`'s own route (`post "/invoices/:id/pay"`), #1298.
+                "get",
+                "post",
+                "put",
+                "patch",
+                "delete",
             ];
             // Bare class-level macros (no parentheses needed). A following
             // `:` means it's really a field declaration (`timeseries: Bool`),

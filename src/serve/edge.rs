@@ -128,6 +128,14 @@ pub fn boot(folder: &Path) -> Result<(), RuntimeError> {
         define_routes_dsl(&mut boot)?;
         crate::interpreter::builtins::server::clear_routes();
         execute_file(&mut boot, &routes_file)?;
+        if let Some(root) = config_dir.parent() {
+            crate::serve::app_loader::register_action_routes(&root.join("app")).map_err(
+                |message| crate::error::RuntimeError::General {
+                    message,
+                    span: crate::span::Span::default(),
+                },
+            )?;
+        }
         crate::interpreter::builtins::server::rebuild_route_index();
     }
     drop(boot);

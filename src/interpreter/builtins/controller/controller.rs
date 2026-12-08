@@ -96,6 +96,68 @@ mod tests {
 /// Register all controller built-ins in the environment.
 pub fn register_controller_builtins(env: &mut Environment) {
     register_controller_class(env);
+    register_action_class(env);
+}
+
+/// `class PayInvoice < Action`: a controller with one action, `call(req)`,
+/// that declares its own route in its body (`post "/invoices/:id/pay"`,
+/// #1298). It is a `Controller` — hooks, CSRF, `render` — keyed by its class
+/// (`Billing::PayInvoice` → `billing/pay_invoice`). The loader reads the
+/// routes from the file; at run time a route line only checks it sits in an
+/// `Action`.
+fn register_action_class(env: &mut Environment) {
+    let Some(Value::Class(controller)) = env.get("Controller") else {
+        return;
+    };
+    let action_class = Class {
+        name: "Action".to_string(),
+        superclass: Some(controller),
+        native_static_methods: HashMap::new(),
+        native_methods: HashMap::new(),
+        static_fields: Rc::new(RefCell::new(HashMap::new())),
+        nested_classes: Rc::new(RefCell::new(HashMap::new())),
+        ..Default::default()
+    };
+    env.define("Action".to_string(), Value::Class(Rc::new(action_class)));
+    env.define(
+        crate::vm::compiler_classes::ACTION_ROUTE_NATIVE.to_string(),
+        Value::NativeFunction(NativeFunction::new(
+            crate::vm::compiler_classes::ACTION_ROUTE_NATIVE,
+            None,
+            check_action_route,
+        )),
+    );
+}
+
+/// `post "/path"` in a class body: the class must be an `Action`, the path
+/// a string starting with `/`.
+fn check_action_route(args: &[Value]) -> Result<Value, String> {
+    let (Some(Value::Class(class)), Some(verb)) = (args.first(), args.get(1)) else {
+        return Err("a route line belongs in the body of an Action".to_string());
+    };
+    let verb = verb.to_string().to_lowercase();
+    let mut ancestor = Some(class.clone());
+    let mut is_action = false;
+    while let Some(current) = ancestor {
+        if current.name == "Action" {
+            is_action = true;
+            break;
+        }
+        ancestor = current.superclass.clone();
+    }
+    if !is_action {
+        return Err(format!(
+            "`{verb} \"/path\"` in the body of {} declares an Action's route: write `class {} < Action`, or route a controller in config/routes.sl",
+            class.name, class.name
+        ));
+    }
+    match args.get(2) {
+        Some(Value::String(path)) if path.starts_with('/') => Ok(Value::Null),
+        _ => Err(format!(
+            "{}: `{verb}` takes the route's path, a string starting with `/`",
+            class.name
+        )),
+    }
 }
 
 /// Define the Controller base class.

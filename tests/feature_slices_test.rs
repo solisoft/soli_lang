@@ -380,6 +380,193 @@ end
     Ok(())
 }
 
+/// #1296: a slice's views sit beside its controller. The controller is
+/// keyed `billing/pay_invoice` by its class but lives in
+/// `app/features/billing/paying/`: its implicit view, a bare `render`, and a
+/// partial come from that folder, a view of `app/views` with the same name
+/// is not used, and the layout of `app/views/layouts` sees what the view
+/// captured. One view is tiny, the other loops.
+#[test]
+fn a_slice_renders_the_views_beside_its_controller() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write(
+        root,
+        "config/routes.sl",
+        "get(\"/up\", \"health#up\")\nget(\"/invoices/:number\", \"billing/pay_invoice#show\")\nget(\"/invoices/:number/lines\", \"billing/pay_invoice#lines\")\n",
+    )?;
+    write(
+        root,
+        "app/controllers/health_controller.sl",
+        "class HealthController < Controller\n  # GET /up\n  def up(req)\n    \"ok\"\n  end\nend\n",
+    )?;
+    write(
+        root,
+        "app/views/layouts/application.html.slv",
+        "<title><%= yield \"title\" %></title><main><%= yield %></main>",
+    )?;
+    write(
+        root,
+        "app/views/billing/pay_invoice/show.html.slv",
+        "the classic view",
+    )?;
+    write(
+        root,
+        "app/features/billing/paying/pay_invoice_controller.sl",
+        r#"module Billing
+  class PayInvoiceController < Controller
+    # GET /invoices/:number
+    def show(req)
+      @number = params["number"]
+    end
+
+    # GET /invoices/:number/lines
+    def lines(req)
+      @lines = [1, 2, 3]
+      render("lines")
+    end
+  end
+end
+"#,
+    )?;
+    write(
+        root,
+        "app/features/billing/paying/show.html.slv",
+        "<% content_for \"title\" do %>Invoice <%= @number %><% end %><p>slice <%= @number %></p>",
+    )?;
+    write(
+        root,
+        "app/features/billing/paying/lines.html.slv",
+        "<% content_for \"title\" do %>Lines<% end %><ul><% for line in @lines %><%- partial(\"billing/pay_invoice/line\", {\"n\": line}) %><% end %></ul>",
+    )?;
+    write(
+        root,
+        "app/features/billing/paying/_line.html.slv",
+        "<li><%= n * 10 %></li>",
+    )?;
+
+    let server = serve(root)?;
+    let (status, body) = call(&server, "GET", "/invoices/F-7", None)?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("<p>slice F-7</p>"), "{body}");
+    assert!(body.contains("<title>Invoice F-7</title>"), "{body}");
+    assert!(!body.contains("classic"), "{body}");
+
+    let (status, body) = call(&server, "GET", "/invoices/F-7/lines", None)?;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("<ul><li>10</li><li>20</li><li>30</li></ul>"),
+        "{body}"
+    );
+    assert!(body.contains("<title>Lines</title>"), "{body}");
+    Ok(())
+}
+
+/// #1298: an `Action` declares its own route. `Billing::PayInvoice` is keyed
+/// `billing/pay_invoice`, answers `POST /invoices/:id/pay` through `call`,
+/// is a controller (its hook runs), gets a path helper, and `soli routes`
+/// lists it.
+#[test]
+fn an_action_declares_its_own_route() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write(root, "config/routes.sl", "get(\"/up\", \"health#up\")\n")?;
+    write(
+        root,
+        "app/controllers/health_controller.sl",
+        "class HealthController < Controller\n  # GET /up\n  def up(req)\n    \"ok\"\n  end\nend\n",
+    )?;
+    write(
+        root,
+        "app/features/billing/pay_invoice/pay_invoice.sl",
+        r#"module Billing
+  class PayInvoice < Action
+    post "/invoices/:id/pay"
+
+    static {
+      this.after_action = fn(req, response) {
+        response["headers"]["X-Slice"] = "billing"
+        response
+      }
+    }
+
+    # POST /invoices/:id/pay
+    def call(req)
+      render_json({"paid": params["id"], "path": billing_pay_invoice_path({"id": params["id"]})}, 201)
+    end
+  end
+end
+"#,
+    )?;
+
+    let server = serve(root)?;
+    let response = ureq::post(&format!("http://127.0.0.1:{}/invoices/F-9/pay", server.1))
+        .set("Content-Type", "application/json")
+        .send_string("{}")?;
+    assert_eq!(response.status(), 201);
+    assert_eq!(response.header("X-Slice"), Some("billing"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&response.into_string()?)?,
+        serde_json::json!({"paid": "F-9", "path": "/invoices/F-9/pay"})
+    );
+    drop(server);
+
+    let routes = std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
+        .arg("routes")
+        .arg(root)
+        .output()?;
+    let listing = String::from_utf8_lossy(&routes.stdout);
+    assert!(routes.status.success(), "{listing}");
+    assert!(listing.contains("/invoices/:id/pay"), "{listing}");
+    assert!(listing.contains("billing/pay_invoice#call"), "{listing}");
+    Ok(())
+}
+
+/// #1298: a route an `Action` declares and `config/routes.sl` declares too
+/// stops the boot, naming both; so does a route line outside an `Action`.
+#[test]
+fn a_route_declared_twice_or_outside_an_action_stops_the_boot() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write(
+        root,
+        "config/routes.sl",
+        "get(\"/up\", \"health#up\")\npost(\"/invoices/:id/pay\", \"health#up\")\n",
+    )?;
+    write(
+        root,
+        "app/controllers/health_controller.sl",
+        "class HealthController < Controller\n  # GET /up\n  def up(req)\n    \"ok\"\n  end\nend\n",
+    )?;
+    write(
+        root,
+        "app/features/billing/pay_invoice/pay_invoice.sl",
+        "module Billing\n  class PayInvoice < Action\n    post \"/invoices/:id/pay\"\n\n    # POST /invoices/:id/pay\n    def call(req)\n      \"paid\"\n    end\n  end\nend\n",
+    )?;
+    let message = match serve(root) {
+        Ok(_) => return Err("the server booted with a route declared twice".into()),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        message.contains("POST /invoices/:id/pay is declared twice"),
+        "{message}"
+    );
+    assert!(message.contains("Billing::PayInvoice"), "{message}");
+
+    write(root, "config/routes.sl", "get(\"/up\", \"health#up\")\n")?;
+    write(
+        root,
+        "app/features/billing/pay_invoice/pay_invoice.sl",
+        "module Billing\n  class PayInvoice\n    post \"/invoices/:id/pay\"\n  end\nend\n",
+    )?;
+    let message = match serve(root) {
+        Ok(_) => return Err("a route line outside an Action was accepted".into()),
+        Err(e) => e.to_string(),
+    };
+    assert!(message.contains("declares an Action's route"), "{message}");
+    Ok(())
+}
+
 /// A slice's controller without a `…Controller` class has no route key: the
 /// server refuses to boot and says which file.
 #[test]

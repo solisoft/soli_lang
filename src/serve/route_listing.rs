@@ -92,6 +92,7 @@ pub fn collect_routes(app_path: &Path) -> Result<RouteListing, String> {
     server::clear_routes();
     execute_file(&mut interpreter, &routes_file)
         .map_err(|e| format!("Error in {}: {}", routes_file.display(), e))?;
+    crate::serve::app_loader::register_action_routes(&app_path.join("app"))?;
     if has_engines {
         if let Err(e) = engine_loader::load_engine_routes(&mut interpreter) {
             eprintln!("Warning: Failed to load engine routes: {}", e);

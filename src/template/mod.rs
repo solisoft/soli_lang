@@ -237,6 +237,10 @@ pub struct TemplateCache {
     /// must be found on the next request, so misses are never remembered.
     /// Bounded like `path_cache`; emptied by [`TemplateCache::clear`].
     missing_cache: RwLock<HashMap<String, String, ahash::RandomState>>,
+    /// Each slice controller's route key and the folder its file sits in
+    /// (`billing/pay_invoice` → `app/features/billing/paying`), read on the
+    /// first lookup that needs it; emptied by [`TemplateCache::clear`].
+    slice_dirs: RwLock<Option<Arc<HashMap<String, PathBuf>>>>,
 }
 
 /// Which kind of nested include is being rendered — selects the path-resolution
@@ -289,6 +293,7 @@ impl TemplateCache {
             cache: RwLock::new(HashMap::default()),
             path_cache: RwLock::new(HashMap::default()),
             missing_cache: RwLock::new(HashMap::default()),
+            slice_dirs: RwLock::new(None),
         }
     }
 
@@ -944,7 +949,14 @@ impl TemplateCache {
             return Err(format!("Template '{}' not found", name));
         }
 
-        // Try main views directory first
+        // A feature slice's views sit beside its code: `billing/pay_invoice/create`
+        // is `app/features/billing/pay_invoice/create.html.slv` before
+        // `app/views/billing/pay_invoice/create.html.slv` (#1296).
+        if let Some(path) = self.resolve_in_features(name) {
+            return Ok(path);
+        }
+
+        // Then the main views directory
         if let Ok(path) = self.try_resolve_in_dir(&self.views_dir, name) {
             return Ok(path);
         }
@@ -981,6 +993,59 @@ impl TemplateCache {
             name,
             self.views_dir.display()
         ))
+    }
+
+    /// `name` as a view of a feature slice: `app/features/<name>.html.slv`
+    /// (or another view extension). A slice controller's key is its folder
+    /// (`Billing::PayInvoiceController` → `billing/pay_invoice`), so its
+    /// actions' views, a bare `render("receipt")` and
+    /// `partial("billing/pay_invoice/line")` (`_line.html.slv`) land in the
+    /// slice. Only files with a view extension count — `billing/pay_invoice`
+    /// is the slice's folder, never a template — and layouts stay in
+    /// `app/views/layouts`.
+    fn resolve_in_features(&self, name: &str) -> Option<PathBuf> {
+        if !name.contains('/') || name.starts_with("layouts/") {
+            return None;
+        }
+        // Files only: a bundle's VFS may not list directories. The answer is
+        // cached by `resolve_template_path`, hit or miss.
+        let app = self.views_dir.parent()?;
+        let in_dir = |dir: &Path, rest: &str| {
+            [".html.slv", ".slv", ".html.md", ".md", ".html.erb", ".erb"]
+                .iter()
+                .map(|ext| dir.join(format!("{rest}{ext}")))
+                .find(|path| vfs_exists(&path.to_string_lossy()))
+        };
+        // The folder of the slice controller keyed by the name's directory:
+        // a controller keyed `billing/pay_invoice` may sit in
+        // `app/features/billing/paying/`.
+        let (key, file) = name.rsplit_once('/')?;
+        if let Some(dir) = self.slice_dirs(app).get(key) {
+            if let Some(path) = in_dir(dir, file) {
+                return Some(path);
+            }
+        }
+        in_dir(&app.join("features"), name)
+    }
+
+    /// [`TemplateCache::slice_dirs`], read once from `app/features`.
+    fn slice_dirs(&self, app: &Path) -> Arc<HashMap<String, PathBuf>> {
+        if let Some(known) = self.slice_dirs.read().ok().and_then(|c| c.clone()) {
+            return known;
+        }
+        let dirs: HashMap<String, PathBuf> = crate::serve::app_loader::feature_files(app)
+            .controllers
+            .into_iter()
+            .filter_map(|path| {
+                let key = crate::serve::app_loader::feature_controller_key(&path).ok()?;
+                Some((key, path.parent()?.to_path_buf()))
+            })
+            .collect();
+        let dirs = Arc::new(dirs);
+        if let Ok(mut c) = self.slice_dirs.write() {
+            *c = Some(dirs.clone());
+        }
+        dirs
     }
 
     /// Try to resolve a template path in a specific directory with various extensions.
@@ -1068,6 +1133,9 @@ impl TemplateCache {
         }
         if let Ok(mut c) = self.missing_cache.write() {
             c.clear();
+        }
+        if let Ok(mut c) = self.slice_dirs.write() {
+            *c = None;
         }
         vm_template::reset_thread();
     }
@@ -2390,6 +2458,61 @@ mod tests {
             }],
         };
         mount_engines(path, &config).unwrap();
+    }
+
+    /// #1296: a slice's views sit beside its code and win over `app/views`;
+    /// the slice's folder is not a template, and layouts stay where they are.
+    #[test]
+    fn a_slice_view_is_found_beside_its_code() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let slice = root.join("app/features/billing/pay_invoice");
+        let views = root.join("app/views");
+        fs::create_dir_all(&slice)?;
+        fs::create_dir_all(views.join("billing/pay_invoice"))?;
+        fs::create_dir_all(views.join("layouts"))?;
+        fs::create_dir_all(root.join("app/features/layouts"))?;
+        fs::write(slice.join("pay_invoice.sl"), "class PayInvoice\nend\n")?;
+        fs::write(slice.join("create.html.slv"), "slice")?;
+        fs::write(slice.join("_line.html.slv"), "line")?;
+        fs::write(views.join("billing/pay_invoice/create.html.slv"), "classic")?;
+        fs::write(
+            views.join("billing/pay_invoice/index.html.slv"),
+            "classic index",
+        )?;
+        fs::write(views.join("layouts/application.html.slv"), "layout")?;
+        fs::write(root.join("app/features/layouts/application.html.slv"), "no")?;
+
+        let cache = TemplateCache::new(&views);
+        let found = |name: &str| cache.resolve_template_path(name).map(|p| p.to_path_buf());
+        assert_eq!(
+            found("billing/pay_invoice/create")?,
+            slice.join("create.html.slv")
+        );
+        assert_eq!(
+            found("billing/pay_invoice/_line")?,
+            slice.join("_line.html.slv")
+        );
+        assert_eq!(
+            found("billing/pay_invoice/index")?,
+            views.join("billing/pay_invoice/index.html.slv")
+        );
+        assert_eq!(
+            found("layouts/application")?,
+            views.join("layouts/application.html.slv")
+        );
+        // (`app/views` answers a folder name with the folder itself, its
+        // extension-less case; only `app/features` is checked here.)
+        let features = root.join("app/features");
+        assert!(
+            !found("billing/pay_invoice").is_ok_and(|p| p.starts_with(&features)),
+            "the slice folder is a template"
+        );
+        assert!(
+            found("billing/pay_invoice/pay_invoice").is_err(),
+            "code is a template"
+        );
+        Ok(())
     }
 
     #[test]

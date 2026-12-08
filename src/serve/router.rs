@@ -194,6 +194,18 @@ pub fn lookup_controller_class(
 ) -> Option<crate::interpreter::value::Value> {
     use crate::interpreter::value::Value;
     let is_class = |v: &Value| matches!(v, Value::Class(_));
+    // An `Action` is keyed by its own class name (`Billing::PayInvoice`).
+    if let Some(class_name) = crate::serve::app_loader::action_class_name(controller_key) {
+        let found = match class_name.rsplit_once("::") {
+            Some((module, simple)) => {
+                crate::interpreter::domain::resolve_in_namespace(module, simple, &get)
+            }
+            None => get(&class_name).filter(is_class),
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
     if let Some(class) = get(&to_pascal_case_controller(controller_key)).filter(is_class) {
         return Some(class);
     }

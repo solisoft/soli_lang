@@ -1097,6 +1097,13 @@ pub fn serve_folder_with_options_and_hooks(
 
         // Execute routes file
         execute_file(&mut interpreter, &routes_file)?;
+        // Then the routes the slices' `Action`s declare (#1298).
+        app_loader::register_action_routes(&folder.join("app")).map_err(|message| {
+            RuntimeError::General {
+                message,
+                span: Span::default(),
+            }
+        })?;
 
         // Load engine routes
         if let Err(e) = engine_loader::load_engine_routes(&mut interpreter) {

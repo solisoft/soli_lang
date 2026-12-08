@@ -379,6 +379,32 @@ pay_invoice_spec.sl           # never loaded by the server; run by soli test</co
         <code class="text-amber-400">Controller</code>, or the server refuses to boot.
     </p>
     <p class="text-gray-400 mb-4">
+        Its views sit beside it. A view named <code class="text-amber-400">billing/pay_invoice/show</code> is <code class="text-amber-400">show.html.slv</code>
+        in the folder of the controller keyed <code class="text-amber-400">billing/pay_invoice</code> (or <code class="text-amber-400">app/features/billing/pay_invoice/</code>)
+        before <code class="text-amber-400">app/views/billing/pay_invoice/</code>: an action&rsquo;s implicit view, a bare <code class="text-amber-400">render("receipt")</code>
+        and <code class="text-amber-400">partial("billing/pay_invoice/line")</code> (<code class="text-amber-400">_line.html.slv</code>) all find the slice&rsquo;s files.
+        Layouts stay in <code class="text-amber-400">app/views/layouts/</code>.
+    </p>
+    <p class="text-gray-400 mb-4">
+        A use case with one endpoint can be an <code class="text-amber-400">Action</code>, a controller that declares its own route and answers it with <code class="text-amber-400">call</code>:
+    </p>
+    <pre data-filename="app/features/billing/pay_invoice/pay_invoice.sl"><code class="language-soli text-sm">module Billing
+  class PayInvoice &lt; Action
+    post "/invoices/:id/pay"
+
+    # POST /invoices/:id/pay
+    def call(req)
+      render_json(PayInvoiceUseCase.call(params["id"]), 201)
+    end
+  end
+end</code></pre>
+    <p class="text-gray-400 mb-4 mt-4">
+        It is keyed by its class (<code class="text-amber-400">billing/pay_invoice#call</code>), keeps every controller feature (hooks, CSRF, <code class="text-amber-400">render</code>),
+        and gets a path helper named after its key (<code class="text-amber-400">billing_pay_invoice_path({"id": 7})</code>). <code class="text-amber-400">get</code>,
+        <code class="text-amber-400">put</code>, <code class="text-amber-400">patch</code> and <code class="text-amber-400">delete</code> declare the other verbs, one line each.
+        A route that <code class="text-amber-400">config/routes.sl</code> or another Action declares too stops the boot, naming both.
+    </p>
+    <p class="text-gray-400 mb-4">
         <code class="text-amber-400">soli test</code> with no path runs <code class="text-amber-400">tests/</code> and the
         <code class="text-amber-400">*_spec.sl</code> of <code class="text-amber-400">app/features/</code>;
         <code class="text-amber-400">soli test app/features</code> runs only the slices&rsquo; specs. The classic folders keep working beside it:

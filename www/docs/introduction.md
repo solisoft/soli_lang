@@ -159,6 +159,36 @@ A slice's controller is named by its class, not its folder:
 `post("/invoices/:id/pay", "billing/pay_invoice#create")`. Its file must
 declare a class ending in `Controller`, or the server refuses to boot.
 
+Its views sit beside it. A view named `billing/pay_invoice/show` is
+`show.html.slv` in the folder of the controller keyed `billing/pay_invoice`
+(or `app/features/billing/pay_invoice/`) before `app/views/billing/pay_invoice/`:
+an action's implicit view, a bare `render("receipt")` and
+`partial("billing/pay_invoice/line")` (`_line.html.slv`) all find the slice's
+files. Layouts stay in `app/views/layouts/`.
+
+A use case with one endpoint can be an `Action`, a controller that declares
+its own route and answers it with `call`:
+
+```soli
+# app/features/billing/pay_invoice/pay_invoice.sl
+module Billing
+  class PayInvoice < Action
+    post "/invoices/:id/pay"
+
+    # POST /invoices/:id/pay
+    def call(req)
+      render_json(PayInvoiceUseCase.call(params["id"]), 201)
+    end
+  end
+end
+```
+
+It is keyed by its class (`billing/pay_invoice#call`), keeps every controller
+feature (hooks, CSRF, `render`), and gets a path helper named after its key
+(`billing_pay_invoice_path({"id": 7})`). `get`, `put`, `patch` and `delete`
+declare the other verbs, one line each. A route that `config/routes.sl` or
+another Action declares too stops the boot, naming both.
+
 `soli test` with no path runs `tests/` and the `*_spec.sl` of `app/features/`;
 `soli test app/features` runs only the slices' specs. The classic folders keep
 working beside it: a slice may extend `ApplicationController` or use any model
