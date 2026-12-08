@@ -185,6 +185,7 @@ src/interpreter/builtins/server.rs ROUTES_GENERATION
 src/interpreter/builtins/spreadsheet.rs CLASS
 src/interpreter/builtins/streaming.rs OUT_CLASS
 src/interpreter/builtins/template.rs VIEW_HELPERS
+src/interpreter/builtins/template.rs COMPONENT_FILES
 src/interpreter/builtins/template.rs FORM_BUILDER_DEFS
 src/interpreter/domain.rs ERROR_CLASSES
 src/interpreter/domain.rs CLASSES

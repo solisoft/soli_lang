@@ -1549,9 +1549,11 @@ b._errors               # [{"field": "lock_version", "message": "is stale: the r
 ```
 
 Every update checks that the stored `lock_version` is still the one the
-record was read with, and bumps it; the check and the write are one atomic
-step (a conditional `UPDATE` on the SQL adapters, an `If-Match` on the
-revision on SoliDB). The static `Model.update(key, changes)` checks the
+record was read with, and bumps it. What is compared is `lock_version`, never
+`_rev`. The check and the write are one atomic step (a
+conditional `UPDATE` on the SQL adapters; on SoliDB, the document is read and
+written back with an `If-Match` on the revision just read, so nothing lands
+in between). The static `Model.update(key, changes)` checks the
 `lock_version` in `changes` when there is one — a form's hidden field, so a
 form submitted after someone else's edit is refused — and the stored one
 otherwise. To answer HTTP, throw the built-in `StaleRecord` (a `DomainError`

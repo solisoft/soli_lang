@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A component class calls the view helpers again.** Since 3.2.0 a component's methods and `before_render` run on the worker's VM, whose globals hold no helper: `nds_icon(...)` from `app/helpers/` raised `Undefined variable 'nds_icon'` and every page showing the component answered 500. Code written in `app/components/*.sl` now finds the helpers when a name is not a global; controllers and models still don't see them.
+- **Docs: `optimistic_lock` compares `lock_version`**, not `_rev`; the revision only makes the check and the write one atomic step on SoliDB. The models guide said it less plainly.
+
 ### Added
 - **`push_to`, `add_to_set` and `pull_from` on SQL connections** (Postgres, MySQL, SQLite, D1): one UPDATE with the database's JSON array functions, as on SoliDB. Equality is exact JSON equality (a list holding `[1, 2]` does not hold `[1]`). A table with real columns still raises: assign the field and save. (#1313)
 

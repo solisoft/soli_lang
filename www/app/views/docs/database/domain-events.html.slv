@@ -199,7 +199,7 @@ b.stale?                # true — _errors names lock_version</code></pre>
         </div>
     </div>
     <p class="text-gray-400 mb-4">
-        Every update checks that the stored <code>lock_version</code> is still the one the record was read with, and bumps it, in one atomic step (a conditional <code>UPDATE</code> on the SQL adapters, an <code>If-Match</code> on the revision on SoliDB). The static <code>Model.update(key, changes)</code> checks the <code>lock_version</code> in <code>changes</code> when there is one &mdash; a form&rsquo;s hidden field &mdash; and the stored one otherwise. To answer HTTP, throw the built-in <code>StaleRecord</code>, a <code>DomainError</code> whose <code>http_status</code> is 409:
+        Every update checks that the stored <code>lock_version</code> is still the one the record was read with, and bumps it. What is compared is <code>lock_version</code>, never <code>_rev</code>. The check and the write are one atomic step (a conditional <code>UPDATE</code> on the SQL adapters; on SoliDB, the document is read and written back with an <code>If-Match</code> on the revision just read, so nothing lands in between). The static <code>Model.update(key, changes)</code> checks the <code>lock_version</code> in <code>changes</code> when there is one &mdash; a form&rsquo;s hidden field &mdash; and the stored one otherwise. To answer HTTP, throw the built-in <code>StaleRecord</code>, a <code>DomainError</code> whose <code>http_status</code> is 409:
     </p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
         <div class="p-4 overflow-x-auto">

@@ -3211,6 +3211,91 @@ end
     );
 }
 
+/// A component class's methods and `before_render` call the view helpers of
+/// `app/helpers/`, as its view does. On 3.2.0–3.2.3 they ran on the worker's
+/// VM, whose globals hold no helper: `nds_icon(...)` raised "Undefined
+/// variable" and every page showing the component answered 500. A controller
+/// still does not see the helpers.
+#[test]
+fn a_component_class_calls_the_view_helpers() {
+    let app = tempfile::tempdir().expect("temp app dir");
+    let root = app.path();
+    let server = serve_app_in(
+        root,
+        &[
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/page\", \"home#page\")\n\
+                 get(\"/leak\", \"home#leak\")\n",
+            ),
+            (
+                "app/controllers/home_controller.sl",
+                "class HomeController < Controller
+  # GET /ping
+  def ping(req)
+    {\"status\": 200, \"body\": \"pong\"}
+  end
+
+  # GET /page
+  def page(req)
+    render(\"home/page\")
+  end
+
+  # GET /leak
+  def leak(req)
+    {\"status\": 200, \"body\": defined(\"nds_icon\") ? \"seen\" : \"unseen\"}
+  end
+end
+",
+            ),
+            (
+                "app/helpers/icons_helper.sl",
+                "def nds_icon(name)\n  \"<i>#{name}</i>\"\nend\n",
+            ),
+            (
+                "app/components/nds_button_component.sl",
+                "class NdsButtonComponent < Component
+  label: String
+
+  def before_render
+    @icon = nds_icon(@label)
+  end
+
+  def icon_html
+    [1].map { |n| nds_icon(\"#{@label}#{n}\") }.join
+  end
+end
+",
+            ),
+            (
+                "app/views/components/nds_button.html.slv",
+                "<b><%- @icon %>|<%- this.icon_html %>|<%- nds_icon(@label) %></b>",
+            ),
+            (
+                "app/views/home/page.html.slv",
+                "<% for label in [\"a\", \"b\"] %><%- component(\"nds_button\", {\"label\": label}) %><% end %>",
+            ),
+        ],
+        &[],
+    );
+    let get = |path: &str| {
+        let response = ureq::get(&server.url(path)).call().unwrap_or_else(|e| {
+            let log = std::fs::read_to_string(root.join("stderr.log")).unwrap_or_default();
+            panic!("GET {path}: {e}\n{log}")
+        });
+        body_string(response)
+    };
+    // Twice: the second render runs on a worker whose VM already ran one.
+    for _ in 0..2 {
+        let body = get("/page");
+        for label in ["a", "b"] {
+            let expected = format!("<b><i>{label}</i>|<i>{label}1</i>|<i>{label}</i></b>");
+            assert!(body.contains(&expected), "{expected} in {body}");
+        }
+        assert_eq!(get("/leak"), "unseen");
+    }
+}
+
 /// A component's view reaches its instance as `this`: `this.heading()` and
 /// `this.tag("x")` call its methods, `this.heading` too, `@title` /
 /// `this.title` / `title` read its prop, and `this.css` / `this.badge` the

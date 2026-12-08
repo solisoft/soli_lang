@@ -442,6 +442,18 @@ impl Vm {
         Some(value)
     }
 
+    /// A global read that missed: a builtin not loaded yet, or a view helper
+    /// when the code reading it is written in a component's class file
+    /// (`template::component_helper`). The helper is not kept in the globals:
+    /// this VM runs controllers too, which don't see the helpers.
+    pub(crate) fn missing_global(&mut self, name: &str) -> Option<Value> {
+        if let Some(value) = self.lazy_global(name) {
+            return Some(value);
+        }
+        let source = self.frames.last()?.closure.proto.source_path.clone()?;
+        crate::interpreter::builtins::template::component_helper(&source, name)
+    }
+
     /// Run the current op again: its global was just loaded
     /// ([`Self::lazy_global`]) and nothing of the op was consumed yet.
     #[inline]
@@ -2475,7 +2487,7 @@ impl Vm {
                         Some(v) => self.stack.push(v),
                         None => {
                             let name = self.read_string_constant_owned(idx);
-                            match self.lazy_global(&name) {
+                            match self.missing_global(&name) {
                                 Some(v) => self.stack.push(v),
                                 None => return Err(self.undefined_global(name)),
                             }
@@ -2932,7 +2944,7 @@ impl Vm {
                     let this = self.pop();
                     let global = match self.global_or_namespaced(name) {
                         Some(value) => Some(value),
-                        None => self.lazy_global(name),
+                        None => self.missing_global(name),
                     };
                     if let Some(value) = global {
                         // A zero-argument def read bare is called, as
@@ -2975,7 +2987,7 @@ impl Vm {
                     let name = name.as_str();
                     let global = match self.global_or_namespaced(name) {
                         Some(value) => Some(value),
-                        None => self.lazy_global(name),
+                        None => self.missing_global(name),
                     };
                     if let Some(value) = global {
                         let top = self.stack.len() - 1;

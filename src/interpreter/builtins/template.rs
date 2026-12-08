@@ -156,6 +156,25 @@ const VIEW_HELPERS_MAX_SIZE: usize = 500;
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
     static VIEW_HELPERS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
+    /// The `app/components/*.sl` files [`load_component_classes`] loaded: code
+    /// written there sees the view helpers ([`component_helper`]).
+    static COMPONENT_FILES: RefCell<std::collections::HashSet<std::path::PathBuf>> =
+        RefCell::new(std::collections::HashSet::new());
+}
+
+/// The view helper `name`, for code written in a component's class file.
+///
+/// A component class's methods called the helpers of `app/helpers/` when they
+/// closed over the helpers' environment on the tree-walker. On the VM (3.2.0)
+/// they run on the worker's VM, whose globals are the application's: a
+/// `nds_icon(...)` in a method or a `before_render` raised "Undefined
+/// variable". The VM asks here when a global is missing, for the file of the
+/// code that reads it; controllers and models still don't see the helpers.
+pub fn component_helper(source: &Path, name: &str) -> Option<Value> {
+    if !COMPONENT_FILES.with(|files| files.borrow().contains(source)) {
+        return None;
+    }
+    get_view_helper(name)
 }
 
 // Thread-local current request context for views
@@ -488,6 +507,7 @@ fn load_component_classes(
         return Ok(0);
     }
     let mut count = 0;
+    COMPONENT_FILES.with(|files| files.borrow_mut().clear());
     let mut interpreter = crate::interpreter::Interpreter::with_environment(helper_env.clone());
     let entries = crate::platform::fs::read_dir(&components_dir)
         .map_err(|e| format!("Failed to read components directory: {}", e))?;
@@ -519,6 +539,7 @@ fn load_component_classes(
         // `app/components/` and attributed no hit to it, so a component the
         // specs rendered stayed at 0 %.
         interpreter.set_source_path(path.clone());
+        COMPONENT_FILES.with(|files| files.borrow_mut().insert(path.clone()));
         let classes: Vec<_> = program
             .statements
             .into_iter()
