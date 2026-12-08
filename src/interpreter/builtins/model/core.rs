@@ -2588,6 +2588,127 @@ pub(super) fn apply_field_delta(args: &[Value], sign: i64, op_name: &str) -> Res
     Ok(Value::Instance(instance))
 }
 
+/// A change to a list field made on the database ([`apply_list_op`]).
+#[derive(Clone, Copy)]
+pub(super) enum ListOp {
+    /// `push_to`: append the value.
+    Push,
+    /// `add_to_set`: append it unless the list holds it.
+    AddToSet,
+    /// `pull_from`: remove every occurrence of it.
+    Pull,
+}
+
+impl ListOp {
+    fn name(self) -> &'static str {
+        match self {
+            ListOp::Push => "push_to",
+            ListOp::AddToSet => "add_to_set",
+            ListOp::Pull => "pull_from",
+        }
+    }
+}
+
+/// `record.push_to(field, value)`, `add_to_set`, `pull_from`: one UPDATE
+/// on the database that reads the stored list and writes it changed, so two
+/// requests appending at once both keep their value (a read, an append in
+/// memory and a save lost one of them). A missing or nil field is an empty
+/// list. Answers the stored list, which the record then holds, clean; an
+/// `optimistic_lock` model's version moves with it. SoliDB only for now.
+pub(super) fn apply_list_op(args: &[Value], op: ListOp) -> Result<Value, String> {
+    let name = op.name();
+    let [Value::Instance(instance), field, value] = args else {
+        return Err(format!(
+            "{name}(field, value) takes 2 arguments, got {}",
+            args.len().saturating_sub(1)
+        ));
+    };
+    let field = match field {
+        Value::String(s) | Value::Symbol(s) => s.to_string(),
+        other => {
+            return Err(format!(
+                "{name}() expects a field name (string or symbol), got {}",
+                other.type_name()
+            ))
+        }
+    };
+    let mut chars = field.chars();
+    let plain = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !plain || field.starts_with('_') {
+        return Err(format!(
+            "{name}(): {field:?} is not a field this can change"
+        ));
+    }
+    let class_name = instance.borrow().class.name.clone();
+    if super::registry::is_timeseries_model(&class_name) {
+        return Err(timeseries_insert_only_error(&class_name, name));
+    }
+    if super::registry::get_encrypted_fields(&class_name).contains(&field) {
+        return Err(format!(
+            "{name}(): {class_name}.{field} is encrypted: the database cannot change it"
+        ));
+    }
+    let collection = class_name_to_collection(&class_name);
+    if super::crud::collection_is_sql(&collection) {
+        return Err(format!(
+            "{name}() changes a list on SoliDB; on a SQL connection, assign the field and save"
+        ));
+    }
+    let key = match instance.borrow().get("_key") {
+        Some(Value::String(key)) => key.to_string(),
+        _ => return Err(format!("{name}(): the record is not saved yet")),
+    };
+    let list = format!("NOT_NULL(d.{field}, [])");
+    let changed = match op {
+        ListOp::Push => format!("PUSH({list}, @value)"),
+        ListOp::AddToSet => format!("PUSH({list}, @value, true)"),
+        ListOp::Pull => format!("REMOVE_VALUE({list}, @value)"),
+    };
+    let locked = super::registry::is_optimistic_lock(&class_name);
+    let version = if locked {
+        ", lock_version: NOT_NULL(d.lock_version, 0) + 1"
+    } else {
+        ""
+    };
+    let sdbql = format!(
+        "FOR d IN {collection} FILTER d._key == @key \
+         UPDATE d WITH {{ {field}: {changed}{version} }} IN {collection} RETURN NEW"
+    );
+    let mut binds = std::collections::HashMap::new();
+    binds.insert("key".to_string(), serde_json::Value::String(key.clone()));
+    binds.insert(
+        "value".to_string(),
+        crate::interpreter::value::value_to_json(value)?,
+    );
+    let stored = super::crud::exec_async_query_with_binds(sdbql, Some(binds))
+        .map_err(|e| format!("{name} failed: {e}"))?;
+    let Some(stored) = stored.into_iter().next() else {
+        return Err(format!(
+            "{name} failed: Document '{collection}/{key}' not found"
+        ));
+    };
+    let list = stored
+        .get(&field)
+        .map(super::crud::json_to_value)
+        .unwrap_or(Value::Null);
+    let mut record = instance.borrow_mut();
+    record.set(field.clone(), list.clone());
+    super::dirty::sync_snapshot_field(&mut record, &field);
+    if let Some(rev) = stored.get("_rev") {
+        record.set("_rev", super::crud::json_to_value(rev));
+    }
+    if locked {
+        if let Some(version) = stored.get("lock_version") {
+            record.set("lock_version", super::crud::json_to_value(version));
+            super::dirty::sync_snapshot_field(&mut record, "lock_version");
+        }
+    }
+    Ok(list)
+}
+
 pub fn register_model_builtins(env: &mut Environment) {
     Model::register_builtins(env);
 

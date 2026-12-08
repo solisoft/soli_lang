@@ -165,6 +165,14 @@ Failure behavior (all verified):
 
 Check an `@sdbql` result with `type(result) == "string"` before using it.
 
+Soli ≥ 3.2.3: `@sdbql{ FOR d IN #{Post} … }` (a model class) and
+`@sdbql{ FOR d IN @#{coll} … }` (a string) write a checked collection name into
+the query; `db_query_raw("… @min …", {"min": 2})` and
+`Model.transaction("… @k …", {"k": key})` bind values.
+`record.push_to(f, v)` / `add_to_set` / `pull_from` send
+`FOR d IN c FILTER d._key == @key UPDATE d WITH { f: PUSH(NOT_NULL(d.f, []), @value[, true]) } IN c RETURN NEW`
+(`REMOVE_VALUE` for pull): atomic, verified 50/50 concurrent pushes kept.
+
 ## Search helpers
 
 | Soli | Sent |

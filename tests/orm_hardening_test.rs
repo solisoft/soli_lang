@@ -458,3 +458,57 @@ print("upsert", made.owner, Token.count)
         ]
     );
 }
+
+/// A save writes the fields the record changed, not every field it read: two
+/// requests holding the same record and each saving another field keep both
+/// (the second used to put back the first one's field as it had read it). A
+/// record that changed nothing is not written. (#1310)
+#[test]
+fn a_save_writes_only_what_it_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"
+class Doc < Model
+end
+
+doc = Doc.create({"title": "draft", "body": "old", "views": 1})
+first = Doc.find(doc._key)
+second = Doc.find(doc._key)
+first.title = "final"
+print("first", first.save)
+second.body = "new"
+print("second", second.save)
+stored = Doc.find(doc._key)
+print("both", stored.title, stored.body, stored.views)
+
+# A field removed from the record is removed from the row.
+third = Doc.find(doc._key)
+third.views = nil
+third.save
+print("cleared", Doc.find(doc._key).views)
+
+# A list changed in place is written (dirty tracking cannot see it).
+listed = Doc.find(doc._key)
+listed.tags = ["a"]
+listed.save
+again = Doc.find(doc._key)
+again.tags.push("b")
+again.save
+print("in place", Doc.find(doc._key).tags.join(","))
+
+# Nothing changed: nothing written, and the save succeeds.
+untouched = Doc.find(doc._key)
+Doc.where({"_key": doc._key}).update_all({"title": "elsewhere"})
+print("unchanged", untouched.save, Doc.find(doc._key).title)
+"#;
+    assert_eq!(
+        sqlite_script(dir.path(), script),
+        [
+            "first true",
+            "second true",
+            "both final new 1",
+            "cleared null",
+            "in place a,b",
+            "unchanged true elsewhere",
+        ]
+    );
+}

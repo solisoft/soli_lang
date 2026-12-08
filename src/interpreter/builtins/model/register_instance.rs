@@ -615,6 +615,25 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
         })),
     );
 
+    // instance.push_to(field, value) / add_to_set(field, value) /
+    // pull_from(field, value) - change a list field in one statement on the
+    // database, so concurrent requests each keep their change (see
+    // `apply_list_op`).
+    for (name, op) in [
+        ("push_to", ListOp::Push),
+        ("add_to_set", ListOp::AddToSet),
+        ("pull_from", ListOp::Pull),
+    ] {
+        native_methods.insert(
+            name.to_string(),
+            Rc::new(NativeFunction::new(
+                format!("Model#{name}"),
+                None,
+                move |args| apply_list_op(args, op),
+            )),
+        );
+    }
+
     // instance.touch() - Update the _updated_at timestamp
     native_methods.insert(
         "touch".to_string(),
@@ -1216,9 +1235,11 @@ enum Persisted {
     Stale,
 }
 
-/// Update a persisted record: a plain merge, or — on an `optimistic_lock`
-/// model — the compare-and-swap on the `lock_version` the instance holds,
-/// which it then advances.
+/// Update a persisted record with the fields it changed since it was loaded
+/// (and the ones `update` / `save` was given): a plain merge, or — on an
+/// `optimistic_lock` model — the compare-and-swap on the `lock_version` the
+/// instance holds, which it then advances. A record that changed nothing is
+/// not written.
 fn write_update(
     class_name: &str,
     collection: &str,
@@ -1227,7 +1248,9 @@ fn write_update(
     mut map: serde_json::Map<String, serde_json::Value>,
     given: &[String],
 ) -> Result<Persisted, String> {
-    narrow_after_replica_read(instance, &mut map, given);
+    if narrow_to_changes(instance, &mut map, given) && map.is_empty() {
+        return Ok(Persisted::Written(serde_json::Value::Null));
+    }
     if !super::registry::is_optimistic_lock(class_name) {
         return exec_update_row(collection, key, serde_json::Value::Object(map), true)
             .map(Persisted::Written);
@@ -1268,29 +1291,42 @@ fn given_keys(class_name: &str, args: &[Value]) -> Vec<String> {
     }
 }
 
-/// After this request read a read replica (`db::roles`), a loaded record may
-/// hold values older than the primary's: writing it whole would put them
-/// back. Keep only the fields that changed since it was loaded and the ones
-/// `update` / `save` was given. A record with no baseline (never loaded) is
-/// written whole, as before; so is every record of a request that read no
-/// replica.
-fn narrow_after_replica_read(
+/// Keep in `map` only the fields that changed since the record was loaded,
+/// its lists and hashes, and the ones `update` / `save` was given; a field
+/// removed since is sent as nil. Writing it whole put back every field it read: a request saving one
+/// field undid what another had saved in between to the others (and, after a
+/// read replica, the primary's newer values). Both engines merge what they
+/// are sent (SoliDB's document PUT, the SQL row update). Whether it narrowed:
+/// a record with no baseline (never loaded) is written whole, as before.
+fn narrow_to_changes(
     instance: &Rc<RefCell<Instance>>,
     map: &mut serde_json::Map<String, serde_json::Value>,
     given: &[String],
-) {
-    if !crate::db::roles::read_a_replica() {
-        return;
-    }
+) -> bool {
     let inst = instance.borrow();
     if inst.original_fields.is_none() {
-        return;
+        return false;
     }
     let changed: std::collections::HashSet<String> = super::dirty::compute_changes(&inst)
         .into_iter()
         .map(|(name, _, _)| name.to_string())
         .collect();
-    map.retain(|name, _| changed.contains(name) || given.iter().any(|g| g == name));
+    // A list or a hash shares its storage with the baseline: changed in
+    // place (`post.tags.push("x")`), it is no change to dirty tracking, and
+    // was written only because every field was. It still is.
+    let containers: std::collections::HashSet<String> = inst
+        .fields
+        .iter()
+        .filter(|(_, value)| matches!(value, Value::Array(_) | Value::Hash(_)))
+        .map(|(name, _)| name.to_string())
+        .collect();
+    map.retain(|name, _| {
+        changed.contains(name) || containers.contains(name) || given.iter().any(|g| g == name)
+    });
+    for name in changed.into_iter().filter(|name| !name.starts_with('_')) {
+        map.entry(name).or_insert(serde_json::Value::Null);
+    }
+    true
 }
 
 /// A `lock_version` as a record or a form carries it: an Int, or its digits

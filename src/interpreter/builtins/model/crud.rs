@@ -2424,9 +2424,15 @@ fn exec_update_inner(
         }
         _ => result,
     };
-    // PUT is a full replace, so `document` holds every field — match on it.
-    if result.is_ok() {
-        crate::live::live_query::notify_change(collection, Some(&document));
+    // The document PUT merges what it is sent (a save sends the fields it
+    // changed): live queries match on the stored document it answers.
+    if let Ok(stored) = &result {
+        let doc = if stored.get("_key").is_some() {
+            stored
+        } else {
+            &document
+        };
+        crate::live::live_query::notify_change(collection, Some(doc));
     }
     result
 }

@@ -153,6 +153,28 @@ describe("dirty tracking across persistence") do
     assert_eq(doc.title, "stored")
   end
 
+  test("a save writes only what it changed, so two holders keep both edits") do
+    doc = DirtyDoc.create({"title": "draft", "body": "old", "views": 1})
+    first = DirtyDoc.find(doc._key)
+    second = DirtyDoc.find(doc._key)
+    first.title = "final"
+    first.save
+    second.body = "new"
+    second.save
+    stored = DirtyDoc.find(doc._key)
+
+    assert_eq([stored.title, stored.body, stored.views], ["final", "new", 1])
+  end
+
+  test("a save that changed nothing writes nothing") do
+    doc = DirtyDoc.create({"title": "draft"})
+    held = DirtyDoc.find(doc._key)
+    DirtyDoc.where({"_key": doc._key}).update_all({"title": "elsewhere"})
+
+    assert_eq(held.save, true)
+    assert_eq(DirtyDoc.find(doc._key).title, "elsewhere")
+  end
+
   test("increment does not leave the field dirty") do
     doc = DirtyDoc.create({"title": "counted", "views": 1})
 

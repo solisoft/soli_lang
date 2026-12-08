@@ -6,6 +6,11 @@
 - **A collection as a parameter in `@sdbql{}`.** `FOR d IN #{Post}` (a model class) is that model's collection, and `FOR d IN @#{name}` takes a collection by name (a string or a model class): one query can serve several models. SoliDB binds no collection (`@@c` is a parse error), so the name is written into the query, after Soli checks it is a plain name (letters, digits, `_`); anything else raises. A `tenant_owned` model given this way is checked as when it is written out. (#1312)
 - **`db_query_raw(query, binds)` and `Model.transaction(query, binds)`** take bound values as a second argument (`{"min": 2}` for `@min`; a model class is its collection's name). `soli lint` no longer flags a `db_query_raw` whose query is a literal and whose values are bound. (#1312)
 
+- **`record.push_to(field, value)`, `add_to_set` and `pull_from`** change a list field in one UPDATE on SoliDB, so two requests appending to the same record both keep their value (a read, an append and a save lost one). A missing field is an empty list; the method answers the stored list, which the record then holds, clean; an `optimistic_lock` model's version moves. On a SQL connection they raise: assign the field and save (SQL: #1313). (#1311)
+
+### Changed
+- **A save writes the fields the record changed, not every field it read.** Two requests holding the same record and each saving another field used to undo each other's change (SoliDB's document PUT and the SQL update merge what they are sent, and they were sent everything). Now the changed fields, the ones `save(hash)` / `update(hash)` was given, and list and hash fields (a change in place is invisible to dirty tracking) are written; a record that changed nothing is not written, so its `_updated_at` stays (use `touch`). A record never loaded is written whole, as before. (#1310)
+
 ### Fixed
 - **Docs: SoliDB has no `@@collection` binds.** `docs/solidb-reference.md` recommended them; the query fails to parse. It now says how to give a collection. (#1312)
 

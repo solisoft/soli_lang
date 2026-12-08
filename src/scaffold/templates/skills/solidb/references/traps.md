@@ -319,8 +319,8 @@ builds of the tree released as 3.1.0.
   nested array; the vector-index example posts to
   `/_api/database/mydb/collection/docs/vector-index` (real route:
   `POST /_api/database/{db}/vector/{coll}`).
-- Soli `www/docs/solidb-reference.md`: recommends `@@name` collection binds
-  (`{"@coll": "users"}`) — SoliDB rejects them; says `.exists` returns a
+- Soli `www/docs/solidb-reference.md` (up to 3.2.2): recommended `@@name`
+  collection binds (`{"@coll": "users"}`) — SoliDB rejects them; says `.exists` returns a
   Boolean and `.pluck` an Array, and lists `.sum/avg/min/max` as numeric
   aggregates — they return QueryBuilders (`.first` answers the number).
 - Soli `www/docs/models.md` up to some 2.3x said SoliDB `ilike` is "also

@@ -25,6 +25,19 @@
             equivalent named rather than silently dropping the raw half. See
             <a href="/docs/database/multi-database" class="text-amber-400 hover:underline">Multiple Databases</a>.</p>
     </div>
+    <h2 class="text-2xl font-bold text-white mb-6">A save writes what changed</h2>
+    <p class="text-gray-400 mb-8">
+        <code>save</code> / <code>update</code> on a record that was loaded write the fields it changed since
+        (and the ones <code>save(hash)</code> / <code>update(hash)</code> was given), not every field it read:
+        two requests holding the same record and each saving another field keep both changes. A field set
+        to <code>nil</code> is written as <code>nil</code>. List and hash fields are always written, whole: a change
+        made in place (<code>post.tags.push("x")</code>) is no change to dirty tracking and must still be saved, so a
+        record holding a list overwrites it on save &mdash; to append from several requests, use <code>push_to</code> /
+        <code>add_to_set</code> / <code>pull_from</code>. A record that changed nothing is not written (its
+        <code>_updated_at</code> does not move: use <code>touch</code>). A record built with <code>Model.new</code>
+        and never loaded is written whole.
+    </p>
+
     <h2 class="text-2xl font-bold text-white mb-6">Merge-patch semantics</h2>
     <p class="text-gray-400 mb-4">
         <code>update(hash)</code>, <code>save(hash)</code> and <code>.update_all(hash)</code>
@@ -437,6 +450,18 @@ user.delete</code></pre>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.decrement(field, n?)</code></td>
                     <td class="py-3 px-4 text-gray-400">Atomically subtract <code>n</code> (default 1) from a numeric field. Same CAS-on-<code>_rev</code> retry as <code>increment</code>.</td>
+                </tr>
+                <tr>
+                    <td class="py-3 px-4"><code class="text-amber-300">instance.push_to(field, value)</code></td>
+                    <td class="py-3 px-4 text-gray-400">Append <code>value</code> to a list field in one UPDATE on the database, so two requests appending at once both keep theirs; a missing field is an empty list. Answers the stored list, which the record then holds, clean. SoliDB; on SQL, assign the field and save.</td>
+                </tr>
+                <tr>
+                    <td class="py-3 px-4"><code class="text-amber-300">instance.add_to_set(field, value)</code></td>
+                    <td class="py-3 px-4 text-gray-400">As <code>push_to</code>, unless the list already holds <code>value</code>.</td>
+                </tr>
+                <tr>
+                    <td class="py-3 px-4"><code class="text-amber-300">instance.pull_from(field, value)</code></td>
+                    <td class="py-3 px-4 text-gray-400">Remove every occurrence of <code>value</code> from a list field, in one UPDATE.</td>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.touch()</code></td>

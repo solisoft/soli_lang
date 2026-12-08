@@ -42,6 +42,19 @@ User.where({ "active": true, "age": { "gte": 18 } })
 The raw filter used to be discarded silently, so that first query returned
 minors. It now raises with the hash equivalent named in the message.
 
+### A save writes what changed
+
+`save` / `update` on a record that was loaded write the fields it changed since
+(and the ones `save(hash)` / `update(hash)` was given), not every field it read:
+two requests holding the same record and each saving another field keep both
+changes. A field set to `nil` is written as `nil`. List and hash fields are
+always written, whole: a change made in place (`post.tags.push("x")`) is no
+change to dirty tracking, and must still be saved. So a record that holds a
+list and saves overwrites that list: to append from several requests, use
+`push_to` / `add_to_set` / `pull_from` (below) and `reload` a record you keep.
+A record that changed nothing is not written (its `_updated_at` does not move:
+use `touch`). A record built with `Model.new` and never loaded is written whole.
+
 ### Merge-patch semantics
 
 `update(hash)` / `save(hash)` / `.update_all(hash)` **merge** rather than
@@ -2852,6 +2865,12 @@ user.update();
 user.increment("view_count");      # +1
 user.increment("view_count", 5);   # +5
 user.decrement("stock");           # -1
+
+# Atomic list changes: one UPDATE on the database, so two requests appending
+# at once both keep their value (SoliDB; on SQL, assign the field and save)
+post.push_to("tags", "rust")       # append; answers the stored list
+post.add_to_set("tags", "rust")    # append unless already there
+post.pull_from("tags", "draft")    # remove every occurrence
 
 # Update timestamp only
 user.touch();  # Updates _updated_at

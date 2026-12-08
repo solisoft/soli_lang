@@ -141,6 +141,10 @@ input; never concatenate it into the query.
 and `FOR d IN @c` with a string is one row, the string itself (`["users"]`, 3.4.0):
 any value that is not an array is one row. A dynamic collection name
 must be validated against a whitelist and spliced into the query text.
+Soli ≥ 3.2.3 does it in `@sdbql{}`: `FOR d IN #{Post}` (a model class) is its
+collection, `FOR d IN @#{name}` a collection named by a string, refused unless
+it is letters, digits and `_`. `db_query_raw(q, binds)` and
+`Model.transaction(q, binds)` take bound values since 3.2.3.
 
 ## Top traps (full list: references/traps.md)
 
