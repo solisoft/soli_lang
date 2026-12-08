@@ -20,12 +20,17 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.4.</p>
-        <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.0.</p>
+    </section>
+
+    <section id="v3-3-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.3.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-08</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8"><code class="text-cyan-400">soli test</code> reports the share of the app&rsquo;s routes the e2e specs reached, and <code class="text-cyan-400">soli serve</code> on a plain folder is lighter: one worker, no database login.</p>
+        <h3 id="v3-3-0-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Route coverage in <code class="text-cyan-400">soli test</code></strong>: when the specs call the app, the coverage report says what share of its routes they reached and names the routes they did not (every one with <code class="text-cyan-400">--show-uncovered</code>). <a class="text-cyan-400" href="/docs/core-concepts/testing#section-coverage-routes">Testing</a></li>
         </ul>
-        <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
+        <h3 id="v3-3-0-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">soli serve</code> on a plain folder</strong> (Markdown, files) no longer logs in to SoliDB, and no longer prints <code class="text-cyan-400">JWT login failed</code> at boot.</li>
             <li><strong class="text-white">A plain folder starts one worker</strong> instead of one per CPU core. <code class="text-cyan-400">--workers N</code> or <code class="text-cyan-400">SOLI_WORKERS</code> still sets the count; an app keeps its default.</li>
