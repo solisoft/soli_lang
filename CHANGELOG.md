@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+- **`push_to`, `add_to_set` and `pull_from` on SQL connections** (Postgres, MySQL, SQLite, D1): one UPDATE with the database's JSON array functions, as on SoliDB. Equality is exact JSON equality (a list holding `[1, 2]` does not hold `[1]`). A table with real columns still raises: assign the field and save. (#1313)
+
+### Changed
+- **`push_to` / `add_to_set` / `pull_from` on a field holding something other than a list** raise `… holds something other than a list` on every adapter (SoliDB answered with its own `PUSH` error). (#1313)
+
 ## [3.2.3] - 2026-12-08
 
 ### Added

@@ -822,6 +822,48 @@ pub fn increment_field(
     )
 }
 
+/// `record.push_to` / `add_to_set` / `pull_from`: the stored list, or `None`
+/// when no row has `key` with a list (or nothing) in `field`.
+pub fn list_field(
+    table: &str,
+    key: &str,
+    field: &str,
+    op: super::sql_compile::ListOp,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    super::ensured::read_with_table(
+        table,
+        false,
+        table_exists,
+        || None,
+        || {
+            Dialect::Sqlite.quote_ident(field)?;
+            let table_q = Dialect::Sqlite.quote_ident(table)?;
+            let sql = Dialect::Sqlite.list_op_sql(&table_q, field, op);
+            let rows = exec(
+                "list update",
+                &sql,
+                &[
+                    SqlBind::Text(value.to_string()),
+                    SqlBind::Text(key.to_string()),
+                ],
+            )?;
+            list_cell(first_cell(&rows))
+        },
+    )
+}
+
+/// A list cell: JSON text, or the list itself when the driver parsed it.
+fn list_cell(cell: Option<&serde_json::Value>) -> Result<Option<serde_json::Value>, String> {
+    match cell {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(text)) => serde_json::from_str(text)
+            .map(Some)
+            .map_err(|e| format!("list read back: {e}")),
+        Some(other) => Ok(Some(other.clone())),
+    }
+}
+
 /// `db.query(sql, params)` on a SQL connection.
 pub fn query_raw(sql: &str, params: &[SqlBind]) -> Result<Vec<serde_json::Value>, String> {
     let rows = exec("raw query", sql, params)?;

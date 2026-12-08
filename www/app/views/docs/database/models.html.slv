@@ -453,7 +453,7 @@ user.delete</code></pre>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.push_to(field, value)</code></td>
-                    <td class="py-3 px-4 text-gray-400">Append <code>value</code> to a list field in one UPDATE on the database, so two requests appending at once both keep theirs; a missing field is an empty list. Answers the stored list, which the record then holds, clean. SoliDB; on SQL, assign the field and save.</td>
+                    <td class="py-3 px-4 text-gray-400">Append <code>value</code> to a list field in one UPDATE on the database, so two requests appending at once both keep theirs; a missing field is an empty list. Answers the stored list, which the record then holds, clean. Every adapter (on a SQL table with real columns, assign the field and save); a field holding something other than a list raises.</td>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">instance.add_to_set(field, value)</code></td>

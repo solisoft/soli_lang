@@ -178,6 +178,27 @@ pub enum SqlAgg {
     Count,
 }
 
+/// A change to a list field ([`Dialect::list_op_sql`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListOp {
+    /// Append the value.
+    Push,
+    /// Append it unless the list holds it.
+    AddToSet,
+    /// Remove every occurrence of it.
+    Pull,
+}
+
+impl ListOp {
+    /// How many times MySQL's statement binds the value (before the key).
+    pub(crate) fn mysql_value_binds(self) -> usize {
+        match self {
+            ListOp::Push | ListOp::Pull => 1,
+            ListOp::AddToSet => 2,
+        }
+    }
+}
+
 impl Dialect {
     pub(crate) fn ph(self, n: usize) -> String {
         match self {
@@ -296,6 +317,108 @@ impl Dialect {
             ),
             Dialect::Sqlite => format!("({doc} ->> '$.{field}') IS NOT NULL"),
         }
+    }
+
+    /// `record.push_to` / `add_to_set` / `pull_from` on a document table: one
+    /// UPDATE that reads the stored list and writes it changed, so concurrent
+    /// calls each keep theirs. A missing or null field is an empty list; a
+    /// field holding anything else matches no row (the caller tells "no row"
+    /// from "not a list"). Equality is exact JSON equality, not containment.
+    ///
+    /// Postgres binds `$1` (the value as JSON text) and `$2` (the key) and
+    /// returns the list; SQLite the same as `?1` / `?2`. MySQL has no
+    /// RETURNING and positional binds: its statement takes the value
+    /// [`ListOp::mysql_value_binds`] times, then the key; read the list back
+    /// with [`Dialect::list_read_sql`]. `field` must be a quoted-safe identifier
+    /// (checked with `quote_ident` by the caller).
+    pub(crate) fn list_op_sql(self, table_q: &str, field: &str, op: ListOp) -> String {
+        match self {
+            Dialect::Postgres => {
+                let list = format!(
+                    "(CASE WHEN jsonb_typeof(doc->'{field}') = 'array' \
+                     THEN doc->'{field}' ELSE '[]'::jsonb END)"
+                );
+                let value = "$1::text::jsonb";
+                let pushed = format!("{list} || jsonb_build_array({value})");
+                let changed = match op {
+                    ListOp::Push => pushed,
+                    ListOp::AddToSet => format!(
+                        "CASE WHEN EXISTS (SELECT 1 FROM jsonb_array_elements({list}) AS e(v) \
+                         WHERE e.v = {value}) THEN {list} ELSE {pushed} END"
+                    ),
+                    ListOp::Pull => format!(
+                        "(SELECT COALESCE(jsonb_agg(e.v ORDER BY e.i), '[]'::jsonb) \
+                         FROM jsonb_array_elements({list}) WITH ORDINALITY AS e(v, i) \
+                         WHERE e.v <> {value})"
+                    ),
+                };
+                format!(
+                    "UPDATE {table_q} SET doc = jsonb_set(doc, '{{{field}}}', {changed}) \
+                     WHERE _key = $2 \
+                     AND COALESCE(jsonb_typeof(doc->'{field}'), 'null') IN ('array', 'null') \
+                     RETURNING (doc->'{field}')::text"
+                )
+            }
+            Dialect::Sqlite => {
+                let list = format!(
+                    "(CASE WHEN json_type(doc, '$.{field}') = 'array' \
+                     THEN doc -> '$.{field}' ELSE '[]' END)"
+                );
+                // Each element as minified JSON text, to compare with the value.
+                let element = format!("({list} -> ('$[' || e.key || ']'))");
+                let pushed = format!("json_insert({list}, '$[#]', json(?1))");
+                let changed = match op {
+                    ListOp::Push => pushed,
+                    ListOp::AddToSet => format!(
+                        "CASE WHEN EXISTS (SELECT 1 FROM json_each({list}) AS e \
+                         WHERE {element} = json(?1)) THEN json({list}) ELSE {pushed} END"
+                    ),
+                    ListOp::Pull => format!(
+                        "(SELECT json_group_array(json({element})) FROM json_each({list}) AS e \
+                         WHERE {element} <> json(?1))"
+                    ),
+                };
+                format!(
+                    "UPDATE {table_q} SET doc = json_set(doc, '$.{field}', json({changed})) \
+                     WHERE _key = ?2 \
+                     AND COALESCE(json_type(doc, '$.{field}'), 'null') IN ('array', 'null') \
+                     RETURNING doc -> '$.{field}'"
+                )
+            }
+            Dialect::Mysql => {
+                let list = format!(
+                    "IF(JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) = 'ARRAY', \
+                     JSON_EXTRACT(doc, '$.{field}'), JSON_ARRAY())"
+                );
+                let value = "CAST(? AS JSON)";
+                let elements = format!("JSON_TABLE({list}, '$[*]' COLUMNS (v JSON PATH '$')) AS e");
+                let changed = match op {
+                    ListOp::Push => format!("JSON_ARRAY_APPEND({list}, '$', {value})"),
+                    ListOp::AddToSet => format!(
+                        "IF(EXISTS (SELECT 1 FROM {elements} WHERE e.v = {value}), {list}, \
+                         JSON_ARRAY_APPEND({list}, '$', {value}))"
+                    ),
+                    ListOp::Pull => format!(
+                        "(SELECT COALESCE(JSON_ARRAYAGG(e.v), JSON_ARRAY()) FROM {elements} \
+                         WHERE NOT (e.v = {value}))"
+                    ),
+                };
+                format!(
+                    "UPDATE {table_q} SET doc = JSON_SET(doc, '$.{field}', {changed}) \
+                     WHERE _key = ? \
+                     AND COALESCE(JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')), 'NULL') \
+                         IN ('ARRAY', 'NULL')"
+                )
+            }
+        }
+    }
+
+    /// The list a MySQL [`Dialect::list_op_sql`] wrote, bound to the key.
+    pub(crate) fn list_read_sql(self, table_q: &str, field: &str) -> String {
+        format!(
+            "SELECT JSON_EXTRACT(doc, '$.{field}') FROM {table_q} WHERE _key = ? \
+             AND JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) = 'ARRAY'"
+        )
     }
 
     /// The field can be added to: a number, nothing yet, or the text of a

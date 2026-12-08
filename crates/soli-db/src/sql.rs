@@ -609,6 +609,24 @@ pub fn increment_field(
     mark_on_success(result)
 }
 
+/// `record.push_to` / `add_to_set` / `pull_from` on a document table: the
+/// stored list, or `None` when no row has `key` with a list in `field`.
+pub fn list_field(
+    table: &str,
+    key: &str,
+    field: &str,
+    op: super::sql_compile::ListOp,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    let result = route_sql!(
+        super::postgres::list_field(table, key, field, op, value),
+        super::mysql::list_field(table, key, field, op, value),
+        super::sqlite::list_field(table, key, field, op, value),
+        super::d1::list_field(table, key, field, op, value)
+    );
+    mark_on_success(result)
+}
+
 /// Index names on `table` for the active connection.
 pub fn list_index_names(table: &str) -> Result<Vec<String>, String> {
     route_sql!(

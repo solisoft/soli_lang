@@ -77,7 +77,8 @@ pub use registry::{
     ConnectionRegistry, ConnectionSpec,
 };
 pub use sql_compile::{
-    ExistsFilter, GroupAgg, ListQuery, ListQueryParts, SoftDeleteMode as SqlSoftDeleteMode, SqlAgg,
+    ExistsFilter, GroupAgg, ListOp, ListQuery, ListQueryParts, SoftDeleteMode as SqlSoftDeleteMode,
+    SqlAgg,
 };
 
 /// Skip a test that needs a live SQL server — or fail, when the environment

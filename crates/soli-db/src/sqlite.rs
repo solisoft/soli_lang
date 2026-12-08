@@ -1319,6 +1319,43 @@ pub fn increment_field(
     )
 }
 
+/// `record.push_to` / `add_to_set` / `pull_from`: the stored list, or `None`
+/// when no row has `key` with a list (or nothing) in `field`.
+pub fn list_field(
+    table: &str,
+    key: &str,
+    field: &str,
+    op: super::sql_compile::ListOp,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    super::ensured::read_with_table(
+        table,
+        has_active_tx(),
+        table_exists,
+        || None,
+        || {
+            Dialect::Sqlite.quote_ident(field)?;
+            let table_q = Dialect::Sqlite.quote_ident(table)?;
+            let sql = Dialect::Sqlite.list_op_sql(&table_q, field, op);
+            let _trace = super::trace::start_plain(&sql);
+            let value = value.to_string();
+            let text = with_conn(|conn| {
+                let text: Option<Option<String>> = conn
+                    .query_row(&sql, rusqlite::params![value, key], |r| r.get(0))
+                    .optional()
+                    .map_err(|e| lite_error("sqlite list update", &e))?;
+                Ok(text.flatten())
+            })?;
+            parse_list(text)
+        },
+    )
+}
+
+fn parse_list(text: Option<String>) -> Result<Option<serde_json::Value>, String> {
+    text.map(|t| serde_json::from_str(&t).map_err(|e| format!("list read back: {e}")))
+        .transpose()
+}
+
 /// Index names on `table`.
 pub fn list_index_names(table: &str) -> Result<Vec<String>, String> {
     with_conn(|conn| {

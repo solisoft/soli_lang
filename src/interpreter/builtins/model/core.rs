@@ -2652,15 +2652,14 @@ pub(super) fn apply_list_op(args: &[Value], op: ListOp) -> Result<Value, String>
         ));
     }
     let collection = class_name_to_collection(&class_name);
-    if super::crud::collection_is_sql(&collection) {
-        return Err(format!(
-            "{name}() changes a list on SoliDB; on a SQL connection, assign the field and save"
-        ));
-    }
     let key = match instance.borrow().get("_key") {
         Some(Value::String(key)) => key.to_string(),
         _ => return Err(format!("{name}(): the record is not saved yet")),
     };
+    let value = crate::interpreter::value::value_to_json(value)?;
+    if super::crud::collection_is_sql(&collection) {
+        return sql_list_op(instance, &class_name, &collection, &key, &field, op, &value);
+    }
     let list = format!("NOT_NULL(d.{field}, [])");
     let changed = match op {
         ListOp::Push => format!("PUSH({list}, @value)"),
@@ -2675,20 +2674,22 @@ pub(super) fn apply_list_op(args: &[Value], op: ListOp) -> Result<Value, String>
     };
     let sdbql = format!(
         "FOR d IN {collection} FILTER d._key == @key \
+         FILTER d.{field} == null OR IS_ARRAY(d.{field}) \
          UPDATE d WITH {{ {field}: {changed}{version} }} IN {collection} RETURN NEW"
     );
     let mut binds = std::collections::HashMap::new();
     binds.insert("key".to_string(), serde_json::Value::String(key.clone()));
-    binds.insert(
-        "value".to_string(),
-        crate::interpreter::value::value_to_json(value)?,
-    );
+    binds.insert("value".to_string(), value);
     let stored = super::crud::exec_async_query_with_binds(sdbql, Some(binds))
         .map_err(|e| format!("{name} failed: {e}"))?;
     let Some(stored) = stored.into_iter().next() else {
-        return Err(format!(
-            "{name} failed: Document '{collection}/{key}' not found"
-        ));
+        // No row matched: gone, or holding something other than a list.
+        return Err(match super::crud::exec_get(&collection, &key) {
+            Ok(_) => {
+                format!("{name} failed: {class_name}.{field} holds something other than a list")
+            }
+            Err(e) => format!("{name} failed: {e}"),
+        });
     };
     let list = stored
         .get(&field)
@@ -2705,6 +2706,58 @@ pub(super) fn apply_list_op(args: &[Value], op: ListOp) -> Result<Value, String>
             record.set("lock_version", super::crud::json_to_value(version));
             super::dirty::sync_snapshot_field(&mut record, "lock_version");
         }
+    }
+    Ok(list)
+}
+
+/// [`apply_list_op`] on a SQL connection: one UPDATE in the adapter's
+/// dialect (`soli_db::sql::list_field`). There is no `_rev`; an
+/// `optimistic_lock` model's version is bumped next, as `increment` does.
+fn sql_list_op(
+    instance: &Rc<RefCell<Instance>>,
+    class_name: &str,
+    collection: &str,
+    key: &str,
+    field: &str,
+    op: ListOp,
+    value: &serde_json::Value,
+) -> Result<Value, String> {
+    let name = op.name();
+    let db_op = match op {
+        ListOp::Push => crate::db::ListOp::Push,
+        ListOp::AddToSet => crate::db::ListOp::AddToSet,
+        ListOp::Pull => crate::db::ListOp::Pull,
+    };
+    let stored = super::registry::run_on_collection_connection(collection, || {
+        if super::column_mode::schema_for_collection(collection).is_some() {
+            return Err(format!(
+                "{name}() changes a list in a document table; {class_name} has columns: \
+                 assign the field and save"
+            ));
+        }
+        match crate::db::sql::list_field(collection, key, field, db_op, value)? {
+            Some(list) => Ok(list),
+            None => Err(match crate::db::sql::get(collection, key)? {
+                Some(_) => format!("{class_name}.{field} holds something other than a list"),
+                None => format!("Document '{collection}/{key}' not found"),
+            }),
+        }
+    })
+    .map_err(|e| format!("{name} failed: {e}"))?;
+    let version = if field != "lock_version" && super::registry::is_optimistic_lock(class_name) {
+        let (version, _) = super::crud::cas_field_delta(collection, key, "lock_version", 1)
+            .map_err(|e| format!("{name} failed: {e}"))?;
+        Some(version)
+    } else {
+        None
+    };
+    let list = super::crud::json_to_value(&stored);
+    let mut record = instance.borrow_mut();
+    record.set(field.to_string(), list.clone());
+    super::dirty::sync_snapshot_field(&mut record, field);
+    if let Some(version) = version {
+        record.set("lock_version", number_to_value(version));
+        super::dirty::sync_snapshot_field(&mut record, "lock_version");
     }
     Ok(list)
 }

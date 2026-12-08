@@ -1336,6 +1336,42 @@ pub fn increment_field(
     )
 }
 
+/// `record.push_to` / `add_to_set` / `pull_from`: the stored list, or `None`
+/// when no row has `key` with a list (or nothing) in `field`.
+pub fn list_field(
+    table: &str,
+    key: &str,
+    field: &str,
+    op: super::sql_compile::ListOp,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    super::ensured::read_with_table(
+        table,
+        has_active_tx(),
+        table_exists,
+        || None,
+        || {
+            Dialect::Postgres.quote_ident(field)?;
+            let table_q = Dialect::Postgres.quote_ident(table)?;
+            let sql = Dialect::Postgres.list_op_sql(&table_q, field, op);
+            let _trace = super::trace::start_plain(&sql);
+            let value = value.to_string();
+            let text = with_conn(|client| {
+                let rows = client
+                    .query(&sql, &[&value, &key])
+                    .map_err(|e| pg_error("postgres list update", &e))?;
+                Ok(rows.first().and_then(|r| r.get::<_, Option<String>>(0)))
+            })?;
+            parse_list(text)
+        },
+    )
+}
+
+fn parse_list(text: Option<String>) -> Result<Option<serde_json::Value>, String> {
+    text.map(|t| serde_json::from_str(&t).map_err(|e| format!("list read back: {e}")))
+        .transpose()
+}
+
 /// Index names on `table`.
 pub fn list_index_names(table: &str) -> Result<Vec<String>, String> {
     with_conn(|client| {

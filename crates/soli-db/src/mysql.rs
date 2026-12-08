@@ -1119,6 +1119,50 @@ pub fn increment_field(
     )
 }
 
+/// `record.push_to` / `add_to_set` / `pull_from`: the stored list, or `None`
+/// when no row has `key` with a list (or nothing) in `field`.
+pub fn list_field(
+    table: &str,
+    key: &str,
+    field: &str,
+    op: super::sql_compile::ListOp,
+    value: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, String> {
+    super::ensured::read_with_table(
+        table,
+        has_active_tx(),
+        table_exists,
+        || None,
+        || {
+            Dialect::Mysql.quote_ident(field)?;
+            let table_q = Dialect::Mysql.quote_ident(table)?;
+            let update = Dialect::Mysql.list_op_sql(&table_q, field, op);
+            // No RETURNING: the list is read back on the same connection, and
+            // only if it is a list now (no row, or not a list: nothing).
+            let select = Dialect::Mysql.list_read_sql(&table_q, field);
+            let value = value.to_string();
+            let mut params: Vec<MysqlValue> = (0..op.mysql_value_binds())
+                .map(|_| MysqlValue::from(value.as_str()))
+                .collect();
+            params.push(MysqlValue::from(key));
+            let text = with_conn(|conn| {
+                conn.exec_drop(&update, params)
+                    .map_err(|e| my_error("mysql list update", &e))?;
+                let text: Option<Option<String>> = conn
+                    .exec_first(&select, (key,))
+                    .map_err(|e| my_error("mysql list read", &e))?;
+                Ok(text.flatten())
+            })?;
+            parse_list(text)
+        },
+    )
+}
+
+fn parse_list(text: Option<String>) -> Result<Option<serde_json::Value>, String> {
+    text.map(|t| serde_json::from_str(&t).map_err(|e| format!("list read back: {e}")))
+        .transpose()
+}
+
 /// Index names on `table`.
 pub fn list_index_names(table: &str) -> Result<Vec<String>, String> {
     with_conn(|conn| {

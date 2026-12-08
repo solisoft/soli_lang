@@ -146,12 +146,14 @@ Model.missing method	*	!Cannot access property 'no_such_method' on MxItem
 #restore	*	1
 #increment	*	[15, 1]
 #decrement	*	9
-#push_to	solidb	[["a", "b"], ["a", "b"]]	list operations are SoliDB only for now (#1313)
-#push_to	sql	!push_to() changes a list on SoliDB	list operations are SoliDB only for now (#1313)
-#add_to_set	solidb	[["a", "b"], ["a", "b"]]	list operations are SoliDB only for now (#1313)
-#add_to_set	sql	!add_to_set() changes a list on SoliDB	list operations are SoliDB only for now (#1313)
-#pull_from	solidb	[[], ["b"], ["b"]]	list operations are SoliDB only for now (#1313)
-#pull_from	sql	!pull_from() changes a list on SoliDB	list operations are SoliDB only for now (#1313)
+#push_to	*	[["a", "b"], ["a", "b"]]
+#add_to_set	*	[["a", "b"], ["a", "b"]]
+#pull_from	*	[[], ["b"], ["b"]]
+#push_to value kinds	*	[1, {"k": [1, 2]}, [1, 2]]
+#push_to not a list	*	!push_to failed: MxItem.title holds something other than a list
+#push_to gone	solidb	!push_to failed: HTTP 404 Not Found	the missing row is worded by the database
+#push_to gone	sql	!push_to failed: Document 'mx_items/i1' not found	the missing row is worded by the database
+#push_to keeps other fields	*	["one", 10, ["a"]]
 #increment gone	solidb	!increment failed: HTTP 404 Not Found	the missing row is worded by the database
 #increment gone	sql	!increment failed: Document 'mx_items/i1' not found	the missing row is worded by the database
 #touch	*	true

@@ -2867,7 +2867,8 @@ user.increment("view_count", 5);   # +5
 user.decrement("stock");           # -1
 
 # Atomic list changes: one UPDATE on the database, so two requests appending
-# at once both keep their value (SoliDB; on SQL, assign the field and save)
+# at once both keep their value. Every adapter; on a SQL table with real
+# columns, assign the field and save. A field holding a non-list raises.
 post.push_to("tags", "rust")       # append; answers the stored list
 post.add_to_set("tags", "rust")    # append unless already there
 post.pull_from("tags", "draft")    # remove every occurrence
