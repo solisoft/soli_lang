@@ -107,8 +107,8 @@ pub struct Pin {
 
 /// The engraver this Soli downloads.
 pub const PINNED: Pin = Pin {
-    tag: "engraver-1828bf0",
-    sha256: "541712a7b2a1bf1bc1b553098a3bd472fa2f559c0c32ec54c1a8fbe08bc58757",
+    tag: "engraver-3020119",
+    sha256: "479d83503b45fe4c8e2fb956fe446712b685f75cbf8e28cac1333b482cce57cc",
 };
 
 /// Where eui publishes it; `SOLI_ENGRAVER_BASE_URL` names a mirror (the
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn eui_score_parse_reads_a_source_back_with_the_docs_sites_module() -> Res {
-        // The docs site's module (eui 1828bf0) has the door's `parse`.
+        // The docs site's module (eui 3020119) has the door's `parse`.
         let src = crate::interpreter::value::Value::String("{ c'4 d'8 }".into());
         let read = crate::serve::eui::score::parse(&[src])?;
         let text = format!("{read:?}");
