@@ -400,6 +400,10 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
     let viewEnabled = false;
     let showingRawHtml = false;
     let initialAutoRunDone = false;
+    // A run asked for while another one (or the Worker's boot) is in flight:
+    // choosing an example during a run used to be dropped, leaving the new
+    // example's View Preview tab on an empty frame.
+    let rerunQueued = false;
 
     // ---- Editor & Ruby Syntax Highlighting ----
     function syncEditorScroll(textarea, gutter, pre) {
@@ -599,6 +603,9 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
       const preset = PRESETS[key] || PRESETS.tour;
       scriptInput.value = preset.script;
       templateInput.value = preset.template || "";
+      // The previous example's render is not this one's.
+      previewFrame.srcdoc = "";
+      previewSource.textContent = "";
       setViewEnabled(Boolean(preset.template), false);
       switchEditorTab("script");
       refreshAllEditors();
@@ -606,7 +613,7 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
         // Keep `history.state` intact so `/__soli/nav.js` popstate continues working
         history.replaceState(history.state, "", window.location.pathname + window.location.search);
       }
-      if (autoRun && workerReady) {
+      if (autoRun) {
         runPlayground();
       }
     }
@@ -676,8 +683,9 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
         soliVersion = msg.version || "";
         setStatus("ready", "Soli v" + soliVersion + " \u00b7 Wasm VM ready");
         runBtn.disabled = false;
-        if (!initialAutoRunDone) {
+        if (!initialAutoRunDone || rerunQueued) {
           initialAutoRunDone = true;
+          rerunQueued = false;
           runPlayground();
         }
         return;
@@ -707,6 +715,15 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
       runBtn.disabled = !workerReady;
       if (workerReady) {
         setStatus("ready", "Soli v" + soliVersion + " \u00b7 Wasm VM ready");
+      }
+      // After the finished run's result is shown (this runs inside its handler).
+      if (rerunQueued) {
+        setTimeout(() => {
+          if (!disposed && rerunQueued && activeRunId === null) {
+            rerunQueued = false;
+            runPlayground();
+          }
+        }, 0);
       }
     }
 
@@ -798,7 +815,12 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
 
     // ---- Actions: Run, Format, Live Check ----
     function runPlayground() {
-      if (disposed || !worker || !workerReady || activeRunId !== null) return;
+      if (disposed) return;
+      if (!worker || !workerReady || activeRunId !== null) {
+        rerunQueued = true;
+        return;
+      }
+      rerunQueued = false;
 
       const id = ++reqSeq;
       activeRunId = id;
@@ -819,6 +841,8 @@ println("\\nResult: " + str(blocked) + "/" + str(len(probes)) + " capabilities d
       pending.set(id, (msg) => {
         finishRunUI();
         if (disposed) return;
+        // Superseded: the run queued after it shows its own result.
+        if (rerunQueued) return;
         if (msg.type === "error") {
           renderErrorOutput(msg.error);
           return;
