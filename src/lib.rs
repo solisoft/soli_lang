@@ -412,7 +412,14 @@ impl MigrationSession {
         })?;
         let mut vm_instance = vm::Vm::new();
         vm_instance.check_return_types = true;
+        vm_instance.publish_globals = true;
         vm_instance.globals = self.preamble_globals.clone().into();
+        // Published as `soli run`, seeds and the test runner publish theirs:
+        // a builtin that runs application code on a VM of its own (a
+        // `custom:` validation, a callback, a mailer action) then sees
+        // `app/models` and `app/services`. Without it, a migration saving a
+        // model whose validation calls a service raised `Undefined variable`.
+        crate::template::vm_template::set_worker_globals(vm_instance.globals.as_map());
         vm_instance.execute(&module.main)?;
         Ok(())
     }

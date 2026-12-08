@@ -1807,6 +1807,52 @@ end
             });
         }
 
+        /// A model's custom validation that calls a class of `app/services/`,
+        /// saved from a migration. The validation runs on a VM the builtin
+        /// borrows, which saw only the builtins: `Undefined variable
+        /// 'EmailRule'` on 3.2.0, though the migration itself could call it.
+        #[test]
+        fn a_validation_saved_from_a_migration_sees_the_services() {
+            with_sqlite_app(&["services"], |app| {
+                let result = (|| -> Result<(), String> {
+                    let models = app.join("app/models");
+                    let services = app.join("app/services");
+                    fs::create_dir_all(&models).map_err(|e| e.to_string())?;
+                    fs::create_dir_all(&services).map_err(|e| e.to_string())?;
+                    fs::write(
+                        services.join("email_rule.sl"),
+                        "class EmailRule\n  static def valid?(email)\n    email.to_s.includes?(\"@\")\n  end\nend\n",
+                    )
+                    .map_err(|e| e.to_string())?;
+                    fs::write(
+                        models.join("member.sl"),
+                        "class Member < Model\n  validates(\"email\", {\"custom\": \"_check_email\"})\n\n  def _check_email\n    return true if EmailRule.valid?(@email)\n\n    @_errors.push({\"field\": \"email\", \"message\": \"is not an address\"})\n    false\n  end\nend\n",
+                    )
+                    .map_err(|e| e.to_string())?;
+                    write_migration(
+                        app,
+                        "20260813000005_seeds_a_member.sl",
+                        r#"
+def up(db)
+  db.create_table("members")
+  refused = Member.create({ "email": "nobody" })
+  throw "the rule did not run" if refused._errors.blank?
+
+  member = Member.create({ "email": "root@example.com" })
+  throw "a valid member was refused: #{member._errors}" if member._errors.present?
+end
+
+def down(db)
+  db.drop_table("members")
+end
+"#,
+                    );
+                    runner(app).migrate_up().map(|_| ())
+                })();
+                assert!(result.is_ok(), "{result:?}");
+            });
+        }
+
         #[test]
         fn a_reserved_table_name_fails_the_migration() {
             with_sqlite_app(&["reserved"], |app| {

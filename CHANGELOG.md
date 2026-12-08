@@ -7,6 +7,7 @@
 - **`/__soli/tests` lists the specs of `app/features/`**, grouped under their slice, and a slice's feature page shows the slice's files (use case, controller, job, spec) and the routes of `config/routes.sl` that name its controller. (#1297)
 
 ### Fixed
+- **A migration can save a model whose validation calls a service again.** On 3.2.0, `db:migrate` (and the migration of a test database by `soli test`) raised `custom validation method failed: Undefined variable 'UserEmailRule'` when it saved a model whose `custom:` validation called a class of `app/services/`: the validation ran on a VM that saw only the builtins. A migration now publishes the application's classes as `db:seed`, `soli run` and the test runner do; callbacks and mailer actions run from a migration see them too. A database already migrated by 3.1.0 is not affected.
 - **The production error log names where an action failed again.** Since actions run on the VM, a failing action was logged with `stack: <no stack frames captured>`: the frames were read after the worker had reset its VM. The log (and the `--dev` error page) now shows `LogController#boom at app/controllers/log_controller.sl:4`, under `soli serve` and on the edge. (#1304)
 
 ## [3.2.0] - 2026-12-07
