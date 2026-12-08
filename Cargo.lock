@@ -2602,8 +2602,8 @@ dependencies = [
 
 [[package]]
 name = "eui-audio"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "eui-proto",
  "rustysynth",
@@ -2612,8 +2612,8 @@ dependencies = [
 
 [[package]]
 name = "eui-client"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -2625,6 +2625,7 @@ dependencies = [
  "eui-audio",
  "eui-cursor",
  "eui-layout",
+ "eui-math",
  "eui-package",
  "eui-proto",
  "eui-render",
@@ -2670,8 +2671,8 @@ dependencies = [
 
 [[package]]
 name = "eui-cursor"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",
@@ -2681,8 +2682,8 @@ dependencies = [
 
 [[package]]
 name = "eui-layout"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "eui-proto",
  "eui-theme",
@@ -2690,9 +2691,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "eui-math"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
+
+[[package]]
 name = "eui-package"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
@@ -2702,13 +2708,13 @@ dependencies = [
 
 [[package]]
 name = "eui-proto"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 
 [[package]]
 name = "eui-render"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "bytemuck",
  "eui-layout",
@@ -2723,24 +2729,24 @@ dependencies = [
 
 [[package]]
 name = "eui-score"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "eui-shader"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "naga",
 ]
 
 [[package]]
 name = "eui-text"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "cosmic-text",
  "eui-layout",
@@ -2749,24 +2755,24 @@ dependencies = [
 
 [[package]]
 name = "eui-theme"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "eui-proto",
 ]
 
 [[package]]
 name = "eui-tree"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "eui-proto",
 ]
 
 [[package]]
 name = "eui-uikit"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "objc2 0.5.2",
  "objc2-ui-kit",
@@ -2774,8 +2780,8 @@ dependencies = [
 
 [[package]]
 name = "eui-video"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "gif 0.13.3",
  "image-webp",
@@ -2783,16 +2789,16 @@ dependencies = [
 
 [[package]]
 name = "eui-vm"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "eui-proto",
 ]
 
 [[package]]
 name = "eui-wayland"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 dependencies = [
  "rustix 1.1.6",
  "wayland-backend",

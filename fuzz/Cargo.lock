@@ -1793,8 +1793,8 @@ dependencies = [
 
 [[package]]
 name = "eui-proto"
-version = "0.11.0"
-source = "git+https://github.com/solisoft/eui?rev=a6222fd#a6222fd61ea5a63fd4c17750c45740bc8389c742"
+version = "0.12.0"
+source = "git+https://github.com/solisoft/eui?rev=457dd0b#457dd0b1a0a7c33f6cf0b55d47f9aafcdd7a8cf8"
 
 [[package]]
 name = "event-listener"
