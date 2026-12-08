@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-08
+
 ### Added
 - **`soli update 3.2.0` installs that release** (older or newer) without looking up the latest one; an argument that reads as a version is a release of soli, any other a package.
 - **`soli generate feature billing/pay_invoice`** writes a feature slice to start from: `app/features/billing/pay_invoice/` with the use case (`Billing::PayInvoice.call`), its controller (`Billing::PayInvoiceController`, `POST /billing/pay_invoice`) and its spec (`feature` / `scenario`), and adds the route to `config/routes.sl`. The leading segments are the bounded context (`billing/refunds/issue_credit` → `Billing::Refunds::IssueCredit`). The output passes `soli fmt`, `soli lint` and `soli check`, and its spec passes in a fresh app. (#1297)

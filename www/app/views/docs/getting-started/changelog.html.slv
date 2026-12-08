@@ -20,13 +20,18 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.0.</p>
-        <h3 id="unreleased-structure" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Application structure</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.1.</p>
+    </section>
+
+    <section id="v3-2-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.2.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-08</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">A patch for 3.2.0: a migration that saves a model whose validation calls a service works again, the error log names the action that failed, and <code class="text-cyan-400">soli update</code> no longer runs into the GitHub API&rsquo;s quota. Also <code class="text-cyan-400">soli generate feature</code>.</p>
+        <h3 id="v3-2-1-structure" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Application structure</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">soli generate feature billing/pay_invoice</code></strong> writes a feature slice to start from: the use case (<code class="text-cyan-400">Billing::PayInvoice.call</code>), its controller (<code class="text-cyan-400">POST /billing/pay_invoice</code>) and its spec, and adds the route to <code class="text-cyan-400">config/routes.sl</code>. <a class="text-cyan-400" href="/docs/getting-started/introduction#feature-slices">Feature slices</a></li>
             <li><strong class="text-white"><code class="text-cyan-400">/__soli/tests</code> lists the slices&rsquo; specs</strong>, and a slice&rsquo;s feature page shows its files and the routes to its controller.</li>
         </ul>
-        <h3 id="unreleased-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
+        <h3 id="v3-2-1-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">soli update</code> no longer depends on the GitHub API</strong>: the latest release is read from where <code class="text-cyan-400">github.com/&hellip;/releases/latest</code> redirects, which has no quota; the API (60 calls an hour without a token) is the fallback, with <code class="text-cyan-400">GITHUB_TOKEN</code> / <code class="text-cyan-400">GH_TOKEN</code> when set. <code class="text-cyan-400">soli update 3.2.0</code> installs that release without any lookup. <a class="text-cyan-400" href="/docs/getting-started/installation">Installation</a></li>
             <li><strong class="text-white">A migration can save a model whose validation calls a service again</strong>: on 3.2.0, <code class="text-cyan-400">db:migrate</code> (and the test database&rsquo;s migration under <code class="text-cyan-400">soli test</code>) raised <code class="text-cyan-400">Undefined variable</code> for a class of <code class="text-cyan-400">app/services/</code> called by a <code class="text-cyan-400">custom:</code> validation. Callbacks and mailer actions run from a migration see the application&rsquo;s classes too.</li>
