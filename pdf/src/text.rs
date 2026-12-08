@@ -109,6 +109,9 @@ pub struct StyledSeg {
     pub underline: bool,
     /// Strike this segment through (drawn in the segment color).
     pub strike: bool,
+    /// An inline object in place of the text: the caller's index for it and
+    /// its width (#1308). It is laid out as one unbreakable character.
+    pub inline: Option<(usize, f32)>,
 }
 
 /// One positioned character with its resolved style (output of itemization).
@@ -121,6 +124,19 @@ pub struct StyledChar {
     pub link: Option<usize>,
     pub underline: bool,
     pub strike: bool,
+    /// An inline object (its index and width) standing in for a glyph.
+    pub inline: Option<(usize, f32)>,
+}
+
+impl StyledChar {
+    /// How far the pen moves past this character: an inline object's width,
+    /// or the glyph's advance.
+    pub fn advance(&self, reg: &FontRegistry) -> f32 {
+        match self.inline {
+            Some((_, w)) => w,
+            None => reg.char_advance(self.slot, self.ch, self.size),
+        }
+    }
 }
 
 enum Tok {
@@ -142,6 +158,19 @@ pub fn layout_styled_lines(
     // Flatten to styled chars, assigning a font slot per char via itemization.
     let mut chars: Vec<StyledChar> = Vec::new();
     for seg in segs {
+        if seg.inline.is_some() {
+            chars.push(StyledChar {
+                ch: '\u{FFFC}',
+                slot: FontSlot::REGULAR,
+                size: seg.size,
+                color: seg.color,
+                link: seg.link,
+                underline: false,
+                strike: false,
+                inline: seg.inline,
+            });
+            continue;
+        }
         let mut first = true;
         for part in seg.text.split('\n') {
             if !first {
@@ -153,6 +182,7 @@ pub fn layout_styled_lines(
                     link: seg.link,
                     underline: seg.underline,
                     strike: seg.strike,
+                    inline: None,
                 });
             }
             first = false;
@@ -171,6 +201,7 @@ pub fn layout_styled_lines(
                         link: seg.link,
                         underline: seg.underline,
                         strike: seg.strike,
+                        inline: None,
                     });
                 }
             }
@@ -180,7 +211,7 @@ pub fn layout_styled_lines(
         return vec![Vec::new()];
     }
 
-    let adv = |c: &StyledChar| reg.char_advance(c.slot, c.ch, c.size);
+    let adv = |c: &StyledChar| c.advance(reg);
 
     // Tokenize into words, whitespace runs, and explicit newline markers.
     let mut toks: Vec<Tok> = Vec::new();
@@ -298,7 +329,7 @@ fn hard_break_styled(
     line_w: &mut f32,
 ) {
     for &c in word {
-        let cw = reg.char_advance(c.slot, c.ch, c.size);
+        let cw = c.advance(reg);
         if !line.is_empty() && *line_w + cw > max_width {
             lines.push(std::mem::take(line));
             *line_w = 0.0;

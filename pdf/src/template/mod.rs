@@ -501,7 +501,23 @@ pub struct Paragraph {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StyledSpan {
+    #[serde(default)]
     pub text: String,
+    /// An inline picture in place of text (#1308): an SVG document, such as
+    /// EUI's `math_svg` answers, set on the line's baseline — `width` wide,
+    /// `height` above the baseline and `depth` below, in pt. The line grows
+    /// to hold it, and it never breaks.
+    #[serde(default)]
+    pub svg: Option<String>,
+    #[serde(default)]
+    pub width: Option<f32>,
+    #[serde(default)]
+    pub height: Option<f32>,
+    #[serde(default)]
+    pub depth: Option<f32>,
+    /// The picture's text alternative, for tagged output.
+    #[serde(default)]
+    pub alt: Option<String>,
     #[serde(default)]
     pub font_size: Option<f32>,
     #[serde(default, deserialize_with = "de_opt_font_weight")]

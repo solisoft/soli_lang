@@ -52,6 +52,17 @@ fn inherit_text_options(parent: &TextOptions, child: &TextOptions) -> TextOption
     out
 }
 
+/// A picture set inline in a styled paragraph (#1308), sizes in pt.
+struct InlinePicture {
+    index: usize,
+    width: f32,
+    /// Above the baseline.
+    height: f32,
+    /// Below the baseline.
+    depth: f32,
+    alt: Option<String>,
+}
+
 /// A resolved table column.
 #[derive(Clone, Copy)]
 struct Column {
@@ -1452,6 +1463,45 @@ impl<'a> Engine<'a> {
         w + size * 0.5
     }
 
+    /// An inline span's picture (#1308): its SVG interned as an image, sized
+    /// from the span's `width` / `height` / `depth` (pt). `None`, with a
+    /// warning, when the size is missing or the SVG does not load.
+    fn inline_picture(
+        &mut self,
+        span: &StyledSpan,
+        svg: &str,
+        root: &Resolver,
+    ) -> Option<InlinePicture> {
+        let svg = interpolate(svg, root, &mut self.warnings);
+        let (width, height) = match (span.width, span.height) {
+            (Some(w), Some(h)) if w > 0.0 && h >= 0.0 && w.is_finite() && h.is_finite() => (w, h),
+            _ => {
+                self.warnings.push(RenderWarning::ImageSkipped {
+                    src: "inline svg".to_string(),
+                    reason: "an inline picture needs a positive width and a height".to_string(),
+                });
+                return None;
+            }
+        };
+        let depth = span
+            .depth
+            .filter(|d| d.is_finite() && *d >= 0.0)
+            .unwrap_or(0.0);
+        use base64::Engine;
+        let src = format!(
+            "data:image/svg+xml;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(svg.as_bytes())
+        );
+        let index = self.intern_image(&src)?;
+        Some(InlinePicture {
+            index,
+            width,
+            height,
+            depth,
+            alt: span.alt.clone(),
+        })
+    }
+
     /// Push a programmatically generated image (e.g. a QR raster) and return its
     /// index, mirroring [`Self::intern_image`] for in-memory bitmaps.
     fn intern_generated_image(&mut self, img: ImageData) -> usize {
@@ -1668,7 +1718,21 @@ impl<'a> Engine<'a> {
         // Resolve spans into measured segments + a link table.
         let mut links: Vec<String> = Vec::new();
         let mut segs: Vec<StyledSeg> = Vec::new();
+        // Inline pictures (#1308): image index, width, height above the
+        // baseline, depth below it, alt text.
+        let mut inlines: Vec<InlinePicture> = Vec::new();
         for span in spans {
+            let inline = match span.svg.as_deref() {
+                Some(svg) => match self.inline_picture(span, svg, root) {
+                    Some(pic) => {
+                        let width = pic.width;
+                        inlines.push(pic);
+                        Some((inlines.len() - 1, width))
+                    }
+                    None => continue,
+                },
+                None => None,
+            };
             let text = interpolate(&span.text, root, &mut self.warnings);
             let link = span.link.as_deref().filter(|s| !s.is_empty()).map(|s| {
                 links.push(s.to_string());
@@ -1688,6 +1752,7 @@ impl<'a> Engine<'a> {
                 link,
                 underline: span.underline.unwrap_or(p.options.underline),
                 strike: span.strike.unwrap_or(p.options.strike),
+                inline,
             });
         }
 
@@ -1702,7 +1767,18 @@ impl<'a> Engine<'a> {
         let mut first = true;
         for (line_idx, line) in lines.into_iter().enumerate() {
             let max_size = line.iter().map(|c| c.size).fold(base_size, f32::max);
-            let lh = max_size * lh_factor;
+            // A picture taller than the text pushes the baseline down, and a
+            // deeper one the line's bottom, by what they stand past the text.
+            let text_ascent = max_size * ascent_ratio;
+            let text_descent = max_size * lh_factor - text_ascent;
+            let (pic_up, pic_down) = line
+                .iter()
+                .filter_map(|c| c.inline.and_then(|(i, _)| inlines.get(i)))
+                .fold((0.0f32, 0.0f32), |(u, d), pic| {
+                    (u.max(pic.height), d.max(pic.depth))
+                });
+            let raise = (pic_up - text_ascent).max(0.0);
+            let lh = max_size * lh_factor + raise + (pic_down - text_descent).max(0.0);
             self.ensure_space(if first { lh + keep } else { lh }, template, root);
             if first {
                 let page_idx = self.pages.len();
@@ -1719,13 +1795,10 @@ impl<'a> Engine<'a> {
                 first = false;
             }
 
-            let width: f32 = line
-                .iter()
-                .map(|c| self.fonts.char_advance(c.slot, c.ch, c.size))
-                .sum();
+            let width: f32 = line.iter().map(|c| c.advance(self.fonts)).sum();
             let region_left = self.region_left() + indent;
             let x0 = align_x(region_left, region_width, width, p.options.alignment);
-            let baseline = self.cursor.y + max_size * ascent_ratio;
+            let baseline = self.cursor.y + raise + text_ascent;
             // Justified spans: distribute the leftover width across the line's
             // spaces, splitting the drawn text into segments repositioned at
             // the stretched x. The paragraph's LAST line stays left-aligned.
@@ -1755,7 +1828,29 @@ impl<'a> Engine<'a> {
             let mut cur_deco: [Option<(f32, Rgb, f32)>; 2] = [None, None];
             let mut cx = x0;
             for c in &line {
-                let cw = self.fonts.char_advance(c.slot, c.ch, c.size);
+                let cw = c.advance(self.fonts);
+                if let Some(pic) = c.inline.and_then(|(i, _)| inlines.get(i)) {
+                    // The text after the picture starts a new segment past it.
+                    segments.push((seg_x, std::mem::take(&mut pieces)));
+                    self.push_tagged(
+                        DrawOp::Image {
+                            index: pic.index,
+                            x: cx,
+                            y: baseline - pic.height,
+                            w: pic.width,
+                            h: pic.height + pic.depth,
+                        },
+                        StructRole::Figure {
+                            alt: pic.alt.clone(),
+                        },
+                    );
+                    if let Some(li) = c.link {
+                        link_runs.push((cx, cx + cw, li));
+                    }
+                    cx += cw;
+                    seg_x = cx;
+                    continue;
+                }
                 match pieces.last_mut() {
                     Some(pp) if pp.slot == c.slot && pp.size == c.size && pp.color == c.color => {
                         pp.text.push(c.ch)

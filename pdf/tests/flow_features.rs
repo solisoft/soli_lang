@@ -377,6 +377,106 @@ fn span_underline_covers_only_that_span() {
     assert!(x2 > x1);
 }
 
+// --- inline pictures (#1308) -------------------------------------------------
+
+const BOX_SVG: &str = r#"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='36' viewBox='0 0 20 36'><rect width='20' height='36'/></svg>"#;
+
+/// A paragraph of "before ", an inline picture `height` above the baseline and
+/// 6 pt below it, then " after".
+fn inline_doc(height: f32) -> (LaidOutDoc, Vec<RenderWarning>) {
+    let tmpl = format!(
+        r#"{{ "fonts": ["titillium"], "content": [
+        {{ "type": "paragraph", "spans": [
+            {{ "text": "before " }},
+            {{ "svg": {svg}, "width": 20, "height": {height}, "depth": 6, "alt": "a box" }},
+            {{ "text": " after" }}
+        ] }}
+    ] }}"#,
+        svg = serde_json::to_string(BOX_SVG).unwrap_or_default()
+    );
+    render(tmpl.as_bytes(), b"{}")
+}
+
+/// (x, baseline) of each styled text op on page 1, and (x, y, w, h) of each image.
+#[allow(clippy::type_complexity)]
+fn texts_and_images(doc: &LaidOutDoc) -> (Vec<(f32, f32)>, Vec<(f32, f32, f32, f32)>) {
+    let (mut texts, mut images) = (Vec::new(), Vec::new());
+    for op in doc
+        .pages
+        .first()
+        .map(|p| p.ops.as_slice())
+        .unwrap_or_default()
+    {
+        match op {
+            DrawOp::StyledText { x, baseline, .. } => texts.push((*x, *baseline)),
+            DrawOp::Image { x, y, w, h, .. } => images.push((*x, *y, *w, *h)),
+            _ => {}
+        }
+    }
+    (texts, images)
+}
+
+#[test]
+fn an_inline_picture_sits_on_the_baseline_between_its_words() {
+    let (doc, warnings) = inline_doc(30.0);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let (texts, images) = texts_and_images(&doc);
+    assert_eq!(
+        texts.len(),
+        2,
+        "the text before and after the picture: {texts:?}"
+    );
+    assert_eq!(images.len(), 1, "{images:?}");
+    let (ix, iy, iw, ih) = images[0];
+    let baseline = texts[0].1;
+    assert_eq!(texts[1].1, baseline, "one line");
+    assert!(
+        (iy - (baseline - 30.0)).abs() < 0.01,
+        "top is the height above the baseline: {iy} vs {baseline}"
+    );
+    assert_eq!((iw, ih), (20.0, 36.0), "height plus depth");
+    assert!(ix > texts[0].0, "after \"before \"");
+    assert!(
+        (texts[1].0 - (ix + 20.0)).abs() < 0.01,
+        "\" after\" starts past the picture"
+    );
+}
+
+#[test]
+fn a_tall_inline_picture_lowers_the_baseline_to_fit() {
+    let (short, _) = inline_doc(2.0);
+    let (tall, _) = inline_doc(40.0);
+    let short_baseline = texts_and_images(&short).0[0].1;
+    let tall_baseline = texts_and_images(&tall).0[0].1;
+    assert!(
+        tall_baseline > short_baseline + 20.0,
+        "{tall_baseline} vs {short_baseline}"
+    );
+    // The line grew downwards: the tall picture's top is the line's top, just
+    // above where the short line's baseline sits (a 12 pt ascent), not up in
+    // the margin.
+    let tall_top = texts_and_images(&tall).1[0].1;
+    assert!(
+        tall_top < short_baseline && tall_top > short_baseline - 15.0,
+        "{tall_top} vs {short_baseline}"
+    );
+}
+
+#[test]
+fn an_inline_picture_without_a_size_is_skipped_with_a_warning() {
+    let tmpl = br#"{ "fonts": ["titillium"], "content": [
+        { "type": "paragraph", "spans": [ { "text": "x " }, { "svg": "<svg xmlns='http://www.w3.org/2000/svg'/>" } ] }
+    ] }"#;
+    let (doc, warnings) = render(tmpl, b"{}");
+    assert!(texts_and_images(&doc).1.is_empty());
+    assert!(
+        warnings
+            .iter()
+            .any(|w| matches!(w, RenderWarning::ImageSkipped { .. })),
+        "{warnings:?}"
+    );
+}
+
 // --- document metadata on plain renders ------------------------------------------
 
 /// Read a text entry from the PDF's Info dictionary, decoding printpdf's

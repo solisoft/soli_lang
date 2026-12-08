@@ -810,6 +810,13 @@ let stored = solidb_get_blob(client, "invoice_pdfs", invoice.pdf_blob_id)</code>
   { "text": " see ", "italic": true }, { "text": "README", "mono": true }
 ] }</code></pre>
         <p class="text-sm text-gray-400 mt-2">Span fields: <code>text</code> (required), <code>fontSize</code>, <code>fontWeight</code>, <code>italic</code> (bool), <code>mono</code> (bool &mdash; monospace, e.g. for <code>code</code>), <code>color</code> (hex), <code>link</code> (external URL), <code>underline</code> / <code>strike</code> (bool &mdash; the stroke follows the span's colour, so a red <code>strike</code> span reads as a redlined price). <code>italic</code>/<code>mono</code> use the matching faces in the font dir (Titillium italics + JetBrains Mono ship by default); a missing face degrades to the nearest available one.</p>
+        <p class="text-sm text-gray-400 mt-3"><strong class="text-gray-300">A formula in the line.</strong> A span may carry a picture instead of <code>text</code>: <code>svg</code> (an SVG document) with its <code>width</code>, its <code>height</code> above the baseline and its <code>depth</code> below it, in pt, and an <code>alt</code> text for tagged PDFs. It sits on the line's baseline, never breaks, stays vector, and the line grows when it stands taller or deeper than the text. <code>eui_math(src, opts)</code> answers exactly those four fields for a LaTeX formula (an EUI app's catalogue also has <code>math_svg</code>); give it the paragraph's <code>fontSize</code> as <code>size</code>. A span without a <code>width</code> and <code>height</code> is skipped with a warning.</p>
+        <pre class="!mt-2"><code class="language-soli text-sm">f = eui_math("x^2 + \\frac{1}{2}", {"size": 12})
+spans = [
+  {"text": "so "},
+  {"svg": f["svg"], "width": f["width"], "height": f["height"], "depth": f["depth"], "alt": "x squared plus one half"},
+  {"text": " holds."}
+]</code></pre>
         <div class="rounded-xl bg-teal-500/5 border border-teal-400/20 p-4 mt-3">
             <p class="text-sm text-gray-300 leading-6"><strong>Author it as markdown.</strong> <code class="text-teal-300">Markdown.to_spans(md)</code> turns inline markdown &mdash; <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code> (&rarr; mono), <code>[text](url)</code> &mdash; into exactly this <code>spans</code> array.</p>
             <pre class="!mt-2 !mb-0"><code class="language-soli text-sm">let spans = Markdown.to_spans("Pay **now**, read the `README`, see [docs](https://x).")

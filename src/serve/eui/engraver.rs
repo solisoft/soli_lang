@@ -601,6 +601,46 @@ mod tests {
         Ok(())
     }
 
+    /// #1308: what `eui_math` answers sets inline in a PDF paragraph, as a
+    /// vector picture, with no warning.
+    #[test]
+    fn a_formula_sets_inline_in_a_pdf_paragraph() -> Res {
+        use crate::interpreter::value::{hash_from_pairs, hash_get_value, Value};
+        let opts = hash_from_pairs([("size", Value::Float(12.0))]);
+        let set =
+            crate::serve::eui::score::math(&[Value::String("x^2 + \\frac{1}{2}".into()), opts])?;
+        let Value::Hash(pairs) = &set else {
+            return Err("eui_math answered no hash".into());
+        };
+        let get = |k: &str| hash_get_value(&pairs.borrow(), &Value::String(k.into())).cloned();
+        let num = |k: &str| match get(k) {
+            Some(Value::Float(f)) => Ok(f),
+            Some(Value::Int(i)) => Ok(i as f64),
+            other => Err(format!("{k}: {other:?}")),
+        };
+        let Some(Value::String(svg)) = get("svg") else {
+            return Err(format!("no svg: {set:?}").into());
+        };
+        let template = serde_json::json!({
+            "fonts": ["titillium"],
+            "content": [{ "type": "paragraph", "spans": [
+                { "text": "so " },
+                { "svg": svg, "width": num("width")?, "height": num("height")?, "depth": num("depth")?, "alt": "x squared plus one half" },
+                { "text": " holds" }
+            ] }]
+        });
+        let opts = soli_pdf::RenderOptions {
+            fetch_images: false,
+            font_dirs: vec![format!("{}/font", env!("CARGO_MANIFEST_DIR")).into()],
+            ..Default::default()
+        };
+        let out = soli_pdf::render_with_warnings(template.to_string().as_bytes(), b"{}", &opts)?;
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let text = soli_pdf::extract_text(&out.pdf, None)?.join("\n");
+        assert!(text.contains("so") && text.contains("holds"), "{text}");
+        Ok(())
+    }
+
     #[test]
     fn eui_score_parse_reads_a_source_back_with_the_docs_sites_module() -> Res {
         // The docs site's module (eui 3020119) has the door's `parse`.

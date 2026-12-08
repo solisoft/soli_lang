@@ -943,6 +943,19 @@ A `paragraph` may carry `spans` instead of `value` to mix weight, size, color, a
 
 Span fields: `text` (required), `fontSize`, `fontWeight`, `italic` (bool), `mono` (bool — monospace, e.g. for `code`), `color` (hex), `link` (external URL), `underline` / `strike` (bool — the stroke follows the span's color, so a red `strike` span reads as a redlined price). `italic` and `mono` need the matching faces in the font dir (Titillium italics + JetBrains Mono ship by default); if a face is missing the span degrades to the nearest available one.
 
+**A formula in the line.** A span may carry a picture instead of `text`: `svg` (an SVG document) with its `width`, its `height` above the baseline and its `depth` below it, in pt, and an `alt` text for tagged PDFs. It sits on the line's baseline, never breaks, stays vector, and the line grows when it stands taller or deeper than the text. `eui_math(src, opts)` answers exactly those four fields for a LaTeX formula (an EUI app's catalogue also has `math_svg`); give it the paragraph's `fontSize` as `size`:
+
+```soli
+f = eui_math("x^2 + \\frac{1}{2}", {"size": 12})
+spans = [
+  {"text": "so "},
+  {"svg": f["svg"], "width": f["width"], "height": f["height"], "depth": f["depth"], "alt": "x squared plus one half"},
+  {"text": " holds."}
+]
+```
+
+A span without a `width` and `height` is skipped with a warning. For a formula on its own line, put it in a `spans` paragraph alone, or use an `image` with the SVG as a `data:` URI.
+
 **From markdown.** [`Markdown.to_spans(md)`](markdown) parses inline markdown — `**bold**`, `*italic*`, `` `code` `` (→ mono), `[text](url)` — into exactly this spans array, so you can author rich text as markdown:
 
 ```soli
