@@ -20,8 +20,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.1.</p>
-        <h3 id="unreleased-eui" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.2.</p>
+    </section>
+
+    <section id="v3-2-2" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.2.2 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-08</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">A component&rsquo;s view calls its class&rsquo;s methods through <code class="text-cyan-400">this</code> again: <code class="text-cyan-400">this.css()</code> answered 500 on 3.2.1. Also EUI formulas (on a canvas, and typeset by the client with protocol 12), formulas inline in a PDF paragraph, the score engraver downloaded rather than built in, and single-action controllers that declare their own route.</p>
+        <h3 id="v3-2-2-eui" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Formulas</strong>: <code class="text-cyan-400">math(src, opts)</code> sets a formula written in a subset of LaTeX &mdash; scripts, fractions, roots, sums and integrals with their limits, stretched delimiters, matrices, <code class="text-cyan-400">\text</code>, <code class="text-cyan-400">\mathbb</code> &mdash; and draws it as a canvas; <code class="text-cyan-400">math_svg(src, opts)</code> gives the same as SVG for a PDF. eui typesets it with STIX Two Math, in the engraver module Soli already downloads. <a class="text-cyan-400" href="/docs/eui/widgets-data#w-formulas">Formulas</a></li>
             <li><strong class="text-white">Formulas the client typesets</strong>: with EUI protocol 12, <code class="text-cyan-400">math()</code> answers a <code class="text-cyan-400">math</code> node; the client typesets the source and sets it on the baseline of the text beside it, and an older client is sent the same formula as a canvas. <a class="text-cyan-400" href="/docs/eui/widgets-data#w-formulas">Formulas</a></li>
@@ -29,7 +34,7 @@
             <li><strong class="text-white">The score engraver is downloaded, not built in</strong>: the Soli binary no longer carries eui&rsquo;s engraver. An EUI app that names none in <code class="text-cyan-400">soli.toml</code> gets the one this Soli pins, downloaded the first time a score is engraved, checked against its sha256 and kept in <code class="text-cyan-400">~/.cache/soli/engraver/</code>. It is under eui&rsquo;s licence (AGPL or commercial). The catalogue&rsquo;s Soli engraver is gone: <code class="text-cyan-400">score()</code> and the editor use eui-score only, and <code class="text-cyan-400">eui_score_parse(src)</code> reads a source back for an editor. <a class="text-cyan-400" href="/docs/eui/widgets-data#w-music-notation">Music notation</a></li>
             <li><strong class="text-white">A score&rsquo;s A4 view has the pages its PDF has</strong>: the view laid the music out on fixed A4 numbers while the PDF sets it a little smaller when that saves a page (3 pages on screen, 2 in the PDF). Both now use the PDF&rsquo;s layout.</li>
         </ul>
-        <h3 id="unreleased-structure" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Application structure</h3>
+        <h3 id="v3-2-2-structure" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Application structure</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">class PayInvoice &lt; Action</code>: one action that declares its own route</strong>: <code class="text-cyan-400">post "/invoices/:id/pay"</code> in its body routes to its <code class="text-cyan-400">call(req)</code>. An Action is a controller (hooks, CSRF, <code class="text-cyan-400">render</code>), keyed by its class, with a path helper; a route also declared in <code class="text-cyan-400">config/routes.sl</code> stops the boot. <a class="text-cyan-400" href="/docs/getting-started/introduction#feature-slices">Feature slices</a></li>
             <li><strong class="text-white">A slice&rsquo;s views sit beside its code</strong>: <code class="text-cyan-400">billing/pay_invoice/show</code> is looked up in the slice&rsquo;s folder before <code class="text-cyan-400">app/views/</code>, for implicit views, <code class="text-cyan-400">render</code> and partials. Layouts stay in <code class="text-cyan-400">app/views/layouts/</code>.</li>
@@ -37,7 +42,7 @@
             <li><strong class="text-white"><code class="text-cyan-400">smell/impure-domain</code></strong>: a <code class="text-cyan-400">ValueObject</code>, <code class="text-cyan-400">DomainEvent</code> or <code class="text-cyan-400">DomainError</code>, or an <code class="text-cyan-400">invariant</code>, that reaches the database, HTTP, the clock, randomness or another I/O is reported: pass the value in, or go through a port.</li>
             <li><strong class="text-white">Two new guides</strong>: <a class="text-cyan-400" href="/docs/core-concepts/vertical-slices">Vertical Slices</a> and <a class="text-cyan-400" href="/docs/core-concepts/ports-and-adapters">Ports and Adapters</a>.</li>
         </ul>
-        <h3 id="unreleased-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
+        <h3 id="v3-2-2-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">A component&rsquo;s view calls its class&rsquo;s methods through <code class="text-cyan-400">this</code></strong>: <code class="text-cyan-400">this.css()</code> or <code class="text-cyan-400">this.tag("x")</code> in a component view raised &ldquo;Cannot call non-function value&rdquo; and the page answered 500. A method or field of the component&rsquo;s class is now the instance&rsquo;s, with or without parentheses; any other <code class="text-cyan-400">this.name</code> is still the prop or the controller&rsquo;s <code class="text-cyan-400">@ivar</code>. <a class="text-cyan-400" href="/docs/core-concepts/views">Views</a></li>
         </ul>

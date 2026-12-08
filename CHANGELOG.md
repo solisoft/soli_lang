@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-08
+
 ### Added
 - **EUI: formulas.** `math(src, opts)` sets a formula written in a subset of LaTeX (scripts, fractions, roots, sums and integrals with their limits, stretched delimiters, matrices and `cases`, accents, `\text`, `\mathbb`…) and draws it as a canvas; `math_svg(src, opts)` gives the same as SVG for a PDF, on its baseline. eui's `eui-math` typesets it with STIX Two Math, in the engraver module this Soli already downloads (`eui_math(src, opts)`). A source outside the subset throws `math: … (at character N)`. (#1261)
 - **EUI protocol 12: formulas the client typesets.** A view's `math` node (`{"k": "math", "p": {"src": …}}`, what the catalogue's `math()` now answers) goes to a client of protocol 12 as its source, typeset there by eui-math and set on the baseline of a row of text; an older session is sent the same formula as a canvas, at 16 px when it names no size. eui is pinned at 0.12.0. (#1307)
