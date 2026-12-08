@@ -102,11 +102,7 @@ pub fn check_production_boot(dev_mode: bool) -> Result<(), String> {
 /// pass `None` for `cli_workers` and put the resolved value in
 /// `explicit_workers` instead — see [`resolve_http_workers_for_serve`].
 pub fn resolve_http_workers_from_env() -> usize {
-    if let Some(n) = crate::platform::env::var("SOLI_WORKERS")
-        .ok()
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|&n| n > 0)
-    {
+    if let Some(n) = workers_env_override() {
         return n;
     }
     if is_production_env() {
@@ -115,6 +111,14 @@ pub fn resolve_http_workers_from_env() -> usize {
     std::thread::available_parallelism()
         .map(|p| p.get())
         .unwrap_or(DEFAULT_WORKER_COUNT)
+}
+
+/// `SOLI_WORKERS`, when it names a positive count.
+pub fn workers_env_override() -> Option<usize> {
+    crate::platform::env::var("SOLI_WORKERS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|&n| n > 0)
 }
 
 /// Whether the resolved worker count is the production memory default (so the

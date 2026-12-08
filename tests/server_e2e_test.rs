@@ -3413,3 +3413,39 @@ fn a_plain_folder_is_served_without_logging_in_to_solidb() {
     let log = std::fs::read_to_string(&stderr_path).expect("server stderr");
     assert!(!log.contains("JWT login"), "{log}");
 }
+
+/// A plain folder is served by one worker unless `--workers N` says
+/// otherwise; it runs no app code, and a worker per core only cost memory.
+#[test]
+fn a_plain_folder_gets_one_worker_unless_told_otherwise() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = dir.path();
+    std::fs::write(root.join("ping.md"), "# pong\n").expect("write ping.md");
+    for (flag, expected) in [(None, 1), (Some("3"), 3)] {
+        let stdout_path = root.join("stdout.log");
+        let port = pick_port();
+        let mut command = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_soli")));
+        command
+            .arg("serve")
+            .arg(root)
+            .arg("--port")
+            .arg(port.to_string())
+            .env_remove("SOLI_WORKERS")
+            .stdout(std::fs::File::create(&stdout_path).expect("stdout file"))
+            .stderr(Stdio::null());
+        if let Some(count) = flag {
+            command.arg("--workers").arg(count);
+        }
+        let server = ServerProcess {
+            child: command.spawn().expect("spawn soli serve"),
+            port,
+        };
+        server.wait_ready();
+        drop(server);
+        let log = std::fs::read_to_string(&stdout_path).expect("server stdout");
+        assert!(
+            log.contains(&format!("Started {expected} worker threads")),
+            "--workers {flag:?}: {log}"
+        );
+    }
+}

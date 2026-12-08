@@ -70,6 +70,11 @@ soli serve . --app        # require an app; fail if the folder is not one</code>
             <code>--static</code> is useful for reading a project's own <code>docs/</code> folder,
             or for checking what a build output directory actually contains.
         </p>
+        <p class="text-gray-400">
+            A plain folder is served by <strong>one worker</strong>: it runs no app code, and a worker per core
+            only costs memory. <code>--workers N</code> (or <code>SOLI_WORKERS</code>) sets another count.
+            File mode reads no <code>.env</code> and opens no database.
+        </p>
     </section>
 
     <!-- Resolution order -->

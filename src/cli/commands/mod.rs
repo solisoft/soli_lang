@@ -539,6 +539,20 @@ pub fn run_serve(options: &crate::cli::args::ServeOptions) {
         });
     }
 
+    // A plain folder (Markdown, files) is served by one worker unless
+    // `--workers N` or `SOLI_WORKERS` says otherwise: it runs no app code, and
+    // a worker per core only cost memory. An app keeps its default.
+    let workers = workers.unwrap_or_else(|| {
+        if path.is_dir()
+            && solilang::serve::files::resolve_mode(path)
+                == solilang::serve::files::ServeMode::Files
+        {
+            1
+        } else {
+            solilang::serve::server_constants::resolve_http_workers_from_env()
+        }
+    });
+
     if !path.is_dir() {
         // Check if it's a .soli bundle file
         if folder.ends_with(".soli") && path.is_file() {

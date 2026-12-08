@@ -44,6 +44,10 @@ Error: Invalid MVC structure: /path/app/controllers does not exist. Expected app
 `--static` is useful for reading a project's own `docs/` folder, or for checking what a build
 output directory actually contains.
 
+A plain folder is served by **one worker**: it runs no app code, and a worker per core only costs
+memory. `--workers N` (or `SOLI_WORKERS`) sets another count. File mode reads no `.env` and opens no
+database.
+
 ## What gets served
 
 A request is resolved in this order:

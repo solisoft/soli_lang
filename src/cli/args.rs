@@ -24,7 +24,9 @@ pub struct ServeOptions {
     pub folder: String,
     pub port: u16,
     pub dev_mode: bool,
-    pub workers: usize,
+    /// `--workers N`, else `SOLI_WORKERS`. `None`: the server picks — one
+    /// worker for a plain folder, the app default otherwise.
+    pub workers: Option<usize>,
     pub daemonize: bool,
     /// `--static` / `--app`. `None` lets the server detect which one the
     /// folder is; an explicit choice overrides detection.
@@ -1023,7 +1025,7 @@ pub fn print_usage() {
     eprintln!("  -d              Daemonize server (creates soli.pid and soli.log)");
     eprintln!("  --dev           Enable development mode (hot reload, no caching)");
     eprintln!("  --port PORT     Port for serve command (default: 5011)");
-    eprintln!("  --workers N     Worker threads (default: CPU cores; APP_ENV=production → 2)");
+    eprintln!("  --workers N     Worker threads (default: CPU cores; APP_ENV=production → 2; a plain folder → 1)");
     eprintln!("  --static        Serve the folder as plain files, even if it is a Soli app");
     eprintln!("  --app           Require a Soli app; fail if the folder is not one");
     eprintln!(
@@ -2359,11 +2361,9 @@ pub fn parse_args() -> Options {
                 let mut inspect: Option<String> = None;
                 let mut strict_port = false;
                 let mut assets: Vec<String> = Vec::new();
-                // Worker count: `SOLI_WORKERS` if set; else production default
-                // of 2 when `APP_ENV=production`; else CPU cores. An explicit
-                // `--workers N` below overrides either.
-                let mut workers =
-                    solilang::serve::server_constants::resolve_http_workers_from_env();
+                // Worker count: `--workers N` below, else `SOLI_WORKERS`; when
+                // neither is given `run_serve` picks once it knows the mode.
+                let mut workers = solilang::serve::server_constants::workers_env_override();
                 i += 1;
                 while i < args.len() {
                     if args[i] == "--port" {
@@ -2384,10 +2384,10 @@ pub fn parse_args() -> Options {
                             print_usage();
                             process::exit(64);
                         }
-                        workers = args[i].parse().unwrap_or_else(|_| {
+                        workers = Some(args[i].parse().unwrap_or_else(|_| {
                             eprintln!("Invalid workers number: {}", args[i]);
                             process::exit(64);
-                        });
+                        }));
                     } else if args[i] == "-d" {
                         daemonize = true;
                     } else if args[i] == "--dev" {

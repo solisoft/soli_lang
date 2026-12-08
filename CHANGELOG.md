@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **`soli serve` on a plain folder starts one worker** instead of one per CPU core: it runs no app code, and the extra workers only cost memory. `--workers N` or `SOLI_WORKERS` still sets the count; an app keeps its default.
+
 ### Fixed
 - **`soli serve` on a plain folder (Markdown, files) no longer logs in to SoliDB.** It printed `Warning: JWT login failed` at boot when no SoliDB answered; a folder that is not an app opens no database.
 

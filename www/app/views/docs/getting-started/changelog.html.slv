@@ -24,6 +24,7 @@
         <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">soli serve</code> on a plain folder</strong> (Markdown, files) no longer logs in to SoliDB, and no longer prints <code class="text-cyan-400">JWT login failed</code> at boot.</li>
+            <li><strong class="text-white">A plain folder starts one worker</strong> instead of one per CPU core. <code class="text-cyan-400">--workers N</code> or <code class="text-cyan-400">SOLI_WORKERS</code> still sets the count; an app keeps its default.</li>
         </ul>
     </section>
 
