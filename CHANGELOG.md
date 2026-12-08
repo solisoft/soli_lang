@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.3] - 2026-12-08
+
 ### Added
 - **A collection as a parameter in `@sdbql{}`.** `FOR d IN #{Post}` (a model class) is that model's collection, and `FOR d IN @#{name}` takes a collection by name (a string or a model class): one query can serve several models. SoliDB binds no collection (`@@c` is a parse error), so the name is written into the query, after Soli checks it is a plain name (letters, digits, `_`); anything else raises. A `tenant_owned` model given this way is checked as when it is written out. (#1312)
 - **`db_query_raw(query, binds)` and `Model.transaction(query, binds)`** take bound values as a second argument (`{"min": 2}` for `@min`; a model class is its collection's name). `soli lint` no longer flags a `db_query_raw` whose query is a literal and whose values are bound. (#1312)
