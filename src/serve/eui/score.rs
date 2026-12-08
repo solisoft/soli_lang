@@ -96,6 +96,10 @@ pub fn layout(args: &[Value]) -> Result<Value, String> {
         ("width", field("width")?),
         ("left", field("left")?),
         ("paper", field("paper")?),
+        // With `"fit": true` in the layout, the paper the score is laid on,
+        // as the PDF prints it (#1267); nil otherwise, or from a module
+        // before it.
+        ("sheet", field("sheet")?),
     ]))
 }
 

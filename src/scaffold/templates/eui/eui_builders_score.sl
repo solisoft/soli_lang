@@ -62,14 +62,18 @@ def score_a4()
   {"w": 210.0 / space, "h": 297.0 / space, "left": 10.0 / space, "right": 10.0 / space, "top": 5.0 / space, "bottom": 12.0 / space, "indent": 15.0 / space, "foot": 6.0 / space}
 end
 
-# The music on A4: the engraving, the px per staff space that makes a
-# sheet `width` px wide, and one canvas a page.
+# The music on its paper, as `score_pdf` prints it: the engraving, the px
+# per staff space that makes a sheet `width` px wide, and one canvas a page.
+# `"fit"` lays it out as the PDF does — on the paper its source asks for, a
+# little smaller when that saves a page — and answers that `sheet`; an
+# engraver before it reads the A4 numbers beside it instead (lang #1267).
 def score_pages(src, opts)
-  paper = score_a4()
+  a4 = score_a4()
   width = opts["width"] ?? 600
+  line_w = a4["w"] - a4["left"] - a4["right"]
+  engraved = score_layout(src, line_w, {"fit": true, "page_h": a4["h"], "top": a4["top"], "bottom": a4["bottom"], "left": a4["left"], "indent": a4["indent"], "gap": 12.0})
+  paper = engraved["sheet"] ?? a4
   sp = float(width) / paper["w"]
-  line_w = paper["w"] - paper["left"] - paper["right"]
-  engraved = score_layout(src, line_w, {"page_h": paper["h"], "top": paper["top"], "bottom": paper["bottom"], "left": paper["left"], "indent": paper["indent"], "gap": 12.0})
   height = int(paper["h"] * sp)
   sheets = engraved["pages"].map { |pg| score_band_column(engraved, sp, opts.merge({"page_index": pg["index"]}), width, height) }
   {"engraved": engraved, "sp": sp, "pages": sheets, "height": height}

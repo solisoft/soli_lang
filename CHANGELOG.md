@@ -12,6 +12,9 @@
 - **`smell/impure-domain`**: `soli lint` reports a `ValueObject`, `DomainEvent` or `DomainError` subclass, or an `invariant`, that reaches I/O — the database, `HTTP`, mail, `getenv`, `File`, the clock (`DateTime.now`), randomness, jobs, `broadcast`, `adapter`: pass the value in, or go through a port. (#1301)
 - **Docs: Vertical Slices and Ports and Adapters pages** (`/docs/core-concepts/…`, and `docs/vertical-slices.md`, `docs/ports-and-adapters.md` in every new app). (#1302)
 
+### Fixed
+- **EUI: a score's A4 view has the pages its PDF has.** `score(src, {"page": "a4"})` laid the music out on fixed A4 numbers while `score_pdf` sets it a little smaller when that saves a page: 3 pages on screen, 2 in the PDF. The view now asks the engraver for the PDF's layout (`"fit": true` in `eui_score_layout`, which answers the `sheet` it laid it on). This Soli pins the engraver `engraver-1828bf0`. (#1267)
+
 ## [3.2.1] - 2026-12-08
 
 ### Added

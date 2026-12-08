@@ -107,8 +107,8 @@ pub struct Pin {
 
 /// The engraver this Soli downloads.
 pub const PINNED: Pin = Pin {
-    tag: "engraver-ae1e3ba",
-    sha256: "ae8a760a97bfb3642daff85085856b30c26e171324a1db7d7ba15def30e27386",
+    tag: "engraver-1828bf0",
+    sha256: "541712a7b2a1bf1bc1b553098a3bd472fa2f559c0c32ec54c1a8fbe08bc58757",
 };
 
 /// Where eui publishes it; `SOLI_ENGRAVER_BASE_URL` names a mirror (the
@@ -543,9 +543,35 @@ mod tests {
         assert!(call_module(&www_module(), &json!({"fn": "protocol", "src": "{ c'4 }"})).is_ok());
     }
 
+    /// #1267: `"fit": true` lays a score out as its PDF prints it, and
+    /// `eui_score_layout` hands the sheet it is laid on to the catalogue.
+    #[test]
+    fn a_fitted_layout_answers_its_sheet() -> Res {
+        use crate::interpreter::value::{hash_from_pairs, Value};
+        let src = Value::String(
+            format!(
+                "\\relative c'' {{ {} }}",
+                "c8 d e f g a b c | c b a g f e d c | ".repeat(120)
+            )
+            .into(),
+        );
+        let fit = hash_from_pairs([("fit", Value::Bool(true))]);
+        let laid = crate::serve::eui::score::layout(&[src, Value::Float(170.0), fit])?;
+        let Value::Hash(pairs) = &laid else {
+            return Err("eui_score_layout answered no hash".into());
+        };
+        let sheet = crate::interpreter::value::hash_get_value(
+            &pairs.borrow(),
+            &Value::String("sheet".into()),
+        )
+        .cloned();
+        assert!(matches!(sheet, Some(Value::Hash(_))), "{sheet:?}");
+        Ok(())
+    }
+
     #[test]
     fn eui_score_parse_reads_a_source_back_with_the_docs_sites_module() -> Res {
-        // The docs site's module (eui ae1e3ba) has the door's `parse`.
+        // The docs site's module (eui 1828bf0) has the door's `parse`.
         let src = crate::interpreter::value::Value::String("{ c'4 d'8 }".into());
         let read = crate::serve::eui::score::parse(&[src])?;
         let text = format!("{read:?}");
