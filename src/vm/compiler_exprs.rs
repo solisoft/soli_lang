@@ -19,10 +19,15 @@ impl Compiler {
     /// sub-expression sets its own and this one's comes back after it.
     pub fn compile_expr(&mut self, expr: &Expr) -> CompileResult<()> {
         if self.template_mode {
-            if let Some(local) = template_ivar(expr) {
+            if let Some(local) = self.view_local(expr) {
                 return self.compile_expr(&local);
             }
             if matches!(expr.kind, ExprKind::This) {
+                if self.template_this.is_some() {
+                    let instance =
+                        Expr::new(ExprKind::Variable(TEMPLATE_THIS.to_string()), expr.span);
+                    return self.compile_expr(&instance);
+                }
                 self.emit(Op::Null, expr.span.line as usize);
                 return Ok(());
             }
@@ -600,7 +605,7 @@ impl Compiler {
             }
             if let ExprKind::Member { object, name } = &left.kind {
                 // A template's `@name` is a local of the view.
-                let view_local = self.template_mode && template_ivar(left).is_some();
+                let view_local = self.template_mode && self.view_local(left).is_some();
                 if !view_local && !matches!(object.kind, ExprKind::Super) {
                     self.compile_expr(object)?;
                     self.compile_expr(right)?;
@@ -718,7 +723,7 @@ impl Compiler {
         line: usize,
     ) -> CompileResult<()> {
         if self.template_mode {
-            if let Some(local) = template_ivar(callee) {
+            if let Some(local) = self.view_local(callee) {
                 return self.compile_call(&local, arguments, line);
             }
         }
@@ -1438,7 +1443,7 @@ impl Compiler {
 
     fn compile_assign(&mut self, target: &Expr, value: &Expr, line: usize) -> CompileResult<()> {
         if self.template_mode {
-            if let Some(local) = template_ivar(target) {
+            if let Some(local) = self.view_local(target) {
                 return self.compile_assign(&local, value, line);
             }
         }
@@ -2479,6 +2484,23 @@ pub(super) fn template_write_call(expr: &Expr) -> Option<(&Expr, bool)> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// The parameter a component's view reads its instance from
+/// (`Compiler::template_this`), bound from its data's `this`.
+pub const TEMPLATE_THIS: &str = "__this";
+
+impl Compiler {
+    /// In a view, the local a `this.name` (`@name`) stands for: every one of
+    /// them, but in a component's view with its instance a name of the
+    /// instance's class, which is the instance's (`template_this`).
+    fn view_local(&self, expr: &Expr) -> Option<Expr> {
+        let local = template_ivar(expr)?;
+        match (&self.template_this, &local.kind) {
+            (Some(members), ExprKind::Variable(name)) if members.contains(name) => None,
+            _ => Some(local),
+        }
     }
 }
 

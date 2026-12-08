@@ -83,15 +83,29 @@ impl VmTemplate {
     /// [`VmTemplate::compile`] for a layout: no template reads the names it
     /// assigns, so it returns none.
     pub fn compile_layout(nodes: &[TemplateNode]) -> Result<Self, String> {
-        Self::compile_exporting(nodes, false)
+        Self::compile_exporting(nodes, false, None)
     }
 
     /// Compile `nodes`, or say why they need the tree-walker.
     pub fn compile(nodes: &[TemplateNode]) -> Result<Self, String> {
-        Self::compile_exporting(nodes, true)
+        Self::compile_exporting(nodes, true, None)
     }
 
-    fn compile_exporting(nodes: &[TemplateNode], export: bool) -> Result<Self, String> {
+    /// [`VmTemplate::compile`] for a component's view rendered with its
+    /// instance (the data's `this`), whose class has `members`: `this.name`
+    /// for one of them reads the instance's field or calls its method.
+    pub fn compile_with_this(
+        nodes: &[TemplateNode],
+        members: Rc<HashSet<String>>,
+    ) -> Result<Self, String> {
+        Self::compile_exporting(nodes, true, Some(members))
+    }
+
+    fn compile_exporting(
+        nodes: &[TemplateNode],
+        export: bool,
+        this_members: Option<Rc<HashSet<String>>>,
+    ) -> Result<Self, String> {
         let mut assigned = std::collections::BTreeSet::new();
         let mut all_assigned = std::collections::BTreeSet::new();
         let mut saves = 0u32;
@@ -122,7 +136,7 @@ impl VmTemplate {
         // globals. The second compiles them as parameters, all but the
         // bare-call builtins.
         let seen = Rc::new(RefCell::new(HashSet::new()));
-        compile_function(&body, &[], Some(seen.clone()), None)?;
+        compile_function(&body, &[], Some(seen.clone()), None, this_members.clone())?;
         // A bare-call builtin the view does not assign stays a global: the
         // compiler calls it where it is read bare, as it does in an action, so
         // `clock - start` is the time here as on the tree-walker. As a
@@ -150,7 +164,7 @@ impl VmTemplate {
         // (`<% if signed_in? %>`), as the tree-walker's renderer does. The
         // bare-call builtins kept as globals are called by the compiler.
         let free_names = Rc::new(params.iter().cloned().collect::<HashSet<String>>());
-        let proto = compile_function(&body, &params, None, Some(free_names))?;
+        let proto = compile_function(&body, &params, None, Some(free_names), this_members)?;
         let asks_scope = params
             .iter()
             .chain(&bare_calls)
@@ -267,7 +281,12 @@ impl VmTemplate {
             .zip(&self.ivar_only)
         {
             let name = name.as_str();
-            let in_data = || hash.as_ref().and_then(|map| map.get(&StrKey(name)));
+            // A component's instance is the data's `this`.
+            let key = match name {
+                crate::vm::compiler_exprs::TEMPLATE_THIS => "this",
+                _ => name,
+            };
+            let in_data = || hash.as_ref().and_then(|map| map.get(&StrKey(key)));
             let found = if let Some((_, value)) = assigned.iter().find(|(n, _)| n == name) {
                 Some(value.clone())
             } else if name == "locals" {
@@ -414,6 +433,7 @@ fn compile_function(
     params: &[String],
     seen: Option<Rc<RefCell<HashSet<String>>>>,
     free_names: Option<Rc<HashSet<String>>>,
+    this_members: Option<Rc<HashSet<String>>>,
 ) -> Result<Arc<FunctionProto>, String> {
     let span = Span::default();
     let decl = FunctionDecl {
@@ -434,7 +454,7 @@ fn compile_function(
         span,
     };
     let program = Program::new(vec![Stmt::new(StmtKind::function(decl), span, None)]);
-    let module = Compiler::compile_template(&program, seen, free_names)
+    let module = Compiler::compile_template(&program, seen, free_names, this_members)
         .map_err(|e| format!("compile: {e}"))?;
     module
         .main
@@ -950,9 +970,18 @@ thread_local! {
     /// are compiled as a layout. An error remembers one the VM cannot
     /// compile.
     #[allow(clippy::type_complexity)]
-    static COMPILED: RefCell<ahash::AHashMap<(usize, bool), (Arc<Vec<TemplateNode>>, Result<Rc<VmTemplate>, String>)>> =
+    /// Keyed by the nodes', and for a component's view with its instance the
+    /// class's, address; the entry holds both, so neither address is reused
+    /// by another template or class while it is cached.
+    static COMPILED: RefCell<ahash::AHashMap<(usize, bool, usize), (CompiledFor, Result<Rc<VmTemplate>, String>)>> =
         RefCell::new(ahash::AHashMap::new());
 }
+
+/// What a [`COMPILED`] entry was compiled from.
+type CompiledFor = (
+    Arc<Vec<TemplateNode>>,
+    Option<Rc<crate::interpreter::value::Class>>,
+);
 
 /// How [`render_view`] rendered a view.
 pub enum ViewRender {
@@ -1020,16 +1049,66 @@ fn compiled_view(
     path: &std::path::Path,
     cache: &crate::template::TemplateCache,
 ) -> Result<Rc<VmTemplate>, String> {
-    let key = (Arc::as_ptr(nodes) as usize, layout);
+    compiled_view_for(nodes, layout, None, path, cache)
+}
+
+/// The instance a component's view is rendered with: its data's `this`
+/// ([`crate::template::instantiate_component_class`]).
+fn component_instance(data: &Value) -> Option<Rc<RefCell<Instance>>> {
+    let Value::Hash(map) = data else {
+        return None;
+    };
+    match map.borrow().get(&StrKey("this")) {
+        Some(Value::Instance(instance)) => Some(instance.clone()),
+        _ => None,
+    }
+}
+
+/// The names `this.name` reaches on `instance`: its fields (a prop, or one
+/// its `before_render` set), and its class's methods and declared fields,
+/// its ancestors' and its modules' included.
+fn instance_members(instance: &Rc<RefCell<Instance>>) -> HashSet<String> {
+    let instance = instance.borrow();
+    let mut members: HashSet<String> = instance.fields.keys().map(|k| k.to_string()).collect();
+    let mut current = Some(instance.class.clone());
+    while let Some(class) = current {
+        members.extend(class.vm_methods.borrow().keys().cloned());
+        members.extend(class.native_methods.keys().cloned());
+        members.extend(class.declared_fields.borrow().iter().cloned());
+        for module in class.included_modules.borrow().iter() {
+            members.extend(module.vm_methods.borrow().keys().cloned());
+            members.extend(module.native_methods.keys().cloned());
+        }
+        current = class.superclass.clone();
+    }
+    members
+}
+
+/// [`compiled_view`], for a component's view rendered with `this`, its
+/// instance: one compiled form per class, from the first instance's members.
+fn compiled_view_for(
+    nodes: &Arc<Vec<TemplateNode>>,
+    layout: bool,
+    this: Option<&Rc<RefCell<Instance>>>,
+    path: &std::path::Path,
+    cache: &crate::template::TemplateCache,
+) -> Result<Rc<VmTemplate>, String> {
+    let this_class = this.map(|instance| instance.borrow().class.clone());
+    let class_key = this_class
+        .as_ref()
+        .map_or(0, |class| Rc::as_ptr(class) as usize);
+    let key = (Arc::as_ptr(nodes) as usize, layout, class_key);
     COMPILED.with(|compiled_views| {
         let mut compiled_views = compiled_views.borrow_mut();
         if let Some((_, compiled)) = compiled_views.get(&key) {
             return compiled.clone();
         }
-        let compiled = if layout {
-            VmTemplate::compile_layout(nodes)
-        } else {
-            VmTemplate::compile_for_serve(nodes)
+        let compiled = match (layout, this) {
+            (true, _) => VmTemplate::compile_layout(nodes),
+            (false, Some(instance)) => {
+                VmTemplate::compile_with_this(nodes, Rc::new(instance_members(instance)))
+            }
+            (false, None) => VmTemplate::compile_for_serve(nodes),
         };
         let compiled = compiled.map(Rc::new).map_err(|reason| {
             format!(
@@ -1038,7 +1117,7 @@ fn compiled_view(
                 view_name(path, cache)
             )
         });
-        compiled_views.insert(key, (nodes.clone(), compiled.clone()));
+        compiled_views.insert(key, ((nodes.clone(), this_class), compiled.clone()));
         compiled
     })
 }
@@ -1056,7 +1135,11 @@ fn render_on_vm(
     // A render does not suspend its request (`serve::coroutine`).
     #[cfg(not(target_arch = "wasm32"))]
     let _no_yield = crate::serve::coroutine::NoYield::enter();
-    let compiled = match compiled_view(nodes, layout, path, cache) {
+    let this = match layout {
+        true => None,
+        false => component_instance(data),
+    };
+    let compiled = match compiled_view_for(nodes, layout, this.as_ref(), path, cache) {
         Ok(compiled) => compiled,
         Err(message) => return ViewRender::Failed(message),
     };

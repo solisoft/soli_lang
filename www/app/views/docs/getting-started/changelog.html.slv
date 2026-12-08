@@ -37,6 +37,10 @@
             <li><strong class="text-white"><code class="text-cyan-400">smell/impure-domain</code></strong>: a <code class="text-cyan-400">ValueObject</code>, <code class="text-cyan-400">DomainEvent</code> or <code class="text-cyan-400">DomainError</code>, or an <code class="text-cyan-400">invariant</code>, that reaches the database, HTTP, the clock, randomness or another I/O is reported: pass the value in, or go through a port.</li>
             <li><strong class="text-white">Two new guides</strong>: <a class="text-cyan-400" href="/docs/core-concepts/vertical-slices">Vertical Slices</a> and <a class="text-cyan-400" href="/docs/core-concepts/ports-and-adapters">Ports and Adapters</a>.</li>
         </ul>
+        <h3 id="unreleased-fixed" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixed</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">A component&rsquo;s view calls its class&rsquo;s methods through <code class="text-cyan-400">this</code></strong>: <code class="text-cyan-400">this.css()</code> or <code class="text-cyan-400">this.tag("x")</code> in a component view raised &ldquo;Cannot call non-function value&rdquo; and the page answered 500. A method or field of the component&rsquo;s class is now the instance&rsquo;s, with or without parentheses; any other <code class="text-cyan-400">this.name</code> is still the prop or the controller&rsquo;s <code class="text-cyan-400">@ivar</code>. <a class="text-cyan-400" href="/docs/core-concepts/views">Views</a></li>
+        </ul>
     </section>
 
     <section id="v3-2-1" class="mb-16 scroll-mt-24">

@@ -16,6 +16,7 @@
 - **Docs: Vertical Slices and Ports and Adapters pages** (`/docs/core-concepts/…`, and `docs/vertical-slices.md`, `docs/ports-and-adapters.md` in every new app). (#1302)
 
 ### Fixed
+- **A component's view calls its class's methods through `this`.** In `app/views/components/*.slv` with a component class, `this.css()` and `this.tag("x")` raised "Cannot call non-function value" and the page answered 500 (`this.css` without parentheses read nil): the view compiled `this.name` as its local `name` whatever it was. A name the component's instance has (a field, a prop, one `before_render` set, a method of its class, its ancestors' and modules' included) now reads the instance's field or calls its method, with or without parentheses; any other `this.name` / `@name` is still the prop or the controller's `@ivar`. (#1309)
 - **EUI: a score's A4 view has the pages its PDF has.** `score(src, {"page": "a4"})` laid the music out on fixed A4 numbers while `score_pdf` sets it a little smaller when that saves a page: 3 pages on screen, 2 in the PDF. The view now asks the engraver for the PDF's layout (`"fit": true` in `eui_score_layout`, which answers the `sheet` it laid it on). This Soli pins the engraver `engraver-1828bf0`. (#1267)
 
 ## [3.2.1] - 2026-12-08

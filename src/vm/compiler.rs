@@ -208,6 +208,15 @@ pub struct Compiler {
     /// `@title` reads, calls or assigns the local `title` and a bare `this` is
     /// nil — what the tree-walker's lenient template mode does.
     pub template_mode: bool,
+    /// A component's view whose data carries its instance (`this`): the
+    /// names of its fields and of its class's methods. `this` is that instance,
+    /// read from the parameter `__this`, and `this.name` for one of these
+    /// names reads its field or calls its method as one of its methods
+    /// would (`this.heading`, `this.tag("x")`); any other `this.name` stays
+    /// the view's local `name` (a prop, a controller's `@ivar`). Without it,
+    /// `this.heading()` called the local `heading` — nil in a component,
+    /// "Cannot call non-function value".
+    pub template_this: Option<Rc<HashSet<String>>>,
     /// Native kernels of the program (see `crate::native`). Only the
     /// top-level compiler holds them: a top-level `def` that has one gets a
     /// proto carrying it.
@@ -320,6 +329,7 @@ impl Compiler {
             auto_invoke_bare_reads: false,
             referenced_globals: None,
             template_mode: false,
+            template_this: None,
             kernels: None,
             column: 0,
             in_place_decls: Vec::new(),
@@ -534,11 +544,13 @@ impl Compiler {
         program: &Program,
         seen: Option<Rc<RefCell<HashSet<String>>>>,
         free_names: Option<Rc<HashSet<String>>>,
+        this_members: Option<Rc<HashSet<String>>>,
     ) -> CompileResult<CompiledModule> {
         let mut compiler = Compiler::new(FunctionType::Script, String::new());
         compiler.referenced_globals = seen;
         compiler.template_free_names = free_names;
         compiler.template_mode = true;
+        compiler.template_this = this_members;
         Self::compile_script(compiler, program, None, None)
     }
 
@@ -1162,6 +1174,7 @@ impl Compiler {
         new_compiler.referenced_globals = self.referenced_globals.clone();
         new_compiler.promotion_guard = self.promotion_guard.clone();
         new_compiler.template_mode = self.template_mode;
+        new_compiler.template_this = self.template_this.clone();
         // A closure reads names in the namespace of the code around it.
         new_compiler.proto.namespace = self.proto.namespace.clone();
 

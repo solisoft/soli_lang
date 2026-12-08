@@ -3210,3 +3210,86 @@ end
         elapsed
     );
 }
+
+/// A component's view reaches its instance as `this`: `this.heading()` and
+/// `this.tag("x")` call its methods, `this.heading` too, `@title` /
+/// `this.title` / `title` read its prop, and `this.css` / `this.badge` the
+/// fields its `before_render` set, declared or not. The VM compiled `this.heading()` as
+/// a call of the view's local `heading` — nil — and every page showing the
+/// component answered 500 "Cannot call non-function value".
+#[test]
+fn a_component_view_calls_its_instance_methods_through_this() {
+    let app = tempfile::tempdir().expect("temp app dir");
+    let root = app.path();
+    let server = serve_app_in(
+        root,
+        &[
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/card\", \"home#card\")\n",
+            ),
+            (
+                "app/controllers/home_controller.sl",
+                "class HomeController < Controller
+  # GET /ping
+  def ping(req)
+    {\"status\": 200, \"body\": \"pong\"}
+  end
+
+  # GET /card
+  def card(req)
+    @heading = \"controller\"
+    render(\"home/card\")
+  end
+end
+",
+            ),
+            (
+                "app/components/stats_card_component.sl",
+                "class StatsCardComponent < Component
+  title: String
+  css: String
+
+  def before_render
+    @css = \"card-#{@title}\"
+    @badge = \"new\"
+  end
+
+  def heading
+    @title.upcase
+  end
+
+  def tag(name)
+    \"#{name}-#{@title}\"
+  end
+end
+",
+            ),
+            (
+                "app/views/components/stats_card.html.slv",
+                "<div class=\"<%= this.css %>\">[<%= this.heading() %>][<%= this.heading %>]\
+                 [<%= this.tag(\"x\") %>][<%= @title %>|<%= this.title %>|<%= title %>]\
+                 <% for n in [1, 2] %>(<%= this.tag(n) %>)<% end %><%= this.badge %></div>",
+            ),
+            (
+                "app/views/home/card.html.slv",
+                "<%- component(\"stats_card\", {\"title\": \"hi\"}) %>\
+                 <%- component(\"stats_card\", {\"title\": \"yo\"}) %>",
+            ),
+        ],
+        &[],
+    );
+    let response = ureq::get(&server.url("/card")).call().unwrap_or_else(|e| {
+        let log = std::fs::read_to_string(root.join("stderr.log")).unwrap_or_default();
+        panic!("GET /card: {e}\n{log}")
+    });
+    let body = body_string(response);
+    for title in ["hi", "yo"] {
+        let upper = title.to_uppercase();
+        let expected = format!(
+            "<div class=\"card-{title}\">[{upper}][{upper}][x-{title}][{title}|{title}|{title}]\
+             (1-{title})(2-{title})new</div>"
+        );
+        assert!(body.contains(&expected), "{expected} in {body}");
+    }
+}
