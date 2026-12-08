@@ -21,7 +21,7 @@ crates/soli-stdlib, soli-crypto  pure builtins (no interpreter access)
 crates/soli-db, soli-solidb      adapters, pool, SQL compiler, tenancy; SoliDB clients
 crates/soli-types, soli-lint, soli-fmt, soli-template-parser, soli-xml, soli-platform, …
 pdf/  yaml/                      workspace members too (one root Cargo.lock)
-edge/  fuzz/                     excluded from the workspace, each with its own Cargo.lock
+edge/  fuzz/  playground/        excluded from the workspace, each with its own Cargo.lock
 tests/*.rs                       Rust integration tests;  tests/**/*_spec.sl  Soli specs
 www/                             docs site (a Soli app), www/docs/*.md shipped into every app
 bench/engine-parity/             tree-walker vs VM sweeps (CI job `engine-parity`)
@@ -162,8 +162,8 @@ comment, helpers are `_private`. Ruby habits that break: a paren-less
 ## Releasing
 
 `scripts/release.sh patch|minor|major` bumps `Cargo.toml`, `Cargo.lock`,
-`edge/Cargo.lock`, commits, tags, pushes. It refuses a dirty tree; then do the same
-three one-line edits from a worktree. Before tagging: `main`'s CI green
+`edge/Cargo.lock`, `playground/Cargo.lock`, commits, tags, pushes. It refuses a dirty tree; then do the same
+one-line edits from a worktree. Before tagging: `main`'s CI green
 (`gh run list --workflow CI --branch main`), the user named the version. In the same
 change, move the docs-site **Unreleased** entries into a new `<section id="vX-Y-Z">`
 above it (curated, by area; `www/app/helpers/changelog.sl` slices on those sections) and

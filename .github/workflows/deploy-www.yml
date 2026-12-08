@@ -297,6 +297,18 @@ jobs:
           done
           ls -l www/public/eui/
 
+      - name: Build the Wasm Playground bundle
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          pg_wb="$(sed -n 's/^wasm-bindgen = "=\(.*\)"$/\1/p' playground/Cargo.toml)"
+          cur_wb="$(wasm-bindgen --version 2>/dev/null | awk '{print $2}' || true)"
+          if [ "$cur_wb" != "$pg_wb" ]; then
+            cargo install wasm-bindgen-cli --version "$pg_wb" --locked
+          fi
+          ./scripts/build-playground.sh
+          ls -lh www/public/wasm/
+
       - name: Sync the files
         if: steps.cfg.outputs.configured == 'true'
         run: |

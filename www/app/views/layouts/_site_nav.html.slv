@@ -2,6 +2,7 @@
     the docs layout: the menu button then opens the docs sidebar, which carries
     the site links on small screens, and "Docs" reads as the current section. %>
 <% on_docs = defined("docs") and docs %>
+<% is_playground = defined("on_playground") and on_playground %>
 <nav class="lp-nav<% if on_docs %> is-docs<% end %>" aria-label="Main">
     <div class="lp-wrap">
         <div class="lp-nav-inner">
@@ -11,6 +12,7 @@
             </a>
             <div class="lp-links">
                 <a href="/docs"<% if on_docs %> class="is-current" aria-current="true"<% end %>>Docs</a>
+                <a href="/playground"<% if is_playground %> class="is-current" aria-current="true"<% end %>>Playground</a>
                 <a href="/docs/getting-started/installation">Get started</a>
                 <a href="/ai">AI</a>
                 <a href="/demos">Demos</a>
@@ -42,6 +44,7 @@
         <% if !on_docs %>
         <div id="mobileNav" class="lp-mobile">
             <a href="/docs">Docs</a>
+            <a href="/playground">Playground</a>
             <a href="/docs/getting-started/installation">Get started</a>
             <a href="/ai">AI</a>
             <a href="/demos">Demos</a>

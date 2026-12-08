@@ -76,9 +76,11 @@ path.write_text(updated)
 print(f"Cargo.toml -> {new}")
 PY
 
-# The locks record solilang's version: Cargo.lock, and edge/Cargo.lock (edge/
-# is a crate of its own that depends on solilang by path — left behind, CI's
-# `cargo check --locked` of the Workers build failed on v2.19.1 and v2.20.0).
+# The locks record solilang's version: Cargo.lock, edge/Cargo.lock and
+# playground/Cargo.lock (edge/ and playground/ are crates of their own that
+# depend on solilang by path — left behind, CI's `cargo check --locked` of the
+# Workers build failed on v2.19.1 and v2.20.0, and deploy-www's
+# `build-playground.sh` builds `--locked`).
 # Only that one line changes, so it is rewritten rather than re-resolved: a
 # `cargo check` here compiled the crate locally just to refresh it.
 python3 - "$CURRENT" "$NEW_VERSION" <<'PY'
@@ -86,7 +88,7 @@ import sys
 from pathlib import Path
 
 current, new = sys.argv[1], sys.argv[2]
-for lock in ("Cargo.lock", "edge/Cargo.lock"):
+for lock in ("Cargo.lock", "edge/Cargo.lock", "playground/Cargo.lock"):
     path = Path(lock)
     if not path.exists():
         if lock == "Cargo.lock":
@@ -101,7 +103,7 @@ for lock in ("Cargo.lock", "edge/Cargo.lock"):
 PY
 
 # Commit and tag
-git add Cargo.toml Cargo.lock edge/Cargo.lock
+git add Cargo.toml Cargo.lock edge/Cargo.lock playground/Cargo.lock
 git commit -m "chore: bump version to v${NEW_VERSION}"
 git tag -a "$TAG" -m "Release $TAG"
 

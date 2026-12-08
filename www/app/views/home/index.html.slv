@@ -24,8 +24,8 @@
 
     <div class="hero-ctas">
       <a href="/docs/getting-started/installation" class="btn btn-primary">Start in 60 seconds &rarr;</a>
-      <a href="#ai-agents" class="btn btn-secondary">Watch an AI build a Stripe app</a>
-      <a href="/docs/getting-started/comparison" class="btn btn-ghost">Honest comparison vs Rails &rarr;</a>
+      <a href="/playground" class="btn btn-secondary">Try in Browser (Wasm)</a>
+      <a href="#ai-agents" class="btn btn-ghost">Watch an AI build a Stripe app &rarr;</a>
     </div>
 
     <div>

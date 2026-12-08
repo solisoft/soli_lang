@@ -24,7 +24,7 @@ members = [
     "yaml",
     "pdf",
 ]
-exclude = ["edge", "fuzz"]
+exclude = ["edge", "fuzz", "playground"]
 
 [package]
 name = "solilang"

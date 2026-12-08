@@ -1,0 +1,200 @@
+<link rel="stylesheet" href="<%= public_path("css/playground.css") %>">
+
+<section class="pg-page">
+  <div class="pg-container">
+    <!-- Header Bar -->
+    <div class="pg-top">
+      <div class="pg-title-group">
+        <div class="pg-badges">
+          <span class="pg-pill pg-pill-wasm">
+            <span class="pg-dot" id="pg-status-dot" aria-hidden="true"></span>
+            <span id="pg-runtime-status">Loading Wasm VM&hellip;</span>
+          </span>
+          <details class="pg-security-popover">
+            <summary class="pg-pill pg-pill-sec" title="Inspect sandbox isolation guarantees">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>100% Client-Side Sandbox</span>
+            </summary>
+            <div class="pg-security-card">
+              <h4>4-Layer Sandbox Architecture</h4>
+              <ul>
+                <li><strong>Zero server execution:</strong> Soli&rsquo;s Rust bytecode VM runs locally in your browser via WebAssembly (<code>wasm32-unknown-unknown</code>). Nothing you type is ever executed on our servers.</li>
+                <li><strong>No filesystem or shell:</strong> <code>File</code>, <code>Trusted</code>, <code>Path</code>, <code>System.run</code>, <code>System.shell</code>, <code>slurp</code>, <code>barf</code>, and <code>getenv</code> are scrubbed at VM boot and replaced with deterministic <code>SecurityError</code> stubs.</li>
+                <li><strong>Air-gapped Web Worker:</strong> <code>fetch</code>, <code>XMLHttpRequest</code>, <code>WebSocket</code>, <code>EventSource</code>, <code>IndexedDB</code>, and <code>HTTP.*</code> are stripped inside the Worker before user code runs, with a 3&nbsp;s watchdog that kills infinite loops.</li>
+                <li><strong>Opaque HTML preview:</strong> <code>.html.slv</code> templates render inside <code>&lt;iframe sandbox=""&gt;</code> (null origin, scripts &amp; cookies disabled).</li>
+              </ul>
+            </div>
+          </details>
+        </div>
+        <h1>Soli <span class="pg-grad">Wasm Playground</span></h1>
+      </div>
+
+      <!-- Toolbar Controls -->
+      <div class="pg-controls">
+        <label class="pg-preset-wrap">
+          <span class="pg-preset-lbl">Example</span>
+          <select id="pg-preset-select" class="pg-select" aria-label="Choose a code example">
+            <option value="tour">1 &middot; Pipelines, Classes &amp; Types</option>
+            <option value="matching">2 &middot; Enums &amp; Pattern Matching</option>
+            <option value="money">3 &middot; ISO-4217 Money &amp; Allocation</option>
+            <option value="crypto">4 &middot; HMAC, JWT &amp; Schema Validation</option>
+            <option value="template">5 &middot; ERB View (.html.slv) Preview</option>
+            <option value="guardrails">6 &middot; soli check &amp; soli lint Guardrails</option>
+            <option value="sandbox">7 &middot; Security Sandbox Proof</option>
+          </select>
+        </label>
+
+        <button type="button" id="pg-toggle-view-btn" class="pg-btn pg-btn-ghost" title="Toggle .html.slv ERB view editor">
+          + View (.html.slv)
+        </button>
+
+        <button type="button" id="pg-fmt-btn" class="pg-btn pg-btn-secondary" title="Format with soli fmt (Shift+Alt+F)">
+          Format
+        </button>
+
+        <button type="button" id="pg-share-btn" class="pg-btn pg-btn-secondary" title="Copy shareable URL (stored in #hash only, never sent to server)">
+          Share
+        </button>
+
+        <button type="button" id="pg-stop-btn" class="pg-btn pg-btn-danger" hidden title="Terminate running Worker">
+          Stop
+        </button>
+
+        <button type="button" id="pg-run-btn" class="pg-btn pg-btn-primary" disabled title="Run on Bytecode VM (Ctrl+Enter)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+          <span>Run</span>
+          <kbd>Ctrl &#9166;</kbd>
+        </button>
+      </div>
+    </div>
+
+    <!-- Split Workspace -->
+    <div class="pg-workspace">
+      <!-- Left Column: Editor(s) -->
+      <div class="pg-left">
+        <div class="pg-pane pg-editor-pane">
+          <div class="pg-pane-header">
+            <div class="pg-header-left">
+              <div class="pg-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="pg-file-tabs" role="tablist">
+                <button type="button" class="pg-file-tab is-active" data-editor-tab="script" role="tab" aria-selected="true">
+                  main.sl
+                </button>
+                <button type="button" class="pg-file-tab" id="pg-view-file-tab" data-editor-tab="template" role="tab" aria-selected="false" hidden>
+                  view.html.slv
+                </button>
+              </div>
+            </div>
+            <label class="pg-typecheck-toggle" title="Gate execution on gradual type errors (`soli check`)">
+              <input type="checkbox" id="pg-enforce-types" checked>
+              <span>Type-check</span>
+            </label>
+          </div>
+
+          <!-- Script Editor (Ruby syntax highlighting overlay) -->
+          <div class="pg-editor-wrap" id="pg-script-wrap">
+            <div class="pg-gutter" id="pg-script-gutter" aria-hidden="true">1</div>
+            <div class="pg-code-stage">
+              <pre class="pg-highlight" id="pg-script-pre" aria-hidden="true"><code id="pg-script-hl" class="language-ruby"></code></pre>
+              <textarea
+                id="pg-script-input"
+                class="pg-textarea"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                autocorrect="off"
+                aria-label="Soli source code editor (main.sl)"
+              ></textarea>
+            </div>
+          </div>
+
+          <!-- Optional .html.slv Template Editor (ERB syntax highlighting overlay) -->
+          <div class="pg-editor-wrap" id="pg-template-wrap" hidden>
+            <div class="pg-gutter" id="pg-template-gutter" aria-hidden="true">1</div>
+            <div class="pg-code-stage">
+              <pre class="pg-highlight" id="pg-template-pre" aria-hidden="true"><code id="pg-template-hl" class="language-erb"></code></pre>
+              <textarea
+                id="pg-template-input"
+                class="pg-textarea"
+                spellcheck="false"
+                autocapitalize="off"
+                autocomplete="off"
+                autocorrect="off"
+                placeholder="<!-- Access keys from `render_data = { ... }` in main.sl -->"
+                aria-label="Soli ERB template editor (view.html.slv)"
+              ></textarea>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Output, Diagnostics & Sandboxed HTML Preview -->
+      <div class="pg-right">
+        <div class="pg-pane pg-output-pane">
+          <div class="pg-pane-header">
+            <div class="pg-out-tabs" role="tablist">
+              <button type="button" class="pg-out-tab is-active" data-out-tab="console" role="tab" aria-selected="true">
+                Console
+              </button>
+              <button type="button" class="pg-out-tab" data-out-tab="diagnostics" role="tab" aria-selected="false">
+                <span>Check &amp; Lint</span>
+                <span id="pg-diag-badge" class="pg-badge" hidden>0</span>
+              </button>
+              <button type="button" class="pg-out-tab" id="pg-preview-tab" data-out-tab="preview" role="tab" aria-selected="false" hidden>
+                View Preview
+              </button>
+            </div>
+            <div class="pg-meta-right">
+              <span id="pg-timing" class="pg-timing"></span>
+              <button type="button" id="pg-clear-btn" class="pg-clear-btn" title="Clear output">Clear</button>
+            </div>
+          </div>
+
+          <!-- Console Tab -->
+          <div class="pg-out-panel" id="pg-panel-console" role="tabpanel">
+            <pre id="pg-console-out" class="pg-console"><span class="pg-muted">Initializing Soli WebAssembly VM&hellip;</span></pre>
+          </div>
+
+          <!-- Diagnostics Tab (`soli check` + `soli lint`) -->
+          <div class="pg-out-panel" id="pg-panel-diagnostics" role="tabpanel" hidden>
+            <div id="pg-diag-list" class="pg-diag-list">
+              <div class="pg-empty">No type errors or lint warnings.</div>
+            </div>
+          </div>
+
+          <!-- Sandboxed View Preview Tab (`<iframe sandbox="">`) -->
+          <div class="pg-out-panel pg-preview-panel" id="pg-panel-preview" role="tabpanel" hidden>
+            <div class="pg-preview-bar">
+              <span class="pg-preview-note">Isolated <code>&lt;iframe sandbox=""&gt;</code> &middot; scripts &amp; cookies disabled</span>
+              <button type="button" id="pg-toggle-raw-html" class="pg-clear-btn">View HTML source</button>
+            </div>
+            <iframe
+              id="pg-preview-frame"
+              class="pg-preview-frame"
+              sandbox=""
+              referrerpolicy="no-referrer"
+              title="Sandboxed .html.slv template preview"
+            ></iframe>
+            <pre id="pg-preview-source" class="pg-console" hidden></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Quick Reference Strip -->
+    <div class="pg-footer-strip">
+      <span><kbd>Ctrl</kbd>+<kbd>Enter</kbd> Run on Bytecode VM</span>
+      <span><kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd> Format (<code>soli fmt</code>)</span>
+      <span><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> Indent 2 spaces</span>
+      <span class="pg-strip-cta">Ready for SoliDB, LiveView, Jobs &amp; Factur-X? <a href="/docs/getting-started/installation">Install the single binary in 10s &rarr;</a></span>
+    </div>
+  </div>
+</section>
+
+<script>
+  window.__SOLI_PLAYGROUND_CONFIG = {
+    wasmUrl: "<%= public_path("wasm/soli_playground_bg.wasm") %>",
+    workerUrl: "<%= public_path("js/playground-worker.js") %>"
+  };
+</script>
+<script src="<%= public_path("js/playground.js") %>"></script>

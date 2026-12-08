@@ -19,6 +19,7 @@ def docs_nav_sections()
       "icon": "<svg class=\"w-4 h-4 text-lime-400\" fill=\"none\" viewBox=\"0 0 24 24\" stroke=\"currentColor\"><path stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"2\" d=\"M13 10V3L4 14h7v7l9-11h-7z\" /></svg>",
       "items": [
         { "path": "/docs/getting-started/introduction", "label": "Introduction" },
+        { "path": "/playground", "label": "Wasm Playground" },
         { "path": "/ai", "label": "AI" },
         { "path": "/docs/getting-started/installation", "label": "Installation" },
         { "path": "/docs/getting-started/configuration", "label": "Configuration" },
