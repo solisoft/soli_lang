@@ -124,6 +124,17 @@ describe("tenant_owned") do
         @sdbql{ FOR a IN tenant_actions FILTER a._key == #{key} RETURN a }
       end
     end
+
+    test("@sdbql over the collection given as a model or by name") do
+      key = "a1"
+      name = "tenant_actions"
+      assert_raises("@sdbql over TenantAction is not scoped to a tenant") do
+        @sdbql{ FOR a IN #{TenantAction} FILTER a._key == #{key} RETURN a }
+      end
+      assert_raises("@sdbql over TenantAction is not scoped to a tenant") do
+        @sdbql{ FOR a IN @#{name} FILTER a._key == #{key} RETURN a }
+      end
+    end
   end
 
   describe("the explicit escape") do

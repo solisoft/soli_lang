@@ -885,7 +885,7 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
                     collection,
                     sti_scope_clause(&class.name)
                 );
-                exec_async_query_raw(sdbql)
+                exec_async_query_raw(sdbql, None)
             },
         )),
     );

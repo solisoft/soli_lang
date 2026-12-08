@@ -2129,12 +2129,19 @@ impl Model {
         use super::crud::exec_async_query_raw;
         env.define(
             "db_query_raw".to_string(),
-            Value::NativeFunction(NativeFunction::new("db_query_raw", Some(1), |args| {
+            Value::NativeFunction(NativeFunction::new("db_query_raw", None, |args| {
                 let query = match args.first() {
                     Some(Value::String(s)) => s.clone(),
                     _ => return Err("db_query_raw requires a query string".to_string()),
                 };
-                exec_async_query_raw(query.to_string())
+                if args.len() > 2 {
+                    return Err(format!(
+                        "db_query_raw(query, binds = {{}}) takes 1 or 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+                let binds = super::crud::raw_query_binds(args.get(1), "db_query_raw")?;
+                exec_async_query_raw(query.to_string(), binds)
             })),
         );
 

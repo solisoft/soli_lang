@@ -352,10 +352,29 @@ results = @sdbql{
     <div class="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 mb-4">
         <p class="text-amber-200/80 text-sm"><strong>Note:</strong> The <code>@sdbql{}</code> block supports:</p>
         <ul class="text-amber-200/80 text-sm mt-2 space-y-1 list-disc list-inside">
-            <li><strong>String interpolation</strong> using <code>#{expression}</code> - expressions are evaluated at runtime</li>
+            <li><strong>Bound values</strong> with <code>#{name}</code>: <code>name</code> is a variable, and its value is sent as a bind parameter (<code>@name</code>), never spliced into the query text</li>
+            <li><strong>Collections</strong>: SoliDB binds no collection, so one is written into the query, checked first to be a plain name (letters, digits, <code>_</code>): <code>IN #{Post}</code> (a model class) is that model&rsquo;s collection, and <code>IN @#{name}</code> takes a string or a model class</li>
             <li><strong>Multi-line queries</strong> for better readability</li>
             <li><strong>All SDBQL operations</strong>: FOR, FILTER, SORT, LIMIT, RETURN, INSERT, UPDATE, REMOVE</li>
         </ul>
+    </div>
+
+    <p class="text-gray-400 mb-4">One query for several models, the collection a parameter. A <code>tenant_owned</code> model&rsquo;s collection given this way is checked as when it is written out.</p>
+    <div class="code-block mb-4">
+        <pre><code class="language-soli">def titles_in(model, min)
+  @sdbql{ FOR d IN #{model} FILTER d.rank &gt;= #{min} SORT d.rank RETURN d.title }
+end
+
+titles_in(Note, 2)
+coll = "archived_notes"
+@sdbql{ FOR d IN @#{coll} RETURN d.title }</code></pre>
+    </div>
+
+    <p class="text-gray-400 mb-4"><code>db_query_raw(query, binds = {})</code> and <code>Model.transaction(query, binds = {})</code> take their bound values as a hash: <code>"min"</code> for <code>@min</code>, a model class standing for its collection&rsquo;s name (for a function that takes one, <code>DOC_AS_OF(@c, &hellip;)</code>).</p>
+    <div class="code-block mb-8">
+        <pre><code class="language-soli">body = db_query_raw("FOR d IN notes FILTER d.rank &gt;= @min RETURN d.title", {"min": 2})
+Account.transaction("FOR a IN accounts FILTER a.name == @name UPDATE a WITH { balance: @b } IN accounts",
+                    {"name": "main", "b": 70})</code></pre>
     </div>
 
     <div class="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 mb-8">

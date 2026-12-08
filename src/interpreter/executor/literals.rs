@@ -32,8 +32,11 @@ impl Interpreter {
 /// (`evaluate_sdql_block`) and the VM's `__sdql_exec` builtin so both runtimes
 /// behave identically. `binds` maps each bare interpolation variable name to
 /// its runtime value; every `#{name}` placeholder in `query` is rewritten to a
-/// `@name` AQL bind param. Empty binds → no-bind execution. On a query error
-/// the result is a `"Error: ..."` string (callers guard with `type(rows)`).
+/// `@name` AQL bind param. SoliDB binds no collection, so a collection is
+/// written into the query, checked first to be a plain name: `@#{name}` takes
+/// a string or a model class, and `#{Post}` — a model class — is its
+/// collection. Empty binds → no-bind execution. On a query error the result
+/// is a `"Error: ..."` string (callers guard with `type(rows)`).
 ///
 /// A `tenant_owned` model's collection scanned without a FILTER on its tenant
 /// field is refused before the query runs (`tenant_guard::check_raw_sdbql`).
@@ -47,10 +50,44 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Result<V
     let mut processed_query = query.to_string();
     let mut bind_vars = std::collections::HashMap::new();
     for (var_name, value) in binds {
-        bind_vars.insert(var_name.clone(), value_to_json(value));
         let placeholder = format!("#{{{}}}", var_name);
-        let sdbql_var = format!("@{}", var_name);
-        processed_query = processed_query.replace(&placeholder, &sdbql_var);
+        let collection_placeholder = format!("@{placeholder}");
+        let class_collection = match value {
+            Value::Class(class) => Some(
+                crate::interpreter::builtins::model::core::class_name_to_collection(&class.name),
+            ),
+            _ => None,
+        };
+        if processed_query.contains(&collection_placeholder) {
+            let collection = match (&class_collection, value) {
+                (Some(name), _) => name.clone(),
+                (None, Value::String(name)) if is_collection_name(name) => name.to_string(),
+                (None, other) => {
+                    return Err(format!(
+                        "@sdbql: `@#{{{var_name}}}` names a collection: a model class or a \
+                         name of letters, digits and `_`, got {}",
+                        match other {
+                            Value::String(name) => format!("{name:?}"),
+                            other => other.type_name().to_string(),
+                        }
+                    ))
+                }
+            };
+            processed_query = processed_query.replace(&collection_placeholder, &collection);
+        }
+        if !processed_query.contains(&placeholder) {
+            continue;
+        }
+        match &class_collection {
+            Some(collection) => {
+                processed_query = processed_query.replace(&placeholder, collection);
+            }
+            None => {
+                bind_vars.insert(var_name.clone(), value_to_json(value));
+                let sdbql_var = format!("@{}", var_name);
+                processed_query = processed_query.replace(&placeholder, &sdbql_var);
+            }
+        }
     }
 
     if crate::interpreter::builtins::model::tenant_guard::any_declared() {
@@ -71,6 +108,16 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Result<V
     // The one read that still answers a failure in band: documented, and
     // callers guard with `type(rows)`.
     Ok(rows.unwrap_or_else(|e| Value::String(format!("Error: {}", e).into())))
+}
+
+/// A collection name written into a query: letters, digits and `_`, not
+/// starting with a digit — nothing that could end the name and add SDBQL.
+fn is_collection_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Convert a Value to serde_json::Value for bind vars.

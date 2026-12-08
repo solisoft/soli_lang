@@ -279,9 +279,32 @@ results = @sdbql{
 ```
 
 The `@sdbql{}` block supports:
-- **String interpolation** using `#{expression}` - expressions are evaluated at runtime
+- **Bound values** with `#{name}`: `name` is a variable, and its value is sent as a bind parameter (`@name`), never spliced into the query text
+- **Collections**: SoliDB binds no collection, so one is written into the query, checked first to be a plain name (letters, digits, `_`): `IN #{Post}` (a model class) is that model's collection, and `IN @#{name}` takes a string or a model class
 - **Multi-line queries** for better readability
 - **All SDBQL operations**: FOR, FILTER, SORT, LIMIT, RETURN, INSERT, UPDATE, REMOVE
+
+One query for several models, the collection a parameter:
+
+```soli
+def titles_in(model, min)
+  @sdbql{ FOR d IN #{model} FILTER d.rank >= #{min} SORT d.rank RETURN d.title }
+end
+
+titles_in(Note, 2)
+coll = "archived_notes"
+@sdbql{ FOR d IN @#{coll} RETURN d.title }
+```
+
+A `tenant_owned` model's collection given this way is checked as when it is written out.
+
+`db_query_raw(query, binds = {})` and `Model.transaction(query, binds = {})` take their bound values as a hash: `"min"` for `@min`, a model class standing for its collection's name (for a function that takes one, `DOC_AS_OF(@c, …)`):
+
+```soli
+body = db_query_raw("FOR d IN notes FILTER d.rank >= @min RETURN d.title", {"min": 2})
+Account.transaction("FOR a IN accounts FILTER a.name == @name UPDATE a WITH { balance: @b } IN accounts",
+                    {"name": "main", "b": 70})
+```
 
 > `@sdql{}` is accepted as a legacy alias for `@sdbql{}`. New code should use `@sdbql{}` to match the language name (SDBQL).
 

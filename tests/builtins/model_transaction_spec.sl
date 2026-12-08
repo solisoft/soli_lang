@@ -280,6 +280,21 @@ describe("Model.transaction") do
         TxAccount.transaction("FOR a IN")
       end
     end
+
+    test("takes bound values") do
+      TxAccount.transaction(
+        "FOR a IN tx_accounts FILTER a.name == @name UPDATE a WITH { balance: @balance } IN tx_accounts",
+        {"name": "existing", "balance": 70}
+      )
+
+      assert_eq(TxAccount.find_by("name", "existing").balance, 70)
+    end
+
+    test("bound values must be a hash") do
+      assert_raises("expects its bound values as a hash") do
+        TxAccount.transaction("FOR a IN tx_accounts RETURN a", [1])
+      end
+    end
   end
 
   describe("arguments") do

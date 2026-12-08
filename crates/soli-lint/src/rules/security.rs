@@ -74,16 +74,22 @@ fn classify(expr: &Expr) -> Option<(&'static str, Span)> {
                 expr.span,
             ))
         }
-        ExprKind::Call { callee, .. } => match &callee.kind {
-            // Bare-name builtins.
-            ExprKind::Variable(name) if name == "db_query_raw" => Some((
-                "db_query_raw splices its argument straight into a query — \
-                 request-derived input becomes SQL/AQL injection. Prefer \
-                 the parameterised `@sdbql{ ... #{value} ... }` block or \
-                 `Model.where(\"x = #{v}\", { \"v\": v })` so values are \
-                 bound, not interpolated.",
-                expr.span,
-            )),
+        ExprKind::Call { callee, arguments } => match &callee.kind {
+            // Bare-name builtins. A literal query with its bound values
+            // (`db_query_raw("… @x …", {"x": x})`) splices nothing.
+            ExprKind::Variable(name)
+                if name == "db_query_raw" && !literal_query_with_binds(arguments) =>
+            {
+                Some((
+                    "db_query_raw splices its argument straight into a query — \
+                     request-derived input becomes SQL/AQL injection. Pass a \
+                     literal query and its values bound \
+                     (`db_query_raw(\"… @x …\", {\"x\": x})`), or use the \
+                     parameterised `@sdbql{ ... #{value} ... }` block or \
+                     `Model.where(\"x = #{v}\", { \"v\": v })`.",
+                    expr.span,
+                ))
+            }
             // Class.method calls — `Trusted.*` and `System.shell*`.
             ExprKind::Member { object, name } => match (&object.kind, name.as_str()) {
                 (ExprKind::Variable(class), _) if class == "Trusted" => Some((
@@ -243,6 +249,21 @@ fn is_permit_wrap(expr: &Expr) -> bool {
     }
 }
 
+/// `(literal string, binds)`: the query is written in the source, its values
+/// are bound.
+fn literal_query_with_binds(arguments: &[Argument]) -> bool {
+    matches!(
+        arguments,
+        [
+            Argument::Positional(Expr {
+                kind: ExprKind::StringLiteral(_),
+                ..
+            }),
+            Argument::Positional(_)
+        ]
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -288,6 +309,43 @@ mod tests {
         assert_eq!(d[0].rule, "smell/dangerous-server-builtin");
         assert!(d[0].message.contains("db_query_raw"), "{}", d[0].message);
         assert!(d[0].message.contains("@sdbql"), "{}", d[0].message);
+    }
+
+    #[test]
+    fn a_literal_db_query_raw_with_binds_is_not_flagged() {
+        let literal = |text: &str| {
+            Argument::Positional(Expr::new(ExprKind::StringLiteral(text.into()), span()))
+        };
+        let with = |arguments: Vec<Argument>| {
+            Expr::new(
+                ExprKind::Call {
+                    callee: Box::new(variable("db_query_raw")),
+                    arguments,
+                },
+                span(),
+            )
+        };
+        let path = Some("app/controllers/posts_controller.sl");
+        let mut d = Vec::new();
+        check_dangerous_server_builtin(
+            &with(vec![
+                literal("FOR p IN posts FILTER p.id == @id RETURN p"),
+                Argument::Positional(variable("binds")),
+            ]),
+            path,
+            &mut d,
+        );
+        assert!(d.is_empty(), "{d:?}");
+        // A query built at run time is still flagged, binds or not.
+        check_dangerous_server_builtin(
+            &with(vec![
+                Argument::Positional(variable("query")),
+                Argument::Positional(variable("binds")),
+            ]),
+            path,
+            &mut d,
+        );
+        assert_eq!(d.len(), 1);
     }
 
     #[test]

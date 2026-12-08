@@ -1147,12 +1147,50 @@ fn observe_sent_query(body: &[u8], ms: f64) {
 
 /// Async query returning raw JSON string (no Value conversion - fastest).
 /// Uses same HTTP client as HTTP.request for consistency.
-pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
+/// The bound values a raw query is given (`db_query_raw(q, binds)`,
+/// `Model.transaction(q, binds)`): a hash of name → value, `"x"` for `@x`, a
+/// model class standing for its collection's name (`DOC_AS_OF(@c, …)`).
+/// SoliDB binds no collection: `FOR d IN @c` walks the value. `nil` or no
+/// hash: none.
+pub fn raw_query_binds(
+    value: Option<&Value>,
+    caller: &str,
+) -> Result<Option<HashMap<String, serde_json::Value>>, String> {
+    let hash = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Hash(hash)) => hash,
+        Some(other) => {
+            return Err(format!(
+                "{caller} expects its bound values as a hash ({{\"name\": value}}), got {}",
+                other.type_name()
+            ))
+        }
+    };
+    let mut binds = HashMap::new();
+    for (key, value) in hash.borrow().iter() {
+        let crate::interpreter::value::HashKey::String(name) = key else {
+            return Err(format!("{caller}: a bound value's name must be a string"));
+        };
+        let json = match value {
+            Value::Class(class) => {
+                serde_json::Value::String(super::core::class_name_to_collection(&class.name))
+            }
+            other => crate::interpreter::value::value_to_json(other)?,
+        };
+        binds.insert(name.to_string(), json);
+    }
+    Ok((!binds.is_empty()).then_some(binds))
+}
+
+pub fn exec_async_query_raw(
+    sdbql: String,
+    bind_vars: Option<HashMap<String, serde_json::Value>>,
+) -> Result<Value, String> {
     mark_if_sdbql_writes(&sdbql);
     // In a transaction, through it (see `exec_query_in_transaction`), answered
     // in the cursor's shape.
     if let Some(tx_id) = get_current_tx_id() {
-        let rows = exec_query_in_transaction(&tx_id, &sdbql, None)?;
+        let rows = exec_query_in_transaction(&tx_id, &sdbql, bind_vars)?;
         return Ok(Value::String(
             serde_json::json!({ "result": rows }).to_string().into(),
         ));
@@ -1164,10 +1202,14 @@ pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
     // (a single backslash), which produced malformed JSON for any quoted
     // SDBQL and let a `"` in the input inject sibling fields into the body.
     let stats_key = crate::serve::query_stats::key(&sdbql);
-    let body =
-        serde_json::to_string(&serde_json::json!({ "query": sdbql })).map_err(|e| e.to_string())?;
-
     let log_enabled = super::query_log::is_enabled();
+    let log_binds = if log_enabled { bind_vars.clone() } else { None };
+    let mut payload = serde_json::json!({ "query": sdbql });
+    if let Some(binds) = bind_vars {
+        payload["bindVars"] = serde_json::Value::Object(binds.into_iter().collect());
+    }
+    let body = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+
     let log_query = if log_enabled {
         Some(sdbql.clone())
     } else {
@@ -1205,7 +1247,7 @@ pub fn exec_async_query_raw(sdbql: String) -> Result<Value, String> {
     })
     .map(|text| Value::String(text.into()));
 
-    record_sdbql_observations(stats_key, started, &sent_body, log_query, None);
+    record_sdbql_observations(stats_key, started, &sent_body, log_query, log_binds);
 
     result
 }
@@ -1933,8 +1975,11 @@ fn document_base_url(collection: &str) -> Result<String, String> {
 /// JavaScript source. A single AQL query on the cursor endpoint is atomic
 /// (server-side single-statement transaction), preserving the previous
 /// transactional semantics for the one-shot string form.
-pub fn exec_transaction_sdbql(sdbql: &str) -> Result<serde_json::Value, String> {
-    let results = exec_async_query_with_binds(sdbql.to_string(), None)?;
+pub fn exec_transaction_sdbql(
+    sdbql: &str,
+    bind_vars: Option<HashMap<String, serde_json::Value>>,
+) -> Result<serde_json::Value, String> {
+    let results = exec_async_query_with_binds(sdbql.to_string(), bind_vars)?;
     Ok(serde_json::Value::Array(results))
 }
 

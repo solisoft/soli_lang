@@ -431,14 +431,18 @@ instance as their first argument, not a host.
 ## 10. SDBQL language
 
 SDBQL (SolidB Query Language) is an ArangoDB-AQL-style dialect. Bind parameters
-with `@name` for **values** and `@@name` for **collection names** — the only
-safe way to pass anything dynamic.
+with `@name` for **values** — the only safe way to pass a dynamic value.
+SoliDB has **no collection binds**: `@@coll` is a parse error, and `FOR d IN @c`
+walks the bound value, not a collection. A collection name is written into the
+query: in `@sdbql{}`, `IN #{Model}` (a model class) or `IN @#{name}` (a string),
+which Soli checks is a plain name (letters, digits, `_`) before writing it.
 
 ```soli
 db.query(
-  "FOR doc IN @@coll FILTER doc.status == @status SORT doc.created_at DESC LIMIT @n RETURN doc",
-  { "@coll": "users", "status": "active", "n": 50 }
+  "FOR doc IN users FILTER doc.status == @status SORT doc.created_at DESC LIMIT @n RETURN doc",
+  { "status": "active", "n": 50 }
 )
+@sdbql{ FOR doc IN #{User} FILTER doc.status == #{status} RETURN doc }
 ```
 
 ### Read clauses
@@ -510,8 +514,9 @@ authoritative, exhaustive list.
 | Search / analytics | `VECTOR_SIMILARITY` · `TIME_BUCKET` · `COLLECTION_COUNT` · window `ROW_NUMBER() OVER (PARTITION BY … ORDER BY …)` |
 
 > **Safety:** every value that came from outside must travel through a bind
-> parameter (`@name` / `#{expr}`), never string concatenation. Collection names
-> bind with `@@name`.
+> parameter (`@name` / `#{expr}`), never string concatenation. A collection
+> name has no bind: pass it to `@sdbql{}` as `#{Model}` / `@#{name}`, which
+> refuses anything but a plain name.
 
 ---
 

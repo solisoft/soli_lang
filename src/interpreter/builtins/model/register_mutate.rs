@@ -406,17 +406,22 @@ pub(super) fn register(native_static_methods: &mut HashMap<String, Rc<NativeFunc
 
     // Model.transaction - Execute SDBQL or get transaction handle
     // Usage:
-    //   Model.transaction(sdbql_string) - Execute SDBQL in transaction
+    //   Model.transaction(sdbql_string, binds = {}) - Execute SDBQL in transaction
     //   Model.transaction() - Get transaction handle: tx = User.transaction(); tx.create({...}); tx.commit()
     native_static_methods.insert(
         "transaction".to_string(),
         Rc::new(NativeFunction::new(
             "Model.transaction",
-            Some(2),
+            None,
             |args| match args.get(1) {
+                _ if args.len() > 3 => Err(format!(
+                    "Model.transaction(sdbql, binds = {{}}) takes at most 2 arguments, got {}",
+                    args.len().saturating_sub(1)
+                )),
                 Some(Value::String(s)) => {
                     use super::crud::exec_transaction_sdbql;
-                    match exec_transaction_sdbql(s) {
+                    let binds = super::crud::raw_query_binds(args.get(2), "Model.transaction")?;
+                    match exec_transaction_sdbql(s, binds) {
                         Ok(result) => Ok(json_to_value(&result)),
                         Err(e) => Err(e.to_string()),
                     }
