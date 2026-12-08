@@ -110,6 +110,9 @@ cargo install --path . --locked --no-default-features \
     <p class="text-gray-400 mt-4 mb-8 text-sm">
         Running <code class="text-amber-300">soli update</code> without the needed permissions prints a hint telling you to re-run with <code class="text-amber-300">sudo</code>.
     </p>
+    <p class="text-gray-400 mb-4 text-sm">
+        <code class="text-amber-300">soli update 3.2.0</code> installs that release, older or newer, without looking up the latest. The latest release is read from where <code class="text-amber-300">github.com/solisoft/soli_lang/releases/latest</code> redirects, which has no quota. The GitHub API is only the fallback: it allows 60 calls an hour per address without a token, and sends <code class="text-amber-300">GITHUB_TOKEN</code> (or <code class="text-amber-300">GH_TOKEN</code>) when one is set. When its quota is used up, <code class="text-amber-300">soli update</code> says when it resets.
+    </p>
     <p class="text-gray-400 mb-4">
         The download is checked before anything is installed: against the SHA-256 published beside it, and &mdash; on a binary built with a release key &mdash; against the release&rsquo;s signature, which only the key&rsquo;s holder can make and which names the version and the artifact. A release that fails either is not installed. <code>install.sh</code> checks the same two things once the release key is written into it (it needs <code>openssl</code> then); until then it checks the published SHA-256 only.
     </p>

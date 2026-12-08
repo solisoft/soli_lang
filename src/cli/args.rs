@@ -443,7 +443,10 @@ pub enum Command {
         name: String,
     },
     Install,
-    SelfUpdate,
+    /// `soli update` (the latest release) or `soli update 3.2.0` (that one).
+    SelfUpdate {
+        version: Option<String>,
+    },
     /// Report which soli version runs in this directory, and why.
     Which,
     /// Generate a P-256 keypair for signing update manifests.
@@ -830,7 +833,7 @@ pub fn print_usage() {
     eprintln!("       soli add <name> --version <version>");
     eprintln!("       soli remove <name>");
     eprintln!("       soli install");
-    eprintln!("       soli update [name]");
+    eprintln!("       soli update [name | X.Y.Z]");
     eprintln!("       soli update docs [folder]");
     eprintln!("       soli login [--registry URL] [--token TOKEN]");
     eprintln!("       soli publish [--registry URL]");
@@ -905,7 +908,7 @@ pub fn print_usage() {
     eprintln!("  publish              Publish the current package to the registry");
     eprintln!("  install              Install all dependencies from soli.toml");
     eprintln!(
-        "  update [name]      Update a dependency (soli update = self-update to latest release)"
+        "  update [name]      Update a dependency (soli update = self-update to latest release; soli update 3.2.0 = that release)"
     );
     eprintln!("  which                Show which soli version runs here, and why");
     eprintln!(
@@ -2779,10 +2782,14 @@ pub fn parse_args() -> Options {
                 } else {
                     None
                 };
-                options.command = if name.is_none() {
-                    Command::SelfUpdate
-                } else {
-                    Command::Update { name }
+                // `soli update 3.2.0`: that release of soli, not a package
+                // (a package name never reads as a version).
+                options.command = match name {
+                    None => Command::SelfUpdate { version: None },
+                    Some(arg) if crate::cli::commands::looks_like_version(&arg) => {
+                        Command::SelfUpdate { version: Some(arg) }
+                    }
+                    Some(arg) => Command::Update { name: Some(arg) },
                 };
                 return options;
             }

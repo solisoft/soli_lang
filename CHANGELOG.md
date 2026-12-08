@@ -3,10 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **`soli update 3.2.0` installs that release** (older or newer) without looking up the latest one; an argument that reads as a version is a release of soli, any other a package.
 - **`soli generate feature billing/pay_invoice`** writes a feature slice to start from: `app/features/billing/pay_invoice/` with the use case (`Billing::PayInvoice.call`), its controller (`Billing::PayInvoiceController`, `POST /billing/pay_invoice`) and its spec (`feature` / `scenario`), and adds the route to `config/routes.sl`. The leading segments are the bounded context (`billing/refunds/issue_credit` → `Billing::Refunds::IssueCredit`). The output passes `soli fmt`, `soli lint` and `soli check`, and its spec passes in a fresh app. (#1297)
 - **`/__soli/tests` lists the specs of `app/features/`**, grouped under their slice, and a slice's feature page shows the slice's files (use case, controller, job, spec) and the routes of `config/routes.sl` that name its controller. (#1297)
 
 ### Fixed
+- **`soli update` no longer depends on the GitHub API.** It read the latest release from `api.github.com`, unauthenticated: 60 calls an hour per address, shared with every tool on the machine or network, and a bare `403` once used up. It now reads where `github.com/<repo>/releases/latest` redirects, which has no quota; the API is the fallback, with `GITHUB_TOKEN` / `GH_TOKEN` when set, and an exhausted quota says when it resets.
 - **A migration can save a model whose validation calls a service again.** On 3.2.0, `db:migrate` (and the migration of a test database by `soli test`) raised `custom validation method failed: Undefined variable 'UserEmailRule'` when it saved a model whose `custom:` validation called a class of `app/services/`: the validation ran on a VM that saw only the builtins. A migration now publishes the application's classes as `db:seed`, `soli run` and the test runner do; callbacks and mailer actions run from a migration see them too. A database already migrated by 3.1.0 is not affected.
 - **The production error log names where an action failed again.** Since actions run on the VM, a failing action was logged with `stack: <no stack frames captured>`: the frames were read after the worker had reset its VM. The log (and the `--dev` error page) now shows `LogController#boom at app/controllers/log_controller.sl:4`, under `soli serve` and on the edge. (#1304)
 

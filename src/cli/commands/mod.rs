@@ -2701,7 +2701,123 @@ pub fn run_update(name: Option<&str>) {
     println!();
 }
 
-pub fn run_self_update() -> Result<(), Box<dyn std::error::Error>> {
+/// The latest release of `repo`, without the GitHub API when it can:
+/// `github.com/<repo>/releases/latest` redirects to `/releases/tag/vX.Y.Z`,
+/// read from its `Location` without following it. That page has no quota;
+/// the API allows 60 unauthenticated calls an hour per address, shared with
+/// every other tool on the machine or the network. The API is the fallback,
+/// with `GITHUB_TOKEN` / `GH_TOKEN` when set (5,000 calls an hour).
+fn latest_release_version(repo: &str) -> Result<String, String> {
+    let no_redirect = reqwest::blocking::Client::builder()
+        .user_agent("soli-lang-cli")
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+    let page = format!("https://github.com/{repo}/releases/latest");
+    let redirect_error = match no_redirect.head(&page).send() {
+        Ok(resp) => {
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|value| value.to_str().ok());
+            match location.and_then(version_from_release_location) {
+                Some(version) => return Ok(version),
+                None => format!("{page} answered {} with no release tag", resp.status()),
+            }
+        }
+        Err(e) => format!("{page}: {e}"),
+    };
+    latest_release_from_api(&no_redirect, repo)
+        .map_err(|api_error| format!("{api_error} (and {redirect_error})"))
+}
+
+/// `https://github.com/o/r/releases/tag/v3.2.0` → `3.2.0`.
+fn version_from_release_location(location: &str) -> Option<String> {
+    let (_, tag) = location.rsplit_once("/releases/tag/")?;
+    let version = tag.trim_end_matches('/').trim_start_matches('v');
+    looks_like_version(version).then(|| version.to_string())
+}
+
+/// `3.2.0`, `3.2.0-rc.1`: what `soli update <arg>` takes as a release of
+/// soli rather than a package's name.
+pub(crate) fn looks_like_version(text: &str) -> bool {
+    let core = text.trim_start_matches('v');
+    let numbers = core.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = numbers.split('.').collect();
+    parts.len() >= 2
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn latest_release_from_api(
+    client: &reqwest::blocking::Client,
+    repo: &str,
+) -> Result<String, String> {
+    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let mut request = client.get(&url);
+    let token = ["GITHUB_TOKEN", "GH_TOKEN"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()));
+    if let Some(token) = &token {
+        request = request.bearer_auth(token.trim());
+    }
+    let resp = request
+        .send()
+        .map_err(|e| format!("Failed to fetch latest release: {e}"))?;
+    let status = resp.status();
+    let header = |name: &str| {
+        resp.headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    if (status == reqwest::StatusCode::FORBIDDEN
+        || status == reqwest::StatusCode::TOO_MANY_REQUESTS)
+        && header("x-ratelimit-remaining").as_deref() == Some("0")
+    {
+        return Err(rate_limit_message(
+            header("x-ratelimit-reset").and_then(|s| s.parse().ok()),
+            token.is_some(),
+        ));
+    }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("Release not found".to_string());
+    }
+    let resp = resp
+        .error_for_status()
+        .map_err(|e| format!("GitHub API error: {e}"))?;
+    let json: serde_json::Value = resp
+        .json()
+        .map_err(|e| format!("Failed to parse GitHub response: {e}"))?;
+    json["tag_name"]
+        .as_str()
+        .map(|tag| tag.trim_start_matches('v').to_string())
+        .ok_or_else(|| "GitHub's answer names no release".to_string())
+}
+
+/// What a 403 for an exhausted quota says, with the local time it resets.
+fn rate_limit_message(reset_epoch: Option<i64>, had_token: bool) -> String {
+    let when = reset_epoch
+        .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
+        .map(|utc| {
+            format!(
+                "try again after {}",
+                utc.with_timezone(&chrono::Local).format("%H:%M")
+            )
+        })
+        .unwrap_or_else(|| "try again later".to_string());
+    if had_token {
+        format!("GitHub API quota used up: {when}, or run `soli update X.Y.Z` with the version")
+    } else {
+        format!(
+            "GitHub API quota used up: {when}, set GITHUB_TOKEN, or run `soli update X.Y.Z` with the version"
+        )
+    }
+}
+
+pub fn run_self_update(requested: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
     let repo = "solisoft/soli_lang";
     let current_version = VERSION;
 
@@ -2730,7 +2846,6 @@ pub fn run_self_update() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let tag_url = format!("https://api.github.com/repos/{}/releases/latest", repo);
     // SEC-042a: same TLS-1.2 floor as the shared runtime clients in
     // `http_class.rs`. The `rustls-tls` backend already refuses 1.0/1.1
     // today; the explicit setting prevents a silent regain of a
@@ -2739,38 +2854,21 @@ pub fn run_self_update() -> Result<(), Box<dyn std::error::Error>> {
         .user_agent("soli-lang-cli")
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .build()
-        .expect("Failed to create HTTP client");
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 
-    let response = client
-        .get(&tag_url)
-        .send()
-        .map_err(|e| format!("Failed to fetch latest release: {}", e))
-        .and_then(|resp| {
-            if resp.status() == reqwest::StatusCode::NOT_FOUND {
-                Err("Release not found".into())
-            } else {
-                resp.error_for_status()
-                    .map_err(|e| format!("GitHub API error: {}", e))
+    // A version asked for needs no lookup; otherwise the latest release.
+    let latest = match requested.as_deref() {
+        Some(version) => version.trim_start_matches('v').to_string(),
+        None => match latest_release_version(repo) {
+            Ok(version) => version,
+            Err(e) => {
+                eprintln!("  \x1b[31mError:\x1b[0m {}", e);
+                process::exit(1);
             }
-        });
-
-    let response = match response {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("  \x1b[31mError:\x1b[0m {}", e);
-            process::exit(1);
-        }
+        },
     };
-
-    let json: serde_json::Value = response
-        .json()
-        .map_err(|e| format!("Failed to parse GitHub response: {}", e))
-        .expect("Failed to parse release info");
-
-    let latest_tag = json["tag_name"]
-        .as_str()
-        .unwrap_or("v0.0.0")
-        .trim_start_matches('v');
+    let latest_tag = latest.as_str();
+    let requested_is_some = requested.is_some();
 
     // Gate on a *numeric* comparison so we never downgrade. The previous
     // guard only short-circuited the exactly-equal case, so a machine running
@@ -2785,6 +2883,9 @@ pub fn run_self_update() -> Result<(), Box<dyn std::error::Error>> {
             println!();
             return Ok(());
         }
+        // A version named on the command line is installed even when older:
+        // that is how a project goes back to the release it pins.
+        std::cmp::Ordering::Less if requested_is_some => {}
         std::cmp::Ordering::Less => {
             println!("  Current version: v{}", current_version);
             println!("  Latest release:  v{}", latest_tag);
@@ -4514,6 +4615,46 @@ fn git_head(dir: &Path) -> Option<String> {
 mod tests {
     use solilang::module::compare_versions;
     use std::cmp::Ordering;
+
+    /// `soli update` reads the latest release from where
+    /// `github.com/<repo>/releases/latest` redirects, not from the API.
+    #[test]
+    fn the_latest_release_is_read_from_the_redirect() {
+        let read = super::version_from_release_location;
+        assert_eq!(
+            read("https://github.com/solisoft/soli_lang/releases/tag/v3.2.0").as_deref(),
+            Some("3.2.0")
+        );
+        assert_eq!(
+            read("/solisoft/soli_lang/releases/tag/v3.2.1-rc.1/").as_deref(),
+            Some("3.2.1-rc.1")
+        );
+        assert_eq!(read("https://github.com/solisoft/soli_lang/releases"), None);
+        assert_eq!(read("https://github.com/login?return_to=x"), None);
+    }
+
+    /// `soli update 3.2.0` names a release of soli; `soli update leftpad` a
+    /// package.
+    #[test]
+    fn a_version_is_told_from_a_package_name() {
+        for version in ["3.2.0", "v3.2.0", "3.2", "3.2.1-rc.1"] {
+            assert!(super::looks_like_version(version), "{version}");
+        }
+        for name in ["leftpad", "v3", "3", "3.x", "my.pkg", ""] {
+            assert!(!super::looks_like_version(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_exhausted_quota_says_when_and_what_to_do() {
+        let message = super::rate_limit_message(Some(0), false);
+        assert!(message.contains("try again after "), "{message}");
+        assert!(message.contains("GITHUB_TOKEN"), "{message}");
+        assert!(message.contains("soli update X.Y.Z"), "{message}");
+        let with_token = super::rate_limit_message(None, true);
+        assert!(with_token.contains("try again later"), "{with_token}");
+        assert!(!with_token.contains("GITHUB_TOKEN"), "{with_token}");
+    }
 
     /// The macOS `null` regression: `std::env::temp_dir()` is a symlink there
     /// (`/var/folders/...` -> `/private/var/folders/...`), and a VFS rooted at

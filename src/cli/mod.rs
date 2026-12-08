@@ -317,7 +317,7 @@ pub fn run() {
                 std::process::exit(1);
             }
         }
-        Command::SelfUpdate => commands::run_self_update()
+        Command::SelfUpdate { version } => commands::run_self_update(version.clone())
             .map_err(|e| e.to_string())
             .expect("Update failed"),
         Command::Which => toolchain::print_which(),
