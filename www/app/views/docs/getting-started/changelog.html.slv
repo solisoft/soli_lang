@@ -20,12 +20,17 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.3.</p>
-        <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.2.4.</p>
+    </section>
+
+    <section id="v3-2-4" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.2.4 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-08</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Component classes call the view helpers again, and the SQL adapters get <code class="text-cyan-400">push_to</code> / <code class="text-cyan-400">add_to_set</code> / <code class="text-cyan-400">pull_from</code>.</p>
+        <h3 id="v3-2-4-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">A component class calls the view helpers again.</strong> Since 3.2.0 a component&rsquo;s methods and <code class="text-cyan-400">before_render</code> raised <code class="text-cyan-400">Undefined variable</code> for a helper of <code class="text-cyan-400">app/helpers/</code>, and every page showing the component answered 500. Controllers and models still don&rsquo;t see the helpers.</li>
         </ul>
-        <h3 id="unreleased-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
+        <h3 id="v3-2-4-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">push_to</code>, <code class="text-cyan-400">add_to_set</code>, <code class="text-cyan-400">pull_from</code> on SQL</strong> (Postgres, MySQL, SQLite, D1): one UPDATE with the database&rsquo;s JSON array functions, as on SoliDB. A field holding something other than a list raises on every adapter. A table with real columns still raises: assign the field and save. <a class="text-cyan-400" href="/docs/database/models">Models</a></li>
         </ul>

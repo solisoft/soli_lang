@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.2.4] - 2026-12-08
+
 ### Fixed
 - **A component class calls the view helpers again.** Since 3.2.0 a component's methods and `before_render` run on the worker's VM, whose globals hold no helper: `nds_icon(...)` from `app/helpers/` raised `Undefined variable 'nds_icon'` and every page showing the component answered 500. Code written in `app/components/*.sl` now finds the helpers when a name is not a global; controllers and models still don't see them.
 - **Docs: `optimistic_lock` compares `lock_version`**, not `_rev`; the revision only makes the check and the write one atomic step on SoliDB. The models guide said it less plainly.
