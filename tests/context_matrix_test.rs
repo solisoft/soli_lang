@@ -284,11 +284,14 @@ fn every_case_gives_its_value_in_a_spec() -> TestResult {
     spec.push_str("end\n");
     write(dir.path(), "tests/matrix_spec.sl", &spec)?;
     write(dir.path(), ".env.test", "")?;
-    let (out, err, ok) = run(Command::new(soli()).current_dir(dir.path()).args([
-        "test",
-        "tests/matrix_spec.sl",
-        "--no-coverage",
-    ]))?;
+    // The matrix needs no database: CI's SOLI_REQUIRE_DB would turn the
+    // runner's failed reset of the default test database into a failure.
+    let (out, err, ok) = run(Command::new(soli())
+        .current_dir(dir.path())
+        .args(["test", "tests/matrix_spec.sl", "--no-coverage"])
+        .env_remove("SOLI_TEST_STRICT")
+        .env_remove("SOLI_REQUIRE_DB")
+        .env_remove("SOLI_REQUIRE"))?;
     if !ok {
         return Err(format!("the matrix spec failed:\n{out}\n{err}").into());
     }
