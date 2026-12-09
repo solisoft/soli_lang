@@ -23,7 +23,7 @@
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.2.</p>
         <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
-            <li><strong class="text-white">The language is tested in every place Soli code runs.</strong> 621 cases (control flow, values, functions and lambdas, classes) run in a script, in a <code class="text-cyan-400">soli test</code> spec, and under <code class="text-cyan-400">soli serve</code> and <code class="text-cyan-400">soli serve --dev</code>: in view helpers, views, looped partials, controllers, services, components and LiveViews, each page asked twice. 88 views are checked against the text they must render. Every case is its own test in each place, 2,666 in all, listed by name in the run. This matrix found the bugs fixed in v3.3.2.</li>
+            <li><strong class="text-white">Each case of the language test matrix is its own test.</strong> The matrix of v3.3.2 now lists 2,666 tests by name, one per case and place (script, spec, <code class="text-cyan-400">soli serve</code>, <code class="text-cyan-400">soli serve --dev</code>, views), so a failure says which case broke where, and one case can be run alone in every place.</li>
         </ul>
     </section>
 

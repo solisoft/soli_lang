@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Testing
-- **The language is tested in every place Soli code runs, one test per case and place.** A corpus of 621 cases (control flow, values, functions and lambdas, classes) runs as a script (function, instance and static method, lambda), in a `soli test` spec, and under `soli serve` and `soli serve --dev`: as a view helper called from a view and from a looped partial, as a lambda written in a view, as a controller method, static method and lambda, as an `app/services` method, as a component method, and in a LiveView (handler, helper and template lambda, on connect and after an event). Each page is asked for twice, so code the worker already compiled is checked too. 88 views, each with the text it must render, are served alone and as a partial in a loop. `tests/context_matrix_test.rs` has its own harness: the run lists 2,666 tests by name (`spec::next_ending_a_catch`, `serve_dev::…`, `views::serve::…`), `cargo test --test context_matrix_test next_ending` runs one case everywhere, and a failure names the context and the value it gave. The matrix found the bugs fixed in 3.3.2; the ones still open are cards #1324–#1329.
+- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists 2,666 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s.
 
 ## [3.3.2] - 2026-12-09
 
