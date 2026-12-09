@@ -60,33 +60,20 @@ def changelog_page_html(full_html: String, requested: Int) -> String
   last = releases.length if last > releases.length
   shown = releases.slice(first, last).map { |release| release["html"] }.join("")
 
-  pager = changelog_pager(releases, page, total)
+  pager = changelog_pager(page, total)
   body = parts["intro"]
   body = body + parts["unreleased"] if page == 1
   body + pager + shown + pager + changelog_anchor_script(releases, page) + parts["tail"]
 end
 
-# Newer / Older, and a link per page named by the releases it holds.
-def changelog_pager(releases: Array, page: Int, total: Int) -> String
-  links = range(1, total + 1).map do |number|
-    first = releases[(number - 1) * changelog_per_page()]["label"]
-    last_index = number * changelog_per_page() - 1
-    last_index = releases.length - 1 if last_index > releases.length - 1
-    span_label = first + " – " + releases[last_index]["label"]
-    if number == page
-      "<span class=\"cl-page is-current\" aria-current=\"page\">" + span_label + "</span>"
-    else
-      "<a class=\"cl-page\" href=\"?page=" + str(number) + "\">" + span_label + "</a>"
-    end
-  end
-
+# Newer / Older between pages of releases.
+def changelog_pager(page: Int, total: Int) -> String
   newer = "<span class=\"cl-step is-disabled\">&larr; Newer</span>"
   newer = "<a class=\"cl-step\" href=\"?page=" + str(page - 1) + "\">&larr; Newer</a>" if page > 1
   older = "<span class=\"cl-step is-disabled\">Older &rarr;</span>"
   older = "<a class=\"cl-step\" href=\"?page=" + str(page + 1) + "\">Older &rarr;</a>" if page < total
 
-  "<nav class=\"cl-pager\" aria-label=\"Changelog pages\">" + newer +
-    "<div class=\"cl-pages\">" + links.join("") + "</div>" + older + "</nav>\n"
+  "<nav class=\"cl-pager\" aria-label=\"Changelog pages\">" + newer + older + "</nav>\n"
 end
 
 # A link to a release on another page (`#v2-3-0`, from anywhere on the site)

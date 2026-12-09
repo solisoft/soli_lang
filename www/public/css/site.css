@@ -168,21 +168,18 @@ html[data-theme="light"] .docs-site-links a:hover { color: #09090b; }
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     font-family: 'JetBrains Mono', monospace; font-size: 0.8rem;
 }
-.cl-pages { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
-.cl-page, .cl-step {
+.cl-step {
     display: inline-flex; align-items: center; min-height: 32px; padding: 0 11px;
     border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.1);
     background: #141418; color: #a1a1aa; text-decoration: none; white-space: nowrap;
     transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.cl-page:hover, .cl-step:hover { border-color: rgba(249, 115, 22, 0.5); color: #fafafa; }
-.cl-page.is-current { background: #f97316; border-color: #f97316; color: #09090b; font-weight: 700; }
+.cl-step:hover { border-color: rgba(249, 115, 22, 0.5); color: #fafafa; }
 .cl-step.is-disabled { opacity: 0.35; pointer-events: none; }
 html[data-theme="light"] .cl-pager { border-color: #e4e4e7; }
-html[data-theme="light"] .cl-page, html[data-theme="light"] .cl-step {
+html[data-theme="light"] .cl-step {
     background: #ffffff; border-color: #e4e4e7; color: #52525b;
 }
-html[data-theme="light"] .cl-page:hover, html[data-theme="light"] .cl-step:hover {
+html[data-theme="light"] .cl-step:hover {
     border-color: #ea580c; color: #09090b;
 }
-html[data-theme="light"] .cl-page.is-current { background: #f97316; border-color: #f97316; color: #09090b; }
