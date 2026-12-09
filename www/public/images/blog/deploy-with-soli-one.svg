@@ -70,12 +70,12 @@
   <text x="484" y="342" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">placed by the scheduler;</text>
   <text x="484" y="360" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">each node fetches it,</text>
   <text x="484" y="378" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">checks every chunk,</text>
-  <text x="484" y="396" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">runs it on its $PORT</text>
+  <text x="484" y="396" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">its proxy runs it</text>
 
   <!-- domain bar -->
   <rect x="48" y="474" width="928" height="64" rx="14" fill="#101319" stroke="#2b3038"/>
   <text x="72" y="502" font-family="JetBrains Mono, ui-monospace, monospace" font-size="15" font-weight="700" fill="#f59e0b">hello.example.com → hello</text>
-  <text x="72" y="524" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#8b929e">any node's proxy answers and routes to both instances · redeploy: same name · rollback: one alias set</text>
+  <text x="72" y="524" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#8b929e">any node's proxy answers and routes to both instances · redeploy: same name · rollback: one rollback</text>
   <path d="M470 474 V318" stroke="#22c55e" stroke-width="1.5" fill="none" stroke-dasharray="4 4" marker-end="url(#arrow-ok)"/>
   <path d="M760 474 V432" stroke="#22c55e" stroke-width="1.5" fill="none" stroke-dasharray="4 4" marker-end="url(#arrow-ok)"/>
 </svg>
