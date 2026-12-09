@@ -23,18 +23,74 @@
 //! Each served page is asked for twice: the second answer comes from code the
 //! worker already compiled.
 //!
-//! A case is `def name # => value` … `end`, with no parameters. The test
-//! reports every mismatch at once, named `context / case`.
+//! A case is `def name # => value` … `end`, with no parameters.
+//!
+//! The file has its own harness (`harness = false`, `libtest-mimic`): every
+//! case is one test per place, `script::name`, `spec::name`, `serve::name`,
+//! `serve_dev::name`, and every view `views::serve::name`,
+//! `views::serve_dev::name`, so the run lists each by name and
+//! `cargo test --test context_matrix_test next_ending` runs only those. A
+//! place's script, spec or server is run once, by the first of its tests, and
+//! only when one of them is selected. What a place says about no single case
+//! (a route answering nothing, `t` or the live state wrong) is its `_run`
+//! test.
 
+use libtest_mimic::{Arguments, Failed, Trial};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// What one place said: the mismatches of each case (or view), by name, and
+/// what concerns none in particular.
+#[derive(Default)]
+struct Outcome {
+    by_name: BTreeMap<String, Vec<String>>,
+    run: Vec<String>,
+}
+
+impl Outcome {
+    fn case(&mut self, name: &str, message: String) {
+        self.by_name
+            .entry(name.to_string())
+            .or_default()
+            .push(message);
+    }
+
+    /// The test of one case: passed when the place said nothing against it.
+    fn verdict(&self, name: &str) -> Result<(), Failed> {
+        match self.by_name.get(name) {
+            Some(messages) if !messages.is_empty() => Err(messages.join("\n").into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn run_verdict(&self) -> Result<(), Failed> {
+        if self.run.is_empty() {
+            Ok(())
+        } else {
+            Err(self.run.join("\n").into())
+        }
+    }
+}
+
+/// A place's outcome, computed once, by whichever of its tests comes first.
+type Shared = OnceLock<Result<Outcome, String>>;
+
+fn shared(
+    lock: &'static Shared,
+    compute: fn() -> TestResult<Outcome>,
+) -> Result<&'static Outcome, Failed> {
+    lock.get_or_init(|| compute().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|error| Failed::from(error.as_str()))
+}
 
 /// One case of the corpus.
 struct Case {
@@ -157,21 +213,16 @@ fn parse_lines(text: &str) -> BTreeMap<String, String> {
 /// What every answer starts with.
 const MARK: &str = "~~";
 
-/// Every `context / case` whose answer is not the expected value.
-fn compare(
-    context: &str,
-    cases: &[Case],
-    got: &BTreeMap<String, String>,
-    failures: &mut Vec<String>,
-) {
+/// Every case whose answer in `context` is not the expected value.
+fn compare(context: &str, cases: &[Case], got: &BTreeMap<String, String>, outcome: &mut Outcome) {
     for case in cases {
         match got.get(&case.name) {
             Some(value) if *value == case.expected => {}
-            Some(value) => failures.push(format!(
-                "{} — {context}: expected {:?}, got {value:?}",
-                case.name, case.expected
-            )),
-            None => failures.push(format!("{} — {context}: no answer", case.name)),
+            Some(value) => outcome.case(
+                &case.name,
+                format!("{context}: expected {:?}, got {value:?}", case.expected),
+            ),
+            None => outcome.case(&case.name, format!("{context}: no answer")),
         }
     }
 }
@@ -240,8 +291,7 @@ fn by_context(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     grouped
 }
 
-#[test]
-fn every_case_gives_its_value_in_a_script() -> TestResult {
+fn script_outcome() -> TestResult<Outcome> {
     let cases = corpus()?;
     let dir = tempfile::tempdir()?;
     write(
@@ -254,21 +304,20 @@ fn every_case_gives_its_value_in_a_script() -> TestResult {
         return Err(format!("the script failed:\n{err}").into());
     }
     let grouped = by_context(&out);
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for context in ["script", "script method", "script static", "script lambda"] {
         let empty = BTreeMap::new();
         compare(
             context,
             &cases,
             grouped.get(context).unwrap_or(&empty),
-            &mut failures,
+            &mut outcome,
         );
     }
-    report(&failures)
+    Ok(outcome)
 }
 
-#[test]
-fn every_case_gives_its_value_in_a_spec() -> TestResult {
+fn spec_outcome() -> TestResult<Outcome> {
     let cases = corpus()?;
     let dir = tempfile::tempdir()?;
     let mut spec = format!("{}\n", fixtures()?);
@@ -286,20 +335,49 @@ fn every_case_gives_its_value_in_a_spec() -> TestResult {
     write(dir.path(), ".env.test", "")?;
     // The matrix needs no database: CI's SOLI_REQUIRE_DB would turn the
     // runner's failed reset of the default test database into a failure.
+    let report_dir = dir.path().join("report");
     let (out, err, ok) = run(Command::new(soli())
         .current_dir(dir.path())
-        .args(["test", "tests/matrix_spec.sl", "--no-coverage"])
+        .args([
+            "test",
+            "tests/matrix_spec.sl",
+            "--no-coverage",
+            "--reporter=json",
+        ])
+        .arg(format!("--report-dir={}", report_dir.display()))
         .env_remove("SOLI_TEST_STRICT")
         .env_remove("SOLI_REQUIRE_DB")
         .env_remove("SOLI_REQUIRE"))?;
-    if !ok {
-        return Err(format!("the matrix spec failed:\n{out}\n{err}").into());
+    let report = std::fs::read_to_string(report_dir.join("report.json"))
+        .map_err(|e| format!("no JSON report ({e}); the run said:\n{out}\n{err}"))?;
+    let report: serde_json::Value = serde_json::from_str(&report)?;
+    let mut results = BTreeMap::new();
+    for test in report["tests"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let name = test["name"].as_str().unwrap_or("").to_string();
+        let status = test["status"].as_str().unwrap_or("").to_string();
+        let message = test["message"].as_str().unwrap_or("").to_string();
+        results.insert(name, (status, message));
     }
-    let wanted = format!("{} tests", cases.len());
-    if !out.contains(&wanted) {
-        return Err(format!("expected `{wanted}` in the run:\n{out}").into());
+    let mut outcome = Outcome::default();
+    for case in &cases {
+        match results.get(&case.name) {
+            Some((status, _)) if status == "passed" => {}
+            Some((status, message)) => {
+                outcome.case(&case.name, format!("spec: {status}: {message}"))
+            }
+            None => outcome.case(&case.name, "spec: not in the report".to_string()),
+        }
     }
-    Ok(())
+    if !ok && outcome.by_name.is_empty() {
+        outcome.run.push(format!(
+            "every spec passed, yet the run failed:\n{out}\n{err}"
+        ));
+    }
+    Ok(outcome)
 }
 
 // --- soli serve -----------------------------------------------------------
@@ -558,26 +636,25 @@ fn first_error_line(body: &str) -> String {
         .collect()
 }
 
-fn check_served(dev: bool) -> TestResult {
+fn served_outcome(dev: bool) -> TestResult<Outcome> {
     let cases = corpus()?;
     let app = tempfile::tempdir()?;
     served_app(app.path(), &cases)?;
     let server = Server::start(app.path(), dev)?;
     let mode = if dev { "serve --dev" } else { "serve" };
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for round in ["first request", "second request"] {
         for (route, context) in SERVED {
             let body = server.get(route)?;
             let got = parse_lines(&body);
             if got.is_empty() {
-                failures.push(format!(
+                outcome.run.push(format!(
                     "{mode} / {context} ({round}): no answer: {}",
                     body.chars().take(400).collect::<String>()
                 ));
-                continue;
             }
             if *route == "/helper_view" && got.get("__t").map(String::as_str) != Some("Hello") {
-                failures.push(format!(
+                outcome.run.push(format!(
                     "t(\"matrix.hello\") — {mode} / view ({round}): got {:?}",
                     got.get("__t")
                 ));
@@ -586,22 +663,12 @@ fn check_served(dev: bool) -> TestResult {
                 &format!("{mode} / {context} ({round})"),
                 &cases,
                 &got,
-                &mut failures,
+                &mut outcome,
             );
         }
-        check_live(&server, mode, &cases, &mut failures)?;
+        check_live(&server, mode, &cases, &mut outcome);
     }
-    report(&failures)
-}
-
-#[test]
-fn every_case_gives_its_value_under_serve() -> TestResult {
-    check_served(false)
-}
-
-#[test]
-fn every_case_gives_its_value_under_serve_dev() -> TestResult {
-    check_served(true)
+    Ok(outcome)
 }
 
 // --- LiveView -------------------------------------------------------------
@@ -735,17 +802,13 @@ fn live_renders(server: &Server) -> TestResult<(String, String)> {
     Ok((first_html, again["html"].as_str().unwrap_or("").to_string()))
 }
 
-fn check_live(
-    server: &Server,
-    mode: &str,
-    cases: &[Case],
-    failures: &mut Vec<String>,
-) -> TestResult {
+fn check_live(server: &Server, mode: &str, cases: &[Case], outcome: &mut Outcome) {
     let (first, after_event) = match live_renders(server) {
         Ok(renders) => renders,
         Err(error) => {
-            failures.push(format!("{mode} / live: {error}"));
-            return Ok(());
+            // Every case then has no answer: its test fails too.
+            outcome.run.push(format!("{mode} / live: {error}"));
+            (String::new(), String::new())
         }
     };
     for (html, round, turn) in [
@@ -759,7 +822,7 @@ fn check_live(
                 &format!("{mode} / {context} ({round})"),
                 cases,
                 grouped.get(context).unwrap_or(&empty),
-                failures,
+                outcome,
             );
         }
         let single = |context: &str, name: &str| {
@@ -769,19 +832,18 @@ fn check_live(
                 .cloned()
         };
         if single("live t", "hello").as_deref() != Some("Hello") {
-            failures.push(format!(
+            outcome.run.push(format!(
                 "t(\"matrix.hello\") — {mode} / live template ({round}): got {:?}",
                 single("live t", "hello")
             ));
         }
         if single("live turn", "turn").as_deref() != Some(turn) {
-            failures.push(format!(
+            outcome.run.push(format!(
                 "turn — {mode} / live state ({round}): expected {turn}, got {:?}",
                 single("live turn", "turn")
             ));
         }
     }
-    Ok(())
 }
 
 // --- views ---------------------------------------------------------------
@@ -923,56 +985,101 @@ fn page_text(body: &str) -> Option<String> {
     Some(squeeze(&strip_dev_comments(&body[start..end])))
 }
 
-fn check_views(dev: bool) -> TestResult {
+fn views_outcome(dev: bool) -> TestResult<Outcome> {
     let views = views()?;
     let app = tempfile::tempdir()?;
     view_app(app.path(), &views)?;
     let server = Server::start(app.path(), dev)?;
     let mode = if dev { "serve --dev" } else { "serve" };
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for round in ["first request", "second request"] {
         for view in &views {
             for (prefix, context) in [("/view/", "view"), ("/partial/", "partial in a loop")] {
                 let body = server.get(&format!("{prefix}{}", view.name))?;
                 match page_text(&body) {
                     Some(text) if text == view.expected => {}
-                    Some(text) => failures.push(format!(
-                        "{} — {mode} / {context} ({round}): expected {:?}, got {text:?}",
-                        view.name, view.expected
-                    )),
-                    None => failures.push(format!(
-                        "{} — {mode} / {context} ({round}): {}",
-                        view.name,
-                        body.chars().take(300).collect::<String>()
-                    )),
+                    Some(text) => outcome.case(
+                        &view.name,
+                        format!(
+                            "{mode} / {context} ({round}): expected {:?}, got {text:?}",
+                            view.expected
+                        ),
+                    ),
+                    None => outcome.case(
+                        &view.name,
+                        format!(
+                            "{mode} / {context} ({round}): {}",
+                            body.chars().take(300).collect::<String>()
+                        ),
+                    ),
                 }
             }
         }
     }
-    report(&failures)
+    Ok(outcome)
 }
 
-#[test]
-fn every_view_renders_its_text_under_serve() -> TestResult {
-    check_views(false)
-}
+// --- the harness -----------------------------------------------------------
 
-#[test]
-fn every_view_renders_its_text_under_serve_dev() -> TestResult {
-    check_views(true)
-}
+static SCRIPT: Shared = OnceLock::new();
+static SPEC: Shared = OnceLock::new();
+static SERVE: Shared = OnceLock::new();
+static SERVE_DEV: Shared = OnceLock::new();
+static VIEWS: Shared = OnceLock::new();
+static VIEWS_DEV: Shared = OnceLock::new();
 
-/// Every failure, sorted so one case's contexts sit together.
-fn report(failures: &[String]) -> TestResult {
-    if failures.is_empty() {
-        return Ok(());
+/// The places: the prefix of their tests, their outcome, how it is computed.
+type Place = (&'static str, &'static Shared, fn() -> TestResult<Outcome>);
+
+static CASE_PLACES: &[Place] = &[
+    ("script", &SCRIPT, script_outcome),
+    ("spec", &SPEC, spec_outcome),
+    ("serve", &SERVE, || served_outcome(false)),
+    ("serve_dev", &SERVE_DEV, || served_outcome(true)),
+];
+
+static VIEW_PLACES: &[Place] = &[
+    ("views::serve", &VIEWS, || views_outcome(false)),
+    ("views::serve_dev", &VIEWS_DEV, || views_outcome(true)),
+];
+
+fn trials() -> TestResult<Vec<Trial>> {
+    let cases = corpus()?;
+    let views = views()?;
+    let mut trials = Vec::new();
+    for (places, names) in [
+        (
+            CASE_PLACES,
+            cases
+                .iter()
+                .map(|case| case.name.clone())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            VIEW_PLACES,
+            views.iter().map(|view| view.name.clone()).collect(),
+        ),
+    ] {
+        for &(prefix, lock, compute) in places {
+            trials.push(Trial::test(format!("{prefix}::_run"), move || {
+                shared(lock, compute)?.run_verdict()
+            }));
+            for name in &names {
+                let name = name.clone();
+                trials.push(Trial::test(format!("{prefix}::{name}"), move || {
+                    shared(lock, compute)?.verdict(&name)
+                }));
+            }
+        }
     }
-    let mut failures = failures.to_vec();
-    failures.sort();
-    Err(format!(
-        "{} answer(s) differ from the corpus:\n  {}",
-        failures.len(),
-        failures.join("\n  ")
-    )
-    .into())
+    Ok(trials)
+}
+
+fn main() {
+    let arguments = Arguments::from_args();
+    let trials = trials().unwrap_or_else(|error| {
+        let message = error.to_string();
+        vec![Trial::test("corpus", move || Err(message.as_str().into()))]
+    });
+    libtest_mimic::run(&arguments, trials).exit();
 }
