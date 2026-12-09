@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576" role="img" aria-label="one deploy on a laptop sends the app directory as a tar stream over SSH to rk-01, which stores it as an artifact. The workload is declared with two replicas; the scheduler places it on rk-02 and rk-03, which fetch the artifact and run soli serve on a leased port. hello.example.com is aliased to the workload and every node's soli-proxy routes it to both instances.">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0d0f12"/>
+      <stop offset="1" stop-color="#08090b"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrow-dim" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#8b929e"/>
+    </marker>
+    <marker id="arrow-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#22c55e"/>
+    </marker>
+  </defs>
+  <rect width="1024" height="576" fill="url(#bg)"/>
+
+  <!-- title -->
+  <text x="48" y="68" font-family="Inter, system-ui, sans-serif" font-size="30" font-weight="700" fill="#e5e7eb">Deploying on a Soli One cluster</text>
+  <text x="48" y="96" font-family="Inter, system-ui, sans-serif" font-size="16" fill="#8b929e">one command from a laptop · stored once · placed by the scheduler · served by every proxy</text>
+
+  <!-- laptop -->
+  <rect x="48" y="130" width="300" height="150" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="68" y="160" font-family="Inter, system-ui, sans-serif" font-size="14" font-weight="600" fill="#f59e0b">LAPTOP</text>
+  <text x="68" y="190" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#e5e7eb">$ one deploy ./hello \</text>
+  <text xml:space="preserve" x="68" y="210" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#e5e7eb">    --name hello \</text>
+  <text xml:space="preserve" x="68" y="230" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#e5e7eb">    --domain hello.example.com \</text>
+  <text xml:space="preserve" x="68" y="250" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#e5e7eb">    --replicas 2 \</text>
+  <text xml:space="preserve" x="68" y="270" font-family="JetBrains Mono, ui-monospace, monospace" font-size="13" fill="#e5e7eb">    -- soli serve . --port '$PORT'</text>
+
+  <!-- arrow laptop -> rk-01 -->
+  <path d="M348 205 H430" stroke="#f59e0b" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+  <text x="389" y="192" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#f59e0b">tar over SSH</text>
+
+  <!-- cluster box -->
+  <rect x="436" y="124" width="540" height="330" rx="16" fill="none" stroke="#2b3038" stroke-dasharray="6 6"/>
+  <text x="456" y="148" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e" letter-spacing="1">CLUSTER demo · Raft holds the spec and the alias</text>
+
+  <!-- rk-01 -->
+  <rect x="456" y="162" width="160" height="150" rx="14" fill="#101319" stroke="#f59e0b"/>
+  <text x="476" y="190" font-family="JetBrains Mono, ui-monospace, monospace" font-size="15" font-weight="700" fill="#e5e7eb">rk-01</text>
+  <text x="476" y="214" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">stores the artifact</text>
+  <text x="476" y="236" font-family="JetBrains Mono, ui-monospace, monospace" font-size="12" fill="#f59e0b">b3:117bbdc1…</text>
+  <text x="476" y="262" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">declares hello ×2</text>
+  <rect x="476" y="276" width="120" height="24" rx="6" fill="#0d0f12" stroke="#2b3038"/>
+  <text x="536" y="292" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="#e5e7eb">soli-proxy</text>
+
+  <!-- rk-02 -->
+  <rect x="680" y="162" width="276" height="120" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="700" y="190" font-family="JetBrains Mono, ui-monospace, monospace" font-size="15" font-weight="700" fill="#e5e7eb">rk-02</text>
+  <circle cx="936" cy="185" r="5" fill="#22c55e"/>
+  <text x="700" y="214" font-family="JetBrains Mono, ui-monospace, monospace" font-size="12" fill="#22c55e">soli serve . --port 20417</text>
+  <text x="700" y="236" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">fetched only missing chunks</text>
+  <rect x="700" y="248" width="120" height="24" rx="6" fill="#0d0f12" stroke="#2b3038"/>
+  <text x="760" y="264" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="#e5e7eb">soli-proxy</text>
+
+  <!-- rk-03 -->
+  <rect x="680" y="306" width="276" height="120" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="700" y="334" font-family="JetBrains Mono, ui-monospace, monospace" font-size="15" font-weight="700" fill="#e5e7eb">rk-03</text>
+  <circle cx="936" cy="329" r="5" fill="#22c55e"/>
+  <text x="700" y="358" font-family="JetBrains Mono, ui-monospace, monospace" font-size="12" fill="#22c55e">soli serve . --port 21093</text>
+  <text x="700" y="380" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">fetched only missing chunks</text>
+  <rect x="700" y="392" width="120" height="24" rx="6" fill="#0d0f12" stroke="#2b3038"/>
+  <text x="760" y="408" text-anchor="middle" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="#e5e7eb">soli-proxy</text>
+
+  <!-- artifact fetch arrows -->
+  <path d="M616 210 H674" stroke="#8b929e" stroke-width="1.5" fill="none" marker-end="url(#arrow-dim)"/>
+  <path d="M616 280 C648 280 648 350 674 350" stroke="#8b929e" stroke-width="1.5" fill="none" marker-end="url(#arrow-dim)"/>
+  <text x="484" y="342" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">placed by the scheduler;</text>
+  <text x="484" y="360" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">each node fetches it,</text>
+  <text x="484" y="378" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">checks every chunk,</text>
+  <text x="484" y="396" font-family="Inter, system-ui, sans-serif" font-size="12" fill="#8b929e">runs it on its $PORT</text>
+
+  <!-- domain bar -->
+  <rect x="48" y="474" width="928" height="64" rx="14" fill="#101319" stroke="#2b3038"/>
+  <text x="72" y="502" font-family="JetBrains Mono, ui-monospace, monospace" font-size="15" font-weight="700" fill="#f59e0b">hello.example.com → hello</text>
+  <text x="72" y="524" font-family="Inter, system-ui, sans-serif" font-size="13" fill="#8b929e">any node's proxy answers and routes to both instances · redeploy: same name · rollback: one alias set</text>
+  <path d="M470 474 V318" stroke="#22c55e" stroke-width="1.5" fill="none" stroke-dasharray="4 4" marker-end="url(#arrow-ok)"/>
+  <path d="M760 474 V432" stroke="#22c55e" stroke-width="1.5" fill="none" stroke-dasharray="4 4" marker-end="url(#arrow-ok)"/>
+</svg>
