@@ -47,6 +47,13 @@ const INTERCEPTED_CALLS: &[&str] = &[
     "Factory",
 ];
 
+/// Builtins the compiler turns into control flow when it reads them as
+/// globals: `next` jumps to the block's or loop's next turn, `debug` breaks
+/// into the debugger. The helper's closure holds them as functions too, so
+/// taken as upvalues they became calls that did nothing: `next if x` in a
+/// helper's block skipped nothing on 3.2.0–3.3.0 under `soli serve`.
+const COMPILED_BY_NAME: &[&str] = &["next", "debug"];
+
 /// More free names than this and the helper does not compile: each is a
 /// parameter of the synthetic scope.
 const MAX_FREE_NAMES: usize = 200;
@@ -165,7 +172,10 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
             || (lazy && crate::interpreter::environment::resolve_lazy_global(name).is_some())
     };
     let (mut names, globals): (Vec<String>, Vec<String>) = free.into_iter().partition(|name| {
-        written.contains(name) || (held(name) && !INTERCEPTED_CALLS.contains(&name.as_str()))
+        written.contains(name)
+            || (held(name)
+                && !INTERCEPTED_CALLS.contains(&name.as_str())
+                && !COMPILED_BY_NAME.contains(&name.as_str()))
     });
     if names.len() > MAX_FREE_NAMES {
         return Err(format!("it names {} things", names.len()));
@@ -831,6 +841,39 @@ mod tests {
             &[("both", Value::Function(Rc::clone(&grouped)))],
         );
         assert_eq!(decided(&grouped), Some(true));
+    }
+
+    /// `next` in a helper's block skips to the next element, in every form,
+    /// as it does in a script: the closure's `next` builtin is not taken as
+    /// an upvalue, which turned it into a call that skipped nothing.
+    #[test]
+    fn next_in_a_helpers_block_skips_the_element() {
+        let env = builtins_env();
+        let _guard = HelperEnvGuard::set(Some(Rc::clone(&env)));
+        let source = "def kept(xs)\n  \
+                      r = []\n  \
+                      xs.each do |i|\n    \
+                        next if i == 1\n    \
+                        next if i == 2 or i == 3\n    \
+                        next unless i < 9\n    \
+                        if i == 4\n      next\n    end\n    \
+                        r.push(i)\n  \
+                      end\n  \
+                      for j in [10, 11]\n    next if j == 10\n    r.push(j)\n  end\n  \
+                      r\n\
+                      end\n";
+        let kept = helper(source, &env);
+        let items: Vec<Value> = [1, 2, 3, 4, 5, 9].into_iter().map(Value::Int).collect();
+        let result = on_view_vm(
+            "let x = kept(xs)",
+            &[
+                ("kept", Value::Function(Rc::clone(&kept))),
+                ("xs", Value::Array(Rc::new(RefCell::new(items)))),
+            ],
+        )
+        .expect("the helper runs");
+        assert_eq!(decided(&kept), Some(true));
+        assert_eq!(format!("{result}"), "[5, 11]");
     }
 
     /// The view VM checks a helper's declared return type.

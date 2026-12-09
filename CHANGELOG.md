@@ -7,6 +7,7 @@
 - **`case` / `when`.** `case status when "draft", "review" then "pending" when "published" … else … end` runs the first `when` whose value matches the subject: a range contains it (`when 1..5`), a class is its class or an ancestor (`when Animal`, `when Int`, `when String`), any other value equals it. Without a subject, the first true `when` runs. Like `if`, it is a value (`nil` when nothing matched), and `soli fmt` keeps a `when … then …` on one line where it was written so. `case` and `when` were reserved words that did not parse (#1320).
 
 ### Fixed
+- **`next` in a view helper skips again under `soli serve`.** Since 3.2.0 a `next` in a block or loop of an `app/helpers/*.sl` function did nothing there: `next if entry["slug"].nil?` let the rest of the block run on the entry it meant to skip, so a sidebar helper raised and every page using it answered 500. Every form was affected (`next if a`, `next if a or b`, `next unless b`, an `if` holding `next`); scripts, `soli test`, controllers and models were not. The helper compiler took the closure's `next` builtin as an upvalue, which turned the jump into a call.
 - **`this` in a block inside a static method is the class.** `keys.filter { |key| key.starts_with?(this.PREFIX) }` in a `static def`, or a block in a `static { … }` body, raised `'this' outside of class`; it worked in the method's own body only. The usual workaround (`prefix = this.PREFIX` before the block) can go (#1319).
 
 ## [3.3.0] - 2026-12-08

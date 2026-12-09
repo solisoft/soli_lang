@@ -3449,3 +3449,82 @@ fn a_plain_folder_gets_one_worker_unless_told_otherwise() {
         );
     }
 }
+
+/// `next` in an app helper's block skips the element under `soli serve`, in
+/// every form: `next if a`, `next if a or b`, `next unless b`, an `if` holding
+/// `next`. On 3.2.0–3.3.0 the helper took its closure's `next` builtin as an
+/// upvalue: each `next` was a call that skipped nothing, the rest of the block
+/// ran, and a docs app's sidebar helper raised on the entry it meant to skip.
+#[test]
+fn next_in_a_served_helpers_block_skips_the_element() {
+    let app = tempfile::tempdir().expect("temp app dir");
+    let root = app.path();
+    let write = |path: &str, body: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent dir")).expect("mkdir");
+        std::fs::write(path, body).expect("write app file");
+    };
+    write(
+        "config/routes.sl",
+        "get(\"/ping\", \"pages#ping\")\nget(\"/kept\", \"pages#kept\")\n",
+    );
+    write(
+        "app/controllers/pages_controller.sl",
+        "class PagesController < Controller\n  \
+           # GET /ping\n  \
+           def ping(req)\n    {\"status\": 200, \"body\": \"pong\"}\n  end\n\n  \
+           # GET /kept\n  \
+           def kept(req)\n    \
+             @entries = [{\"heading\": \"Basics\"}, {\"slug\": \"a\"}, {\"slug\": \"skip\"}, {\"slug\": \"b\"}]\n    \
+             render(\"pages/kept\")\n  \
+           end\n\
+         end\n",
+    );
+    write(
+        "app/helpers/kept_helper.sl",
+        "def slugs(entries)\n  \
+           r = []\n  \
+           entries.each do |entry|\n    \
+             next if entry[\"slug\"].nil? or entry[\"slug\"] == \"skip\"\n    \
+             r.push(entry[\"slug\"].upcase)\n  \
+           end\n  \
+           r.join(\",\")\n\
+         end\n\n\
+         def numbers\n  \
+           r = []\n  \
+           [1, 2, 3, 4, 5].each do |i|\n    \
+             next if i == 1\n    \
+             next unless i < 5\n    \
+             if i == 3\n      next\n    end\n    \
+             r.push(i)\n  \
+           end\n  \
+           r.join(\",\")\n\
+         end\n",
+    );
+    write(
+        "app/views/layouts/application.html.slv",
+        "<main><%= yield %></main>",
+    );
+    write(
+        "app/views/pages/kept.html.slv",
+        "slugs=<%= slugs(entries) %> numbers=<%= numbers() %>",
+    );
+
+    let port = pick_port();
+    let child = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_soli")))
+        .arg("serve")
+        .arg(root)
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--workers")
+        .arg("1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn soli serve");
+    let server = ServerProcess { child, port };
+    server.wait_ready();
+    let body = body_string(ureq::get(&server.url("/kept")).call().expect("GET /kept"));
+    assert!(body.contains("slugs=A,B numbers=2,4"), "{body}");
+    drop(server);
+}
