@@ -193,6 +193,7 @@ impl Compiler {
         // `this` at the top of a file was no class: "'this' outside of class").
         if let Some(ref static_block) = decl.static_block {
             let _dummy = self.start_function(FunctionType::Function, "static".to_string(), &[]);
+            self.name_class_receiver();
             self.begin_scope();
             self.hoist_locals(static_block, line);
             for stmt in static_block {
@@ -399,6 +400,9 @@ impl Compiler {
         };
 
         let _dummy = self.start_function(func_type, method.name.clone(), &method.params);
+        if method.is_static {
+            self.name_class_receiver();
+        }
 
         self.begin_scope();
         self.emit_param_defaults(&method.params)?;

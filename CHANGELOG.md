@@ -5,6 +5,9 @@
 ### Added
 - **A LiveView learns what it shows from its mount URL.** The query of `data-liveview-url` (`/live/socket/stock?handle=sweatpants`) is the `params` of the `connect` event, and `params["room"]` is the room the mount joined when the server accepted one, so a handler can check a visitor did not point a shared room elsewhere. A page no longer needs a client hook to tell its view which record it is about. Same on the edge. At most 32 parameters, keys up to 64 bytes, values up to 1024. (#1318)
 
+### Fixed
+- **`this` in a block inside a static method is the class.** `keys.filter { |key| key.starts_with?(this.PREFIX) }` in a `static def`, or a block in a `static { … }` body, raised `'this' outside of class`; it worked in the method's own body only. The usual workaround (`prefix = this.PREFIX` before the block) can go (#1319).
+
 ## [3.3.0] - 2026-12-08
 
 ### Added

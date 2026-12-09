@@ -1195,6 +1195,17 @@ impl Compiler {
         Box::new(Compiler::new(FunctionType::Script, String::new()))
     }
 
+    /// A static method or static block runs with its class in slot 0, which
+    /// `Compiler::new` leaves unnamed for a function. Named `this`, a block
+    /// written in the body captures it as an upvalue, as in an instance
+    /// method; unnamed, the block's `this` read its own frame's receiver
+    /// (the closure) and raised "'this' outside of class" (#1319).
+    pub(crate) fn name_class_receiver(&mut self) {
+        if let Some(slot) = self.locals.first_mut() {
+            slot.name = "this".to_string();
+        }
+    }
+
     /// Emit the parameter-default prologue at the top of the function body.
     ///
     /// For each parameter that declares a default, emit
