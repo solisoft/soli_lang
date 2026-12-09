@@ -1,0 +1,1 @@
+<%= @items.sort_by { |item| item["price"] }.map { |item| item["name"] }.join(" ") %>

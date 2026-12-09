@@ -1,0 +1,1 @@
+<% unless @count == 3 %>not three<% else %>three<% end %>

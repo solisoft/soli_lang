@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- **`next` in a view skips again.** Since 3.2.0 a `<% next if … %>` in a template loop, or a `next` in a block written in a view, did nothing: the free names of a view become its parameters, `next` among them, and the jump became a call. Specs did not see it (they never rendered a view through `soli serve`).
+- **`next` as the last statement of a `try` or `catch` inside a block compiles.** `catch e` / `next` / `end` closing a block body, `next if …` ending a try body, or a `case` branch holding `next` there, refused to compile ("`next` is not supported in compiled mode"); inside a `for` loop the same code worked. Likewise a `next` ending an `if` / `else` branch that closes a block.
+- **`next` and `break` leaving a block run its `finally`.** A `next` or `break` inside a `try … finally` in a block left without running the `finally`; a `for` loop ran it.
+- **`case` / `when` on a range skips a subject of another type.** `case "x" when 1..5` raised a comparison error instead of trying the next `when` (#1320).
+- **A LiveView template sees `t`, the view builtins and the app's helpers on every render.** A re-render after an event read `t(...)` as nil ("Cannot call non-function value") and the view stopped updating, with nothing logged; the first render ran without the app's helpers and showed that error until the `connect` handler answered. The `connect` event now sends the whole page of the state the handler returns.
+- **`soli fmt` is stable on a lambda that returns a block lambda.** `fn(a) { |b| { a * b } }` was printed over three lines by one run and put back on one by the next.
+- **An app with more than 500 view helpers keeps them all.** The registry of `app/helpers` functions and component classes was emptied when it reached 500 entries, and the views calling the first 500 raised "Cannot call non-function value".
+
 ## [3.3.1] - 2026-12-09
 
 ### Added

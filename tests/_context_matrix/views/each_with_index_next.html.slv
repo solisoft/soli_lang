@@ -1,0 +1,1 @@
+<% for item, i in @items %><% next if i == 0 %><%= item["name"] %> <% end %>

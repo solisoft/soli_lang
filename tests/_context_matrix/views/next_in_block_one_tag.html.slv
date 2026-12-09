@@ -1,0 +1,3 @@
+<%= @items.map { |item|
+next if item["price"] > 4
+item["name"] }.compact.join(",") %>

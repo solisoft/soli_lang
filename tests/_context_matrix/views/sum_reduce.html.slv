@@ -1,0 +1,1 @@
+<%= @items.reduce(fn(acc, item) acc + item["price"], 0) %>

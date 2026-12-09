@@ -1,0 +1,3 @@
+<% def shout(s)
+  s.upcase + "!"
+end %><%= shout(@title) %>

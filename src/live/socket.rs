@@ -311,8 +311,16 @@ pub fn handle_live_connection(
 
     // Render our candidate's HTML before claiming the slot, so the instance we
     // may register is complete.
-    let initial_html =
-        render_component(&component, &instance.state).unwrap_or_else(|e| render_error_html(&e));
+    // With a handler, this is a placeholder: the worker answers the
+    // `connect` event with the full render of the state it returns, on a
+    // thread that has the app's helpers (this one has not). A template that
+    // needs either renders nothing here rather than an error.
+    let has_handler = get_liveview_handler(&component).is_some();
+    let initial_html = match render_component(&component, &instance.state) {
+        Ok(html) => html,
+        Err(_) if has_handler => String::new(),
+        Err(e) => render_error_html(&e),
+    };
     instance.last_html = initial_html.clone();
 
     // One lock decides: attach to whatever is already mounted (second tab, a
@@ -325,7 +333,11 @@ pub fn handle_live_connection(
             // Already mounted: keep its state and send its current HTML to this
             // connection only.
             let html = if prev.last_html.is_empty() {
-                render_component(&component, &prev.state).unwrap_or_else(|e| render_error_html(&e))
+                match render_component(&component, &prev.state) {
+                    Ok(html) => html,
+                    Err(_) if has_handler => String::new(),
+                    Err(e) => render_error_html(&e),
+                }
             } else {
                 prev.last_html
             };

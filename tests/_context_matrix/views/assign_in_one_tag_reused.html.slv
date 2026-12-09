@@ -1,0 +1,1 @@
+<% names = @items.map { |item| item["name"] } %><%= names.length %>:<%= names.last %>

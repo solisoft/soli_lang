@@ -1,0 +1,1 @@
+<%= @title * 2 %> <%= @title + "!" %> <%= @title.includes?("ho") %> <%= @title[0] %>

@@ -1,0 +1,1 @@
+<%= @items.filter { |item| item["price"] < 5 }.map { |item| item["name"] }.join("+") %>

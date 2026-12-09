@@ -1,0 +1,1 @@
+<%= @user.dig("name") %> <%= @user&.name %> <%= @missing&.name ?? "anon" %>

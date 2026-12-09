@@ -1,0 +1,1 @@
+<%= @items.length %> <%= @empty.length %> <%= @items.first["name"] %> <%= @items.any? %> <%= @empty.empty? %>

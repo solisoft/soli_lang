@@ -1,0 +1,5 @@
+<%
+  cheap = @items.filter { |item| item["price"] < 4 }
+  label = "#{cheap.length} cheap"
+%>
+<%= label %>

@@ -2741,6 +2741,20 @@ impl Vm {
                     let equal = self.equal_values(&a, &b)?;
                     self.stack.push(Value::Bool(!equal));
                 }
+                Op::CaseInRange(exclusive) => {
+                    let high = self.pop();
+                    let (subject, low) = self.pop2();
+                    let span = self.current_span();
+                    let matched = case_range_comparable(&subject, &low)
+                        && case_range_comparable(&subject, &high)
+                        && self.op_compare_less_equal(&low, &subject, span)?
+                        && if exclusive {
+                            self.op_compare_less(&subject, &high, span)?
+                        } else {
+                            self.op_compare_less_equal(&subject, &high, span)?
+                        };
+                    self.stack.push(Value::Bool(matched));
+                }
                 Op::CaseEq => {
                     let (subject, pattern) = self.pop2();
                     let matched = match &pattern {
@@ -7020,6 +7034,16 @@ fn scalar_ordering(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
 /// `enum_field` read rebuilt from storage) differ under it. `TestNotEqualJump`
 /// used it, and `if a != b` took the branch that `a != b` as a value did not.
 #[inline(always)]
+/// Whether a `when` range's bound orders against the subject: numbers with
+/// numbers, strings with strings. Any other pair (`"s"` against `0..9`, nil)
+/// is not in the range, where `<=` would raise.
+fn case_range_comparable(subject: &Value, bound: &Value) -> bool {
+    let number =
+        |value: &Value| matches!(value, Value::Int(_) | Value::Float(_) | Value::Decimal(_));
+    (number(subject) && number(bound))
+        || matches!((subject, bound), (Value::String(_), Value::String(_)))
+}
+
 /// `when SomeClass` in a `case`: the subject is an instance of the class or of
 /// a descendant (or includes it, for a module), or a primitive of that type
 /// (`when Int`, `when String`…), or the class itself.

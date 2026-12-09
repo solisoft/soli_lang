@@ -4157,12 +4157,12 @@ fn handle_liveview_event(
         return handle_liveview_event_fallback(data, &mut instance);
     }
 
-    // For `connect`, the initial render has already been sent by
-    // `handle_live_connection`. Subsequent events render a diff patch.
+    // `handle_live_connection` sent a placeholder render, made before the
+    // handler ran and off the worker (no app helpers there): `connect`
+    // answers with the whole page of the state the handler returned.
+    // Subsequent events render a diff patch.
     if data.event == "connect" {
-        // Persist the (possibly tick-scheduled) instance and re-render so the
-        // initial DOM reflects the connect-time state the handler returned.
-        return render_and_send_patch(&component, &mut instance);
+        return render_and_send_full(&component, &mut instance);
     }
 
     render_and_send_patch(&component, &mut instance)
@@ -4580,6 +4580,35 @@ fn handle_liveview_event_fallback(
 }
 
 /// Render new HTML for a LiveView component and send the patch to the client.
+/// [`render_and_send_patch`], sending the whole page as a `render`.
+fn render_and_send_full(
+    component: &str,
+    instance: &mut crate::live::view::LiveViewInstance,
+) -> Result<(), String> {
+    use crate::live::component::render_component;
+    use crate::live::view::{live_registry, ServerMessage};
+
+    // A template that fails shows its error, as the placeholder render did
+    // before it moved here: the page must not stay blank.
+    let html = render_component(component, &instance.state)
+        .unwrap_or_else(|e| crate::live::component::render_error_html(&e));
+    let liveview_id = instance.id.clone();
+    instance.last_html = html.clone();
+    instance.touch();
+    if !live_registry().commit(instance) {
+        return Ok(());
+    }
+    // ignored: the socket closed meanwhile; the registry drops the view.
+    let _ = live_registry().send(
+        &liveview_id,
+        ServerMessage::Render {
+            liveview_id: liveview_id.to_string(),
+            html,
+        },
+    );
+    Ok(())
+}
+
 fn render_and_send_patch(
     component: &str,
     instance: &mut crate::live::view::LiveViewInstance,

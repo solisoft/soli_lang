@@ -1,0 +1,1 @@
+<% rate = 10 %><% tax = fn(n) { n * rate } %><%= @items.map { |item| tax(item["price"]) }.join(" ") %>

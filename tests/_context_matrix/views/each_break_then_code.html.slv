@@ -1,0 +1,1 @@
+<% found = nil %><% @items.each do |item| %><% if item["price"] > 4 %><% found = item["name"] %><% break %><% end %><% end %>found=<%= found %>

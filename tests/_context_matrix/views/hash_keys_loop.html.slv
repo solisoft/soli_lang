@@ -1,0 +1,1 @@
+<% for key in @user.keys %><%= key %> <% end %>

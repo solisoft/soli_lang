@@ -1,0 +1,1 @@
+<% label = case @count when 3 then "three" else "other" end %><%= label %>

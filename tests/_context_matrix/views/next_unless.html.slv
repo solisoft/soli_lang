@@ -1,0 +1,1 @@
+<% for item in @items %><% next unless item["price"] > 2 %><%= item["name"] %> <% end %>

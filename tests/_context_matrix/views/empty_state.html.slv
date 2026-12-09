@@ -1,0 +1,1 @@
+<% if @empty.empty? %><p>Nothing here</p><% else %><% for x in @empty %><%= x %><% end %><% end %>

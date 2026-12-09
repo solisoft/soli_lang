@@ -1,0 +1,1 @@
+<%= "#{@title} has #{@items.length} items" %>

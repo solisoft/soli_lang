@@ -86,6 +86,11 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::Equal => out.push_str("EQUAL"),
         Op::NotEqual => out.push_str("NOT_EQUAL"),
         Op::CaseEq => out.push_str("CASE_EQ"),
+        Op::CaseInRange(exclusive) => out.push_str(if *exclusive {
+            "CASE_IN_RANGE exclusive"
+        } else {
+            "CASE_IN_RANGE"
+        }),
         Op::Less => out.push_str("LESS"),
         Op::LessEqual => out.push_str("LESS_EQUAL"),
         Op::Greater => out.push_str("GREATER"),
@@ -685,6 +690,7 @@ mod tests {
             (Op::Equal, "EQUAL"),
             (Op::NotEqual, "NOT_EQUAL"),
             (Op::CaseEq, "CASE_EQ"),
+            (Op::CaseInRange(false), "CASE_IN_RANGE"),
             (Op::Not, "NOT"),
             (Op::Return, "RETURN"),
             (Op::CloseUpvalue, "CLOSE_UPVALUE"),

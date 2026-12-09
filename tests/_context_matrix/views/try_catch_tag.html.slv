@@ -1,0 +1,5 @@
+<% result = try
+  throw "boom"
+catch e
+  "caught"
+end %><%= result %>

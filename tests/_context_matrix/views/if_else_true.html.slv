@@ -1,0 +1,1 @@
+<% if @count == 3 %>three<% else %>other<% end %>

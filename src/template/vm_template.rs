@@ -144,7 +144,8 @@ impl VmTemplate {
         // every render was done again on the tree-walker.
         let (mut bare_calls, mut params): (Vec<String>, Vec<String>) =
             seen.borrow().iter().cloned().partition(|name| {
-                crate::interpreter::builtins::is_bare_call_builtin(name)
+                (crate::interpreter::builtins::is_bare_call_builtin(name)
+                    || crate::vm::compiler::COMPILED_BY_NAME.contains(&name.as_str()))
                     && !all_assigned.contains(name)
             });
         bare_calls.sort();
@@ -1227,11 +1228,27 @@ fn render_on_vm(
 pub fn render_nodes_on_vm(nodes: &[TemplateNode], data: &Value) -> Result<String, String> {
     let compiled = VmTemplate::compile(nodes)?;
     let mut view_vm = ViewVm::take();
-    let rendered = compiled.render(&mut view_vm.vm, data);
+    // The names a page resolves past its data (`t`, the view builtins, the
+    // app's helpers): a worker's VM globals hold the app's functions but not
+    // the template env, and a LiveView re-rendered on a worker read `t` as
+    // nil ("Cannot call non-function value") through 3.3.0.
+    let args = compiled.bind(
+        data,
+        None,
+        &[],
+        &view_vm.names,
+        view_vm.vm.globals.as_map(),
+        false,
+    );
+    let rendered = match args {
+        Ok(args) => compiled
+            .run(&mut view_vm.vm, args)
+            .map_err(|e| e.to_string()),
+        Err(Unbound::Missing(name)) => Err(format!("Undefined variable: {name}")),
+        Err(Unbound::Failed(message)) => Err(message),
+    };
     view_vm.put_back();
-    rendered
-        .map(|rendered| rendered.html)
-        .map_err(|e| e.to_string())
+    rendered.map(|rendered| rendered.html)
 }
 
 /// The worker VM's globals, for the views' VM. Called by serve once the

@@ -21,6 +21,17 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.1.</p>
+        <h3 id="unreleased-liveview" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Live View</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">A LiveView template sees <code class="text-cyan-400">t</code>, the view builtins and the app&rsquo;s helpers on every render.</strong> A re-render after an event read <code class="text-cyan-400">t(...)</code> as nil and the view stopped updating; the first render ran without the app&rsquo;s helpers. The <code class="text-cyan-400">connect</code> event now sends the whole page of the state its handler returns.</li>
+        </ul>
+        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code class="text-cyan-400">next</code> in a view skips again.</strong> Since 3.2.0 a <code class="text-cyan-400">&lt;% next if … %&gt;</code> in a template loop, or a <code class="text-cyan-400">next</code> in a block written in a view, did nothing.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">next</code> ending a <code class="text-cyan-400">try</code> or <code class="text-cyan-400">catch</code> inside a block compiles</strong>, and <code class="text-cyan-400">next</code> / <code class="text-cyan-400">break</code> leaving a block run its <code class="text-cyan-400">finally</code>. Both already worked in a <code class="text-cyan-400">for</code> loop.</li>
+            <li><strong class="text-white"><code class="text-cyan-400">case</code> / <code class="text-cyan-400">when</code> on a range skips a subject of another type</strong> (<code class="text-cyan-400">case "x" when 1..5</code>) instead of raising.</li>
+            <li><strong class="text-white">An app with more than 500 view helpers keeps them all.</strong> The registry was emptied at its 500th entry, and the views calling the first helpers raised <code class="text-cyan-400">Cannot call non-function value</code>.</li>
+        </ul>
     </section>
 
     <section id="v3-3-1" class="mb-16 scroll-mt-24">

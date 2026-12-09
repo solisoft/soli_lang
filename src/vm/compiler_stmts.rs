@@ -401,19 +401,13 @@ impl Compiler {
             let mut to_body = Vec::new();
             let mut to_next_when = Vec::new();
             for (i, pattern) in when.patterns.iter().enumerate() {
-                // Jumps taken when this value does not match, before its test
-                // has left a bool: they land where the next value is tested.
-                let mut missed = Vec::new();
                 match (slot, case_range_bounds(pattern)) {
                     (None, _) => self.compile_expr(pattern)?,
                     (Some(slot), Some((low, high, exclusive))) => {
+                        self.emit(Op::GetLocal(slot), when_line);
                         self.compile_expr(low)?;
-                        self.emit(Op::GetLocal(slot), when_line);
-                        self.emit(Op::LessEqual, when_line);
-                        missed.push(self.emit_jump(Op::JumpIfFalse(0), when_line));
-                        self.emit(Op::GetLocal(slot), when_line);
                         self.compile_expr(high)?;
-                        self.emit(if exclusive { Op::Less } else { Op::LessEqual }, when_line);
+                        self.emit(Op::CaseInRange(exclusive), when_line);
                     }
                     (Some(slot), None) => {
                         self.emit(Op::GetLocal(slot), when_line);
@@ -423,12 +417,8 @@ impl Compiler {
                 }
                 if i + 1 == when.patterns.len() {
                     to_next_when.push(self.emit_jump(Op::JumpIfFalse(0), when_line));
-                    to_next_when.extend(missed);
                 } else {
                     to_body.push(self.emit_jump(Op::JumpIfTrue(0), when_line));
-                    for jump in missed {
-                        self.patch_jump(jump);
-                    }
                 }
             }
             for jump in to_body {
@@ -606,7 +596,7 @@ impl Compiler {
     ///
     /// While emitting block *i*, only the blocks outside it stay pending, so a
     /// `return` inside a `finally` runs the outer ones and not itself.
-    fn emit_pending_finallys(&mut self, line: usize) -> CompileResult<()> {
+    pub(crate) fn emit_pending_finallys(&mut self, line: usize) -> CompileResult<()> {
         let _ = line;
         // `Op::Return` truncates the handler stack by frame depth, so unlike
         // `break` this only has to run the blocks, not pop handlers.
@@ -910,6 +900,18 @@ impl Compiler {
             self.debug_stmt(line);
         }
         match &stmt.kind {
+            // `next` ending a body, as the last statement of a block or of a
+            // branch there (`if x … else next end` closing a block): the jump
+            // it means, as `compile_stmt` compiles it. Read as a value it
+            // failed: "`next` is not supported in compiled mode".
+            StmtKind::Expression(expr) if self.is_builtin_next(expr) => {
+                if !self.emit_continue(line) {
+                    return Err(CompileError::new(
+                        "`next` outside a loop is not supported in compiled mode",
+                        stmt.span,
+                    ));
+                }
+            }
             StmtKind::Expression(expr) => {
                 match self.take_in_place_decl(stmt)? {
                     // Declared in place (see `compile_stmt_at`): the value is
@@ -960,11 +962,17 @@ impl Compiler {
                 catch_clauses,
                 finally_block,
             } => {
-                let try_block = tail_as_return(try_block);
+                // A `next` ending the body or a clause stays the jump it is
+                // (`compile_stmt`); as `return next` it failed to compile.
+                let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
+                    crate::ast::ExprKind::Variable("next".into()),
+                    stmt.span,
+                ));
+                let try_block = tail_as_return(try_block, keep_next);
                 let catch_clauses: Vec<CatchClause> = catch_clauses
                     .iter()
                     .map(|clause| CatchClause {
-                        body: Box::new(tail_as_return(&clause.body)),
+                        body: Box::new(tail_as_return(&clause.body, keep_next)),
                         ..clause.clone()
                     })
                     .collect();
@@ -1029,21 +1037,37 @@ fn case_range_bounds(
 /// `stmt` with the statement whose value it yields turned into a `return` of
 /// that value: an expression in tail position, through blocks, `if`/`unless`
 /// branches and nested `try`s — the shape `compile_tail_stmt` gives them.
-fn tail_as_return(stmt: &Stmt) -> Stmt {
+/// `stmt` with its tail expressions returned. With `keep_next` (the builtin
+/// `next` is not shadowed), a tail `next` stays a statement.
+fn tail_as_return(stmt: &Stmt, keep_next: bool) -> Stmt {
     let mut stmt = stmt.clone();
-    set_tail_return(&mut stmt);
+    set_tail_return(&mut stmt, keep_next);
     stmt
 }
 
-fn set_tail_return(stmt: &mut Stmt) {
+/// A zero-argument `next`, read or called: what `is_builtin_next` checks,
+/// without the scope (`keep_next` says it is the builtin).
+fn is_bare_next(expr: &crate::ast::Expr) -> bool {
+    use crate::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Variable(name) => name == "next",
+        ExprKind::Call { callee, arguments } if arguments.is_empty() => {
+            matches!(&callee.kind, ExprKind::Variable(name) if name == "next")
+        }
+        _ => false,
+    }
+}
+
+fn set_tail_return(stmt: &mut Stmt, keep_next: bool) {
     match &mut stmt.kind {
+        StmtKind::Expression(expr) if keep_next && is_bare_next(expr) => {}
         StmtKind::Expression(expr) => {
             let expr = expr.clone();
             stmt.kind = StmtKind::Return(Some(expr));
         }
         StmtKind::Block(stmts) => {
             if let Some(last) = stmts.last_mut() {
-                set_tail_return(last);
+                set_tail_return(last, keep_next);
             }
         }
         StmtKind::If {
@@ -1056,19 +1080,19 @@ fn set_tail_return(stmt: &mut Stmt) {
             else_branch,
             ..
         } => {
-            set_tail_return(then_branch);
+            set_tail_return(then_branch, keep_next);
             if let Some(other) = else_branch {
-                set_tail_return(other);
+                set_tail_return(other, keep_next);
             }
         }
         StmtKind::Case {
             whens, else_branch, ..
         } => {
             for when in whens {
-                set_tail_return(&mut when.body);
+                set_tail_return(&mut when.body, keep_next);
             }
             if let Some(other) = else_branch {
-                set_tail_return(other);
+                set_tail_return(other, keep_next);
             }
         }
         StmtKind::Try {
@@ -1076,9 +1100,9 @@ fn set_tail_return(stmt: &mut Stmt) {
             catch_clauses,
             ..
         } => {
-            set_tail_return(try_block);
+            set_tail_return(try_block, keep_next);
             for clause in catch_clauses {
-                set_tail_return(&mut clause.body);
+                set_tail_return(&mut clause.body, keep_next);
             }
         }
         _ => {}

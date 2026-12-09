@@ -1,0 +1,1 @@
+<%= @title.upcase %> <%= @title.downcase %> <%= @title.length %> <%= @title.reverse %>

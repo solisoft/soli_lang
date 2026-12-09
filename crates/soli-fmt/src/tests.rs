@@ -159,6 +159,13 @@ fn lambda_inline_form() {
     assert_fmt("let f=fn(x){return x*2}\n", "let f = fn(x) { x * 2 }\n");
 }
 
+/// A lambda returning a block lambda: pass 1 prints the inner one as
+/// `(fn(b) { … })` over three lines, and pass 2 put it back on one.
+#[test]
+fn idempotent_lambda_returning_a_lambda() {
+    assert_idempotent("mul = fn(a) { |b| { a * b } }\nprint(mul(2)(3))\n");
+}
+
 #[test]
 fn idempotent_controller_sample() {
     let src = "# A controller\nclass PostsController < Controller\n  def index(req)\n    let posts = Post.all()\n    return render(\"posts/index\", {\"posts\": posts})\n  end\nend\n";

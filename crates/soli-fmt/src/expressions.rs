@@ -777,7 +777,10 @@ impl Printer<'_> {
                     let inner_is_lambda = match &body[0].kind {
                         crate::ast::stmt::StmtKind::Expression(e)
                         | crate::ast::stmt::StmtKind::Return(Some(e)) => {
-                            matches!(e.kind, ExprKind::Lambda { .. })
+                            // Through parentheses too: the multi-line form
+                            // prints the inner lambda as `(fn(b) { … })`,
+                            // and the next pass must keep that form.
+                            matches!(e.without_parens().kind, ExprKind::Lambda { .. })
                         }
                         _ => false,
                     };

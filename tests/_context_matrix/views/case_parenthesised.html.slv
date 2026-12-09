@@ -1,0 +1,1 @@
+<%= (case @title when "Cafe" then "cafe" when "Bar", "Pub" then "bar" else "unknown" end) %>

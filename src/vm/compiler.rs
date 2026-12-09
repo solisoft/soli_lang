@@ -98,6 +98,14 @@ pub enum FunctionType {
 /// [`Compiler::base_globals`].
 pub type GlobalNames = Rc<HashSet<String>>;
 
+/// Builtins the compiler turns into control flow when it reads them as
+/// globals: `next` jumps to the block's or loop's next turn, `debug` breaks
+/// into the debugger. Code compiled with its free names made parameters or
+/// upvalues (a view, a view helper) must keep these two globals: bound as a
+/// parameter, `next` was a call that skipped nothing (3.2.0–3.3.0 in a
+/// helper, and in every view).
+pub(crate) const COMPILED_BY_NAME: &[&str] = &["next", "debug"];
+
 /// The compiler: transforms AST into bytecode.
 pub struct Compiler {
     /// Emit `Op::CoverLine` markers: a coverage tracker was installed when
@@ -1382,6 +1390,11 @@ impl Compiler {
             return true;
         }
         self.emit_default_return_value(line);
+        // The `finally` of every `try` it leaves runs first, as for a
+        // `return`: through 3.3.0 a `next` in a block's `try` skipped it.
+        if self.emit_pending_finallys(line).is_err() {
+            return false;
+        }
         self.emit(Op::Return, line);
         true
     }
@@ -1414,10 +1427,16 @@ impl Compiler {
         // In a block, `break` stops the iterator that called it (#651), not
         // only the block: what `return nil` did, and what `next` does.
         if self.function_type == FunctionType::Lambda && !self.expr_wrapper {
+            if self.emit_pending_finallys(line).is_err() {
+                return false;
+            }
             self.emit(Op::BlockBreak, line);
             return true;
         }
         self.emit_default_return_value(line);
+        if self.emit_pending_finallys(line).is_err() {
+            return false;
+        }
         self.emit(Op::Return, line);
         true
     }
@@ -1632,6 +1651,7 @@ fn stack_effect(op: Op) -> i32 {
         // Binary arithmetic / comparison: pop 2, push 1. Unary: pop 1, push 1.
         Add | Subtract | Multiply | Divide | Modulo => -1,
         Equal | NotEqual | CaseEq | Less | LessEqual | Greater | GreaterEqual => -1,
+        CaseInRange(_) => -2,
         Negate | Not => 0,
         // Control flow.
         Jump(_)

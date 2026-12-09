@@ -60,8 +60,13 @@ pub enum Op {
     NotEqual,
     /// A `when` of a `case`: pop the value written after `when`, then the
     /// subject, push whether they match (a class: the subject is one; any
-    /// other value: equal). A range there is compiled as bounds, not this.
+    /// other value: equal). A range there is `CaseInRange`.
     CaseEq,
+    /// A range written after `when`: pop the high bound, the low bound, then
+    /// the subject; push whether the subject lies between them (`true`: the
+    /// high bound is left out, `...`). A subject the bounds cannot be
+    /// compared with (a string against numbers, nil) does not match.
+    CaseInRange(bool),
     Less,
     LessEqual,
     Greater,

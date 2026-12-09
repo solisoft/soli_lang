@@ -149,9 +149,11 @@ fn build_public_path_url(path: &SoliStr) -> (SoliStr, bool) {
     }
 }
 
-// Thread-local view helpers registry (functions from app/helpers/*.sl)
-/// Maximum size for view helpers cache.
-const VIEW_HELPERS_MAX_SIZE: usize = 500;
+// Thread-local view helpers registry (functions from app/helpers/*.sl and
+// component classes). Not a cache: it holds what the app's files define, and
+// is emptied only on reload. It used to be cleared whole at 500 entries, so
+// an app past that lost its first 500 helpers ("Cannot call non-function
+// value" in the views calling them) through 3.3.0.
 
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
@@ -298,12 +300,7 @@ pub fn get_current_request() -> Option<Value> {
 /// Register a view helper function (only accessible in templates, not controllers).
 pub fn register_view_helper(name: String, value: Value) {
     VIEW_HELPERS.with(|helpers| {
-        let mut helpers = helpers.borrow_mut();
-        // Evict cache if it exceeds the maximum size to prevent unbounded memory growth
-        if helpers.len() >= VIEW_HELPERS_MAX_SIZE {
-            helpers.clear();
-        }
-        helpers.insert(name, value);
+        helpers.borrow_mut().insert(name, value);
     });
 }
 
@@ -3535,6 +3532,20 @@ mod tests {
         clear_current_controller, set_current_controller,
     };
     use crate::interpreter::value::{Class, Instance};
+
+    /// An app's helpers stay registered however many it defines: the
+    /// registry was cleared whole at its 500th entry.
+    #[test]
+    fn a_thousand_view_helpers_all_stay_registered() {
+        clear_view_helpers();
+        for n in 0..1000 {
+            register_view_helper(format!("helper_{n}"), Value::Int(n));
+        }
+        assert_eq!(get_view_helper("helper_0"), Some(Value::Int(0)));
+        assert_eq!(get_view_helper("helper_499"), Some(Value::Int(499)));
+        assert_eq!(get_view_helper("helper_999"), Some(Value::Int(999)));
+        clear_view_helpers();
+    }
 
     fn make_instance(fields: &[(&str, Value)]) -> Value {
         let class = Rc::new(Class {

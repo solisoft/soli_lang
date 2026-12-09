@@ -1,0 +1,1 @@
+<% @items.each do |item| %><% next if item["name"] == "ink" %><%= item["name"] %> <% end %>

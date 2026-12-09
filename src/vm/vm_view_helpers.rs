@@ -47,13 +47,6 @@ const INTERCEPTED_CALLS: &[&str] = &[
     "Factory",
 ];
 
-/// Builtins the compiler turns into control flow when it reads them as
-/// globals: `next` jumps to the block's or loop's next turn, `debug` breaks
-/// into the debugger. The helper's closure holds them as functions too, so
-/// taken as upvalues they became calls that did nothing: `next if x` in a
-/// helper's block skipped nothing on 3.2.0–3.3.0 under `soli serve`.
-const COMPILED_BY_NAME: &[&str] = &["next", "debug"];
-
 /// More free names than this and the helper does not compile: each is a
 /// parameter of the synthetic scope.
 const MAX_FREE_NAMES: usize = 200;
@@ -175,7 +168,7 @@ fn compile(func: &Function) -> Result<ViewHelper, String> {
         written.contains(name)
             || (held(name)
                 && !INTERCEPTED_CALLS.contains(&name.as_str())
-                && !COMPILED_BY_NAME.contains(&name.as_str()))
+                && !super::compiler::COMPILED_BY_NAME.contains(&name.as_str()))
     });
     if names.len() > MAX_FREE_NAMES {
         return Err(format!("it names {} things", names.len()));

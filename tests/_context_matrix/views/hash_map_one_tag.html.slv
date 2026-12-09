@@ -1,0 +1,1 @@
+<%= @user.keys.map { |key| "#{key}=#{@user[key]}" }.join(";") %>

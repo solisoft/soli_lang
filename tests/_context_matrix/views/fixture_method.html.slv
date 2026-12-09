@@ -1,0 +1,1 @@
+<%= MxPoint.new(1, 2).sum %> <%= MxPoint.new(3, 4) %> <%= MxPoint.origin.sum %>

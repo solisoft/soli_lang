@@ -1,0 +1,1 @@
+<%= substring(@title, 0, 2) %>
