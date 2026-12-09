@@ -13,6 +13,9 @@
 - **`soli fmt` is stable on a lambda that returns a block lambda.** `fn(a) { |b| { a * b } }` was printed over three lines by one run and put back on one by the next.
 - **An app with more than 500 view helpers keeps them all.** The registry of `app/helpers` functions and component classes was emptied when it reached 500 entries, and the views calling the first 500 raised "Cannot call non-function value".
 
+### Testing
+- **The language is tested in every place Soli code runs** (`tests/context_matrix_test.rs`). Until now a spec ran code in one place, the script `soli test` compiles, while `soli serve` compiles the same code through other paths: the `next` bug in views (3.2.0–3.3.1) passed every spec. A corpus of 621 cases (control flow, values, functions and lambdas, classes) now runs as a script (function, instance and static method, lambda), in a `soli test` spec, and under `soli serve` and `soli serve --dev`: as a view helper called from a view and from a looped partial, as a lambda written in a view, as a controller method, static method and lambda, as an `app/services` instance and static method, as a component method, and in a LiveView (handler, helper and template lambda, on connect and after an event). Each page is asked for twice, so code a worker already compiled is checked too. 88 views, each with the text it must render, are served alone and as a partial in a loop. The matrix found every bug fixed in this release; the ones still open are cards #1324–#1329.
+
 ## [3.3.1] - 2026-12-09
 
 ### Added

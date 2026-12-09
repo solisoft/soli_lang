@@ -37,6 +37,10 @@
             <li><strong class="text-white"><code class="text-cyan-400">case</code> / <code class="text-cyan-400">when</code> on a range skips a subject of another type</strong> (<code class="text-cyan-400">case "x" when 1..5</code>) instead of raising.</li>
             <li><strong class="text-white">An app with more than 500 view helpers keeps them all.</strong> The registry was emptied at its 500th entry, and the views calling the first helpers raised <code class="text-cyan-400">Cannot call non-function value</code>.</li>
         </ul>
+        <h3 id="v3-3-2-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">The language is tested in every place Soli code runs.</strong> A spec used to run code in one place only, while <code class="text-cyan-400">soli serve</code> compiles the same code through other paths: the <code class="text-cyan-400">next</code> bug in views passed every spec. 621 cases (control flow, values, functions and lambdas, classes) now run in a script, in a <code class="text-cyan-400">soli test</code> spec, and under <code class="text-cyan-400">soli serve</code> and <code class="text-cyan-400">soli serve --dev</code>: in view helpers, views, looped partials, controllers, services, components and LiveViews (on connect and after an event), each page asked for twice. 88 views are checked against the text they must render. The matrix found every bug fixed in this release.</li>
+        </ul>
     </section>
 
     <section id="v3-3-1" class="mb-16 scroll-mt-24">

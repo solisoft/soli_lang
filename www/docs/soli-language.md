@@ -444,12 +444,13 @@ b = 3;
 print(a + b);   # 13  (addition)
 print(a - b);   # 7   (subtraction)
 print(a * b);   # 30  (multiplication)
-print(a / b);   # 3.3333333333333335  (division - always float!)
+print(a / b);   # 3   (Int / Int is integer division, toward zero)
 print(a % b);   # 1   (modulo)
 
-# Integer division requires special handling
-int_result = int(a / b);  # 3
-remainder = a % b;        # 1
+# A Float on either side gives a Float
+print(a / 3.0);          # 3.3333333333333335
+print(a.to_f / b);       # 3.3333333333333335
+print(-7 / 2);           # -3  (toward zero, not -4 as in Ruby)
 
 # Compound assignment
 counter = 0;
@@ -680,7 +681,8 @@ price = "#{Price.new(5)}"                # "5 €", from Price#to_s
 ```soli
 # Int to Float in mixed arithmetic
 let result = 5 + 3.0;      # result is Float: 8.0
-let price = 10 / 3;        # 3.3333333333333335 (float division)
+let ratio = 10 / 3;        # 3: Int / Int stays an Int
+let price = 10 / 3.0;      # 3.3333333333333335 (a Float operand)
 
 # Explicit conversion
 let str_num = "42";
