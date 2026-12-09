@@ -3920,6 +3920,32 @@
       ]
     },
     {
+      "title": "case",
+      "type": "keyword",
+      "category": "Language",
+      "path": "/docs/language/control-flow#kw-case",
+      "signature": "case value when a, b then ... else ... end",
+      "description": "Run the first when whose value matches: a range contains it, a class is its class, else ==",
+      "keywords": [
+        "when",
+        "switch",
+        "control flow"
+      ]
+    },
+    {
+      "title": "when",
+      "type": "keyword",
+      "category": "Language",
+      "path": "/docs/language/control-flow#kw-case",
+      "signature": "when a, b then ...",
+      "description": "A branch of a case: one or more values (or, without a subject, conditions)",
+      "keywords": [
+        "case",
+        "switch",
+        "control flow"
+      ]
+    },
+    {
       "title": "else",
       "type": "keyword",
       "category": "Language",

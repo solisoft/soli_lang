@@ -117,6 +117,24 @@ impl Walker<'_> {
                     self.stmt(other);
                 }
             }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                if let Some(e) = subject {
+                    self.expr(e);
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        self.expr(pattern);
+                    }
+                    self.stmt(&when.body);
+                }
+                if let Some(other) = else_branch {
+                    self.stmt(other);
+                }
+            }
             StmtKind::While { condition, body } => {
                 self.expr(condition);
                 self.stmt(body);

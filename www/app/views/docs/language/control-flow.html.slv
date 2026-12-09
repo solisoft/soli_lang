@@ -127,6 +127,66 @@ return cached unless cached.nil?</code></pre>
         </section>
     </section>
 
+    <!-- Case / When -->
+    <section id="section-case" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4 flex items-center gap-3">
+            <span class="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center">
+                <svg class="w-4 h-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h10M4 18h6" />
+                </svg>
+            </span>
+            Case / When
+        </h2>
+
+        <section id="kw-case" class="scroll-mt-20 mb-6">
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <a href="#kw-case" class="group flex items-center gap-2 mb-3">
+                    <code class="text-lg font-mono text-amber-400">case / when</code>
+                    <svg class="w-4 h-4 opacity-0 group-hover:opacity-100 text-gray-500 transition-opacity" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+                    </svg>
+                </a>
+                <p class="text-gray-400 mb-3">
+                    <code>case</code> tests one value against the values of each <code>when</code>, in order, and runs the first <code>when</code> that matches.
+                    A <code>when</code> can list several values; <code>then</code> puts a short body on its line. With no match, the <code>else</code> runs, or nothing does.
+                </p>
+                <pre data-filename="Example"><code class="language-soli text-sm">label = case status
+when "draft", "review" then "pending"
+when "published"
+  "live"
+else
+  "other"
+end</code></pre>
+                <p class="text-gray-400 mt-4 mb-3">What &ldquo;matches&rdquo; depends on the value written after <code>when</code>:</p>
+                <ul class="list-disc list-inside text-gray-400 mb-3 space-y-1">
+                    <li>a range contains the subject: <code>when 1..5</code> (with 5), <code>when 0...10</code> (without 10);</li>
+                    <li>a class is the subject&rsquo;s class or one of its ancestors: <code>when Animal</code> matches a <code>Dog</code>; <code>when Int</code>, <code>when String</code>, <code>when Float</code>, <code>when Array</code>, <code>when Hash</code> test a built-in type;</li>
+                    <li>any other value equals it (<code>==</code>): <code>when nil</code>, <code>when [1, 2]</code>, <code>when "a"</code>.</li>
+                </ul>
+                <pre data-filename="Example"><code class="language-soli text-sm">def describe(value)
+  case value
+  when 0 then "zero"
+  when 1..9 then "a digit"
+  when Int, Float then "a number"
+  when String then "text"
+  else "something else"
+  end
+end</code></pre>
+                <p class="text-gray-400 mt-4 mb-3">Without a subject, each <code>when</code> holds conditions and the first true one runs, a tidier <code>if &hellip; elsif &hellip; end</code>:</p>
+                <pre data-filename="Example"><code class="language-soli text-sm">case
+when n &lt; 0 then "negative"
+when n == 0 then "zero"
+else "positive"
+end</code></pre>
+                <p class="text-gray-400 mt-3 text-sm">
+                    The subject is evaluated once; a <code>when</code>&rsquo;s values only until one matches. Like <code>if</code>, a <code>case</code> is worth the last expression of the branch that ran (<code>nil</code> when none did).
+                    A <code>return</code>, <code>next</code> or <code>break</code> in a <code>when</code> acts on the method or loop around it.
+                    To take a value apart or bind names while matching, use <a class="text-amber-400" href="/docs/language/pattern-matching"><code>match</code></a>.
+                </p>
+            </div>
+        </section>
+    </section>
+
     <!-- Then Keyword -->
     <section id="section-then" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4 flex items-center gap-3">
@@ -147,7 +207,7 @@ return cached unless cached.nil?</code></pre>
                     </svg>
                 </a>
                 <p class="text-gray-400 mb-3">
-                    The <code>then</code> keyword is an <strong class="text-white">optional</strong> separator between the condition and the body of an <code>if</code>, <code>elsif</code>, or <code>unless</code> statement.
+                    The <code>then</code> keyword is an <strong class="text-white">optional</strong> separator between the condition and the body of an <code>if</code>, <code>elsif</code>, <code>unless</code> or <code>when</code>.
                     It improves readability, especially for single-line conditionals.
                 </p>
                 <pre data-filename="Example"><code class="language-soli text-sm"># Multi-line with then

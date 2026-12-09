@@ -1525,3 +1525,33 @@ fn nested_interpolated_strings_round_trip() {
         "s = \"#{xs.map { |y| \"#{y}!\" }.join(\",\")}\"  # trailing\n",
     );
 }
+
+// ---- case / when (#1320) ----
+
+#[test]
+fn case_keeps_one_line_and_block_whens_as_written() {
+    let src = "def label(status)\n  case status\n  when \"draft\", \"review\" then \"pending\"\n  when \"published\"\n    \"live\"\n  else \"other\"\n  end\nend\n";
+    assert_fmt(src, src);
+    assert_idempotent(src);
+}
+
+#[test]
+fn case_without_subject_round_trips() {
+    let src = "def sign(n)\n  case\n  when n < 0 then \"negative\"\n  when n == 0 then \"zero\"\n  else\n    \"positive\"\n  end\nend\n";
+    assert_fmt(src, src);
+}
+
+#[test]
+fn case_as_a_value_keeps_its_keyword() {
+    let src = "word = case n\nwhen 6 then \"six\"\nend\nprint(word)\n";
+    assert_round_trip(src);
+    assert_idempotent(src);
+    let out = format_source(src).unwrap_or_default();
+    assert!(out.starts_with("word = case n\n"), "{out}");
+}
+
+#[test]
+fn case_when_with_a_comment_keeps_the_block_form() {
+    let src = "case x\nwhen 1\n  # the one\n  \"a\"\nend\n";
+    assert_fmt(src, src);
+}

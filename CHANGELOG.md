@@ -4,6 +4,7 @@
 
 ### Added
 - **A LiveView learns what it shows from its mount URL.** The query of `data-liveview-url` (`/live/socket/stock?handle=sweatpants`) is the `params` of the `connect` event, and `params["room"]` is the room the mount joined when the server accepted one, so a handler can check a visitor did not point a shared room elsewhere. A page no longer needs a client hook to tell its view which record it is about. Same on the edge. At most 32 parameters, keys up to 64 bytes, values up to 1024. (#1318)
+- **`case` / `when`.** `case status when "draft", "review" then "pending" when "published" … else … end` runs the first `when` whose value matches the subject: a range contains it (`when 1..5`), a class is its class or an ancestor (`when Animal`, `when Int`, `when String`), any other value equals it. Without a subject, the first true `when` runs. Like `if`, it is a value (`nil` when nothing matched), and `soli fmt` keeps a `when … then …` on one line where it was written so. `case` and `when` were reserved words that did not parse (#1320).
 
 ### Fixed
 - **`this` in a block inside a static method is the class.** `keys.filter { |key| key.starts_with?(this.PREFIX) }` in a `static def`, or a block in a `static { … }` body, raised `'this' outside of class`; it worked in the method's own body only. The usual workaround (`prefix = this.PREFIX` before the block) can go (#1319).

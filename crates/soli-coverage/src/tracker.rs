@@ -371,6 +371,24 @@ impl CoverageTracker {
                     self.collect_lines_from_stmt(path, lines, else_stmt);
                 }
             }
+            Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                if let Some(e) = subject {
+                    self.collect_lines_from_expr(path, lines, e);
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        self.collect_lines_from_expr(path, lines, pattern);
+                    }
+                    self.collect_lines_from_stmt(path, lines, &when.body);
+                }
+                if let Some(else_stmt) = else_branch {
+                    self.collect_lines_from_stmt(path, lines, else_stmt);
+                }
+            }
             While { condition, body } => {
                 self.collect_lines_from_expr(path, lines, condition);
                 self.collect_lines_from_stmt(path, lines, body);

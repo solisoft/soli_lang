@@ -58,6 +58,10 @@ pub enum Op {
     // --- Comparison ---
     Equal,
     NotEqual,
+    /// A `when` of a `case`: pop the value written after `when`, then the
+    /// subject, push whether they match (a class: the subject is one; any
+    /// other value: equal). A range there is compiled as bounds, not this.
+    CaseEq,
     Less,
     LessEqual,
     Greater,

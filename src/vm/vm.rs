@@ -2741,6 +2741,14 @@ impl Vm {
                     let equal = self.equal_values(&a, &b)?;
                     self.stack.push(Value::Bool(!equal));
                 }
+                Op::CaseEq => {
+                    let (subject, pattern) = self.pop2();
+                    let matched = match &pattern {
+                        Value::Class(class) => case_class_matches(&subject, &class.name),
+                        _ => self.equal_values(&subject, &pattern)?,
+                    };
+                    self.stack.push(Value::Bool(matched));
+                }
                 Op::Less => {
                     let (a, b) = self.pop2();
                     let result = match (&a, &b) {
@@ -7012,6 +7020,20 @@ fn scalar_ordering(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
 /// `enum_field` read rebuilt from storage) differ under it. `TestNotEqualJump`
 /// used it, and `if a != b` took the branch that `a != b` as a value did not.
 #[inline(always)]
+/// `when SomeClass` in a `case`: the subject is an instance of the class or of
+/// a descendant (or includes it, for a module), or a primitive of that type
+/// (`when Int`, `when String`…), or the class itself.
+fn case_class_matches(subject: &Value, class_name: &str) -> bool {
+    match subject {
+        Value::Instance(inst) => inst.borrow().class.is_a_name(class_name),
+        Value::Class(class) => class.name == class_name,
+        Value::Null => matches!(class_name, "Null" | "Nil" | "Void"),
+        Value::Bool(_) => matches!(class_name, "Bool" | "Boolean"),
+        Value::Int(_) | Value::Float(_) if class_name == "Numeric" => true,
+        other => other.type_name().eq_ignore_ascii_case(class_name),
+    }
+}
+
 fn values_equal(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => x == y,

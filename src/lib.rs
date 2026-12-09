@@ -1585,6 +1585,12 @@ fn report_buried_suites(stmt: &ast::Stmt, problems: &mut Vec<String>) {
             nested.push(then_branch);
             nested.extend(else_branch.as_deref());
         }
+        ast::StmtKind::Case {
+            whens, else_branch, ..
+        } => {
+            nested.extend(whens.iter().map(|when| when.body.as_ref()));
+            nested.extend(else_branch.as_deref());
+        }
         ast::StmtKind::While { body, .. } | ast::StmtKind::For { body, .. } => nested.push(body),
         ast::StmtKind::Try {
             try_block,

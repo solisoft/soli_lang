@@ -205,6 +205,24 @@ fn rewrite_stmt(
                 rewrite_stmt(other, constants, bound, qualifier);
             }
         }
+        StmtKind::Case {
+            subject,
+            whens,
+            else_branch,
+        } => {
+            if let Some(e) = subject {
+                expr(e);
+            }
+            for when in whens {
+                for pattern in &mut when.patterns {
+                    expr(pattern);
+                }
+                rewrite_stmt(&mut when.body, constants, bound, qualifier);
+            }
+            if let Some(other) = else_branch {
+                rewrite_stmt(other, constants, bound, qualifier);
+            }
+        }
         StmtKind::While { condition, body } => {
             expr(condition);
             rewrite_stmt(body, constants, bound, qualifier);

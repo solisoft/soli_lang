@@ -93,6 +93,10 @@ impl Parser {
             let stmt = self.unless_statement()?;
             return Ok(Self::statement_as_value(stmt));
         }
+        if self.check(&TokenKind::Case) {
+            let stmt = self.case_statement()?;
+            return Ok(Self::statement_as_value(stmt));
+        }
         let token = self.advance();
         let start_span = token.span;
 

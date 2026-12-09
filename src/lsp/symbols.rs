@@ -220,6 +220,24 @@ fn build_symbols_recursive(
                     );
                 }
             }
+            crate::ast::StmtKind::Case {
+                whens, else_branch, ..
+            } => {
+                for when in whens {
+                    build_symbols_recursive(
+                        std::slice::from_ref(when.body.as_ref()),
+                        table,
+                        scope_level,
+                    );
+                }
+                if let Some(else_stmt) = else_branch {
+                    build_symbols_recursive(
+                        std::slice::from_ref(else_stmt.as_ref()),
+                        table,
+                        scope_level,
+                    );
+                }
+            }
             crate::ast::StmtKind::While { body, .. } => {
                 *scope_level += 1;
                 build_symbols_recursive(std::slice::from_ref(body.as_ref()), table, scope_level);

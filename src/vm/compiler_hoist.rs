@@ -106,6 +106,24 @@ impl Scan {
                     self.stmt(eb);
                 }
             }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                if let Some(e) = subject {
+                    self.expr(e);
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        self.expr(pattern);
+                    }
+                    self.stmt(&when.body);
+                }
+                if let Some(eb) = else_branch {
+                    self.stmt(eb);
+                }
+            }
             StmtKind::While { condition, body } => {
                 self.expr(condition);
                 self.stmt(body);

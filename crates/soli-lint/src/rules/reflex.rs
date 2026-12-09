@@ -103,6 +103,16 @@ fn check_returns(call: &str, stmt: &Stmt, out: &mut Vec<LintDiagnostic>) {
                 check_returns(call, branch, out);
             }
         }
+        StmtKind::Case {
+            whens, else_branch, ..
+        } => {
+            for when in whens {
+                check_returns(call, &when.body, out);
+            }
+            if let Some(branch) = else_branch {
+                check_returns(call, branch, out);
+            }
+        }
         StmtKind::While { body, .. } | StmtKind::For { body, .. } => check_returns(call, body, out),
         StmtKind::Try {
             try_block,
@@ -303,6 +313,16 @@ fn check_typed_stmt(params: &[&Parameter], stmt: &Stmt, out: &mut Vec<LintDiagno
             ..
         } => {
             check_typed_stmt(params, then_branch, out);
+            if let Some(else_branch) = else_branch {
+                check_typed_stmt(params, else_branch, out);
+            }
+        }
+        StmtKind::Case {
+            whens, else_branch, ..
+        } => {
+            for when in whens {
+                check_typed_stmt(params, &when.body, out);
+            }
             if let Some(else_branch) = else_branch {
                 check_typed_stmt(params, else_branch, out);
             }

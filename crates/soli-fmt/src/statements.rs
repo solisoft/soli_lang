@@ -107,7 +107,7 @@ fn starts_with_keyword(bytes: &[u8], at: usize, kw: &[u8]) -> bool {
 
 use crate::ast::stmt::{
     CatchClause, ClassDecl, ConstructorDecl, EnumDecl, FieldDecl, FunctionDecl, ImportDecl,
-    ImportSpecifier, InterfaceDecl, MethodDecl, Parameter, Stmt, StmtKind, Visibility,
+    ImportSpecifier, InterfaceDecl, MethodDecl, Parameter, Stmt, StmtKind, Visibility, WhenClause,
 };
 
 use super::printer::Printer;
@@ -304,6 +304,13 @@ impl Printer<'_> {
                     self.print_unless(condition, then_branch, else_branch.as_deref());
                     self.maybe_blank_line_after_guard(then_branch, else_branch.as_deref());
                 }
+            }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                self.print_case(subject.as_ref(), whens, else_branch.as_deref());
             }
             StmtKind::While { condition, body } => {
                 self.write("while ");
@@ -516,6 +523,75 @@ impl Printer<'_> {
                 };
                 self.without_do_blocks(|p| p.print_expr(cond));
             }
+        }
+    }
+
+    /// `case [subject]`, then each `when` as written: on one line
+    /// (`when a, b then value`) when the source has it so and its body is one
+    /// expression that fits, else the body indented under it; `else`
+    /// likewise; `end`. A `when` with a comment in it keeps the block form: a
+    /// one-line trial cannot carry the comment.
+    fn print_case(
+        &mut self,
+        subject: Option<&Expr>,
+        whens: &[WhenClause],
+        else_branch: Option<&Stmt>,
+    ) {
+        self.write("case");
+        if let Some(subject) = subject {
+            self.write(" ");
+            self.without_do_blocks(|p| p.print_expr(subject));
+        }
+        self.newline();
+        for when in whens {
+            let source = self.source;
+            let inline = single_expression(&when.body).filter(|_| {
+                written_on_one_line(source, when.span) && !span_has_comment(source, when.span)
+            });
+            if inline.is_some_and(|value| {
+                self.try_single_line_within(MAX_LINE_LENGTH, |p| {
+                    p.print_when_head(&when.patterns);
+                    p.write(" then ");
+                    p.print_expr(value);
+                })
+            }) {
+                self.newline();
+            } else {
+                self.print_when_head(&when.patterns);
+                self.newline();
+                self.print_block_or_stmt(&when.body);
+            }
+        }
+        if let Some(else_stmt) = else_branch {
+            let source = self.source;
+            let inline = single_expression(else_stmt).filter(|_| {
+                else_on_body_line(source, else_stmt.span)
+                    && !span_has_comment(source, else_stmt.span)
+            });
+            if inline.is_some_and(|value| {
+                self.try_single_line_within(MAX_LINE_LENGTH, |p| {
+                    p.write("else ");
+                    p.print_expr(value);
+                })
+            }) {
+                self.newline();
+            } else {
+                self.write("else");
+                self.newline();
+                self.print_block_or_stmt(else_stmt);
+            }
+        }
+        self.write("end");
+        self.newline();
+    }
+
+    fn print_when_head(&mut self, patterns: &[Expr]) {
+        self.write("when ");
+        for (i, pattern) in patterns.iter().enumerate() {
+            if i > 0 {
+                self.write(", ");
+            }
+            self.without_do_blocks(|p| p.print_expr(pattern));
         }
     }
 
@@ -1609,4 +1685,41 @@ fn invariant_call(invariant: &crate::ast::stmt::InvariantDecl) -> Stmt {
         span,
     );
     Stmt::new(StmtKind::Expression(call), span, None)
+}
+
+/// The one expression a `when`/`else` body holds, if that is all it holds.
+fn single_expression(body: &Stmt) -> Option<&Expr> {
+    match &body.kind {
+        StmtKind::Block(stmts) if stmts.len() == 1 => match &stmts[0].kind {
+            StmtKind::Expression(expr) => Some(expr),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether the source of `span` holds a `#` comment (a `#` outside a string
+/// literal, `#{` excepted, counts: the check errs towards the block form).
+fn span_has_comment(source: &str, span: crate::span::Span) -> bool {
+    let end = span.end_usize().min(source.len());
+    let start = span.start_usize().min(end);
+    let text = &source[start..end];
+    text.match_indices('#')
+        .any(|(i, _)| !text[i + 1..].starts_with('{'))
+}
+
+/// Whether the source of `span` (a `when` and its body) is on one line.
+fn written_on_one_line(source: &str, span: crate::span::Span) -> bool {
+    let end = span.end_usize().min(source.len());
+    let start = span.start_usize().min(end);
+    !source[start..end].contains('\n')
+}
+
+/// Whether an `else` body starting at `span` follows its `else` on that line.
+fn else_on_body_line(source: &str, span: crate::span::Span) -> bool {
+    let start = span.start_usize().min(source.len());
+    let line_start = source[..start].rfind('\n').map_or(0, |i| i + 1);
+    let before = source[line_start..start].trim_start();
+    before.starts_with("else")
+        && !before["else".len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::ast::stmt::{CatchClause, FunctionDecl, ImportDecl, StmtKind};
+use crate::ast::stmt::{CatchClause, FunctionDecl, ImportDecl, StmtKind, WhenClause};
 use crate::ast::Stmt;
 use crate::error::CompileError;
 
@@ -128,6 +128,13 @@ impl Compiler {
                 else_branch,
             } => {
                 self.compile_if_stmt(condition, then_branch, else_branch.as_deref(), true, line)?;
+            }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                self.compile_case(subject.as_ref(), whens, else_branch.as_deref(), false, line)?;
             }
             StmtKind::While { condition, body } => {
                 self.compile_while(condition, body, line)?;
@@ -362,6 +369,92 @@ impl Compiler {
         } else {
             self.patch_jump(then_jump);
         }
+        Ok(())
+    }
+
+    /// `case`: the subject is evaluated once into a hidden local; each `when`
+    /// tests its values in order and runs its body on the first match
+    /// (`CaseEq`, or bounds for a range written there), else falls to the
+    /// next `when`, then the `else`. Without a subject a `when` value is a
+    /// condition. In tail position every body is a tail (each one returns).
+    fn compile_case(
+        &mut self,
+        subject: Option<&crate::ast::Expr>,
+        whens: &[WhenClause],
+        else_branch: Option<&Stmt>,
+        tail: bool,
+        line: usize,
+    ) -> CompileResult<()> {
+        self.begin_scope();
+        let slot = match subject {
+            Some(subject) => {
+                self.compile_expr(subject)?;
+                self.add_local(String::new(), false);
+                Some((self.locals.len() - 1) as u16)
+            }
+            None => None,
+        };
+
+        let mut end_jumps = Vec::new();
+        for when in whens {
+            let when_line = when.span.line as usize;
+            let mut to_body = Vec::new();
+            let mut to_next_when = Vec::new();
+            for (i, pattern) in when.patterns.iter().enumerate() {
+                // Jumps taken when this value does not match, before its test
+                // has left a bool: they land where the next value is tested.
+                let mut missed = Vec::new();
+                match (slot, case_range_bounds(pattern)) {
+                    (None, _) => self.compile_expr(pattern)?,
+                    (Some(slot), Some((low, high, exclusive))) => {
+                        self.compile_expr(low)?;
+                        self.emit(Op::GetLocal(slot), when_line);
+                        self.emit(Op::LessEqual, when_line);
+                        missed.push(self.emit_jump(Op::JumpIfFalse(0), when_line));
+                        self.emit(Op::GetLocal(slot), when_line);
+                        self.compile_expr(high)?;
+                        self.emit(if exclusive { Op::Less } else { Op::LessEqual }, when_line);
+                    }
+                    (Some(slot), None) => {
+                        self.emit(Op::GetLocal(slot), when_line);
+                        self.compile_expr(pattern)?;
+                        self.emit(Op::CaseEq, when_line);
+                    }
+                }
+                if i + 1 == when.patterns.len() {
+                    to_next_when.push(self.emit_jump(Op::JumpIfFalse(0), when_line));
+                    to_next_when.extend(missed);
+                } else {
+                    to_body.push(self.emit_jump(Op::JumpIfTrue(0), when_line));
+                    for jump in missed {
+                        self.patch_jump(jump);
+                    }
+                }
+            }
+            for jump in to_body {
+                self.patch_jump(jump);
+            }
+            if tail {
+                self.compile_tail_stmt(&when.body)?;
+            } else {
+                self.compile_stmt(&when.body)?;
+            }
+            end_jumps.push(self.emit_jump(Op::Jump(0), when_line));
+            for jump in to_next_when {
+                self.patch_jump(jump);
+            }
+        }
+        if let Some(else_stmt) = else_branch {
+            if tail {
+                self.compile_tail_stmt(else_stmt)?;
+            } else {
+                self.compile_stmt(else_stmt)?;
+            }
+        }
+        for jump in end_jumps {
+            self.patch_jump(jump);
+        }
+        self.end_scope(line);
         Ok(())
     }
 
@@ -853,6 +946,13 @@ impl Compiler {
             } => {
                 self.compile_tail_if(condition, then_branch, else_branch.as_deref(), true, line)?;
             }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                self.compile_case(subject.as_ref(), whens, else_branch.as_deref(), true, line)?;
+            }
             // The try body and each catch clause end in an explicit `return`,
             // which already leaves through the handlers and runs `finally`.
             StmtKind::Try {
@@ -904,6 +1004,28 @@ impl Compiler {
     }
 }
 
+/// The bounds of a range written after `when` (`1..5`, `"a"..."m"`, in
+/// parentheses or not), and whether it leaves its end out.
+fn case_range_bounds(
+    pattern: &crate::ast::Expr,
+) -> Option<(&crate::ast::Expr, &crate::ast::Expr, bool)> {
+    use crate::ast::expr::{BinaryOp, ExprKind};
+    match &pattern.kind {
+        ExprKind::Grouping(inner) => case_range_bounds(inner),
+        ExprKind::Binary {
+            left,
+            operator: BinaryOp::Range,
+            right,
+        } => Some((left, right, false)),
+        ExprKind::Binary {
+            left,
+            operator: BinaryOp::RangeExclusive,
+            right,
+        } => Some((left, right, true)),
+        _ => None,
+    }
+}
+
 /// `stmt` with the statement whose value it yields turned into a `return` of
 /// that value: an expression in tail position, through blocks, `if`/`unless`
 /// branches and nested `try`s — the shape `compile_tail_stmt` gives them.
@@ -935,6 +1057,16 @@ fn set_tail_return(stmt: &mut Stmt) {
             ..
         } => {
             set_tail_return(then_branch);
+            if let Some(other) = else_branch {
+                set_tail_return(other);
+            }
+        }
+        StmtKind::Case {
+            whens, else_branch, ..
+        } => {
+            for when in whens {
+                set_tail_return(&mut when.body);
+            }
             if let Some(other) = else_branch {
                 set_tail_return(other);
             }

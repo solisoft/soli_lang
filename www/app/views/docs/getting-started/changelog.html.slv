@@ -27,6 +27,7 @@
         </ul>
         <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code class="text-cyan-400">case</code> / <code class="text-cyan-400">when</code></strong>: the first <code class="text-cyan-400">when</code> whose value matches the subject runs &mdash; a range contains it (<code class="text-cyan-400">when 1..5</code>), a class is its class or an ancestor (<code class="text-cyan-400">when Animal</code>, <code class="text-cyan-400">when Int</code>), any other value equals it. Without a subject, the first true <code class="text-cyan-400">when</code> runs. A value, like <code class="text-cyan-400">if</code>. <a class="text-cyan-400" href="/docs/language/control-flow#section-case">Control flow</a></li>
             <li><strong class="text-white"><code class="text-cyan-400">this</code> in a block inside a static method is the class.</strong> A block in a <code class="text-cyan-400">static def</code> or a <code class="text-cyan-400">static { … }</code> body that read <code class="text-cyan-400">this</code> raised <code class="text-cyan-400">'this' outside of class</code>; it worked in the method&rsquo;s own body only.</li>
         </ul>
     </section>

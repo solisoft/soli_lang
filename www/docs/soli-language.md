@@ -809,9 +809,55 @@ return cached unless cached.nil?
 
 Optional `then` works the same as on `if`: `unless ready then wait() end`.
 
+### Case / When
+
+`case` tests one value against the values of each `when`, in order, and runs the first `when` that matches. A `when` can list several values; `then` puts a short body on the `when`'s line. With no match, the `else` runs, or nothing does.
+
+```soli
+label = case status
+when "draft", "review" then "pending"
+when "published"
+  "live"
+else
+  "other"
+end
+```
+
+What "matches" depends on the value written after `when`:
+
+- a range contains the subject: `when 1..5` (with 5), `when 0...10` (without 10);
+- a class is the subject's class or one of its ancestors: `when Animal` matches a `Dog`; `when Int`, `when String`, `when Float`, `when Array`, `when Hash` test a built-in type;
+- any other value equals it (`==`): `when nil`, `when [1, 2]`, `when "a"`.
+
+```soli
+def describe(value)
+  case value
+  when 0 then "zero"
+  when 1..9 then "a digit"
+  when Int, Float then "a number"
+  when String then "text"
+  else "something else"
+  end
+end
+```
+
+Without a subject, each `when` holds conditions and the first true one runs, a tidier `if … elsif … end`:
+
+```soli
+case
+when n < 0 then "negative"
+when n == 0 then "zero"
+else "positive"
+end
+```
+
+The subject is evaluated once; a `when`'s values only until one matches. Like `if`, a `case` is worth the last expression of the branch that ran (`nil` when none did): assign it, or end a method with it. A `return`, `next` or `break` in a `when` acts on the method or loop around the `case`.
+
+To take a value apart (an array's elements, a hash's keys) or bind names while matching, use `match` (below).
+
 ### The `then` Keyword
 
-The `then` keyword is an **optional** separator between the condition and the body of `if`, `elsif`, and `unless` statements. It improves readability, especially for single-line conditionals.
+The `then` keyword is an **optional** separator between the condition and the body of `if`, `elsif`, `unless` and `when`. It improves readability, especially for single-line conditionals.
 
 ```soli
 # Multi-line with then

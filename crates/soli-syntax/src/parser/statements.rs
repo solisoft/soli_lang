@@ -26,6 +26,8 @@ impl Parser {
             self.if_statement()
         } else if self.check(&TokenKind::Unless) {
             self.unless_statement()
+        } else if self.check(&TokenKind::Case) {
+            self.case_statement()
         } else if self.check(&TokenKind::While) {
             self.while_statement()
         } else if self.check(&TokenKind::For) {
@@ -90,6 +92,80 @@ impl Parser {
             span,
             None,
         ))
+    }
+
+    /// `case [subject] (when value[, value…] [then] body)+ [else body] end`.
+    /// A `case` followed straight by `when` has no subject; a `when` list
+    /// ends at `then` or where its last value ends.
+    pub(super) fn case_statement(&mut self) -> ParseResult<Stmt> {
+        let start_span = self.current_span();
+        self.expect(&TokenKind::Case)?;
+
+        let subject = if self.check(&TokenKind::When) {
+            None
+        } else {
+            Some(self.expression()?)
+        };
+
+        let mut whens = Vec::new();
+        while self.check(&TokenKind::When) {
+            let when_span = self.current_span();
+            self.advance();
+            let mut patterns = vec![self.expression()?];
+            while self.match_token(&TokenKind::Comma) {
+                patterns.push(self.expression()?);
+            }
+            self.match_token(&TokenKind::Then);
+            let body = self.case_branch_body()?;
+            whens.push(WhenClause {
+                patterns,
+                body,
+                span: when_span.merge(&self.previous_span()),
+            });
+        }
+        if whens.is_empty() {
+            return Err(crate::error::ParserError::unexpected_token(
+                "`when` after `case`",
+                format!("{}", self.peek().kind),
+                self.current_span(),
+            ));
+        }
+
+        let else_branch = if self.match_token(&TokenKind::Else) {
+            Some(self.case_branch_body()?)
+        } else {
+            None
+        };
+        self.expect(&TokenKind::End)?;
+
+        Ok(Stmt::new(
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            },
+            start_span.merge(&self.previous_span()),
+            None,
+        ))
+    }
+
+    /// The statements of a `when` or a `case`'s `else`, up to the next `when`,
+    /// `else` or `end` (which the caller reads).
+    fn case_branch_body(&mut self) -> ParseResult<Box<Stmt>> {
+        let start_span = self.current_span();
+        let mut statements = Vec::new();
+        while !self.check(&TokenKind::When)
+            && !self.check(&TokenKind::Else)
+            && !self.check(&TokenKind::End)
+            && !self.is_at_end()
+        {
+            statements.push(self.statement()?);
+        }
+        Ok(Box::new(Stmt::new(
+            StmtKind::Block(statements),
+            start_span.merge(&self.previous_span()),
+            None,
+        )))
     }
 
     /// Block-form `unless cond ... end`. First-class `StmtKind::Unless`
@@ -299,6 +375,7 @@ impl Parser {
                 | TokenKind::RightBrace
                 | TokenKind::Else
                 | TokenKind::Elsif
+                | TokenKind::When
                 | TokenKind::Catch
                 | TokenKind::Finally
                 | TokenKind::Eof

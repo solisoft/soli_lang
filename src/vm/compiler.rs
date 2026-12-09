@@ -1631,7 +1631,7 @@ fn stack_effect(op: Op) -> i32 {
         DefineGlobal(_) | CloseUpvalue => -1,
         // Binary arithmetic / comparison: pop 2, push 1. Unary: pop 1, push 1.
         Add | Subtract | Multiply | Divide | Modulo => -1,
-        Equal | NotEqual | Less | LessEqual | Greater | GreaterEqual => -1,
+        Equal | NotEqual | CaseEq | Less | LessEqual | Greater | GreaterEqual => -1,
         Negate | Not => 0,
         // Control flow.
         Jump(_)

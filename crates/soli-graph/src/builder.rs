@@ -1241,6 +1241,26 @@ impl GraphBuilder {
                     self.walk_stmt(e, ctx, &mut else_locals);
                 }
             }
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                if let Some(e) = subject {
+                    self.walk_expr(e, ctx, locals);
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        self.walk_expr(pattern, ctx, locals);
+                    }
+                    let mut when_locals = locals.clone();
+                    self.walk_stmt(&when.body, ctx, &mut when_locals);
+                }
+                if let Some(e) = else_branch {
+                    let mut else_locals = locals.clone();
+                    self.walk_stmt(e, ctx, &mut else_locals);
+                }
+            }
             StmtKind::While { condition, body } => {
                 self.walk_expr(condition, ctx, locals);
                 let mut nested = locals.clone();

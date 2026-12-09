@@ -9,6 +9,6 @@ pub use expr::{BinaryOp, CompoundOp, Expr, ExprKind, MatchArm, MatchPattern, Una
 pub use stmt::{
     Body, ClassDecl, ConstructorDecl, EnumDecl, EnumPayloadField, EnumVariantDecl, FieldDecl,
     FunctionDecl, ImportDecl, ImportItem, ImportSpecifier, InterfaceDecl, InterfaceMethod,
-    MethodDecl, Parameter, Program, Stmt, StmtKind, Visibility,
+    MethodDecl, Parameter, Program, Stmt, StmtKind, Visibility, WhenClause,
 };
 pub use types::{GenericType, TypeAnnotation, TypeKind};

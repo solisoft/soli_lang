@@ -515,6 +515,24 @@ fn check_stmt(
                 check_stmt(e, defined, program, diagnostics, reported);
             }
         }
+        StmtKind::Case {
+            subject,
+            whens,
+            else_branch,
+        } => {
+            if let Some(e) = subject {
+                check_expr(e, defined, program, diagnostics, reported);
+            }
+            for when in whens {
+                for pattern in &when.patterns {
+                    check_expr(pattern, defined, program, diagnostics, reported);
+                }
+                check_stmt(&when.body, defined, program, diagnostics, reported);
+            }
+            if let Some(e) = else_branch {
+                check_stmt(e, defined, program, diagnostics, reported);
+            }
+        }
         StmtKind::While { condition, body } => {
             check_expr(condition, defined, program, diagnostics, reported);
             check_stmt(body, defined, program, diagnostics, reported);
@@ -805,6 +823,24 @@ fn collect_assigned_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
         } => {
             collect_assigned_in_expr(condition, out);
             collect_assigned_in_stmt(then_branch, out);
+            if let Some(e) = else_branch {
+                collect_assigned_in_stmt(e, out);
+            }
+        }
+        StmtKind::Case {
+            subject,
+            whens,
+            else_branch,
+        } => {
+            if let Some(e) = subject {
+                collect_assigned_in_expr(e, out);
+            }
+            for when in whens {
+                for pattern in &when.patterns {
+                    collect_assigned_in_expr(pattern, out);
+                }
+                collect_assigned_in_stmt(&when.body, out);
+            }
             if let Some(e) = else_branch {
                 collect_assigned_in_stmt(e, out);
             }

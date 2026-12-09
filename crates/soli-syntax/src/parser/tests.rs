@@ -358,6 +358,67 @@ mod parser_tests {
     }
 
     #[test]
+    fn case_with_a_subject_parses_its_whens_and_else() {
+        let source = "case x\nwhen 1, 2 then \"a\"\nwhen 3\n  \"b\"\nelse\n  \"c\"\nend";
+        match parse_stmt(source) {
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                assert!(matches!(
+                    subject.map(|s| s.kind),
+                    Some(ExprKind::Variable(_))
+                ));
+                let counts: Vec<usize> = whens.iter().map(|w| w.patterns.len()).collect();
+                assert_eq!(counts, vec![2, 1]);
+                assert!(else_branch.is_some());
+            }
+            other => panic!("Expected case, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn case_straight_into_when_has_no_subject() {
+        match parse_stmt("case\nwhen a > 1 then 1\nend") {
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                assert!(subject.is_none());
+                assert_eq!(whens.len(), 1);
+                assert!(else_branch.is_none());
+            }
+            other => panic!("Expected case, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn case_is_a_value() {
+        // `x = case …` is the statement wrapped as a value, as `x = if …` is
+        match parse_stmt("x = case y\nwhen 1 then 2\nend") {
+            StmtKind::Expression(expr) => {
+                assert!(matches!(expr.kind, ExprKind::Assign { .. }), "{expr:?}");
+            }
+            other => panic!("Expected an assignment, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn case_without_a_when_is_refused() {
+        let tokens = Scanner::new("case x\nend")
+            .scan_tokens()
+            .map_err(|e| e.to_string());
+        let parsed =
+            tokens.and_then(|tokens| Parser::new(tokens).parse().map_err(|e| e.to_string()));
+        let Err(message) = parsed else {
+            panic!("`case x end` must not parse");
+        };
+        assert!(message.contains("`when` after `case`"), "{message}");
+    }
+
+    #[test]
     fn test_if_else_with_end() {
         match parse_stmt("if true end else { 1 }") {
             StmtKind::If {

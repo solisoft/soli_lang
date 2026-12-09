@@ -135,6 +135,15 @@ pub struct CatchClause {
     pub body: Box<Stmt>,
 }
 
+/// One `when` of a `case`: the values (or, in a `case` without a subject, the
+/// conditions) it tests, and the body run when one of them holds.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WhenClause {
+    pub patterns: Vec<Expr>,
+    pub body: Box<Stmt>,
+    pub span: Span,
+}
+
 /// Statement variants.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum StmtKind {
@@ -170,6 +179,17 @@ pub enum StmtKind {
     Unless {
         condition: Expr,
         then_branch: Box<Stmt>,
+        else_branch: Option<Box<Stmt>>,
+    },
+
+    /// `case subject when a, b then … else … end`: the first `when` with a
+    /// value that matches the subject runs (a range contains it, a class is
+    /// its class or an ancestor, any other value equals it). Without a
+    /// subject each `when` holds conditions, and the first true one runs.
+    /// No match and no `else`: nothing runs, and the value is `nil`.
+    Case {
+        subject: Option<Expr>,
+        whens: Vec<WhenClause>,
         else_branch: Option<Box<Stmt>>,
     },
 

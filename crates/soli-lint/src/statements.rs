@@ -64,6 +64,32 @@ impl Linter {
                 self.depth -= 1;
             }
 
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                self.depth += 1;
+                rules::smell::check_deep_nesting(self.depth, stmt.span, &mut self.diagnostics);
+                if let Some(e) = subject {
+                    self.lint_expr(e);
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        // Without a subject a `when` is a condition
+                        if subject.is_none() {
+                            rules::reflex::check_always_true(pattern, &mut self.diagnostics);
+                        }
+                        self.lint_expr(pattern);
+                    }
+                    self.lint_stmt(&when.body);
+                }
+                if let Some(else_b) = else_branch {
+                    self.lint_stmt(else_b);
+                }
+                self.depth -= 1;
+            }
+
             StmtKind::While { condition, body } => {
                 self.depth += 1;
                 rules::smell::check_deep_nesting(self.depth, stmt.span, &mut self.diagnostics);

@@ -1482,6 +1482,7 @@ fn is_try_expression(
                 crate::ast::stmt::StmtKind::Try { .. } => "try",
                 crate::ast::stmt::StmtKind::If { .. } => "if",
                 crate::ast::stmt::StmtKind::Unless { .. } => "unless",
+                crate::ast::stmt::StmtKind::Case { .. } => "case",
                 _ => return false,
             };
             rest.starts_with(keyword)

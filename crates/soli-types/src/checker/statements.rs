@@ -119,6 +119,29 @@ impl TypeChecker {
                 Ok(())
             }
 
+            StmtKind::Case {
+                subject,
+                whens,
+                else_branch,
+            } => {
+                // A `when` value is compared with the subject at run time (a
+                // range, a class or any value), and a subject-less `when` is a
+                // truthiness test: no pattern refuses a type here.
+                if let Some(e) = subject {
+                    self.check_expr(e)?;
+                }
+                for when in whens {
+                    for pattern in &when.patterns {
+                        self.check_expr(pattern)?;
+                    }
+                    self.check_stmt(&when.body)?;
+                }
+                if let Some(else_br) = else_branch {
+                    self.check_stmt(else_br)?;
+                }
+                Ok(())
+            }
+
             StmtKind::While { condition, body } => {
                 // A truthiness test, like `if`'s.
                 self.check_expr(condition)?;

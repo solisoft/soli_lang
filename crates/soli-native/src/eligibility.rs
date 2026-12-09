@@ -218,6 +218,24 @@ fn collect_bound_names(stmt: &Stmt, names: &mut HashSet<String>) {
                 collect_bound_names(other, names);
             }
         }
+        StmtKind::Case {
+            subject,
+            whens,
+            else_branch,
+        } => {
+            if let Some(e) = subject {
+                collect_assigned_names(e, names);
+            }
+            for when in whens {
+                for pattern in &when.patterns {
+                    collect_assigned_names(pattern, names);
+                }
+                collect_bound_names(&when.body, names);
+            }
+            if let Some(other) = else_branch {
+                collect_bound_names(other, names);
+            }
+        }
         StmtKind::While { condition, body } => {
             collect_assigned_names(condition, names);
             collect_bound_names(body, names);
