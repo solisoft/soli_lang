@@ -152,6 +152,27 @@ fn streaming_200_mib_keeps_the_peak_rss_growth_under_50_mib() {
         file.flush().expect("flush");
     }
     let path_str = path.display().to_string();
+
+    // The first script of the process builds the interpreter, its builtins
+    // and the VM: about 20 MiB once, more in an unoptimised build. Measured
+    // inside the first `Xml.each`, that cost failed CI at 50.1–51.2 MiB while
+    // the stream itself grows by a few MiB. A one-item document read first
+    // pays it outside the measures.
+    let warm = dir.join("warm.xml");
+    std::fs::write(&warm, format!("<catalog>{ITEM}</catalog>")).expect("write the warm-up");
+    let warm_str = warm.display().to_string();
+    run(
+        &format!(
+            r#"
+n = Xml.each({warm_str:?}, "item[@status='active']") do |node|
+  node["id"]
+end
+throw "warm-up yielded #{{n}}" unless n == 1
+"#
+        ),
+        Engine::Vm,
+    );
+
     {
         let engine = Engine::Vm;
         let each = format!(
