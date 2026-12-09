@@ -51,6 +51,37 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
+/// On macOS mimalloc tags the memory it maps with `mi_option_os_tag`, 100 by
+/// default: the number macOS names `VM_MEMORY_IOACCELERATOR`. vmmap,
+/// Instruments and memory reports then file the whole heap of a server's
+/// workers as GPU memory. 240 is `VM_MEMORY_APPLICATION_SPECIFIC_1`.
+///
+/// mimalloc reads the tag when it maps memory, and its first arena (1 GiB
+/// reserved) keeps the tag of the first allocation: `main` is too late, Rust's
+/// runtime has allocated by then. A dyld initializer of the binary runs before
+/// that; no dependency allocates from one. `MIMALLOC_OS_TAG`, when set, wins.
+#[cfg(target_os = "macos")]
+#[used]
+#[link_section = "__DATA,__mod_init_func"]
+static TAG_HEAP_MEMORY: extern "C" fn() = tag_heap_memory;
+
+#[cfg(target_os = "macos")]
+extern "C" fn tag_heap_memory() {
+    extern "C" {
+        fn mi_option_set(option: std::ffi::c_int, value: std::ffi::c_long);
+    }
+    const MI_OPTION_OS_TAG: std::ffi::c_int = 18;
+    const VM_MEMORY_APPLICATION_SPECIFIC_1: std::ffi::c_long = 240;
+    // `std::env` would allocate, mapping the first arena with the old tag.
+    // SAFETY: a NUL-terminated name; the result is only compared to null.
+    if !unsafe { libc::getenv(c"MIMALLOC_OS_TAG".as_ptr()) }.is_null() {
+        return;
+    }
+    // SAFETY: plain integers; mimalloc's options are statics, usable before
+    // its own initialization.
+    unsafe { mi_option_set(MI_OPTION_OS_TAG, VM_MEMORY_APPLICATION_SPECIFIC_1) }
+}
+
 /// Install a SIGTERM/SIGINT handler that exits via `process::exit(0)` so atexit
 /// handlers run on graceful shutdown — including the LLVM coverage profile
 /// flush used by `cargo llvm-cov`. Without this, coverage data from the

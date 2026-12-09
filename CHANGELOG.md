@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- **macOS no longer files Soli's heap as GPU memory.** mimalloc tags the memory it maps, 100 by default, the number macOS names `IOAccelerator`: vmmap, Instruments and memory reports showed a server's workers as using graphics memory. Soli now tags it 240 (`VM_MEMORY_APPLICATION_SPECIFIC_1`); `MIMALLOC_OS_TAG` still overrides it.
+
 ## [3.3.2] - 2026-12-09
 
 ### Fixed
