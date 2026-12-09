@@ -129,6 +129,13 @@ admin. `POST …/document/_jobs`, by caller:
 | `POST /_api/database` | `{"name":"shop"}` | `{"name":"shop","status":"created"}` |
 | `GET /_api/databases` | | `{"databases":["_system","shop"]}` |
 | `DELETE /_api/database/{name}` | | `204` |
+| `PUT /_api/database/{name}/rename` | `{"name":"store"}` | `{"name":"store","previous_name":"shop","status":"renamed"}`; global admin only. Taken name → `409`, unknown database → `404`, `_system` / a sharded collection → `400` (observed on main after 3.5.0) |
+
+A rename moves only the catalog: collections, indexes and documents answer
+under the new name at once, and roles, role assignments and API keys scoped to
+the database follow it. A JWT already issued with a database scope keeps the
+old name, and scripts or view queries that name the database are
+not rewritten.
 
 ## Collections
 
