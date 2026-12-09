@@ -181,6 +181,9 @@ export class SoliLiveObject extends DurableObject {
       component: request.headers.get("x-soli-live-component"),
       session: request.headers.get("x-soli-live-session"),
       room: request.headers.get("x-soli-live-room") || undefined,
+      // The mount URL's query (`data-liveview-url="/live/socket/x?id=1"`):
+      // the params of the handler's `connect`, as under `soli serve`.
+      query: new URL(request.url).search.slice(1) || undefined,
     };
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);

@@ -528,7 +528,7 @@ fn text(status: u16, body: &str) -> EdgeResponse {
 /// its storage.
 ///
 /// `input` is `{"op": "id", "component", "session", "room"?}` (the instance
-/// id alone), `{"op": "mount", "component", "session", "room"?}` or
+/// id alone), `{"op": "mount", "component", "session", "room"?, "query"?}` or
 /// `{"op": "event", "instance", "event", "params"?, "session"?}`, `instance`
 /// being what an earlier frame returned. The answer is
 /// `{"instance": {id, component, session_id, state, last_html},
@@ -557,6 +557,9 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
     // The event to run once the instance is in the registry: the client's, or
     // on a mount the synthetic `connect` `soli serve` fires so a handler can
     // seed the initial state.
+    // `connect`'s params on a mount, as `soli serve` builds them: the mount
+    // URL's query and the accepted room.
+    let mut mount_params = None;
     let (liveview_id, component, event) = match text("op").as_str() {
         // The instance a socket belongs to, by the rules `soli serve` applies:
         // `?room=` counts only for a component `live_rooms` declared. The
@@ -584,6 +587,10 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
                 crate::live::socket::liveview_instance_id(&session, &component, room.as_deref());
             let connect = crate::live::socket::get_liveview_handler(&component)
                 .map(|_| "connect".to_string());
+            mount_params = Some(crate::live::socket::connect_params(
+                input["query"].as_str(),
+                room.as_deref(),
+            ));
             (id, component, connect)
         }
         "event" => {
@@ -615,10 +622,12 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
             liveview_id: liveview_id.clone(),
             component,
             event,
-            params: input
-                .get("params")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!({})),
+            params: mount_params.unwrap_or_else(|| {
+                input
+                    .get("params")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}))
+            }),
             sender_session: input["session"].as_str().map(str::to_string),
             response_tx,
         };

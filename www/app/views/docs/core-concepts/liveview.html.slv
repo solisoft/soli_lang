@@ -260,6 +260,36 @@ live_rooms("desk", "board")   # or several</code></pre>
         </div>
     </div>
 
+    <h3 id="mount-parameters" class="text-xl font-bold text-white mb-4 mt-8">Mount parameters</h3>
+    <p class="text-gray-400 mb-6">A view that shows one record learns which from its mount URL: the query of <code class="text-cyan-400">data-liveview-url</code> is the <code class="text-cyan-400">params</code> of the <code class="text-orange-300">connect</code> event, and, when the mount joined a room, <code class="text-cyan-400">params["room"]</code> is that room. No client code needed.</p>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-html text-sm">&lt;div data-live-root data-live-room="product-sweatpants"
+     data-liveview-url="/live/socket/stock?handle=sweatpants"&gt;&lt;/div&gt;</code></pre>
+        </div>
+    </div>
+
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">app/controllers/live_controller.sl</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">def stock(event_data)
+  state = event_data["state"]
+  return state unless event_data["event"] == "connect"
+
+  params = event_data["params"]
+  handle = params["handle"].to_s
+  # A room instance is shared: make sure this visitor names the room this
+  # product's page uses, or anyone could re-point it for everyone.
+  return state unless params["room"] == "product-#{handle}"
+
+  {"handle": handle, "variants": Stock.variants(Shopify.product(handle))}
+end</code></pre>
+        </div>
+    </div>
+
+    <p class="text-gray-400 mb-6">The parameters are written by the client, like any event's: check them before use. Values are strings; a repeated key keeps its first value; <code>room</code> in the query is never a parameter (only the room the server accepted is); at most 32 parameters, keys up to 64 bytes and values up to 1024, the rest dropped.</p>
+
     <p class="text-gray-400 mb-6">Auto-connect also runs after each instant-navigation swap (the <code>soli:load</code> event of Soli&rsquo;s built-in navigation): a page reached by a link &mdash; again, or for the first time &mdash; connects its mounts, and a view whose mount left the page closes its socket. To control connection timing yourself (another client-side router, a mount added later), add <code>data-liveview-manual</code> to skip auto-connect and call <code>live()</code> by hand:</p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
@@ -306,7 +336,7 @@ router_live("counter", "live#counter");</code></pre>
         Two synthetic events are dispatched by the server in addition to user-driven directives:
     </p>
     <ul class="list-disc pl-6 text-gray-400 mb-12 space-y-2">
-        <li><code class="text-orange-300">connect</code> — fired once, immediately after the WebSocket is established and before any client events. Use it to seed initial state and (optionally) start a tick timer.</li>
+        <li><code class="text-orange-300">connect</code> — fired when a socket attaches, before any client events: each new tab or reconnect under <code>soli serve</code>, the instance's first socket on the edge. <code>params</code> holds the mount URL's query and the accepted room (<a href="#mount-parameters" class="text-cyan-400 hover:underline">Mount parameters</a>). Use it to seed initial state and (optionally) start a tick timer.</li>
         <li><code class="text-orange-300">tick</code> — fired on a recurring interval requested by the handler (see below). Use it for server-pushed updates like dashboards or live charts.</li>
     </ul>
 

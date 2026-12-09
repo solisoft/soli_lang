@@ -147,6 +147,38 @@ component's live markup and the right to drive it.
 <div data-live-root data-live-room="field-desk" data-liveview-url="/live/socket/desk"></div>
 ```
 
+### Mount parameters
+
+A view that shows one record learns which from its mount URL: the query of
+`data-liveview-url` is the `params` of the `connect` event, and, when the mount
+joined a room, `params["room"]` is that room. No client code needed.
+
+```html
+<div data-live-root data-live-room="product-sweatpants"
+     data-liveview-url="/live/socket/stock?handle=sweatpants"></div>
+```
+
+```soli
+# app/controllers/live_controller.sl
+def stock(event_data)
+  state = event_data["state"]
+  return state unless event_data["event"] == "connect"
+
+  params = event_data["params"]
+  handle = params["handle"].to_s
+  # A room instance is shared: make sure this visitor names the room this
+  # product's page uses, or anyone could re-point it for everyone.
+  return state unless params["room"] == "product-#{handle}"
+
+  {"handle": handle, "variants": Stock.variants(Shopify.product(handle))}
+end
+```
+
+The parameters are written by the client, like any event's: check them before
+use. Values are strings; a repeated key keeps its first value; `room` in the
+query is never a parameter (only the room the server accepted is); at most 32
+parameters, keys up to 64 bytes and values up to 1024, the rest dropped.
+
 Auto-connect also runs after each instant-navigation swap (the `soli:load` event of Soli's built-in navigation): a page reached by a link — again, or for the first time — connects its mounts, and a view whose mount left the page closes its socket. To control connection timing yourself (another client-side router, a mount added later), add `data-liveview-manual` to skip auto-connect and call `live()` by hand:
 
 ```html
@@ -173,7 +205,7 @@ If the client ever fails to apply a patch (lost shadow, version skew), it asks t
 
 Two synthetic events are dispatched by the server in addition to user-driven directives:
 
-- `connect` — fired once, immediately after the WebSocket is established and before any client events. Use it to seed initial state and (optionally) start a tick timer.
+- `connect` — fired when a socket attaches, before any client events: each new tab or reconnect under `soli serve`, the instance's first socket on the edge. `params` holds the mount URL's query and the accepted room ([Mount parameters](#mount-parameters)). Use it to seed initial state and (optionally) start a tick timer.
 - `tick` — fired on a recurring interval requested by the handler (see below). Use it for server-pushed updates like dashboards or live charts.
 
 ## When a handler fails

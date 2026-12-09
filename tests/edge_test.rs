@@ -157,6 +157,9 @@ const TALLY_CONTROLLER: &str = r#"def probe_tally(event_data)
   count = state["count"] || 0
   return state.merge({"count": count + 1}) if event_data["event"] == "increment"
 
+  start = event_data["params"]["start"]
+  return state.merge({"count": start.to_i, "room": event_data["params"]["room"]}) if event_data["event"] == "connect" && start
+
   state
 end
 "#;
@@ -474,6 +477,18 @@ fn boots_a_mounted_app_and_answers_requests() {
             }
             // Nothing stayed behind in the isolate.
             assert!(solilang::live::view::live_registry().get(instance["id"].as_str().unwrap()).is_none());
+
+            // `connect` gets the mount URL's query, as under `soli serve`: the
+            // worker passes it as "query". `room` in it is not a param — this
+            // component declares no rooms, so none was accepted.
+            let mounted = edge::live_frame(&serde_json::json!({
+                "op": "mount", "component": "probe_tally", "session": "sess-edge-query",
+                "query": "start=5&room=forged",
+            }));
+            assert!(mounted.get("error").is_none(), "{mounted}");
+            assert_eq!(mounted["instance"]["state"]["count"], 5, "{mounted}");
+            assert!(mounted["instance"]["state"]["room"].is_null(), "{mounted}");
+            assert!(mounted["instance"]["last_html"].as_str().unwrap().contains(r#"<span id="count">5</span>"#), "{mounted}");
 
             // Cron Triggers: the daily trigger runs both jobs declared on it, one
             // failing does not stop the other; the half-hourly one runs alone.

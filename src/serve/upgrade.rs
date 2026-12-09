@@ -177,6 +177,10 @@ pub(super) async fn handle(
                 }
                 allowed
             });
+        // What `connect` tells the handler: the mount URL's query, and the
+        // room once accepted (see `connect_params`).
+        let connect_params =
+            crate::live::socket::connect_params(req.uri().query(), room.as_deref());
 
         start_liveview_reaper();
 
@@ -208,6 +212,7 @@ pub(super) async fn handle(
             component,
             session_id,
             room,
+            connect_params,
             lv_event_tx.clone(),
         ));
 
@@ -251,6 +256,7 @@ async fn liveview_connection_loop(
     component: String,
     session_id: String,
     room: Option<String>,
+    connect_params: serde_json::Value,
     lv_event_tx: channel::Sender<LiveViewEventData>,
 ) {
     let stream = match websocket.await {
@@ -283,7 +289,7 @@ async fn liveview_connection_loop(
             liveview_id: liveview_id.clone(),
             component: component.clone(),
             event: "connect".to_string(),
-            params: serde_json::json!({}),
+            params: connect_params,
             sender_session: Some(socket_session.clone()),
             response_tx,
         });

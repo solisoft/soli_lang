@@ -200,6 +200,48 @@ fn session_handle(session_id: &str) -> String {
     out
 }
 
+/// Most query parameters a socket's `connect` event carries; the rest of the
+/// query is dropped, as is a key or a value past its length cap.
+const CONNECT_PARAMS_MAX: usize = 32;
+const CONNECT_PARAM_KEY_MAX: usize = 64;
+const CONNECT_PARAM_VALUE_MAX: usize = 1024;
+
+/// The `params` of a LiveView's synthetic `connect` event.
+///
+/// The socket URL's query (`data-liveview-url="/live/socket/stock?handle=x"`),
+/// decoded, the first value of a repeated key, `room` left out; then `room`
+/// set to the room the instance is keyed by, when one was accepted
+/// (`live_rooms`). A handler learns from it which record its mount is about,
+/// and in a room can check the room is the one that record belongs to: a room
+/// instance is shared, so a visitor must not re-point it. Client-written, like
+/// any event's params.
+pub fn connect_params(query: Option<&str>, room: Option<&str>) -> serde_json::Value {
+    let mut params = serde_json::Map::new();
+    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+        if params.len() >= CONNECT_PARAMS_MAX {
+            break;
+        }
+        let refused = key == "room"
+            || key.is_empty()
+            || key.len() > CONNECT_PARAM_KEY_MAX
+            || value.len() > CONNECT_PARAM_VALUE_MAX
+            || params.contains_key(key.as_ref());
+        if !refused {
+            params.insert(
+                key.into_owned(),
+                serde_json::Value::String(value.into_owned()),
+            );
+        }
+    }
+    if let Some(room) = room {
+        params.insert(
+            "room".to_string(),
+            serde_json::Value::String(room.to_string()),
+        );
+    }
+    serde_json::Value::Object(params)
+}
+
 /// Accept a client `mid` / `room` only when it is a short token (UUID / slug).
 pub fn sanitize_mount_id(raw: &str) -> Option<String> {
     let cleaned: String = raw
@@ -452,6 +494,36 @@ pub fn cleanup() {
 mod tests {
     use super::*;
     use crate::live::view::live_registry;
+
+    #[test]
+    fn connect_params_decode_the_query_and_leave_room_out() {
+        let params = connect_params(Some("handle=sweat%20pants&room=lobby&tag=a&tag=b&=x"), None);
+        assert_eq!(params, json!({"handle": "sweat pants", "tag": "a"}));
+    }
+
+    #[test]
+    fn connect_params_carry_the_accepted_room_only() {
+        // A `?room=` the server refused (an undeclared component) is not passed
+        // as one: the caller gives `None`, and the query's copy is dropped.
+        assert_eq!(connect_params(Some("room=lobby"), None), json!({}));
+        assert_eq!(
+            connect_params(Some("handle=x&room=forged"), Some("product-x")),
+            json!({"handle": "x", "room": "product-x"})
+        );
+        assert_eq!(connect_params(None, None), json!({}));
+    }
+
+    #[test]
+    fn connect_params_are_bounded() {
+        let many: Vec<String> = (0..40).map(|i| format!("k{i}=v")).collect();
+        let params = connect_params(Some(&many.join("&")), Some("r"));
+        // 32 from the query, then the room.
+        assert_eq!(params.as_object().map(|m| m.len()), Some(33));
+        let long_key = format!("{}=v&ok=1", "k".repeat(65));
+        assert_eq!(connect_params(Some(&long_key), None), json!({"ok": "1"}));
+        let long_value = format!("big={}&ok=1", "v".repeat(1025));
+        assert_eq!(connect_params(Some(&long_value), None), json!({"ok": "1"}));
+    }
 
     #[test]
     fn reconnect_reuses_in_flight_state() {

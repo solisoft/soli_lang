@@ -21,6 +21,10 @@
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.0.</p>
+        <h3 id="unreleased-liveview" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Live View</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">A LiveView learns what it shows from its mount URL</strong>: the query of <code class="text-cyan-400">data-liveview-url</code> (<code class="text-cyan-400">/live/socket/stock?handle=sweatpants</code>) is the <code class="text-cyan-400">params</code> of the <code class="text-cyan-400">connect</code> event, and <code class="text-cyan-400">params["room"]</code> the room the server accepted, so a handler can check a visitor did not point a shared room elsewhere. No client hook needed. Same on the edge. <a class="text-cyan-400" href="/docs/core-concepts/liveview#mount-parameters">Live View</a></li>
+        </ul>
     </section>
 
     <section id="v3-3-0" class="mb-16 scroll-mt-24">
