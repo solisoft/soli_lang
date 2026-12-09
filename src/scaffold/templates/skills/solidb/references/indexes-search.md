@@ -26,6 +26,16 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
   # "index_used":"idx_city_age"
   ```
   Without a usable index: `"access_type":"full_scan","index_used":null`.
+- **An index read past a quarter of the collection is a scan** (after
+  3.5.0, on `main`, card #1323): the planner counts the index entries
+  first and scans when they pass `max(count / 4, 1024)`, as fetching that
+  many documents one by one costs more. 200,000 rows, `b` in 100 buckets,
+  hash index on `b`: `d.b IN [0..9]` (10 %) → `index_lookup`, `d.b IN
+  [0..29]` (30 %) → `full_scan`. `state IN @s` matching 40 % of 300,000 jobs
+  went from 547 ms to 56 ms. Kept on the index: an `indexHint`, and `FOR …
+  FILTER … LIMIT n` with no SORT (the read stops at the LIMIT); EXPLAIN and
+  the run agree. Before, such a read was 1.4–2× slower than `POSITION(@s,
+  d.state)`, which no index serves — `IN` was never the thing to avoid.
 - A composite index serves leading fields fixed by `==` or `IN`, then one
   range on the next field (2.6.3+; before that only `==` on *every* field,
   so Soli's `_jobs` claim read every pending row through `idx_state`):
