@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 ### Testing
-- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists 2,666 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s.
+- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists 2,864 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s.
+- **A construct of the language without a case fails the run.** The `syntax::` tests of `tests/context_matrix_test.rs` read the constructs from the language's own source (every variant of the AST's expression, statement, operator, pattern, argument and interpolation enums, every keyword of the lexer, every template node) and fail on one that no case of the matrix uses and `tests/_context_matrix/uncovered.txt` does not list with a reason; a listed construct that a case now uses fails too, until its line goes. Covering what had no case found three bugs: a block expression is worth its first statement (#1331), a hash comprehension does not evaluate its key (#1332), a top-level constant of an app file is nil in a view (#1333).
 
 ## [3.3.2] - 2026-12-09
 

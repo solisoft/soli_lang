@@ -23,7 +23,8 @@
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.2.</p>
         <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
-            <li><strong class="text-white">Each case of the language test matrix is its own test.</strong> The matrix of v3.3.2 now lists 2,666 tests by name, one per case and place (script, spec, <code class="text-cyan-400">soli serve</code>, <code class="text-cyan-400">soli serve --dev</code>, views), so a failure says which case broke where, and one case can be run alone in every place.</li>
+            <li><strong class="text-white">Each case of the language test matrix is its own test.</strong> The matrix of v3.3.2 now lists 2,864 tests by name, one per case and place (script, spec, <code class="text-cyan-400">soli serve</code>, <code class="text-cyan-400">soli serve --dev</code>, views), so a failure says which case broke where, and one case can be run alone in every place.</li>
+            <li><strong class="text-white">A new construct of the language cannot ship without a test.</strong> The matrix reads the list of the language&rsquo;s constructs (expressions, statements, operators, patterns, keywords, template tags) from its own source, and the run fails on one no case uses, unless a list names it with the reason it cannot be run there.</li>
         </ul>
     </section>
 

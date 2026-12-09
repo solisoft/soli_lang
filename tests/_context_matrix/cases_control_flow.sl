@@ -650,3 +650,14 @@ def break_in_a_block_runs_finally # => 2
   end
   ran
 end
+
+def match_type_test_pattern # => int 5 / text a
+  pick = fn(value) {
+    match value {
+      n: Int => "int #{n}",
+      s: String => "text #{s}",
+      _ => "other"
+    }
+  }
+  "#{pick(5)} / #{pick("a")}"
+end

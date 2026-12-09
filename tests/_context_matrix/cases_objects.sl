@@ -779,3 +779,13 @@ end
 def o_rescue_on_method # => fallback
   MxAccount.new(1).fail_plain rescue "fallback"
 end
+
+def o_new_keyword_builds_an_instance # => Tom says ...
+  cat = new MxCat("Tom")
+  cat.describe
+end
+
+def o_extends_and_a_void_method # => animal:[null]:
+  cat = MxCat.new("Tom")
+  "#{cat.kind}:[#{cat.purr}]:"
+end
