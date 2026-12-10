@@ -46,6 +46,7 @@
         <a href="/docs">Docs</a>
         <a href="/playground">Playground</a>
         <a href="#benchmarks">Benchmarks</a>
+        <a href="/docs/getting-started/changelog">Changelog</a>
         <a href="/docs/blog">Blog</a>
       </nav>
       <div class="nav-actions">
@@ -60,6 +61,7 @@
       <a href="/docs" onclick="closeHomeMenu()">Docs</a>
       <a href="/playground" onclick="closeHomeMenu()">Playground</a>
       <a href="#benchmarks" onclick="closeHomeMenu()">Benchmarks</a>
+      <a href="/docs/getting-started/changelog" onclick="closeHomeMenu()">Changelog</a>
       <a href="/docs/blog" onclick="closeHomeMenu()">Blog</a>
       <a href="/ai" onclick="closeHomeMenu()">Built for AI</a>
       <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener">GitHub</a>
