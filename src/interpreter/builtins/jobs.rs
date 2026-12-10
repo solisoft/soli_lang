@@ -24,7 +24,8 @@ use crate::interpreter::value_json::json_to_value_or_null;
 use std::cell::RefCell;
 
 /// The options of `Job.enqueue` and its `_in` / `_at` forms.
-const JOB_OPTIONS: &str = "queue:String priority:Int max_retries:Int run_at:String";
+const JOB_OPTIONS: &str =
+    "queue:String priority:Int max_retries:Int run_at:String concurrency_key:String";
 /// The options of `Webhook.enqueue` and its `_in` / `_at` forms.
 const WEBHOOK_OPTIONS: &str =
     "queue:String priority:Int max_retries:Int run_at:String secret:String headers:Hash";
@@ -343,6 +344,11 @@ pub(crate) fn enqueue_doc(
     what: &str,
 ) -> Result<Value, String> {
     doc.apply_opts(opts);
+    if doc.concurrency_key.is_some() && crate::jobs::queues::routes() {
+        return Err(format!(
+            "{what} failed: concurrency_key is not available on the edge (Cloudflare Queues)"
+        ));
+    }
     super::job_log::record(&doc);
     let id = if crate::jobs::queues::routes() {
         crate::jobs::queues::enqueue(&doc)

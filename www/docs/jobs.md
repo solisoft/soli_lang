@@ -49,6 +49,7 @@ Every enqueue helper (`perform_later`, `perform_in`, `perform_at`) takes the sam
 | `queue`       | String | Queue name (defaults to `SOLI_JOBS_DEFAULT_QUEUE`) |
 | `priority`    | Int    | Higher executes first                              |
 | `max_retries` | Int    | Retry budget (defaults to `SOLI_JOBS_MAX_RETRIES`) |
+| `concurrency_key` | String | Jobs sharing it run one at a time ([below](#one-job-at-a-time-per-key)) |
 
 Duration strings accept `seconds`, `minutes`, `hours`, `days`, `weeks` (and the singular/abbreviated forms — `s`, `min`, `hr`, `d`, `wk`). Numeric values are interpreted as seconds.
 
@@ -291,6 +292,36 @@ instead: the HTTP runtime reads it, and its `job` runs once at the end with the
 whole text. One worker then serves every other job while answers stream.
 
 `static background: Bool = true` is still accepted for compatibility but has no effect — it described the old opt-out from running jobs on a web worker, which is now the default for every job. It can be removed from your job classes.
+
+## One Job at a Time per Key
+
+With several workers (`SOLI_JOB_WORKERS`, or several `soli jobs` processes on
+one database), two jobs run at the same time. When both rewrite the same rows
+from what they read at their start, the one that started first can finish
+last and write its older result over the newer one. Give such jobs a
+`concurrency_key`: of the jobs sharing a key, one runs at a time.
+
+```soli
+# One refresh of a customer's scores at a time; two customers in parallel.
+Job.enqueue("ScoresRefreshJob", { "customer_id": id }, { "concurrency_key": "scores:#{id}" })
+ScoresRefreshJob.perform_later({ "customer_id": id }, { "concurrency_key": "scores:#{id}" })
+```
+
+- A job claimed while another of its key runs goes back to the queue and is
+  taken again two seconds later. That wait is not counted as an attempt.
+- The key is held by the job running it, not by its worker. A job that
+  finishes, fails or is buried frees the key. So does a worker that dies: the
+  lease of its job runs out, and the next job of the key can start.
+- The key orders nothing. Two jobs waiting on one key run in the order the
+  queue claims them. A job that reads at its start still has to be enqueued
+  after the change it must see; a job already waiting serves later changes
+  too.
+- Like every lease, the key assumes a live worker renews it. A process frozen
+  past `SOLI_JOBS_LEASE_SECS` loses its job and its key, and the job can run
+  a second time beside it.
+- The locks are rows of a `_job_locks` collection on the same connection as
+  `_jobs`, one per key ever used.
+- Not on Cloudflare Workers: an enqueue with a `concurrency_key` raises there.
 
 ## On Cloudflare Workers (Queues)
 

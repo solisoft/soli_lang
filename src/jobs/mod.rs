@@ -9,6 +9,7 @@
 //! - [`claim`] — atomic claim (Postgres `SKIP LOCKED`, MySQL token-claim,
 //!   SQLite write-lock, SoliDB `If-Match` CAS) so several processes can poll one
 //!   queue safely.
+//! - [`limit`] — one running job per `concurrency_key`.
 //! - [`scheduler`] — cron evaluation and single-winner firing.
 //! - [`engine`] — the poller thread, retry/backoff, and the native webhook job.
 //! - [`queues`] — the edge build's Cloudflare Queues: enqueue as a message,
@@ -17,6 +18,7 @@
 pub mod claim;
 pub mod edge_cron;
 pub mod engine;
+pub mod limit;
 pub mod push;
 pub mod queues;
 pub mod scheduler;
@@ -126,6 +128,9 @@ pub struct JobDoc {
     /// it (an OTLP span link, not a parent: the job may run much later).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub traceparent: Option<String>,
+    /// Jobs sharing a key run one at a time ([`limit`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency_key: Option<String>,
 }
 
 impl JobDoc {
@@ -158,11 +163,12 @@ impl JobDoc {
             webhook: None,
             tenant: crate::db::tenancy::current(),
             traceparent: crate::serve::otel_propagation::current_traceparent(),
+            concurrency_key: None,
         }
     }
 
     /// Apply the pass-through option keys shared by every enqueue entry point
-    /// (`priority`, `max_retries`, `run_at`). Unknown keys are ignored so the
+    /// (`priority`, `max_retries`, `run_at`, `concurrency_key`). Unknown keys are ignored so the
     /// public option hash stays forward-compatible.
     pub fn apply_opts(&mut self, opts: &serde_json::Value) {
         if let Some(map) = opts.as_object() {
@@ -171,6 +177,9 @@ impl JobDoc {
             }
             if let Some(r) = map.get("max_retries").and_then(|v| v.as_i64()) {
                 self.max_retries = r.max(0);
+            }
+            if let Some(key) = map.get("concurrency_key").and_then(|v| v.as_str()) {
+                self.concurrency_key = Some(key.to_string()).filter(|k| !k.is_empty());
             }
             if let Some(s) = map.get("run_at").and_then(|v| v.as_str()) {
                 self.run_at = s.to_string();

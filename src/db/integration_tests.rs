@@ -333,3 +333,134 @@ fn model_counter_increments_survive_concurrency() {
         );
     });
 }
+
+/// Due jobs of one `concurrency_key`, claimed: what the poller holds before
+/// it asks for the key.
+fn claimed_with_key(key: &str, count: usize) -> Vec<crate::jobs::JobDoc> {
+    for _ in 0..count {
+        let mut job = crate::jobs::JobDoc::new(
+            "ScoresJob",
+            serde_json::json!({}),
+            "default",
+            crate::jobs::now_iso(),
+        );
+        job.apply_opts(&serde_json::json!({ "concurrency_key": key }));
+        crate::jobs::store::enqueue(&job).expect("enqueue");
+    }
+    let claimed = crate::jobs::claim::claim(count).expect("claim");
+    assert_eq!(claimed.len(), count);
+    assert!(claimed
+        .iter()
+        .all(|job| job.concurrency_key.as_deref() == Some(key)));
+    claimed
+}
+
+#[test]
+fn jobs_sharing_a_concurrency_key_run_one_at_a_time() {
+    use crate::jobs::{limit, store, JobState};
+    with_sqlite("jobs-concurrency", || {
+        let jobs = claimed_with_key("scores:acme", 2);
+        let (first, second) = (&jobs[0], &jobs[1]);
+
+        assert!(limit::acquire(first).expect("first"), "a free key is taken");
+        assert!(
+            !limit::acquire(second).expect("second"),
+            "the key is held by a running job"
+        );
+        assert!(
+            limit::acquire(first).expect("again"),
+            "a job taken back after its worker died holds its key still"
+        );
+        let other = claimed_with_key("scores:globex", 1);
+        assert!(
+            limit::acquire(&other[0]).expect("other key"),
+            "another key runs beside it"
+        );
+
+        limit::defer(second).expect("defer");
+        let waiting = store::get(&second.key).expect("get").expect("row");
+        assert_eq!(waiting.state, JobState::Pending);
+        assert!(
+            waiting.run_at > crate::jobs::now_iso(),
+            "{}",
+            waiting.run_at
+        );
+        assert_eq!(waiting.attempts, 0, "the wait is not an attempt");
+        assert!(waiting.locked_by.is_none() && waiting.locked_until.is_none());
+        assert!(
+            crate::jobs::claim::claim(5).expect("claim").is_empty(),
+            "not due before its wait is over"
+        );
+
+        // The holder ends: the waiting job takes the key once due.
+        store::complete(&first.key).expect("complete");
+        crate::db::sql::update(
+            "_jobs",
+            &second.key,
+            serde_json::json!({ "run_at": crate::jobs::now_iso() }),
+            true,
+        )
+        .expect("make due");
+        let again = crate::jobs::claim::claim(5).expect("claim again");
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].attempts, 1);
+        assert!(limit::acquire(&again[0]).expect("after the holder"));
+        assert!(
+            !limit::acquire(first).expect("done"),
+            "the key moved: the old holder may not take it back"
+        );
+    });
+}
+
+#[test]
+fn a_concurrency_key_is_freed_by_a_holder_whose_lease_ran_out() {
+    use crate::jobs::limit;
+    with_sqlite("jobs-concurrency-lease", || {
+        let jobs = claimed_with_key("risks:acme", 2);
+        assert!(limit::acquire(&jobs[0]).expect("first"));
+        assert!(!limit::acquire(&jobs[1]).expect("held"));
+
+        // Its worker died: no one renews the lease.
+        let past = crate::jobs::iso_from_unix(crate::jobs::unix_now() - 60);
+        crate::db::sql::update(
+            "_jobs",
+            &jobs[0].key,
+            serde_json::json!({ "locked_until": past }),
+            true,
+        )
+        .expect("expire");
+        assert!(limit::acquire(&jobs[1]).expect("freed"));
+    });
+}
+
+/// Several pollers asking at once for a key nobody holds yet: one wins,
+/// on the insert that creates the lock row and on the swap that moves it.
+#[test]
+fn one_of_many_pollers_racing_for_a_key_wins_it() {
+    use crate::jobs::limit;
+    const POLLERS: usize = 6;
+    with_sqlite("jobs-concurrency-race", || {
+        for round in 0..3 {
+            let key = format!("race:{round}");
+            if round > 0 {
+                // A lock row already there, its holder ended: the swap path.
+                let ended = &claimed_with_key(&key, 1)[0];
+                assert!(limit::acquire(ended).expect("seed the lock"));
+                crate::jobs::store::complete(&ended.key).expect("complete");
+            }
+            let jobs = claimed_with_key(&key, POLLERS);
+            let won = std::sync::atomic::AtomicUsize::new(0);
+            std::thread::scope(|scope| {
+                for job in &jobs {
+                    let won = &won;
+                    scope.spawn(move || {
+                        if limit::acquire(job).expect("acquire") {
+                            won.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                }
+            });
+            assert_eq!(won.into_inner(), 1, "round {round}");
+        }
+    });
+}

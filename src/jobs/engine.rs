@@ -696,6 +696,9 @@ fn dispatch_due() -> Result<(), String> {
     }
     let jobs = super::claim::claim(slots)?;
     for job in jobs {
+        if !may_run(&job) {
+            continue;
+        }
         if job.handler == WEBHOOK_HANDLER {
             // Pure HTTP, so no interpreter is needed — but it must not run *on
             // the poller*. A black-holed host made one tick block for the whole
@@ -713,6 +716,29 @@ fn dispatch_due() -> Result<(), String> {
         dispatch_to_pool(job);
     }
     Ok(())
+}
+
+/// Whether a claimed job may run now: another job of its `concurrency_key`
+/// running here or in another process sends it back to the queue. A lock the
+/// store could not answer for releases the claim, so the job is taken again
+/// on a later tick rather than run unguarded.
+fn may_run(job: &JobDoc) -> bool {
+    match super::limit::acquire(job) {
+        Ok(true) => true,
+        Ok(false) => {
+            if let Err(e) = super::limit::defer(job) {
+                eprintln!("[jobs] could not put back {}: {e}", job.key);
+            }
+            false
+        }
+        Err(e) => {
+            eprintln!("[jobs] concurrency lock of {}: {e}", job.key);
+            if let Err(e) = release(job) {
+                eprintln!("[jobs] failed to release {}: {e}", job.key);
+            }
+            false
+        }
+    }
 }
 
 /// Deliver one webhook off the poller thread. Holds a worker slot for its

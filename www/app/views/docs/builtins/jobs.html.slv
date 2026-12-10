@@ -91,7 +91,7 @@ end</code></pre>
                     </tbody>
                 </table>
             </div>
-            <p class="text-gray-400 mt-4 text-sm">The trailing <code class="text-amber-400">queue_or_opts</code> argument is either a queue-name string or an options hash <code class="text-amber-400">{ queue, priority, max_retries }</code> — <code class="text-amber-400">priority</code> is an Int and higher runs first.</p>
+            <p class="text-gray-400 mt-4 text-sm">The trailing <code class="text-amber-400">queue_or_opts</code> argument is either a queue-name string or an options hash <code class="text-amber-400">{ queue, priority, max_retries, concurrency_key }</code> — <code class="text-amber-400">priority</code> is an Int and higher runs first; jobs sharing a <a href="#section-concurrency" class="text-amber-400 hover:text-amber-300"><code class="text-amber-400">concurrency_key</code></a> run one at a time.</p>
             <pre data-filename="Examples" class="mt-4"><code class="language-soli text-sm">WelcomeEmailJob.perform_later({ "user_id": 42 })        # Default queue
 WelcomeEmailJob.perform_in("5 minutes", { "user_id": 42 })
 WelcomeEmailJob.perform_at("2026-05-01T08:00:00Z", { "user_id": 42 })
@@ -110,7 +110,7 @@ WelcomeEmailJob.perform_later({ "user_id": 42 }, { "queue": "mailers", "priority
                 <a href="#def-job-enqueue" class="group flex items-center gap-2 mb-3">
                     <code class="text-lg font-mono text-amber-400">Job.enqueue(handler, args, queue_or_opts?)</code>
                 </a>
-                <p class="text-gray-400 mb-3">Enqueue a job by handler name. Returns the job id. The trailing argument is a queue-name string or an options hash <code class="text-amber-400">{ queue, priority, max_retries }</code> (higher <code class="text-amber-400">priority</code> runs first).</p>
+                <p class="text-gray-400 mb-3">Enqueue a job by handler name. Returns the job id. The trailing argument is a queue-name string or an options hash <code class="text-amber-400">{ queue, priority, max_retries, concurrency_key }</code> (higher <code class="text-amber-400">priority</code> runs first).</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">job_id = Job.enqueue("WelcomeEmailJob", { "user_id": 42 })
 Job.enqueue("WelcomeEmailJob", { "user_id": 42 }, { "queue": "mailers", "priority": 10 })</code></pre>
             </div>
@@ -518,6 +518,25 @@ end</code></pre>
                 <p class="text-amber-200 text-sm"><span class="font-semibold">At-least-once semantics.</span> A job that outlives its lease (longer than <code class="text-amber-300">SOLI_JOBS_LEASE_SECS</code> without a heartbeat — a hard-frozen process, say) can be reclaimed and run again elsewhere. Write handlers to be idempotent, and raise the lease for long jobs.</p>
             </div>
             <p class="text-gray-400 mt-4 text-sm"><code class="text-amber-400">static background: Bool = true</code> is still accepted but has <strong class="text-white">no effect</strong> — it described the old opt-out from running jobs on a web worker, which is now the default for every job. It can be removed from your job classes.</p>
+        </div>
+    </section>
+
+    <!-- One Job at a Time per Key -->
+    <section id="section-concurrency" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4">One Job at a Time per Key</h2>
+        <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+            <p class="text-gray-400 mb-3">With several workers (<code class="text-amber-400">SOLI_JOB_WORKERS</code>, or several <code class="text-amber-400">soli jobs</code> processes on one database), two jobs run at the same time. When both rewrite the same rows from what they read at their start, the one that started first can finish last and write its older result over the newer one. Give such jobs a <code class="text-amber-400">concurrency_key</code>: of the jobs sharing a key, one runs at a time.</p>
+            <pre data-filename="Examples"><code class="language-soli text-sm"># One refresh of a customer's scores at a time; two customers in parallel.
+Job.enqueue("ScoresRefreshJob", { "customer_id": id }, { "concurrency_key": "scores:#{id}" })
+ScoresRefreshJob.perform_later({ "customer_id": id }, { "concurrency_key": "scores:#{id}" })</code></pre>
+            <ul class="text-gray-400 mt-4 text-sm space-y-2 list-disc pl-5">
+                <li>A job claimed while another of its key runs goes back to the queue and is taken again two seconds later. That wait is not counted as an attempt.</li>
+                <li>The key is held by the job running it, not by its worker. A job that finishes, fails or is buried frees the key. So does a worker that dies: the lease of its job runs out, and the next job of the key can start.</li>
+                <li>The key orders nothing. Two jobs waiting on one key run in the order the queue claims them. A job that reads at its start still has to be enqueued after the change it must see; a job already waiting serves later changes too.</li>
+                <li>Like every lease, the key assumes a live worker renews it. A process frozen past <code class="text-amber-400">SOLI_JOBS_LEASE_SECS</code> loses its job and its key, and the job can run a second time beside it.</li>
+                <li>The locks are rows of a <code class="text-amber-400">_job_locks</code> collection on the same connection as <code class="text-amber-400">_jobs</code>, one per key ever used.</li>
+                <li>Not on Cloudflare Workers: an enqueue with a <code class="text-amber-400">concurrency_key</code> raises there.</li>
+            </ul>
         </div>
     </section>
 
