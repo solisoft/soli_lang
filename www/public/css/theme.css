@@ -59,8 +59,21 @@ html[data-theme="light"] .prose-docs tbody tr:hover { background: #fafafa; }
 html[data-theme="light"] :not(pre) > code:not([class*="bg-"]) { background: #f4f4f5; color: #c2410c; border-color: #e4e4e7; }
 html[data-theme="light"] .toc { border-color: #e4e4e7 !important; }
 html[data-theme="light"] .toc a { color: #71717a; }
+html[data-theme="light"] .toc a.toc-sub { color: #8a8a93; }
 html[data-theme="light"] .toc a:hover { color: #09090b; }
 html[data-theme="light"] .toc a.is-current { color: #c2410c; }
+html[data-theme="light"] .docs-toc-eyebrow { color: #ea580c; }
+html[data-theme="light"] .docs-toc-actions { border-top-color: #e4e4e7; }
+html[data-theme="light"] .docs-toc-action { color: #71717a; }
+html[data-theme="light"] .docs-toc-action:hover { color: #09090b; }
+html[data-theme="light"] .docs-crumb .crumb-section { color: #c2410c; background: rgba(249, 115, 22, 0.1); border-color: rgba(234, 88, 12, 0.25); }
+html[data-theme="light"] .docs-crumb .crumb-current { color: #09090b; }
+html[data-theme="light"] .docs-mobile-toc { background: #ffffff; border-color: #e4e4e7; }
+html[data-theme="light"] .docs-mobile-toc-summary { color: #c2410c; }
+html[data-theme="light"] .docs-mobile-toc-list { border-top-color: #e4e4e7; }
+html[data-theme="light"] .docs-mobile-toc-list a { color: #52525b; }
+html[data-theme="light"] .docs-mobile-toc-list a:hover { color: #09090b; }
+html[data-theme="light"] .prose-docs div[class*="rounded"][class*="border"] > table { background: #ffffff; }
 html[data-theme="light"] aside p.font-mono { color: #71717a; }
 
 /* Gradient headline text: readable stops on light paper */

@@ -87,3 +87,106 @@ def changelog_anchor_script(releases: Array, page: Int) -> String
     " if (id && pages[id] && pages[id] !== " + str(page) + " && !document.getElementById(id)) {" +
     " location.replace('?page=' + pages[id] + '#' + id); } })();</script>\n"
 end
+
+# Strip HTML tags and collapse whitespace into clean display text.
+def changelog_strip_tags(html: String) -> String
+  parts = html.split("<")
+  out = parts[0]
+  i = 1
+  while i < parts.length
+    piece = parts[i]
+    gt = piece.index_of(">")
+    if !gt.nil? && gt >= 0
+      out = out + piece.substring(gt + 1, piece.length)
+    end
+    i = i + 1
+  end
+  out.replace("\n", " ").replace("\r", " ").replace("  ", " ").replace("  ", " ").trim
+end
+
+# Extract metadata and top highlights from a single changelog <section> HTML string.
+def changelog_extract_card(section_html: String, id: String, version: String, is_unreleased: Bool) -> Hash
+  date = is_unreleased ? "On main" : ""
+  if !is_unreleased
+    dash_parts = section_html.split("&mdash;")
+    if dash_parts.length > 1
+      span_end = dash_parts[1].split("</span>")
+      date = changelog_strip_tags(span_end[0])
+    end
+  end
+
+  summary = ""
+  p_parts = section_html.split("<p ")
+  if p_parts.length > 1
+    p_inner = p_parts[1].split("</p>")[0]
+    gt = p_inner.index_of(">")
+    if !gt.nil? && gt >= 0
+      summary = changelog_strip_tags(p_inner.substring(gt + 1, p_inner.length))
+    end
+  end
+
+  highlights = []
+  li_parts = section_html.split("<li><strong")
+  j = 1
+  while j < li_parts.length && highlights.length < 3
+    strong_chunk = li_parts[j].split("</strong>")[0]
+    gt = strong_chunk.index_of(">")
+    if !gt.nil? && gt >= 0
+      text = changelog_strip_tags(strong_chunk.substring(gt + 1, strong_chunk.length))
+      if text.length > 0
+        # Trim trailing punctuation like ":" or ","
+        last_ch = text.substring(text.length - 1, text.length)
+        if last_ch == ":" || last_ch == ","
+          text = text.substring(0, text.length - 1)
+        end
+        highlights.push(text)
+      end
+    end
+    j = j + 1
+  end
+
+  {
+    "id": id,
+    "version": version,
+    "date": date,
+    "summary": summary,
+    "highlights": highlights,
+    "href": "/docs/getting-started/changelog#" + id,
+    "is_unreleased": is_unreleased
+  }
+end
+
+# Recent changelog entries (Unreleased + latest `limit` tagged releases) for the home page.
+def changelog_recent_entries(limit: Int) -> Array
+  path = "app/views/docs/getting-started/changelog.html.slv"
+  path = "www/app/views/docs/getting-started/changelog.html.slv" unless File.exists(path)
+  return [] unless File.exists(path)
+
+  # Only need the top portion of the file (Unreleased + latest releases)
+  raw = File.read(path)
+  slice_len = raw.length
+  slice_len = 80000 if slice_len > 80000
+  head = raw.substring(0, slice_len)
+
+  entries = []
+
+  unreleased_marker = "    <section id=\"unreleased\""
+  u_parts = head.split(unreleased_marker)
+  if u_parts.length > 1
+    u_body = u_parts[1].split(changelog_section_end())[0]
+    entries.push(changelog_extract_card(u_body, "unreleased", "Unreleased", true))
+  end
+
+  rel_chunks = head.split(changelog_release_marker())
+  idx = 1
+  while idx < rel_chunks.length && idx <= limit
+    chunk = rel_chunks[idx]
+    id = "v" + chunk.split("\"")[0]
+    version = id.replace("-", ".")
+    body = chunk.split(changelog_section_end())[0]
+    entries.push(changelog_extract_card(body, id, version, false))
+    idx = idx + 1
+  end
+
+  entries
+end

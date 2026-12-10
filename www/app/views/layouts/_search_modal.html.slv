@@ -36,9 +36,24 @@
     transition: background 0.15s ease, border-color 0.15s ease;
     text-decoration: none;
 }
-#searchModal .search-result-item:hover {
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(249, 115, 22, 0.25);
+#searchModal .search-result-item:hover,
+#searchModal .search-result-item.is-active {
+    background: rgba(249, 115, 22, 0.08);
+    border-color: rgba(249, 115, 22, 0.35);
+}
+#searchModal .search-footer {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 0.74rem;
+    color: #71717a;
+}
+#searchModal .search-footer span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }
 html[data-theme="light"] #searchModal .search-dialog {
     background: #ffffff;
@@ -46,6 +61,7 @@ html[data-theme="light"] #searchModal .search-dialog {
     box-shadow: 0 24px 64px -12px rgba(9, 9, 11, 0.22);
 }
 html[data-theme="light"] #searchModal .search-header { border-bottom-color: #e4e4e7; }
+html[data-theme="light"] #searchModal .search-footer { border-top-color: #e4e4e7; color: #71717a; }
 html[data-theme="light"] #searchInput {
     background-color: #f4f4f5 !important;
     color: #09090b !important;
@@ -56,9 +72,10 @@ html[data-theme="light"] #searchModal .search-kbd {
     border-color: #d4d4d8;
     color: #52525b;
 }
-html[data-theme="light"] #searchModal .search-result-item:hover {
-    background: #f4f4f5;
-    border-color: rgba(234, 88, 12, 0.28);
+html[data-theme="light"] #searchModal .search-result-item:hover,
+html[data-theme="light"] #searchModal .search-result-item.is-active {
+    background: #fff7ed;
+    border-color: rgba(234, 88, 12, 0.35);
 }
 </style>
 
@@ -72,8 +89,13 @@ html[data-theme="light"] #searchModal .search-result-item:hover {
             <input type="text" id="searchInput" class="flex-1 outline-none px-4 py-2.5 transition-all text-base" placeholder="Search documentation, builtins, guides..." oninput="handleSearch(this.value)" autocomplete="off" spellcheck="false">
             <kbd class="search-kbd px-2 py-1 text-xs rounded-md flex-shrink-0">ESC</kbd>
         </div>
-        <div id="searchResults" class="overflow-y-auto p-2" style="max-height: calc(100vh - 180px);">
+        <div id="searchResults" class="overflow-y-auto p-2" style="max-height: calc(100vh - 230px);">
             <div class="text-center py-8 text-sm text-gray-500">Type to search docs, language syntax, builtins &amp; blog&hellip;</div>
+        </div>
+        <div class="search-footer">
+            <span><kbd class="search-kbd px-1.5 py-0.5 text-[10px] rounded">&uarr;</kbd><kbd class="search-kbd px-1.5 py-0.5 text-[10px] rounded">&darr;</kbd> Navigate</span>
+            <span><kbd class="search-kbd px-1.5 py-0.5 text-[10px] rounded">&crarr;</kbd> Open</span>
+            <span><kbd class="search-kbd px-1.5 py-0.5 text-[10px] rounded">ESC</kbd> Close</span>
         </div>
     </div>
 </div>
@@ -124,13 +146,42 @@ if (!window.__soliSearchInit) {
 
     window.__loadSoliSearchIndex();
 
+    window.__soliSearchIndex = -1;
+
+    function updateSearchSelection(delta) {
+        var resultsEl = document.getElementById('searchResults');
+        if (!resultsEl) return;
+        var items = resultsEl.querySelectorAll('.search-result-item');
+        if (!items.length) return;
+        window.__soliSearchIndex = (window.__soliSearchIndex + delta + items.length) % items.length;
+        items.forEach(function (el, idx) {
+            el.classList.toggle('is-active', idx === window.__soliSearchIndex);
+        });
+        items[window.__soliSearchIndex].scrollIntoView({ block: 'nearest' });
+    }
+
     document.addEventListener('keydown', function (e) {
         if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
             e.preventDefault();
             openSearchModal();
+            return;
         }
+        var modal = document.getElementById('searchModal');
+        if (!modal || !modal.classList.contains('open')) return;
         if (e.key === 'Escape') {
-            closeSearchModal({ target: document.getElementById('searchModal') });
+            closeSearchModal({ target: modal });
+        } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            updateSearchSelection(1);
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            updateSearchSelection(-1);
+        } else if (e.key === 'Enter') {
+            var active = modal.querySelector('.search-result-item.is-active') || modal.querySelector('.search-result-item');
+            if (active) {
+                e.preventDefault();
+                active.click();
+            }
         }
     });
 }
@@ -182,11 +233,12 @@ function handleSearch(query) {
         post: 'bg-purple-500/15 text-purple-300 border border-purple-500/25'
     };
 
-    resultsEl.innerHTML = results.map(function (r) {
+    window.__soliSearchIndex = 0;
+    resultsEl.innerHTML = results.map(function (r, idx) {
         var item = r.item;
         var color = typeColors[item.type] || typeColors.page;
         return (
-            '<a href="' + item.path + '" onclick="closeSearchModal({ target: document.getElementById(\'searchModal\') })" class="search-result-item">' +
+            '<a href="' + item.path + '" onclick="closeSearchModal({ target: document.getElementById(\'searchModal\') })" class="search-result-item' + (idx === 0 ? ' is-active' : '') + '">' +
                 '<div class="flex items-center gap-2 mb-1">' +
                     '<span class="px-2 py-0.5 text-[11px] font-mono rounded-md ' + color + '">' + item.type + '</span>' +
                     '<span class="font-semibold text-white text-sm">' + item.title + '</span>' +

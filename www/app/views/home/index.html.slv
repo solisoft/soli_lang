@@ -639,6 +639,57 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
   </div>
 </section>
 
+<!-- Latest Releases / Changelog -->
+<% recent_releases = changelog_recent_entries(3) %>
+<% if recent_releases.length > 0 %>
+<section id="changelog" class="lp-sec">
+  <div class="container">
+    <div class="changelog-head-row">
+      <div class="section-head" style="margin-bottom: 0;">
+        <span class="eyebrow">Shipping Fast &middot; Changelog</span>
+        <h2>What just landed in Soli.</h2>
+        <p class="section-desc">
+          Every release ships with specs, docs, and verified binaries. Track what&rsquo;s cooking on <code>main</code> or browse recent tagged releases.
+        </p>
+      </div>
+      <div class="changelog-head-actions">
+        <a href="/docs/getting-started/changelog" class="btn btn-secondary">Full changelog &rarr;</a>
+        <a href="/docs/getting-started/upgrading" class="btn btn-ghost">Upgrading to 3.0 &rarr;</a>
+      </div>
+    </div>
+
+    <div class="changelog-grid">
+      <% for rel in recent_releases %>
+      <a href="<%= rel["href"] %>" class="card changelog-card<% if rel["is_unreleased"] %> is-unreleased<% end %>">
+        <div>
+          <div class="changelog-card-top">
+            <span class="card-badge<% if rel["is_unreleased"] %> hot<% else %> green<% end %>" style="margin-bottom: 0;">
+              <% if rel["is_unreleased"] %><span class="changelog-live-dot" aria-hidden="true"></span><% end %>
+              <%= rel["version"] %>
+            </span>
+            <% if rel["date"] != "" %>
+            <span class="changelog-date"><%= rel["date"] %></span>
+            <% end %>
+          </div>
+          <% if rel["summary"] != "" %>
+          <p class="changelog-summary"><%- rel["summary"] %></p>
+          <% end %>
+          <% if rel["highlights"].length > 0 %>
+          <ul class="changelog-highlights">
+            <% for item in rel["highlights"] %>
+            <li><%- item %></li>
+            <% end %>
+          </ul>
+          <% end %>
+        </div>
+        <span class="changelog-more">Read <%= rel["version"] %> notes &rarr;</span>
+      </a>
+      <% end %>
+    </div>
+  </div>
+</section>
+<% end %>
+
 <!-- CTO / Team FAQ -->
 <section id="faq" class="lp-sec">
   <div class="container">

@@ -57,6 +57,7 @@
 
     <!-- The site's top bar; on small screens its menu button opens the docs sidebar. -->
     <%- render_partial("layouts/site_nav", { "docs": true }) %>
+    <div id="docs-progress" class="docs-progress" aria-hidden="true"></div>
 
     <!-- Mobile Menu Overlay -->
     <div id="mobileMenuOverlay" class="lg:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden" onclick="toggleMobileMenu()"></div>
@@ -107,15 +108,29 @@
             <div class="docs-content-inner px-5 py-8 lg:px-10 lg:py-10">
                 <nav class="docs-crumb mb-8" aria-label="Breadcrumb">
                     <a href="/">Home</a>
-                    <span aria-hidden="true">/</span>
+                    <span class="crumb-sep" aria-hidden="true">/</span>
                     <% if defined("breadcrumb_href") and breadcrumb_href != "" %>
                     <a href="<%= breadcrumb_href %>">Docs</a>
                     <% else %>
                     <a href="/docs">Docs</a>
                     <% end %>
-                    <span aria-hidden="true">/</span>
+                    <% if defined("section") and section != "" %>
+                    <span class="crumb-sep" aria-hidden="true">/</span>
+                    <span class="crumb-section"><%= section.replace("_", " ") %></span>
+                    <% end %>
+                    <span class="crumb-sep" aria-hidden="true">/</span>
                     <span class="crumb-current"><%= title %></span>
                 </nav>
+
+                <% if !(defined("hide_toc") and hide_toc) %>
+                <details id="mobile-toc-wrap" class="docs-mobile-toc xl:hidden mb-8" hidden>
+                    <summary class="docs-mobile-toc-summary">
+                        <span>On this page</span>
+                        <svg class="docs-mobile-toc-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                    </summary>
+                    <nav id="mobile-page-toc" class="docs-mobile-toc-list"></nav>
+                </details>
+                <% end %>
 
                 <div class="<% if defined("hide_toc") and hide_toc %>min-w-0<% else %>xl:grid xl:grid-cols-[minmax(0,1fr)_220px] xl:gap-12<% end %>">
                     <div class="min-w-0">
@@ -134,15 +149,21 @@
                         </article>
 
                         <!-- Footer -->
-                        <footer class="mt-16 pt-8 border-t border-white/10">
+                        <footer class="docs-footer mt-16 pt-8 border-t border-white/10">
                             <div class="flex flex-col sm:flex-row justify-between items-center gap-4 text-sm">
                                 <p class="text-gray-500">&copy; Solisoft &bull; MIT License &bull; Built in France with Rust.</p>
-                                <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener" class="flex items-center gap-2 text-gray-400 hover:text-white transition-colors">
-                                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                                    </svg>
-                                    Edit on GitHub
-                                </a>
+                                <div class="flex flex-wrap items-center gap-5 text-gray-400">
+                                    <a href="/docs/getting-started/benchmarks" class="hover:text-white transition-colors">Benchmarks</a>
+                                    <a href="/docs/getting-started/comparison" class="hover:text-white transition-colors">vs Rails</a>
+                                    <a href="/docs/getting-started/changelog" class="hover:text-white transition-colors">Changelog</a>
+                                    <a href="/docs/blog" class="hover:text-white transition-colors">Blog</a>
+                                    <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 hover:text-white transition-colors">
+                                        <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                                        </svg>
+                                        Edit on GitHub
+                                    </a>
+                                </div>
                             </div>
                         </footer>
                     </div>
@@ -151,9 +172,19 @@
                     <% if defined("hide_toc") and hide_toc %>
                     <% else %>
                     <aside class="hidden xl:block">
-                        <div class="sticky top-10">
-                            <p class="text-[11px] font-mono tracking-[0.14em] uppercase text-gray-500 mb-3">On this page</p>
+                        <div class="docs-toc-rail sticky top-10">
+                            <p class="docs-toc-eyebrow">On this page</p>
                             <nav id="page-toc" class="toc pl-4"></nav>
+                            <div class="docs-toc-actions">
+                                <button type="button" id="docs-back-to-top" class="docs-toc-action" onclick="scrollDocsToTop()">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                                    Back to top
+                                </button>
+                                <a href="https://github.com/solisoft/soli_lang" target="_blank" rel="noopener" class="docs-toc-action">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                                    Edit on GitHub
+                                </a>
+                            </div>
                         </div>
                     </aside>
                     <% end %>
@@ -491,14 +522,70 @@
         addCopyButtons();
         scrollToActiveMenuItem();
         buildOnThisPage();
+        initReadingProgress();
+    }
+
+    function scrollDocsToTop() {
+        var pane = document.querySelector('main.docs-pane');
+        if (pane && pane.scrollTop > 0) {
+            pane.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+    }
+
+    function updateReadingProgress() {
+        var bar = document.getElementById('docs-progress');
+        if (!bar) return;
+        var pane = document.querySelector('main.docs-pane');
+        var scrollTop, maxScroll;
+        if (pane && window.innerWidth >= 1024 && pane.scrollHeight > pane.clientHeight + 2) {
+            scrollTop = pane.scrollTop;
+            maxScroll = pane.scrollHeight - pane.clientHeight;
+        } else {
+            scrollTop = window.scrollY || document.documentElement.scrollTop;
+            maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+        }
+        var pct = maxScroll > 0 ? Math.min(100, Math.max(0, (scrollTop / maxScroll) * 100)) : 0;
+        bar.style.width = pct.toFixed(1) + '%';
+    }
+
+    function initReadingProgress() {
+        var pane = document.querySelector('main.docs-pane');
+        if (pane && !pane.dataset.progressBound) {
+            pane.dataset.progressBound = '1';
+            pane.addEventListener('scroll', updateReadingProgress, { passive: true });
+        }
+        if (!window.__docsProgressBound) {
+            window.__docsProgressBound = true;
+            window.addEventListener('scroll', updateReadingProgress, { passive: true });
+            window.addEventListener('resize', updateReadingProgress, { passive: true });
+        }
+        updateReadingProgress();
     }
 
     function addCopyButtons() {
         var copyIcon = '<svg fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m11.25 5.5H16.5a1.125 1.125 0 01-1.125-1.125v-3.5m3.375 4.625h-3.375"/></svg>';
-        document.querySelectorAll('pre').forEach(function(pre) {
+        document.querySelectorAll('#doc-article pre').forEach(function(pre) {
             if (pre.querySelector('.code-copy-btn')) return;
             var code = pre.querySelector('code');
             if (!code) return;
+
+            // Detect legacy wrapper (<div class="rounded-lg bg-[#171412]"><label>file</label><div><pre>)
+            var legacyWrap = pre.parentElement && pre.parentElement.parentElement;
+            var legacyLabel = legacyWrap && legacyWrap.querySelector(':scope > label');
+            if (legacyWrap && legacyLabel && !legacyWrap.classList.contains('docs-code-frame')) {
+                legacyWrap.classList.add('docs-code-frame');
+            }
+
+            // If bare <pre> has no filename and no legacy label, expose language label
+            if (!pre.hasAttribute('data-filename') && !legacyLabel) {
+                var langMatch = (code.className || '').match(/language-([a-z0-9_-]+)/i);
+                if (langMatch && langMatch[1] && langMatch[1] !== 'plaintext') {
+                    pre.setAttribute('data-lang', langMatch[1]);
+                }
+            }
+
             var btn = document.createElement('button');
             btn.type = 'button';
             btn.className = 'code-copy-btn';
@@ -515,7 +602,13 @@
                     }, 1800);
                 });
             });
-            pre.appendChild(btn);
+
+            if (legacyLabel && !legacyLabel.querySelector('.code-copy-btn')) {
+                btn.classList.add('in-header');
+                legacyLabel.appendChild(btn);
+            } else {
+                pre.appendChild(btn);
+            }
         });
     }
 
@@ -524,25 +617,37 @@
     function buildOnThisPage() {
         var article = document.getElementById('doc-article');
         var toc = document.getElementById('page-toc');
-        if (!article || !toc) return;
+        var mobileWrap = document.getElementById('mobile-toc-wrap');
+        var mobileToc = document.getElementById('mobile-page-toc');
+        if (!article) return;
 
         var slug = function(s) {
             return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
         };
-        var headings = Array.from(article.querySelectorAll('h2'));
-        toc.innerHTML = '';
+        var h2s = Array.from(article.querySelectorAll('h2'));
+        var h2h3 = Array.from(article.querySelectorAll('h2, h3'));
+        // Include h3 subsections when the page has a moderate heading count
+        var headings = (h2h3.length <= 28 && h2s.length <= 14) ? h2h3 : h2s;
+
+        if (toc) toc.innerHTML = '';
+        if (mobileToc) mobileToc.innerHTML = '';
 
         if (__tocObserver) { __tocObserver.disconnect(); __tocObserver = null; }
         if (headings.length === 0) {
-            toc.innerHTML = '<p class="text-[12.5px] text-gray-500 italic">No subsections.</p>';
+            if (toc) toc.innerHTML = '<p class="text-[12.5px] text-gray-500 italic">No subsections.</p>';
+            if (mobileWrap) mobileWrap.hidden = true;
             return;
         }
 
         var seen = new Set();
         var links = new Map();
         headings.forEach(function(h) {
-            var text = (h.textContent || '').replace(/\s+/g, ' ').trim();
+            // Strip any previously injected anchor button text
+            var clone = h.cloneNode(true);
+            clone.querySelectorAll('.doc-heading-anchor').forEach(function(el) { el.remove(); });
+            var text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
             if (!text) return;
+
             var id = h.id;
             if (!id) {
                 id = slug(text);
@@ -551,13 +656,56 @@
                 h.id = id;
             }
             seen.add(id);
-            var a = document.createElement('a');
-            a.href = '#' + id;
-            a.textContent = text;
-            toc.appendChild(a);
-            links.set(id, a);
+
+            // Add hover anchor link button to heading
+            if (!h.querySelector('.doc-heading-anchor')) {
+                var anchor = document.createElement('a');
+                anchor.href = '#' + id;
+                anchor.className = 'doc-heading-anchor';
+                anchor.setAttribute('aria-label', 'Copy link to ' + text);
+                anchor.textContent = '#';
+                anchor.addEventListener('click', function(ev) {
+                    ev.preventDefault();
+                    history.replaceState(null, '', '#' + id);
+                    h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (navigator.clipboard) {
+                        navigator.clipboard.writeText(window.location.href).then(function() {
+                            anchor.textContent = '✓';
+                            anchor.classList.add('is-copied');
+                            setTimeout(function() {
+                                anchor.textContent = '#';
+                                anchor.classList.remove('is-copied');
+                            }, 1400);
+                        }).catch(function() {});
+                    }
+                });
+                h.appendChild(anchor);
+            }
+
+            var isSub = h.tagName === 'H3';
+            if (toc) {
+                var a = document.createElement('a');
+                a.href = '#' + id;
+                a.textContent = text;
+                if (isSub) a.className = 'toc-sub';
+                toc.appendChild(a);
+                links.set(id, a);
+            }
+            if (mobileToc) {
+                var ma = document.createElement('a');
+                ma.href = '#' + id;
+                ma.textContent = text;
+                if (isSub) ma.className = 'toc-sub';
+                ma.addEventListener('click', function() {
+                    if (mobileWrap) mobileWrap.removeAttribute('open');
+                });
+                mobileToc.appendChild(ma);
+            }
         });
 
+        if (mobileWrap) mobileWrap.hidden = headings.length < 2;
+
+        if (!toc) return;
         var scrollRoot = document.querySelector('main.lg\\:overflow-y-auto') || null;
         __tocObserver = new IntersectionObserver(function(entries) {
             entries.forEach(function(e) {

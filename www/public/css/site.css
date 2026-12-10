@@ -69,9 +69,21 @@ html[data-theme="dark"], html:not([data-theme]) {
     display: flex; align-items: center; gap: 22px; flex-grow: 1;
     font-size: 0.88rem; font-weight: 500; color: var(--ink-soft);
 }
-.lp-links a { transition: color 0.15s ease; white-space: nowrap; }
+.lp-links a { transition: color 0.15s ease, background 0.15s ease; white-space: nowrap; }
 .lp-links a:hover { color: var(--ink); }
-.lp-links a.is-current { color: var(--ink); font-weight: 600; }
+.lp-links a.is-current {
+    color: #fdba74;
+    font-weight: 600;
+    background: var(--sun-soft);
+    border: 1px solid rgba(249, 115, 22, 0.28);
+    padding: 4px 10px;
+    border-radius: 8px;
+}
+html[data-theme="light"] .lp-links a.is-current {
+    color: #c2410c;
+    background: rgba(249, 115, 22, 0.1);
+    border-color: rgba(234, 88, 12, 0.28);
+}
 
 .lp-nav-tools { display: flex; align-items: center; gap: 10px; font-size: 0.88rem; font-weight: 500; flex-shrink: 0; }
 .lp-search-trigger {

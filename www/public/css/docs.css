@@ -9,17 +9,31 @@ code, pre { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospa
 body.antialiased ::selection { background: rgba(249, 115, 22, 0.32); color: #ffffff; }
 :focus-visible { outline: 2px solid #f97316; outline-offset: 2px; }
 
-/* Subtle fixed obsidian ambient glow */
+/* Subtle fixed obsidian ambient glow (matches home.css) */
 .docs-bg-glow {
     position: fixed;
     inset: 0;
     pointer-events: none;
     z-index: 0;
     background:
-        radial-gradient(50% 35% at 65% -12%, rgba(249, 115, 22, 0.09), transparent 65%),
-        radial-gradient(35% 30% at 15% 10%, rgba(56, 189, 248, 0.04), transparent 60%);
+        radial-gradient(58% 40% at 62% -12%, rgba(249, 115, 22, 0.13), transparent 66%),
+        radial-gradient(38% 32% at 14% 12%, rgba(56, 189, 248, 0.055), transparent 60%);
 }
 .docs-shell { position: relative; z-index: 1; }
+
+/* Reading progress bar pinned beneath the 64px sticky navbar */
+.docs-progress {
+    position: fixed;
+    top: 64px;
+    left: 0;
+    width: 0;
+    height: 2px;
+    z-index: 49;
+    pointer-events: none;
+    background: linear-gradient(90deg, #ea580c, #fb923c);
+    box-shadow: 0 0 10px rgba(249, 115, 22, 0.55);
+    transition: width 0.08s linear;
+}
 
 /* Scrollbars */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -116,7 +130,7 @@ aside.lg\:flex, #mobileSidebar {
 
 /* ---- Content Container & Breadcrumb ---- */
 .docs-content-inner {
-    max-width: 1120px;
+    max-width: 1140px;
     margin: 0 auto;
 }
 .docs-crumb {
@@ -125,12 +139,88 @@ aside.lg\:flex, #mobileSidebar {
     flex-wrap: wrap;
     gap: 8px;
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     color: #71717a;
 }
 .docs-crumb a { color: #a1a1aa; transition: color 0.15s; }
 .docs-crumb a:hover { color: #fafafa; }
+.docs-crumb .crumb-sep { color: #52525b; }
+.docs-crumb .crumb-section {
+    color: #fb923c;
+    font-weight: 600;
+    text-transform: capitalize;
+    background: rgba(249, 115, 22, 0.12);
+    border: 1px solid rgba(249, 115, 22, 0.24);
+    padding: 2px 8px;
+    border-radius: 6px;
+}
 .docs-crumb .crumb-current { color: #fafafa; font-weight: 500; }
+
+/* Mobile / tablet collapsible "On this page" drawer */
+.docs-mobile-toc {
+    background: #141418;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    overflow: hidden;
+}
+.docs-mobile-toc-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    cursor: pointer;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #fdba74;
+    user-select: none;
+}
+.docs-mobile-toc-summary::-webkit-details-marker { display: none; }
+.docs-mobile-toc-chevron { transition: transform 0.18s ease; color: #a1a1aa; }
+.docs-mobile-toc[open] .docs-mobile-toc-chevron { transform: rotate(180deg); }
+.docs-mobile-toc-list {
+    display: flex;
+    flex-direction: column;
+    padding: 4px 16px 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.docs-mobile-toc-list a {
+    padding: 6px 0;
+    font-size: 0.84rem;
+    color: #a1a1aa;
+    text-decoration: none;
+    transition: color 0.15s ease;
+}
+.docs-mobile-toc-list a:hover { color: #fafafa; }
+.docs-mobile-toc-list a.toc-sub { padding-left: 14px; font-size: 0.8rem; color: #71717a; }
+
+/* Heading hover anchor links */
+.prose-docs h2,
+.prose-docs h3 { position: relative; }
+.doc-heading-anchor {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 0.45rem;
+    padding: 0 0.25rem;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.78em;
+    font-weight: 500;
+    color: #71717a !important;
+    border-bottom: 0 !important;
+    opacity: 0;
+    transition: opacity 0.15s ease, color 0.15s ease;
+    vertical-align: middle;
+}
+.prose-docs h2:hover .doc-heading-anchor,
+.prose-docs h3:hover .doc-heading-anchor,
+.doc-heading-anchor:focus-visible,
+.doc-heading-anchor.is-copied { opacity: 1; }
+.doc-heading-anchor:hover { color: #fb923c !important; }
+.doc-heading-anchor.is-copied { color: #34d399 !important; }
 
 /* ---- Prose Typography ---- */
 .prose-docs { max-width: none !important; }
@@ -241,10 +331,20 @@ aside.lg\:flex, #mobileSidebar {
     margin: 1.5rem 0;
     background: #0e0e12;
     border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 12px;
+    border-radius: 14px;
     overflow: hidden;
     font-size: 0.875rem;
     font-variant-numeric: tabular-nums;
+}
+/* Prevent double borders when legacy pages wrap <table> inside a bordered div */
+.prose-docs div[class*="rounded"][class*="border"] {
+    overflow-x: auto;
+}
+.prose-docs div[class*="rounded"][class*="border"] > table {
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: #0e0e12;
 }
 .prose-docs thead { background: #141418; }
 .prose-docs th {
@@ -267,18 +367,52 @@ aside.lg\:flex, #mobileSidebar {
 .prose-docs tbody tr:last-child td { border-bottom: 0; }
 .prose-docs tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
 
-/* ---- Upgrade legacy warm-brown card backgrounds inside doc pages to obsidian (dark mode only) ---- */
+/* ---- Upgrade legacy card & callout backgrounds inside doc pages to obsidian (dark mode only) ---- */
 html:not([data-theme="light"]) .prose-docs .bg-\[\#171412\],
 html:not([data-theme="light"]) .prose-docs .bg-\[\#171412\]\/50,
 html:not([data-theme="light"]) .prose-docs .bg-\[\#0C0A09\],
 html:not([data-theme="light"]) .prose-docs .bg-\[\#0C0A09\]\/50 {
     background-color: #141418 !important;
-    border-color: rgba(255, 255, 255, 0.08) !important;
+    border-color: rgba(255, 255, 255, 0.09) !important;
 }
 html:not([data-theme="light"]) .prose-docs .bg-white\/5.border.border-white\/10,
 html:not([data-theme="light"]) .prose-docs .bg-white\/\[0\.02\] {
     background-color: #141418;
     border-color: rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+html:not([data-theme="light"]) .prose-docs a.bg-white\/5.border.border-white\/10:hover,
+html:not([data-theme="light"]) .prose-docs .bg-white\/5.border.border-white\/10:hover {
+    border-color: rgba(255, 255, 255, 0.16);
+}
+html:not([data-theme="light"]) .prose-docs a.bg-white\/5.border.border-white\/10:hover {
+    border-color: rgba(249, 115, 22, 0.4);
+    background-color: #17171d;
+}
+/* Callout polish */
+html:not([data-theme="light"]) .prose-docs .bg-blue-500\/10 {
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.09) 0%, rgba(20, 20, 24, 0.85) 100%) !important;
+    border-color: rgba(56, 189, 248, 0.24) !important;
+    border-radius: 14px;
+}
+html:not([data-theme="light"]) .prose-docs .bg-amber-500\/10,
+html:not([data-theme="light"]) .prose-docs .bg-orange-500\/10 {
+    background: linear-gradient(180deg, rgba(249, 115, 22, 0.1) 0%, rgba(20, 20, 24, 0.85) 100%) !important;
+    border-color: rgba(249, 115, 22, 0.28) !important;
+    border-radius: 14px;
+}
+html:not([data-theme="light"]) .prose-docs .bg-emerald-500\/10,
+html:not([data-theme="light"]) .prose-docs .bg-green-500\/10 {
+    background: linear-gradient(180deg, rgba(16, 185, 129, 0.09) 0%, rgba(20, 20, 24, 0.85) 100%) !important;
+    border-color: rgba(16, 185, 129, 0.26) !important;
+    border-radius: 14px;
+}
+html:not([data-theme="light"]) .prose-docs .bg-red-500\/10,
+html:not([data-theme="light"]) .prose-docs .bg-rose-500\/10 {
+    background: linear-gradient(180deg, rgba(244, 63, 94, 0.1) 0%, rgba(20, 20, 24, 0.85) 100%) !important;
+    border-color: rgba(244, 63, 94, 0.26) !important;
+    border-radius: 14px;
 }
 
 /* ---- Code Blocks (matching landing page .code-window) ---- */
@@ -286,27 +420,88 @@ pre {
     margin: 1.25rem 0 !important;
     padding: 0 !important;
     background: #0d0d11 !important;
-    border-radius: 12px !important;
-    border: 1px solid rgba(255, 255, 255, 0.12) !important;
-    box-shadow: 0 14px 40px -18px rgba(0, 0, 0, 0.75);
+    border-radius: 14px !important;
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 48px -20px rgba(0, 0, 0, 0.8);
     position: relative;
     overflow: hidden !important;
 }
 pre + pre { margin-top: 1.25rem !important; }
+
+/* Unified obsidian window frame for legacy <div class="rounded-lg bg-[#171412]"> code wrappers */
+.prose-docs .docs-code-frame {
+    background: #0d0d11 !important;
+    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    border-radius: 14px !important;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 18px 48px -20px rgba(0, 0, 0, 0.8);
+    overflow: hidden !important;
+    margin: 1.25rem 0;
+}
+.prose-docs .docs-code-frame > label {
+    display: flex !important;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    padding: 7px 12px 7px 16px !important;
+    background: #14141a !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    color: #a1a1aa !important;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.76rem;
+    font-weight: 500;
+}
+.prose-docs .docs-code-frame > label::before {
+    content: "";
+    display: inline-block;
+    width: 43px;
+    height: 11px;
+    flex-shrink: 0;
+    background:
+        radial-gradient(circle 4.5px at 5.5px 5.5px, #2e2e38 99%, transparent 100%),
+        radial-gradient(circle 4.5px at 21.5px 5.5px, #2e2e38 99%, transparent 100%),
+        radial-gradient(circle 4.5px at 37.5px 5.5px, #2e2e38 99%, transparent 100%);
+}
+.prose-docs .docs-code-frame > div {
+    padding: 0 !important;
+}
+.prose-docs .docs-code-frame pre {
+    margin: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
 
 pre[data-filename]::before {
     content: attr(data-filename);
     display: flex;
     align-items: center;
     justify-content: flex-start;
-    height: 38px;
-    padding: 0 76px 0 18px;
-    background: #14141a;
+    height: 40px;
+    padding: 0 88px 0 68px;
+    background:
+        radial-gradient(circle 4.5px at 21px 20px, #2e2e38 99%, transparent 100%),
+        radial-gradient(circle 4.5px at 37px 20px, #2e2e38 99%, transparent 100%),
+        radial-gradient(circle 4.5px at 53px 20px, #2e2e38 99%, transparent 100%),
+        #14141a;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
     color: #a1a1aa;
     font-family: 'JetBrains Mono', monospace;
-    font-size: 0.75rem;
+    font-size: 0.76rem;
     font-weight: 500;
+}
+
+pre[data-lang]:not([data-filename])::after {
+    content: attr(data-lang);
+    position: absolute;
+    top: 10px;
+    right: 78px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #52525b;
+    pointer-events: none;
 }
 
 pre code, pre .hljs {
@@ -332,8 +527,8 @@ pre code, pre .hljs {
 /* Copy button */
 .code-copy-btn {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 7px;
+    right: 10px;
     z-index: 2;
     display: inline-flex;
     align-items: center;
@@ -347,41 +542,66 @@ pre code, pre .hljs {
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 7px;
     cursor: pointer;
-    opacity: 0;
+    opacity: 0.72;
     transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.code-copy-btn.in-header {
+    position: static;
+    margin-left: auto;
+    opacity: 0.82;
 }
 pre:hover .code-copy-btn,
 pre:focus-within .code-copy-btn,
+.docs-code-frame:hover .code-copy-btn,
 .code-copy-btn.copied { opacity: 1; }
 .code-copy-btn:hover { color: #fafafa; background: rgba(255, 255, 255, 0.12); border-color: rgba(255, 255, 255, 0.2); }
 .code-copy-btn.copied { color: #34d399; border-color: rgba(52, 211, 153, 0.45); }
 .code-copy-btn svg { width: 0.85rem; height: 0.85rem; }
 
-/* Inline code */
+/* Inline code (harmonized with home page p code / li code) */
 :not(pre) > code:not([class*="bg-"]) {
     background: rgba(255, 255, 255, 0.055);
     color: #fdba74;
-    padding: 0.15rem 0.42rem;
+    padding: 0.14rem 0.42rem;
     border-radius: 6px;
     font-size: 0.84em;
     font-weight: 500;
     border: 1px solid rgba(255, 255, 255, 0.09);
 }
+html:not([data-theme="light"]) .prose-docs :not(pre) > code.text-cyan-400 {
+    color: #fdba74;
+}
 
 /* ---- Right-rail "On this page" TOC ---- */
+.docs-toc-eyebrow {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #f97316;
+    margin-bottom: 12px;
+}
 .toc {
     border-left: 1px solid rgba(255, 255, 255, 0.08) !important;
+    max-height: calc(100vh - 260px);
+    overflow-y: auto;
 }
 .toc a {
     position: relative;
     display: block;
-    padding: 0.32rem 0;
+    padding: 0.3rem 0;
     color: #71717a;
-    font-size: 0.81rem;
+    font-size: 0.8rem;
     line-height: 1.4;
     transition: color 0.15s ease;
     text-decoration: none;
     border-bottom: 0;
+}
+.toc a.toc-sub {
+    padding-left: 12px;
+    font-size: 0.76rem;
+    color: #62626c;
 }
 .toc a:hover { color: #fafafa; }
 .toc a.is-current {
@@ -397,7 +617,30 @@ pre:focus-within .code-copy-btn,
     width: 2px;
     background: #f97316;
     border-radius: 2px;
+    box-shadow: 0 0 8px rgba(249, 115, 22, 0.55);
 }
+.docs-toc-actions {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.docs-toc-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 0.78rem;
+    color: #71717a;
+    background: transparent;
+    border: 0;
+    padding: 2px 0;
+    cursor: pointer;
+    text-decoration: none;
+    transition: color 0.15s ease;
+}
+.docs-toc-action:hover { color: #fafafa; }
 
 /* ---- Prev / Next Page Nav Cards ---- */
 .docs-page-nav {
