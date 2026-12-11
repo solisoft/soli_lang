@@ -1,6 +1,6 @@
 # Configuration
 
-Soli loads environment variables from the process, then from `.env`, and finally from `.env.{APP_ENV}` when `APP_ENV` is set. Environment-specific files override `.env`, except variables listed in `SOLI_PROTECT_ENV`.
+Soli loads environment variables from the process, then from the [systemd credentials](#secrets-as-systemd-credentials) it was given, then from `.env`, and finally from `.env.{APP_ENV}` when `APP_ENV` is set. Environment-specific files override `.env`, except variables listed in `SOLI_PROTECT_ENV`.
 
 ```bash
 # .env
@@ -12,6 +12,28 @@ SOLIDB_DATABASE=myapp_development
 Keys must match `[A-Za-z_][A-Za-z0-9_]*`. Values cannot contain `\0`, `\r`, or `\n` — entries with control characters are skipped at load time with a warning on stderr. This avoids HTTP-header-split / log-injection vectors when an env value flows downstream into responses or structured logs.
 
 The files are read from the app folder passed to `soli serve`. When serving a bundle (`soli serve app.soli`) or running a standalone executable (`soli build --standalone`), they are read from the directory containing the `.soli` file / the executable — dotfiles are never included in a bundle, so ship the `.env` alongside the artifact.
+
+### Secrets as systemd credentials
+
+A supervisor that keeps secrets out of the environment hands each one to the process as a file in `$CREDENTIALS_DIRECTORY`: systemd's `LoadCredential=` / `SetCredential=`, and soli-one's `one secret` (`one deploy --secret NAME`). Such a file is readable by the service alone, and appears neither in the unit nor in `/proc/<pid>/environ`.
+
+When `CREDENTIALS_DIRECTORY` is set, every credential whose name is a variable name becomes that variable, unless the process environment already has it — so a credential named `SOLIDB_PASSWORD` configures the database like the `.env` line would, with no wrapper script. `soli serve`, `soli db:migrate` and `soli db:seed` all read them, before `.env`.
+
+```ini
+# a systemd unit
+[Service]
+LoadCredential=SOLIDB_PASSWORD:/etc/myapp/solidb-password
+LoadCredential=SOLI_ENCRYPTION_KEY:/etc/myapp/encryption-key
+ExecStart=/usr/bin/soli serve /srv/myapp --port 3000
+```
+
+```bash
+# soli-one: sealed once in the cluster, delivered to every instance
+printf %s "$PASSWORD" | one secret put SOLIDB_PASSWORD
+one deploy . --name myapp --domain myapp.example --secret SOLIDB_PASSWORD -- soli serve . --port '$PORT'
+```
+
+The value is the file's content without its one trailing newline. A credential whose name is not a variable name (`tls.pem`, `cluster-key`) is a file and is left alone; one over 64 KiB, not UTF-8, or holding a NUL, CR or LF inside is skipped with a warning on stderr.
 
 ## Application Environment
 

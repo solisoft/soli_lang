@@ -83,6 +83,9 @@ fn load_single_env_file(path: &Path) {
 ///
 /// This matches the convention used by Rails, Node.js, and other frameworks.
 fn load_env_file(app_path: &Path) {
+    // Credentials from systemd first, as `soli serve` reads them: a
+    // migration run as a release step gets its secrets that way.
+    crate::serve::env_loader::load_credentials();
     // Load base .env first
     let env_file = app_path.join(".env");
     if env_file.exists() {

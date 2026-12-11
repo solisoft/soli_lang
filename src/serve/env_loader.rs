@@ -4,7 +4,12 @@ use std::path::Path;
 
 /// Load environment variables from .env files in the application directory.
 /// This loads .env first, then .env.{APP_ENV} if APP_ENV is set.
+///
+/// Before either, the credentials systemd hands the process (see
+/// [`load_credentials`]): set by the platform, they win over a `.env` that
+/// shipped with the tree.
 pub fn load_env_files(folder: &Path) {
+    load_credentials();
     load_env_file(folder, ".env", false);
 
     if let Ok(app_env) = crate::platform::env::var("APP_ENV") {
@@ -101,6 +106,81 @@ pub fn load_env_file(folder: &Path, filename: &str, override_existing: bool) {
     }
 }
 
+/// The largest credential read as a variable. A key, a password or a token
+/// is far smaller; anything bigger is a file meant to be read as one.
+const MAX_CREDENTIAL_BYTES: u64 = 64 * 1024;
+
+/// Secrets delivered as systemd credentials become environment variables.
+///
+/// A supervisor that keeps secrets out of the environment (systemd's
+/// `LoadCredential=`, soli-one's `one secret`) hands each one over as a file
+/// in `$CREDENTIALS_DIRECTORY`, readable by the service alone, and absent
+/// from `/proc/<pid>/environ` and from the unit. An app configured by
+/// `SOLIDB_PASSWORD`, `SOLI_ENCRYPTION_KEY`… would otherwise need a wrapper
+/// script to read them. So: a credential whose name is a variable name sets
+/// that variable, unless the process environment already has it. Other names
+/// (`cluster-key`, `tls.pem`) are files and are left alone.
+///
+/// Called at single-threaded boot, like [`load_env_file`].
+pub fn load_credentials() {
+    let Ok(dir) = crate::platform::env::var("CREDENTIALS_DIRECTORY") else {
+        return;
+    };
+    for (key, value) in read_credentials(Path::new(&dir)) {
+        if crate::platform::env::var(&key).is_err() {
+            // SEC-033: single-threaded boot, see `load_env_file`.
+            unsafe { std::env::set_var(&key, value) };
+        }
+    }
+}
+
+/// The credentials in `dir` that read as variables: `(name, value)`, the
+/// value without the one trailing newline `echo` or an editor leaves.
+fn read_credentials(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !is_valid_env_key(&name) {
+            continue;
+        }
+        let path = entry.path();
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_file() && meta.len() <= MAX_CREDENTIAL_BYTES => {}
+            Ok(meta) if meta.is_file() => {
+                eprintln!(
+                    "[env_loader] credential {name} is over {MAX_CREDENTIAL_BYTES} bytes: not read as a variable"
+                );
+                continue;
+            }
+            _ => continue,
+        }
+        let Ok(raw) = std::fs::read_to_string(&path) else {
+            eprintln!("[env_loader] credential {name} is not UTF-8 text: not read as a variable");
+            continue;
+        };
+        let value = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(&raw);
+        // SEC-052, as for a .env line: a value that would split a header or
+        // a log line is refused, not cleaned.
+        if value.bytes().any(|b| matches!(b, b'\0' | b'\r' | b'\n')) {
+            eprintln!(
+                "[env_loader] credential {name} contains NUL / CR / LF: not read as a variable"
+            );
+            continue;
+        }
+        found.push((name, value.to_string()));
+    }
+    found.sort();
+    found
+}
+
 /// SEC-052: an env var name must match `[A-Za-z_][A-Za-z0-9_]*`. POSIX
 /// permits more than this, but the .env files we parse are
 /// developer-authored config — anything outside this conservative shape
@@ -119,6 +199,32 @@ fn is_valid_env_key(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_named_like_variables_are_read_and_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let put = |name: &str, body: &[u8]| std::fs::write(dir.path().join(name), body).unwrap();
+        put("SOLIDB_PASSWORD", b"s3cret\n");
+        put("API_TOKEN", b"tok");
+        put("CRLF_KEY", b"v\r\n");
+        put("cluster-key", b"binary-ish");
+        put("TWO_LINES", b"a\nb\n");
+        put("BIG", &vec![b'x'; (MAX_CREDENTIAL_BYTES + 1) as usize]);
+        std::fs::create_dir(dir.path().join("A_DIR")).unwrap();
+        assert_eq!(
+            read_credentials(dir.path()),
+            [
+                ("API_TOKEN".to_string(), "tok".to_string()),
+                ("CRLF_KEY".to_string(), "v".to_string()),
+                ("SOLIDB_PASSWORD".to_string(), "s3cret".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_missing_credentials_directory_reads_as_none() {
+        assert!(read_credentials(Path::new("/nonexistent/credentials")).is_empty());
+    }
 
     #[test]
     fn valid_env_keys_accepted() {
