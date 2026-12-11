@@ -11,7 +11,7 @@
     <section class="mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">How Environment Files Load</h2>
         <p class="text-gray-400 mb-4">
-            Soli reads environment variables from the process, then loads <code>.env</code>, then loads <code>.env.{APP_ENV}</code> when <code>APP_ENV</code> is set. Environment-specific files override <code>.env</code>, except variables listed in <code>SOLI_PROTECT_ENV</code>.
+            Soli reads environment variables from the process, then from the <a href="#secrets-as-systemd-credentials" class="text-amber-400 hover:underline">systemd credentials</a> it was given, then loads <code>.env</code>, then loads <code>.env.{APP_ENV}</code> when <code>APP_ENV</code> is set. Environment-specific files override <code>.env</code>, except variables listed in <code>SOLI_PROTECT_ENV</code>.
         </p>
         <pre data-filename=".env"><code class="language-bash text-sm">APP_ENV=development
 SOLIDB_HOST=http://localhost:6745
@@ -21,6 +21,24 @@ SOLIDB_DATABASE=myapp_development</code></pre>
         </p>
         <p class="text-gray-400 mt-4">
             The files are read from the app folder passed to <code>soli serve</code>. When serving a bundle (<code>soli serve app.soli</code>), they are read from the directory containing the <code>.soli</code> file &mdash; dotfiles are never included in a bundle, so ship the <code>.env</code> alongside it.
+        </p>
+
+        <h3 id="secrets-as-systemd-credentials" class="text-xl font-semibold text-white mt-8 mb-4 scroll-mt-24">Secrets as systemd credentials</h3>
+        <p class="text-gray-400 mb-4">
+            A supervisor that keeps secrets out of the environment hands each one to the process as a file in <code>$CREDENTIALS_DIRECTORY</code>: systemd&rsquo;s <code>LoadCredential=</code> / <code>SetCredential=</code>, and soli-one&rsquo;s <code>one secret</code> (<code>one deploy --secret NAME</code>). Such a file is readable by the service alone, and appears neither in the unit nor in <code>/proc/&lt;pid&gt;/environ</code>.
+        </p>
+        <p class="text-gray-400 mb-4">
+            When <code>CREDENTIALS_DIRECTORY</code> is set, every credential whose name is a variable name becomes that variable, unless the process environment already has it &mdash; a credential named <code>SOLIDB_PASSWORD</code> configures the database as the <code>.env</code> line would, with no wrapper script. Every command that reads the app&rsquo;s <code>.env</code> reads them first: <code>soli serve</code>, <code>soli db:migrate</code>, <code>soli db:seed</code> and the other <code>db:*</code> commands.
+        </p>
+        <pre data-filename="myapp.service"><code class="language-ini text-sm">[Service]
+LoadCredential=SOLIDB_PASSWORD:/etc/myapp/solidb-password
+LoadCredential=SOLI_ENCRYPTION_KEY:/etc/myapp/encryption-key
+ExecStart=/usr/bin/soli serve /srv/myapp --port 3000</code></pre>
+        <pre data-filename="soli-one" class="mt-4"><code class="language-bash text-sm"># sealed once in the cluster, delivered to every instance
+printf %s "$PASSWORD" | one secret put SOLIDB_PASSWORD
+one deploy . --name myapp --domain myapp.example --secret SOLIDB_PASSWORD -- soli serve . --port '$PORT'</code></pre>
+        <p class="text-gray-400 mt-4">
+            The value is the file&rsquo;s content without its one trailing newline. A credential whose name is not a variable name (<code>tls.pem</code>, <code>cluster-key</code>) is a file and is left alone; one over 64&nbsp;KiB, not UTF-8, or holding a NUL, CR or LF inside is skipped with a warning on stderr.
         </p>
     </section>
 

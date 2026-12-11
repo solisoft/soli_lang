@@ -2,8 +2,10 @@
 
 ## [Unreleased]
 
+## [3.3.6] - 2026-12-11
+
 ### Added
-- **Secrets delivered as systemd credentials configure the app.** When `CREDENTIALS_DIRECTORY` is set, `soli serve`, `soli db:migrate` and `soli db:seed` read each credential whose name is a variable name (`SOLIDB_PASSWORD`, `SOLI_ENCRYPTION_KEY`…) as that variable, unless the process environment already has it, and before `.env`. An app run by systemd's `LoadCredential=` or soli-one's `one secret` no longer needs its secrets in the environment or a wrapper script to read them. See Configuration › Secrets as systemd credentials.
+- **Secrets delivered as systemd credentials configure the app.** When `CREDENTIALS_DIRECTORY` is set, every command that reads the app's `.env` (`soli serve`, `soli db:migrate`, `soli db:seed`, the other `db:*` commands) reads each credential whose name is a variable name (`SOLIDB_PASSWORD`, `SOLI_ENCRYPTION_KEY`…) as that variable, unless the process environment already has it, and before `.env`. An app run by systemd's `LoadCredential=` or soli-one's `one secret` no longer needs its secrets in the environment or a wrapper script to read them. See Configuration › Secrets as systemd credentials.
 
 ## [3.3.5] - 2026-12-11
 

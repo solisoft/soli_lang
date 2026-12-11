@@ -17,7 +17,7 @@ The files are read from the app folder passed to `soli serve`. When serving a bu
 
 A supervisor that keeps secrets out of the environment hands each one to the process as a file in `$CREDENTIALS_DIRECTORY`: systemd's `LoadCredential=` / `SetCredential=`, and soli-one's `one secret` (`one deploy --secret NAME`). Such a file is readable by the service alone, and appears neither in the unit nor in `/proc/<pid>/environ`.
 
-When `CREDENTIALS_DIRECTORY` is set, every credential whose name is a variable name becomes that variable, unless the process environment already has it — so a credential named `SOLIDB_PASSWORD` configures the database like the `.env` line would, with no wrapper script. `soli serve`, `soli db:migrate` and `soli db:seed` all read them, before `.env`.
+When `CREDENTIALS_DIRECTORY` is set, every credential whose name is a variable name becomes that variable, unless the process environment already has it — so a credential named `SOLIDB_PASSWORD` configures the database like the `.env` line would, with no wrapper script. Every command that reads the app's `.env` reads them first: `soli serve`, `soli db:migrate`, `soli db:seed` and the other `db:*` commands.
 
 ```ini
 # a systemd unit
