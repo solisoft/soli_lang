@@ -153,26 +153,38 @@ fn patch_job_if(
     if db::is_sql() {
         return db::sql::update_job_if(id, field, allowed, patch);
     }
-    let current = match crud::exec_get(JOBS_COLLECTION, id) {
-        Ok(doc) if !doc.is_null() => doc,
-        _ => return Ok(false),
-    };
-    let value = current.get(field).and_then(|v| v.as_str()).unwrap_or("");
-    if !allowed.contains(&value) {
-        return Ok(false);
+    // A revision mismatch is not a refusal: any write in between (this
+    // worker's own lease renewal, a claim attempt's bookkeeping) changes the
+    // revision without touching `field`. Read again and decide on the field.
+    for _ in 0..PATCH_IF_ATTEMPTS {
+        let current = match crud::exec_get(JOBS_COLLECTION, id) {
+            Ok(doc) if !doc.is_null() => doc,
+            _ => return Ok(false),
+        };
+        let value = current.get(field).and_then(|v| v.as_str()).unwrap_or("");
+        if !allowed.contains(&value) {
+            return Ok(false);
+        }
+        let Some(rev) = current.get("_rev").and_then(|r| r.as_str()) else {
+            return Err(format!("job {id} has no revision"));
+        };
+        // The patch itself, as the claim sends it: SoliDB merges it into the
+        // stored document, and its nulls clear the lease fields. A merged copy
+        // would lose them (a null removes the key) and leave them in place.
+        match crud::exec_update_if_match(JOBS_COLLECTION, id, patch.clone(), rev) {
+            Ok(_) => return Ok(true),
+            Err(e) if crud::is_rev_mismatch_error(&e) => continue,
+            Err(e) => return Err(e),
+        }
     }
-    let Some(rev) = current.get("_rev").and_then(|r| r.as_str()) else {
-        return Err(format!("job {id} has no revision"));
-    };
-    // The patch itself, as the claim sends it: SoliDB merges it into the
-    // stored document, and its nulls clear the lease fields. A merged copy
-    // would lose them (a null removes the key) and leave them in place.
-    match crud::exec_update_if_match(JOBS_COLLECTION, id, patch, rev) {
-        Ok(_) => Ok(true),
-        Err(e) if crud::is_rev_mismatch_error(&e) => Ok(false),
-        Err(e) => Err(e),
-    }
+    Err(format!(
+        "job {id}: still changing under every write after {PATCH_IF_ATTEMPTS} attempts"
+    ))
 }
+
+/// Tries of [`patch_job_if`] on SoliDB before giving up on a row that keeps
+/// changing: each lost race is a write somebody else completed.
+const PATCH_IF_ATTEMPTS: usize = 16;
 
 /// Merge `patch` into a job this process claimed, only while that claim still
 /// holds: the row is `running` under the claim token the job was read with.

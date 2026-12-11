@@ -290,6 +290,7 @@ fn run_poller(cfg: super::EngineConfig) {
     let mut queue_ready = first.is_ok();
     report_health(&mut health, first);
 
+    let mut last_renewal: Option<web_time::Instant> = None;
     loop {
         // While the store is unreachable the poller backs off on its own
         // schedule; the queue's deadlines mean nothing until it answers.
@@ -297,8 +298,18 @@ fn run_poller(cfg: super::EngineConfig) {
         super::wake::wait(sleep);
 
         // Renew leases first: in-flight work must not be reclaimed just because
-        // this tick is slow or the queue is busy.
-        let renewed = renew_leases(cfg.lease_secs);
+        // this tick is slow or the queue is busy. Not on every wake: a busy
+        // queue wakes the poller on each changefeed event, and a renewal per
+        // job per wake races every outcome write for its revision.
+        let renewed = if renewal_due(last_renewal, cfg.lease_secs) {
+            let renewed = renew_leases(cfg.lease_secs);
+            if renewed.is_ok() {
+                last_renewal = Some(web_time::Instant::now());
+            }
+            renewed
+        } else {
+            Ok(())
+        };
 
         if crate::serve::shutdown::is_draining() {
             // Stop taking new work, but keep the loop alive so in-flight leases
@@ -620,6 +631,18 @@ fn next_sleep(cfg: &super::EngineConfig) -> Duration {
     soonest(backstop_ms, cfg.lease_secs, holding_work, &deadlines, now)
 }
 
+/// How often the leases of running jobs are renewed. The poller wakes at
+/// least this often while it holds work, and renews at most this often: a
+/// lease is renewed before half of it has run out.
+fn renew_every(lease_secs: i64) -> Duration {
+    Duration::from_secs((lease_secs.max(4) / 4) as u64)
+}
+
+/// Whether this wake renews the leases of the jobs running here.
+fn renewal_due(last: Option<web_time::Instant>, lease_secs: i64) -> bool {
+    last.is_none_or(|at| at.elapsed() >= renew_every(lease_secs))
+}
+
 /// The backstop, pulled in by whatever falls due sooner.
 ///
 /// Split out from [`next_sleep`] so the arithmetic can be tested without the
@@ -636,8 +659,7 @@ fn soonest(
     // Work already running must have its lease renewed well inside the lease
     // window, whatever else is or is not due.
     if holding_work {
-        let renew_every = Duration::from_secs((lease_secs.max(2) / 2) as u64);
-        sleep = sleep.min(renew_every);
+        sleep = sleep.min(renew_every(lease_secs));
     }
 
     for deadline in deadlines.iter().flatten() {
@@ -688,8 +710,23 @@ mod deadline_tests {
         // Sleeping the full backstop would let a 20s lease expire under a
         // running job and another process would reclaim it mid-flight.
         let sleep = soonest(30_000, 20, true, &[None], NOW);
-        assert_eq!(sleep, Duration::from_secs(10));
+        assert_eq!(sleep, Duration::from_secs(5));
         assert!(sleep < Duration::from_secs(20), "must renew before expiry");
+    }
+
+    #[test]
+    fn leases_are_renewed_at_most_every_quarter_lease() {
+        // Waking up to renew, plus the quarter lease the last renewal may be
+        // short of, stays inside half the lease.
+        assert!(renewal_due(None, 60), "the first wake renews");
+        let just_now = web_time::Instant::now();
+        assert!(
+            !renewal_due(Some(just_now), 60),
+            "not again on the next wake"
+        );
+        let long_ago = just_now - Duration::from_secs(15);
+        assert!(renewal_due(Some(long_ago), 60), "a quarter lease later");
+        assert!(renew_every(60) * 2 <= Duration::from_secs(30));
     }
 
     #[test]
