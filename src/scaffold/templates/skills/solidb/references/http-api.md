@@ -222,6 +222,14 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 - Next batch: `PUT /_api/cursor/{id}` → `{"result":[3,4],"count":2,"has_more":true,"id":…}`;
   after the last batch the cursor is gone (`404 "Cursor not found or expired"`).
 - Drop early: `DELETE /_api/cursor/{id}` → `204`.
+- **Autopilot index advisor** (verified on 3.7.0):
+  `GET /_api/database/{db}/query/advisor` (Read) groups the latest 200
+  HTTP slow-log entries by missing persistent index, in decreasing total time.
+  Example observed on a throwaway database after two logged reads:
+  `{"result":[{"collection":"orders","example":"FOR d IN orders FILTER d.tenant == @t SORT d.created DESC LIMIT 25 RETURN d","executions":2,"fields":["tenant","created"],"reason":"sort_limit","total_ms":400.0}],"sample_size":2}`.
+  The endpoint never replays the query or creates the index. Check Explain
+  with representative values before creating it. With that index in place
+  the response was `{"result":[],"sample_size":2}`.
 - **Running queries** (from 3.4.0, card #1228):
   `GET /_api/database/{db}/query/current` (Read) →
   `{"result":[{"id":"1","query":"FOR i IN …","user":"admin","via":"http","mutates":false,"started":"2026-12-04T01:01:55…Z","runTime":0.99,"killed":false}]}`
