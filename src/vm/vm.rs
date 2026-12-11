@@ -244,6 +244,9 @@ pub struct Vm {
     /// callbacks as they were.
     pub(crate) model_bodies:
         Vec<Option<crate::interpreter::builtins::model::callbacks::Declaration>>,
+    /// The class bodies running that read their own constants
+    /// (`Op::EnterClassBody`), innermost last.
+    pub(crate) class_bodies: Vec<Value>,
     /// Frame depth at which `run()` should stop. Bumped by native methods that
     /// need to synchronously invoke a user closure (e.g. array.map); `Op::Return`
     /// treats frames shrinking back to this depth as the exit condition.
@@ -824,6 +827,7 @@ impl Vm {
             tree_walk_env: None,
             template_names: None,
             model_bodies: Vec::new(),
+            class_bodies: Vec::new(),
             return_depth: 0,
             check_return_types: crate::interpreter::builtins::test_server::is_test_runner_process(),
             publish_globals: false,
@@ -4642,6 +4646,24 @@ impl Vm {
                     };
                     self.model_bodies.push(declaration);
                 }
+                Op::WidenIntToFloat => {
+                    if let Some(top) = self.stack.last_mut() {
+                        if let Value::Int(n) = *top {
+                            *top = Value::Float(n as f64);
+                        }
+                    }
+                }
+                Op::EnterClassBody => {
+                    let class = self.stack.last().cloned().unwrap_or(Value::Null);
+                    self.class_bodies.push(class);
+                }
+                Op::LeaveClassBody => {
+                    self.class_bodies.pop();
+                }
+                Op::ClassBodyClass => {
+                    let class = self.class_bodies.last().cloned().unwrap_or(Value::Null);
+                    self.stack.push(class);
+                }
                 Op::EndModelBody => {
                     if let Some(Some(declaration)) = self.model_bodies.pop() {
                         declaration.install();
@@ -7316,6 +7338,37 @@ mod tests {
             Value::NativeFunction(NativeFunction::new("puts", None, |_| Ok(Value::Null))),
         );
         vm.execute(&module.main)
+    }
+
+    /// A function declared `-> Float` returns an Int as that number as a
+    /// Float with return-type checks off too, as `soli serve` runs in
+    /// production: `/ 2` on it divides as Floats wherever it runs (#1353).
+    #[test]
+    fn a_float_return_widens_an_int_with_checks_off() {
+        let source = "def half -> Float\n  5\nend\n\
+                      def total -> Float\n  return [].sum\nend\n\
+                      def either -> Float | Int\n  5\nend\n\
+                      class Cart\n  def avg -> Float?\n    3\n  end\nend\n\
+                      result = [half() / 2, total(), either() / 2, Cart.new.avg, fn() -> Float { 1 }()]\n";
+        let tokens = Scanner::new(source).scan_tokens().expect("lexer error");
+        let program = Parser::new(tokens).parse().expect("parser error");
+        let module = Compiler::compile(&program).expect("compile error");
+        let mut vm = Vm::new();
+        vm.check_return_types = false;
+        vm.execute(&module.main).expect("run");
+        let Some(Value::Array(result)) = vm.globals.get("result").cloned() else {
+            panic!("no result");
+        };
+        assert_eq!(
+            *result.borrow(),
+            vec![
+                Value::Float(2.5),
+                Value::Float(0.0),
+                Value::Int(2),
+                Value::Float(3.0),
+                Value::Float(1.0)
+            ]
+        );
     }
 
     /// A method `define_method` gave a primitive type runs, or not, on the

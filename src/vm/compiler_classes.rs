@@ -209,7 +209,25 @@ impl Compiler {
         // Class-level DSL calls (`belongs_to`, `validates`, `column`,
         // `enum_field`, `translate`, `state_machine`…). The class sits on top
         // of the stack throughout.
-        self.compile_class_statements(&decl.class_statements, decl.superclass.is_some())?;
+        let consts: std::collections::HashSet<String> = decl
+            .fields
+            .iter()
+            .filter(|field| field.is_const)
+            .map(|field| field.name.clone())
+            .collect();
+        let reads_consts = !consts.is_empty() && !decl.class_statements.is_empty();
+        if reads_consts {
+            self.emit(Op::EnterClassBody, line);
+        }
+        let outer_consts =
+            std::mem::replace(&mut self.class_body_consts, reads_consts.then_some(consts));
+        let compiled =
+            self.compile_class_statements(&decl.class_statements, decl.superclass.is_some());
+        self.class_body_consts = outer_consts;
+        compiled?;
+        if reads_consts {
+            self.emit(Op::LeaveClassBody, line);
+        }
 
         self.compile_attribute_types(decl, line)?;
         if decl.superclass.is_some() {
@@ -400,6 +418,8 @@ impl Compiler {
         };
 
         let _dummy = self.start_function(func_type, method.name.clone(), &method.params);
+        self.widen_return_to_float =
+            super::compiler::widens_int_return(method.return_type.as_ref());
         if method.is_static {
             self.name_class_receiver();
         }

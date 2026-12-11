@@ -76,6 +76,12 @@ pub(crate) fn run_sdql_block(query: &str, binds: &[(String, Value)]) -> Result<V
             processed_query = processed_query.replace(&collection_placeholder, &collection);
         }
         if !processed_query.contains(&placeholder) {
+            // A query written with its bind params already in place
+            // (`FILTER d.id == @id`, as `__sdql_exec` callers pass them)
+            // still gets the value: 3.2.4 to 3.3.3 dropped it (#1352).
+            if class_collection.is_none() && names_bind_param(&processed_query, var_name) {
+                bind_vars.insert(var_name.clone(), value_to_json(value));
+            }
             continue;
         }
         match &class_collection {
@@ -120,8 +126,39 @@ fn is_collection_name(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Whether `query` names the bind param `@name`: `@name` not followed by a
+/// name character (so `@id` is not read in `@ids`) and not a `@@name`.
+fn names_bind_param(query: &str, name: &str) -> bool {
+    let needle = format!("@{name}");
+    let bytes = query.as_bytes();
+    query.match_indices(&needle).any(|(at, _)| {
+        let end = at + needle.len();
+        let before_ok = at == 0 || bytes[at - 1] != b'@';
+        let after_ok = bytes
+            .get(end)
+            .is_none_or(|&b| !(b.is_ascii_alphanumeric() || b == b'_'));
+        before_ok && after_ok
+    })
+}
+
 /// Convert a Value to serde_json::Value for bind vars.
 fn value_to_json(value: &Value) -> serde_json::Value {
     crate::interpreter::value::value_to_json(value)
         .unwrap_or_else(|_| serde_json::Value::String(value.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::names_bind_param;
+
+    #[test]
+    fn a_bind_param_is_its_whole_name() {
+        assert!(names_bind_param("FILTER d.id == @id RETURN d", "id"));
+        assert!(names_bind_param("FILTER d.id == @id", "id"));
+        assert!(names_bind_param("FILTER d.id IN [@id]", "id"));
+        assert!(!names_bind_param("FILTER d.id IN @ids", "id"));
+        assert!(!names_bind_param("FOR d IN @@id RETURN d", "id"));
+        assert!(!names_bind_param("FILTER d.mail == 'a@b.c'", "id"));
+        assert!(names_bind_param("@ids == @id", "id"));
+    }
 }

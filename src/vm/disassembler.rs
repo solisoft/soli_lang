@@ -246,6 +246,10 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::RunStaticBlock => out.push_str("RUN_STATIC_BLOCK"),
         Op::BeginModelBody => out.push_str("BEGIN_MODEL_BODY"),
         Op::EndModelBody => out.push_str("END_MODEL_BODY"),
+        Op::WidenIntToFloat => out.push_str("WIDEN_INT_TO_FLOAT"),
+        Op::EnterClassBody => out.push_str("ENTER_CLASS_BODY"),
+        Op::LeaveClassBody => out.push_str("LEAVE_CLASS_BODY"),
+        Op::ClassBodyClass => out.push_str("CLASS_BODY_CLASS"),
         Op::AddMixinHook(included) => out.push_str(&format!("ADD_MIXIN_HOOK {included}")),
         Op::StateMachine => out.push_str("STATE_MACHINE"),
         Op::TryBegin(catch, finally) => {

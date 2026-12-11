@@ -821,6 +821,7 @@ impl Compiler {
 
         // Start compiling the function body
         let _dummy = self.start_function(FunctionType::Function, name.clone(), &decl.params);
+        self.widen_return_to_float = super::compiler::widens_int_return(decl.return_type.as_ref());
 
         self.begin_scope();
         self.emit_param_defaults(&decl.params)?;

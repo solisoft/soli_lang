@@ -398,7 +398,7 @@ Upload.accepts?("pdf")             # true
 Upload::MAX_BYTES                  # 5000000
 Upload.MAX_BYTES                   # 5000000</code></pre>
                 <ul class="list-disc list-inside text-gray-400 mt-3 space-y-1">
-                    <li>A bare name resolves to the class that declares it, in instance and static methods, the constructor, and the blocks and lambdas inside them. A nested class reads its own (<code class="text-orange-400">Outer::Inner::DEPTH</code> from outside).</li>
+                    <li>A bare name resolves to the class that declares it, in instance and static methods, the constructor, and the blocks and lambdas inside them, and in the calls of the class body (<code class="text-orange-400">validates("kind", {"inclusion": KINDS})</code>). A nested class reads its own (<code class="text-orange-400">Outer::Inner::DEPTH</code> from outside).</li>
                     <li>A parameter or local of the same name wins inside its method.</li>
                     <li>The instance still reads it as <code class="text-orange-400">@MAX_BYTES</code>.</li>
                     <li>A constant cannot be reassigned. <code class="text-orange-400">static const NAME = …</code> declares a class constant only.</li>

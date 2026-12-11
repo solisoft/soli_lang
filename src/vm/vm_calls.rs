@@ -4030,6 +4030,7 @@ impl Vm {
             self.close_all_upvalues();
         }
         self.model_bodies.clear();
+        self.class_bodies.clear();
         self.stack.clear();
         self.frames.clear();
         self.debug_left();

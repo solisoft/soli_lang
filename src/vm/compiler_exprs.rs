@@ -482,6 +482,16 @@ impl Compiler {
             VariableAccess::Upvalue(idx) => {
                 self.emit(Op::GetUpvalue(idx), line);
             }
+            VariableAccess::Global(name)
+                if self
+                    .class_body_consts
+                    .as_ref()
+                    .is_some_and(|consts| consts.contains(&name)) =>
+            {
+                self.emit(Op::ClassBodyClass, line);
+                let op = self.get_property_op(&name);
+                self.emit(op, line);
+            }
             VariableAccess::Global(name) => {
                 // `debug()` signals through a sentinel `Value` that the
                 // tree-walker recognises in a statement position and this
@@ -1633,6 +1643,7 @@ impl Compiler {
             FunctionType::Lambda
         };
         let _dummy = self.start_function(function_type, "<lambda>".to_string(), params);
+        self.widen_return_to_float = super::compiler::widens_int_return(return_type);
         if on_receiver && self.class_context.is_none() {
             // `this` is the receiver: a bare name may be a method of it.
             self.class_context = Some(super::compiler::ClassContext::default());

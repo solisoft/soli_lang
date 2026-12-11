@@ -61,6 +61,20 @@ describe("raw SDBQL binds") do
     end
   end
 
+  describe("__sdql_exec") do
+    test("binds a value the query names as @name (#1352)") do
+      rows = __sdql_exec("FOR d IN sb_notes FILTER d.rank >= @min SORT d.rank RETURN d.title", {"min": 2})
+
+      assert_eq(rows, ["n2"])
+    end
+
+    test("binds a placeholder as before") do
+      rows = __sdql_exec("FOR d IN sb_notes FILTER d.rank >= #" + "{min} SORT d.rank RETURN d.title", {"min": 1})
+
+      assert_eq(rows, ["n1", "n2"])
+    end
+  end
+
   describe("db_query_raw") do
     test("takes bound values") do
       body = db_query_raw("FOR d IN sb_notes FILTER d.rank >= @min SORT d.rank RETURN d.title", {"min": 2})

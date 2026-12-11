@@ -118,6 +118,9 @@ pub enum Op {
     Closure(u16),
     /// Return from a function.
     Return,
+    /// An Int on top of the stack becomes that number as a Float: emitted
+    /// before each `Return` of a function declared `-> Float` (#1353).
+    WidenIntToFloat,
     /// `break` in a block, outside any loop of its own (#651): return nil
     /// from the block, then from every block that called it in bytecode, and
     /// stop what called the last one — an in-VM iterator loop answers nil, a
@@ -292,6 +295,14 @@ pub enum Op {
     BeginModelBody,
     /// The class body has run: install what `BeginModelBody` collected.
     EndModelBody,
+    /// A class body that reads its own constants starts: remember the class
+    /// on top of the stack (it stays there) for `ClassBodyClass`.
+    EnterClassBody,
+    /// That class body has run: forget its class.
+    LeaveClassBody,
+    /// Push the class whose body is running: a bare `KINDS` in
+    /// `validates("kind", {"inclusion": KINDS})` reads its constant (#1351).
+    ClassBodyClass,
     /// `state_machine :field do ... end` inside a class body. Pops `block` and
     /// `field`, peeks the class underneath, runs the builder block on the VM,
     /// finalises the state machine on the class, and leaves the class on stack.

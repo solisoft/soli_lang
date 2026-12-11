@@ -138,6 +138,14 @@ pub struct Compiler {
     /// `class Invoice`): it becomes a member of its parent, not a global or
     /// a local.
     pub compiling_nested_class: bool,
+    /// The constants of the class whose body (its `validates`, `belongs_to`…
+    /// calls) is being compiled: a bare read of one there is the class's
+    /// (`Op::ClassBodyClass`), as it is in the class's methods (#1351).
+    pub class_body_consts: Option<std::collections::HashSet<String>>,
+    /// The function being compiled is declared `-> Float`: each `Return` is
+    /// preceded by `Op::WidenIntToFloat` (#1353), on every VM, return-type
+    /// checks on or off.
+    pub widen_return_to_float: bool,
     /// Qualified names of the classes being compiled, outermost first: a
     /// nested class is named after them (`Billing::Invoice`).
     pub class_namespace: Vec<String>,
@@ -324,6 +332,8 @@ impl Compiler {
             loop_context: None,
             class_context: None,
             compiling_nested_class: false,
+            class_body_consts: None,
+            widen_return_to_float: false,
             class_namespace: Vec::new(),
             known_globals: Rc::new(RefCell::new(HashSet::new())),
             base_globals: None,
@@ -688,6 +698,9 @@ impl Compiler {
 
         let line = func.span.map(|s| s.line as usize).unwrap_or(0);
         let constructor = compiler.function_type == FunctionType::Constructor;
+        if !constructor {
+            compiler.widen_return_to_float = widens_int_return(func.return_type.as_ref());
+        }
         compiler.begin_scope();
         compiler.emit_param_defaults(&func.params)?;
         if constructor {
@@ -744,6 +757,11 @@ impl Compiler {
     }
 
     pub fn emit(&mut self, op: Op, line: usize) -> usize {
+        if self.widen_return_to_float && matches!(op, Op::Return) {
+            self.proto
+                .chunk
+                .emit_at(Op::WidenIntToFloat, line, self.column);
+        }
         // Track value-stack height for the comprehension clean-position gate.
         // Saturating so it never goes negative (resyncs at boundaries correct
         // any drift anyway). See `stack_height` field docs.
@@ -1706,7 +1724,8 @@ fn stack_effect(op: Op) -> i32 {
         DupSecond => 1,
         ClassTranslate(argc) => -(argc as i32),
         RunStaticBlock | AddMixinHook(_) => -1,
-        BeginModelBody | EndModelBody => 0,
+        BeginModelBody | EndModelBody | EnterClassBody | LeaveClassBody | WidenIntToFloat => 0,
+        ClassBodyClass => 1,
         StateMachine => -2,
         New(argc) => -(argc as i32),
         // Exceptions.
@@ -4583,4 +4602,10 @@ fn note_debug_name(names: &mut Vec<std::sync::Arc<str>>, name: &str) {
     if !names.iter().any(|known| &**known == name) {
         names.push(name.into());
     }
+}
+
+/// Whether a function declared with `return_type` returns an Int as a Float
+/// (`Compiler::widen_return_to_float`).
+pub(crate) fn widens_int_return(return_type: Option<&crate::ast::TypeAnnotation>) -> bool {
+    return_type.is_some_and(|ty| crate::interpreter::value::TypeCheck::lower(ty).widens_int())
 }

@@ -85,7 +85,8 @@ so and runs on the VM (see [Configuration](configuration.md#script-engine)).
 
 A function's declared return type is checked, methods and lambdas included (`function 'f' expected
 to return Int, got null`; `soli serve` in production runs apps without that check, as it always
-has). A variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
+has). An Int returned where a `Float` is declared is that number as a Float, checked or not:
+`def total -> Float` ending on `[].sum` returns `0.0`. A variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
 a function when the branch did not run. The type checker refuses that read, so it only shows under
 `--no-type-check`.
 
@@ -3465,8 +3466,9 @@ print(MathUtils.calculation_count);  # 3
 
 #### Class constants
 
-A `const` in a class body is a constant of the class. Its methods read it by its
-bare name, and outside the class it reads as `Klass.NAME` or `Klass::NAME`:
+A `const` in a class body is a constant of the class. Its methods, and the calls
+of its body (`validates("kind", {"inclusion": KINDS})`), read it by its bare
+name; outside the class it reads as `Klass.NAME` or `Klass::NAME`:
 
 ```soli
 class Upload

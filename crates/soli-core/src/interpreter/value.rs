@@ -4539,6 +4539,23 @@ impl TypeCheck {
             Self::Union(members) => members.iter().any(|m| m.admits(value)),
         }
     }
+
+    /// Whether a function declared with this return type returns an Int as
+    /// that number as a Float (`Op::WidenIntToFloat`): the type names a
+    /// Float (`-> Float`, `-> Float?`, `-> Float | String`) and admits no Int
+    /// as it is, as the static checker's `Int -> Float` widening says (#1353).
+    pub fn widens_int(&self) -> bool {
+        self.declares_float() && !self.admits(&Value::Int(0))
+    }
+
+    fn declares_float(&self) -> bool {
+        match self {
+            Self::Float => true,
+            Self::Nullable(inner) => inner.declares_float(),
+            Self::Union(members) => members.iter().any(Self::declares_float),
+            _ => false,
+        }
+    }
 }
 
 /// The wall clock a `Value::DateTime` reads in: a fixed offset from UTC in
@@ -5183,6 +5200,18 @@ mod return_type_tests {
             named("Billing::Invoice"),
             TypeCheck::Class("Billing::Invoice".into())
         );
+    }
+
+    #[test]
+    fn an_int_widens_only_where_a_float_is_declared() {
+        assert!(TypeCheck::Float.widens_int());
+        assert!(TypeCheck::Nullable(Box::new(TypeCheck::Float)).widens_int());
+        assert!(TypeCheck::Union(vec![TypeCheck::String, TypeCheck::Float].into()).widens_int());
+        // An Int is admitted as it is: kept an Int.
+        assert!(!TypeCheck::Union(vec![TypeCheck::Int, TypeCheck::Float].into()).widens_int());
+        assert!(!TypeCheck::Int.widens_int());
+        assert!(!TypeCheck::Decimal.widens_int());
+        assert!(!TypeCheck::Any.widens_int());
     }
 }
 

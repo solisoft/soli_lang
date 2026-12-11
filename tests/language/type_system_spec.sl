@@ -41,6 +41,22 @@ def float_but_int -> Float
   1
 end
 
+def float_of_empty_sum -> Float
+  [].sum
+end
+
+def optional_float_but_int -> Float?
+  2
+end
+
+def float_or_string_but_int -> Float | String
+  3
+end
+
+def float_but_string -> Float
+  "s"
+end
+
 def optional_int -> Int?
   nil
 end
@@ -94,9 +110,24 @@ describe("Return types are checked at runtime") do
     end
   end
 
-  test("an Int is not a Float") do
-    assert_raises("expected to return Float, got int") do
-      float_but_int()
+  test("an Int returned as a Float is that number as a Float") do
+    assert_eq(float_but_int(), 1.0)
+    assert_eq(type(float_but_int()), "float")
+  end
+
+  test("the sum of an empty list returned as a Float is 0.0") do
+    assert_eq(float_of_empty_sum(), 0.0)
+    assert_eq(type(float_of_empty_sum()), "float")
+  end
+
+  test("an Int widens to a Float in a nullable or a union return type") do
+    assert_eq(type(optional_float_but_int()), "float")
+    assert_eq(type(float_or_string_but_int()), "float")
+  end
+
+  test("a String is still not a Float") do
+    assert_raises("expected to return Float, got string") do
+      float_but_string()
     end
   end
 

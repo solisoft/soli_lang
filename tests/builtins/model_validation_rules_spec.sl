@@ -9,6 +9,26 @@ class TicketRule < Model
   validates("priority", {"inclusion": [1, 2, 3], "allow_nil": true})
 end
 
+# The body of a class reads its own constants (#1351), at the top level and
+# in a module, `static const` or not.
+class ConstRule < Model
+  const STATUSES = ["open", "closed"]
+  static const PRIORITIES = [1, 2, 3]
+
+  validates("title", {"presence": true})
+  validates("status", {"inclusion": STATUSES})
+  validates("priority", {"inclusion": PRIORITIES, "allow_nil": true})
+end
+
+module RuleDesk
+  class Ticket < Model
+    const KINDS = ["D", "I"]
+
+    validates("title", {"presence": true})
+    validates("kind", {"inclusion": KINDS})
+  end
+end
+
 class TypedRule < Model
   validates("title", {"presence": true})
   validates("active", {"type": "boolean"})
@@ -93,6 +113,20 @@ describe("validates one_of / inclusion") do
   test("a nil or absent value is skipped even without allow_nil") do
     assert_eq(error_fields(TicketRule.create({})), ["title"])
     assert_eq(error_fields(TicketRule.create({"status": nil})), ["title"])
+  end
+end
+
+describe("validates with the class's own constants (#1351)") do
+  test("a constant of a top-level class") do
+    assert_eq(error_for(ConstRule.create({"status": "bogus"}), "status"), "is not included in the list")
+    assert_eq(error_for(ConstRule.create({"status": "open", "priority": 9}), "priority"),
+      "is not included in the list")
+    assert_eq(error_fields(ConstRule.create({"status": "closed", "priority": 2})), ["title"])
+  end
+
+  test("a constant of a class in a module") do
+    assert_eq(error_for(RuleDesk::Ticket.create({"kind": "X"}), "kind"), "is not included in the list")
+    assert_eq(error_fields(RuleDesk::Ticket.create({"kind": "I"})), ["title"])
   end
 end
 
