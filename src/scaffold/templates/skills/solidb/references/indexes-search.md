@@ -33,7 +33,10 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
   hash index on `b`: `d.b IN [0..9]` (10 %) → `index_lookup`, `d.b IN
   [0..29]` (30 %) → `full_scan`. `state IN @s` matching 40 % of 300,000 jobs
   went from 547 ms to 56 ms. Kept on the index: an `indexHint`, and `FOR …
-  FILTER … LIMIT n` with no SORT (the read stops at the LIMIT); EXPLAIN and
+  FILTER … LIMIT n` with no SORT (the read stops at the LIMIT; after 3.6.4
+  a scan does too, at the n-th document the FILTER keeps — through 3.6.4
+  `FILTER d.f != null LIMIT 5` with no index read every document, 45 ms per
+  50,000); EXPLAIN and
   the run agree. Before, such a read was 1.4–2× slower than `POSITION(@s,
   d.state)`, which no index serves — `IN` was never the thing to avoid.
 - A composite index serves leading fields fixed by `==` or `IN`, then one
