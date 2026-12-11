@@ -20,15 +20,20 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.2.</p>
-        <h3 id="unreleased-jobs" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Jobs</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.3.</p>
+    </section>
+
+    <section id="v3-3-3" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.3.3 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-11</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Jobs with several workers or processes on one database: a <code class="text-cyan-400">concurrency_key</code> runs jobs one at a time, a worker that lost its job no longer overwrites the one running it, and cron sees schedules changed elsewhere and never overlaps itself.</p>
+        <h3 id="v3-3-3-jobs" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Jobs</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Jobs sharing a <code class="text-cyan-400">concurrency_key</code> run one at a time.</strong> <code class="text-cyan-400">Job.enqueue(handler, args, {"concurrency_key": "scores:#{id}"})</code>, and the same option on <code class="text-cyan-400">perform_later</code>. With several workers, two refreshes of the same data ran side by side, and the one started first could write its older result over the newer one. A job whose key is taken waits two seconds in the queue, without counting as an attempt; a job that ends, or whose worker dies, frees the key. <a href="/docs/builtins/jobs#section-concurrency" class="text-cyan-400 hover:text-cyan-300">Jobs</a></li>
             <li><strong class="text-white">A worker that lost its job records nothing over the one running it.</strong> A frozen worker whose job was taken back elsewhere marked it <code class="text-cyan-400">done</code> or <code class="text-cyan-400">failed</code> when it came back, freeing its <code class="text-cyan-400">concurrency_key</code> or starting a third run. Each claim now carries its own token. <code class="text-cyan-400">Job.cancel</code> and <code class="text-cyan-400">Job.retry</code> raise instead of acting on a job a worker claimed in between.</li>
             <li><strong class="text-white">Cron: two runs of a schedule no longer overlap</strong> (each fired job carries the key <code class="text-cyan-400">cron:&lt;name&gt;</code>), and <strong class="text-white">a schedule declared, changed or re-enabled in another process fires</strong>: within 30 seconds, at once over SoliDB&rsquo;s changefeed, and after <code class="text-cyan-400">Cron.update</code> in the same process.</li>
             <li><strong class="text-white">A job due later is no longer forgotten by the poller</strong> when an earlier deadline passes first; it used to wait for the 30-second backstop.</li>
         </ul>
-        <h3 id="unreleased-runtime" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Runtime</h3>
+        <h3 id="v3-3-3-runtime" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Runtime</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">macOS no longer files Soli&rsquo;s heap as GPU memory.</strong> vmmap, Instruments and memory reports showed a server&rsquo;s workers as using <code class="text-cyan-400">IOAccelerator</code> (graphics) memory: the allocator tagged its memory with the number macOS gives that name. It is now tagged as application memory; <code class="text-cyan-400">MIMALLOC_OS_TAG</code> still overrides the tag.</li>
         </ul>

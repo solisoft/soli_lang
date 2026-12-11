@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.3.3] - 2026-12-11
+
 ### Added
 - **Jobs sharing a `concurrency_key` run one at a time.** `Job.enqueue(handler, args, {"concurrency_key": "scores:#{id}"})`, and the same option on `perform_later` / `perform_in` / `perform_at`. With several workers or several `soli jobs` processes on one database, two refreshes of the same data ran side by side, and the one started first could finish last, writing its older result over the newer one. A job claimed while another of its key runs goes back to the queue for two seconds, without counting as an attempt. The lock is a `_job_locks` row naming the running job: a job that ends, or whose worker dies, frees it. Every store (SoliDB, Postgres, MySQL, SQLite); refused on Cloudflare Workers.
 
