@@ -89,6 +89,9 @@ fn list_query(table: &str, eq: &[(&str, serde_json::Value)]) -> ListQuery {
 #[test]
 fn enqueuing_a_job_indexes_the_queue_table() {
     with_sqlite("jobs-index", || {
+        // Other tests enqueue under the same connection name, on their own
+        // database: the once-per-process memo would skip this one.
+        crate::jobs::store::forget_indexed();
         let job = crate::jobs::JobDoc::new(
             "TestJob",
             serde_json::json!({}),

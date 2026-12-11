@@ -348,6 +348,9 @@ mod tests {
 
     #[test]
     fn a_future_job_moves_the_deadline_instead_of_waking() {
+        // The deadline is process-wide and keeps the earliest: drop one a
+        // parallel test left behind, which may have passed by the assert.
+        crate::jobs::next_future_run_at(i64::MAX);
         let future = crate::jobs::iso_from_unix(crate::jobs::unix_now() + 600);
         let event = json!({
             "operation": "insert",

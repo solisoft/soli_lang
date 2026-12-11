@@ -60,6 +60,13 @@ fn indexed() -> &'static Mutex<HashSet<String>> {
     INDEXED.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
+/// Forget which connections were indexed: a test that opens a fresh database
+/// under a connection name another test already used.
+#[cfg(test)]
+pub fn forget_indexed() {
+    indexed().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// Index the queue tables on a SQL connection, once per process.
 ///
 /// The claim query filters on `state`/`run_at` and orders by `priority`, and it
