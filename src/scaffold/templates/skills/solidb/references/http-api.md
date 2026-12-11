@@ -255,6 +255,15 @@ now the server failing (`InternalError`), and an LLM provider failing behind
 `NL`/embeddings answers 503. From 3.4.0 (observed on a build of main,
 2026-12-03, card #1225).
 
+### Materialized views (verified on main after 3.7.0)
+
+- After `CREATE MATERIALIZED VIEW recent AS FOR o IN orders RETURN o`,
+  `FOR v IN _views RETURN v.query_text` returned `["FOR o IN orders RETURN o"]`.
+  Older views may lack this display field. Refresh uses the stored query tree.
+- `DELETE /_api/database/{db}/materialized-view/recent` (Admin) removes the
+  stored results and the definition (204). The same metadata query then
+  returned `[]`. Direct document writes to `_views` remain forbidden.
+
 ### Explain
 
 `POST /_api/database/{db}/explain` with the same body → planner info without
