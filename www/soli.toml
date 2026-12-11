@@ -2,6 +2,7 @@
 name = "soli-www-demo"
 version = "0.1.0"
 description = "Soli web framework demo application"
+soli_version = "3.3.2"
 
 [dependencies]
 soli-state-machine = { git = "https://github.com/solisoft/soli-state-machine", branch = "main" }
