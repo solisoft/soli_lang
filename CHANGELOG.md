@@ -2,13 +2,18 @@
 
 ## [Unreleased]
 
+## [3.3.4] - 2026-12-11
+
+### Fixed
+- **On SoliDB, a finished job no longer stays `running` and runs a second time** (since 3.3.3). A job's outcome is written only while the worker still holds it; on SoliDB that check is a read then a conditional write, and any write in between, usually the worker's own lease renewal, made the worker take the job for lost. The job stayed `running` with its lease and ran again when the lease ran out (3 jobs in 30 in a two-process test). A changed revision now means: read again and check the holder.
+- **The poller renews leases every quarter lease, not on every wake.** It wakes on each changefeed event, and renewed every running job each time: one write per job per event on a busy queue, each racing the job's outcome.
+
 ## [3.3.3] - 2026-12-11
 
 ### Added
 - **Jobs sharing a `concurrency_key` run one at a time.** `Job.enqueue(handler, args, {"concurrency_key": "scores:#{id}"})`, and the same option on `perform_later` / `perform_in` / `perform_at`. With several workers or several `soli jobs` processes on one database, two refreshes of the same data ran side by side, and the one started first could finish last, writing its older result over the newer one. A job claimed while another of its key runs goes back to the queue for two seconds, without counting as an attempt. The lock is a `_job_locks` row naming the running job: a job that ends, or whose worker dies, frees it. Every store (SoliDB, Postgres, MySQL, SQLite); refused on Cloudflare Workers.
 
 ### Fixed
-- **The poller renews leases every quarter lease, not on every wake.** It wakes on each changefeed event, and renewed every running job each time: one write per job per event on a busy queue, each racing the job's outcome.
 - **A worker that lost its job no longer records its outcome over the worker running it.** A frozen worker whose lease ran out, and whose job another worker took back, marked the job `done` or `failed` when it came back: a `failed` job was claimed a third time while the second run went on, and its `concurrency_key` was freed under it. Each claim now writes a token of its own into `locked_by`; completing, failing, deferring, releasing and renewing the lease write only while the row still carries it.
 - **`Job.cancel` and `Job.retry` no longer act on a job a worker claimed in between.** `Job.cancel` answered `true` and removed the row of a job that went on running; `Job.retry` set a just-claimed retry back to `pending`, and a second worker ran it beside the first. Both now write only from the state they read, and raise otherwise.
 - **Two runs of a cron schedule no longer overlap.** A run that outlasted its interval ran beside the next one. Fired jobs carry the `concurrency_key` `cron:<name>`.
