@@ -588,33 +588,10 @@ pub fn register_array_class(env: &mut Environment) {
             };
             match this.borrow().fields.get("__value").cloned() {
                 Some(Value::Array(arr)) => {
-                    let items = arr.borrow();
-                    if items.is_empty() {
-                        return Ok(Value::Null);
-                    }
-                    let mut min = &items[0];
-                    for item in items.iter().skip(1) {
-                        match (min, item) {
-                            (Value::Int(a), Value::Int(b)) if b < a => min = item,
-                            (Value::Float(a), Value::Float(b)) if b < a => min = item,
-                            (Value::String(a), Value::String(b)) if b < a => min = item,
-                            (Value::Int(a), Value::Float(b)) if *b < *a as f64 => min = item,
-                            (Value::Float(a), Value::Int(b)) if (*b as f64) < *a => min = item,
-                            (Value::Decimal(a), Value::Decimal(b)) if b.to_f64() < a.to_f64() => {
-                                min = item
-                            }
-                            (Value::Int(a), Value::Decimal(b)) if b.to_f64() < *a as f64 => {
-                                min = item
-                            }
-                            (Value::Decimal(a), Value::Int(b)) if (*b as f64) < a.to_f64() => {
-                                min = item
-                            }
-                            (Value::Float(a), Value::Decimal(b)) if b.to_f64() < *a => min = item,
-                            (Value::Decimal(a), Value::Float(b)) if *b < a.to_f64() => min = item,
-                            _ => {}
-                        }
-                    }
-                    Ok(min.clone())
+                    Ok(crate::interpreter::executor::calls::array_ops::min_or_max(
+                        &arr.borrow(),
+                        false,
+                    ))
                 }
                 _ => Err("Array missing internal value".to_string()),
             }
@@ -629,35 +606,9 @@ pub fn register_array_class(env: &mut Environment) {
                 _ => return Err("Array.max() called on non-Array".to_string()),
             };
             match this.borrow().fields.get("__value").cloned() {
-                Some(Value::Array(arr)) => {
-                    let items = arr.borrow();
-                    if items.is_empty() {
-                        return Ok(Value::Null);
-                    }
-                    let mut max = &items[0];
-                    for item in items.iter().skip(1) {
-                        match (max, item) {
-                            (Value::Int(a), Value::Int(b)) if b > a => max = item,
-                            (Value::Float(a), Value::Float(b)) if b > a => max = item,
-                            (Value::String(a), Value::String(b)) if b > a => max = item,
-                            (Value::Int(a), Value::Float(b)) if *b > *a as f64 => max = item,
-                            (Value::Float(a), Value::Int(b)) if (*b as f64) > *a => max = item,
-                            (Value::Decimal(a), Value::Decimal(b)) if b.to_f64() > a.to_f64() => {
-                                max = item
-                            }
-                            (Value::Int(a), Value::Decimal(b)) if b.to_f64() > *a as f64 => {
-                                max = item
-                            }
-                            (Value::Decimal(a), Value::Int(b)) if (*b as f64) > a.to_f64() => {
-                                max = item
-                            }
-                            (Value::Float(a), Value::Decimal(b)) if b.to_f64() > *a => max = item,
-                            (Value::Decimal(a), Value::Float(b)) if *b > a.to_f64() => max = item,
-                            _ => {}
-                        }
-                    }
-                    Ok(max.clone())
-                }
+                Some(Value::Array(arr)) => Ok(
+                    crate::interpreter::executor::calls::array_ops::min_or_max(&arr.borrow(), true),
+                ),
                 _ => Err("Array missing internal value".to_string()),
             }
         })),

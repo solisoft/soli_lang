@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+- **Migrations.** Versions sort numerically. Duplicate checks and rollback use the resolved connection. SoliDB migrations use the selected tenant’s database for both schema changes and history. Rollback checks every selected version and name against the relevant histories before reverting anything, even when a connection has lost its last file. History read failures stop the run.
+- **Arrays and decimals.** Sums promote in input order and averages include Decimal values. Fractional Float keys stay distinct in hashes and groups. Comparisons of Int with Decimal or Float preserve integer precision.
+- **Money.** Money.format and Money.allocate preserve amounts beyond 64-bit minor units. Allocation uses exact remainders and reports out-of-range calculations. Addition, subtraction and multiplication raise catchable overflow errors.
+
 ## [3.3.6] - 2026-12-11
 
 ### Added

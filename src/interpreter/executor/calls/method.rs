@@ -681,7 +681,7 @@ impl Interpreter {
                 super::array_ops::check_field_arg(method_name, f)
                     .map_err(|msg| RuntimeError::type_error(&msg, span))?;
                 Ok(match method_name {
-                    "sum_by" => super::array_ops::sum_by(items, f),
+                    "sum_by" => super::array_ops::sum_by(items, f, span)?,
                     "group_by" => super::array_ops::group_by_field(items, f),
                     "index_by" => super::array_ops::index_by(items, f),
                     "avg_by" => super::array_ops::avg_by(items, f),

@@ -8,7 +8,7 @@
 //! engines in lockstep so a fix lands in exactly one place.
 
 use crate::error::RuntimeError;
-use crate::interpreter::value::{HashPairs, SoliStr, Value};
+use crate::interpreter::value::{compare_int_float, HashPairs, SoliStr, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -46,7 +46,7 @@ fn fast_key(v: &Value) -> Option<FastKey> {
                 // linear fallback, which uses `PartialEq`, reproduces that.
                 return None;
             }
-            if f.fract() == 0.0 && *f >= i64::MIN as f64 && *f <= i64::MAX as f64 {
+            if f.fract() == 0.0 && *f >= i64::MIN as f64 && *f < -(i64::MIN as f64) {
                 FastKey::Num(*f as i64)
             } else {
                 FastKey::FloatBits(f.to_bits())
@@ -424,12 +424,7 @@ fn as_hash_key(v: &Value) -> Option<crate::interpreter::value::HashKey> {
         Value::Bool(b) => HashKey::Bool(*b),
         Value::Decimal(d) => HashKey::Decimal(d.clone()),
         Value::Null => HashKey::Null,
-        // Floats are deliberately keyed through their integer value when exact,
-        // so `1.0` and `1` group together the way `Value`'s equality says they
-        // should; anything else is not a sensible grouping key.
-        Value::Float(f) if f.fract() == 0.0 && *f >= i64::MIN as f64 && *f <= i64::MAX as f64 => {
-            HashKey::Int(*f as i64)
-        }
+        Value::Float(f) => HashKey::from_float(*f)?,
         _ => return None,
     })
 }
@@ -441,67 +436,36 @@ fn key_or_null(v: &Value) -> crate::interpreter::value::HashKey {
 /// `sum` — what `+` from element to element gives: Ints stay an Int (and
 /// overflow as `+` does), Decimals stay exact, a Float makes it a Float.
 pub(crate) fn sum(items: &[Value], span: crate::span::Span) -> Result<Value, RuntimeError> {
-    use crate::interpreter::executor::operators::{decimal_op, int_overflow};
-    use crate::interpreter::value::DecimalValue;
-    let mut ints = 0i64;
-    let mut floats: Option<f64> = None;
-    let mut decimals: Option<DecimalValue> = None;
-    for item in items {
-        match item {
-            Value::Int(n) => {
-                ints = ints
-                    .checked_add(*n)
-                    .ok_or_else(|| int_overflow(ints, "+", *n, span))?;
-            }
-            Value::Float(n) => floats = Some(floats.unwrap_or(0.0) + n),
-            Value::Decimal(d) => {
-                let so_far = decimals
-                    .take()
-                    .unwrap_or(DecimalValue(Default::default(), 0));
-                decimals = Some(DecimalValue(
-                    decimal_op(so_far.0, "+", d.0, span)?,
-                    so_far.1.max(d.1),
-                ));
-            }
-            _ => return Err(RuntimeError::type_error("sum expects numeric array", span)),
-        }
-    }
-    Ok(match (floats, decimals) {
-        (Some(floats), decimals) => {
-            Value::Float(ints as f64 + floats + decimals.map_or(0.0, |d| d.to_f64()))
-        }
-        (None, Some(decimals)) => Value::Decimal(DecimalValue(
-            decimal_op(decimals.0, "+", ints.into(), span)?,
-            decimals.1,
-        )),
-        (None, None) => Value::Int(ints),
-    })
+    sum_values(items, span)
 }
 
-/// `sum(field)` — total a numeric field across records.
-///
-/// Ints stay integral (so money-as-cents does not silently become a float);
-/// the result promotes to `Float` only once a float is seen. Non-numeric and
-/// missing fields are skipped rather than erroring, matching `pluck`.
-pub(crate) fn sum_by(items: &[Value], field: &Value) -> Value {
-    let mut int_total: i64 = 0;
-    let mut float_total = 0.0f64;
-    let mut saw_float = false;
+fn sum_values<T: std::borrow::Borrow<Value>>(
+    items: impl IntoIterator<Item = T>,
+    span: crate::span::Span,
+) -> Result<Value, RuntimeError> {
+    let mut total = Value::Int(0);
     for item in items {
-        match field_of(item, field) {
-            Value::Int(n) => int_total = int_total.wrapping_add(n),
-            Value::Float(f) => {
-                saw_float = true;
-                float_total += f;
-            }
-            _ => {}
+        let value = item.borrow();
+        if !matches!(value, Value::Int(_) | Value::Decimal(_) | Value::Float(_)) {
+            return Err(RuntimeError::type_error("sum expects numeric array", span));
         }
+        total = crate::interpreter::Interpreter::eval_add(&total, value, span)?;
     }
-    if saw_float {
-        Value::Float(float_total + int_total as f64)
-    } else {
-        Value::Int(int_total)
-    }
+    Ok(total)
+}
+
+/// Sum numeric fields with the same precision and overflow checks as `sum`.
+/// Missing and non-numeric fields are skipped.
+pub(crate) fn sum_by(
+    items: &[Value],
+    field: &Value,
+    span: crate::span::Span,
+) -> Result<Value, RuntimeError> {
+    let values = items
+        .iter()
+        .map(|item| field_of(item, field))
+        .filter(|v| matches!(v, Value::Int(_) | Value::Float(_) | Value::Decimal(_)));
+    sum_values(values, span)
 }
 
 /// `group_by(field)` — field value → array of the records carrying it,
@@ -700,8 +664,8 @@ pub(crate) fn float_order(x: f64, y: f64) -> std::cmp::Ordering {
 fn decimal_or_datetime_order(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
     match (a, b) {
         (Value::Decimal(x), Value::Decimal(y)) => Some(x.0.cmp(&y.0)),
-        (Value::Decimal(x), Value::Int(y)) => Some(float_order(x.to_f64(), *y as f64)),
-        (Value::Int(x), Value::Decimal(y)) => Some(float_order(*x as f64, y.to_f64())),
+        (Value::Decimal(x), Value::Int(y)) => Some(x.0.cmp(&(*y).into())),
+        (Value::Int(x), Value::Decimal(y)) => Some(y.0.cmp(&(*x).into()).reverse()),
         (Value::Decimal(x), Value::Float(y)) => Some(float_order(x.to_f64(), *y)),
         (Value::Float(x), Value::Decimal(y)) => Some(float_order(*x, y.to_f64())),
         _ => match (a.datetime_ts(), b.datetime_ts()) {
@@ -743,8 +707,10 @@ pub(crate) fn default_sort_order(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::Int(x), Value::Int(y)) => x.cmp(y),
         (Value::Float(x), Value::Float(y)) => float_order(*x, *y),
         (Value::String(x), Value::String(y)) | (Value::Symbol(x), Value::Symbol(y)) => x.cmp(y),
-        (Value::Int(x), Value::Float(y)) => float_order(*x as f64, *y),
-        (Value::Float(x), Value::Int(y)) => float_order(*x, *y as f64),
+        (Value::Int(x), Value::Float(y)) => compare_int_float(*x, *y).unwrap_or(Ordering::Less),
+        (Value::Float(x), Value::Int(y)) => compare_int_float(*y, *x)
+            .unwrap_or(Ordering::Less)
+            .reverse(),
         _ => decimal_or_datetime_order(a, b).unwrap_or(Ordering::Equal),
     }
 }
@@ -765,8 +731,8 @@ pub(crate) fn min_or_max(items: &[Value], want_max: bool) -> Value {
             (Value::String(x), Value::String(y)) | (Value::Symbol(x), Value::Symbol(y)) => {
                 Some(x.cmp(y))
             }
-            (Value::Int(x), Value::Float(y)) => (*x as f64).partial_cmp(y),
-            (Value::Float(x), Value::Int(y)) => x.partial_cmp(&(*y as f64)),
+            (Value::Int(x), Value::Float(y)) => compare_int_float(*x, *y),
+            (Value::Float(x), Value::Int(y)) => compare_int_float(*y, *x).map(Ordering::reverse),
             (Value::Float(x), _) | (_, Value::Float(x)) if x.is_nan() => None,
             (Value::Array(x), Value::Array(y)) => Some(array_order(x, y, default_sort_order)),
             _ => decimal_or_datetime_order(item, best),
@@ -876,8 +842,10 @@ pub(crate) fn compare_sort_values(a: &Value, b: &Value) -> std::cmp::Ordering {
         (Value::Float(a), Value::Float(b)) => float_order(*a, *b),
         (Value::String(a), Value::String(b)) => a.cmp(b),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
-        (Value::Int(a), Value::Float(b)) => float_order(*a as f64, *b),
-        (Value::Float(a), Value::Int(b)) => float_order(*a, *b as f64),
+        (Value::Int(a), Value::Float(b)) => compare_int_float(*a, *b).unwrap_or(Ordering::Less),
+        (Value::Float(a), Value::Int(b)) => compare_int_float(*b, *a)
+            .unwrap_or(Ordering::Less)
+            .reverse(),
         // Arrays used to fall through to `Equal`, so a composite key —
         // `sort_by { |r| [r.page, r.y] }` — silently kept the input order.
         (Value::Array(a), Value::Array(b)) => array_order(a, b, compare_sort_values),
@@ -1060,6 +1028,10 @@ fn mean_of<V: std::borrow::Borrow<Value>>(values: impl Iterator<Item = V>) -> Va
             }
             Value::Float(f) => {
                 total += *f;
+                count += 1;
+            }
+            Value::Decimal(d) => {
+                total += d.to_f64();
                 count += 1;
             }
             _ => {}
@@ -1276,34 +1248,43 @@ mod tests {
     /// Integers must stay integral — money is routinely held as cents, and a
     /// silent promotion to `Float` would introduce rounding into totals.
     #[test]
-    fn sum_by_keeps_integers_integral() {
+    fn sum_by_keeps_integers_integral() -> Result<(), RuntimeError> {
         let rows = vec![
             rec(&[("n", Value::Int(1250))]),
             rec(&[("n", Value::Int(900))]),
         ];
-        assert_eq!(sum_by(&rows, &key("n")), Value::Int(2150));
+        assert_eq!(
+            sum_by(&rows, &key("n"), Default::default())?,
+            Value::Int(2150)
+        );
+        Ok(())
     }
 
     #[test]
-    fn sum_by_promotes_once_a_float_appears() {
+    fn sum_by_promotes_once_a_float_appears() -> Result<(), RuntimeError> {
         let rows = vec![
             rec(&[("n", Value::Float(1.5))]),
             rec(&[("n", Value::Int(2))]),
         ];
-        assert_eq!(sum_by(&rows, &key("n")), Value::Float(3.5));
+        assert_eq!(
+            sum_by(&rows, &key("n"), Default::default())?,
+            Value::Float(3.5)
+        );
+        Ok(())
     }
 
     /// A missing or non-numeric field is skipped, matching `pluck`'s tolerance,
     /// rather than raising — totalling a sparse column is a normal thing to do.
     #[test]
-    fn sum_by_skips_missing_and_non_numeric() {
+    fn sum_by_skips_missing_and_non_numeric() -> Result<(), RuntimeError> {
         let rows = vec![
             rec(&[("n", Value::Int(5))]),
             rec(&[("other", Value::Int(99))]),
             rec(&[("n", Value::String("x".into()))]),
         ];
-        assert_eq!(sum_by(&rows, &key("n")), Value::Int(5));
-        assert_eq!(sum_by(&[], &key("n")), Value::Int(0));
+        assert_eq!(sum_by(&rows, &key("n"), Default::default())?, Value::Int(5));
+        assert_eq!(sum_by(&[], &key("n"), Default::default())?, Value::Int(0));
+        Ok(())
     }
 
     #[test]
@@ -1662,8 +1643,7 @@ mod tolerant_sort_tests {
             default_sort_path(&floats(&[1.0, f64::NAN, 0.5])),
             DefaultSortPath::Tolerant
         );
-        // Int/Float mixes compare through `as f64`, which is lossy past 2^53
-        // and so not transitive: they stay on the tolerant sort.
+        // The specialised sort paths require homogeneous arrays.
         assert_eq!(
             default_sort_path(&[Value::Int(1), Value::Float(0.5)]),
             DefaultSortPath::Tolerant

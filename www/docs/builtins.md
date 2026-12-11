@@ -7817,6 +7817,13 @@ they return new money hashes.
 | `Money.allocate(m, ratios)` | Split losslessly (largest remainder): `allocate(Money.new(100, "EUR"), [1,1,1])` → 33.34 + 33.33 + 33.33. |
 | `Money.format(m, opts?)` | `"1,234.50 €"` style output. Options: `{"symbol": false}` to omit, `{"locale": "de"}` (also `"fr"`, `"nl"`) for `1.234,50 €` grouping. |
 
+`Money.add`, `Money.sub` and `Money.mul` raise a catchable `decimal overflow`
+error if the result exceeds the Decimal range.
+
+`Money.format` and `Money.allocate` support amounts beyond 64-bit minor units.
+Allocation uses exact integer remainders. If a weighted amount exceeds the
+calculation range or a share exceeds Decimal precision, allocation raises an error.
+
 Minor-unit exponents follow ISO-4217 for common currencies (JPY 0, KWD 3, most others 2).
 
 Amounts are **quantized to the currency's minor units** on every operation, so

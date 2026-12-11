@@ -536,6 +536,10 @@ fn fnv_hash_key(h: &mut u64, k: &HashKey) {
             mix(h, 0);
             mix(h, *n as u64);
         }
+        HashKey::FloatBits(bits) => {
+            mix(h, 7);
+            mix(h, *bits);
+        }
         HashKey::Decimal(d) => {
             mix(h, 1);
             // Decimals stringify deterministically across processes.

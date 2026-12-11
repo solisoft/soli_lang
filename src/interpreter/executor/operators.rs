@@ -15,7 +15,7 @@ use std::rc::Rc;
 use rust_decimal::prelude::ToPrimitive;
 
 use crate::error::RuntimeError;
-use crate::interpreter::value::Value;
+use crate::interpreter::value::{compare_int_float, Value};
 use crate::span::Span;
 
 use super::{Interpreter, RuntimeResult};
@@ -575,8 +575,8 @@ create the record first, or use {}.create({{...}})",
     /// Ints compare exactly (past 2^53 two different Ints round to the same
     /// f64), strings byte by byte, DateTimes by their nanosecond timestamp,
     /// exactly too (as `f64` it rounds to 256 ns, so `a < b`, `a == b` and
-    /// `a > b` could all be false). An Int meeting a Float, and a Decimal
-    /// meeting a Decimal, an Int or a Float, compare as `f64`. A NaN orders
+    /// `a > b` could all be false). Decimals compare exactly with Ints and other Decimals.
+    /// Int/Float comparisons preserve the integer. A NaN orders
     /// with nothing, so every comparison with one is false.
     pub(crate) fn compare_ordered(
         left: &Value,
@@ -587,13 +587,15 @@ create the record first, or use {}.create({{...}})",
         let ordering = match (left, right) {
             (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
-            (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b),
-            (Value::Float(a), Value::Int(b)) => a.partial_cmp(&(*b as f64)),
+            (Value::Int(a), Value::Float(b)) => compare_int_float(*a, *b),
+            (Value::Float(a), Value::Int(b)) => {
+                compare_int_float(*b, *a).map(std::cmp::Ordering::reverse)
+            }
             // Exactly: through f64, two decimals past ~15 digits were neither
             // < nor > each other (#639).
             (Value::Decimal(a), Value::Decimal(b)) => Some(a.0.cmp(&b.0)),
-            (Value::Decimal(a), Value::Int(b)) => a.to_f64().partial_cmp(&(*b as f64)),
-            (Value::Int(a), Value::Decimal(b)) => (*a as f64).partial_cmp(&b.to_f64()),
+            (Value::Decimal(a), Value::Int(b)) => Some(a.0.cmp(&(*b).into())),
+            (Value::Int(a), Value::Decimal(b)) => Some(b.0.cmp(&(*a).into()).reverse()),
             (Value::Decimal(a), Value::Float(b)) => a.to_f64().partial_cmp(b),
             (Value::Float(a), Value::Decimal(b)) => a.partial_cmp(&b.to_f64()),
             (Value::String(a), Value::String(b)) => Some(a.as_str().cmp(b.as_str())),

@@ -403,6 +403,7 @@ fn hash_index_of(entries: &HashPairs, key: &Value) -> Option<usize> {
         Value::Int(n) => entries.get_index_of(&HashKey::Int(*n)),
         Value::Bool(b) => entries.get_index_of(&HashKey::Bool(*b)),
         Value::Null => entries.get_index_of(&HashKey::Null),
+        Value::Float(f) => entries.get_index_of(&HashKey::from_float(*f)?),
         Value::Decimal(d) => entries.get_index_of(&HashKey::Decimal(d.clone())),
         _ => None,
     }

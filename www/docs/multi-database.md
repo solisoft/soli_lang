@@ -575,8 +575,10 @@ What to know:
 
 ### Creating and migrating a site's database
 
-A site's database is created explicitly — when the site is created, not on its
-first request:
+Create each SQL database when you provision the site. On SoliDB, skip
+`db:create`. The first `db:migrate up --tenant acme` creates `site_acme`
+for a connection with `database = "site_{tenant}"`. The migration helpers and
+the `_migrations` history use that same database for up, status and rollback.
 
 ```bash
 soli db:create --tenant acme          # CREATE DATABASE site_acme (SQLite: the file)

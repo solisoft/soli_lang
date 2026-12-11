@@ -175,6 +175,13 @@ pub struct Migration {
     pub connection_error: Option<String>,
 }
 
+// Versions are digit strings of arbitrary width. Preserve their spelling as
+// database keys, including leading zeroes, and break numeric ties consistently.
+fn version_key(version: &str) -> (usize, &str, &str) {
+    let digits = version.trim_start_matches('0');
+    (digits.len(), digits, version)
+}
+
 impl Migration {
     /// Parse migration info from filename
     /// Expected format: YYYYMMDDHHMMSS_name.sl
@@ -410,21 +417,43 @@ impl MigrationRunner {
         }
     }
 
-    /// Applied versions for `target`, bootstrapping its `_migrations` table.
-    /// Cached because several migrations usually share one connection.
-    fn applied_for<'a>(
+    /// One history per resolved connection, shared by explicit and implicit targets.
+    fn is_applied(
         &self,
-        cache: &'a mut HashMap<Option<String>, Vec<String>>,
-        target: Option<String>,
-    ) -> Result<&'a Vec<String>, String> {
-        if !cache.contains_key(&target) {
-            let applied = self.run_on(target.as_deref(), || {
-                self.ensure_database()?;
-                self.get_applied_migrations()
-            })?;
-            cache.insert(target.clone(), applied);
+        cache: &mut HashMap<String, HashMap<String, String>>,
+        migration: &Migration,
+    ) -> Result<bool, String> {
+        let connection = self.connection_of(migration);
+        let history = match cache.entry(connection.clone()) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let rows = self.run_on(Some(&connection), || {
+                    self.ensure_database()?;
+                    self.history(true)
+                })?;
+                e.insert(rows.into_iter().collect())
+            }
+        };
+        let Some(name) = history.get(&migration.version) else {
+            return Ok(false);
+        };
+        Self::verify_name(migration, &connection, name)?;
+        Ok(true)
+    }
+
+    fn connection_of(&self, migration: &Migration) -> String {
+        self.target_of(migration)
+            .unwrap_or_else(crate::db::active_connection_name)
+    }
+
+    fn verify_name(migration: &Migration, connection: &str, name: &str) -> Result<(), String> {
+        if migration.name != name {
+            return Err(format!(
+                "Migration {} on {connection} was recorded as {name}, but the file is {}. Restore {}_{name}.sl.",
+                migration.version, migration.full_name(), migration.version
+            ));
         }
-        Ok(cache.get(&target).expect("just inserted"))
+        Ok(())
     }
 
     /// Ensure the selected adapter is ready (SoliDB default, or SQL pool).
@@ -432,8 +461,18 @@ impl MigrationRunner {
         crate::db::ensure_runtime_ready().map_err(|e| e.message())
     }
 
+    // The CLI constructs the runner before selecting each file's connection.
+    // Resolve inside run_on so the helper and the ledger share the tenant DB.
+    fn solidb_config(&self) -> Result<DbConfig, String> {
+        let mut config = self.config.clone();
+        if let Some(database) = crate::db::tenancy::active_solidb_database() {
+            config.database = database?;
+        }
+        Ok(config)
+    }
+
     /// Ensure the configured database exists, creating it if absent. Lets
-    /// `db:migrate up` (and `down`/`status`) bootstrap a brand-new database
+    /// `db:migrate up` (and `status`) bootstrap a brand-new database
     /// instead of failing with a 404 when no one has created it yet — the
     /// database-level analogue of the `_migrations` collection bootstrap.
     fn ensure_database(&self) -> Result<(), String> {
@@ -442,22 +481,20 @@ impl MigrationRunner {
             // DATABASE_URL already names the target database; ensure version table.
             return crate::db::sql::ensure_migrations_table();
         }
-        let mut client = SoliDBClient::connect(&self.config.host)
-            .map_err(|e| format!("Failed to connect: {}", e))?;
-        if let (Some(username), Some(password)) = (&self.config.username, &self.config.password) {
+        let config = self.solidb_config()?;
+        let mut client =
+            SoliDBClient::connect(&config.host).map_err(|e| format!("Failed to connect: {}", e))?;
+        if let (Some(username), Some(password)) = (&config.username, &config.password) {
             client = client.with_basic_auth(username, password);
         }
         let databases = client
             .list_databases()
             .map_err(|e| format!("Failed to list databases: {}", e))?;
-        if !databases.iter().any(|d| d == &self.config.database) {
-            client.create_database(&self.config.database).map_err(|e| {
-                format!(
-                    "Failed to create database '{}': {}",
-                    self.config.database, e
-                )
-            })?;
-            println!("  \x1b[32mCreated database\x1b[0m {}", self.config.database);
+        if !databases.iter().any(|d| d == &config.database) {
+            client
+                .create_database(&config.database)
+                .map_err(|e| format!("Failed to create database '{}': {}", config.database, e))?;
+            println!("  \x1b[32mCreated database\x1b[0m {}", config.database);
         }
         Ok(())
     }
@@ -512,18 +549,17 @@ impl MigrationRunner {
             migrations.push(migration);
         }
 
-        migrations.sort_by(|a, b| a.version.cmp(&b.version));
+        migrations.sort_by(|a, b| version_key(&a.version).cmp(&version_key(&b.version)));
 
-        // A version identifies a migration in the applied list: two files
-        // with the same one on the same connection would run as one, and the
-        // other be skipped without a word.
-        for pair in migrations.windows(2) {
-            if pair[0].version == pair[1].version && pair[0].connection == pair[1].connection {
+        // An implicit target and an explicit connection can refer to the
+        // same version table. Equal versions on other connections are legal.
+        let mut seen = HashMap::new();
+        for migration in &migrations {
+            let target = self.connection_of(migration);
+            if let Some(first) = seen.insert((target, &migration.version), &migration.path) {
                 return Err(format!(
                     "two migrations share the version {}: {} and {}. Rename one of them (a later number keeps the order).",
-                    pair[0].version,
-                    pair[0].path.display(),
-                    pair[1].path.display()
+                    migration.version, first.display(), migration.path.display()
                 ));
             }
         }
@@ -533,17 +569,32 @@ impl MigrationRunner {
 
     /// Get list of applied migrations from database
     pub fn get_applied_migrations(&self) -> Result<Vec<String>, String> {
+        Ok(self
+            .history(true)?
+            .into_iter()
+            .map(|(version, _)| version)
+            .collect())
+    }
+
+    fn history(&self, bootstrap: bool) -> Result<Vec<(String, String)>, String> {
         if crate::db::is_sql() {
-            let applied = crate::db::sql::list_applied_migrations()?;
-            return Ok(applied.into_iter().map(|(v, _)| v).collect());
+            return crate::db::sql::list_applied_migrations();
         }
-        let config = self.config.clone();
+        let config = self.solidb_config()?;
 
         let mut client =
             SoliDBClient::connect(&config.host).map_err(|e| format!("Failed to connect: {}", e))?;
 
         if let (Some(username), Some(password)) = (&config.username, &config.password) {
             client = client.with_basic_auth(username, password);
+        }
+        if !bootstrap
+            && !client
+                .list_databases()
+                .map_err(|e| format!("Failed to list databases: {e}"))?
+                .contains(&config.database)
+        {
+            return Ok(Vec::new());
         }
         client.set_database(&config.database);
 
@@ -555,31 +606,46 @@ impl MigrationRunner {
             .iter()
             .any(|c| c.get("name").and_then(|n| n.as_str()) == Some("_migrations"))
         {
+            if !bootstrap {
+                return Ok(Vec::new());
+            }
             client
                 .create_collection("_migrations", None)
                 .map_err(|e| format!("Failed to create _migrations collection: {}", e))?;
         }
 
-        // Query applied migrations (SDBQL/AQL syntax)
-        let query = "FOR m IN _migrations SORT m.version ASC RETURN m";
-        let results = client.query(query, None).unwrap_or_else(|_| vec![]);
-
-        let mut versions = Vec::new();
-        for item in results {
-            if let Some(version) = item.get("version").and_then(|v| v.as_str()) {
-                versions.push(version.to_string());
-            }
-        }
-
-        Ok(versions)
+        Self::solidb_history(&client)
     }
 
-    /// Record a migration as applied
-    fn record_migration(&self, migration: &Migration) -> Result<(), String> {
+    fn solidb_history(client: &SoliDBClient) -> Result<Vec<(String, String)>, String> {
+        let query = "FOR m IN _migrations SORT m.version ASC RETURN m";
+        let results = client
+            .query(query, None)
+            .map_err(|e| format!("Failed to read applied migrations: {e}"))?;
+
+        results
+            .into_iter()
+            .map(|item| {
+                let version = item
+                    .get("version")
+                    .and_then(|v| v.as_str())
+                    .ok_or("Invalid migration history: missing version")?;
+                let name = item.get("name").and_then(|v| v.as_str()).ok_or_else(|| {
+                    format!("Invalid migration history: missing name for {version}")
+                })?;
+                Ok((version.to_string(), name.to_string()))
+            })
+            .collect()
+    }
+
+    /// Finish reading migration metadata before running any user code. A
+    /// failed batch query after `up` would leave its changes unrecorded.
+    fn apply_migration(&self, migration: &Migration) -> Result<(), String> {
         if crate::db::is_sql() {
+            self.execute_migration(migration, "up")?;
             return crate::db::sql::record_migration(&migration.version, &migration.name);
         }
-        let config = self.config.clone();
+        let config = self.solidb_config()?;
         let version = migration.version.clone();
         let name = migration.name.clone();
 
@@ -607,7 +673,9 @@ impl MigrationRunner {
         // Get the next batch number (SDBQL/AQL syntax)
         let batch_query =
             "FOR m IN _migrations COLLECT AGGREGATE max_batch = MAX(m.batch) RETURN { max_batch }";
-        let batch_result = client.query(batch_query, None).unwrap_or_else(|_| vec![]);
+        let batch_result = client
+            .query(batch_query, None)
+            .map_err(|e| format!("Failed to read migration batch: {e}"))?;
 
         let batch: i64 = batch_result
             .first()
@@ -616,6 +684,7 @@ impl MigrationRunner {
             .unwrap_or(0)
             + 1;
 
+        self.execute_migration(migration, "up")?;
         let doc = serde_json::json!({
             "version": version,
             "name": name,
@@ -635,7 +704,7 @@ impl MigrationRunner {
         if crate::db::is_sql() {
             return crate::db::sql::remove_migration(&migration.version);
         }
-        let config = self.config.clone();
+        let config = self.solidb_config()?;
         let version = migration.version.clone();
 
         let mut client =
@@ -666,7 +735,7 @@ impl MigrationRunner {
         }
 
         // Create interpreter with db connection
-        let config = self.config.clone();
+        let config = self.solidb_config()?;
 
         // Surface the configured credentials to the migration script.
         // Without this the inline Solidb instance below has no auth, so
@@ -998,7 +1067,7 @@ let db = MigrationDb();
     /// Run all pending migrations
     pub fn migrate_up(&self) -> Result<MigrationResult, String> {
         let migrations = self.get_migrations()?;
-        let mut cache: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        let mut cache = HashMap::new();
         let mut applied_migrations = Vec::new();
         let mut skipped = 0usize;
         let mut other_tenancy = 0usize;
@@ -1012,11 +1081,7 @@ let db = MigrationDb();
                 other_tenancy += 1;
                 continue;
             }
-            let target = self.target_of(migration);
-            if self
-                .applied_for(&mut cache, target.clone())?
-                .contains(&migration.version)
-            {
+            if self.is_applied(&mut cache, migration)? {
                 continue;
             }
 
@@ -1031,14 +1096,12 @@ let db = MigrationDb();
                 }
             }
 
-            self.run_on(target.as_deref(), || {
-                self.execute_migration(migration, "up")?;
-                self.record_migration(migration)
-            })?;
-            // The version table for this connection just changed.
-            if let Some(applied) = cache.get_mut(&target) {
-                applied.push(migration.version.clone());
-            }
+            let target = self.connection_of(migration);
+            self.run_on(Some(&target), || self.apply_migration(migration))?;
+            cache
+                .entry(target)
+                .or_default()
+                .insert(migration.version.clone(), migration.name.clone());
 
             if !self.quiet {
                 println!("  \x1b[32m   Applied\x1b[0m {}", migration.full_name());
@@ -1065,74 +1128,69 @@ let db = MigrationDb();
         })
     }
 
-    /// Rollback the last migration
-    pub fn migrate_down(&self) -> Result<MigrationResult, String> {
-        let migrations = self.get_migrations()?;
-        let mut cache: HashMap<Option<String>, Vec<String>> = HashMap::new();
-
-        // The newest applied migration wins, checked against the version table
-        // of whichever connection each one targets.
-        let mut newest: Option<&Migration> = None;
-        for migration in &migrations {
-            if self.excluded(migration) {
-                continue;
+    /// Build the complete plan before changing any schema. A connection whose
+    /// last file disappeared still has an independent history. Only inspect
+    /// connections in the selected tenant scope and explicit CLI filter.
+    fn rollback_plan(
+        &self,
+        steps: Option<usize>,
+        to: Option<&str>,
+    ) -> Result<Vec<Migration>, String> {
+        let mut files = HashMap::new();
+        for m in self.get_migrations()? {
+            if !self.excluded(&m) {
+                let connection = self.connection_of(&m);
+                files.insert((connection, m.version.clone()), m);
             }
-            let target = self.target_of(migration);
-            if !self
-                .applied_for(&mut cache, target)?
-                .contains(&migration.version)
+        }
+        if let Some(boundary) = to {
+            if !files.values().any(|m| m.version == boundary) {
+                return Err(format!("Unknown migration version {boundary}"));
+            }
+        }
+
+        let mut applied = Vec::new();
+        let tenant = crate::db::tenancy::current().is_some();
+        self.ensure_adapter()?;
+        for (connection, spec) in &crate::db::registry().connections {
+            if self
+                .connection_filter
+                .as_ref()
+                .is_some_and(|filter| filter != connection)
+                || crate::db::tenancy::is_template(spec) != tenant
             {
                 continue;
             }
-            if newest.is_none_or(|current| migration.version > current.version) {
-                newest = Some(migration);
-            }
-        }
-
-        // A version recorded in the database but with no file on disk must stop
-        // the rollback. `migrations` only holds file-backed migrations, so
-        // without this check the loop above picked the newest applied migration
-        // *that still had a file* — an OLDER one — and reverted that instead of
-        // refusing. Deleting a migration file, or switching to a branch that
-        // never had it, silently rolled back the wrong change.
-        let mut orphan: Option<String> = None;
-        let newest_with_file = newest.map(|m| m.version.clone());
-        // Seed the target every migration would use by default, so the check
-        // still runs when *no* file survives — otherwise `cache` would be empty
-        // and the orphaned versions in the database would go unmentioned.
-        let default_target = self.connection_filter.clone();
-        let _ = self.applied_for(&mut cache, default_target)?;
-        for target in cache.keys().cloned().collect::<Vec<_>>() {
-            for version in self.applied_for(&mut cache, target.clone())?.clone() {
-                let newer_than_candidate = newest_with_file
-                    .as_ref()
-                    .is_none_or(|newest_version| version > *newest_version);
-                let has_file = migrations.iter().any(|m| m.version == version);
-                if newer_than_candidate
-                    && !has_file
-                    && orphan.as_ref().is_none_or(|current| version > *current)
-                {
-                    orphan = Some(version);
+            let history = self
+                .run_on(Some(connection), || self.history(false))
+                .map_err(|e| format!("Cannot read migration history on {connection}: {e}"))?;
+            for (version, name) in history {
+                if to.is_none_or(|boundary| version_key(&version) > version_key(boundary)) {
+                    applied.push((connection.clone(), version, name));
                 }
             }
         }
-        if let Some(version) = orphan {
-            return Err(format!(
-                "Cannot roll back: migration {version} is recorded as applied but its file \
-                 is missing from {}. Restore the file (or check out the branch that has \
-                 it) before rolling back — reverting an older migration instead would \
-                 leave the schema inconsistent with the version table.",
-                self.migrations_path.display()
-            ));
+        applied.sort_by(|a, b| {
+            version_key(&b.1)
+                .cmp(&version_key(&a.1))
+                .then(a.0.cmp(&b.0))
+        });
+        let mut plan = Vec::new();
+        for (connection, version, name) in applied.into_iter().take(steps.unwrap_or(usize::MAX)) {
+            let Some(migration) = files.remove(&(connection.clone(), version.clone())) else {
+                return Err(format!(
+                    "Cannot roll back: migration {version} is recorded as applied on {connection} \
+                     but its file is missing from {}. Restore {version}_{name}.sl before rolling back.",
+                    self.migrations_path.display()
+                ));
+            };
+            Self::verify_name(&migration, &connection, &name)?;
+            plan.push(migration);
         }
+        Ok(plan)
+    }
 
-        let Some(migration) = newest else {
-            return Ok(MigrationResult {
-                applied: vec![],
-                message: "No migrations to rollback".to_string(),
-            });
-        };
-
+    fn revert(&self, migration: &Migration) -> Result<(), String> {
         match &migration.connection {
             Some(name) => println!(
                 "  \x1b[33mRolling back\x1b[0m {} \x1b[90m[{}]\x1b[0m",
@@ -1150,22 +1208,27 @@ let db = MigrationDb();
 
         println!("  \x1b[32m   Reverted\x1b[0m {}", migration.full_name());
 
-        Ok(MigrationResult {
-            message: format!("Rolled back {}", migration.full_name()),
-            applied: vec![migration.full_name()],
-        })
+        Ok(())
     }
 
-    /// Roll back up to `steps` migrations, newest first, stopping early when
-    /// nothing is left to revert. `None` rolls back everything.
+    pub fn migrate_down(&self) -> Result<MigrationResult, String> {
+        let mut result = self.migrate_down_steps(Some(1))?;
+        if let Some(name) = result.applied.first() {
+            result.message = format!("Rolled back {name}");
+        }
+        Ok(result)
+    }
+
+    /// Roll back up to `steps` migrations, newest first. None reverts all.
     pub fn migrate_down_steps(&self, steps: Option<usize>) -> Result<MigrationResult, String> {
-        let mut reverted: Vec<String> = Vec::new();
-        while steps.is_none_or(|limit| reverted.len() < limit) {
-            let result = self.migrate_down()?;
-            if result.applied.is_empty() {
-                break;
-            }
-            reverted.extend(result.applied);
+        self.rollback(steps, None)
+    }
+
+    fn rollback(&self, steps: Option<usize>, to: Option<&str>) -> Result<MigrationResult, String> {
+        let mut reverted = Vec::new();
+        for migration in self.rollback_plan(steps, to)? {
+            self.revert(&migration)?;
+            reverted.push(migration.full_name());
         }
         let message = if reverted.is_empty() {
             "No migrations to rollback".to_string()
@@ -1181,31 +1244,20 @@ let db = MigrationDb();
     /// Roll back every applied migration newer than `version` (which stays
     /// applied), so `--to 20240101000000` lands the schema at that version.
     pub fn migrate_down_to(&self, version: &str) -> Result<MigrationResult, String> {
-        let known = self.get_migrations()?;
-        if !known.iter().any(|m| m.version == version) {
-            return Err(format!("Unknown migration version {version}"));
-        }
-        let newer = self
-            .status()?
-            .entries
-            .iter()
-            .filter(|entry| entry.applied && entry.version.as_str() > version)
-            .count();
-        self.migrate_down_steps(Some(newer))
+        self.rollback(None, Some(version))
     }
 
     /// Show migration status
     pub fn status(&self) -> Result<MigrationStatus, String> {
         let migrations = self.get_migrations()?;
-        let mut cache: HashMap<Option<String>, Vec<String>> = HashMap::new();
+        let mut cache = HashMap::new();
 
         let mut statuses: Vec<MigrationStatusEntry> = Vec::with_capacity(migrations.len());
         for m in &migrations {
             if self.excluded(m) {
                 continue;
             }
-            let target = self.target_of(m);
-            let applied = self.applied_for(&mut cache, target)?.contains(&m.version);
+            let applied = self.is_applied(&mut cache, m)?;
             statuses.push(MigrationStatusEntry {
                 version: m.version.clone(),
                 name: m.name.clone(),
@@ -1417,6 +1469,15 @@ pub fn print_status(status: &MigrationStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_history_query_is_not_an_empty_database() -> Result<(), String> {
+        // A client without a selected database fails before issuing any HTTP request.
+        let client = SoliDBClient::connect("localhost").map_err(|e| e.to_string())?;
+        assert!(MigrationRunner::solidb_history(&client)
+            .is_err_and(|e| e.contains("Failed to read applied migrations")));
+        Ok(())
+    }
 
     #[test]
     fn scans_a_declared_connection() {
@@ -1906,6 +1967,161 @@ end
                     err.contains("create_users") && err.contains("create_posts"),
                     "{err}"
                 );
+            });
+        }
+
+        #[test]
+        fn duplicate_versions_use_the_resolved_connection() {
+            with_sqlite_app(&["main", "other"], |app| {
+                write_migration(app, "001_a.sl", "def up(db)\nend\n");
+                write_migration(app, "001_b.sl", "connection \"other\"\n");
+                assert!(runner(app).get_migrations().is_ok());
+                assert!(runner(app)
+                    .with_connection_filter(Some("other"))
+                    .get_migrations()
+                    .is_err());
+                write_migration(app, "001_c.sl", "connection \"main\"\n");
+                assert!(runner(app).get_migrations().is_err());
+            });
+        }
+
+        #[test]
+        fn rollback_requires_the_file_on_the_selected_connection() {
+            with_sqlite_app(&["main", "other"], |app| {
+                let body = "def up(db)\nend\ndef down(db)\nend\n";
+                write_migration(app, "001_a.sl", body);
+                write_migration(app, "002_b.sl", body);
+                let r = runner(app).with_connection_filter(Some("main"));
+                assert!(r.migrate_up().is_ok());
+                write_migration(app, "002_b.sl", &format!("connection \"other\"\n{body}"));
+                assert!(r.migrate_down().is_err_and(|e| e.contains("002")));
+                assert!(r.status().is_ok_and(|s| s.applied_count == 1));
+            });
+        }
+
+        #[test]
+        fn versions_sort_numerically_in_both_directions() {
+            with_sqlite_app(&["ordered"], |app| {
+                for file in ["10_b.sl", "9_a.sl", "100_c.sl"] {
+                    write_migration(app, file, "def up(db)\nend\ndef down(db)\nend\n");
+                }
+                let r = runner(app);
+                assert!(r
+                    .migrate_up()
+                    .is_ok_and(|m| m.applied == ["9_a", "10_b", "100_c"]));
+                assert!(r
+                    .migrate_down_to("9")
+                    .is_ok_and(|m| m.applied == ["100_c", "10_b"]));
+            });
+        }
+
+        const EMPTY_MIGRATION: &str = "def up(db)\nend\ndef down(db)\nend\n";
+
+        #[test]
+        fn global_rollback_checks_connections_whose_last_file_is_gone() {
+            with_sqlite_app(&["main", "extra"], |app| {
+                write_migration(app, "1_old.sl", EMPTY_MIGRATION);
+                write_migration(
+                    app,
+                    "2_new.sl",
+                    &format!("connection \"extra\"\n{EMPTY_MIGRATION}"),
+                );
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(fs::remove_file(app.join("db/migrations/2_new.sl")).is_ok());
+                assert!(r.migrate_down().is_err_and(|e| e.contains("2_new.sl")));
+                assert!(r.status().is_ok_and(|s| s.applied_count == 1));
+                assert!(r
+                    .with_connection_filter(Some("main"))
+                    .migrate_down()
+                    .is_ok_and(|r| r.applied == ["1_old"]));
+            });
+        }
+
+        #[test]
+        fn rollback_to_checks_every_file_before_reverting_anything() {
+            with_sqlite_app(&["boundary"], |app| {
+                for file in ["1_first.sl", "2_middle.sl", "3_last.sl"] {
+                    write_migration(app, file, EMPTY_MIGRATION);
+                }
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(fs::remove_file(app.join("db/migrations/2_middle.sl")).is_ok());
+                assert!(r
+                    .migrate_down_to("1")
+                    .is_err_and(|e| e.contains("2_middle.sl")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v.len() == 3));
+            });
+        }
+
+        #[test]
+        fn a_replacement_file_cannot_revert_another_migration() {
+            with_sqlite_app(&["renamed"], |app| {
+                write_migration(app, "1_original.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(fs::rename(
+                    app.join("db/migrations/1_original.sl"),
+                    app.join("db/migrations/1_replacement.sl")
+                )
+                .is_ok());
+                assert!(r.migrate_down().is_err_and(|e| e.contains("1_original.sl")));
+                assert!(r.migrate_up().is_err());
+                assert!(r.status().is_err());
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
+            });
+        }
+
+        #[test]
+        fn tenant_rollback_does_not_consult_the_main_history() {
+            with_sqlite_app(&["main", "site"], |app| {
+                let mut reg = (*crate::db::registry()).clone();
+                let Some(site) = reg.connections.get_mut("site") else {
+                    panic!("no site")
+                };
+                site.url = Some(format!("sqlite://{}/site_{{tenant}}.db", app.display()));
+                crate::db::set_registry_for_tests(reg);
+                write_migration(app, "9_main.sl", EMPTY_MIGRATION);
+                write_migration(
+                    app,
+                    "1_site.sl",
+                    &format!("connection \"site\"\n{EMPTY_MIGRATION}"),
+                );
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok_and(|r| r.applied == ["9_main"]));
+                let Ok(t) = crate::db::tenancy::Tenant::new("alpha") else {
+                    panic!("bad tenant")
+                };
+                crate::db::tenancy::scoped(Some(t), || {
+                    assert!(r.migrate_up().is_ok_and(|r| r.applied == ["1_site"]));
+                    assert!(r.migrate_down().is_ok_and(|r| r.applied == ["1_site"]));
+                });
+                assert!(r.status().is_ok_and(|s| s.applied_count == 1));
+            });
+        }
+
+        #[test]
+        fn solidb_database_is_resolved_after_selecting_the_migration_connection() {
+            with_sqlite_app(&["main", "site"], |app| {
+                let mut reg = (*crate::db::registry()).clone();
+                let Some(site) = reg.connections.get_mut("site") else {
+                    panic!("no site")
+                };
+                site.adapter = crate::db::Adapter::Solidb;
+                site.url = None;
+                site.solidb_database = Some("site_{tenant}".into());
+                crate::db::set_registry_for_tests(reg);
+                let r = runner(app);
+                for key in ["alpha", "beta"] {
+                    let Ok(t) = crate::db::tenancy::Tenant::new(key) else {
+                        panic!("bad tenant")
+                    };
+                    let db = crate::db::tenancy::scoped(Some(t), || {
+                        r.run_on(Some("site"), || r.solidb_config())
+                    });
+                    assert!(db.is_ok_and(|c| c.database == format!("site_{key}")));
+                }
+                assert!(r.run_on(Some("site"), || r.solidb_config()).is_err());
             });
         }
 

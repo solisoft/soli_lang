@@ -155,6 +155,37 @@ fn call(k: &KernelRef, args: &[Value]) -> Option<Value> {
 }
 
 #[test]
+fn mixed_comparisons_break_rounded_ties_in_both_directions() {
+    let program = parse(
+        "def less(n: Int, f: Float) -> Bool\n  n < f\nend\n\
+         def greater(n: Int, f: Float) -> Bool\n  f < n\nend\n\
+         def equal(n: Int, f: Float) -> Bool\n  n == f\nend\n",
+    );
+    let (_set, k) = kernels(&program, &["less", "greater", "equal"]);
+    for n in [
+        i64::MIN,
+        i64::MIN + 1,
+        -(1_i64 << 53) - 1,
+        0,
+        (1 << 53) + 1,
+        i64::MAX,
+    ] {
+        for f in [n as f64, -0.5, 0.5, f64::NAN, f64::INFINITY] {
+            let args = [Value::Int(n), Value::Float(f)];
+            let order = crate::interpreter::value::compare_int_float(n, f);
+            use std::cmp::Ordering::*;
+            for (kernel, expected) in k.iter().zip([Less, Greater, Equal]) {
+                assert_eq!(
+                    call(kernel, &args),
+                    Some(Value::Bool(order == Some(expected))),
+                    "{n} vs {f}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn overflow_and_division_decline() {
     let program = parse(
         "def mul(a: Int, b: Int) -> Int\n  a * b\nend\n\

@@ -742,7 +742,7 @@ end</code></pre>
     </ul>
 
     <h3 id="tenant-migrations" class="text-xl font-bold text-white mb-4 scroll-mt-24">Creating and migrating a site's database</h3>
-    <p class="text-gray-400 mb-4">A site's database is created explicitly &mdash; when the site is created, not on its first request:</p>
+    <p class="text-gray-400 mb-4">Create each SQL database when provisioning the site.</p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
         <div class="p-4 overflow-x-auto">
 <pre><code class="language-bash text-sm">soli db:create --tenant acme          # CREATE DATABASE site_acme (SQLite: the file)
@@ -752,7 +752,7 @@ soli db:drop --tenant acme</code></pre>
         </div>
     </div>
     <p class="text-gray-400 mb-12">
-        Migrations name their connection (<code>connection "site"</code> as their first line). A plain <code>soli db:migrate up</code> runs the main database's and reports the site ones it left for <code>--tenant</code>; <code>--tenant KEY</code> runs only the site ones, on that site's database, which keeps its own <code>_migrations</code> table. Migrating every site is a loop over the keys. <code>--tenant</code> is refused on a connection without <code>{tenant}</code>, so it cannot act on the main database by mistake.
+        On SoliDB, skip <code>db:create</code>. For <code>database = "site_{tenant}"</code>, <code>db:migrate up --tenant acme</code> creates <code>site_acme</code> on first use. Both the migration helpers and the history use that database, including on rollback. Migrations name their connection (<code>connection "site"</code> as their first line). A plain <code>soli db:migrate up</code> runs the main database's and reports the site ones it left for <code>--tenant</code>; <code>--tenant KEY</code> runs only the site ones, on that site's database, which keeps its own <code>_migrations</code> table. Migrating every site is a loop over the keys. <code>--tenant</code> is refused on a connection without <code>{tenant}</code>, so it cannot act on the main database by mistake.
     </p>
 
     <h3 id="tenant-specs" class="text-xl font-bold text-white mb-4 scroll-mt-24">Tenants in specs</h3>

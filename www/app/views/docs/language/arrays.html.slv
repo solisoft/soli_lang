@@ -513,13 +513,14 @@ print([10, 20, 30].dig(-1)); # 30</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Total a numeric field across an array of records. Integers stay integral &mdash; useful for money held as cents &mdash; and the result promotes to a float only once a float is seen. Missing or non-numeric fields are skipped rather than raising.</p>
+                    <p class="text-gray-400 mb-3">Total a numeric field, skipping missing and non-numeric values. Integers stay integral. Decimal fields give an exact Decimal total unless a Float is present. Both <code>sum</code> and <code>sum_by</code> add in order. A Decimal promotes the running total. Integer overflow before promotion raises as it does with <code>+</code>.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">orders = [
   { "sku": "a", "cents": 1250 },
   { "sku": "b", "cents": 900 }
 ]
 
 print(orders.sum_by("cents"));   # 2150
+print([{"price": 1.25D}, {"price": 2.75D}].sum_by("price"))  # 4.00
 
 # Mixed numeric types promote to Float
 print([{ "n": 1.5 }, { "n": 2 }].sum_by("n"));  # 3.5
@@ -537,7 +538,7 @@ print(orders.sum_by("nope"));    # 0</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Group records by the value of a field, returning a hash of <code>value &rarr; array of records</code>. Key order follows first appearance, and records keep their original order within each group.</p>
+                    <p class="text-gray-400 mb-3">Group records by the value of a field, returning a hash of <code>value &rarr; array of records</code>. Fractional Float keys stay distinct, while <code>1</code> and <code>1.0</code> share a group. Key order follows first appearance, and records keep their original order within each group.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">users = [
   { "name": "Alice", "role": "admin" },
   { "name": "Bob",   "role": "member" },
@@ -610,7 +611,7 @@ print(["a", "b", "a"].tally());            # {"a": 2, "b": 1}</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Mean of a flat numeric array, or of one field across records. Always a <code>Float</code> &mdash; an average is a ratio, and integer division would report <code>[2, 3].avg()</code> as <code>2</code>. An empty array averages to <code>null</code>, not <code>0</code>, so &quot;no data&quot; stays distinguishable from a real zero mean.</p>
+                    <p class="text-gray-400 mb-3">Mean of a flat numeric array, or of one field across records. Both methods include Int, Decimal and Float values. Always a <code>Float</code> &mdash; an average is a ratio, and integer division would report <code>[2, 3].avg()</code> as <code>2</code>. An empty array averages to <code>null</code>, not <code>0</code>, so &quot;no data&quot; stays distinguishable from a real zero mean.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">print([2, 3].avg());        # 2.5, not 2
 print([1, 2, 3, 4].avg());  # 2.5
 

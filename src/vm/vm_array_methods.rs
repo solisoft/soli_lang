@@ -1191,7 +1191,7 @@ impl Vm {
                 ops::check_field_arg(name, f)
                     .map_err(|msg| RuntimeError::type_error(&msg, span))?;
                 Ok(match name {
-                    "sum_by" => ops::sum_by(&items, f),
+                    "sum_by" => ops::sum_by(&items, f, span)?,
                     "group_by" => ops::group_by_field(&items, f),
                     "index_by" => ops::index_by(&items, f),
                     "avg_by" => ops::avg_by(&items, f),

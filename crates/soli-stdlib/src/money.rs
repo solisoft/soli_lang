@@ -16,7 +16,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 
 use soli_core::interpreter::environment::Environment;
@@ -103,6 +102,54 @@ fn parts_of(v: &Value, ctx: &str) -> Result<(Decimal, String), String> {
     Ok((amount_of(amount, ctx)?, normalize_currency(cur, ctx)?))
 }
 
+// A Decimal has a 96-bit mantissa. Scaling by at most 1000 fits in
+// i128 even when it would overflow Decimal itself or a 64-bit integer.
+fn minor_units(amount: Decimal, exp: u32) -> i128 {
+    let rounded =
+        amount.round_dp_with_strategy(exp, rust_decimal::RoundingStrategy::MidpointAwayFromZero);
+    rounded.mantissa() * 10_i128.pow(exp - rounded.scale())
+}
+
+fn from_minor_units(mut units: i128, mut exp: u32) -> Result<Decimal, String> {
+    while exp > 0 && units % 10 == 0 {
+        units /= 10;
+        exp -= 1;
+    }
+    Decimal::try_from_i128_with_scale(units, exp)
+        .map_err(|e| format!("Money.allocate(): share exceeds Decimal precision ({e})"))
+}
+
+fn allocate(total: Decimal, currency: &str, weights: Vec<i64>) -> Result<Vec<Value>, String> {
+    let sum: i128 = weights.iter().map(|&w| i128::from(w)).sum();
+    if sum == 0 {
+        return Err("Money.allocate(): ratio sum must be positive".to_string());
+    }
+    let exp = currency_exponent(currency);
+    let total_minor = minor_units(total, exp);
+    let mut leftover = total_minor;
+    let mut shares = Vec::with_capacity(weights.len());
+    for weight in weights {
+        // Euclidean division also floors negative allocations. Compare
+        // exact remainders with a common denominator, breaking ties by index.
+        let numerator = total_minor
+            .checked_mul(i128::from(weight))
+            .ok_or("Money.allocate(): amount times ratio exceeds allocation range")?;
+        let base = numerator.div_euclid(sum);
+        leftover -= base;
+        shares.push((base, numerator.rem_euclid(sum)));
+    }
+    let mut order: Vec<usize> = (0..shares.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(shares[i].1));
+    for i in order.into_iter().take(leftover as usize) {
+        shares[i].0 += 1;
+    }
+    let mut out = Vec::with_capacity(shares.len());
+    for (units, _) in shares {
+        out.push(make_money(from_minor_units(units, exp)?, currency));
+    }
+    Ok(out)
+}
+
 fn make_money(amount: Decimal, currency: &str) -> Value {
     let exp = currency_exponent(currency);
     // Quantize to the currency's minor units.
@@ -185,7 +232,13 @@ pub fn register_money_class(env: &mut Environment) {
                 let (a, ca) = parts_of(&args[0], &err_ctx)?;
                 let (b, cb) = parts_of(&args[1], &err_ctx)?;
                 same_currency(&ca, &cb, &err_ctx)?;
-                Ok(make_money(if op == 0 { a + b } else { a - b }, &ca))
+                let amount = if op == 0 {
+                    a.checked_add(b)
+                } else {
+                    a.checked_sub(b)
+                }
+                .ok_or_else(|| format!("{err_ctx}(): decimal overflow"))?;
+                Ok(make_money(amount, &ca))
             })),
         );
     }
@@ -207,7 +260,8 @@ pub fn register_money_class(env: &mut Environment) {
                     ))
                 }
             };
-            Ok(make_money(a * f, &c))
+            let amount = a.checked_mul(f).ok_or("Money.mul(): decimal overflow")?;
+            Ok(make_money(amount, &c))
         })),
     );
 
@@ -251,42 +305,7 @@ pub fn register_money_class(env: &mut Environment) {
                     _ => return Err("Money.allocate() ratios expect non-negative Ints".to_string()),
                 }
             }
-            let sum: i64 = weights.iter().sum();
-            if sum <= 0 {
-                return Err("Money.allocate(): ratio sum must be positive".to_string());
-            }
-            // Work in the currency's minor units so allocation is exact.
-            let exp = currency_exponent(&c);
-            let scale = Decimal::from(10u64.pow(exp));
-            let total_minor = (total * scale).round();
-            let mut out: Vec<Value> = Vec::with_capacity(weights.len());
-            let mut distributed: i64 = 0;
-            // Keep the remainder as a Decimal. `rem` is a fraction in [0, 1),
-            // so the old `rem.to_i64()` truncated every one of them to 0: the
-            // sort key was constant and the index tie-break handed the leftover
-            // units to the lowest indices. `allocate(100 EUR, [1, 2])` returned
-            // 33.34 + 66.66 instead of 33.33 + 66.67, and a zero-ratio
-            // participant could be handed a unit.
-            let mut exact: Vec<(i64, Decimal)> = Vec::with_capacity(weights.len());
-            for w in &weights {
-                let share = total_minor * Decimal::from(*w) / Decimal::from(sum);
-                let floor = share.floor();
-                let rem = share - floor;
-                exact.push((floor.to_i64().unwrap_or_default(), rem));
-                distributed += floor.to_i64().unwrap_or_default();
-            }
-            // Hand the remaining minor units to the largest remainders.
-            let leftover = total_minor - Decimal::from(distributed);
-            let mut order: Vec<usize> = (0..exact.len()).collect();
-            order.sort_by(|a, b| exact[*b].1.cmp(&exact[*a].1).then(a.cmp(b)));
-            let extra: std::collections::HashSet<usize> = order
-                .into_iter()
-                .take(leftover.to_i64().unwrap_or_default() as usize)
-                .collect();
-            for (i, (base, _)) in exact.iter().enumerate() {
-                let units = base + if extra.contains(&i) { 1 } else { 0 };
-                out.push(make_money(Decimal::from(units) / scale, &c));
-            }
+            let out = allocate(total, &c, weights)?;
             Ok(Value::Array(Rc::new(RefCell::new(out))))
         })),
     );
@@ -333,9 +352,8 @@ pub fn register_money_class(env: &mut Environment) {
                 let exp = currency_exponent(&c);
                 let comma_decimal = matches!(locale.as_str(), "de" | "fr" | "nl");
                 let neg = amount.is_sign_negative();
-                let scaled = amount.abs() * Decimal::from(10u64.pow(exp));
-                let units = scaled.round().to_u64().unwrap_or_default();
-                let divisor = 10u64.pow(exp);
+                let units = minor_units(amount, exp).unsigned_abs();
+                let divisor = 10u128.pow(exp);
                 let major = units / divisor;
                 let minor = units % divisor;
                 let major_str = {
@@ -431,68 +449,26 @@ mod tests {
     }
 
     #[test]
-    fn allocate_splits_without_losing_cents() {
-        // Classic case: 100.00 split three equal ways → 33.34 / 33.33 / 33.33.
-        let total = money("100.00", "EUR");
-        let (t, c) = parts_of(&total, "t").unwrap();
-        let exp = currency_exponent(&c);
-        let scale = Decimal::from(10u64.pow(exp));
-        let total_minor = (t * scale).round();
-        let weights = vec![1i64, 1, 1];
-        let sum: i64 = weights.iter().sum();
-        let mut floors = Vec::new();
-        let mut rems = Vec::new();
-        let mut distributed = 0i64;
-        for w in &weights {
-            let share = total_minor * Decimal::from(*w) / Decimal::from(sum);
-            let fl = share.floor();
-            // Remainder in cents (0..100 scale) so it is comparable as ints.
-            rems.push(
-                ((share - fl) * Decimal::from(100))
-                    .round()
-                    .to_i64()
-                    .unwrap_or_default(),
-            );
-            distributed += fl.to_i64().unwrap_or_default();
-            floors.push(fl);
-        }
-        let leftover = total_minor - Decimal::from(distributed);
-        assert_eq!(leftover, Decimal::ONE);
-        // Largest-remainder: exactly `leftover` shares get one extra cent,
-        // highest remainder first; all shares then sum back to the total.
-        let leftover_units = leftover.to_i64().unwrap_or_default();
-        let mut order: Vec<usize> = (0..rems.len()).collect();
-        order.sort_by(|a, b| rems[*b].cmp(&rems[*a]));
-        let extras: std::collections::HashSet<usize> =
-            order.into_iter().take(leftover_units as usize).collect();
-        let allocated_sum: Decimal = floors
+    fn allocate_splits_without_losing_cents() -> Result<(), String> {
+        let shares = allocate(Decimal::from(100), "EUR", vec![1, 1, 1])?;
+        let cents = shares
             .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let extra = if extras.contains(&i) {
-                    Decimal::ONE
-                } else {
-                    Decimal::ZERO
-                };
-                (*f + extra) / scale
+            .map(|share| {
+                let (amount, _) = parts_of(share, "test")?;
+                Ok(minor_units(amount, 2))
             })
-            .sum();
-        assert_eq!(allocated_sum, t);
-        assert_eq!(leftover_units, 1);
+            .collect::<Result<Vec<_>, String>>()?;
+        assert_eq!(cents, [3334, 3333, 3333]);
+        Ok(())
     }
 
     #[test]
-    fn formats_de_and_en_locales() {
-        let m = money("1234567.89", "EUR");
-        // Direct formatting math, mirroring the native body:
-        let (amt, cur) = parts_of(&m, "t").unwrap();
-        assert_eq!(cur, "EUR");
-        let units = (amt.abs() * Decimal::from(100)).round().to_u64().unwrap();
-        assert_eq!(units, 123_456_789);
-        let major = units / 100;
-        assert_eq!(major, 1_234_567);
-        let minor = units % 100;
-        assert_eq!(minor, 89);
+    fn large_minor_units_round_trip_or_report_unrepresentable_shares() -> Result<(), String> {
+        let units = minor_units(Decimal::MAX, 3);
+        assert_eq!(from_minor_units(units, 3)?, Decimal::MAX);
+        assert!(from_minor_units(units - 1, 3).is_err());
+        assert!(allocate(Decimal::MAX, "KWD", vec![i64::MAX, 1]).is_err());
+        Ok(())
     }
 
     #[test]

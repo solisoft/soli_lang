@@ -12,7 +12,7 @@
             <span class="bg-gradient-to-r from-emerald-400 to-teal-400 bg-clip-text text-transparent">Floats</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            64-bit floating-point numbers (IEEE 754) with methods for rounding, comparison, and type conversion.
+            64-bit floating-point numbers (IEEE 754) with methods for rounding, comparison, and type conversion. Comparisons with an Int preserve every integer bit, so <code>9007199254740993 &gt; 9007199254740992.0</code> is true.
         </p>
     </div>
 

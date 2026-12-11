@@ -2691,6 +2691,9 @@ impl Interpreter {
         match key {
             crate::interpreter::value::HashKey::String(s) => format!("\"{}\"", s),
             crate::interpreter::value::HashKey::Int(n) => n.to_string(),
+            crate::interpreter::value::HashKey::FloatBits(bits) => {
+                f64::from_bits(*bits).to_string()
+            }
             crate::interpreter::value::HashKey::Decimal(d) => format!("{}", d),
             crate::interpreter::value::HashKey::Bool(b) => b.to_string(),
             crate::interpreter::value::HashKey::Null => "null".to_string(),

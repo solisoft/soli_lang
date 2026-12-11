@@ -312,7 +312,7 @@ pub fn array_method_zero_arg(arr: &Rc<RefCell<Vec<Value>>>, mid: MethodId) -> Op
             let mut total = 0i64;
             for item in items.iter() {
                 match item {
-                    Value::Int(n) => total += n,
+                    Value::Int(n) => total = total.checked_add(*n)?,
                     _ => return None,
                 }
             }
@@ -604,6 +604,7 @@ pub fn hash_method_one_arg(
                 Value::Int(n) => hash.borrow_mut().shift_remove(&HashKey::Int(*n)),
                 Value::Bool(b) => hash.borrow_mut().shift_remove(&HashKey::Bool(*b)),
                 Value::Null => hash.borrow_mut().shift_remove(&HashKey::Null),
+                Value::Float(f) => hash.borrow_mut().shift_remove(&HashKey::from_float(*f)?),
                 Value::Decimal(d) => hash.borrow_mut().shift_remove(&HashKey::Decimal(d.clone())),
                 _ => {
                     return Some(Err(RuntimeError::type_error(

@@ -4,7 +4,7 @@
             <span class="bg-gradient-to-r from-rose-400 via-orange-400 to-red-400 bg-clip-text text-transparent">Money Class</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Currency-aware amounts over decimals, stored as a plain hash so they round-trip through JSON and templates like any other data. All operations are immutable — they return new money hashes.
+            Currency-aware amounts over decimals, stored as a plain hash so they round-trip through JSON and templates like any other data. Operations return new money hashes. <code>Money.add</code>, <code>Money.sub</code> and <code>Money.mul</code> raise a catchable <code>decimal overflow</code> error for out-of-range results.
         </p>
     </div>
     <section id="def-money-new" class="mb-16 scroll-mt-20">
@@ -26,7 +26,7 @@ Money.compare(total, Money.new(&quot;149.70&quot;, &quot;EUR&quot;));    # 0</co
     </section>
     <section id="def-money-allocate" class="mb-16 scroll-mt-20">
         <h2 class="text-2xl font-bold text-white mb-6">Money.allocate(m, ratios)</h2>
-        <p class="text-gray-400 mb-4">Split an amount losslessly by ratios using largest-remainder allocation — no lost cents.</p>
+        <p class="text-gray-400 mb-4">Split an amount by ratio using exact integer remainders. Both allocation and formatting support amounts beyond 64-bit minor units. Allocation raises if a weighted amount exceeds the calculation range or a share exceeds Decimal precision.</p>
         <div class="bg-[#171412] rounded-xl border border-gray-700 p-6">
             <pre class="text-sm text-gray-300 overflow-x-auto"><code class="language-soli">let shares = Money.allocate(Money.new(100, &quot;EUR&quot;), [1, 1, 1]);
 shares.map(fn(m) Money.format(m, { &quot;symbol&quot;: false }));

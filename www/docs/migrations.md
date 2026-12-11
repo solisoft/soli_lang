@@ -74,9 +74,24 @@ end
 soli db:migrate generate create_users_table
 ```
 
-Two migrations cannot share a version: the runner refuses to start and names
-both files (it used to apply one and skip the other). The generators never
-write one that is taken.
+Versions sort numerically, so version `9` runs before `10`. The same order
+applies to rollback and `--to`. Each version must be unique on its resolved
+connection. If two files target the same connection after applying
+`--connection` or the default, the runner stops and names both files.
+
+Before running any `down` function, the runner reads the applied history on
+each configured connection in scope, even if its last migration file is gone.
+It checks the connection, version and recorded name of every migration to
+revert, including those selected by `--step` and `--to`. If a file is missing
+or renamed, restore the original file before retrying. Keep applied files
+unchanged. The history does not store a checksum.
+
+Use `--connection NAME` to limit the check to one database. With `--tenant KEY`,
+only tenant connections participate. Without it, only shared connections do.
+If a required history is unavailable, the rollback stops.
+
+If SoliDB cannot read the migration history, the command stops before replaying
+any migrations on that connection.
 
 This creates a timestamped migration file:
 ```

@@ -12,8 +12,7 @@
             <span class="bg-gradient-to-r from-orange-400 to-orange-400 bg-clip-text text-transparent">Hashes</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Key-value collections (dictionaries/maps)
-with powerful methods for data manipulation.
+            Hashes keep fractional Float keys distinct. An exactly equal Int and Float share a key, so <code>1</code> and <code>1.0</code> refer to the same entry. NaN cannot be used as a hash key.
         </p>
     </div>
 

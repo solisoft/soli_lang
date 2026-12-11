@@ -55,6 +55,7 @@ done
 # ship inside an application. Short list, and it should stay short.
 SLV_ONLY=(
   changelog        # the release history of the site's own project
+  changelog_paged  # pagination wrapper around the same changelog
   comparison       # "How Soli Compares" — an argument, not a reference
   pdf_editor       # interactive tool: a canvas and its JavaScript
   pdf_studio       # interactive tool

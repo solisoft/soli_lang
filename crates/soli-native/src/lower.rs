@@ -6,7 +6,7 @@
 //! - Int `+ - *` are checked; Int `/ %` truncate, and a zero divisor or
 //!   `i64::MIN / -1` is an error.
 //! - A Float division by zero is an error; a Float `%` by zero is NaN.
-//! - An Int meeting a Float is converted to f64 first.
+//! - Mixed arithmetic promotes to f64. Mixed comparisons retain all Int bits.
 //! - every number is truthy, `0`, `0.0` and NaN included.
 //! - `&&`/`||` yield an operand, not a Bool.
 //!
@@ -431,6 +431,38 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         }
     }
 
+    // Rounding an Int to f64 can create a tie, but cannot reverse an
+    // ordering. Break ties in integer space. The only possible tie outside
+    // i64 is +2^63, which is strictly greater than every Int.
+    fn mixed_cmp(&mut self, op: CmpOp, n: Value, f: Value, int_first: bool) -> Value {
+        let rounded = self.as_float(n, Ty::Int);
+        let (left, right) = if int_first {
+            (rounded, f)
+        } else {
+            (f, rounded)
+        };
+        let ordinary = self.builder.ins().fcmp(float_cc(op), left, right);
+        let tied = self.builder.ins().fcmp(FloatCC::Equal, rounded, f);
+        let integer = self.builder.ins().fcvt_to_sint_sat(types::I64, f);
+        let (left, right) = if int_first {
+            (n, integer)
+        } else {
+            (integer, n)
+        };
+        let exact = self.builder.ins().icmp(int_cc(op), left, right);
+        let limit = self.builder.ins().f64const(-(i64::MIN as f64));
+        let at_limit = self.builder.ins().fcmp(FloatCC::Equal, f, limit);
+        let above = match op {
+            CmpOp::Eq => false,
+            CmpOp::Ne => true,
+            CmpOp::Lt | CmpOp::Le => int_first,
+            CmpOp::Gt | CmpOp::Ge => !int_first,
+        };
+        let at_limit_result = self.builder.ins().iconst(types::I8, above as i64);
+        let tie_result = self.builder.ins().select(at_limit, at_limit_result, exact);
+        self.builder.ins().select(tied, tie_result, ordinary)
+    }
+
     fn value(&mut self, e: &KExpr) -> Value {
         match e {
             KExpr::Int(n) => self.builder.ins().iconst(types::I64, *n),
@@ -473,11 +505,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let r = self.value(right);
                 match kind {
                     CmpKind::Int | CmpKind::Bool => self.builder.ins().icmp(int_cc(*op), l, r),
-                    CmpKind::Float => {
-                        let l = self.as_float(l, lt);
-                        let r = self.as_float(r, rt);
-                        self.builder.ins().fcmp(float_cc(*op), l, r)
-                    }
+                    CmpKind::Float if lt == Ty::Int => self.mixed_cmp(*op, l, r, true),
+                    CmpKind::Float if rt == Ty::Int => self.mixed_cmp(*op, r, l, false),
+                    CmpKind::Float => self.builder.ins().fcmp(float_cc(*op), l, r),
                 }
             }
             KExpr::Neg(inner, ty) => {

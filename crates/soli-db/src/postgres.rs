@@ -1187,7 +1187,11 @@ pub fn ensure_migrations_table() -> Result<(), String> {
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
-    ensure_migrations_table()?;
+    // Rollback scans configured connections even when they have no files.
+    // Reading their history must not install a migrations table.
+    if !table_exists("_migrations")? {
+        return Ok(Vec::new());
+    }
     with_conn(|client| {
         let rows = client
             .query(

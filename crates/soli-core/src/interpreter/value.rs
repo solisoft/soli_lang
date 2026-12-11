@@ -33,6 +33,25 @@ use crate::opaque::{OpaqueCell, OpaqueRc};
 use crate::span::Span;
 use crate::vm::upvalue::VmClosure;
 
+/// Compare without rounding the integer to the nearest representable Float.
+/// Above 2^53 every Float is integral, but adjacent Ints can still differ.
+pub fn compare_int_float(n: i64, f: f64) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    if f.is_nan() {
+        return None;
+    }
+    if f >= -(i64::MIN as f64) {
+        return Some(Ordering::Less);
+    }
+    if f < i64::MIN as f64 {
+        return Some(Ordering::Greater);
+    }
+    match n.cmp(&(f as i64)) {
+        Ordering::Equal => 0.0_f64.partial_cmp(&f.fract()),
+        order => Some(order),
+    }
+}
+
 /// A Decimal value wrapper for financial calculations.
 /// Uses rust_decimal for exact decimal arithmetic.
 #[derive(Debug, Clone, Eq)]
@@ -130,6 +149,7 @@ fn is_value_object_instance(inst: &Rc<RefCell<Instance>>) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HashKey {
     Int(i64),
+    FloatBits(u64),
     Decimal(DecimalValue), // Hashable Decimal
     String(SoliStr),
     Bool(bool),
@@ -177,6 +197,10 @@ impl Hash for HashKey {
             HashKey::Int(n) => {
                 0u8.hash(state);
                 n.hash(state);
+            }
+            HashKey::FloatBits(bits) => {
+                7u8.hash(state);
+                bits.hash(state);
             }
             HashKey::Decimal(d) => {
                 1u8.hash(state);
@@ -246,10 +270,23 @@ impl indexmap::Equivalent<HashKey> for SymKey<'_> {
 }
 
 impl HashKey {
+    /// Equal Int and Float keys share a slot, including both signs of zero.
+    /// NaN has no stable equality, so it remains unhashable.
+    pub fn from_float(f: f64) -> Option<Self> {
+        if f.is_nan() {
+            None
+        } else if f.fract() == 0.0 && f >= i64::MIN as f64 && f < -(i64::MIN as f64) {
+            Some(Self::Int(f as i64))
+        } else {
+            Some(Self::FloatBits(f.to_bits()))
+        }
+    }
+
     /// Convert a Value to a HashKey if possible.
     pub fn from_value(value: &Value) -> Option<HashKey> {
         match value {
             Value::Int(n) => Some(HashKey::Int(*n)),
+            Value::Float(f) => Self::from_float(*f),
             Value::Decimal(d) => Some(HashKey::Decimal(d.clone())),
             Value::String(s) => Some(HashKey::String(s.clone())),
             Value::Bool(b) => Some(HashKey::Bool(*b)),
@@ -258,7 +295,6 @@ impl HashKey {
             Value::Instance(inst) if is_value_object_instance(inst) => ValueObjectKey::of(inst)
                 .map(Box::new)
                 .map(HashKey::ValueObject),
-            // Floats are not hashable due to NaN != NaN issues
             _ => None,
         }
     }
@@ -268,6 +304,7 @@ impl HashKey {
     pub fn from_value_owned(value: Value) -> Option<HashKey> {
         match value {
             Value::Int(n) => Some(HashKey::Int(n)),
+            Value::Float(f) => Self::from_float(f),
             Value::Decimal(d) => Some(HashKey::Decimal(d)),
             Value::String(s) => Some(HashKey::String(s)),
             Value::Bool(b) => Some(HashKey::Bool(b)),
@@ -284,6 +321,7 @@ impl HashKey {
     pub fn to_value(&self) -> Value {
         match self {
             HashKey::Int(n) => Value::Int(*n),
+            HashKey::FloatBits(bits) => Value::Float(f64::from_bits(*bits)),
             HashKey::Decimal(d) => Value::Decimal(d.clone()),
             HashKey::String(s) => Value::String(s.clone()),
             HashKey::Bool(b) => Value::Bool(*b),
@@ -297,6 +335,7 @@ impl HashKey {
     pub fn display_len(&self) -> usize {
         match self {
             HashKey::Int(n) => itoa::Buffer::new().format(*n).len(),
+            HashKey::FloatBits(bits) => f64::from_bits(*bits).to_string().len(),
             HashKey::Decimal(d) => d.to_string().len(),
             // Matches `write_key_to_string` (no surrounding quotes on string keys).
             HashKey::String(s) => s.len(),
@@ -317,6 +356,7 @@ impl HashKey {
     pub fn write_key_to_string(&self, s: &mut String) {
         match self {
             HashKey::Int(n) => s.push_str(itoa::Buffer::new().format(*n)),
+            HashKey::FloatBits(bits) => s.push_str(&f64::from_bits(*bits).to_string()),
             HashKey::Decimal(d) => s.push_str(&d.to_string()),
             HashKey::String(st) => {
                 s.push_str(st);
@@ -347,6 +387,7 @@ impl std::fmt::Display for HashKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             HashKey::Int(n) => write!(f, "{}", n),
+            HashKey::FloatBits(bits) => write!(f, "{}", f64::from_bits(*bits)),
             HashKey::Decimal(d) => write!(f, "{}", d),
             HashKey::String(s) => write!(f, "{}", s),
             HashKey::Bool(b) => write!(f, "{}", b),
@@ -390,7 +431,7 @@ pub fn hash_get_value<'a>(hash: &'a HashPairs, key: &Value) -> Option<&'a Value>
         Value::Bool(b) => hash.get(&HashKey::Bool(*b)),
         Value::Null => hash.get(&HashKey::Null),
         Value::Symbol(s) => hash.get(&SymKey(s)),
-        Value::Instance(_) => HashKey::from_value(key).and_then(|k| hash.get(&k)),
+        Value::Float(_) | Value::Instance(_) => HashKey::from_value(key).and_then(|k| hash.get(&k)),
         _ => None,
     }
 }
@@ -451,7 +492,7 @@ pub fn hash_set_value(hash: &mut HashPairs, key: &Value, value: Value) -> bool {
             }
             true
         }
-        Value::Instance(_) => match HashKey::from_value(key) {
+        Value::Float(_) | Value::Instance(_) => match HashKey::from_value(key) {
             Some(hash_key) => {
                 hash.insert(hash_key, value);
                 true
@@ -1259,8 +1300,12 @@ impl Value {
             (Value::Int(a), Value::Int(b)) => a == b,
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Decimal(a), Value::Decimal(b)) => a == b,
-            (Value::Int(a), Value::Float(b)) => (*a as f64) == *b,
-            (Value::Float(a), Value::Int(b)) => *a == (*b as f64),
+            (Value::Int(a), Value::Float(b)) => {
+                compare_int_float(*a, *b) == Some(std::cmp::Ordering::Equal)
+            }
+            (Value::Float(a), Value::Int(b)) => {
+                compare_int_float(*b, *a) == Some(std::cmp::Ordering::Equal)
+            }
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Symbol(a), Value::Symbol(b)) => a == b,
             (Value::Bool(a), Value::Bool(b)) => a == b,
@@ -5321,7 +5366,13 @@ mod value_misc_tests {
         );
         assert_eq!(hash_get_value(&map, &Value::String("missing".into())), None);
         assert_eq!(hash_get_value(&map, &Value::Int(0)), None);
-        assert!(!hash_set_value(&mut map, &Value::Float(1.0), Value::Int(1)));
+        assert!(hash_set_value(&mut map, &Value::Float(1.0), Value::Int(1)));
+        assert_eq!(hash_get_value(&map, &Value::Int(1)), Some(&Value::Int(1)));
+        assert!(!hash_set_value(
+            &mut map,
+            &Value::Float(f64::NAN),
+            Value::Int(1)
+        ));
     }
 
     #[test]

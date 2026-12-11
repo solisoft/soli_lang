@@ -136,6 +136,8 @@ large = 9_000_000;  # Underscores for readability
 # methods do too: abs, succ/pred, pow, lcm, gcd and divmod.
 
 # Float - 64-bit floating-point
+# Comparing an Int with a Float preserves every integer bit.
+print(9007199254740993 > 9007199254740992.0)  # true
 pi = 3.14159;
 small = 0.001;
 # No exponent literal: `2.5e10` does not parse. Use "2.5e10".to_f
@@ -144,6 +146,8 @@ small = 0.001;
 # one decimal place (100.00D, not 100D)
 price = 19.99D
 rate = 0.0675D
+# Decimal and Int order exactly, even beyond the precision of a Float.
+print(9007199254740993.00D > 9007199254740992)  # true
 # Past Decimal's range (about 7.9e28) a literal raises "Invalid decimal
 # literal"; digits past the 28th decimal place are rounded.
 
@@ -2164,8 +2168,12 @@ orders = [
   { "sku": "c", "cents": 350,  "status": "paid" }
 ]
 
-# sum_by - total a numeric field. Ints stay integral (money as cents);
-# promotes to Float only once a float is seen. Missing fields are skipped.
+# sum_by skips missing and non-numeric fields. Ints stay integral.
+# A Decimal makes the total exact unless a Float is present.
+# sum and sum_by add in order. A Decimal promotes the running total.
+# Overflow before promotion raises, just as it does with +.
+print([1.0D, 9223372036854775807, 1].sum)  # 9223372036854775809.00
+print([{"price": 1.25D}, {"price": 2.75D}].sum_by("price"))  # 4.00
 print(orders.sum_by("cents"));        # 2500
 print(orders.sum_by("nope"));         # 0
 
@@ -2182,7 +2190,9 @@ print(orders.count_by("status"));     # {"paid": 2, "open": 1}
 # tally - occurrence counts for a flat array (count_by's plain-value sibling)
 print([1, 2, 2, 3].tally());          # {1: 1, 2: 2, 3: 1}
 
-# avg / avg_by - mean, always a Float. An average is a ratio, so integer
+# avg and avg_by include Int, Decimal and Float values.
+print([1.25D, 2.75D].avg)  # 2.0
+# A mean is a Float. An average is a ratio, so integer
 # division would report [2, 3].avg() as 2. Nothing to average is null, never a
 # misleading 0.
 print([2, 3].avg());                  # 2.5
@@ -2357,6 +2367,15 @@ print(person);  # {name: Alice, age: 31, city: Paris, country: France}
 deleted = delete(person, "city");
 print(deleted);  # Paris
 print(person);   # {name: Alice, age: 31, country: France}
+```
+
+Float keys keep their fractional values in hashes and in `group_by`, `index_by`,
+`count_by`, `uniq_by` and `tally`. An exactly equal Int and Float share a key,
+so `1` and `1.0` group together. NaN cannot be used as a hash key.
+
+```soli
+counts = [1.1, 2.2, 1.1].tally()
+print(counts[1.1])  # 2
 ```
 
 Dot notation reads a key too: `person.name` is `person["name"]`, and a missing key is `nil`. A key named like a hash method is still the key, so `{"size": 2048}.size` is `2048`. The method answers only when the hash has no such key: `{"a": 1}.size` is `1`. Parentheses always call the method:

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::interpreter::value::{SoliStr, Value};
+use crate::interpreter::value::{compare_int_float, SoliStr, Value};
 
 /// One element of a [`LiteralList`]: a literal, as the value it evaluates to.
 #[derive(Debug, Clone, PartialEq)]
@@ -53,12 +53,14 @@ impl LiteralList {
                 .any(|item| matches!(item, ListLiteral::String(s) if s == n)),
             Value::Int(n) => items.iter().any(|item| match item {
                 ListLiteral::Int(a) => a == n,
-                ListLiteral::Float(a) => *a == *n as f64,
+                ListLiteral::Float(a) => {
+                    compare_int_float(*n, *a) == Some(std::cmp::Ordering::Equal)
+                }
                 _ => false,
             }),
             Value::Float(n) => items.iter().any(|item| match item {
                 ListLiteral::Float(a) => a == n,
-                ListLiteral::Int(a) => *a as f64 == *n,
+                ListLiteral::Int(a) => compare_int_float(*a, *n) == Some(std::cmp::Ordering::Equal),
                 _ => false,
             }),
             Value::Symbol(n) => items
