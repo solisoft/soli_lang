@@ -155,6 +155,8 @@ Cron.delete("nightly_report");
 
 An invalid expression is rejected by `Cron.schedule` / `Cron.update` with an error naming the expected shape — a schedule that could never fire is never stored.
 
+Two runs of one schedule never overlap: each fired job carries the [`concurrency_key`](#one-job-at-a-time-per-key) `cron:<name>`, so a run that outlasts the interval makes the next one wait instead of running beside it. A schedule declared, changed or re-enabled in another process (the web process, when `soli jobs` runs the jobs) is picked up at once over SoliDB's changefeed, else within 30 seconds.
+
 ### Convention (declarative)
 
 A class can declare a `static cron`. On boot, worker 0 upserts a cron entry named after the class, from a thread of its own so the server does not wait on the writes before it listens:
@@ -223,7 +225,7 @@ There is **no** callback URL and **no** required secret any more. `SOLI_JOBS_CAL
 3. Claimed jobs go to the worker pool, where a fully-loaded interpreter (models, services, mailers, templates) calls `WelcomeEmailJob.perform(args)`.
 4. The worker reports the outcome: success marks the row `done`; a raised error, a panic, or a non-2xx webhook response marks it `failed` with the next retry time, or `dead` once the retry budget is spent.
 
-Because claiming is atomic, several `soli serve` **or** `soli jobs` processes can share one database and one queue without ever running the same job twice concurrently. Cron works the same way: the poller claims a due schedule with a compare-and-swap on its `next_run_at`, so exactly one process enqueues each occurrence.
+Because claiming is atomic, several `soli serve` **or** `soli jobs` processes can share one database and one queue: a due job is claimed by one of them. Each claim writes a token of its own into `locked_by`, and the outcome is recorded only while the row still carries it, so a worker that lost its job (below) writes nothing over the one now running it. Cron works the same way: the poller claims a due schedule with a compare-and-swap on its `next_run_at`, so exactly one process enqueues each occurrence.
 
 Job code never runs on a web-server worker, so a slow handler cannot delay request serving.
 
@@ -234,7 +236,8 @@ A job runs under the tenant it was enqueued under: `perform_later` in a request 
 - **Backoff** is exponential from 5 seconds, doubling per attempt, capped at 1 hour, with a small per-job spread so a burst of sibling failures doesn't retry in lockstep.
 - **`attempts` increments at claim time**, not at completion. A worker that dies mid-job therefore counts the lost attempt.
 - **Leases recover crashes.** A `running` row whose `locked_until` has passed is claimable again, so a job whose process was killed is picked up by the next poller instead of being stranded. The poller heartbeats the leases of in-flight jobs each tick, so a long job is not reclaimed while it is still running.
-- **At-least-once semantics.** A job that outlives its lease (longer than `SOLI_JOBS_LEASE_SECS` without a heartbeat, e.g. a hard-frozen process) can be picked up elsewhere. **Write handlers to be idempotent**, and raise `SOLI_JOBS_LEASE_SECS` if your jobs are long-running.
+- **At-least-once semantics.** A job that outlives its lease (longer than `SOLI_JOBS_LEASE_SECS` without a heartbeat, e.g. a hard-frozen process) can be picked up elsewhere, and then runs twice, once in each process. **Write handlers to be idempotent**, and raise `SOLI_JOBS_LEASE_SECS` if your jobs are long-running. When the frozen worker comes back, its result is not recorded: it prints `[jobs] … finished after its lease ran out and another worker took it`, and the row stays with the worker that took it, its lease and its `concurrency_key` included.
+- **`Job.cancel` and `Job.retry` act on the state they read.** A job claimed between the read and the write is left running, and the call raises (`job … is running and cannot be cancelled`) rather than answering that it stopped or re-queued it.
 - **Completed rows are pruned** after `SOLI_JOBS_RETENTION_SECS`; `failed` and `dead` rows are kept for inspection.
 
 ## Standalone worker

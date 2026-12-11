@@ -275,13 +275,20 @@ fn should_wake(event: &serde_json::Value) -> bool {
         return false;
     }
 
+    // A cron added, changed or re-enabled elsewhere: the cached schedule
+    // position may be wrong, and the new one may be due now.
+    if event.get("collection").and_then(|v| v.as_str()) == Some(super::CRON_COLLECTION) {
+        super::scheduler::invalidate_due();
+        return true;
+    }
+
     let data = event.get("data");
 
     if let Some(locked_by) = data
         .and_then(|d| d.get("locked_by"))
         .and_then(|v| v.as_str())
     {
-        if locked_by == super::worker_identity() {
+        if super::claimed_here(locked_by) {
             return false;
         }
     }
@@ -326,7 +333,7 @@ mod tests {
             "operation": "update",
             "collection": "_jobs",
             "key": "abc",
-            "data": {"_key": "abc", "state": "running", "locked_by": crate::jobs::worker_identity()},
+            "data": {"_key": "abc", "state": "running", "locked_by": crate::jobs::claim_token()},
         });
         assert!(
             !should_wake(&event),
@@ -365,6 +372,20 @@ mod tests {
         assert!(
             crate::jobs::next_future_run_at(crate::jobs::unix_now()).is_some(),
             "it must be remembered as a deadline instead"
+        );
+    }
+
+    #[test]
+    fn a_cron_written_elsewhere_wakes_us() {
+        let event = json!({
+            "operation": "update",
+            "collection": "_cron_jobs",
+            "key": "nightly",
+            "data": {"_key": "nightly", "enabled": true},
+        });
+        assert!(
+            should_wake(&event),
+            "the cached schedule position may be wrong"
         );
     }
 

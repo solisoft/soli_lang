@@ -396,7 +396,7 @@ fn jobs_sharing_a_concurrency_key_run_one_at_a_time() {
         );
 
         // The holder ends: the waiting job takes the key once due.
-        store::complete(&first.key).expect("complete");
+        assert!(store::complete(first).expect("complete"));
         crate::db::sql::update(
             "_jobs",
             &second.key,
@@ -449,7 +449,7 @@ fn one_of_many_pollers_racing_for_a_key_wins_it() {
                 // A lock row already there, its holder ended: the swap path.
                 let ended = &claimed_with_key(&key, 1)[0];
                 assert!(limit::acquire(ended).expect("seed the lock"));
-                crate::jobs::store::complete(&ended.key).expect("complete");
+                assert!(crate::jobs::store::complete(ended).expect("complete"));
             }
             let jobs = claimed_with_key(&key, POLLERS);
             let won = std::sync::atomic::AtomicUsize::new(0);
@@ -465,5 +465,167 @@ fn one_of_many_pollers_racing_for_a_key_wins_it() {
             });
             assert_eq!(won.into_inner(), 1, "round {round}");
         }
+    });
+}
+
+/// One job, claimed a second time once the first claim's lease ran out —
+/// what happens when a worker stalls and another takes its job back.
+fn claimed_twice() -> (crate::jobs::JobDoc, crate::jobs::JobDoc) {
+    let mut job = crate::jobs::JobDoc::new(
+        "RefreshJob",
+        serde_json::json!({}),
+        "default",
+        crate::jobs::now_iso(),
+    );
+    job.apply_opts(&serde_json::json!({ "concurrency_key": "refresh:acme" }));
+    crate::jobs::store::enqueue(&job).expect("enqueue");
+    let first = crate::jobs::claim::claim(1).expect("claim").remove(0);
+    let past = crate::jobs::iso_from_unix(crate::jobs::unix_now() - 60);
+    crate::db::sql::update(
+        "_jobs",
+        &job.key,
+        serde_json::json!({ "locked_until": past }),
+        true,
+    )
+    .expect("expire the lease");
+    let second = crate::jobs::claim::claim(1).expect("reclaim").remove(0);
+    assert_eq!(second.key, first.key);
+    assert_ne!(
+        second.locked_by, first.locked_by,
+        "each claim has its own token"
+    );
+    (first, second)
+}
+
+#[test]
+fn a_worker_that_lost_its_job_records_nothing_over_the_one_running_it() {
+    use crate::jobs::{limit, store, JobState};
+    with_sqlite("jobs-lost-claim", || {
+        let (stale, current) = claimed_twice();
+        assert!(limit::acquire(&current).expect("the key"));
+
+        assert!(!store::complete(&stale).expect("late complete"));
+        assert_eq!(
+            store::fail(&stale, "late").expect("late fail"),
+            store::Failure::NotHeld
+        );
+        assert!(
+            !store::renew_lease(&stale.key, stale.locked_by.as_deref().unwrap(), 60)
+                .expect("late renewal")
+        );
+        limit::defer(&stale).expect("late defer");
+
+        let row = store::get(&current.key).expect("get").expect("row");
+        assert_eq!(row.state, JobState::Running, "still the current worker's");
+        assert_eq!(row.locked_by, current.locked_by);
+        assert!(row.last_error.is_none());
+
+        // Its concurrency key stays taken while the current worker runs.
+        let other = claimed_with_key("refresh:acme", 1);
+        assert!(!limit::acquire(&other[0]).expect("still held"));
+
+        assert!(
+            store::renew_lease(&current.key, current.locked_by.as_deref().unwrap(), 60)
+                .expect("renewal")
+        );
+        assert!(store::complete(&current).expect("complete"));
+        assert_eq!(
+            store::get(&current.key).expect("get").expect("row").state,
+            JobState::Done
+        );
+    });
+}
+
+#[test]
+fn retry_and_cancel_refuse_a_job_a_worker_claimed_in_between() {
+    use crate::jobs::{store, JobState};
+    with_sqlite("jobs-retry-race", || {
+        let mut job = crate::jobs::JobDoc::new(
+            "FlakyJob",
+            serde_json::json!({}),
+            "default",
+            crate::jobs::now_iso(),
+        );
+        job.max_retries = 3;
+        store::enqueue(&job).expect("enqueue");
+        let claimed = crate::jobs::claim::claim(1).expect("claim").remove(0);
+        assert_eq!(
+            store::fail(&claimed, "boom").expect("fail"),
+            store::Failure::Retrying
+        );
+        // Its retry falls due and a worker claims it.
+        crate::db::sql::update(
+            "_jobs",
+            &job.key,
+            serde_json::json!({ "run_at": crate::jobs::now_iso() }),
+            true,
+        )
+        .expect("make due");
+        let running = crate::jobs::claim::claim(1).expect("claim retry").remove(0);
+
+        let err = store::retry(&job.key).expect_err("running: not retried");
+        assert!(err.contains("running"), "{err}");
+        let err = store::cancel(&job.key).expect_err("running: not cancelled");
+        assert!(err.contains("running"), "{err}");
+        let row = store::get(&job.key).expect("get").expect("row");
+        assert_eq!(row.state, JobState::Running);
+        assert_eq!(row.locked_by, running.locked_by);
+
+        // A waiting job is cancelled, and gone.
+        let waiting = crate::jobs::JobDoc::new(
+            "Later",
+            serde_json::json!({}),
+            "default",
+            crate::jobs::now_iso(),
+        );
+        store::enqueue(&waiting).expect("enqueue");
+        assert!(store::cancel(&waiting.key).expect("cancel"));
+        assert!(store::get(&waiting.key).expect("get").is_none());
+    });
+}
+
+/// A cron another process declares, on a database this process already read
+/// and found no cron in: the cached "nothing due" must not outlive the
+/// recheck window.
+#[test]
+fn a_cron_declared_by_another_process_fires_here() {
+    use crate::jobs::{scheduler, store};
+    with_sqlite("jobs-cron-elsewhere", || {
+        scheduler::invalidate_due();
+        assert_eq!(scheduler::tick().expect("first read"), 0, "no cron yet");
+
+        // Written straight to the table: no `invalidate_due` in this process.
+        let past = crate::jobs::iso_from_unix(crate::jobs::unix_now() - 5);
+        store::upsert_cron(
+            "elsewhere",
+            "0 * * * * *",
+            "NightlyJob",
+            serde_json::json!({}),
+            &past,
+        )
+        .expect("cron row");
+        assert_eq!(
+            scheduler::tick().expect("cached"),
+            0,
+            "inside the recheck window the cache answers"
+        );
+
+        scheduler::expire_cache();
+        assert_eq!(
+            scheduler::tick().expect("re-read"),
+            1,
+            "fired once the cache expired"
+        );
+        let queued = crate::db::sql::select(&list_query(
+            "_jobs",
+            &[("handler", serde_json::json!("NightlyJob"))],
+        ))
+        .expect("jobs");
+        assert_eq!(queued.len(), 1);
+        assert_eq!(
+            queued[0]["concurrency_key"],
+            serde_json::json!("cron:elsewhere"),
+            "two runs of one schedule never overlap"
+        );
     });
 }

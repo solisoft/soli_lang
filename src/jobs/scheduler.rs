@@ -21,15 +21,25 @@ use crate::interpreter::builtins::model::crud;
 enum CronDue {
     /// Never looked, or invalidated by a declaration — must read.
     Unknown,
-    /// No enabled row has a schedule position. Nothing local can fall due; a
-    /// row added by another process is picked up on the poller's backstop, or
-    /// at once if it arrives over the changefeed.
+    /// No enabled row has a schedule position. A row another process adds
+    /// or re-enables is seen at once over the changefeed, else within
+    /// [`RECHECK_SECS`].
     Nothing,
     /// Earliest `next_run_at` across enabled rows, Unix seconds.
     At(i64),
 }
 
 static CRON_DUE: OnceLock<Mutex<CronDue>> = OnceLock::new();
+
+/// When `_cron_jobs` was last read, Unix seconds.
+static LAST_READ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// How long the cached position is trusted. Another process may add a cron,
+/// change its expression or re-enable it (`Cron.schedule` / `Cron.update` on
+/// the web process, the worker running them): with no changefeed to say so,
+/// this process sees it this long after at most. Trusted for ever, a worker
+/// that had cached "nothing" never fired a cron declared after it started.
+const RECHECK_SECS: i64 = 30;
 
 fn cron_due() -> &'static Mutex<CronDue> {
     CRON_DUE.get_or_init(|| Mutex::new(CronDue::Unknown))
@@ -50,10 +60,17 @@ fn get_cron_due() -> CronDue {
 
 /// Forget the cached schedule position, so the next [`tick`] reads again.
 ///
-/// Called when this process declares or changes a cron: the new row may be due
-/// sooner than whatever we last saw.
+/// Called when this process declares, changes or removes a cron, and when the
+/// changefeed reports another process did: the row may be due sooner than
+/// whatever we last saw.
 pub fn invalidate_due() {
     set_cron_due(CronDue::Unknown);
+}
+
+/// Let the cached position expire now, as [`RECHECK_SECS`] would.
+#[cfg(test)]
+pub fn expire_cache() {
+    LAST_READ.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// When the next cron slot falls due, Unix seconds, if that is known and there
@@ -98,13 +115,16 @@ pub fn tick() -> Result<usize, String> {
     // Skip the read entirely when nothing can be due yet. This ran on every
     // poller tick regardless of whether the app had declared a single cron,
     // which was half the idle round-trips a `soli serve` made.
+    let fresh =
+        super::unix_now() - LAST_READ.load(std::sync::atomic::Ordering::Relaxed) < RECHECK_SECS;
     match get_cron_due() {
-        CronDue::Nothing => return Ok(0),
-        CronDue::At(at) if at > super::unix_now() => return Ok(0),
+        CronDue::Nothing if fresh => return Ok(0),
+        CronDue::At(at) if fresh && at > super::unix_now() => return Ok(0),
         _ => {}
     }
 
     let rows = store::list_crons()?;
+    LAST_READ.store(super::unix_now(), std::sync::atomic::Ordering::Relaxed);
     let mut fired = 0usize;
     // Rebuilt as we walk the rows; `Unknown` if any row leaves us unsure.
     let mut earliest: Option<i64> = None;
@@ -180,6 +200,10 @@ pub fn tick() -> Result<usize, String> {
         let args = row.get("args").cloned().unwrap_or(serde_json::json!({}));
         let mut job = JobDoc::new(handler, args, &super::config().default_queue, now.clone());
         job.cron_name = Some(name.to_string());
+        // One run of a schedule at a time: a run that outlasts the interval
+        // would otherwise overlap the next, on another worker or process,
+        // and the older one could write its result over the newer.
+        job.concurrency_key = Some(format!("cron:{name}"));
         store::enqueue(&job)?;
         fired += 1;
     }

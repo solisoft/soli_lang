@@ -27,7 +27,8 @@ pub fn claim(batch: usize) -> Result<Vec<JobDoc>, String> {
     let cfg = super::config();
     let now = super::now_iso();
     let locked_until = super::iso_from_unix(super::unix_now() + cfg.lease_secs);
-    let worker = super::worker_identity();
+    let worker = super::claim_token();
+    let worker = worker.as_str();
 
     let rows = if db::is_sql() {
         db::sql::claim_jobs(&now, worker, &locked_until, batch)?
@@ -339,7 +340,7 @@ mod integration_tests {
             let ok_job = JobDoc::new("OkJob", serde_json::json!({}), "default", now_iso());
             store::enqueue(&ok_job).expect("enqueue ok");
             let claimed = claim(1).expect("claim ok");
-            store::complete(&claimed[0].key).expect("complete");
+            assert!(store::complete(&claimed[0]).expect("complete"));
             let done = store::get(&ok_job.key).expect("get").expect("row");
             assert_eq!(done.state, JobState::Done);
             assert!(done.locked_until.is_none() && done.finished_at.is_some());
@@ -353,8 +354,9 @@ mod integration_tests {
             store::enqueue(&retry_job).expect("enqueue flaky");
 
             let first = claim(1).expect("claim flaky");
-            assert!(
+            assert_eq!(
                 store::fail(&first[0], "boom").expect("fail 1"),
+                store::Failure::Retrying,
                 "attempt 1 of max_retries 1 must be retryable"
             );
             let after = store::get(&retry_job.key).expect("get").expect("row");
@@ -372,8 +374,9 @@ mod integration_tests {
             .expect("make due");
             let second = claim(1).expect("claim retry");
             assert_eq!(second[0].attempts, 2);
-            assert!(
-                !store::fail(&second[0], "boom again").expect("fail 2"),
+            assert_eq!(
+                store::fail(&second[0], "boom again").expect("fail 2"),
+                store::Failure::Buried,
                 "exceeding max_retries must bury the job"
             );
             let buried = store::get(&retry_job.key).expect("get").expect("row");
@@ -419,7 +422,10 @@ mod integration_tests {
             dead.max_retries = 0;
             store::enqueue(&dead).expect("enqueue");
             let claimed = claim(1).expect("claim");
-            assert!(!store::fail(&claimed[0], "nope").expect("bury"));
+            assert_eq!(
+                store::fail(&claimed[0], "nope").expect("bury"),
+                store::Failure::Buried
+            );
             assert_eq!(
                 store::get(&dead.key).expect("get").expect("row").state,
                 JobState::Dead

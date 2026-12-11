@@ -1924,6 +1924,47 @@ pub fn claim_cron_slot(
     )
 }
 
+/// Merge `patch` into the `_jobs` row `key` only while its `field` is one of
+/// `allowed`; true when the row was written. One statement, so a claim or
+/// another writer cannot slip between the check and the write.
+pub fn update_job_if(
+    key: &str,
+    field: &str,
+    allowed: &[&str],
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    let field = job_field(field)?;
+    let allowed: Vec<String> = allowed.iter().map(|s| s.to_string()).collect();
+    super::ensured::read_with_table(
+        "_jobs",
+        has_active_tx(),
+        table_exists,
+        || false,
+        || {
+            with_conn(|client| {
+                let sql = format!(
+                    "UPDATE _jobs SET doc = doc || $1 \
+                     WHERE _key = $2 AND (doc->>'{field}') = ANY($3)"
+                );
+                let n = client
+                    .execute(sql.as_str(), &[&patch, &key, &allowed])
+                    .map_err(|e| pg_error("postgres update_job_if", &e))?;
+                Ok(n == 1)
+            })
+        },
+    )
+}
+
+/// `field` names a top-level key of a job row: letters and underscores only,
+/// since it is written into the statement.
+fn job_field(field: &str) -> Result<&str, String> {
+    if !field.is_empty() && field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        Ok(field)
+    } else {
+        Err(format!("update_job_if: bad field name {field:?}"))
+    }
+}
+
 // ---------- helpers ----------
 
 fn table_exists(table: &str) -> Result<bool, String> {

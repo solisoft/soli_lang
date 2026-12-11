@@ -335,7 +335,7 @@ fn worker_recv_loop(
         // A job writes and reads the primary (`db::roles`).
         crate::db::roles::clear();
         if let Some(record) = &job.record {
-            crate::jobs::engine::mark_started(&record.key);
+            crate::jobs::engine::mark_started(record);
         }
         // Every exit path below must clear the in-flight marker, or the poller
         // keeps renewing a lease for work that already finished. The job runs

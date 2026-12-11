@@ -2112,6 +2112,58 @@ pub fn claim_cron_slot(
     )
 }
 
+/// Merge `patch` into the `_jobs` row `key` only while its `field` is one of
+/// `allowed`; true when the row was written. One statement, so a claim or
+/// another writer cannot slip between the check and the write.
+pub fn update_job_if(
+    key: &str,
+    field: &str,
+    allowed: &[&str],
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    let field = job_field(field)?;
+    if allowed.is_empty() {
+        return Ok(false);
+    }
+    super::ensured::read_with_table(
+        "_jobs",
+        has_active_tx(),
+        table_exists,
+        || false,
+        || {
+            let marks = (0..allowed.len())
+                .map(|i| format!("?{}", i + 3))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "UPDATE \"_jobs\" SET doc = json_patch(doc, json(?2)) \
+             WHERE _key = ?1 AND (doc ->> '$.{field}') IN ({marks})"
+            );
+            let patch_str = patch.to_string();
+            let mut params: Vec<&dyn rusqlite::ToSql> = vec![&key, &patch_str];
+            for value in allowed {
+                params.push(value);
+            }
+            with_conn(|conn| {
+                let changed = conn
+                    .execute(sql.as_str(), params.as_slice())
+                    .map_err(|e| lite_error("sqlite update_job_if", &e))?;
+                Ok(changed == 1)
+            })
+        },
+    )
+}
+
+/// `field` names a top-level key of a job row: letters and underscores only,
+/// since it is written into the statement.
+fn job_field(field: &str) -> Result<&str, String> {
+    if !field.is_empty() && field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        Ok(field)
+    } else {
+        Err(format!("update_job_if: bad field name {field:?}"))
+    }
+}
+
 fn table_exists(table: &str) -> Result<bool, String> {
     with_conn(|conn| {
         let found: Option<i64> = conn

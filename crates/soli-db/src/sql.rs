@@ -244,6 +244,22 @@ pub fn claim_cron_slot(
     )
 }
 
+/// Merge `patch` into the `_jobs` row `key` only while its `field` is one
+/// of `allowed`, in one statement; true when the row was written.
+pub fn update_job_if(
+    key: &str,
+    field: &str,
+    allowed: &[&str],
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    route_sql!(
+        super::postgres::update_job_if(key, field, allowed, patch),
+        super::mysql::update_job_if(key, field, allowed, patch),
+        super::sqlite::update_job_if(key, field, allowed, patch),
+        super::d1::update_job_if(key, field, allowed, patch)
+    )
+}
+
 pub fn insert(
     table: &str,
     key: Option<&str>,

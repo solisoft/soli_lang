@@ -1771,6 +1771,53 @@ pub fn claim_cron_slot(
     )
 }
 
+/// Merge `patch` into the `_jobs` row `key` only while its `field` is one of
+/// `allowed`; true when the row was written. One statement, so a claim or
+/// another writer cannot slip between the check and the write.
+pub fn update_job_if(
+    key: &str,
+    field: &str,
+    allowed: &[&str],
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    let field = job_field(field)?;
+    if allowed.is_empty() {
+        return Ok(false);
+    }
+    super::ensured::read_with_table(
+        "_jobs",
+        has_active_tx(),
+        table_exists,
+        || false,
+        || {
+            let marks = vec!["?"; allowed.len()].join(", ");
+            let sql = format!(
+                "UPDATE `_jobs` SET doc = JSON_MERGE_PATCH(doc, CAST(? AS JSON)) \
+             WHERE _key = ? AND JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) IN ({marks})"
+            );
+            let mut params: Vec<mysql::Value> = vec![patch.to_string().into(), key.into()];
+            params.extend(allowed.iter().map(|s| mysql::Value::from(*s)));
+            with_conn(|conn| {
+                let affected = conn
+                    .exec_iter(sql.as_str(), mysql::Params::Positional(params))
+                    .map_err(|e| my_error("mysql update_job_if", &e))?
+                    .affected_rows();
+                Ok(affected == 1)
+            })
+        },
+    )
+}
+
+/// `field` names a top-level key of a job row: letters and underscores only,
+/// since it is written into the statement.
+fn job_field(field: &str) -> Result<&str, String> {
+    if !field.is_empty() && field.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        Ok(field)
+    } else {
+        Err(format!("update_job_if: bad field name {field:?}"))
+    }
+}
+
 fn table_exists(table: &str) -> Result<bool, String> {
     with_conn(|conn| {
         let n: Option<i64> = conn

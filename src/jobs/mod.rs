@@ -287,6 +287,21 @@ pub fn worker_identity() -> &'static str {
     })
 }
 
+/// A fresh `locked_by` for one claim pass: `host:pid#uuid`. Each claim
+/// writes a new one, so a worker can tell its own claim from a later one of
+/// the same job — taken back here or elsewhere after its lease ran out — and
+/// writes the job's outcome only while the row still carries its token.
+pub fn claim_token() -> String {
+    format!("{}#{}", worker_identity(), uuid::Uuid::new_v4())
+}
+
+/// Whether `locked_by` was written by a claim of this process.
+pub fn claimed_here(locked_by: &str) -> bool {
+    locked_by
+        .strip_prefix(worker_identity())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('#'))
+}
+
 /// Current time as a fixed-width ISO-8601 UTC string. Fixed width matters:
 /// the claim predicates compare these lexicographically.
 pub fn now_iso() -> String {
@@ -320,35 +335,43 @@ pub fn parse_iso_secs(value: &str) -> Option<i64> {
         .map(|dt| dt.timestamp())
 }
 
-/// Earliest `run_at` we know of that has not fallen due yet, Unix seconds.
+/// The `run_at`s we know of that have not fallen due yet, Unix seconds.
 ///
 /// A job enqueued for the future produces exactly one signal — its insert — and
 /// then nothing at the moment it becomes due. Remembering the time lets the
 /// poller sleep until precisely then instead of discovering it on the backstop.
-static NEXT_FUTURE_RUN_AT: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
+/// Every time, not only the earliest: with one slot, a later time noted while
+/// an earlier one was pending was lost when the earlier one passed, and its
+/// job waited for the backstop (30 s with a changefeed) — a job deferred on a
+/// busy `concurrency_key` every time.
+static FUTURE_RUN_ATS: std::sync::Mutex<std::collections::BTreeSet<i64>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-/// Note that a job is due at `at` (Unix seconds), keeping the earliest.
+/// How many future times are kept; past it the latest are dropped (the
+/// backstop still finds their jobs).
+const MAX_FUTURE_RUN_ATS: usize = 1024;
+
+/// Note that a job is due at `at` (Unix seconds).
 ///
 /// Anything in the future is worth remembering; anything already due wakes the
 /// poller instead, which is the caller's job.
 pub fn note_future_run_at(at: i64) {
-    if let Ok(mut slot) = NEXT_FUTURE_RUN_AT.lock() {
-        *slot = Some(slot.map_or(at, |cur: i64| cur.min(at)));
+    if let Ok(mut times) = FUTURE_RUN_ATS.lock() {
+        times.insert(at);
+        while times.len() > MAX_FUTURE_RUN_ATS {
+            times.pop_last();
+        }
     }
 }
 
-/// The soonest future `run_at`, if it is still in the future. A recorded time
-/// that has now passed is dropped: the pass about to run will claim it.
+/// The soonest future `run_at`, if any. Times that have now passed are
+/// dropped: the pass about to run will claim their jobs.
 pub fn next_future_run_at(now: i64) -> Option<i64> {
-    let mut slot = NEXT_FUTURE_RUN_AT.lock().ok()?;
-    match *slot {
-        Some(at) if at > now => Some(at),
-        Some(_) => {
-            *slot = None;
-            None
-        }
-        None => None,
+    let mut times = FUTURE_RUN_ATS.lock().ok()?;
+    while times.first().is_some_and(|&at| at <= now) {
+        times.pop_first();
     }
+    times.first().copied()
 }
 
 pub fn unix_now() -> i64 {
@@ -463,6 +486,21 @@ mod tests {
         let back = JobDoc::from_json(json).unwrap();
         assert_eq!(back.key, doc.key);
         assert_eq!(back.args["to"], "a@b.c");
+    }
+
+    #[test]
+    fn a_later_deadline_outlives_an_earlier_one_that_passed() {
+        // Times far in the past, so the real deadlines other tests note (now
+        // and later) sort after them and are left alone.
+        note_future_run_at(1_100);
+        note_future_run_at(1_001);
+        assert_eq!(next_future_run_at(1_000), Some(1_001));
+        assert_eq!(
+            next_future_run_at(1_005),
+            Some(1_100),
+            "the later job must still wake the poller once the first is due"
+        );
+        assert!(next_future_run_at(1_200).is_none_or(|at| at > 1_200));
     }
 
     #[test]

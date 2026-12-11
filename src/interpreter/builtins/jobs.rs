@@ -667,6 +667,8 @@ fn cron_update_method(args: &[Value]) -> Result<Value, String> {
         }
     }
     store::update_cron(&name, patch).map_err(|e| format!("Cron.update failed: {e}"))?;
+    // This process may have cached a position the change moved.
+    scheduler::invalidate_due();
     Ok(Value::Bool(true))
 }
 
@@ -674,6 +676,8 @@ fn cron_delete(args: &[Value]) -> Result<Value, String> {
     refused_on_queues("Cron.delete", "use a Cron Trigger")?;
     let name = arg_string(args, 0, "Cron.delete")?;
     store::delete_cron(&name).map_err(|e| format!("Cron.delete failed: {e}"))?;
+    // This process may have cached a position the change moved.
+    scheduler::invalidate_due();
     Ok(Value::Bool(true))
 }
 

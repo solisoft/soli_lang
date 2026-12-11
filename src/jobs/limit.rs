@@ -14,7 +14,7 @@
 //! the row is created with an insert that refuses a taken key, and moved to
 //! another job with a compare-and-swap on its `lock_version`.
 
-use super::{JobDoc, JobState, JOBS_COLLECTION};
+use super::{JobDoc, JobState};
 use crate::interpreter::builtins::model::crud;
 use sha2::{Digest, Sha256};
 
@@ -101,7 +101,8 @@ pub fn acquire(job: &JobDoc) -> Result<bool, String> {
 }
 
 /// Put back a claimed job whose key is taken: due again in `DEFER_SECS`,
-/// its attempt not counted.
+/// its attempt not counted. Nothing is written when the claim no longer
+/// holds (another worker took the job back after its lease ran out).
 pub fn defer(job: &JobDoc) -> Result<(), String> {
     let at = super::unix_now() + DEFER_SECS;
     let patch = serde_json::json!({
@@ -111,12 +112,9 @@ pub fn defer(job: &JobDoc) -> Result<(), String> {
         "locked_by": serde_json::Value::Null,
         "locked_until": serde_json::Value::Null,
     });
-    if crate::db::is_sql() {
-        crate::db::sql::update(JOBS_COLLECTION, &job.key, patch, true)?;
-    } else {
-        crud::exec_update(JOBS_COLLECTION, &job.key, patch, true)?;
+    if super::store::patch_held_job(job, patch)? {
+        super::note_future_run_at(at);
     }
-    super::note_future_run_at(at);
     Ok(())
 }
 

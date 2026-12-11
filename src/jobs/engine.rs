@@ -16,12 +16,16 @@ use crate::interpreter::builtins::hex::encode as hex_encode;
 
 /// Jobs currently executing on this process, by id. The poller renews their
 /// leases each tick so a long job is not reclaimed mid-flight.
-static IN_FLIGHT: OnceLock<Arc<Mutex<Vec<String>>>> = OnceLock::new();
+/// A job running here: its id and its claim token.
+type Held = (String, String);
+static IN_FLIGHT: OnceLock<Arc<Mutex<Vec<Held>>>> = OnceLock::new();
 /// Worker slots not currently occupied. The poller never claims more than this,
 /// so a claimed job always starts immediately and burns no lease time queued.
 static IDLE_SLOTS: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
 
-fn in_flight() -> &'static Arc<Mutex<Vec<String>>> {
+/// Jobs running here: `(id, claim token)`. The token is the `locked_by` the
+/// claim wrote; a lease is renewed only while the row still carries it.
+fn in_flight() -> &'static Arc<Mutex<Vec<Held>>> {
     IN_FLIGHT.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
 }
 
@@ -35,10 +39,11 @@ pub fn set_capacity(slots: usize) {
 }
 
 /// Mark a job as started on this process (pool worker calls this).
-pub fn mark_started(job_id: &str) {
+pub fn mark_started(job: &JobDoc) {
     idle_slots().fetch_sub(1, Ordering::SeqCst);
     if let Ok(mut list) = in_flight().lock() {
-        list.push(job_id.to_string());
+        let token = job.locked_by.clone().unwrap_or_default();
+        list.push((job.key.clone(), token));
     }
 }
 
@@ -46,7 +51,7 @@ pub fn mark_started(job_id: &str) {
 pub fn mark_finished(job_id: &str) {
     idle_slots().fetch_add(1, Ordering::SeqCst);
     if let Ok(mut list) = in_flight().lock() {
-        list.retain(|id| id != job_id);
+        list.retain(|(id, _)| id != job_id);
     }
 }
 
@@ -54,7 +59,11 @@ pub fn mark_finished(job_id: &str) {
 /// success. Keeps all state transitions in one place.
 pub fn report_outcome(job: &JobDoc, error: Option<&str>) {
     let result = match error {
-        None => store::complete(&job.key).map(|_| {
+        None => store::complete(job).map(|held| {
+            if !held {
+                lost_claim(job);
+                return;
+            }
             // The job is done and recorded as done. Forgetting a delivered
             // mail's body is a separate write: failing it re-sends nothing.
             if let Err(e) = store::forget_delivered_mail(job) {
@@ -64,13 +73,15 @@ pub fn report_outcome(job: &JobDoc, error: Option<&str>) {
                 );
             }
         }),
-        Some(err) => store::fail(job, err).map(|retrying| {
-            if retrying {
+        Some(err) => store::fail(job, err).map(|failure| match failure {
+            store::Failure::NotHeld => lost_claim(job),
+            store::Failure::Retrying => {
                 println!(
                     "[jobs] {} failed (attempt {}/{}), retrying: {}",
                     job.handler, job.attempts, job.max_retries, err
                 );
-            } else {
+            }
+            store::Failure::Buried => {
                 eprintln!(
                     "[jobs] {} died after {} attempt(s): {}",
                     job.handler, job.attempts, err
@@ -95,6 +106,16 @@ pub fn report_outcome(job: &JobDoc, error: Option<&str>) {
             job.handler, job.key
         );
     }
+}
+
+/// A job finished here after another worker took it back (this process
+/// stalled past its lease): its outcome is not recorded over that worker's.
+fn lost_claim(job: &JobDoc) {
+    eprintln!(
+        "[jobs] {} ({}) finished after its lease ran out and another worker took it; \
+         its outcome is left to that worker",
+        job.handler, job.key
+    );
 }
 
 /// Whether `soli serve` should start the engine at boot: the app has at least
@@ -744,7 +765,7 @@ fn may_run(job: &JobDoc) -> bool {
 /// Deliver one webhook off the poller thread. Holds a worker slot for its
 /// duration and stays on the in-flight list so its lease keeps being renewed.
 fn spawn_webhook_delivery(job: JobDoc) {
-    mark_started(&job.key);
+    mark_started(&job);
     // `job` moves into the closure, and a failed `spawn` drops it with the
     // closure — so keep a copy for the failure path below.
     let unspawned = job.clone();
@@ -789,9 +810,11 @@ fn dispatch_to_pool(job: JobDoc) {
     }
 }
 
-/// Put a claimed job back on the queue immediately (undo the claim).
+/// Put a claimed job back on the queue immediately (undo the claim): its
+/// lease ends now, so the next claim pass takes it.
 fn release(job: &JobDoc) -> Result<(), String> {
-    store::renew_lease(&job.key, -1)?; // expire the lease at once
+    let token = job.locked_by.as_deref().unwrap_or_default();
+    store::renew_lease(&job.key, token, -1)?;
     Ok(())
 }
 
@@ -799,12 +822,12 @@ fn release(job: &JobDoc) -> Result<(), String> {
 /// first failure to reach the store: the poller reports that once, rather than
 /// a line per in-flight job per tick.
 fn renew_leases(lease_secs: i64) -> Result<(), String> {
-    let ids: Vec<String> = match in_flight().lock() {
+    let held: Vec<Held> = match in_flight().lock() {
         Ok(list) => list.clone(),
         Err(_) => return Ok(()),
     };
-    for id in ids {
-        if let Err(e) = store::renew_lease(&id, lease_secs) {
+    for (id, token) in held {
+        if let Err(e) = store::renew_lease(&id, &token, lease_secs) {
             if is_connection_error(&e) {
                 return Err(e);
             }
@@ -998,9 +1021,19 @@ mod tests {
     fn capacity_tracks_started_and_finished_jobs() {
         set_capacity(2);
         assert_eq!(idle_slots().load(Ordering::SeqCst), 2);
-        mark_started("a");
+        let job = |key: &str| {
+            let mut job = JobDoc::new(
+                "J",
+                serde_json::json!({}),
+                "default",
+                super::super::now_iso(),
+            );
+            job.key = key.to_string();
+            job
+        };
+        mark_started(&job("a"));
         assert_eq!(idle_slots().load(Ordering::SeqCst), 1);
-        mark_started("b");
+        mark_started(&job("b"));
         assert_eq!(idle_slots().load(Ordering::SeqCst), 0);
         // A full pool claims nothing — that's what keeps leases off queued work.
         assert!(dispatch_due().is_ok());

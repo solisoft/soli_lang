@@ -356,6 +356,15 @@ pub fn claim_cron_slot(
     Err(unsupported("cron"))
 }
 
+pub fn update_job_if(
+    _key: &str,
+    _field: &str,
+    _allowed: &[&str],
+    _patch: serde_json::Value,
+) -> Result<bool, String> {
+    Err(unsupported("the job queue"))
+}
+
 // ---------- CRUD ----------
 
 pub fn insert(

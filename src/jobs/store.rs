@@ -138,6 +138,56 @@ fn patch_job(id: &str, patch: serde_json::Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Merge `patch` into a job row only while its `field` is one of `allowed`.
+/// True when the row was written; false when another process changed it
+/// first (claimed it, finished it, took it back after a lease ran out).
+///
+/// SQL: one `UPDATE … WHERE` statement. SoliDB: read, check, then a PUT with
+/// `If-Match` on the revision read, so a write landing in between is refused.
+fn patch_job_if(
+    id: &str,
+    field: &str,
+    allowed: &[&str],
+    patch: serde_json::Value,
+) -> Result<bool, String> {
+    if db::is_sql() {
+        return db::sql::update_job_if(id, field, allowed, patch);
+    }
+    let current = match crud::exec_get(JOBS_COLLECTION, id) {
+        Ok(doc) if !doc.is_null() => doc,
+        _ => return Ok(false),
+    };
+    let value = current.get(field).and_then(|v| v.as_str()).unwrap_or("");
+    if !allowed.contains(&value) {
+        return Ok(false);
+    }
+    let Some(rev) = current.get("_rev").and_then(|r| r.as_str()) else {
+        return Err(format!("job {id} has no revision"));
+    };
+    // The patch itself, as the claim sends it: SoliDB merges it into the
+    // stored document, and its nulls clear the lease fields. A merged copy
+    // would lose them (a null removes the key) and leave them in place.
+    match crud::exec_update_if_match(JOBS_COLLECTION, id, patch, rev) {
+        Ok(_) => Ok(true),
+        Err(e) if crud::is_rev_mismatch_error(&e) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Merge `patch` into a job this process claimed, only while that claim still
+/// holds: the row is `running` under the claim token the job was read with.
+/// A worker whose lease ran out (a stalled process) and whose job another
+/// worker took back writes nothing: its late `done` or `failed` would free the
+/// job, or its concurrency key, under the worker running it now.
+pub fn patch_held_job(doc: &JobDoc, patch: serde_json::Value) -> Result<bool, String> {
+    let Some(token) = doc.locked_by.as_deref() else {
+        return Ok(false);
+    };
+    // The token alone suffices: every claim writes a fresh one, and every
+    // way out of `running` clears it.
+    patch_job_if(&doc.key, "locked_by", &[token], patch)
+}
+
 /// Rows in `queue`, newest scheduling first. Terminal rows are included so an
 /// admin view can show recent history.
 pub fn list(queue: Option<&str>) -> Result<Vec<serde_json::Value>, String> {
@@ -341,15 +391,32 @@ pub fn queues() -> Result<Vec<serde_json::Value>, String> {
 
 /// Cancel a not-yet-running job. Errors when it is already running or terminal
 /// so a caller never believes it stopped work that is actually in flight.
+///
+/// The row is first marked `dead` on the condition that it is still waiting,
+/// then removed: a poller claiming it between our read and our write wins,
+/// and the cancel says the job runs instead of answering that it stopped it.
 pub fn cancel(id: &str) -> Result<bool, String> {
     let Some(doc) = get(id)? else {
         return Ok(false);
     };
     if !doc.state.is_cancellable() {
-        return Err(format!(
-            "job {id} is {} and cannot be cancelled",
-            doc.state.as_str()
-        ));
+        return Err(not_now(id, doc.state, "cancelled"));
+    }
+    let stopped = patch_job_if(
+        id,
+        "state",
+        &["pending", "scheduled", "failed"],
+        serde_json::json!({
+            "state": JobState::Dead.as_str(),
+            "last_error": "cancelled",
+            "finished_at": super::now_iso(),
+        }),
+    )?;
+    if !stopped {
+        return match get(id)? {
+            Some(now) => Err(not_now(id, now.state, "cancelled")),
+            None => Ok(false),
+        };
     }
     if db::is_sql() {
         db::sql::delete(JOBS_COLLECTION, id)?;
@@ -359,10 +426,16 @@ pub fn cancel(id: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Mark a job finished successfully.
-pub fn complete(id: &str) -> Result<(), String> {
-    patch_job(
-        id,
+/// Why `cancel` / `retry` refuse a job in `state`.
+fn not_now(id: &str, state: JobState, what: &str) -> String {
+    format!("job {id} is {} and cannot be {what}", state.as_str())
+}
+
+/// Mark a job finished successfully. False when this process no longer held
+/// it (see [`patch_held_job`]): the row is left to the worker that does.
+pub fn complete(doc: &JobDoc) -> Result<bool, String> {
+    patch_held_job(
+        doc,
         serde_json::json!({
             "state": JobState::Done.as_str(),
             "finished_at": super::now_iso(),
@@ -403,37 +476,47 @@ pub fn forget_delivered_mail(doc: &JobDoc) -> Result<(), String> {
     )
 }
 
+/// What [`fail`] did with a job that raised.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Scheduled again, after a backoff.
+    Retrying,
+    /// Its retries are spent: `dead`.
+    Buried,
+    /// This process no longer held it: another worker took it back after
+    /// its lease ran out, and the outcome is that worker's to record.
+    NotHeld,
+}
+
 /// Record a failure: schedule the next retry, or bury the job when its retry
-/// budget is spent. Returns true when a retry was scheduled.
-pub fn fail(doc: &JobDoc, error: &str) -> Result<bool, String> {
+/// budget is spent — while this process still holds the job.
+pub fn fail(doc: &JobDoc, error: &str) -> Result<Failure, String> {
     let retryable = doc.attempts <= doc.max_retries;
     // Errors can be enormous (stack traces, HTML bodies); keep rows bounded.
     let trimmed = truncate_chars(error, 2000);
-    if retryable {
+    let patch = if retryable {
         let delay = super::backoff_secs(doc.attempts, &doc.key);
-        patch_job(
-            &doc.key,
-            serde_json::json!({
-                "state": JobState::Failed.as_str(),
-                "run_at": super::iso_from_unix(super::unix_now() + delay),
-                "last_error": trimmed,
-                "locked_by": serde_json::Value::Null,
-                "locked_until": serde_json::Value::Null,
-            }),
-        )?;
+        serde_json::json!({
+            "state": JobState::Failed.as_str(),
+            "run_at": super::iso_from_unix(super::unix_now() + delay),
+            "last_error": trimmed,
+            "locked_by": serde_json::Value::Null,
+            "locked_until": serde_json::Value::Null,
+        })
     } else {
-        patch_job(
-            &doc.key,
-            serde_json::json!({
-                "state": JobState::Dead.as_str(),
-                "finished_at": super::now_iso(),
-                "last_error": trimmed,
-                "locked_by": serde_json::Value::Null,
-                "locked_until": serde_json::Value::Null,
-            }),
-        )?;
-    }
-    Ok(retryable)
+        serde_json::json!({
+            "state": JobState::Dead.as_str(),
+            "finished_at": super::now_iso(),
+            "last_error": trimmed,
+            "locked_by": serde_json::Value::Null,
+            "locked_until": serde_json::Value::Null,
+        })
+    };
+    Ok(match (patch_held_job(doc, patch)?, retryable) {
+        (false, _) => Failure::NotHeld,
+        (true, true) => Failure::Retrying,
+        (true, false) => Failure::Buried,
+    })
 }
 
 /// Re-queue a `failed` or `dead` job so a worker will pick it up again.
@@ -446,10 +529,7 @@ pub fn retry(id: &str) -> Result<bool, String> {
         return Ok(false);
     };
     if !doc.state.is_retryable() {
-        return Err(format!(
-            "job {id} is {} and cannot be retried",
-            doc.state.as_str()
-        ));
+        return Err(not_now(id, doc.state, "retried"));
     }
     // A mail whose body was removed (delivered, or given up on) has nothing
     // left to send: retried, it would go out empty.
@@ -458,8 +538,13 @@ pub fn retry(id: &str) -> Result<bool, String> {
             "job {id} is a mail whose body was removed and cannot be retried — send it again"
         ));
     }
-    patch_job(
+    // Only from the state just read: a `failed` row falls due and is claimed
+    // on its own; set back to `pending` under a running worker, it would be
+    // claimed a second time beside it.
+    let requeued = patch_job_if(
         id,
+        "state",
+        &[doc.state.as_str()],
         serde_json::json!({
             "state": JobState::Pending.as_str(),
             "run_at": super::now_iso(),
@@ -468,14 +553,24 @@ pub fn retry(id: &str) -> Result<bool, String> {
             "finished_at": serde_json::Value::Null,
         }),
     )?;
+    if !requeued {
+        return match get(id)? {
+            Some(now) => Err(not_now(id, now.state, "retried")),
+            None => Ok(false),
+        };
+    }
     Ok(true)
 }
 
 /// Push the lease of an in-flight job out by `lease_secs`, so a long job is not
-/// reclaimed by another poller while it is still running.
-pub fn renew_lease(id: &str, lease_secs: i64) -> Result<(), String> {
-    patch_job(
+/// reclaimed by another poller while it is still running. `token` is the
+/// claim's `locked_by`: a job another worker took back keeps that worker's
+/// lease. False when the claim no longer holds.
+pub fn renew_lease(id: &str, token: &str, lease_secs: i64) -> Result<bool, String> {
+    patch_job_if(
         id,
+        "locked_by",
+        &[token],
         serde_json::json!({
             "locked_until": super::iso_from_unix(super::unix_now() + lease_secs),
         }),
