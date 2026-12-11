@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.3.5] - 2026-12-11
+
 ### Fixed
 - **A class body reads its own constants again.** `const KINDS = ["D", "I"]` then `validates("kind", {"inclusion": KINDS})` raised "Undefined variable 'KINDS'" since 3.2, in a module or not; only `Klass::KINDS` worked, and not for a class inside a module, which is not yet on its module while its body runs. A bare name of one of the class's constants in its `validates`, `belongs_to`, `scope`… calls now reads it (#1351).
 - **A function declared `-> Float` returns an Int as a Float.** `def total -> Float` ending on `[].sum` (the Int 0) raised "expected to return Float, got int" wherever return types are checked, and returned the Int where they are not (`soli serve` in production), where `total / 2` then divided as Ints. The Int is now that number as a Float, everywhere, as `soli check` already allowed; for `-> Float?` and `-> Float | String` too, not for `-> Float | Int` (#1353).

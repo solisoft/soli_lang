@@ -20,13 +20,18 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.4.</p>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.5.</p>
+    </section>
+
+    <section id="v3-3-5" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.3.5 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-11</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Three fixes found moving apps to 3.3: a class body reads its own constants again, <code class="text-cyan-400">-&gt; Float</code> takes an Int, and <code class="text-cyan-400">__sdql_exec</code> binds <code class="text-cyan-400">@name</code> again.</p>
+        <h3 id="v3-3-5-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">A class body reads its own constants again.</strong> <code class="text-cyan-400">validates("kind", {"inclusion": KINDS})</code> under <code class="text-cyan-400">const KINDS = [&hellip;]</code> raised &ldquo;Undefined variable&rdquo; since 3.2, in a module or not.</li>
             <li><strong class="text-white">A function declared <code class="text-cyan-400">-&gt; Float</code> returns an Int as a Float</strong>, as <code class="text-cyan-400">soli check</code> already allowed: <code class="text-cyan-400">[].sum</code> (the Int 0) no longer raises, and in production, where return types are not checked, <code class="text-cyan-400">/ 2</code> on the result no longer divides as Ints.</li>
         </ul>
-        <h3 id="unreleased-orm" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
+        <h3 id="v3-3-5-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code class="text-cyan-400">__sdql_exec(query, binds)</code> binds the values a query names as <code class="text-cyan-400">@name</code> again</strong> (since 3.2.4 only a <code class="text-cyan-400">#{name}</code> was bound).</li>
         </ul>
