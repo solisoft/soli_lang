@@ -35,7 +35,7 @@ env:
   # The version the server runs, verified below rather than hoped for. A CI that
   # checks the site against a different interpreter than production has not
   # checked production.
-  SOLI_VERSION: "3.0.0"
+  SOLI_VERSION: "3.3.3"
 
 # The token only reads the repository: nothing here writes to it.
 permissions:
