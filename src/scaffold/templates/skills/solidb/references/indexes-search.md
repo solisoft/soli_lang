@@ -132,6 +132,27 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
   sparse range that admits null, or an array/object met in the range. TTL,
   Bloom and Cuckoo indexes still read one bound. A range with `LIMIT` and no
   `SORT` reads the whole interval.
+- **Three more index-ordered reads** (after 3.6.3, observed on a build of
+  `main`, 2026-12-11; 50,000 items, persistent `[tenant, code]`,
+  `[tenant, facts.code]`, 25,000 per tenant):
+  - an index on a **nested field** serves `SORT d.facts.code` after
+    `FILTER d.tenant == @t` → `index_sort`, `idx_tenant_facts_code`
+    (50 ms → 0.13 ms for `LIMIT 40, 25`). Through 3.6.3 a dotted path never
+    served a SORT; the read-and-sort was taken without a warning.
+  - **`_key` ranges walk the documents in key order**: `FILTER d._key > @last
+    SORT d._key LIMIT 2000` → `index_sort`, `"index_used":"primary key"`, ~1.5
+    ms a batch at 1.2M documents (through 3.6.3: 1.1–1.6 s, every document
+    after `@last` sorted). `<` with `DESC`, `>=`, `<=` and both bounds too; a
+    non-string bound falls back to a scan. With an extra
+    `AND d.customer_id == @c`, create `[customer_id, _key]` (→ that index,
+    0.16 ms); without it the planner scans (41 ms).
+  - **a filter switched off by a bind var no longer hides the index**:
+    `FILTER d.tenant == @t AND (@show OR d.auto != true)` is folded with
+    `@show`'s value before planning (also `@x == false OR …`,
+    `LENGTH(@ids) == 0 OR …`, `@on AND …`; FILTER, SEARCH, QUALIFY, JOIN ON,
+    PRUNE). Through 3.6.3 the `OR` stayed: no fast path, an "OR scanned"
+    warning, 52 ms → 9–21 ms for the count. Outside a condition
+    `RETURN @f OR 5` is still `true`, not `5`.
 - **EXPLAIN shows the FILTER that runs after an index read** (after 2.7.2):
   `t.amount >= 0 AND t.amount < 20 AND t.status == "open"` → `filters:
   [{…, "documents_before":20, "documents_after":10}]`, `documents_returned`

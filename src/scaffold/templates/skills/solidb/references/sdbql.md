@@ -43,8 +43,8 @@ Every example here was run against `solidb 2.4.0`; results are shown as the
 | `QUALIFY` | `QUALIFY expr` | Since 3.1.0. Once, after the body, before `SORT`. See below |
 | `EXPLAIN` | `EXPLAIN [ANALYZE] <query>` | Since 3.1.0. One plan row. See below |
 | `LET` | `LET x = expr` | Also after `SORT`/`LIMIT` (then computed only for surviving rows; not visible to earlier clauses) |
-| `SORT` | `SORT e1 [ASC\|DESC], e2 …` | Stable. Any expression. A row whose key errors sorts as null; an unknown function or a missing bind variable fails the query (through 3.3.0 it sorted everything as null) |
-| `LIMIT` | `LIMIT n` / `LIMIT offset, n` | Bind vars allowed: `LIMIT @o, @n` |
+| `SORT` | `SORT e1 [ASC\|DESC\|@dir], e2 …` | Stable. Any expression. A row whose key errors sorts as null; an unknown function or a missing bind variable fails the query (through 3.3.0 it sorted everything as null). After 3.6.3 the direction can be a bind var, `"ASC"`/`"DESC"` in any case (`{"dir":"desc"}`); anything else → `SORT direction @dir must be "ASC" or "DESC", not "up"`, and an index still serves both directions. Through 3.6.3 `SORT e @dir` did not parse |
+| `LIMIT` | `LIMIT n` / `LIMIT offset, n` | Bind vars allowed: `LIMIT @o, @n`. After 3.6.3 a whole double is its integer (`LIMIT 2.0, 2`, `(CEIL(n / 20) - 1) * 20`, `CLAMP(@n, 1, 100)`), and a fraction, negative, string, `null` or missing bind fails: `LIMIT offset must be a whole number of at least 0, not 2.5`. **Through 3.6.3 any of those counted as 0, silently**: a computed float offset was dropped (page 1 every time) and a float count returned `[]` |
 | `COLLECT` | see below | |
 | `RETURN` | `RETURN expr` / `RETURN DISTINCT expr` | A query with only writes and no RETURN gives `result: []` |
 | `JOIN` | `[LEFT\|RIGHT\|FULL [OUTER]] JOIN coll ON cond` | Binds `coll` to the **array** of matches per row |
