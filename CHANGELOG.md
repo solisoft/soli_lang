@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.4.1] - 2026-12-12
+
 ### Background jobs
 
 - **Missed cron occurrences.** A schedule that fell behind runs once for the occurrences it missed and resumes after now. It enqueued one job per missed occurrence without sleeping: a `Cron.every("2 seconds")` stopped for 24 days queued about a million jobs and kept a core at 100 %.
