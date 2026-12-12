@@ -7535,6 +7535,8 @@ end
 
 ## Url Class
 
+In `Url.build` the order of `port` and `scheme` does not matter. HTTPS keeps an explicit port 80 and omits its default port 443.
+
 Parse, build, join, and manipulate URLs without string surgery. All methods are static.
 
 | Method | Description |
