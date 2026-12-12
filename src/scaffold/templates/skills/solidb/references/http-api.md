@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- An unavailable primary or a failed shard stream interrupts the export. Check the HTTP status and consume the whole body successfully before keeping the file. Discard any partial download.
+
 - Truncate checks assigned primaries and replicas and counts each primary once. An unreachable owner or failed deletion returns an error. A partial failure can leave some shards empty. Pause writes, check all owners and retry.
 
 - VECTOR_SEARCH and the HTTP search endpoint query each primary, merge scores using the index metric and return the global top k candidates. A missing primary fails the search. Upgrade all peers before using filters.
