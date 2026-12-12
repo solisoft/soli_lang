@@ -16,6 +16,26 @@
         </p>
     </div>
 
+    <section id="section-defer" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4">Deferred cleanup</h2>
+        <p class="text-gray-300 mb-4">Write <code class="text-cyan-400">defer file.close</code> immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.</p>
+        <pre class="bg-gray-900 rounded-lg p-4 mb-4 overflow-x-auto"><code class="language-soli">def prepare(events)
+  defer events.push("first")
+  defer do
+    events.push("second")
+    events.push("third")
+  end
+  events.push("body")
+  42
+end
+
+events = []
+print(prepare(events))  # 42
+print(events)           # ["body", "second", "third", "first"]</code></pre>
+        <p class="text-gray-300 mb-4">Each function, method, constructor or lambda has its own stack of actions. A loop registers one action each time it reaches <code class="text-cyan-400">defer</code>. All wait for the enclosing function to exit. Use <code class="text-cyan-400">try … finally</code> inside the loop for cleanup after each iteration.</p>
+        <p class="text-gray-300 mb-4">Soli evaluates the return value first, then runs the actions in reverse registration order. Their results are discarded. If an action raises, the remaining actions still run. The last error raised during cleanup replaces any earlier error or pending return.</p>
+    </section>
+
     <!-- Try / Catch / Finally -->
     <section id="section-try-catch" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4 flex items-center gap-3">

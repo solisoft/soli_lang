@@ -181,7 +181,7 @@ fn rewrite_stmt(
 ) {
     let expr = |e: &mut Expr| rewrite_expr(e, constants, bound, qualifier);
     match &mut stmt.kind {
-        StmtKind::Expression(e) | StmtKind::Throw(e) => expr(e),
+        StmtKind::Expression(e) | StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => expr(e),
         StmtKind::Let { initializer, .. } => {
             if let Some(e) = initializer {
                 expr(e);

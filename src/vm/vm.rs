@@ -4039,6 +4039,16 @@ impl Vm {
                     let array = self.array_from_stack(n as usize);
                     self.stack.push(array);
                 }
+                Op::PopDefer => {
+                    let Value::Array(actions) = self.pop() else {
+                        return Err(RuntimeError::new(
+                            "Invalid defer stack",
+                            self.current_span(),
+                        ));
+                    };
+                    let action = actions.borrow_mut().pop().unwrap_or(Value::Null);
+                    self.push(action);
+                }
                 Op::ArrayPush => {
                     let value = self.stack.pop().unwrap();
                     // Array is at stack.len() - 1 (right below the value we just popped)

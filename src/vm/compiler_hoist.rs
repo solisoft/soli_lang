@@ -50,18 +50,19 @@ use super::compiler::{CompileResult, Compiler};
 /// bare `name = value` assignment introduces them in `body` — including names
 /// the body also binds with `let`/`const`, a loop, a `catch` or a
 /// comprehension (see the module docs).
-pub(super) fn collect_hoisted_locals(body: &[Stmt]) -> Vec<String> {
+pub(super) fn collect_hoisted_locals(body: &[Stmt]) -> (Vec<String>, bool) {
     let mut scan = Scan::default();
     for stmt in body {
         scan.stmt(stmt);
     }
-    scan.assigned
+    (scan.assigned, scan.has_defer)
 }
 
 #[derive(Default)]
 struct Scan {
     /// Plain-assignment targets, in first-seen order, deduped via `seen`.
     assigned: Vec<String>,
+    has_defer: bool,
     seen: HashSet<String>,
 }
 
@@ -134,6 +135,7 @@ impl Scan {
             }
             StmtKind::Return(Some(e)) => self.expr(e),
             StmtKind::Return(None) => {}
+            StmtKind::Defer { .. } => self.has_defer = true,
             StmtKind::Throw(e) => self.expr(e),
             StmtKind::Try {
                 try_block,
@@ -671,7 +673,7 @@ mod tests {
     fn in_place(body: &str, template_mode: bool) -> Vec<String> {
         let program = function(body);
         let body = body_of(&program);
-        let candidates = collect_hoisted_locals(body);
+        let (candidates, _) = collect_hoisted_locals(body);
         in_place_declarations(body, &candidates, template_mode)
             .into_iter()
             .map(|(_, name)| name.to_string())

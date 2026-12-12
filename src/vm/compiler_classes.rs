@@ -426,26 +426,7 @@ impl Compiler {
 
         self.begin_scope();
         self.emit_param_defaults(&method.params)?;
-        self.hoist_locals(&method.body, line);
-        // A method's trailing expression is its return value, exactly as for a
-        // free function (`compile_function_body`). Without this the expression
-        // was compiled, popped, and the method fell off the end returning
-        // null — so every method written in the documented implicit-return
-        // style returned null under `--vm` while the tree-walker returned the
-        // value. Constructors are deliberately excluded: they return the
-        // instance, not their last expression.
-        // `compile_tail_stmt` also carries tail position into a trailing
-        // `if`/`unless`, whose taken branch gives the value.
-        if let Some((last, init)) = method.body.split_last() {
-            for stmt in init {
-                self.compile_stmt(stmt)?;
-            }
-            if crate::interpreter::value::returns_void(method.return_type.as_ref()) {
-                self.compile_stmt(last)?;
-            } else {
-                self.compile_tail_stmt(last)?;
-            }
-        }
+        self.compile_function_body(&method.body, method.return_type.as_ref())?;
         self.end_scope(line);
 
         let mut proto = self.finish_function(line);
@@ -478,10 +459,7 @@ impl Compiler {
 
         self.begin_scope();
         self.emit_param_defaults(&ctor.params)?;
-        self.hoist_locals(&ctor.body, line);
-        for stmt in &ctor.body {
-            self.compile_stmt(stmt)?;
-        }
+        self.compile_function_body(&ctor.body, None)?;
         self.end_scope(line);
 
         // Constructor always returns `this`

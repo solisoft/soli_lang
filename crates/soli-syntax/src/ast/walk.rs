@@ -93,7 +93,9 @@ impl Walker<'_> {
     fn stmt(&mut self, stmt: &Stmt) {
         (self.on_stmt)(stmt);
         match &stmt.kind {
-            StmtKind::Expression(e) | StmtKind::Throw(e) => self.expr(e),
+            StmtKind::Expression(e) | StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => {
+                self.expr(e)
+            }
             StmtKind::Let { initializer, .. } => {
                 if let Some(e) = initializer {
                     self.expr(e);

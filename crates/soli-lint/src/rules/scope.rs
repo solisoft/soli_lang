@@ -546,7 +546,9 @@ fn check_stmt(
                 check_expr(e, defined, program, diagnostics, reported);
             }
         }
-        StmtKind::Throw(e) => check_expr(e, defined, program, diagnostics, reported),
+        StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => {
+            check_expr(e, defined, program, diagnostics, reported)
+        }
         StmtKind::Try {
             try_block,
             catch_clauses,
@@ -867,7 +869,7 @@ fn collect_assigned_in_stmt(stmt: &Stmt, out: &mut HashSet<String>) {
                 collect_assigned_in_expr(e, out);
             }
         }
-        StmtKind::Throw(e) => collect_assigned_in_expr(e, out),
+        StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => collect_assigned_in_expr(e, out),
         StmtKind::Try {
             try_block,
             catch_clauses,

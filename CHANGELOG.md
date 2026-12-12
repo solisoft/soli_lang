@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Language.** Schedule a call with `defer file.close` or a block with `defer do … end`. Actions run in reverse order when the function returns or raises.
+
 - **Component lookup.** Repeated block components reuse the resolved template path and class name. Class instances and props stay local to each render.
 
 - **Component rendering with metrics.** Eligible block components now render inside the page VM with metrics enabled. Each successful component still contributes its own template timing.

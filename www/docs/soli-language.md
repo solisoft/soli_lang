@@ -1138,6 +1138,30 @@ end
 
 ## Error Handling
 
+### Deferred cleanup
+
+Write `defer file.close` immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.
+
+```soli
+def prepare(events)
+  defer events.push("first")
+  defer do
+    events.push("second")
+    events.push("third")
+  end
+  events.push("body")
+  42
+end
+
+events = []
+print(prepare(events))  # 42
+print(events)           # ["body", "second", "third", "first"]
+```
+
+Each function, method, constructor or lambda has its own stack of actions. A loop registers one action each time it reaches `defer`. All wait for the enclosing function to exit. Use `try … finally` inside the loop for cleanup after each iteration.
+
+Soli evaluates the return value first, then runs the actions in reverse registration order. Their results are discarded. If an action raises, the remaining actions still run. The last error raised during cleanup replaces any earlier error or pending return.
+
 ### Try / Catch / Finally
 
 Soli provides `try`/`catch`/`finally` for exception handling, using `end`-delimited blocks (just like `if`, `while`, and `for`). Ruby-style aliases are supported: `begin` for `try`, `rescue` for `catch`, and `ensure` for `finally`. The aliases are interchangeable with the canonical keywords; `soli fmt` normalizes them to `try`/`catch`/`finally`.

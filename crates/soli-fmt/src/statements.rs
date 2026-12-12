@@ -356,6 +356,22 @@ impl Printer<'_> {
                 self.print_expr(expr);
                 self.newline();
             }
+            StmtKind::Defer { action, block } => {
+                if let ExprKind::Lambda { body, .. } = &action.kind {
+                    if *block {
+                        self.write("defer do");
+                        self.newline();
+                        self.record_emitted_line(stmt.span.line_usize());
+                        let end = super::printer::source_end_line(self.source, stmt.span);
+                        self.print_block_body_through(body, Some(end));
+                        self.write("end");
+                    } else if let StmtKind::Expression(expr) = &body[0].kind {
+                        self.write("defer ");
+                        self.print_expr(expr);
+                    }
+                    self.newline();
+                }
+            }
             StmtKind::Try {
                 try_block,
                 catch_clauses,

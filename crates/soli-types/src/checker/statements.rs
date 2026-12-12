@@ -409,6 +409,17 @@ impl TypeChecker {
                 self.check_stmt(inner)
             }
 
+            StmtKind::Defer { action, .. } => {
+                if self.env.return_type().is_none() {
+                    return Err(TypeError::General {
+                        message: "`defer` requires a function body".to_string(),
+                        span: stmt.span,
+                    });
+                }
+                self.check_expr(action)?;
+                Ok(())
+            }
+
             StmtKind::Throw(value) => {
                 // throw expressions can throw any type
                 self.check_expr(value)?;

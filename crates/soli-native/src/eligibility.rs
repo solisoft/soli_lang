@@ -194,9 +194,10 @@ fn collect_bound_names(stmt: &Stmt, names: &mut HashSet<String>) {
             }
         },
         StmtKind::Export(inner) => collect_bound_names(inner, names),
-        StmtKind::Expression(expr) | StmtKind::Throw(expr) | StmtKind::Return(Some(expr)) => {
-            collect_assigned_names(expr, names)
-        }
+        StmtKind::Expression(expr)
+        | StmtKind::Defer { action: expr, .. }
+        | StmtKind::Throw(expr)
+        | StmtKind::Return(Some(expr)) => collect_assigned_names(expr, names),
         StmtKind::Block(stmts) => {
             for s in stmts {
                 collect_bound_names(s, names);
@@ -918,6 +919,7 @@ fn describe_stmt(kind: &StmtKind) -> &'static str {
         StmtKind::Const { .. } => "declares a constant",
         StmtKind::For { .. } => "uses a `for` loop",
         StmtKind::Throw(_) => "throws",
+        StmtKind::Defer { .. } => "uses defer",
         StmtKind::Try { .. } => "uses try/catch",
         StmtKind::Function(_) => "defines a nested function",
         StmtKind::Class(_) | StmtKind::Enum(_) | StmtKind::Interface(_) => "declares a type",

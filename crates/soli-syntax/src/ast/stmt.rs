@@ -149,6 +149,9 @@ pub struct WhenClause {
 pub enum StmtKind {
     /// Expression statement: expr;
     Expression(Expr),
+    /// Function-exit action. A zero-argument lambda retains the lexical
+    /// bindings. Keep the source form for the formatter.
+    Defer { action: Expr, block: bool },
 
     /// Variable declaration: let x: Type = expr;
     Let {

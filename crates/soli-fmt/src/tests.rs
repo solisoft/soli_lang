@@ -1569,3 +1569,10 @@ fn explicit_any_survives_formatting_without_annotating_other_parameters() {
     assert_fmt(source, source);
     assert_idempotent(source);
 }
+
+#[test]
+fn defer_preserves_the_two_forms_and_existing_calls() {
+    let source = "def f(x)\n  defer cleanup(x)\n  defer do\n    # release last\n    release(x)\n  end\n  defer(x)\nend\n";
+    assert_fmt(source, source);
+    assert_idempotent(source);
+}

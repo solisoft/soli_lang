@@ -186,6 +186,18 @@ impl Compiler {
                 self.emit_pending_finallys(line)?;
                 self.emit(Op::Return, line);
             }
+            StmtKind::Defer { action, .. } => {
+                let Some(slot) = self.defer_slot else {
+                    return Err(CompileError::new(
+                        "`defer` requires a function body",
+                        stmt.span,
+                    ));
+                };
+                self.emit(Op::GetLocal(slot), line);
+                self.compile_expr(action)?;
+                self.emit(Op::ArrayPush, line);
+                self.emit(Op::Pop, line);
+            }
             StmtKind::Throw(expr) => {
                 self.compile_expr(expr)?;
                 self.emit(Op::Throw, line);
@@ -597,7 +609,14 @@ impl Compiler {
     /// While emitting block *i*, only the blocks outside it stay pending, so a
     /// `return` inside a `finally` runs the outer ones and not itself.
     pub(crate) fn emit_pending_finallys(&mut self, line: usize) -> CompileResult<()> {
-        let _ = line;
+        if let Some(slot) = self.defer_slot {
+            // A cleanup error must escape the returning function, not enter a
+            // catch surrounding the return or restart the function's handler.
+            self.unwind_trys_to(0, line)?;
+            self.emit(Op::PopHandler, line);
+            self.emit_deferred_actions(slot, line);
+            return Ok(());
+        }
         // `Op::Return` truncates the handler stack by frame depth, so unlike
         // `break` this only has to run the blocks, not pop handlers.
         let frames = self.try_stack.clone();
@@ -860,16 +879,80 @@ impl Compiler {
         }
 
         // Declare locals introduced by bare assignment (optional-`let`) up front.
-        self.hoist_locals(body, body[0].span.line as usize);
+        let line = body[0].span.line as usize;
+        let handler = if self.hoist_locals(body, line) {
+            // These slots outlive all inner scopes and survive unwinding to
+            // the handler. Keep an explicit flag because nil can be thrown.
+            self.defer_slot = Some(self.locals.len() as u16);
+            for op in [Op::Array(0), Op::Null, Op::False] {
+                self.emit(op, line);
+                self.add_local(String::new(), false);
+            }
+            Some(self.emit(Op::TryBegin(0, 0), line))
+        } else {
+            None
+        };
 
         let (last, init) = body.split_last().expect("body is not empty");
         for stmt in init {
             self.compile_stmt(stmt)?;
         }
-        if crate::interpreter::value::returns_void(return_type) {
-            return self.compile_stmt(last);
+        if self.function_type == FunctionType::Constructor
+            || crate::interpreter::value::returns_void(return_type)
+        {
+            self.compile_stmt(last)?;
+        } else {
+            self.compile_tail_stmt(last)?;
         }
-        self.compile_tail_stmt(last)
+        if let (Some(handler), Some(slot)) = (handler, self.defer_slot.take()) {
+            self.emit(Op::PopHandler, line);
+            let normal = self.emit_jump(Op::Jump(0), line);
+            self.patch_defer_handler(handler);
+            self.save_defer_error(slot, line);
+            self.patch_jump(normal);
+            self.emit_deferred_actions(slot, line);
+        }
+        Ok(())
+    }
+
+    fn patch_defer_handler(&mut self, handler: usize) {
+        let offset = self
+            .proto
+            .chunk
+            .jump_operand(self.current_offset() - handler - 1);
+        self.proto.chunk.code[handler] = Op::TryBegin(offset, offset);
+    }
+
+    fn save_defer_error(&mut self, slot: u16, line: usize) {
+        self.emit(Op::SetLocalPop(slot + 1), line);
+        self.emit(Op::True, line);
+        self.emit(Op::SetLocalPop(slot + 2), line);
+    }
+
+    // Pop before calling, so a failed cleanup is never retried. As with
+    // nested finally blocks, the last failure wins and earlier actions still
+    // run. Keep the pending return value untouched underneath the loop.
+    fn emit_deferred_actions(&mut self, slot: u16, line: usize) {
+        let start = self.current_offset();
+        let handler = self.emit(Op::TryBegin(0, 0), line);
+        self.emit(Op::GetLocal(slot), line);
+        self.emit(Op::PopDefer, line);
+        let empty = self.emit_jump(Op::JumpIfFalseNoPop(0), line);
+        self.emit(Op::Call(0), line);
+        self.emit(Op::Pop, line);
+        self.emit(Op::PopHandler, line);
+        self.emit_loop(start, line);
+        self.patch_defer_handler(handler);
+        self.save_defer_error(slot, line);
+        self.emit_loop(start, line);
+        self.patch_jump(empty);
+        self.emit(Op::Pop, line);
+        self.emit(Op::PopHandler, line);
+        self.emit(Op::GetLocal(slot + 2), line);
+        let done = self.emit_jump(Op::JumpIfFalse(0), line);
+        self.emit(Op::GetLocal(slot + 1), line);
+        self.emit(Op::Rethrow, line);
+        self.patch_jump(done);
     }
 
     /// Compile the statement whose value a function returns implicitly.
@@ -922,6 +1005,9 @@ impl Compiler {
                         self.declare_in_place(name, false);
                     }
                     None => self.compile_expr(expr)?,
+                }
+                if self.defer_slot.is_some() {
+                    self.emit_pending_finallys(line)?;
                 }
                 self.emit(Op::Return, line);
             }

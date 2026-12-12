@@ -30,6 +30,7 @@ const KEYWORDS: &[&str] = &[
     "default",
     "try",
     "catch",
+    "defer",
     "throw",
     "import",
     "from",

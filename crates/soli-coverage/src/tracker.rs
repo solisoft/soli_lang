@@ -407,7 +407,7 @@ impl CoverageTracker {
                     self.collect_lines_from_expr(path, lines, e);
                 }
             }
-            Throw(expr) => {
+            Defer { action: expr, .. } | Throw(expr) => {
                 self.collect_lines_from_expr(path, lines, expr);
             }
             Try {

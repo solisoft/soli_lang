@@ -122,7 +122,7 @@ impl Linter {
                 }
             }
 
-            StmtKind::Throw(expr) => self.lint_expr(expr),
+            StmtKind::Defer { action: expr, .. } | StmtKind::Throw(expr) => self.lint_expr(expr),
 
             StmtKind::Try {
                 try_block,

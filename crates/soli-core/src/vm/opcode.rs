@@ -140,6 +140,8 @@ pub enum Op {
     /// Push value onto array at top of stack. Stack: [..., array], value on top.
     /// Pops value, leaves array on stack.
     ArrayPush,
+    /// Replace the private cleanup stack with its last action or nil.
+    PopDefer,
     /// A literal match arm: pop the literal and the subject, push whether
     /// they match (`pattern_matching::literal_pattern_equal`: same kind,
     /// same value — `1` is not `1.0`).

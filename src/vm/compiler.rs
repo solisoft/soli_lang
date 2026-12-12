@@ -191,6 +191,8 @@ pub struct Compiler {
     /// inside a lambda nested in a `try` correctly sees an empty stack rather
     /// than the enclosing function's `finally`.
     pub try_stack: Vec<TryFrame>,
+    /// First of three function-local slots for actions, error and failed flag.
+    pub(super) defer_slot: Option<u16>,
     /// Globals this *program* declares, as opposed to ones that merely exist.
     ///
     /// `known_globals` cannot answer that question: in `serve` it is seeded
@@ -340,6 +342,7 @@ impl Compiler {
             program_consts: Rc::new(RefCell::new(HashSet::new())),
             def_scope: None,
             stack_height: 0,
+            defer_slot: None,
             try_stack: Vec::new(),
             program_globals: Rc::new(RefCell::new(HashSet::new())),
             program_variables: Rc::new(RefCell::new(HashSet::new())),
@@ -706,10 +709,7 @@ impl Compiler {
         if constructor {
             // Statements only, as `compile_constructor` compiles them: a
             // constructor's last expression is not its value.
-            compiler.hoist_locals(&func.body, line);
-            for stmt in func.body.iter() {
-                compiler.compile_stmt(stmt)?;
-            }
+            compiler.compile_function_body(&func.body, None)?;
         } else {
             compiler.compile_function_body(&func.body, func.return_type.as_ref())?;
         }
@@ -1018,11 +1018,12 @@ impl Compiler {
     /// (`in_place_declarations` says when that cannot be told apart): its
     /// statement is recorded in `in_place_decls` for `compile_stmt` to find.
     /// The rest are declared here, as nils pushed at function entry.
-    pub fn hoist_locals(&mut self, body: &[Stmt], line: usize) {
+    pub fn hoist_locals(&mut self, body: &[Stmt], line: usize) -> bool {
+        let (names, has_defer) = super::compiler_hoist::collect_hoisted_locals(body);
         if !optional_let_enabled() {
-            return;
+            return has_defer;
         }
-        let candidates: Vec<String> = super::compiler_hoist::collect_hoisted_locals(body)
+        let candidates: Vec<String> = names
             .into_iter()
             .filter(|name| {
                 // A builtin's name is a local of the function, not the
@@ -1060,6 +1061,7 @@ impl Compiler {
                 local.hoisted = true;
             }
         }
+        has_defer
     }
 
     /// Push `count` nils: a plain `Null` for one, one `PushNulls` for more.
@@ -1481,7 +1483,7 @@ impl Compiler {
     /// code that follows the `break` still compiles inside those same `try`
     /// blocks. While a level's `finally` is emitted, only the levels outside it
     /// are active, so a `return` in there runs the outer ones and not itself.
-    fn unwind_trys_to(&mut self, base: usize, line: usize) -> CompileResult<()> {
+    pub(super) fn unwind_trys_to(&mut self, base: usize, line: usize) -> CompileResult<()> {
         let frames: Vec<TryFrame> = self.try_stack[base..].to_vec();
         for (i, frame) in frames.iter().enumerate().rev() {
             for _ in 0..frame.handlers {
@@ -1729,7 +1731,7 @@ fn stack_effect(op: Op) -> i32 {
         StateMachine => -2,
         New(argc) => -(argc as i32),
         // Exceptions.
-        TryBegin(_, _) | TryEnd | ForceFuture | CatchMatch(_, _) | PopHandler => 0,
+        TryBegin(_, _) | TryEnd | PopDefer | ForceFuture | CatchMatch(_, _) | PopHandler => 0,
         Throw | Rethrow => -1,
         Raise(_) => 0,
         // Iterators (GetIter/GetIterRange consume from the value stack; ForIter

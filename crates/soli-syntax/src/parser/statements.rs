@@ -32,6 +32,18 @@ impl Parser {
             self.while_statement()
         } else if self.check(&TokenKind::For) {
             self.for_statement()
+        } else if matches!(&self.peek().kind, TokenKind::Identifier(name) if name == "defer")
+            && self.peek_nth(1).span.line == self.current_span().line
+            && matches!(
+                self.peek_nth(1).kind,
+                TokenKind::Do
+                    | TokenKind::Identifier(_)
+                    | TokenKind::This
+                    | TokenKind::Super
+                    | TokenKind::SelfKeyword
+            )
+        {
+            self.defer_statement()
         } else if self.check(&TokenKind::Return) {
             self.return_statement()
         } else if self.check(&TokenKind::Break) {
@@ -841,6 +853,35 @@ impl Parser {
                 None,
             )))
         }
+    }
+
+    // Contextual so existing calls to defer(...) and properties named
+    // defer keep their meaning.
+    fn defer_statement(&mut self) -> ParseResult<Stmt> {
+        let start = self.advance().span;
+        let block = self.match_token(&TokenKind::Do);
+        let mut body = Vec::new();
+        if block {
+            while !self.check(&TokenKind::End) && !self.is_at_end() {
+                body.push(self.statement()?);
+            }
+            self.expect(&TokenKind::End)?;
+        } else {
+            let expr = self.expression()?;
+            let span = expr.span;
+            body.push(Stmt::new(StmtKind::Expression(expr), span, None));
+        }
+        let span = start.merge(&self.previous_span());
+        self.match_token(&TokenKind::Semicolon);
+        let action = Expr::new(
+            ExprKind::Lambda {
+                params: Vec::new(),
+                return_type: None,
+                body: body.into(),
+            },
+            span,
+        );
+        Ok(Stmt::new(StmtKind::Defer { action, block }, span, None))
     }
 
     fn expression_statement(&mut self) -> ParseResult<Stmt> {

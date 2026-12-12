@@ -1272,7 +1272,9 @@ impl GraphBuilder {
                 self.walk_stmt(body, ctx, &mut nested);
             }
             StmtKind::Return(Some(e)) => self.walk_expr(e, ctx, locals),
-            StmtKind::Throw(e) => self.walk_expr(e, ctx, locals),
+            StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => {
+                self.walk_expr(e, ctx, locals)
+            }
             StmtKind::Try {
                 try_block,
                 catch_clauses,

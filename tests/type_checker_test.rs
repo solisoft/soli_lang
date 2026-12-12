@@ -1460,3 +1460,20 @@ fn a_bare_klass_new_is_an_instance() {
     );
     check_ok("class Feed\n  def build\n    1\n  end\nend\nprint(Feed.new.build)\n");
 }
+
+#[test]
+fn defer_requires_a_function_and_checks_the_delayed_call() {
+    check_ok("def f(x: Int) -> Int\n  defer print(x)\n  x\nend");
+    let errors = check_err("defer print(1)");
+    assert_any(
+        &errors,
+        |e| matches!(e, TypeError::General { message, .. } if message.contains("defer")),
+        "function scope required",
+    );
+    let errors = check_err("def f()\n  defer do\n    let x: Int = \"bad\"\n  end\nend");
+    assert_any(
+        &errors,
+        |e| matches!(e, TypeError::Mismatch { .. }),
+        "cleanup type mismatch",
+    );
+}
