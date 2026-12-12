@@ -151,6 +151,7 @@ end</code></pre>
         <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
             <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">Terminal</label>
             <div class="p-4 overflow-x-auto">
+                <p class="text-gray-400 mb-3">Overlapping targets count each test file once, including relative and absolute paths to the same file.</p>
 <pre><code class="language-bash text-sm">soli test tests/builtins/controller_integration_spec.sl
 soli test tests/builtins</code></pre>
             </div>

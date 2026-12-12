@@ -53,7 +53,7 @@ pub(super) fn handle(
     // Skipped in file mode, where the whole served folder — not a `public/`
     // subdirectory — is the static root and `files::handle` owns the
     // resolution.
-    if method != "GET" || files::files_root().is_some() {
+    if !matches!(method, "GET" | "HEAD") || files::files_root().is_some() {
         return None;
     }
     // `/` and anything ending in `/` name a directory, which is never served
@@ -77,7 +77,8 @@ pub(super) fn handle(
             .filter(|relative| super::asset_cache::may_be_cached(relative))
         {
             if let Some(asset) = asset_cache.get(&canonical_public.join(relative.as_ref())) {
-                return Some(respond(
+                return Some(respond_for(
+                    method == "HEAD",
                     Source::Memory(asset.bytes.clone()),
                     asset.content_type,
                     Some(&asset.etag),
@@ -136,7 +137,8 @@ pub(super) fn handle(
         // A file the fast path above did not find under its URL spelling
         // (reached through a link inside `public/`, say) may still be cached.
         if let Some(asset) = asset_cache.get(&file_path) {
-            return Some(respond(
+            return Some(respond_for(
+                method == "HEAD",
                 Source::Memory(asset.bytes.clone()),
                 asset.content_type,
                 Some(&asset.etag),
@@ -146,12 +148,28 @@ pub(super) fn handle(
         }
     }
 
-    // Production: the file's mtime is the ETag, so a conditional GET can be
-    // answered without reading the file at all. Dev mode offers no ETag —
-    // an edit must always be seen — and so is never cached either.
-    let metadata = match std::fs::metadata(&file_path) {
+    Some(serve_static_disk(
+        &file_path,
+        mime_type,
+        headers,
+        method == "HEAD",
+        dev_mode,
+        cache_control,
+    ))
+}
+
+/// App and directory mode share validators, range handling and streaming.
+pub(super) fn serve_static_disk(
+    file_path: &Path,
+    mime_type: &str,
+    headers: &HeaderMap,
+    head: bool,
+    dev_mode: bool,
+    cache_control: &str,
+) -> Response<ResponseBody> {
+    let metadata = match std::fs::metadata(file_path) {
         Ok(metadata) => metadata,
-        Err(_) => return Some(read_error()),
+        Err(_) => return read_error(),
     };
     let etag = if dev_mode {
         None
@@ -159,18 +177,19 @@ pub(super) fn handle(
         metadata
             .modified()
             .ok()
-            .map(server_constants::generate_etag)
+            .map(|t| server_constants::generate_etag(t, metadata.len()))
     };
-    Some(respond(
+    respond_for(
+        head,
         Source::Disk {
-            path: &file_path,
+            path: file_path,
             size: metadata.len(),
         },
         mime_type,
         etag.as_deref(),
         cache_control,
         headers,
-    ))
+    )
 }
 
 /// Files above this size are streamed from disk in chunks rather than read
@@ -261,25 +280,50 @@ fn respond(
     cache_control: &str,
     headers: &HeaderMap,
 ) -> Response<ResponseBody> {
+    respond_for(false, source, content_type, etag, cache_control, headers)
+}
+
+fn respond_for(
+    head: bool,
+    source: Source<'_>,
+    content_type: &str,
+    etag: Option<&str>,
+    cache_control: &str,
+    headers: &HeaderMap,
+) -> Response<ResponseBody> {
     let total_size = source.size();
 
-    // Conditional GET: 304 short-circuit on a matching ETag, before any read.
-    // The weak form is accepted because a proxy in front may have weakened it.
-    if let Some(etag) = etag {
-        if let Some(client_etag) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-            if client_etag == etag || client_etag == format!("W/{}", etag) {
-                return finish_response(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header("ETag", etag)
-                        .header("Cache-Control", cache_control),
-                    Bytes::new(),
-                );
-            }
-        }
+    let matched = headers
+        .get_all("if-none-match")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|list| {
+            list.trim() == "*"
+                || etag.is_some_and(|tag| super::blob_stream::if_none_match_hits(list, tag))
+        });
+    if matched {
+        return finish_response(
+            with_validators(
+                Response::builder().status(StatusCode::NOT_MODIFIED),
+                etag,
+                cache_control,
+            ),
+            Bytes::new(),
+        );
     }
 
-    if let Some(range_str) = headers.get("range").and_then(|v| v.to_str().ok()) {
+    // Only a matching strong validator allows resuming a partial download.
+    let range_allowed = !head
+        && headers.get("if-range").is_none_or(|v| {
+            etag.is_some_and(|tag| {
+                !tag.starts_with("W/") && v.to_str().is_ok_and(|s| s.trim() == tag)
+            })
+        });
+    if let Some(range_str) = headers
+        .get("range")
+        .filter(|_| range_allowed)
+        .and_then(|v| v.to_str().ok())
+    {
         let Some((start, end)) = server_constants::parse_range_header(range_str, total_size) else {
             return finish_response(
                 Response::builder()
@@ -339,6 +383,9 @@ fn respond(
             cache_control,
         )
     };
+    if head {
+        return finish_response(builder(total_size), Bytes::new());
+    }
     let body = match source {
         Source::Memory(bytes) => bytes,
         Source::Disk { path, size } => {
@@ -606,7 +653,7 @@ mod tests {
     /// to have weakened it.
     #[test]
     fn matching_etag_answers_304_strong_and_weak() {
-        for client_etag in ["\"abc\"", "W/\"abc\""] {
+        for client_etag in ["\"abc\"", "W/\"abc\"", "*", "\"v0\", W/\"abc\""] {
             let response = respond(
                 Source::Memory(Bytes::from_static(b"body{}")),
                 "text/css",
@@ -620,6 +667,31 @@ mod tests {
                 header_of(&response, "cache-control").as_deref(),
                 Some(server_constants::STATIC_CACHE_MAX_AGE)
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_if_range_sends_whole_file_and_head_sends_only_headers() {
+        for (head, tag, status, body) in [
+            (false, "\"old\"", 200, "abc"),
+            (false, "W/\"v1\"", 200, "abc"),
+            (false, "\"v1\"", 206, "bc"),
+            (true, "\"v1\"", 200, ""),
+        ] {
+            let response = respond_for(
+                head,
+                Source::Memory(Bytes::from_static(b"abc")),
+                "text/plain",
+                Some("\"v1\""),
+                "no-cache",
+                &headers(&[("if-range", tag), ("range", "bytes=1-")]),
+            );
+            assert_eq!(response.status(), status);
+            assert_eq!(
+                header_of(&response, "content-length").as_deref(),
+                Some(if status == 206 { "2" } else { "3" })
+            );
+            assert_eq!(body_of(response).await, body.as_bytes());
         }
     }
 

@@ -88,7 +88,7 @@ Article.similar("q", "embedding", 5, { "exact": true })
 - HNSW results are **approximate** — ordering can differ from exact cosine
   similarity, especially among close scores.
 - With chained filters, the database returns ANN *candidates* first (4×k,
-  capped at 400) and your filters are applied **after** candidate selection —
+  capped at 400 unless k itself is larger) and your filters are applied **after** candidate selection —
   so fewer than `k` rows may come back.
 - `{ "exact": true }` is the escape hatch: exact client-side cosine over the
   filtered rows, at fetch-everything cost.

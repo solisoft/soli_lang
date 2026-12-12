@@ -1670,7 +1670,7 @@ impl TypeEnvironment {
             "from_unix".to_string(),
             MethodInfo {
                 name: "from_unix".to_string(),
-                params: vec![("ts".to_string(), Type::Int)],
+                params: vec![("ts".to_string(), Type::union([Type::Int, Type::Float]))],
                 return_type: Type::Class(ClassType::new("DateTime".to_string())),
                 is_private: false,
                 is_protected: false,

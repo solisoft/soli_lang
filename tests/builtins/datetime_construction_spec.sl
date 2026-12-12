@@ -89,7 +89,7 @@ describe("DateTime.parse") do
 
   test("raises on a non-string") do
     assert_raises("DateTime.parse() requires string") do
-      DateTime.parse([42][0])
+      DateTime.parse(JSON.parse("42"))
     end
   end
 end
@@ -132,7 +132,7 @@ describe("DateTime.epoch and DateTime.from_unix") do
 
   test("raises on a non-number") do
     assert_raises("DateTime.from_unix() requires number") do
-      DateTime.from_unix(["1"][0])
+      DateTime.from_unix(JSON.parse("\"1\""))
     end
   end
 end
@@ -210,7 +210,7 @@ describe("DateTime before 1970") do
     assert_eq(moment.month, 7)
     assert_eq(moment.day, 20)
     assert_eq(moment.millisecond, 500)
-    assert_eq(moment.to_unix, -14182979)
+    assert_eq(moment.to_unix, -14182980)
   end
 
   test("reads a whole-second pre-1970 instant") do

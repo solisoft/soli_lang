@@ -806,8 +806,7 @@ impl<'a> Scanner<'a> {
                 }
                 Some(c) if c.is_whitespace() => {
                     if !current_element.is_empty() {
-                        elements.push(current_element);
-                        current_element = String::new();
+                        elements.push(std::mem::take(&mut current_element));
                     }
                     self.advance();
                 }
@@ -851,8 +850,7 @@ impl<'a> Scanner<'a> {
                 }
                 Some(c) if c.is_whitespace() => {
                     if !current_element.is_empty() {
-                        elements.push(current_element);
-                        current_element = String::new();
+                        elements.push(std::mem::take(&mut current_element));
                     }
                     self.advance();
                 }
@@ -1025,9 +1023,8 @@ impl<'a> Scanner<'a> {
                 if chars.peek() == Some(&'{') {
                     // Start of interpolation #{
                     if !current.is_empty() {
-                        parts.push(current);
+                        parts.push(std::mem::take(&mut current));
                     }
-                    current = String::new();
                     chars.next(); // consume {
                     let mut brace_depth = 1;
                     // A string inside the expression (copied as written by
@@ -1066,7 +1063,7 @@ impl<'a> Scanner<'a> {
                     // The expression is in current - push it as-is for parser to handle
                     // Add a special marker to indicate this is an expression
                     parts.push(format!("#{{{}}}", current));
-                    current = String::new();
+                    current.clear();
                 } else {
                     current.push(c);
                 }

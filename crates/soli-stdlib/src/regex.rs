@@ -159,6 +159,13 @@ pub fn register_regex_class(env: &mut Environment) {
             |args| match (&args[0], &args[1]) {
                 (Value::String(pattern), Value::String(s)) => {
                     let re = get_safe_regex(pattern)?;
+                    if let Some(name) = re
+                        .capture_names()
+                        .flatten()
+                        .find(|name| matches!(*name, "match" | "start" | "end"))
+                    {
+                        return Err(format!("Regex.capture: reserved capture name {name:?}"));
+                    }
                     if let Some(caps) = re.captures(s) {
                         let mut result: HashPairs = HashPairs::default();
                         result.insert(

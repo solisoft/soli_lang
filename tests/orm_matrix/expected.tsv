@@ -46,8 +46,8 @@ Model.includes filter	solidb	2	SoliDB only
 Model.includes filter	sql	!`.includes("mx_items", "…")` 	SoliDB only
 Model.includes fields	*	[2, 1]
 Model.includes_count	*	[2, 1]
-Model.sum	solidb	60	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-Model.sum	sql	60.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.sum	solidb,sqlite,d1	60	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.sum	postgres,mysql	60.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 Model.avg	*	20.0
 Model.min	*	10
 Model.max	*	30
@@ -60,10 +60,10 @@ Model.variance	sql	!Aggregate Variance is SoliDB-only on SQL adapters.	SoliDB on
 Model.count_distinct	solidb	2	SoliDB only
 Model.count_distinct	sql	!Aggregate CountDistinct is SoliDB-only on SQL adapters.	SoliDB only
 Model.group_by	*	[{"kind": "a", "n": 2}, {"kind": "b", "n": 1}]
-Model.group_by legacy	solidb	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-Model.group_by legacy	sql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-Model.aggregate	solidb	{"n": 3, "total": 60}	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-Model.aggregate	sql	{"n": 3, "total": 60.0}	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+Model.group_by legacy	solidb,sqlite,d1	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.group_by legacy	postgres,mysql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.aggregate	solidb,sqlite,d1	{"n": 3, "total": 60}	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.aggregate	postgres,mysql	{"n": 3, "total": 60.0}	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 Model.transaction commit	sqlite,postgres,mysql,solidb	4	D1 has no interactive transactions
 Model.transaction commit	d1	!Cloudflare D1 has no interactive transactions	D1 has no interactive transactions
 Model.transaction rollback	*	3
@@ -253,8 +253,8 @@ count gt	*	2
 exists gt	*	[true, false]
 delete_all gt	*	1
 update_all gt	*	["f2", "f3"]
-sum gt	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-sum gt	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+sum gt	solidb,sqlite,d1	19	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+sum gt	postgres,mysql	19.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 group gt	*	2
 having count	*	[{"kind": "a", "n": 2}]
 order ints	*	["f3", "f2", "f1"]
@@ -265,11 +265,12 @@ min string	*	"2026-01-01"
 max string	*	"2026-10-01"
 max bool	*	true
 sum strings	solidb	0	text in a sum: skipped, 0.0, or a cast error on Postgres
-sum strings	sqlite,d1,mysql	0.0	text in a sum: skipped, 0.0, or a cast error on Postgres
+sum strings	mysql	0.0	text in a sum: skipped, 0.0, or a cast error on Postgres
+sum strings	sqlite,d1	null	text in a sum: skipped (nil when nothing numeric is left, as a sum over nothing on SQL), 0.0 on MySQL, or a cast error on Postgres
 sum strings	postgres	!postgres aggregate: invalid input syntax for type double precision: "Ab"	text in a sum: skipped, 0.0, or a cast error on Postgres
 avg missing	*	null
-sum some missing	solidb	19	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-sum some missing	sql	19.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+sum some missing	solidb,sqlite,d1	19	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+sum some missing	postgres,mysql	19.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 max group string	*	[{"kind": "a", "m": "two"}, {"kind": "b", "m": "three"}]
 group by number	solidb,sqlite,d1	[{"n": 1, "price": 10}, {"n": 1, "price": 20}, {"n": 1, "price": 30}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
 group by number	postgres,mysql	[{"n": 1, "price": "10"}, {"n": 1, "price": "20"}, {"n": 1, "price": "30"}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
@@ -313,8 +314,8 @@ QB.update_all	*	[1, 1, 30]
 QB.update_all nested	solidb,sqlite,d1,mysql	{"x": 1}	Postgres refuses a nested patch (documented)
 QB.update_all nested	postgres	!`update_all` with a nested object in the patch is not supported on Postgres: merging into a stored object requires per-row recursion, and `jsonb ||` would replace the object and drop its other keys. Patch the nested field with a flat value, or iterate the records and `save` each.	Postgres refuses a nested patch (documented)
 QB.exists	*	[true, false]
-QB.sum	solidb	30	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
-QB.sum	sql	30.0	SQL aggregates are floats, SoliDB keeps whole sums whole (decided: kept, documented)
+QB.sum	solidb,sqlite,d1	30	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+QB.sum	postgres,mysql	30.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 QB.sum none	solidb	0	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.sum none	sql	null	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.avg	*	15.0

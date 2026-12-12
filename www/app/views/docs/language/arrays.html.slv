@@ -611,7 +611,7 @@ print(["a", "b", "a"].tally());            # {"a": 2, "b": 1}</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Mean of a flat numeric array, or of one field across records. Both methods include Int, Decimal and Float values. They add the Int and Decimal contributions exactly before converting their total to Float. Always a <code>Float</code> &mdash; an average is a ratio, and integer division would report <code>[2, 3].avg()</code> as <code>2</code>. An empty array averages to <code>null</code>, not <code>0</code>, so &quot;no data&quot; stays distinguishable from a real zero mean.</p>
+                    <p class="text-gray-400 mb-3">Mean of a flat numeric array, or of one field across records. Both methods include Int, Decimal and Float values. They sum finite values exactly and round the final mean to Float. Always a <code>Float</code> &mdash; an average is a ratio, and integer division would report <code>[2, 3].avg()</code> as <code>2</code>. An empty array averages to <code>null</code>, not <code>0</code>, so &quot;no data&quot; stays distinguishable from a real zero mean.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">print([9007199254740993.00D, -9007199254740992.00D].avg)  # 0.5
 print([2, 3].avg());        # 2.5, not 2
 print([1, 2, 3, 4].avg());  # 2.5

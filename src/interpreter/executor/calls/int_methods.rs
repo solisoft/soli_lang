@@ -262,30 +262,31 @@ fn gcd_magnitude(mut a: u64, mut b: u64) -> u64 {
 }
 
 fn int_between(n: i64, arguments: &[Value], span: Span) -> RuntimeResult<Value> {
-    if arguments.len() != 2 {
+    numeric_between(Value::Int(n), arguments, span)
+}
+
+pub(super) fn numeric_between(
+    value: Value,
+    arguments: &[Value],
+    span: Span,
+) -> RuntimeResult<Value> {
+    use crate::interpreter::{executor::operators::OrdOp, Interpreter};
+    let [min, max] = arguments else {
         return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
+    };
+    if !arguments
+        .iter()
+        .all(|v| matches!(v, Value::Int(_) | Value::Float(_) | Value::Decimal(_)))
+    {
+        return Err(RuntimeError::type_error(
+            "between? expects numeric arguments",
+            span,
+        ));
     }
-    let min = match &arguments[0] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    let max = match &arguments[1] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    Ok(Value::Bool((n as f64) >= min && (n as f64) <= max))
+    Ok(Value::Bool(
+        Interpreter::compare_ordered(min, OrdOp::LessEqual, &value, span)?
+            && Interpreter::compare_ordered(&value, OrdOp::LessEqual, max, span)?,
+    ))
 }
 
 fn int_clamp(n: i64, arguments: &[Value], span: Span) -> RuntimeResult<Value> {

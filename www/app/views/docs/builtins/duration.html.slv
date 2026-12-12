@@ -20,7 +20,7 @@
     <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-12">
         <p class="text-gray-400">
             The <code class="text-amber-400">Duration</code> class represents a span of time.
-            Create durations using static factory methods, then convert them to different units as needed.
+            Create durations using static factory methods, then convert them to different units as needed. <code>Duration.between(a, b)</code> computes the signed difference across the full DateTime range, even when the interval spans centuries.
         </p>
     </div>
 

@@ -427,6 +427,14 @@ describe("building") do
     assert_eq("hi".truncate(10), "hi")
   end
 
+  test("the suffix must also fit within the truncation limit") do
+    assert_eq("abcdef".truncate(2), "..")
+    assert_raises("positive integer length") do
+      "abcdef".truncate(0)
+    end
+    assert_eq("abcdef".truncate(1, "😀…"), "😀")
+  end
+
   test("truncate with a custom suffix") do
     assert_eq("hello world".truncate(8, "~"), "hello w~")
   end

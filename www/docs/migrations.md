@@ -133,7 +133,7 @@ SQLite connections pointing to the same file share one history. SQLite
 recognizes the history table regardless of ASCII letter case.
 
 On SQLite and native PostgreSQL each migration runs in a transaction with
-its history update. Both halves of `redo` share one transaction. If a
+its history update. The runner rechecks the version and recorded name under lock before executing the file. Retry the command if another runner changed that entry. Both halves of `redo` share one transaction. If a
 migration fails, earlier completed migrations remain committed. Keep
 transaction control out of `db.execute`. Commands that require running outside
 a transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY`, must run

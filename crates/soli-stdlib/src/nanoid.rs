@@ -169,7 +169,7 @@ mod tests {
             Value::String(s) => {
                 assert_eq!(s.len(), 16);
                 for c in s.chars() {
-                    assert!(matches!(c, 'A' | 'B' | 'C'), "unexpected char: {}", c);
+                    assert!(matches!(c, 'A'..='C'), "unexpected char: {}", c);
                 }
             }
             other => panic!("expected string, got {:?}", other),

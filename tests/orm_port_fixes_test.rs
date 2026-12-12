@@ -238,3 +238,86 @@ print("cascade", OrderRemise.count, Cache.count, Bus.count)
         ],
     );
 }
+
+#[test]
+fn filtered_includes_use_the_same_sqlite_rules_as_where() {
+    on_both_engines(
+        r#"
+class Writer < Model
+  has_many("essays")
+end
+class Essay < Model
+  soft_delete
+  belongs_to("writer")
+end
+w = Writer.create({"name": "Pat"})
+Essay.create({"writer_id": w._key, "n": 9007199254740993, "title": "ABC"})
+Essay.create({"writer_id": w._key, "n": "11"})
+Essay.create({"writer_id": w._key, "n": 10})
+gone = Essay.create({"writer_id": w._key, "n": 10})
+gone.delete
+print(Writer.includes("essays").first["essays"].length)
+print(Writer.includes("essays", {"where": {"n": {"gt": 9007199254740992}}}).first["essays"].length)
+print(Writer.includes("essays", {"where": {"n": {"lt": 20}}}).first["essays"].length)
+print(Writer.includes("essays", {"where": {"n": 10.0}}).first["essays"].length)
+print(Writer.includes("essays", {"where": {"title": {"like": "abc"}}}).first["essays"].length)
+"#,
+        &["3", "1", "1", "1", "1"],
+    );
+}
+
+#[test]
+fn sqlite_document_aggregates_preserve_integer_cancellation() {
+    on_both_engines(
+        r#"
+class Item < Model
+end
+Item.create({"n": 9007199254740993})
+Item.create({"n": -9007199254740992})
+Item.create({"n": "unknown"})
+print(Item.sum("n").first)
+print(Item.avg("n").first)
+"#,
+        &["1", "0.5"],
+    );
+}
+
+#[test]
+fn sqlite_typed_groups_and_exact_large_numbers() {
+    on_both_engines(
+        r#"
+class Sample < Model
+end
+Sample.create({"flag": true, "price": 9007199254740994, "amount": 9223372036854775807})
+Sample.create({"flag": 1, "price": 9007199254740994.0, "amount": 1})
+Sample.create({"flag": 1.0, "price": 9007199254740993, "amount": -1})
+print(Sample.where({"price": 9007199254740994}).count())
+print(Sample.where({"price": 9007199254740994.0}).count())
+print(Sample.where({"price": 9007199254740993}).count())
+print(Sample.sum("amount").first)
+groups = Sample.group_by("flag").order("n").all
+print(groups.length)
+print(type(groups[0]["flag"]))
+print(groups[1]["n"])
+"#,
+        &["2", "2", "1", "9223372036854775807", "2", "bool", "2"],
+    );
+}
+
+#[test]
+fn group_keys_cannot_be_overwritten_by_counts() {
+    on_both_engines(
+        r#"
+class Sample < Model
+end
+Sample.create({"n": "red"})
+try {
+  print(Sample.group_by("n").all)
+} catch e {
+  print("conflict")
+}
+print(Sample.group_by("n").aggregate({"rows": ["count"]}).all[0]["n"])
+"#,
+        &["conflict", "red"],
+    );
+}

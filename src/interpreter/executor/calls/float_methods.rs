@@ -69,10 +69,6 @@ pub(crate) fn call_float_method_impl(
 }
 
 fn float_round(n: f64, arguments: &[Value], span: Span) -> RuntimeResult<Value> {
-    use rust_decimal::prelude::ToPrimitive;
-    use rust_decimal::{Decimal, RoundingStrategy};
-    use std::str::FromStr;
-
     if arguments.is_empty() {
         return Ok(Value::Int(n.round() as i64));
     }
@@ -93,72 +89,30 @@ fn float_round(n: f64, arguments: &[Value], span: Span) -> RuntimeResult<Value> 
         return Ok(Value::Float(n));
     }
 
-    // Round through the shortest round-trip decimal representation so
-    // `38.995.round(2) == 39.0` (matching Ruby) instead of `38.99` — a
-    // binary-float artifact, since `38.995 * 100 == 3899.4999...` in
-    // IEEE 754. `format!("{}", n)` uses Grisu, giving the shortest
-    // decimal that round-trips back to `n`.
-    let naive_fallback = || {
-        let factor = 10_f64.powi(digits as i32);
-        Value::Float((n * factor).round() / factor)
+    // Round the shortest decimal representation, including subnormals. A
+    // fixed-scale Decimal would erase tiny values before rounding. Scientific
+    // notation keeps the coefficient to at most 17 digits for every f64.
+    let scientific = format!("{:e}", n.abs());
+    let Some((mantissa, exponent)) = scientific.split_once('e') else {
+        return Ok(Value::Float(n));
     };
-    let d = match Decimal::from_str(&format!("{}", n)) {
-        Ok(d) => d,
-        Err(_) => return Ok(naive_fallback()),
-    };
-
-    let rounded = if digits >= 0 {
-        let dp = (digits as u32).min(28);
-        d.round_dp_with_strategy(dp, RoundingStrategy::MidpointAwayFromZero)
-    } else {
-        let abs = (-digits) as u32;
-        if abs > 28 {
-            return Ok(Value::Float(0.0));
-        }
-        let scale = match Decimal::try_from_i128_with_scale(10_i128.pow(abs), 0) {
-            Ok(s) => s,
-            Err(_) => return Ok(naive_fallback()),
-        };
-        let scaled = d / scale;
-        let rounded_scaled =
-            scaled.round_dp_with_strategy(0, RoundingStrategy::MidpointAwayFromZero);
-        rounded_scaled * scale
-    };
-
-    Ok(Value::Float(rounded.to_f64().unwrap_or_else(|| {
-        if let Value::Float(f) = naive_fallback() {
-            f
-        } else {
-            n
-        }
-    })))
+    let coefficient = mantissa.replace('.', "");
+    let keep = digits.saturating_add(i64::from(exponent.parse::<i32>().unwrap_or_default()) + 1);
+    if keep >= coefficient.len() as i64 {
+        return Ok(Value::Float(n));
+    }
+    if keep < 0 {
+        return Ok(Value::Float(0.0_f64.copysign(n)));
+    }
+    let keep = keep as usize;
+    let whole = coefficient[..keep].parse::<u64>().unwrap_or(0);
+    let rounded = whole + u64::from(coefficient.as_bytes()[keep] >= b'5');
+    let value = format!("{rounded}e{}", -digits).parse::<f64>().unwrap_or(n);
+    Ok(Value::Float(value.copysign(n)))
 }
 
 fn float_between(n: f64, arguments: &[Value], span: Span) -> RuntimeResult<Value> {
-    if arguments.len() != 2 {
-        return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-    }
-    let min = match &arguments[0] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    let max = match &arguments[1] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    Ok(Value::Bool(n >= min && n <= max))
+    super::int_methods::numeric_between(Value::Float(n), arguments, span)
 }
 
 fn float_clamp(n: f64, arguments: &[Value], span: Span) -> RuntimeResult<Value> {

@@ -30,6 +30,7 @@
                         </svg>
                     </a>
                     <p class="text-gray-400 mb-3">Parses a CSV string and returns an array of hashes (one hash per row).</p>
+                    <p class="text-gray-400 mb-3">CSV readers reject duplicate headers and extra cells. Short rows omit trailing keys. A single empty cell is quoted on CSV export so the row survives import with a <code class="text-cyan-400">nil</code> value. Excel imports and explicit export columns reject duplicate names. CSV and Excel exports accept string and symbol keys and reject non-hash rows or ambiguous keys.</p>
                     <pre data-filename="Example"><code class="language-soli text-sm">csv_content = "name,email,age\nAlice,alice@example.com,30"
 data = Spreadsheet.csv(csv_content)
 print(data[0]["name"])  # "Alice"</code></pre>
@@ -136,7 +137,7 @@ Spreadsheet.csv_write(data, "output.csv")</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Writes an array of hashes to an Excel (.xlsx) file, as one sheet named <code class="text-amber-400">Sheet1</code>. Without <code class="text-amber-400">columns</code>, the columns are the first row&rsquo;s keys in alphabetical order; with it, exactly those keys, in that order, as the header row (a key missing from a row leaves its cell empty). <code class="text-amber-400">Int</code> and <code class="text-amber-400">Float</code> values are written as numbers, so Excel can sum them; everything else is text, Strings included &mdash; a postcode or an order number keeps its leading zeros.</p>
+                    <p class="text-gray-400 mb-3">Writes an array of hashes to an Excel (.xlsx) file, as one sheet named <code class="text-amber-400">Sheet1</code>. Without <code class="text-amber-400">columns</code>, the columns are the first row&rsquo;s keys in alphabetical order; with it, exactly those keys, in that order, as the header row (a key missing from a row leaves its cell empty). Floats and integers up to 15 digits are numeric. Longer integers are written as text to keep every digit. Strings keep their leading zeros.</p>
                     <pre data-filename="Example"><code class="language-soli text-sm">data = [{"name": "Alice", "score": 95}, {"name": "Bob", "score": 87}]
 Spreadsheet.excel_write(data, "output.xlsx")
 

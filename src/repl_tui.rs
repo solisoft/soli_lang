@@ -767,8 +767,7 @@ impl TuiRepl {
                 if visible >= line_max {
                     // Close color on current line and start a new one
                     current_line.push_str("\x1b[0m");
-                    lines.push(current_line);
-                    current_line = String::new();
+                    lines.push(std::mem::take(&mut current_line));
                     // Add continuation indent and restore color
                     current_line.push_str(&cont_indent);
                     if !current_color.is_empty() {

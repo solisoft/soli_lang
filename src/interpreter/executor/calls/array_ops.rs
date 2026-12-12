@@ -1026,19 +1026,23 @@ pub(crate) fn min_by(items: &[Value], field: &Value) -> Value {
 /// Cloning each element instead cost ~3.5 ns apiece — measurable next to
 /// `sum`'s 0.4 ns, which reads through references for exactly this reason.
 fn mean_of<V: std::borrow::Borrow<Value>>(values: impl Iterator<Item = V>) -> Value {
-    // Sum Ints and Decimals exactly before converting to Float. Even a
-    // representable mean may have an intermediate sum wider than Decimal.
     use num_bigint::BigInt;
-    use rust_decimal::prelude::ToPrimitive;
+    // Keep each radix exact until after cancellation and division. Every
+    // finite Float is an integer multiple of 2^-1074.
+    let mut exceptional = 0.0_f64;
     let mut ints = 0_i128;
     let mut decimals = BigInt::default();
     let mut scale = 0;
-    let mut floats = 0.0;
+    let mut floats = BigInt::default();
     let mut count = 0_u64;
     for value in values {
         match value.borrow() {
             Value::Int(n) => ints += i128::from(*n),
-            Value::Float(f) => floats += f,
+            Value::Float(f) if !f.is_finite() => exceptional += f,
+            Value::Float(f) => {
+                let (sig, shift) = crate::interpreter::executor::operators::finite_float_parts(*f);
+                floats += BigInt::from(sig) << (shift + 1074) as usize;
+            }
             Value::Decimal(d) => {
                 let places = d.0.scale();
                 if places > scale {
@@ -1055,18 +1059,43 @@ fn mean_of<V: std::borrow::Borrow<Value>>(values: impl Iterator<Item = V>) -> Va
         return Value::Null;
     }
     let factor = 10_i128.pow(scale);
-    let exact = if decimals == BigInt::default() {
-        ints as f64
-    } else {
-        let total = decimals + BigInt::from(ints) * factor;
-        // At most usize::MAX values of up to 29 digits, scaled by at
-        // most 10^28. The coefficient is always in the finite f64 range.
-        let Some(n) = total.to_f64() else {
-            return Value::Null;
-        };
-        n / factor as f64
+    if !exceptional.is_finite() {
+        return Value::Float(exceptional);
+    }
+    if floats == BigInt::default()
+        && decimals == BigInt::default()
+        && ints.unsigned_abs() <= 1 << 53
+        && count <= 1 << 53
+    {
+        return Value::Float(ints as f64 / count as f64);
+    }
+    let numerator = ((decimals + BigInt::from(ints) * factor) << 1074_usize) + floats * factor;
+    let denominator = num_bigint::BigUint::from(factor as u128) * count;
+    Value::Float(round_mean(numerator, denominator))
+}
+
+/// Round a rational number of 2^-1074 units to nearest, ties to even.
+/// Scale the divisor until the quotient fits the 53-bit significand.
+fn round_mean(total: num_bigint::BigInt, mut divisor: num_bigint::BigUint) -> f64 {
+    use rust_decimal::prelude::ToPrimitive;
+    let n = total.magnitude();
+    let mut exponent = n.bits().saturating_sub(divisor.bits());
+    if n < &(&divisor << exponent as usize) {
+        exponent = exponent.saturating_sub(1);
+    }
+    let shift = exponent.saturating_sub(52);
+    divisor <<= shift as usize;
+    let Some(mut sig) = (n / &divisor).to_u64() else {
+        unreachable!("quotient fits 53 bits")
     };
-    Value::Float((exact + floats) / count as f64)
+    let twice_remainder = (n % &divisor) << 1_usize;
+    if twice_remainder > divisor || (twice_remainder == divisor && sig & 1 == 1) {
+        sig += 1;
+    }
+    // Addition folds the implicit leading bit (and any carry) into the
+    // biased exponent. Subnormals have shift zero and no implicit bit.
+    let sign = u64::from(total.sign() == num_bigint::Sign::Minus) << 63;
+    f64::from_bits(sign | ((shift << 52) + sig))
 }
 
 /// `avg()` — mean of a flat numeric array.
@@ -1178,6 +1207,24 @@ mod aggregate_selector_tests {
         assert_eq!(
             avg_by(&people(), &Value::String("age".into())),
             Value::Float(85.0 / 3.0)
+        );
+    }
+
+    #[test]
+    fn avg_rounds_subnormal_ties_to_even_and_handles_extremes() {
+        let zero = Value::Float(0.0);
+        for (bits, expected) in [(1, 0), (3, 2), (5, 2), (7, 4)] {
+            let Value::Float(mean) = avg(&[Value::Float(f64::from_bits(bits)), zero.clone()])
+            else {
+                panic!("expected a Float")
+            };
+            assert_eq!(mean.to_bits(), expected);
+        }
+        let max = Value::Float(f64::MAX);
+        assert_eq!(avg(&[max.clone(), max.clone()]), max);
+        assert_eq!(
+            avg(&[max, Value::Float(-f64::MAX), Value::Int(3)]),
+            Value::Float(1.0)
         );
     }
 

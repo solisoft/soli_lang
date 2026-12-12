@@ -24,11 +24,12 @@
 use super::pool::{Manager, Pool, Pooled};
 use super::registry::{active_connection_name, active_spec};
 use super::sql_compile::{
-    compile_aggregate_d, compile_count_d, compile_delete_all_d, compile_exists_d,
-    compile_extreme_d, compile_group_by_d, compile_insert_many_d, compile_select_by_keys_d,
+    compile_aggregate_with_sum, compile_count_d, compile_delete_all_d, compile_exists_d,
+    compile_extreme_d, compile_group_by_with_sum, compile_insert_many_d, compile_select_by_keys_d,
     compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
     drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
 };
+use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, OptionalExtension};
 use std::cell::{Cell, RefCell};
@@ -186,10 +187,60 @@ fn pools() -> &'static Mutex<HashMap<String, SqPool>> {
     POOLS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+// SQLite SUM raises as soon as an integer subtotal overflows even if
+// later terms cancel it. A table has at most i64::MAX rows, so i128
+// suffices. Defer mixed input to SQLite's compensated floating TOTAL.
+struct IntegerSum;
+
+impl Aggregate<Option<i128>, Option<i64>> for IntegerSum {
+    fn init(&self, _: &mut Context<'_>) -> rusqlite::Result<Option<i128>> {
+        Ok(Some(0))
+    }
+
+    fn step(&self, ctx: &mut Context<'_>, sum: &mut Option<i128>) -> rusqlite::Result<()> {
+        match ctx.get_raw(0) {
+            ValueRef::Integer(i) => {
+                if let Some(total) = sum {
+                    *total += i128::from(i);
+                }
+            }
+            ValueRef::Null => {}
+            _ => *sum = None,
+        }
+        Ok(())
+    }
+
+    fn finalize(
+        &self,
+        _: &mut Context<'_>,
+        sum: Option<Option<i128>>,
+    ) -> rusqlite::Result<Option<i64>> {
+        sum.flatten()
+            .map(|n| {
+                i64::try_from(n).map_err(|error| {
+                    rusqlite::Error::UserFunctionError(
+                        format!("integer overflow in SUM: {error}").into(),
+                    )
+                })
+            })
+            .transpose()
+    }
+}
+
+fn document_sum(expr: String) -> String {
+    format!("CASE WHEN COUNT({expr}) > 0 THEN COALESCE(soli_int_sum({expr}), TOTAL({expr})) END")
+}
+
 /// Per-connection setup. WAL gives concurrent readers during a write, and the
 /// busy handler turns writer contention into a wait rather than an error.
 fn init_conn(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
     conn.busy_handler(Some(busy_wait))?;
+    conn.create_aggregate_function(
+        "soli_int_sum",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        IntegerSum,
+    )?;
     // Statements are prepared through the connection's cache; rusqlite's
     // default of 16 is fewer than the shapes one app's models generate.
     conn.set_prepared_statement_cache_capacity(256);
@@ -991,7 +1042,8 @@ pub fn group_by(
     aggs: &[GroupAgg],
 ) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
-        let compiled = compile_group_by_d(Dialect::Sqlite, q, group_fields, aggs)?;
+        let compiled =
+            compile_group_by_with_sum(Dialect::Sqlite, q, group_fields, aggs, document_sum)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
         // Column order: group fields, then agg aliases (or "n" when there are none).
         let mut col_names: Vec<String> = group_fields.to_vec();
@@ -1018,6 +1070,11 @@ pub fn group_by(
                 let mut map = serde_json::Map::new();
                 for (i, name) in col_names.iter().enumerate() {
                     let value = row.get_ref(i).map(value_to_json).unwrap_or_default();
+                    let value = if i < group_fields.len() {
+                        super::sql_compile::decode_sqlite_group_key(name, value)?
+                    } else {
+                        value
+                    };
                     map.insert(name.clone(), value);
                 }
                 out.push(serde_json::Value::Object(map));
@@ -1090,7 +1147,8 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
                     .next()
                     .unwrap_or(serde_json::Value::Null));
             }
-            let compiled = compile_aggregate_d(Dialect::Sqlite, q, func, field)?;
+            let compiled =
+                compile_aggregate_with_sum(Dialect::Sqlite, q, func, field, document_sum)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
                 let params = to_sqlite_params(&compiled.params);
@@ -1196,6 +1254,18 @@ pub fn ensure_migrations_table() -> Result<(), String> {
     with_conn(|conn| {
         conn.execute_batch(migrations_table_sql_d(Dialect::Sqlite))
             .map_err(|e| lite_error("sqlite migrations table", &e))
+    })
+}
+
+pub(crate) fn migration_name(version: &str) -> Result<Option<String>, String> {
+    with_conn(|conn| {
+        conn.query_row(
+            "SELECT name FROM _migrations WHERE version = ?1",
+            [version],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| lite_error("sqlite check migration", &e))
     })
 }
 
@@ -2410,6 +2480,34 @@ mod tests {
             delete(table, "k1").expect("delete");
             assert!(get(table, "k1").unwrap().is_none());
             assert!(get(table, "k2").unwrap().is_some());
+        });
+    }
+
+    #[test]
+    fn numeric_ranges_preserve_integers_and_skip_non_numbers() {
+        use crate::hash_filter::{CmpOp, HashFilter};
+        with_sqlite("ranges", || {
+            ensure_connected().expect("connect");
+            for (key, n) in [
+                ("a", serde_json::json!("unknown")),
+                ("b", serde_json::json!(9007199254740993_i64)),
+                ("c", serde_json::json!(false)),
+            ] {
+                insert("items", Some(key), serde_json::json!({"n": n})).expect("insert");
+            }
+            let mut query = list_query("items", &[]);
+            query.hash_filter = Some(HashFilter::Cmp {
+                field: "n".into(),
+                op: CmpOp::Lt,
+                value: serde_json::json!(5),
+            });
+            assert_eq!(delete_all(&query).expect("delete"), 0);
+            query.hash_filter = Some(HashFilter::Cmp {
+                field: "n".into(),
+                op: CmpOp::Gt,
+                value: serde_json::json!(9007199254740992_i64),
+            });
+            assert_eq!(count(&query).expect("count"), 1);
         });
     }
 

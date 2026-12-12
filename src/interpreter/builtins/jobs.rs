@@ -100,7 +100,8 @@ fn arg_hash_as_json(args: &[Value], idx: usize) -> Result<serde_json::Value, Str
 fn parse_duration(value: &Value) -> Result<i64, String> {
     match value {
         Value::Int(n) => Ok(*n),
-        Value::Float(f) => Ok(*f as i64),
+        Value::Float(f) if f.is_finite() => Ok(*f as i64),
+        Value::Float(_) => Err("duration must be finite".into()),
         Value::String(s) => parse_duration_str(s),
         other => Err(format!(
             "expected duration string or seconds, got {}",
@@ -125,24 +126,15 @@ fn parse_duration_str(s: &str) -> Result<i64, String> {
         "w" | "wk" | "week" | "weeks" => 604_800,
         other => return Err(format!("unknown duration unit: {}", other)),
     };
-    Ok(n * multiplier)
+    n.checked_mul(multiplier)
+        .ok_or_else(|| "duration out of range".into())
 }
 
-fn iso_now_plus_seconds(secs: i64) -> String {
-    use web_time::{SystemTime, UNIX_EPOCH};
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    format_iso_utc(now + secs)
-}
-
-fn format_iso_utc(unix_seconds: i64) -> String {
-    // Minimal RFC 3339 formatter: YYYY-MM-DDTHH:MM:SSZ (UTC).
-    // Avoids pulling chrono if the project hasn't already.
-    use chrono::{DateTime, Utc};
-    let dt = DateTime::<Utc>::from_timestamp(unix_seconds, 0).unwrap_or_else(Utc::now);
-    dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+fn iso_now_plus_seconds(secs: i64) -> Result<String, String> {
+    let timestamp = crate::jobs::unix_now()
+        .checked_add(secs)
+        .ok_or_else(|| "scheduled time out of range".to_string())?;
+    crate::jobs::schedule_iso(timestamp)
 }
 
 // ===== Cron expression helpers =====
@@ -336,6 +328,15 @@ pub(crate) fn enqueue(args: &[Value]) -> Result<Value, String> {
     job_enqueue(args)
 }
 
+fn enqueue_scheduled(doc: JobDoc, opts: &serde_json::Value, what: &str) -> Result<Value, String> {
+    if opts.get("run_at").is_some() {
+        return Err(format!(
+            "{what}: run_at conflicts with the explicit schedule"
+        ));
+    }
+    enqueue_doc(doc, opts, what)
+}
+
 /// Write a job row and log the enqueue for the dev bar. On the edge build the
 /// row is a message to the Worker's Cloudflare Queue instead.
 pub(crate) fn enqueue_doc(
@@ -343,7 +344,7 @@ pub(crate) fn enqueue_doc(
     opts: &serde_json::Value,
     what: &str,
 ) -> Result<Value, String> {
-    doc.apply_opts(opts);
+    doc.apply_opts(opts)?;
     if doc.concurrency_key.is_some() && crate::jobs::queues::routes() {
         return Err(format!(
             "{what} failed: concurrency_key is not available on the edge (Cloudflare Queues)"
@@ -408,8 +409,8 @@ fn job_enqueue_in(args: &[Value]) -> Result<Value, String> {
     let secs = parse_duration(&args[1])?;
     let payload = arg_hash_as_json(args, 2)?;
     let (queue, opts) = job_queue_and_opts(args.get(3))?;
-    let doc = JobDoc::new(&handler, payload, &queue, iso_now_plus_seconds(secs));
-    enqueue_doc(doc, &opts, "Job.enqueue_in")
+    let doc = JobDoc::new(&handler, payload, &queue, iso_now_plus_seconds(secs)?);
+    enqueue_scheduled(doc, &opts, "Job.enqueue_in")
 }
 
 fn job_enqueue_at(args: &[Value]) -> Result<Value, String> {
@@ -423,29 +424,9 @@ fn job_enqueue_at(args: &[Value]) -> Result<Value, String> {
     let when = arg_string(args, 1, "Job.enqueue_at")?;
     let payload = arg_hash_as_json(args, 2)?;
     let (queue, opts) = job_queue_and_opts(args.get(3))?;
-    let when = normalize_datetime(&when)?;
+    let when = crate::jobs::normalize_datetime(&when)?;
     let doc = JobDoc::new(&handler, payload, &queue, when);
-    enqueue_doc(doc, &opts, "Job.enqueue_at")
-}
-
-/// Accept an RFC 3339 timestamp (with or without a `Z`/offset) and re-emit it in
-/// the fixed-width UTC form the engine compares against. Validating here means a
-/// typo fails at the enqueue call instead of silently never running.
-fn normalize_datetime(value: &str) -> Result<String, String> {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(value) {
-        return Ok(crate::jobs::iso_from_unix(dt.timestamp()));
-    }
-    // Accept a naive "YYYY-MM-DDTHH:MM:SS" / "YYYY-MM-DD HH:MM:SS" as UTC.
-    let candidate = value.trim().replace(' ', "T");
-    for fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"] {
-        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(&candidate, fmt) {
-            return Ok(crate::jobs::iso_from_unix(naive.and_utc().timestamp()));
-        }
-    }
-    Err(format!(
-        "invalid datetime {value:?}: expected an ISO-8601 timestamp \
-         like \"2026-08-11T03:00:00Z\""
-    ))
+    enqueue_scheduled(doc, &opts, "Job.enqueue_at")
 }
 
 fn job_cancel(args: &[Value]) -> Result<Value, String> {
@@ -587,10 +568,10 @@ fn webhook_enqueue_in(args: &[Value]) -> Result<Value, String> {
         &url,
         payload,
         &queue,
-        iso_now_plus_seconds(secs),
+        iso_now_plus_seconds(secs)?,
         (secret, headers),
     );
-    enqueue_doc(doc, &opts, "Webhook.enqueue_in")
+    enqueue_scheduled(doc, &opts, "Webhook.enqueue_in")
 }
 
 fn webhook_enqueue_at(args: &[Value]) -> Result<Value, String> {
@@ -602,11 +583,11 @@ fn webhook_enqueue_at(args: &[Value]) -> Result<Value, String> {
     }
     let url = arg_string(args, 0, "Webhook.enqueue_at")?;
     crate::jobs::engine::validate_webhook_url(&url)?;
-    let when = normalize_datetime(&arg_string(args, 1, "Webhook.enqueue_at")?)?;
+    let when = crate::jobs::normalize_datetime(&arg_string(args, 1, "Webhook.enqueue_at")?)?;
     let payload = arg_hash_as_json(args, 2)?;
     let (queue, opts, secret, headers) = webhook_build_opts(args.get(3))?;
     let doc = crate::jobs::engine::webhook_job(&url, payload, &queue, when, (secret, headers));
-    enqueue_doc(doc, &opts, "Webhook.enqueue_at")
+    enqueue_scheduled(doc, &opts, "Webhook.enqueue_at")
 }
 
 // ===== Cron class methods =====
@@ -645,7 +626,7 @@ fn cron_update_method(args: &[Value]) -> Result<Value, String> {
     let name = arg_string(args, 0, "Cron.update")?;
     let fields = match &args[1] {
         Value::Hash(h) => {
-            Options::parse("cron_expression handler args enabled:Bool last_run_at next_run_at")
+            Options::parse("cron_expression:String handler:String args:Hash|Array enabled:Bool")
                 .check("Cron.update", &h.borrow())?;
             value_to_json(&args[1])?
         }
@@ -658,8 +639,19 @@ fn cron_update_method(args: &[Value]) -> Result<Value, String> {
     };
     // A new expression must be valid and must move the schedule position, or
     // the row would keep firing on the old cadence.
+    for key in ["handler", "enabled"] {
+        if fields.get(key).is_some_and(|v| v.is_null()) {
+            return Err(format!("Cron.update expects a non-null {key}"));
+        }
+    }
     let mut patch = fields.clone();
-    if let Some(expr) = fields.get("cron_expression").and_then(|v| v.as_str()) {
+    if patch.get("args").is_some_and(|v| v.is_null()) {
+        patch["args"] = serde_json::json!({});
+    }
+    if let Some(value) = fields.get("cron_expression") {
+        let expr = value
+            .as_str()
+            .ok_or("Cron.update expects a String cron_expression")?;
         let next = scheduler::next_run_after(expr, crate::jobs::unix_now())
             .map_err(|e| format!("Cron.update failed: {e}"))?;
         if let Some(map) = patch.as_object_mut() {

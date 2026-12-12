@@ -219,6 +219,18 @@ impl TypeChecker {
                 query_receiver = Some((receiver, name.as_str()));
                 member
             }
+            // String replacements accept an optional integer limit. Keep the
+            // declared signature for unrelated methods with the same name.
+            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
+                if arguments.len() == 3 && matches!(name.as_str(), "gsub" | "replace_all") =>
+            {
+                let (mut member, receiver) =
+                    self.check_member_callee_and_receiver(callee, object, name)?;
+                if let (Type::String, Type::Function { params, .. }) = (receiver, &mut member) {
+                    params.push(Type::Int);
+                }
+                member
+            }
             // `"ff".to_i(16)`: the arguments are checked against the method's
             // signature, which a bare `"12".to_i` would have collapsed.
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }

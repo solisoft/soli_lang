@@ -127,6 +127,15 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a pr
 `www/docs/internals/*.md` are Markdown views: no parallel `.slv`. Code blocks use `#`
 comments, never `//`.
 
+### Changelog detail
+
+Keep the Unreleased sections in `CHANGELOG.md` and the docs site in sync.
+Review the changes since the latest release and group entries by area. Give
+each distinct user-visible fix its own short entry with the affected command
+or API, when it matters, and the observable result. Include a small example
+when it clarifies the change. Check the rendered changelog page after editing,
+including the Unreleased block and release pagination.
+
 ## Code traps in this codebase
 
 - `/__soli/*` dev pages are answered in the async handler, before any worker: app

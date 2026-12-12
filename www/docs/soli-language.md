@@ -618,8 +618,12 @@ camel_upper = "hello_world".camelize(true);  # "HelloWorld" (PascalCase)
 slug = "Café & Restaurant".slugify;    # "cafe-restaurant" (lowercases, folds accents, hyphenates)
 entities = "été·".html_entities();     # "&#233;t&#233;&#183;" (non-ASCII -> numeric HTML entities, ASCII untouched)
 
+# gsub and replace_all take an optional non-negative Int limit.
+"aaa".gsub("a", "b", 2) # "bba"
+
 # Truncation counts characters, suffix included (default "..."), and never cuts
 # a character in half
+"abcdef".truncate(2)              # ".." (the suffix also fits the limit)
 "hello world".truncate(8)         # "hello..."
 "hello world".truncate(8, "~")    # "hello w~"
 "héllo wörld".truncate(8)         # "héllo..."
@@ -2193,7 +2197,7 @@ print(orders.count_by("status"));     # {"paid": 2, "open": 1}
 print([1, 2, 2, 3].tally());          # {1: 1, 2: 2, 3: 1}
 
 # avg and avg_by include Int, Decimal and Float values.
-# Int and Decimal contributions are added exactly before conversion to Float.
+# Finite values are summed exactly. Only the final mean rounds to Float.
 print([9007199254740993.00D, -9007199254740992.00D].avg)  # 0.5
 print([1.25D, 2.75D].avg)  # 2.0
 # A mean is a Float. An average is a ratio, so integer
@@ -5091,6 +5095,9 @@ print(7.odd?);         # true
 print(3.7.floor);      # 3
 print(3.2.ceil);       # 4
 print(3.5.round);      # 4
+# Large precisions preserve tiny Floats. Decimal range checks keep all digits.
+print(0.000000000000000000000000000001.round(32)) # unchanged
+print(9007199254740993.00D.between?(0, 9007199254740992)) # false
 print(38.995.round(2)); # 39.0 — rounds the decimal value, not the binary float
 print(5.round);        # 5 — an Int answers round/floor/ceil/truncate as itself
 print(1250.round(-2)); # 1300 — negative digits round to tens, hundreds…

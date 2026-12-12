@@ -67,6 +67,7 @@
         <p class="text-gray-400 text-sm mt-4"><code>&lt;%== expr %&gt;</code> was removed (SEC-023). It decoded HTML entities and emitted the result raw, which silently re-created <code>&lt;script&gt;</code> from <code>&amp;lt;script&amp;gt;</code> whenever a value had been round-tripped through escape-encoded storage. Use <code>&lt;%= html_unescape(expr) %&gt;</code> for entity-decoded but escaped output, or <code>&lt;%- expr %&gt;</code> for trusted raw HTML.</p>
     </div>
 
+    <p class="text-gray-400 mb-3">A closing delimiter inside a quoted string belongs to the expression. This also works for a string nested inside interpolation. For example, <code>&lt;%= "100%&gt;" %&gt;</code> displays the text with normal HTML escaping.</p>
     <h3 class="text-xl font-semibold text-white mb-4">Output Variables</h3>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
         <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">template.html.slv</label>

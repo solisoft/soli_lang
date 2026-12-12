@@ -111,7 +111,8 @@ fn an_unbound_parameter_is_open() {
 fn hash_and_array_take_type_arguments() {
     check("let counts: Hash<String, Int> = {\"a\": 1}\nlet xs: Array<Int> = [1]\n").unwrap();
     let err = check("let xs: Array<Int> = [\"a\"]\n").unwrap_err();
-    assert!(err.contains("expected Int[]"), "{err}");
+    // Each element is checked against the declared element type.
+    assert!(err.contains("expected Int, found String"), "{err}");
 }
 
 #[test]

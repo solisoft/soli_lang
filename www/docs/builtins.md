@@ -3460,7 +3460,7 @@ Regex.matches("^[0-9]+$", "hello")  # false
 
 ### Regex.find(pattern, string)
 
-Finds the first match of a pattern in a string.
+Finds the first match of a pattern in a string. `find`, `find_all` and `capture` report UTF-8 byte offsets with an exclusive end. In `"éX"`, X starts at byte 2 and character 1.
 
 **Parameters:**
 - `pattern` (String) - Regular expression pattern
@@ -3540,7 +3540,7 @@ Regex.split("[,;]", "a,b;c,d")  # ["a", "b", "c", "d"]
 
 ### Regex.capture(pattern, string)
 
-Finds the first match with named capture groups.
+Finds the first match with named capture groups. The names `match`, `start` and `end` are reserved for the result metadata. Using any of them as a group name raises.
 
 **Parameters:**
 - `pattern` (String) - Regular expression with named groups `(?P<name>...)`
@@ -4023,7 +4023,7 @@ println(epoch.year())  # 1970
 Creates a DateTime from a Unix timestamp (seconds since epoch), reading in UTC.
 
 **Parameters:**
-- `timestamp` (Int) - Unix timestamp in seconds
+- `timestamp` (Int or Float) - Unix timestamp in seconds. Fractional seconds are truncated toward zero.
 
 **Returns:** DateTime - A DateTime instance
 
@@ -4138,7 +4138,7 @@ println(dt.weekday())  # "Monday" — in UTC, as the text has no offset
 
 #### .to_unix()
 
-Gets the Unix timestamp (seconds since epoch).
+Gets whole seconds since the Unix epoch, rounded down. Half a second before the epoch gives `-1`.
 
 **Returns:** Int
 
@@ -4202,7 +4202,7 @@ dt2.format("%d %b %Y", "fr")     # "06 mars 2024"
 
 #### .add_days(n)
 
-Adds days to the date. Use negative values to subtract.
+Adds days to the date. Use negative values to subtract. Date arithmetic raises when the result falls outside the representable range.
 
 **Parameters:**
 - `n` (Int) - Number of days to add
@@ -4304,7 +4304,7 @@ Sets hours, minutes, seconds, and sub-seconds to zero, keeping the same day.
 
 #### .end_of_day()
 
-Sets the time to 23:59:59.999, keeping the same day.
+Sets the time to 23:59:59.999, keeping the same day. Boundary methods raise if the result exceeds the DateTime range.
 
 **Returns:** DateTime - A new DateTime instance
 
@@ -4590,7 +4590,7 @@ Creates a duration from a number of weeks.
 
 #### Duration.between(dt1, dt2)
 
-Creates a Duration representing the difference between two DateTime instances.
+Computes the signed difference in seconds across the full DateTime range. For example, 1700-01-01 to 2100-01-01 UTC spans 146097 days.
 
 **Parameters:**
 - `dt1` (DateTime) - Start datetime
@@ -5167,12 +5167,12 @@ Returns all cron entries.
 #### Cron.update(name, fields)
 
 Updates an existing cron entry, by the name given to `Cron.schedule`. Pass a
-hash of fields (`{ "cron_expression": "0 0 4 * * *" }`).
+hash of fields (`{ "cron_expression": "0 0 4 * * *" }`). Only `cron_expression`, `handler`, `args` and `enabled` are accepted. Unknown names raise.
 
 #### Cron.delete(name)
 
 Deletes a cron entry by the name given to `Cron.schedule`. Returns `true`.
-An unknown name **raises** `Cron.delete failed: HTTP 404 … DocumentNotFound`
+An unknown name **raises** (HTTP 404 on SoliDB)
 (unlike `Job.cancel` / `Webhook.cancel`, which return `false` for an unknown
 id) — write `Cron.delete(name) rescue false` when the entry may already be
 gone.
@@ -7861,6 +7861,8 @@ orders = Spreadsheet.excel("report.xlsx", "Commandes") # a sheet by name; an unk
 sheets = Spreadsheet.excel_sheets("report.xlsx")       # {"Clients": [...], "Commandes": [...]}, tab order
 ```
 
+Both CSV readers reject duplicate headers and rows with more cells than columns. A short row omits trailing keys. A single empty cell is quoted on CSV export so the row survives import with a `nil` value. Excel imports and explicit export columns reject duplicate names. CSV and Excel exports accept string and symbol keys and reject non-hash rows or ambiguous keys.
+
 ### Spreadsheet.excel_write(data, path, columns?)
 
 `data` is an array of hashes — one sheet, `Sheet1` — or a hash of sheet name
@@ -7877,8 +7879,7 @@ Spreadsheet.excel_write({
 }, "export.xlsx")
 ```
 
-- `Int` and `Float` are written as numbers (read back as `Float`); everything
-  else as text, so `"00042"` keeps its zeros.
+- Floats and integers of up to 15 digits are written as numbers. Longer integers are written as text to preserve every digit. Strings such as `"00042"` keep their leading zeros.
 - A key missing from a row leaves its cell empty.
 - Sheet names must be what Excel accepts — 1 to 31 characters, none of
   `: \ / ? * [ ]`, no leading or trailing apostrophe, not `History`, unique

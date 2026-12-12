@@ -24,22 +24,45 @@ use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Class, HashPairs, NativeFunction, Value};
 
 fn parse_csv_content(content: &str) -> Result<Value, String> {
+    read_csv(content.as_bytes(), "Spreadsheet.csv")
+}
+
+fn validate_headers(headers: &[String], op: &str) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for header in headers {
+        if !seen.insert(header) {
+            return Err(format!("{op}() duplicate column {header:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn read_csv(input: impl std::io::Read, op: &str) -> Result<Value, String> {
     let mut reader = ReaderBuilder::new()
         .has_headers(true)
         .flexible(true)
-        .from_reader(content.as_bytes());
+        .from_reader(input);
 
     let headers: Vec<String> = reader
         .headers()
-        .map_err(|e| format!("Spreadsheet.csv() error reading headers: {}", e))?
+        .map_err(|e| format!("{op}() error reading headers: {}", e))?
         .iter()
         .map(|s| s.to_string())
         .collect();
 
+    validate_headers(&headers, op)?;
     let mut rows: Vec<Value> = Vec::new();
 
-    for result in reader.records() {
-        let record = result.map_err(|e| format!("Spreadsheet.csv() error reading row: {}", e))?;
+    for (index, result) in reader.records().enumerate() {
+        let record = result.map_err(|e| format!("{op}() error reading row: {}", e))?;
+        if record.len() > headers.len() {
+            return Err(format!(
+                "{op}() row {} has {} cells for {} columns",
+                index + 2,
+                record.len(),
+                headers.len()
+            ));
+        }
         let hash_pairs = headers
             .iter()
             .zip(record.iter())
@@ -73,40 +96,7 @@ fn parse_csv_file(path: &str) -> Result<Value, String> {
             e
         )
     })?;
-    let mut reader = ReaderBuilder::new()
-        .has_headers(true)
-        .flexible(true)
-        .from_reader(BufReader::new(file));
-
-    let headers: Vec<String> = reader
-        .headers()
-        .map_err(|e| format!("Spreadsheet.csv_file() error reading headers: {}", e))?
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-
-    let mut rows: Vec<Value> = Vec::new();
-
-    for result in reader.records() {
-        let record =
-            result.map_err(|e| format!("Spreadsheet.csv_file() error reading row: {}", e))?;
-        let hash_pairs = headers
-            .iter()
-            .zip(record.iter())
-            .map(|(k, v)| {
-                let key = crate::interpreter::value::HashKey::String(k.clone().into());
-                let value = if v.is_empty() {
-                    Value::Null
-                } else {
-                    Value::String(v.to_string().into())
-                };
-                (key, value)
-            })
-            .collect::<HashPairs>();
-        rows.push(Value::Hash(Rc::new(RefCell::new(hash_pairs))));
-    }
-
-    Ok(Value::Array(Rc::new(RefCell::new(rows))))
+    read_csv(file, "Spreadsheet.csv_file")
 }
 
 fn parse_excel_file(path: &str, sheet: Option<&str>) -> Result<Value, String> {
@@ -261,6 +251,7 @@ fn read_sheet(
     for (row_idx, row) in range.rows().enumerate() {
         if row_idx == 0 {
             headers = row.iter().map(|c| c.to_string()).collect();
+            validate_headers(&headers, caller)?;
             continue;
         }
 
@@ -314,60 +305,59 @@ fn value_to_string(value: &Value) -> String {
     }
 }
 
-fn extract_headers_and_rows(
-    data: &Rc<RefCell<Vec<Value>>>,
-) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
-    extract_rows_for(data, None)
-}
-
-/// Headers and cell texts. With `columns`, those keys in that order (a key
-/// missing from a row gives an empty cell); without, the first row's keys,
-/// sorted.
+/// Resolve keys once for both formats. Keep typed cells until the writer
+/// chooses a representation, including for symbol keys.
 fn extract_rows_for(
     data: &Rc<RefCell<Vec<Value>>>,
     columns: Option<Vec<String>>,
-) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
-    let data_ref = data.borrow();
-    if data_ref.is_empty() {
-        return Ok((columns.unwrap_or_default(), Vec::new()));
-    }
-
-    let first_row = data_ref.first().ok_or("Data array is empty")?;
-
-    let headers = match (first_row, columns) {
-        (_, Some(columns)) => columns,
-        (Value::Hash(hash), None) => {
-            let mut keys: Vec<String> = hash.borrow().keys().map(|k| k.to_string()).collect();
+) -> Result<(Vec<String>, Vec<Vec<Value>>), String> {
+    let mut headers = columns;
+    let mut rows = Vec::new();
+    for (idx, row) in data.borrow().iter().enumerate() {
+        let Value::Hash(hash) = row else {
+            return Err(format!("Data must be an array of hashes (row {})", idx + 1));
+        };
+        let hash = hash.borrow();
+        let mut cells = HashMap::with_capacity(hash.len());
+        for (key, value) in hash.iter() {
+            let name = key.json_key();
+            if cells.insert(name, value).is_some() {
+                return Err(format!(
+                    "Duplicate column {:?} in row {}",
+                    key.json_key(),
+                    idx + 1
+                ));
+            }
+        }
+        let columns = headers.get_or_insert_with(|| {
+            let mut keys: Vec<_> = cells.keys().map(|k| k.to_string()).collect();
             keys.sort();
             keys
-        }
-        _ => return Err("Data must be an array of hashes".to_string()),
-    };
-
-    let rows: Vec<Vec<String>> = data_ref
-        .iter()
-        .map(|row| match row {
-            Value::Hash(hash) => headers
+        });
+        rows.push(
+            columns
                 .iter()
                 .map(|k| {
-                    let key = crate::interpreter::value::HashKey::String(k.clone().into());
-                    hash.borrow()
-                        .get(&key)
-                        .map(value_to_string)
-                        .unwrap_or_default()
+                    cells
+                        .get(k.as_str())
+                        .copied()
+                        .cloned()
+                        .unwrap_or(Value::Null)
                 })
                 .collect(),
-            _ => Vec::new(),
-        })
-        .collect();
-
-    Ok((headers, rows))
+        );
+    }
+    Ok((headers.unwrap_or_default(), rows))
 }
 
 fn to_csv_string(data: &Rc<RefCell<Vec<Value>>>) -> Result<String, String> {
-    let (headers, rows) = extract_headers_and_rows(data)?;
+    let (headers, rows) = extract_rows_for(data, None)?;
 
     let line = |cells: &[String]| {
+        // CSV readers skip blank lines. An explicitly quoted field is a record.
+        if cells.len() == 1 && cells[0].is_empty() {
+            return "\"\"".to_string();
+        }
         cells
             .iter()
             .map(|cell| csv_field(cell))
@@ -379,7 +369,7 @@ fn to_csv_string(data: &Rc<RefCell<Vec<Value>>>) -> Result<String, String> {
     csv_content.push('\n');
 
     for row in rows {
-        csv_content.push_str(&line(&row));
+        csv_content.push_str(&line(&row.iter().map(value_to_string).collect::<Vec<_>>()));
         csv_content.push('\n');
     }
 
@@ -529,34 +519,18 @@ fn sheet_rows(
 ) -> Result<String, String> {
     let (headers, rows) = extract_rows_for(data, columns)?;
 
-    // Int and Float values are written as numbers (Excel can sum them);
-    // everything else as text, Strings included even when they look numeric
-    // (a postcode or an order number keeps its leading zeros).
-    let data_ref = data.borrow();
+    validate_headers(&headers, "Spreadsheet.excel_write")?;
     let mut sheet = XlsxSheet::new();
     sheet.row(headers.iter().map(|header| Cell::Text(header)));
-    for (row_idx, row) in rows.iter().enumerate() {
-        let source = match data_ref.get(row_idx) {
-            Some(Value::Hash(hash)) => Some(hash.clone()),
-            _ => None,
-        };
-        let cells: Vec<Cell> = row
-            .iter()
-            .enumerate()
-            .map(|(col_idx, value)| {
-                let original = source.as_ref().and_then(|hash| {
-                    let key =
-                        crate::interpreter::value::HashKey::String(headers[col_idx].clone().into());
-                    hash.borrow().get(&key).cloned()
-                });
-                match original {
-                    Some(Value::Int(n)) => Cell::Number(n as f64),
-                    Some(Value::Float(f)) => Cell::Number(f),
-                    _ => Cell::Text(value),
-                }
-            })
-            .collect();
-        sheet.row(cells);
+    for row in rows {
+        // Excel retains 15 significant decimal digits. Larger integer IDs
+        // must stay text, even when f64 happens to represent one exactly.
+        let texts: Vec<_> = row.iter().map(value_to_string).collect();
+        sheet.row(row.iter().zip(&texts).map(|(value, text)| match value {
+            Value::Int(n) if n.unsigned_abs() < 1_000_000_000_000_000 => Cell::Number(*n as f64),
+            Value::Float(f) => Cell::Number(*f),
+            _ => Cell::Text(text),
+        }));
     }
     Ok(sheet.rows)
 }
@@ -1115,6 +1089,23 @@ mod tests {
         let second: Vec<&Data> = range.rows().nth(2).unwrap().iter().collect();
         assert!(matches!(second[1], Data::Empty) || second[1] == &Data::String(String::new()));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn duplicate_excel_headers_do_not_overwrite_cells() -> Result<(), Box<dyn std::error::Error>> {
+        let mut sheet = XlsxSheet::new();
+        sheet.row([Cell::Text("id"), Cell::Text("id")]);
+        sheet.row([Cell::Number(1.0), Cell::Number(2.0)]);
+        let book = XlsxWorkbook {
+            sheets: vec![("Sheet".into(), sheet.rows)],
+        };
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("duplicate.xlsx");
+        std::fs::write(&path, book.to_bytes()?)?;
+        let path = path.to_str().ok_or("invalid path")?;
+        assert!(parse_excel_file(path, None).is_err_and(|e| e.contains("duplicate column")));
+        assert!(parse_excel_sheets(path).is_err_and(|e| e.contains("duplicate column")));
+        Ok(())
     }
 
     #[test]

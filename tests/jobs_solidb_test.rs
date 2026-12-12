@@ -194,3 +194,41 @@ fn a_worker_that_lost_its_job_records_nothing_on_solidb() -> TestResult {
     assert!(row.locked_until.is_none(), "and the lease");
     Ok(())
 }
+
+#[test]
+fn retrying_a_cron_slot_does_not_replace_the_existing_job() -> TestResult {
+    if !server_or_skip() {
+        return Ok(());
+    }
+    let _serial = serial();
+    let due = "2021-01-01T00:00:00Z";
+    store::upsert_cron(
+        "retry",
+        "0 0 * * * *",
+        "MailJob",
+        serde_json::json!({}),
+        due,
+    )?;
+    jobs::scheduler::invalidate_due();
+    assert_eq!(jobs::scheduler::tick()?, 1);
+    let scheduled = || -> Result<Vec<serde_json::Value>, String> {
+        Ok(store::list(None)?
+            .into_iter()
+            .filter(|j| j["cron_name"] == "retry")
+            .collect())
+    };
+    let rows = scheduled()?;
+    assert_eq!(rows.len(), 1);
+    let key = rows[0]["_key"].as_str().ok_or("missing job ID")?;
+    crud::exec_update("_jobs", key, serde_json::json!({"attempts":2}), true)?;
+    // Simulate the schedule CAS being lost after the durable insert.
+    store::update_cron("retry", serde_json::json!({"next_run_at":due}))?;
+    jobs::scheduler::invalidate_due();
+    assert_eq!(jobs::scheduler::tick()?, 1);
+    let retried = scheduled()?;
+    assert_eq!(retried.len(), 1);
+    assert_eq!(retried[0]["attempts"], 2);
+    store::delete_cron("retry")?;
+    crud::exec_delete("_jobs", key)?;
+    Ok(())
+}

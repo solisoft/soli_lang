@@ -199,3 +199,30 @@ describe("DateTime boundaries") do
     assert_eq(local.beginning_of_month.day, 1)
   end
 end
+
+describe("DateTime range limits") do
+  test("arithmetic rejects an unrepresentable result") do
+    last = DateTime.parse("2262-04-11T12:00:00Z")
+    assert_raises("outside the representable range") do
+      last.add_days(1)
+    end
+    assert_raises("outside the representable range") do
+      last.add_hours(24)
+    end
+    assert_raises("outside the representable range") do
+      last.add_minutes(1440)
+    end
+    assert_raises("outside the representable range") do
+      last.subtract_days(999999)
+    end
+  end
+
+  test("long durations and negative fractional timestamps keep their sign") do
+    a = DateTime.parse("1700-01-01T00:00:00Z")
+    b = DateTime.parse("2100-01-01T00:00:00Z")
+    assert_eq(Duration.between(a, b).total_seconds, 12622780800.0)
+    assert_eq(Duration.between(b, a).total_seconds, -12622780800.0)
+    assert_eq(a.add_days(146097).year, 2100)
+    assert_eq(DateTime.parse("1969-12-31T23:59:59.500Z").to_unix, -1)
+  end
+end

@@ -299,7 +299,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
         "to_unix".to_string(),
         Rc::new(NativeFunction::new("DateTime.to_unix", Some(0), |args| {
             let (t, _) = recv_dt(args, "DateTime.to_unix")?;
-            Ok(Value::Int(t / 1_000_000_000)) // Convert to seconds
+            Ok(Value::Int(t.div_euclid(1_000_000_000))) // Convert to seconds
         })),
     );
 
@@ -461,6 +461,15 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
         )),
     );
 
+    // A valid displacement can exceed i64 nanoseconds even when both
+    // endpoints fit. Check the final timestamp after widening the operands.
+    fn shifted(t: i64, zone: DtZone, units: i64, seconds: i128) -> Result<Value, String> {
+        let nanos = i128::from(t) + i128::from(units) * seconds * 1_000_000_000;
+        let result =
+            i64::try_from(nanos).map_err(|_| "DateTime outside the representable range")?;
+        Ok(Value::DateTime(result, zone))
+    }
+
     // Instance methods that create new DateTime instances preserve the view flag.
     dt_native_methods.insert(
         "add_days".to_string(),
@@ -472,7 +481,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
                     Some(Value::Float(d)) => *d as i64,
                     _ => return Err("DateTime.add_days() requires number".to_string()),
                 };
-                Ok(Value::DateTime(t + days * 86400 * 1_000_000_000, zone))
+                shifted(t, zone, days, 86400)
             }
         })),
     );
@@ -487,7 +496,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
                     Some(Value::Float(h)) => *h as i64,
                     _ => return Err("DateTime.add_hours() requires number".to_string()),
                 };
-                Ok(Value::DateTime(t + hours * 3600 * 1_000_000_000, zone))
+                shifted(t, zone, hours, 3600)
             }
         })),
     );
@@ -502,7 +511,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
                     Some(Value::Float(m)) => *m as i64,
                     _ => return Err("DateTime.add_minutes() requires number".to_string()),
                 };
-                Ok(Value::DateTime(t + minutes * 60 * 1_000_000_000, zone))
+                shifted(t, zone, minutes, 60)
             }
         })),
     );
@@ -517,7 +526,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
                     Some(Value::Float(d)) => *d as i64,
                     _ => return Err("DateTime.subtract_days() requires number".to_string()),
                 };
-                Ok(Value::DateTime(t - days * 86400 * 1_000_000_000, zone))
+                shifted(t, zone, days, -86400)
             }
         })),
     );
@@ -566,7 +575,10 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
 
     // Boundary helpers operate in the DateTime's selected view and preserve it.
     fn boundary_from_naive(naive: chrono::NaiveDateTime, zone: DtZone) -> Result<Value, String> {
-        let new_ts = zone.resolve(&naive).timestamp_nanos_opt().unwrap_or(0);
+        let new_ts = zone
+            .resolve(&naive)
+            .timestamp_nanos_opt()
+            .ok_or_else(|| "DateTime boundary outside the representable range".to_string())?;
         Ok(Value::DateTime(new_ts, zone))
     }
 
@@ -890,7 +902,10 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
                 };
                 let mut dur = Instance::new(duration_instance_class()?);
                 // `_ts` is in nanoseconds; Duration stores seconds.
-                dur.set("seconds", Value::Float((t2 - t1) as f64 / 1_000_000_000.0));
+                dur.set(
+                    "seconds",
+                    Value::Float((i128::from(t2) - i128::from(t1)) as f64 / 1_000_000_000.0),
+                );
                 Ok(Value::Instance(Rc::new(RefCell::new(dur))))
             },
         )),

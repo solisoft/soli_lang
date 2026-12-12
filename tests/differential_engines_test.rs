@@ -5890,21 +5890,28 @@ c = Calc.new()
 print(c.plus(a: 1, b: 2), c.plus(1, b: 3), c.plus(a: 4))
 print(c.opt(b: 7), c.calls)
 print(c.me(flag: true) == c, c.twice)
+# Through an untyped value: the checker refuses these labels on a known
+# `Calc` (E0405), the runtime still raises on one it cannot see.
+def opaque(v)
+  v
+end
+
+o = opaque(c)
 r = "none"
 try
-  c.plus(a: 1, zz: 2)
+  o.plus(a: 1, zz: 2)
 catch e
   r = "caught"
 end
 d = "none"
 try
-  c.plus(a: 1, a: 2)
+  o.plus(a: 1, a: 2)
 catch e
   d = "caught"
 end
 m = "none"
 try
-  c.plus(b: 1)
+  o.plus(b: 1)
 catch e
   m = "caught"
 end

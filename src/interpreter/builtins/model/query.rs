@@ -1364,6 +1364,43 @@ fn sql_attach_includes(qb: &QueryBuilder, parents: &mut [serde_json::Value]) -> 
     Ok(())
 }
 
+/// Run include filters in the database with the same comparison, NULL,
+/// collation and soft-delete rules as a direct query on the target.
+fn sql_related(
+    rel: &RelationDef,
+    field: &str,
+    keys: &[String],
+    filter: Option<&crate::db::hash_filter::HashFilter>,
+) -> Result<Vec<serde_json::Value>, String> {
+    use crate::db::hash_filter::HashFilter;
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    let soft = super::core::is_soft_delete(&rel.class_name);
+    if filter.is_none() && !soft {
+        return if field == "_key" {
+            crate::db::sql::select_by_keys(&rel.collection, keys)
+        } else {
+            crate::db::sql::select_json_text_in(&rel.collection, field, keys)
+        };
+    }
+    let mut qb = QueryBuilder::new(rel.class_name.clone(), rel.collection.clone());
+    qb.is_soft_delete_model = soft;
+    let links = HashFilter::In {
+        field: field.to_string(),
+        values: keys
+            .iter()
+            .cloned()
+            .map(serde_json::Value::String)
+            .collect(),
+    };
+    qb.hash_filter = Some(match filter {
+        Some(pred) => HashFilter::And(vec![links, pred.clone()]),
+        None => links,
+    });
+    crate::db::sql::select(&list_query_from_qb(&qb, &rel.collection)?)
+}
+
 /// Eager-load a `has_many through:` association on a SQL adapter.
 ///
 /// Three batched queries, whatever the number of parents:
@@ -1433,11 +1470,7 @@ fn sql_include_through(
             }
         }
     }
-    let middles = crate::db::sql::select_json_text_in(
-        &through_rel.collection,
-        &through_rel.foreign_key,
-        &parent_keys,
-    )?;
+    let middles = sql_related(&through_rel, &through_rel.foreign_key, &parent_keys, None)?;
 
     // (2) the targets those rows point at.
     let target_is_child = matches!(
@@ -1458,18 +1491,16 @@ fn sql_include_through(
             }
         }
     }
-    let mut targets = if target_is_child {
-        crate::db::sql::select_json_text_in(
-            &source_rel.collection,
-            &source_rel.foreign_key,
-            &target_keys,
-        )?
-    } else {
-        crate::db::sql::select_by_keys(&source_rel.collection, &target_keys)?
-    };
-    if let Some(pred) = &inc.hash_filter {
-        targets.retain(|doc| pred.matches_json(doc));
-    }
+    let targets = sql_related(
+        &source_rel,
+        if target_is_child {
+            &source_rel.foreign_key
+        } else {
+            "_key"
+        },
+        &target_keys,
+        inc.hash_filter.as_ref(),
+    )?;
 
     // Index the targets by whichever key links them to an intermediate row.
     let mut targets_by_link: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
@@ -1529,10 +1560,7 @@ fn sql_include_belongs_to(
             }
         }
     }
-    let mut related = crate::db::sql::select_by_keys(&inc.relation.collection, &keys)?;
-    if let Some(pred) = &inc.hash_filter {
-        related.retain(|doc| pred.matches_json(doc));
-    }
+    let related = sql_related(&inc.relation, "_key", &keys, inc.hash_filter.as_ref())?;
     let mut by_key: HashMap<String, serde_json::Value> = HashMap::new();
     for doc in related {
         if let Some(k) = doc
@@ -1568,8 +1596,7 @@ fn sql_include_has_many(
             }
         }
     }
-    let mut related =
-        crate::db::sql::select_json_text_in(&inc.relation.collection, fk, &parent_keys)?;
+    let mut related = sql_related(&inc.relation, fk, &parent_keys, inc.hash_filter.as_ref())?;
     // Polymorphic type guard (has_many as: …).
     if let (Some(type_field), Some(type_val)) = (
         &inc.relation.polymorphic_type_field,
@@ -1581,9 +1608,6 @@ fn sql_include_has_many(
                 .map(|s| s == type_val)
                 .unwrap_or(false)
         });
-    }
-    if let Some(pred) = &inc.hash_filter {
-        related.retain(|doc| pred.matches_json(doc));
     }
     let mut by_fk: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     for doc in related {
@@ -1667,10 +1691,12 @@ fn sql_include_habtm(parents: &mut [serde_json::Value], inc: &IncludeClause) -> 
 
     // Hop 2: the targets. A target key with no row (a dangling join row) simply
     // contributes nothing, rather than a null hole in the array.
-    let mut targets = crate::db::sql::select_by_keys(&inc.relation.collection, &target_keys)?;
-    if let Some(pred) = &inc.hash_filter {
-        targets.retain(|doc| pred.matches_json(doc));
-    }
+    let targets = sql_related(
+        &inc.relation,
+        "_key",
+        &target_keys,
+        inc.hash_filter.as_ref(),
+    )?;
     let mut by_key: HashMap<String, serde_json::Value> = HashMap::new();
     for doc in targets {
         if let Some(k) = doc
@@ -2344,11 +2370,22 @@ fn execute_similar_query(
     })
 }
 
+fn filtered_candidate_count(k: usize) -> usize {
+    k.saturating_mul(4).min(400).max(k)
+}
+
+#[test]
+fn filtered_search_always_requests_at_least_k() {
+    for (k, expected) in [(12, 48), (200, 400), (401, 401), (usize::MAX, usize::MAX)] {
+        assert_eq!(filtered_candidate_count(k), expected);
+    }
+}
+
 /// ANN pushdown for `.similar()` on a model with a declared vector index.
 ///
 /// Without composed filters, hits materialize straight from the search
 /// response. With a filter (or soft-delete scope), candidates are
-/// over-fetched (4×k, capped at 400), then one standard SDBQL query applies
+/// over-fetched (4×k, capped at 400 unless k itself is larger), then one standard SDBQL query applies
 /// the filters via `doc._key IN @__soli_sim_keys`; scores re-attach and the
 /// result re-sorts by score. Filtering happens after candidate selection, so
 /// fewer than k rows may come back — `exact: true` is the escape hatch.
@@ -2365,7 +2402,7 @@ fn execute_similar_pushdown(
         || (qb.is_soft_delete_model && qb.soft_delete_mode != SoftDeleteMode::WithDeleted);
 
     let fetch_k = if has_filters {
-        (spec.top_k * 4).clamp(spec.top_k, 400)
+        filtered_candidate_count(spec.top_k)
     } else {
         spec.top_k
     };
@@ -3565,6 +3602,19 @@ impl QueryBuilder {
 /// raw hash rows — one per group, keyed by group fields + aliases.
 pub fn execute_query_builder_grouped(qb: &QueryBuilder) -> Result<Value, String> {
     let _tenant = super::tenant_guard::check_builder(qb, "aggregate")?;
+    let mut names = std::collections::HashSet::new();
+    for field in &qb.group_fields {
+        if !names.insert(field.as_str()) || (field == "n" && qb.aggregate_specs.is_empty()) {
+            return Err(format!(
+                "duplicate group_by output {field:?}; use a distinct aggregate alias"
+            ));
+        }
+    }
+    for spec in &qb.aggregate_specs {
+        if !names.insert(spec.alias.as_str()) {
+            return Err(format!("duplicate group_by output {:?}", spec.alias));
+        }
+    }
     // In a `grouped` block on D1: run at flush time, in one batch with the
     // block's other reads.
     if super::batch::is_active() {

@@ -143,7 +143,7 @@ soli db:migrate reset</code></pre>
             </div>
             <p class="mt-3 text-gray-400"><code>redo</code> validates the history and replays only the last applied migration. Pending files stay pending. On a fresh database it does nothing. A <code>--to</code> target must have a file and an applied record on each connection where it occurs.</p>
             <p class="mt-3 text-gray-400">SQLite connections that point to the same file share one history. SQLite ignores ASCII letter case in the history table name.</p>
-            <p class="mt-3 text-gray-400">On SQLite and native PostgreSQL each migration and its history update share a transaction, including both halves of <code>redo</code>. Earlier migrations stay committed. Keep transaction control out of <code>db.execute</code>. Run commands such as PostgreSQL <code>CREATE INDEX CONCURRENTLY</code> separately. Other connections and external side effects are outside this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.</p>
+            <p class="mt-3 text-gray-400">On SQLite and native PostgreSQL each migration and its history update share a transaction, including both halves of <code>redo</code>. The runner rechecks the version and recorded name under lock before executing the file. Retry the command if another runner changed that entry. Earlier migrations stay committed. Keep transaction control out of <code>db.execute</code>. Run commands such as PostgreSQL <code>CREATE INDEX CONCURRENTLY</code> separately. Other connections and external side effects are outside this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.</p>
         </div>
 
         <div class="p-4 rounded-xl bg-white/5 border border-white/10">

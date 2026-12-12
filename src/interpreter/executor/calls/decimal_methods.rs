@@ -31,7 +31,9 @@ pub(crate) fn call_decimal_method_impl(
 ) -> RuntimeResult<Value> {
     match method_name {
         "round" => decimal_round(d, arguments, span),
-        "between?" => decimal_between(d, arguments, span),
+        "between?" => {
+            super::int_methods::numeric_between(Value::Decimal(d.clone()), arguments, span)
+        }
         "clamp" => decimal_clamp(d, arguments, span),
         "is_a?" => decimal_is_a(arguments, span),
         _ => Err(RuntimeError::no_such_property(
@@ -71,36 +73,6 @@ fn decimal_round(d: &DecimalValue, arguments: &[Value], span: Span) -> RuntimeRe
     };
     let rounded = d.0.round_dp(digits);
     Ok(Value::Decimal(DecimalValue(rounded, digits)))
-}
-
-fn decimal_between(d: &DecimalValue, arguments: &[Value], span: Span) -> RuntimeResult<Value> {
-    if arguments.len() != 2 {
-        return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-    }
-    let val = d.to_f64();
-    let min = match &arguments[0] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        Value::Decimal(m) => m.to_f64(),
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    let max = match &arguments[1] {
-        Value::Int(m) => *m as f64,
-        Value::Float(m) => *m,
-        Value::Decimal(m) => m.to_f64(),
-        _ => {
-            return Err(RuntimeError::type_error(
-                "between? expects numeric arguments",
-                span,
-            ))
-        }
-    };
-    Ok(Value::Bool(val >= min && val <= max))
 }
 
 fn decimal_clamp(d: &DecimalValue, arguments: &[Value], span: Span) -> RuntimeResult<Value> {

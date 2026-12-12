@@ -248,23 +248,24 @@ impl Dialect {
         params: &mut Vec<SqlBind>,
     ) -> String {
         if let (Dialect::Sqlite, serde_json::Value::Number(n)) = (self, value) {
-            let bind = match (n.as_i64(), n.as_f64()) {
-                // (Past 2^53 a D1 bind, a JavaScript number, would round.)
-                (Some(i), _) if i.unsigned_abs() <= 1 << 53 => Some(SqlBind::I64(i)),
-                (None, Some(f)) => Some(SqlBind::F64(f)),
-                _ => None,
+            // D1 transports numbers through JS. Bind large integers as
+            // decimal text and let SQLite recover the exact i64 locally.
+            let (bind, rhs) = match n.as_i64() {
+                Some(i) if i.unsigned_abs() > 1 << 53 => (
+                    SqlBind::Text(i.to_string()),
+                    format!("CAST({ph} AS INTEGER)"),
+                ),
+                Some(i) => (SqlBind::I64(i), ph.to_owned()),
+                None => (SqlBind::F64(n.as_f64().unwrap_or_default()), ph.to_owned()),
             };
-            if let Some(bind) = bind {
-                params.push(bind);
-                let (extract, doc) = match table {
-                    Some(t) => (self.json_text_on(t, field), format!("{t}.doc")),
-                    None => (self.json_text(field), "doc".to_string()),
-                };
-                // `->>` reads `true` as 1.
-                return format!(
-                    "({extract} = {ph} AND json_type({doc}, '$.{field}') IN ('integer', 'real'))"
-                );
-            }
+            params.push(bind);
+            let (extract, doc) = match table {
+                Some(t) => (self.json_text_on(t, field), format!("{t}.doc")),
+                None => (self.json_text(field), "doc".to_string()),
+            };
+            return format!(
+                "({extract} = {rhs} AND json_type({doc}, '$.{field}') IN ('integer', 'real'))"
+            );
         }
         params.push(SqlBind::Json(value.clone()));
         match table {
@@ -500,8 +501,9 @@ impl Dialect {
             Dialect::Mysql => {
                 format!("CAST(JSON_UNQUOTE(JSON_EXTRACT({doc}, '$.{field}')) AS DECIMAL(30,10))")
             }
-            // SQLite has no exact numeric type; REAL is the widest it offers.
-            Dialect::Sqlite => format!("CAST(({doc} ->> '$.{field}') AS REAL)"),
+            // Preserve SQLite INTEGER input for SUM and the compensated
+            // AVG accumulator. Text and booleans are not numeric samples.
+            Dialect::Sqlite => format!("CASE WHEN json_type({doc}, '$.{field}') IN ('integer','real') THEN ({doc} ->> '$.{field}') END"),
         }
     }
 
@@ -647,6 +649,16 @@ pub fn compile_aggregate_d(
     func: SqlAgg,
     field: &str,
 ) -> Result<CompiledSql, String> {
+    compile_aggregate_with_sum(d, q, func, field, |expr| format!("SUM({expr})"))
+}
+
+pub(crate) fn compile_aggregate_with_sum(
+    d: Dialect,
+    q: &ListQuery,
+    func: SqlAgg,
+    field: &str,
+    sum: fn(String) -> String,
+) -> Result<CompiledSql, String> {
     if q.hash_filter.is_none() {
         assert_portable_filter(q.filter_sdbql.as_deref(), &q.eq_filters)?;
     }
@@ -656,7 +668,7 @@ pub fn compile_aggregate_d(
     let table = d.quote_ident(&q.table)?;
     let expr = match func {
         SqlAgg::Count => d.count_expr().to_string(),
-        SqlAgg::Sum => format!("SUM({})", d.json_num(field)),
+        SqlAgg::Sum => sum(d.json_num(field)),
         SqlAgg::Avg => format!("AVG({})", d.json_num(field)),
         SqlAgg::Min => format!("MIN({})", d.json_num(field)),
         SqlAgg::Max => format!("MAX({})", d.json_num(field)),
@@ -805,6 +817,7 @@ pub struct GroupAgg {
 /// refused with the supported shape named, rather than passed through — the
 /// clause is developer-authored on SoliDB, where it is AQL, not SQL.
 fn compile_having(
+    sum: fn(String) -> String,
     d: Dialect,
     having: &str,
     group_fields: &[String],
@@ -856,7 +869,7 @@ fn compile_having(
     let left = if let Some(agg) = aggs.iter().find(|a| a.alias == alias) {
         match agg.func {
             SqlAgg::Count => d.count_expr().to_string(),
-            SqlAgg::Sum => format!("SUM({})", d.json_num(&agg.field)),
+            SqlAgg::Sum => sum(d.json_num(&agg.field)),
             SqlAgg::Avg => format!("AVG({})", d.json_num(&agg.field)),
             SqlAgg::Min => format!("MIN({})", d.json_num(&agg.field)),
             SqlAgg::Max => format!("MAX({})", d.json_num(&agg.field)),
@@ -869,11 +882,34 @@ fn compile_having(
     Ok(format!(" HAVING {left} {sql_op} {value}"))
 }
 
+pub(crate) fn decode_sqlite_group_key(
+    field: &str,
+    value: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if field != "_key" && field != "id" {
+        if let Some(json) = value.as_str() {
+            return serde_json::from_str(json)
+                .map_err(|e| format!("invalid group key {field}: {e}"));
+        }
+    }
+    Ok(value)
+}
+
 pub fn compile_group_by_d(
     d: Dialect,
     q: &ListQuery,
     group_fields: &[String],
     aggs: &[GroupAgg],
+) -> Result<CompiledSql, String> {
+    compile_group_by_with_sum(d, q, group_fields, aggs, |expr| format!("SUM({expr})"))
+}
+
+pub(crate) fn compile_group_by_with_sum(
+    d: Dialect,
+    q: &ListQuery,
+    group_fields: &[String],
+    aggs: &[GroupAgg],
+    sum: fn(String) -> String,
 ) -> Result<CompiledSql, String> {
     if q.hash_filter.is_none() {
         assert_portable_filter(q.filter_sdbql.as_deref(), &q.eq_filters)?;
@@ -893,8 +929,15 @@ pub fn compile_group_by_d(
         } else {
             d.json_text(f)
         };
-        // Alias group key with the field name so rows are self-describing.
-        select_parts.push(format!("{expr} AS {}", d.quote_ident(f)?));
+        // SQLite ->> alone collapses true/1 and false/0. Keep numbers
+        // comparable across INTEGER and REAL, but return the typed JSON key.
+        let projection = if matches!(d, Dialect::Sqlite) && f != "_key" && f != "id" {
+            group_parts.push(format!("CASE json_type(doc, '$.{f}') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' ELSE coalesce(json_type(doc, '$.{f}'), 'null') END"));
+            format!("doc -> '$.{f}'")
+        } else {
+            expr.clone()
+        };
+        select_parts.push(format!("{projection} AS {}", d.quote_ident(f)?));
         group_parts.push(expr);
     }
     if aggs.is_empty() {
@@ -906,7 +949,7 @@ pub fn compile_group_by_d(
                 SqlAgg::Count => d.count_expr().to_string(),
                 SqlAgg::Sum => {
                     validate_field(&a.field)?;
-                    format!("SUM({})", d.json_num(&a.field))
+                    sum(d.json_num(&a.field))
                 }
                 SqlAgg::Avg => {
                     validate_field(&a.field)?;
@@ -932,7 +975,7 @@ pub fn compile_group_by_d(
     }
     sql.push_str(&format!(" GROUP BY {}", group_parts.join(", ")));
     if let Some(having) = &q.having {
-        sql.push_str(&compile_having(d, having, group_fields, aggs)?);
+        sql.push_str(&compile_having(sum, d, having, group_fields, aggs)?);
     }
     // Optional ORDER BY first group field for stable output.
     let mut order: Vec<String> = Vec::new();
@@ -1408,7 +1451,7 @@ mod tests {
         let c = compile_group_by_d(Dialect::Sqlite, &q2, &["status".to_string()], &aggs).unwrap();
         assert!(
             c.sql
-                .contains("HAVING SUM(CAST((doc ->> '$.amount') AS REAL)) >= 100"),
+                .contains("HAVING SUM(CASE WHEN json_type(doc, '$.amount') IN ('integer','real') THEN (doc ->> '$.amount') END) >= 100"),
             "{}",
             c.sql
         );

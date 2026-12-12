@@ -173,7 +173,7 @@ impl JobDoc {
     /// Apply the pass-through option keys shared by every enqueue entry point
     /// (`priority`, `max_retries`, `run_at`, `concurrency_key`). Unknown keys are ignored so the
     /// public option hash stays forward-compatible.
-    pub fn apply_opts(&mut self, opts: &serde_json::Value) {
+    pub fn apply_opts(&mut self, opts: &serde_json::Value) -> Result<(), String> {
         if let Some(map) = opts.as_object() {
             if let Some(p) = map.get("priority").and_then(|v| v.as_i64()) {
                 self.priority = p;
@@ -184,8 +184,9 @@ impl JobDoc {
             if let Some(key) = map.get("concurrency_key").and_then(|v| v.as_str()) {
                 self.concurrency_key = Some(key.to_string()).filter(|k| !k.is_empty());
             }
-            if let Some(s) = map.get("run_at").and_then(|v| v.as_str()) {
-                self.run_at = s.to_string();
+            if let Some(value) = map.get("run_at") {
+                let s = value.as_str().ok_or("run_at must be a datetime string")?;
+                self.run_at = normalize_datetime(s)?;
                 self.state = if self.run_at > now_iso() {
                     JobState::Scheduled
                 } else {
@@ -193,6 +194,7 @@ impl JobDoc {
                 };
             }
         }
+        Ok(())
     }
 
     pub fn to_json(&self) -> Result<serde_json::Value, String> {
@@ -385,6 +387,32 @@ pub fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
+// Comparison in the queue is lexical, so check the UTC year after offset conversion.
+pub(crate) fn schedule_iso(timestamp: i64) -> Result<String, String> {
+    use chrono::Datelike;
+    chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)
+        .filter(|t| (0..=9999).contains(&t.year()))
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .ok_or_else(|| "scheduled time out of range".into())
+}
+
+pub(crate) fn normalize_datetime(value: &str) -> Result<String, String> {
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(value) {
+        return schedule_iso(dt.timestamp());
+    }
+    // Accept a naive "YYYY-MM-DDTHH:MM:SS" / "YYYY-MM-DD HH:MM:SS" as UTC.
+    let candidate = value.trim().replace(' ', "T");
+    for fmt in ["%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"] {
+        if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(&candidate, fmt) {
+            return schedule_iso(naive.and_utc().timestamp());
+        }
+    }
+    Err(format!(
+        "invalid datetime {value:?}: expected an ISO-8601 timestamp \
+         like \"2026-08-11T03:00:00Z\""
+    ))
+}
+
 pub fn iso_from_unix(unix_seconds: i64) -> String {
     use chrono::{DateTime, Utc};
     let dt = DateTime::<Utc>::from_timestamp(unix_seconds, 0).unwrap_or_else(Utc::now);
@@ -521,7 +549,8 @@ mod tests {
         let later = iso_from_unix(unix_now() + 600);
         doc.apply_opts(&serde_json::json!({
             "priority": 5, "max_retries": 9, "run_at": later, "unknown": "ignored"
-        }));
+        }))
+        .expect("valid run_at");
         assert_eq!(doc.priority, 5);
         assert_eq!(doc.max_retries, 9);
         assert_eq!(doc.state, JobState::Scheduled);

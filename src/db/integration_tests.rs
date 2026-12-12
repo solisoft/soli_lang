@@ -347,7 +347,8 @@ fn claimed_with_key(key: &str, count: usize) -> Vec<crate::jobs::JobDoc> {
             "default",
             crate::jobs::now_iso(),
         );
-        job.apply_opts(&serde_json::json!({ "concurrency_key": key }));
+        job.apply_opts(&serde_json::json!({ "concurrency_key": key }))
+            .expect("valid job options");
         crate::jobs::store::enqueue(&job).expect("enqueue");
     }
     let claimed = crate::jobs::claim::claim(count).expect("claim");
@@ -477,7 +478,8 @@ fn claimed_twice() -> (crate::jobs::JobDoc, crate::jobs::JobDoc) {
         "default",
         crate::jobs::now_iso(),
     );
-    job.apply_opts(&serde_json::json!({ "concurrency_key": "refresh:acme" }));
+    job.apply_opts(&serde_json::json!({ "concurrency_key": "refresh:acme" }))
+        .expect("valid job options");
     crate::jobs::store::enqueue(&job).expect("enqueue");
     let first = crate::jobs::claim::claim(1).expect("claim").remove(0);
     let past = crate::jobs::iso_from_unix(crate::jobs::unix_now() - 60);
@@ -581,6 +583,75 @@ fn retry_and_cancel_refuse_a_job_a_worker_claimed_in_between() {
         store::enqueue(&waiting).expect("enqueue");
         assert!(store::cancel(&waiting.key).expect("cancel"));
         assert!(store::get(&waiting.key).expect("get").is_none());
+    });
+}
+
+#[test]
+fn final_cron_occurrence_fires_once_and_retires() {
+    use crate::jobs::{scheduler, store};
+    with_sqlite("cron-final", || {
+        store::upsert_cron(
+            "once",
+            "0 0 0 1 1 * 2025",
+            "MailJob",
+            serde_json::json!({"old":1}),
+            "2025-01-01T00:00:00Z",
+        )
+        .expect("schedule");
+        store::update_cron("once", serde_json::json!({"args":{}})).expect("clear");
+        scheduler::invalidate_due();
+        assert_eq!(scheduler::tick().expect("last"), 1);
+        scheduler::invalidate_due();
+        assert_eq!(scheduler::tick().expect("again"), 0);
+        let row = store::get_cron("once").expect("fetch").expect("schedule");
+        assert_eq!(row["enabled"], false);
+        assert!(row["next_run_at"].is_null());
+        assert_eq!(
+            store::list(None).expect("jobs")[0]["args"],
+            serde_json::json!({})
+        );
+        scheduler::invalidate_due();
+    });
+}
+
+#[test]
+fn failed_enqueue_keeps_the_501st_slot_due_for_retry() {
+    use crate::jobs::{scheduler, store};
+    with_sqlite("cron-retry", || {
+        let due = "2021-01-01T00:00:00Z";
+        store::upsert_cron("z", "0 0 * * * *", "MailJob", serde_json::json!({}), due)
+            .expect("schedule");
+        let rows: Vec<_> = (0..500)
+            .map(|i| {
+                let name = format!("a{i}");
+                (
+                    name.clone(),
+                    serde_json::json!({"name": name, "enabled":false}),
+                )
+            })
+            .collect();
+        insert_many("_cron_jobs", &rows).expect("other schedules");
+        ensure_table("_jobs").expect("jobs");
+        super::sql::execute_raw("CREATE TRIGGER reject_job BEFORE INSERT ON _jobs BEGIN SELECT RAISE(ABORT,'enqueue failed'); END").expect("trigger");
+        scheduler::invalidate_due();
+        assert!(scheduler::tick().is_err_and(|e| e.contains("enqueue failed")));
+        let row = store::get_cron("z").expect("fetch").expect("schedule");
+        assert_eq!(row["next_run_at"], due);
+        super::sql::execute_raw("DROP TRIGGER reject_job").expect("drop trigger");
+        assert_eq!(scheduler::tick().expect("retry"), 1);
+        assert_eq!(store::list(None).expect("jobs").len(), 1);
+        scheduler::invalidate_due();
+    });
+}
+
+#[test]
+fn missing_sql_schedules_cannot_be_updated_or_deleted() {
+    use crate::jobs::store;
+    with_sqlite("cron-missing", || {
+        ensure_table("_cron_jobs").expect("schedules");
+        assert!(store::update_cron("absent", serde_json::json!({"enabled":true})).is_err());
+        assert!(store::delete_cron("absent").is_err());
+        assert!(store::list_crons().expect("schedules").is_empty());
     });
 }
 

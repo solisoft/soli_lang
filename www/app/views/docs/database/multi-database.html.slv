@@ -326,7 +326,7 @@ end</code></pre>
                 <tr><th class="py-3 px-4"></th><th class="py-3 px-4">SoliDB</th><th class="py-3 px-4">SQL document tables</th></tr>
             </thead>
             <tbody>
-                <tr><td class="py-3 px-4"><code>sum</code>, and the sums of <code>group_by</code> / <code>aggregate</code></td><td class="py-3 px-4"><code>60</code>: whole sums stay whole</td><td class="py-3 px-4"><code>60.0</code>: floats</td></tr>
+                <tr><td class="py-3 px-4"><code>sum</code>, and the sums of <code>group_by</code> / <code>aggregate</code></td><td class="py-3 px-4"><code>60</code>: whole sums stay whole</td><td class="py-3 px-4"><code>60</code> on SQLite and D1, <code>60.0</code> (floats) on Postgres and MySQL; text skipped, <code>nil</code> when nothing numeric is left (<code>0.0</code> on MySQL)</td></tr>
                 <tr><td class="py-3 px-4"><code>group_by</code> on a number</td><td class="py-3 px-4"><code>10</code></td><td class="py-3 px-4"><code>10</code> on SQLite and D1, <code>"10"</code> on Postgres and MySQL</td></tr>
                 <tr><td class="py-3 px-4"><code>&lbrace; "v": &lbrace; "ne": x } }</code></td><td class="py-3 px-4">keeps the rows without <code>v</code></td><td class="py-3 px-4">leaves them out</td></tr>
                 <tr><td class="py-3 px-4"><code>update</code> / <code>save(hash)</code> with a nested object or <code>nil</code></td><td class="py-3 px-4">merges one level, stores the <code>nil</code></td><td class="py-3 px-4">merges recursively, removes the key</td></tr>

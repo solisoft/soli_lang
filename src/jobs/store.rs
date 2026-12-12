@@ -92,12 +92,50 @@ fn ensure_sql_indexes(collection: &str, fields: &[&str]) {
     }
 }
 
+fn prepare_jobs() -> Result<(), String> {
+    db::sql::ensure_table(JOBS_COLLECTION)?;
+    ensure_sql_indexes(JOBS_COLLECTION, &["state", "run_at", "priority"]);
+    Ok(())
+}
+
+/// Keep the slot due if storing the job fails. Prepare indexes before
+/// beginning the transaction because MySQL DDL can commit implicitly.
+pub(super) fn fire_sql_slot(
+    name: &str,
+    expected: &str,
+    patch: serde_json::Value,
+    job: &JobDoc,
+) -> Result<bool, String> {
+    let json = job.to_json()?;
+    prepare_jobs()?;
+    db::sql::begin_transaction(None)?;
+    let result = db::sql::claim_cron_slot(name, expected, patch).and_then(|won| {
+        if won {
+            db::sql::insert(JOBS_COLLECTION, Some(&job.key), json)?;
+        }
+        Ok(won)
+    });
+    match result {
+        Ok(won) => {
+            db::sql::commit_transaction()?;
+            if won {
+                super::wake::notify();
+            }
+            Ok(won)
+        }
+        Err(error) => {
+            db::sql::rollback_transaction()
+                .map_err(|e| format!("{error}, rollback failed: {e}"))?;
+            Err(error)
+        }
+    }
+}
+
 /// Insert a job row. Returns the job id.
 pub fn enqueue(doc: &JobDoc) -> Result<String, String> {
     let json = doc.to_json()?;
     if db::is_sql() {
-        db::sql::ensure_table(JOBS_COLLECTION)?;
-        ensure_sql_indexes(JOBS_COLLECTION, &["state", "run_at", "priority"]);
+        prepare_jobs()?;
         db::sql::insert(JOBS_COLLECTION, Some(&doc.key), json)?;
     } else {
         crud::exec_insert(JOBS_COLLECTION, Some(&doc.key), json)?;
@@ -673,11 +711,7 @@ pub fn upsert_cron(
         if !unchanged {
             patch["next_run_at"] = doc["next_run_at"].clone();
         }
-        if db::is_sql() {
-            db::sql::update(CRON_COLLECTION, name, patch, true)?;
-        } else {
-            crud::exec_update(CRON_COLLECTION, name, patch, true)?;
-        }
+        update_cron(name, patch)?;
     } else if db::is_sql() {
         db::sql::ensure_table(CRON_COLLECTION)?;
         ensure_sql_indexes(CRON_COLLECTION, &["next_run_at", "enabled"]);
@@ -697,11 +731,11 @@ pub fn get_cron(name: &str) -> Result<Option<serde_json::Value>, String> {
 
 pub fn list_crons() -> Result<Vec<serde_json::Value>, String> {
     if db::is_sql() {
-        let q = list_query(CRON_COLLECTION, BTreeMap::new(), Some("name"), Some(500));
+        let q = list_query(CRON_COLLECTION, BTreeMap::new(), Some("name"), None);
         return db::sql::select(&q);
     }
     let sdbql = format!(
-        "FOR doc IN {} SORT doc.name ASC LIMIT 500 RETURN doc",
+        "FOR doc IN {} SORT doc.name ASC RETURN doc",
         CRON_COLLECTION
     );
     crud::exec_query(CRON_COLLECTION, sdbql)
@@ -709,7 +743,33 @@ pub fn list_crons() -> Result<Vec<serde_json::Value>, String> {
 
 pub fn update_cron(name: &str, fields: serde_json::Value) -> Result<(), String> {
     if db::is_sql() {
-        db::sql::update(CRON_COLLECTION, name, fields, true)?;
+        if fields.get("args").is_some_and(|v| v.is_object()) {
+            // SQL merge patches recursively combine objects. Remove the old
+            // payload under the row lock and replace it in the same transaction.
+            db::sql::begin_transaction(None)?;
+            let result = db::sql::update_row(
+                CRON_COLLECTION,
+                name,
+                serde_json::json!({"args":null}),
+                true,
+            )
+            .and_then(|mut row| {
+                if let (Some(dst), Some(src)) = (row.as_object_mut(), fields.as_object()) {
+                    dst.extend(src.clone());
+                }
+                db::sql::update_row(CRON_COLLECTION, name, row, false)
+            });
+            match result {
+                Ok(_) => db::sql::commit_transaction()?,
+                Err(error) => {
+                    db::sql::rollback_transaction()
+                        .map_err(|e| format!("{error}, rollback failed: {e}"))?;
+                    return Err(error);
+                }
+            }
+        } else {
+            db::sql::update_row(CRON_COLLECTION, name, fields, true)?;
+        }
     } else {
         crud::exec_update(CRON_COLLECTION, name, fields, true)?;
     }
@@ -718,7 +778,9 @@ pub fn update_cron(name: &str, fields: serde_json::Value) -> Result<(), String> 
 
 pub fn delete_cron(name: &str) -> Result<(), String> {
     if db::is_sql() {
-        db::sql::delete(CRON_COLLECTION, name)?;
+        if !db::sql::delete(CRON_COLLECTION, name)? {
+            return Err(format!("schedule {name:?} not found"));
+        }
     } else {
         crud::exec_delete(CRON_COLLECTION, name)?;
     }

@@ -153,7 +153,11 @@ Cron.update("nightly_report", { "cron_expression": "0 0 4 * * *" });
 Cron.delete("nightly_report");
 ```
 
-`Cron.schedule` is **idempotent**. Calling it twice with the same name updates the existing entry rather than creating a duplicate, so it's safe to call from a boot script. `Cron.update` reads `cron_expression`, `handler`, `args` and `enabled`, and refuses any other field. `Cron.update` and `Cron.delete` take the schedule **name** (the same one you passed to `schedule`). `Cron.delete` returns `true`, and **raises** (`Cron.delete failed: HTTP 404 …`) for a name that does not exist — `Cron.delete(name) rescue false` when it may already be gone. (`Job.cancel` and `Webhook.cancel` return `false` for an unknown id instead.) On SQLite, PostgreSQL and MySQL, disabling a schedule before the worker claims an occurrence prevents it from being queued. Jobs already queued are unaffected.
+`Cron.schedule` is **idempotent**. Registering the same name twice updates one entry. The scheduler and `Cron.list` read all schedules, including those after the first 500. If enqueueing fails, the occurrence stays due for retry. On SQLite, PostgreSQL and MySQL, disabling a schedule before the worker claims an occurrence prevents it from being queued. Jobs already queued are unaffected.
+
+`Cron.update` accepts `cron_expression` and `handler` as strings, `args` as a hash or array (null clears the payload), and `enabled` as a boolean. Any other field raises. Both `Cron.update` and `Cron.delete` raise for unknown names. Use `Cron.delete(name) rescue false` if the entry may already be gone.
+
+An object passed as `args` replaces the previous payload. On a finite schedule the last occurrence is queued once, then the scheduler disables the entry and clears its next run. Delays outside the supported timestamp range raise before a job or webhook is queued. The `run_at` option on `enqueue` accepts a timestamp and converts it to UTC. The UTC year must be between 0000 and 9999. Passing `run_at` to `enqueue_in` or `enqueue_at` raises because those calls already specify the schedule.
 
 An invalid expression is rejected by `Cron.schedule` / `Cron.update` with an error naming the expected shape — a schedule that could never fire is never stored.
 

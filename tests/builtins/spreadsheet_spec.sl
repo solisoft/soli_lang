@@ -11,6 +11,37 @@ describe("Spreadsheet") do
     end
   end
 
+  test("single empty fields survive CSV round trips") do
+    rows = [{"note": ""}, {"note": "OK"}, {"note": nil}]
+    assert_eq(Spreadsheet.csv(Spreadsheet.to_csv(rows)), [{"note": nil}, {"note": "OK"}, {"note": nil}])
+    assert_raises("duplicate column") do
+      Spreadsheet.excel_write(rows, XLSX_OUT, ["note", "note"])
+    end
+  end
+
+  test("invalid CSV never loses a header or an extra cell silently") do
+    assert_raises("duplicate column") do
+      Spreadsheet.csv("id,id\n1,2")
+    end
+    assert_raises("3 cells for 2 columns") do
+      Spreadsheet.csv("a,b\n1,2,3")
+    end
+  end
+
+  test("export resolves symbol keys and rejects invalid rows") do
+    assert_eq(Spreadsheet.to_csv([{:name: "Ada"}]), "name\nAda\n")
+    assert_raises("array of hashes") do
+      Spreadsheet.to_csv([{"name": "Ada"}, 123])
+    end
+  end
+
+  test("Excel preserves long integer identifiers as text") do
+    Spreadsheet.excel_write([{:id: 9007199254740993}, {"id": -9007199254740993}], XLSX_OUT)
+    assert_eq(Spreadsheet.excel(XLSX_OUT).map(&{ |r|
+      r["id"]
+    }), ["9007199254740993", "-9007199254740993"])
+  end
+
   describe("Spreadsheet.csv") do
     test("parses rows into hashes keyed by the header") do
       data = Spreadsheet.csv("name,email,age\nAlice,alice@example.com,30\nBob,bob@example.com,25")

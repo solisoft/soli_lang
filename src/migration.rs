@@ -693,6 +693,7 @@ impl MigrationRunner {
     /// failed batch query after `up` would leave its changes unrecorded.
     fn apply_migration(&self, migration: &Migration) -> Result<(), String> {
         if crate::db::is_sql() {
+            crate::db::sql::check_migration_state(&migration.version, None)?;
             self.execute_migration(migration, "up")?;
             return crate::db::sql::record_migration(&migration.version, &migration.name);
         }
@@ -1292,6 +1293,7 @@ let db = MigrationDb();
         let target = self.connection_of(&m);
         self.run_on(Some(&target), || {
             crate::db::sql::run_migration(|| {
+                crate::db::sql::check_migration_state(&m.version, Some(&m.name))?;
                 self.execute_migration(&m, "down")?;
                 self.remove_migration_record(&m)?;
                 self.apply_migration(&m)
@@ -1316,6 +1318,7 @@ let db = MigrationDb();
         let target = self.target_of(migration);
         self.run_on(target.as_deref(), || {
             crate::db::sql::run_migration(|| {
+                crate::db::sql::check_migration_state(&migration.version, Some(&migration.name))?;
                 self.execute_migration(migration, "down")?;
                 self.remove_migration_record(migration)
             })
@@ -2166,6 +2169,24 @@ end
                 .is_ok());
                 assert!(r.migrate_redo().is_err_and(|e| e.contains("1_base.sl")));
                 assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1", "2"]));
+            });
+        }
+
+        #[test]
+        fn stale_plans_cannot_repeat_sqlite_migration_code() {
+            with_sqlite_app(&["stale"], |app| {
+                let r = runner(app);
+                write_migration(app, "1_probe.sl", "def up(db)\n  throw \"unexpected up\"\nend\ndef down(db)\n  throw \"unexpected down\"\nend\n");
+                let migrations = r.get_migrations().expect("discover");
+                let m = &migrations[0];
+                crate::db::sql::ensure_migrations_table().expect("history");
+                crate::db::sql::record_migration(&m.version, &m.name).expect("record");
+                assert!(crate::db::sql::run_migration(|| r.apply_migration(m))
+                    .is_err_and(|e| e.contains("changed concurrently")));
+                crate::db::sql::remove_migration(&m.version).expect("remove");
+                assert!(r
+                    .revert(m)
+                    .is_err_and(|e| e.contains("changed concurrently")));
             });
         }
 

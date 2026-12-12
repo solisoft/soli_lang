@@ -2,28 +2,87 @@
 
 ## [Unreleased]
 
-### Fixed
+### Database and migrations
+
+- **SQLite equality.** An integer and an equal Float now match the same documents above 2^53. Adjacent integer IDs remain distinct.
+- **Group keys.** SQLite keeps `true` separate from 1 and `false` separate from 0. A group key that conflicts with a count or aggregate alias raises instead of losing the key.
+- **Integer sums.** Native SQLite can sum the largest Int, 1 and -1 in that order. Only the final integer result must fit in an Int.
+- **Soft deletion.** SQL eager loads exclude soft-deleted related rows, including intermediate rows in through associations.
+- **Filtered includes.** A filter on an included relation now uses the database’s comparison and case rules. On SQLite, filtering for 10.0 finds a stored integer 10, as it does with `where`.
+- **SQLite and D1 aggregates.** Document sums and averages skip nonnumeric values and preserve integer inputs. Adding 9007199254740993 and -9007199254740992 gives 1 and their mean is 0.5. A sum of whole numbers stays whole, as on SoliDB: `Item.sum("qty")` returns `60`, not `60.0` (Postgres and MySQL still answer a Float), and a column holding only text sums to `nil`.
+- **Concurrent migrations.** SQLite and native PostgreSQL recheck the version and recorded name under lock before running migration code. If another process already applied or reverted the file, the second command stops and asks you to retry.
+- **Failure recovery.** SQLite and native PostgreSQL commit each migration with its history entry. Both halves of `redo` share one transaction. If the second half fails, the original schema and history survive.
+- **Tenants and connections.** SoliDB applies schema changes and records history in the selected tenant’s database. Duplicate detection and rollback use the resolved connection. SQLite recognizes aliases of the same file and different letter casing in the history table name.
+- **Rollback and status.** Versions sort numerically. Rollback checks all selected versions, names and histories before changing anything. Missing files appear in status, unreadable histories stop the command, and rollback targets must already be applied. Redo replays only the last applied file.
+- **SQLite filters.** A numeric range such as `price < 5` skips text and booleans in JSON documents, including during bulk updates and deletes. Integer comparisons distinguish 9007199254740993 from 9007199254740992.
+- **Vector search.** A filtered `.similar()` request with k above 400 now asks for at least k candidates. Filters can still reduce the final result count.
 - **Vector search writes.** Calling `update_all` or `delete_all` after `.similar()` raises before writing. Previously a search for one result could change every row.
 - **Soft-delete scopes.** SoliDB QueryBuilder bulk writes respect the soft-delete filter. Calling `only_deleted().delete_all` preserves live rows. Bulk writes through `only_deleted()` raise on models without soft deletion.
+
+### Background jobs
+
+- **Explicit schedules.** Jobs and webhooks validate `run_at` in UTC and reject a second schedule on `enqueue_in` or `enqueue_at`. An offset that pushes a date past year 9999 raises before enqueueing.
+- **Delayed jobs.** An out-of-range delay raises before enqueueing a job or webhook. It could previously run immediately.
+- **Final occurrences.** A finite schedule queues its last job before it disables itself.
 - **Job cancellation.** Once cancellation wins, `Job.retry` cannot requeue the job while its row is being removed or after a cleanup error.
-- **Formatter writes.** A failed write by `soli fmt` or `--migrate-raw-strings` leaves the original source intact, including when the filesystem runs out of space.
-- **Dependency files.** An invalid `soli.lock` stops dependency commands before they edit `soli.toml` or discard pinned versions. Each file is replaced only after its new contents have been written.
-- **Negated nil guards.** Strict checking recognizes `!s.nil? && s.upcase == "A"` as guarded, including when a formatter produced the negation.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
+- **Cron arguments.** An updated SQL schedule replaces its argument object. Passing `nil` clears the previous arguments.
+- **Missed runs.** An enqueue failure leaves the occurrence due for retry. SQL workers commit the job and schedule position together. SoliDB workers reuse the same job ID when retrying an occurrence.
+- **Large schedules.** The scheduler and `Cron.list` include entries beyond the first 500 schedules.
+- **Editing schedules.** `Cron.update` validates the expression, handler, arguments and enabled flag before saving. Updating or deleting an unknown SQL schedule raises an error.
+
+### Language and runtime
+
+- **Negated nil guards.** Strict checking recognizes `!s.nil? && s.upcase == "A"` as guarded, including when a formatter produced the negation.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
 - **Nullable expressions.** Strict mode checks nullable call results and safe navigation, honors short-circuit guards and discards a guard after reassignment on a continuing branch.
-- **Evaluation accuracy.** The grader checks the email error in context, verifies that a missing query enters the guard in `index` and checks the SSE output used in `ask`.
 - **Named arguments.** Known functions and methods check labels against declared parameters, including defaults and reordered calls. A wrong value reports `E0401` at the argument. Invalid labels report `E0405`.
 - **Typed collections.** Array mutations and indexed hash writes check declared element, key and value types through direct aliases. Untyped literals still accept heterogeneous values.
-- **Formatting explicit types.** `soli fmt` keeps `: Any` on parameters so a second strict check still sees the annotation.
 - **Nullable values.** Strict mode reports `E0406` on unguarded nullable access. A guard such as `return "" if s.nil?` allows subsequent access.
 - **Conditional returns.** Strict mode checks implicit results on both branches of a final `if` or `unless` and reports a missing result for a non-nullable return type.
 - **Literal lookups.** Strict checks catch an immediately out-of-range literal array index and a missing literal key returned directly from a hash argument.
-- **Evaluation controls.** The offline grader uses disposable databases. A comment cannot satisfy order validation. The submitted arithmetic test must detect an incorrect result.
-- **Migrations.** Versions sort numerically. Duplicate checks and rollback use the resolved connection. SoliDB migrations use the selected tenant’s database for both schema changes and history. Rollback checks every selected version and name against the relevant histories before reverting anything, even when a connection has lost its last file. History read failures stop the run. Redo replays only the last applied file after validating history. Rollback targets must be applied. Status identifies missing files. SQLite recognizes history across file aliases and table name casing. SQLite and native PostgreSQL roll back failed migrations with their history updates.
-- **Arrays and decimals.** Sums promote in input order and averages include Decimal values. Fractional Float keys stay distinct in hashes and groups. Ordering uses the exact values of Int, Decimal and Float operands. Averages sum Int and Decimal contributions before conversion to Float.
-- **Money.** Money.format and Money.allocate preserve amounts beyond 64-bit minor units. Allocation uses exact remainders and reports out-of-range calculations. Addition, subtraction and multiplication raise catchable overflow errors.
+- **Decimal ranges.** `between?` now compares Decimal receivers and bounds without converting them to Float.
+- **Float rounding.** Large positive precisions no longer wrap or turn tiny numbers into zero. Rounding 1e-30 to 32 decimal places preserves its value.
+- **Unix timestamps.** The type checker accepts Float seconds in `DateTime.from_unix`. The method discards the fractional part toward zero.
+- **Nested interpolation.** A quoted `%>` inside an interpolated expression no longer closes a view tag.
+- **Replacement limits.** The type checker accepts the optional third Int argument of `gsub` and `replace_all`.
+- **String limits.** `"abcdef".truncate(2)` returns `".."`. The suffix must fit the character limit too.
+- **Date arithmetic.** DateTime rejects out-of-range results. Adding one day to 11 April 2262 UTC could previously produce a date in 1677.
+- **Long intervals.** `Duration.between` computes signed intervals across the full DateTime range, including the 400 years from 1700 to 2100.
+- **Unix time.** `to_unix` rounds fractional seconds down. Half a second before the epoch returns -1.
+- **Named captures.** `Regex.capture` rejects group names that would overwrite the match or its byte offsets.
+- **Averages.** `avg` and `avg_by` include Decimal values and round once after division. For example, `[9007199254740993.00D, -9007199254740992.0].avg` returns 0.5. Averaging two copies of the largest finite Float stays finite.
+- **Numeric comparisons.** Int, Decimal and Float ordering uses the exact values. `between?` keeps large integer bounds distinct from nearby Floats. Fractional Float keys stay distinct in hashes and groups. Sums promote in input order.
+- **Money.** `Money.format` and `Money.allocate` preserve amounts beyond 64-bit minor units. Allocation uses exact remainders. Overflow in allocation, addition, subtraction and multiplication raises a catchable error.
+- **Date boundaries.** A boundary outside the DateTime range raises an error. For example, the end of 11 April 2262 UTC exceeds the nanosecond timestamp limit.
+- **VM cache.** Compiled modules are keyed by source path and type-checking mode. Programs with imports resolve their dependencies again on each compilation so edits take effect.
+
+### Tooling
+
+- **Formatter writes.** A failed write by `soli fmt` or `--migrate-raw-strings` leaves the original source intact, including when the filesystem runs out of space.
+- **Dependency files.** An invalid `soli.lock` stops dependency commands before they edit `soli.toml` or discard pinned versions. Each file is replaced only after its new contents have been written.
+- **Formatting explicit types.** `soli fmt` keeps `: Any` on parameters so a second strict check still sees the annotation.
+- **Test discovery.** Overlapping test targets run each file once, even when one path is absolute and another is relative.
+- **Formatting.** `soli fmt` preserves comparisons with `nil` and `null`. A hash can contain its own `nil?` key, so replacing equality with a method call could change the result.
+
+### Spreadsheets
+
+- **Empty CSV records.** A one-column row with an empty value survives a CSV export and import.
+- **Excel headers.** Duplicate column names now raise during import and when specifying export columns. Previously one cell could overwrite another.
+- **Excel identifiers.** Integers longer than 15 digits are exported as text so Excel preserves every digit.
+- **CSV headers.** CSV imports reject duplicate header names instead of overwriting one of the values.
+- **Extra cells.** A CSV row wider than its header raises an error with the row number and cell count.
+- **Export rows.** CSV and Excel exports resolve symbol keys alongside string keys and report malformed rows and duplicate column keys.
+
+### Static files
+
+- **HEAD and conditional requests.** HEAD returns the file’s headers without transferring its contents. `If-None-Match` accepts lists, weak tags and the wildcard. Disk ETags include file size and subsecond modification time.
+- **Resuming downloads.** A stale or weak `If-Range` validator requests the whole file. A suffix range larger than a nonempty file returns every byte with status 206.
+
+### Bundled reference
+
+- **SoliDB HTTP.** The bundled guide covers index recommendations and diagnostics, cursor handling, materialized view sources, recovery and the administrative drop route.
 
 ## [3.3.6] - 2026-12-11
 

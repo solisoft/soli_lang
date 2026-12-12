@@ -233,7 +233,7 @@ pub(crate) fn handle(
         ));
     }
 
-    let outcome = route(path, root, headers, query, dev_mode);
+    let outcome = route(path, root, headers, query, dev_mode, method == "HEAD");
 
     // HEAD is the same response minus the bytes. Done centrally so every
     // branch above gets it right — Content-Length is set explicitly on every
@@ -253,6 +253,7 @@ fn route(
     headers: &HeaderMap,
     query: Option<&str>,
     dev_mode: bool,
+    head: bool,
 ) -> Outcome {
     let raw = path.trim_start_matches('/');
     let decoded = urlencoding::decode(raw)
@@ -287,12 +288,13 @@ fn route(
                             headers,
                             query,
                             dev_mode,
+                            head,
                         );
                     }
                 }
                 Outcome::Response(index::page(root, &target, rel, dev_mode))
             } else {
-                serve_file(root, &target, rel, headers, query, dev_mode)
+                serve_file(root, &target, rel, headers, query, dev_mode, head)
             }
         }
         Located::Missing => {
@@ -302,14 +304,16 @@ fn route(
                     let candidate = format!("{}{}", rel, ext);
                     if let Located::Found(target) = locate(&candidate, root) {
                         if target.is_file() {
-                            return serve_file(root, &target, &candidate, headers, query, dev_mode);
+                            return serve_file(
+                                root, &target, &candidate, headers, query, dev_mode, head,
+                            );
                         }
                     }
                 }
             }
             // Only once the served root has had every chance: the extra
             // `--assets` roots, which exist for exactly the paths it misses.
-            if let Some(response) = asset_bytes(rel, assets_roots(), headers, dev_mode) {
+            if let Some(response) = asset_bytes(rel, assets_roots(), headers, head) {
                 return Outcome::Response(response);
             }
             Outcome::Response(shell::not_found(root, rel, dev_mode))
@@ -325,6 +329,7 @@ fn serve_file(
     headers: &HeaderMap,
     query: Option<&str>,
     dev_mode: bool,
+    head: bool,
 ) -> Outcome {
     let name = target
         .file_name()
@@ -351,7 +356,7 @@ fn serve_file(
         return Outcome::Response(preview::page(root, target, rel, mime, dev_mode));
     }
 
-    Outcome::Response(serve_static(target, headers, dev_mode))
+    Outcome::Response(serve_static(target, headers, head))
 }
 
 /// Look `rel` up in the extra `--assets` roots and return its bytes.
@@ -369,7 +374,7 @@ fn asset_bytes(
     rel: &str,
     roots: &[PathBuf],
     headers: &HeaderMap,
-    dev_mode: bool,
+    head: bool,
 ) -> Option<Response<ResponseBody>> {
     if rel.is_empty() {
         return None;
@@ -388,92 +393,21 @@ fn asset_bytes(
         if TEMPLATE_SUFFIXES.iter().any(|s| name.ends_with(*s)) {
             continue;
         }
-        return Some(serve_static(&target, headers, dev_mode));
+        return Some(serve_static(&target, headers, head));
     }
     None
 }
 
-/// Serve raw file bytes with MIME, ETag/304 and Range support.
-///
-/// A compact sibling of the app-mode static block in `serve::mod`: file mode
-/// has no production asset cache to consult and no `public/` sub-root, so it
-/// reads from disk and leans on the same
-/// [`server_constants`] helpers for MIME, ETag and Range parsing.
-fn serve_static(file_path: &Path, headers: &HeaderMap, dev_mode: bool) -> Response<ResponseBody> {
-    let mime_type = server_constants::get_mime_type(file_path);
-
-    let etag = std::fs::metadata(file_path)
-        .and_then(|m| m.modified())
-        .map(server_constants::generate_etag)
-        .ok();
-
-    if let Some(etag) = &etag {
-        if let Some(client) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-            if client == etag || client == format!("W/{}", etag) {
-                return finish_response(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header("ETag", etag),
-                    Bytes::new(),
-                );
-            }
-        }
-    }
-
-    let content = match std::fs::read(file_path) {
-        Ok(c) => c,
-        Err(_) => {
-            return finish_response(
-                Response::builder()
-                    .status(StatusCode::INTERNAL_SERVER_ERROR)
-                    .header("Content-Type", "text/plain; charset=utf-8"),
-                Bytes::from_static(b"Could not read file"),
-            )
-        }
-    };
-    let total = content.len() as u64;
-
-    if let Some(range) = headers.get("range").and_then(|v| v.to_str().ok()) {
-        return match server_constants::parse_range_header(range, total) {
-            Some((start, end)) => {
-                let slice = &content[start as usize..=(end as usize).min(content.len() - 1)];
-                finish_response(
-                    Response::builder()
-                        .status(StatusCode::PARTIAL_CONTENT)
-                        .header("Content-Type", mime_type)
-                        .header(
-                            "Content-Range",
-                            format!("bytes {}-{}/{}", start, end, total),
-                        )
-                        .header("Content-Length", (end - start + 1).to_string())
-                        .header("Accept-Ranges", "bytes"),
-                    Bytes::copy_from_slice(slice),
-                )
-            }
-            None => finish_response(
-                Response::builder()
-                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                    .header("Content-Range", format!("bytes */{}", total)),
-                Bytes::new(),
-            ),
-        };
-    }
-
-    let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", mime_type)
-        .header("Content-Length", total.to_string())
-        .header("Accept-Ranges", "bytes");
-    if let Some(etag) = etag {
-        builder = builder.header("ETag", etag);
-        // No immutable max-age here: file mode serves a directory the operator
-        // is actively editing, and the URLs carry no content hash. ETag gives
-        // the bandwidth win without pinning a stale copy in the browser.
-        if !dev_mode {
-            builder = builder.header("Cache-Control", "public, max-age=0, must-revalidate");
-        }
-    }
-    finish_response(builder, Bytes::from(content))
+// Directory URLs can be edited in place. Always revalidate before reuse.
+fn serve_static(path: &Path, headers: &HeaderMap, head: bool) -> Response<ResponseBody> {
+    super::static_files::serve_static_disk(
+        path,
+        server_constants::get_mime_type(path),
+        headers,
+        head,
+        false,
+        "public, max-age=0, must-revalidate",
+    )
 }
 
 fn forbidden() -> Response<ResponseBody> {

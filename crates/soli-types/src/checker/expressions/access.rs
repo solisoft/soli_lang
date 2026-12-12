@@ -1274,6 +1274,15 @@ mod optional_arg_builtin_tests {
     }
 
     #[test]
+    fn replacement_limits_and_unix_seconds_are_typed() {
+        accepts(r#"print("aaa".gsub("a", "b", 2))"#);
+        accepts(r#"print("aaa".replace_all("a", "b", 2))"#);
+        refuses(r#"print("aaa".gsub("a", "b", "two"))"#);
+        accepts("print(DateTime.from_unix(1.5))");
+        refuses(r#"print(DateTime.from_unix("one"))"#);
+    }
+
+    #[test]
     fn to_i_with_a_radix_or_empty_parens_still_type_checks() {
         accepts("print(\"ff\".to_i(16) + 1)\n");
         accepts("print(\"12\".to_i() + 1)\n");

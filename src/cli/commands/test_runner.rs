@@ -692,12 +692,7 @@ pub fn run_test(
             );
         }
     }
-    // De-duplicate in case overlapping paths were passed (e.g. `tests/` and
-    // `tests/foo_spec.sl`). Preserve discovery order.
-    {
-        let mut seen = std::collections::HashSet::new();
-        test_files.retain(|p| seen.insert(p.clone()));
-    }
+    deduplicate_test_files(&mut test_files);
 
     // Browser specs are opt-in. Without `--browser` they are set aside rather
     // than run: they need a browser installed and cost seconds each, and a
@@ -3297,6 +3292,12 @@ pub fn collect_test_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+// Preserve the first spelling for reports, using the resolved path for identity.
+fn deduplicate_test_files(files: &mut Vec<PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    files.retain(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone())));
+}
+
 /// Whether a spec drives a browser, and so needs `--browser`.
 ///
 /// The marker is a `browser` directory anywhere in the path, which covers both
@@ -3915,6 +3916,16 @@ mod tests {
         std::fs::write(root.join("tests/browser/home_spec.sl"), "").unwrap();
         std::fs::write(root.join("tests/unit_spec.sl"), "").unwrap();
         dir
+    }
+
+    #[test]
+    fn overlapping_test_targets_preserve_the_first_path() -> std::io::Result<()> {
+        let path = std::env::current_dir()?;
+        let relative = std::path::PathBuf::from("./Cargo.toml");
+        let mut files = vec![relative.clone(), path.join("Cargo.toml")];
+        super::deduplicate_test_files(&mut files);
+        assert_eq!(files, vec![relative]);
+        Ok(())
     }
 
     /// The regression. `is_browser_spec` recognises a browser spec by a path

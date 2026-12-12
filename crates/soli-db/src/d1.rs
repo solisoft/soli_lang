@@ -703,14 +703,21 @@ pub fn group_by(
             names.extend(aggs.iter().map(|a| a.alias.clone()));
         }
         let rows = exec("group_by", &compiled.sql, &compiled.params)?;
-        Ok(rows
-            .rows
+        rows.rows
             .into_iter()
             .map(|row| {
-                let map = names.iter().cloned().zip(row).collect();
-                serde_json::Value::Object(map)
+                let mut map = serde_json::Map::new();
+                for (i, (name, value)) in names.iter().cloned().zip(row).enumerate() {
+                    let value = if i < group_fields.len() {
+                        super::sql_compile::decode_sqlite_group_key(&name, value)?
+                    } else {
+                        value
+                    };
+                    map.insert(name, value);
+                }
+                Ok(serde_json::Value::Object(map))
             })
-            .collect())
+            .collect()
     })
 }
 

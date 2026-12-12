@@ -36,6 +36,15 @@ pub(crate) fn compare_decimal_float(
     if d.is_zero() {
         return 0.0_f64.partial_cmp(&f);
     }
+    let (significand, shift) = finite_float_parts(f);
+    let left = BigInt::from(d.mantissa()) << (-shift).max(0) as usize;
+    let right = (BigInt::from(significand) * 10_i128.pow(d.scale())) << shift.max(0) as usize;
+    Some(left.cmp(&right))
+}
+
+/// Exact signed significand and binary exponent, including subnormal values.
+pub(crate) fn finite_float_parts(f: f64) -> (i64, i32) {
+    debug_assert!(f.is_finite());
     let bits = f.to_bits();
     let exponent = ((bits >> 52) & 0x7ff) as i32;
     let mut significand = (bits & ((1 << 52) - 1)) as i64;
@@ -45,11 +54,9 @@ pub(crate) fn compare_decimal_float(
     if f.is_sign_negative() {
         significand = -significand;
     }
-    // f = significand * 2^shift, d = mantissa / 10^scale.
+    // f = significand * 2^shift.
     let shift = exponent.max(1) - 1023 - 52;
-    let left = BigInt::from(d.mantissa()) << (-shift).max(0) as usize;
-    let right = (BigInt::from(significand) * 10_i128.pow(d.scale())) << shift.max(0) as usize;
-    Some(left.cmp(&right))
+    (significand, shift)
 }
 
 /// An ordering operator, as [`Interpreter::compare_ordered`] applies it.

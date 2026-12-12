@@ -425,13 +425,13 @@ pub fn get_mime_type(file_path: &Path) -> &'static str {
         .unwrap_or("application/octet-stream")
 }
 
-/// Generate an ETag from a file's modification time.
-pub fn generate_etag(modified: SystemTime) -> String {
-    let secs = modified
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    format!("\"{:x}\"", secs)
+/// Include the entire available timestamp and length without reading the file.
+pub fn generate_etag(modified: SystemTime, size: u64) -> String {
+    let nanos = match modified.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    };
+    format!("\"{nanos:x}-{size:x}\"")
 }
 
 /// Check if a file extension is tracked for hot reload.
@@ -452,10 +452,10 @@ pub fn parse_range_header(range_header: &str, file_size: u64) -> Option<(u64, u6
     if start_str.is_empty() {
         // Suffix range: "bytes=-500" means last 500 bytes
         let suffix_len: u64 = end_str.parse().ok()?;
-        if suffix_len == 0 || suffix_len > file_size {
+        if suffix_len == 0 || file_size == 0 {
             return None;
         }
-        Some((file_size - suffix_len, file_size - 1))
+        Some((file_size.saturating_sub(suffix_len), file_size - 1))
     } else {
         let start: u64 = start_str.parse().ok()?;
         if start >= file_size {
@@ -863,22 +863,27 @@ mod tests {
     // ---------- generate_etag ----------
 
     #[test]
-    fn etag_is_quoted_hex_seconds_since_epoch() {
-        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(0xDEAD);
-        assert_eq!(generate_etag(t), "\"dead\"");
+    fn etag_includes_subseconds() {
+        let t = SystemTime::UNIX_EPOCH;
+        assert_ne!(
+            generate_etag(t, 1),
+            generate_etag(t + Duration::from_nanos(1), 1)
+        );
     }
 
     #[test]
-    fn etag_for_unix_epoch_is_zero() {
-        assert_eq!(generate_etag(SystemTime::UNIX_EPOCH), "\"0\"");
+    fn etag_includes_size() {
+        let t = SystemTime::UNIX_EPOCH;
+        assert_ne!(generate_etag(t, 1), generate_etag(t, 2));
     }
 
     #[test]
-    fn etag_pre_epoch_falls_back_to_zero() {
-        // Times before UNIX_EPOCH yield Err from duration_since; the
-        // function uses unwrap_or_default → 0 secs → "0".
-        let pre = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
-        assert_eq!(generate_etag(pre), "\"0\"");
+    fn etag_preserves_pre_epoch_times() {
+        let t = SystemTime::UNIX_EPOCH;
+        assert_ne!(
+            generate_etag(t, 1),
+            generate_etag(t - Duration::from_secs(1), 1)
+        );
     }
 
     // ---------- extension predicates ----------
@@ -928,9 +933,9 @@ mod tests {
     }
 
     #[test]
-    fn range_suffix_larger_than_file_is_unsatisfiable() {
-        // Prevents underflow on file_size - suffix_len.
-        assert!(parse_range_header("bytes=-2000", 1000).is_none());
+    fn range_suffix_larger_than_file_returns_the_whole_file() {
+        assert_eq!(parse_range_header("bytes=-2000", 1000), Some((0, 999)));
+        assert_eq!(parse_range_header("bytes=-1", 0), None);
     }
 
     #[test]

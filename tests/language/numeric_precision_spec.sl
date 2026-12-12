@@ -1,4 +1,17 @@
 describe("Numeric precision") do
+  test("between? compares decimal receivers and bounds without rounding") do
+    assert_eq(9007199254740993.00D.between?(0, 9007199254740992), false)
+    assert_eq(9007199254740992.between?(9007199254740993.00D, 9007199254740994), false)
+  end
+
+  test("round preserves tiny values and never wraps the requested precision") do
+    tiny = 0.000000000000000000000000000001
+    assert(tiny > 0)
+    assert(tiny.round(32) == tiny)
+    assert_eq(1.25.round(4294967296), 1.25)
+    assert_eq(1.25.round(-4294967296), 0.0)
+  end
+
   test("sum_by keeps decimals and skips missing or non-numeric fields") do
     rows = [{"n": 1.25D}, {"n": 2.75D}, {"n": 1}, {}, {"n": "other"}]
     assert_eq(rows.sum_by("n"), 5.00D)
@@ -134,5 +147,26 @@ describe("Numeric ordering and means") do
     assert_eq([{"n": a}, {"n": b}].avg_by("n"), 0.5)
     assert_eq([9007199254740993, b].avg, 0.5)
     assert_eq([1.23D, 4.567D, -1.23D, -4.567D].avg, 0.0)
+  end
+
+  test("between? preserves integer precision for mixed bounds") do
+    high = 9007199254740993
+    low = 9007199254740992.0
+    assert(!high.between?(0, low))
+    assert(!low.between?(high, high))
+    assert(high.between?(low, high))
+  end
+
+  test("mixed averages only round after cancellation") do
+    assert_eq([9007199254740993.00D, -9007199254740992.0].avg, 0.5)
+    assert_eq([9007199254740992, -9007199254740992.0, 1].avg, 1.0 / 3)
+    huge = "1e308".to_f
+    assert_eq([huge, huge].avg, huge)
+  end
+
+  test("an unrepresentable DateTime boundary raises") do
+    assert_raises("outside the representable range") do
+      DateTime.parse("2262-04-11T12:00:00Z").end_of_day
+    end
   end
 end

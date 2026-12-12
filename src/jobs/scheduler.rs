@@ -85,6 +85,12 @@ pub fn next_due_unix() -> Option<i64> {
 /// Validate a cron expression and return the next firing time after `after`
 /// (Unix seconds), as an ISO-8601 UTC string.
 pub fn next_run_after(expression: &str, after_unix: i64) -> Result<String, String> {
+    occurrence_after(expression, after_unix)?
+        .ok_or_else(|| format!("cron expression {expression:?} has no future occurrence"))
+}
+
+// A valid finite schedule can end immediately after the slot being fired.
+fn occurrence_after(expression: &str, after_unix: i64) -> Result<Option<String>, String> {
     let schedule = cron::Schedule::from_str(expression).map_err(|e| {
         format!(
             "invalid cron expression {expression:?}: {e}. Soli uses six fields \
@@ -95,11 +101,10 @@ pub fn next_run_after(expression: &str, after_unix: i64) -> Result<String, Strin
     })?;
     let after = chrono::DateTime::<chrono::Utc>::from_timestamp(after_unix, 0)
         .ok_or_else(|| "cron: timestamp out of range".to_string())?;
-    let next = schedule
+    Ok(schedule
         .after(&after)
         .next()
-        .ok_or_else(|| format!("cron expression {expression:?} has no future occurrence"))?;
-    Ok(next.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .map(|next| next.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
 }
 
 /// Validate an expression without computing a schedule position.
@@ -166,7 +171,7 @@ pub fn tick() -> Result<usize, String> {
         // Advance from the slot we are firing, not from "now" — otherwise a
         // slow tick would skip intervening occurrences of a fast schedule.
         let anchor = parse_iso(next_run_at).unwrap_or_else(super::unix_now);
-        let following = match next_run_after(expression, anchor) {
+        let following = match occurrence_after(expression, anchor) {
             Ok(next) => next,
             Err(e) => {
                 // The row stays due and cannot advance. Keep reading every tick
@@ -181,22 +186,17 @@ pub fn tick() -> Result<usize, String> {
         // Record the advanced position before the CAS, not after: losing the
         // race means another process moved this row to the same slot, and
         // skipping it here would let us sleep past that occurrence.
-        if let Some(at) = parse_iso(&following) {
-            earliest = Some(earliest.map_or(at, |e: i64| e.min(at)));
+        let patch = if let Some(following) = following {
+            if let Some(at) = parse_iso(&following) {
+                earliest = Some(earliest.map_or(at, |e: i64| e.min(at)));
+            } else {
+                certain = false;
+            }
+            serde_json::json!({"last_run_at": now, "next_run_at": following})
         } else {
-            certain = false;
-        }
-
-        // Claim the slot: only the process whose CAS lands enqueues the job.
-        let patch = serde_json::json!({
-            "last_run_at": now,
-            "next_run_at": following,
-        });
-        let won = claim_slot(name, next_run_at, patch)?;
-        if !won {
-            continue;
-        }
-
+            // Clear the CAS position as well as disabling the schedule.
+            serde_json::json!({"last_run_at": now, "next_run_at": null, "enabled": false})
+        };
         let args = row.get("args").cloned().unwrap_or(serde_json::json!({}));
         let mut job = JobDoc::new(handler, args, &super::config().default_queue, now.clone());
         job.cron_name = Some(name.to_string());
@@ -204,8 +204,9 @@ pub fn tick() -> Result<usize, String> {
         // would otherwise overlap the next, on another worker or process,
         // and the older one could write its result over the newer.
         job.concurrency_key = Some(format!("cron:{name}"));
-        store::enqueue(&job)?;
-        fired += 1;
+        if fire_slot(name, next_run_at, patch, job)? {
+            fired += 1;
+        }
     }
 
     set_cron_due(match (certain, earliest) {
@@ -217,14 +218,15 @@ pub fn tick() -> Result<usize, String> {
     Ok(fired)
 }
 
-/// Compare-and-swap one cron row's schedule position.
-fn claim_slot(
+/// Persist one job per occurrence, even if a worker retries after a crash.
+fn fire_slot(
     name: &str,
     expected_next_run_at: &str,
     patch: serde_json::Value,
+    mut job: JobDoc,
 ) -> Result<bool, String> {
     if db::is_sql() {
-        return db::sql::claim_cron_slot(name, expected_next_run_at, patch);
+        return store::fire_sql_slot(name, expected_next_run_at, patch, &job);
     }
     // SoliDB: If-Match CAS on the row's _rev. A mismatch means another process
     // updated the row first, i.e. it won this slot.
@@ -235,6 +237,24 @@ fn claim_slot(
     // moved, someone else fired this slot.
     if current.get("next_run_at").and_then(|v| v.as_str()) != Some(expected_next_run_at) {
         return Ok(false);
+    }
+    if current.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+        return Ok(false);
+    }
+    // SoliDB's HTTP CAS covers a single document. Insert first with a
+    // stable key so competing pollers and retries cannot reset a running job.
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!("{name}\0{expected_next_run_at}"));
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    job.key = uuid::Uuid::from_bytes(bytes).to_string();
+    match crud::exec_insert_new(super::JOBS_COLLECTION, &job.key, job.to_json()?) {
+        Ok(_) => super::wake::notify(),
+        Err(e) => {
+            if store::get(&job.key)?.and_then(|j| j.cron_name).as_deref() != Some(name) {
+                return Err(e);
+            }
+        }
     }
     let Some(rev) = current.get("_rev").and_then(|v| v.as_str()) else {
         // No _rev to guard with — fall back to a plain update. Single-process

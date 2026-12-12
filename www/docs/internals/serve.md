@@ -325,7 +325,7 @@ crates and still block.
 
 `src/serve/files/` — `soli serve ./notes` when the folder is not an MVC app.
 
-- Disk files + MIME + Range + ETag
+- The app and directory servers share a static file responder. HEAD skips the body. Disk ETags include size and subsecond modification time. If-None-Match handles weak tags, lists and the wildcard. If-Range requires the current strong ETag to return a partial response. An oversized suffix selects the entire nonempty file.
 - `.md` → HTML (`files/markdown.rs`)
 - `.slv` / `.erb` via the template engine
 - Generated folder indexes

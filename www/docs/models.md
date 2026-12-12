@@ -377,6 +377,8 @@ Postgres and MySQL, not on SQLite, D1 or SoliDB; `gt` / `lt` between a number an
 text that is not one matches nothing on SQLite and MySQL, orders by type on
 SoliDB, and is an error on Postgres. Store a field as one type if you filter on it.
 
+On SQLite document tables, numeric range filters only match JSON numbers. Strings, including quoted digits, and booleans are skipped. Integer comparisons retain 64-bit precision. SQLite document sums and averages skip nonnumeric cells and keep integer inputs at their original precision. SQLite compares large integers numerically with equal Floats and groups booleans separately from 0 and 1. Native SQLite uses a wider accumulator for integer sums and checks the final result against the Int range. Group keys and aggregate aliases must be distinct. To group by a field named `n`, choose a count alias with `.group_by("n").aggregate({"rows": ["count"]})`.
+
 **`ne` and a missing field.** `{ "v": { "ne": 10 } }` keeps the documents that have
 no `v` on SoliDB; on SQL they compare as `NULL` and are left out.
 
@@ -2095,6 +2097,8 @@ print(User.includes("posts", "published = @p", { "p": true }).to_query)
 # => ... LET _rel_posts = (FOR rel IN posts FILTER rel.user_id == doc._key AND rel.published == @p RETURN rel) ...
 ```
 
+SQL adapters evaluate hash filters on the related rows in the database, using the same numeric comparisons and collation as a direct query. Read the loaded collection with `user["posts"]`. The accessor `user.posts` starts a new query.
+
 A hash filter here is about the **related** record: `{"published": true}` tests the post, on SoliDB as on SQL (it used to test the parent on a `join`, and to be ignored by a SoliDB `includes`). Its bind values live apart from those of `.where`, so the same field on both sides keeps both values. Values that arrived with the request cannot act as operators (`{"ne": null}`), including inside an `or` / `and` group. `fields` takes field names only — each is validated like a `select` column, and anything else raises.
 
 When a hash filter on `includes` is evaluated in memory, `like` / `ilike` use a
@@ -2849,7 +2853,7 @@ Article.similar("q", "embedding", 5, { "exact": true })  # force exact client-si
 ```
 
 ANN results are approximate, and chained `where` filters are applied *after*
-candidate selection (4×k candidates, capped at 400) — so fewer than `k` rows
+candidate selection (4×k candidates, capped at 400 unless k itself is larger) — so fewer than `k` rows
 may return. Without a `vector_index` declaration, `.similar()` keeps the
 historical client-side path, unchanged. Full details, plus **fulltext**
 (`Model.search`, `_search_score`) and **geo** (`near` / `within`,
@@ -3065,12 +3069,7 @@ deleted = Post.only_deleted().all
 `Post.with_deleted` without parentheses is the function itself, not a query:
 `.all` on it raises `Cannot access property 'all' on Function`.
 
-> **Current limitation:** the soft-delete filter is applied to the rows of a
-> built query — `Post.where(...).all`, `Post.order(...).all`,
-> `Post.limit(...).all`, `Post.where(...).first`. A bare `Post.all`, every `.count` (with or
-> without `where`), and `find_by` still include soft-deleted rows. Until
-> that is fixed, filter explicitly where it matters:
-> `Post.where("doc.deleted_at == null").count`.
+On SQLite, `all`, `count` and SQL eager loads exclude soft-deleted records by default. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
 
 Interactions with other features: a soft `delete()` **does not run
 [`dependent:` cascades](#cascade-deletes)** (children survive, so `restore()`

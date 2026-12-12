@@ -153,6 +153,29 @@ pub fn has_active_tx() -> bool {
     active
 }
 
+/// Repeat discovery under the migration transaction's lock. A concurrent
+/// runner may have changed the history while this process was waiting.
+pub fn check_migration_state(version: &str, expected: Option<&str>) -> Result<(), String> {
+    if !has_active_tx() {
+        return Ok(());
+    }
+    let changed = match active_adapter()? {
+        #[cfg(feature = "postgres")]
+        Adapter::Postgres if !super::hyperdrive::routes() => {
+            super::postgres::migration_name(version)?.as_deref() != expected
+        }
+        #[cfg(feature = "sqlite")]
+        Adapter::Sqlite => super::sqlite::migration_name(version)?.as_deref() != expected,
+        _ => false,
+    };
+    if changed {
+        return Err(format!(
+            "Migration {version} changed concurrently (expected record {expected:?}). Retry the migration command."
+        ));
+    }
+    Ok(())
+}
+
 /// Keep schema changes and the corresponding history write together on
 /// backends with transactional DDL. MySQL DDL implicitly commits. Edge
 /// adapters do not provide a session spanning arbitrary migration code.

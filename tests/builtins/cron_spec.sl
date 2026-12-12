@@ -124,6 +124,17 @@ describe("Cron schedules") do
     assert_null(find_schedule(SCHEDULE_NAME))
   end
 
+  test("invalid edits leave the schedule intact") do
+    Cron.schedule(SCHEDULE_NAME, Cron.daily_at("03:00"), "ReportJob", {})
+    assert_raises("expects String") do
+      Cron.update(SCHEDULE_NAME, {"cron_expression": 123})
+    end
+    assert_raises("has no option") do
+      Cron.update(SCHEDULE_NAME, {"next_run_at": "bad"})
+    end
+    assert_eq(find_schedule(SCHEDULE_NAME)["cron_expression"], "0 0 3 * * *")
+  end
+
   test("schedule is an upsert keyed by name") do
     Cron.schedule(SCHEDULE_NAME, Cron.daily_at("03:00"), "ReportJob", {})
     Cron.schedule(SCHEDULE_NAME, Cron.daily_at("04:00"), "ReportJob", {})

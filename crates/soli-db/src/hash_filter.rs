@@ -539,9 +539,11 @@ pub fn compile_doc_pred_on(
             if values.is_empty() {
                 return Ok("1 = 0".into());
             }
-            let extract = match table {
-                Some(t) => d.json_text_on(t, field),
-                None => d.json_text(field),
+            let extract = match (table, field.as_str()) {
+                (None, "_key") => "_key".to_string(),
+                (Some(t), "_key") => format!("{t}._key"),
+                (Some(t), _) => d.json_text_on(t, field),
+                (None, _) => d.json_text(field),
             };
             // An IN list must agree with `eq` value by value, and the two extracts
             // are not interchangeable: a string compares on the TEXT extract
@@ -638,6 +640,12 @@ pub fn compile_doc_pred_on(
                     // which is what makes that the useful default.
                     if value.is_string() {
                         return Ok(format!("{text} {} {ph}", op.sql()));
+                    }
+                    if matches!(d, super::sql_compile::Dialect::Sqlite) {
+                        // ->> retains i64 precision. CAST AS REAL both rounds
+                        // integers and coerces arbitrary strings to zero.
+                        let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
+                        return Ok(format!("(json_type({doc}, '$.{field}') IN ('integer','real') AND {text} {} {ph})", op.sql()));
                     }
                     let num = match table {
                         Some(t) => d.json_num_on(&format!("{t}.doc"), field),

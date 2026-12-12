@@ -693,6 +693,8 @@ end)
 
 ## Running Tests
 
+Overlapping paths run each file once. For example, `soli test tests ./tests/users_spec.sl` counts the users spec once even when both paths select it.
+
 ```bash
 # Run all tests
 soli test

@@ -107,7 +107,7 @@ Article.similar("q", "embedding", 5, { "exact": true })</code></pre>
         <h4 class="text-lg font-semibold text-amber-400 mb-2">ANN honesty notes</h4>
         <ul class="text-amber-200/80 text-sm space-y-2">
             <li>HNSW results are <strong>approximate</strong> &mdash; ordering can differ from exact cosine similarity, especially among close scores.</li>
-            <li>With chained filters, the database returns ANN <em>candidates</em> first (4&times;k, capped at 400) and your filters are applied <strong>after</strong> candidate selection &mdash; so fewer than <code>k</code> rows may come back.</li>
+            <li>With chained filters, the database returns ANN <em>candidates</em> first (4&times;k, capped at 400 unless k itself is larger) and your filters are applied <strong>after</strong> candidate selection &mdash; so fewer than <code>k</code> rows may come back.</li>
             <li><code>{ "exact": true }</code> is the escape hatch: exact client-side cosine over the filtered rows, at fetch-everything cost.</li>
             <li>Raw-SDBQL equivalent with a <strong>server-side</strong> metadata filter (applied after ANN candidate selection): <code>VECTOR_SEARCH(coll, index, @vec, k, { filter: { tenant: "acme" }, overfetch: 4 })</code> via <code>db.query(...)</code> &mdash; returns <code>{ doc, score }</code> rows.</li>
         </ul>

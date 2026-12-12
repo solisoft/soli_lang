@@ -117,3 +117,14 @@ describe("Regex.escape") do
     assert_not(Regex.matches(pattern, "11=2"))
   end
 end
+
+describe("Regex capture metadata") do
+  test("a named group cannot replace match metadata") do
+    ["start", "end", "match"].each do |name|
+      assert_raises("reserved capture name") do
+        Regex.capture("(?P<#{name}>[0-9]+)", "ab12")
+      end
+    end
+    assert_eq(Regex.find("X", "éX")["start"], 2)
+  end
+end

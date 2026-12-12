@@ -185,7 +185,7 @@ adapter); an app that changes adapter reads these:
 
 | | SoliDB | SQL document tables |
 |---|---|---|
-| `sum`, and the sums of `group_by` / `aggregate` | `60`: whole sums stay whole | `60.0`: floats |
+| `sum`, and the sums of `group_by` / `aggregate` | `60`: whole sums stay whole | `60` on SQLite and D1, `60.0` (floats) on Postgres and MySQL; text skipped, `nil` when nothing numeric is left (`0.0` on MySQL) |
 | `group_by` on a number | `10` | `10` on SQLite and D1, `"10"` on Postgres and MySQL |
 | `{ "v": { "ne": x } }` | keeps the rows without `v` | leaves them out |
 | `update` / `save(hash)` with a nested object or `nil` | merges one level, stores the `nil` | merges recursively, removes the key |

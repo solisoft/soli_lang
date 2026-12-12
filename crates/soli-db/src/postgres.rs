@@ -1188,6 +1188,21 @@ pub fn ensure_migrations_table() -> Result<(), String> {
     })
 }
 
+pub(crate) fn migration_name(version: &str) -> Result<Option<String>, String> {
+    with_conn(|client| {
+        client
+            .batch_execute("LOCK TABLE _migrations IN SHARE ROW EXCLUSIVE MODE")
+            .map_err(|e| pg_error("postgres lock migrations", &e))?;
+        client
+            .query_opt(
+                "SELECT name FROM _migrations WHERE version = $1",
+                &[&version],
+            )
+            .map(|row| row.map(|r| r.get(0)))
+            .map_err(|e| pg_error("postgres check migration", &e))
+    })
+}
+
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
     // Rollback scans configured connections even when they have no files.
     // Reading their history must not install a migrations table.

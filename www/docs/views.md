@@ -18,6 +18,8 @@ SoliLang uses ERB-style templates. Tag types:
 
 > `<%== expr %>` was removed (SEC-023). It decoded HTML entities and emitted the result raw, which silently re-created `<script>` from `&lt;script&gt;` whenever a value had been round-tripped through escape-encoded storage. Use `<%= html_unescape(expr) %>` for entity-decoded but escaped output, or `<%- expr %>` for trusted raw HTML.
 
+A closing delimiter inside a quoted string stays in the expression. This also works for a string nested inside interpolation. For example, `<%= "100%>" %>` prints the text with normal HTML escaping.
+
 ### Output Variables
 
 ```erb

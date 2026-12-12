@@ -48,7 +48,7 @@ deleted = Post.only_deleted().all</code></pre>
             <strong>How it works:</strong> When <code>soft_delete</code> is declared, calling <code>.delete</code> on an instance sets a <code>deleted_at</code> timestamp instead of removing the document. Queries filter out soft-deleted records unless you explicitly opt in with <code>with_deleted()</code> or <code>only_deleted()</code> &mdash; with the parentheses: <code>Post.with_deleted</code> alone is the function, and <code>.all</code> on it raises.
         </p>
         <p class="text-amber-300 text-sm mt-2">
-            <strong>Current limitation:</strong> the filter is applied to the rows of a built query &mdash; <code>Post.where(...).all</code>, <code>Post.order(...).all</code>, <code>Post.limit(...).all</code>, <code>Post.where(...).first</code>. A bare <code>Post.all</code>, every <code>.count</code> (with or without <code>where</code>), and <code>find_by</code> still include soft-deleted rows. Until that is fixed, filter explicitly where it matters: <code>Post.where("doc.deleted_at == null").count</code>.
+            SQLite excludes soft-deleted rows from <code>all</code>, <code>count</code> and eager loads by default. A direct <code>find_by</code> can still return a deleted record. Use <code>where(...).first</code> for a scoped lookup.
         </p>
     </div>
 

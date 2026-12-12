@@ -328,19 +328,66 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 chars.next(); // consume '-'
             }
 
-            // Read until closing %>
+            // A delimiter inside a quoted expression belongs to the string.
+            // Template comments and trailing code comments can contain
+            // unmatched apostrophes, and still close at the next delimiter.
+            // Suspend the enclosing quote while lexing #{...}. Braces in
+            // nested hashes must balance before resuming the outer string.
+            let mut interpolation = Vec::new();
+            let mut quote = None;
+            let mut escaped = false;
+            let mut line_comment = false;
             let mut tag_content = String::new();
             loop {
                 match chars.next() {
-                    Some('%') if chars.peek() == Some(&'>') => {
+                    Some('%')
+                        if quote.is_none()
+                            && interpolation.is_empty()
+                            && chars.peek() == Some(&'>') =>
+                    {
                         chars.next(); // consume '>'
                         break;
                     }
                     Some('\n') => {
                         current_line += 1;
+                        line_comment = false;
+                        escaped = false;
                         tag_content.push('\n');
                     }
-                    Some(ch) => tag_content.push(ch),
+                    Some(ch) => {
+                        if !is_comment && !line_comment {
+                            if escaped {
+                                escaped = false;
+                            } else if let Some(q) = quote {
+                                if ch == '\\' {
+                                    escaped = true;
+                                } else if ch == '#' && chars.peek() == Some(&'{') {
+                                    chars.next();
+                                    tag_content.push_str("#{");
+                                    interpolation.push((q, 1usize));
+                                    quote = None;
+                                    continue;
+                                } else if ch == q {
+                                    quote = None;
+                                }
+                            } else if matches!(ch, '\'' | '"') {
+                                quote = Some(ch);
+                            } else if ch == '#' {
+                                line_comment = true;
+                            } else if let Some((q, depth)) = interpolation.last_mut() {
+                                if ch == '{' {
+                                    *depth += 1;
+                                } else if ch == '}' {
+                                    *depth -= 1;
+                                    if *depth == 0 {
+                                        quote = Some(*q);
+                                        interpolation.pop();
+                                    }
+                                }
+                            }
+                        }
+                        tag_content.push(ch);
+                    }
                     None => return Err(format!("Unclosed template tag at line {}", tag_line)),
                 }
             }
@@ -1704,6 +1751,23 @@ mod tests {
             "<% end %>".repeat(40)
         );
         parse_template(&source).expect("40-deep block nesting parses");
+    }
+
+    #[test]
+    fn quoted_tag_delimiters_are_literal() -> Result<(), String> {
+        for expr in [
+            r##""A#{ "100%>" }B""##,
+            r##""#{ {"x": "a%>b"}["x"] }%>""##,
+            r#""100%>""#,
+            r#"'a%>b'"#,
+            r#""a\"%>b""#,
+        ] {
+            let src = format!("<%= {expr} %>");
+            assert_eq!(tokenize(&src)?, vec![Token::OutputEscaped(expr.into(), 1)]);
+            assert!(parse_template(&src).is_ok());
+        }
+        parse_template("<%# don't %><%= 1 %>")?;
+        Ok(())
     }
 
     #[test]

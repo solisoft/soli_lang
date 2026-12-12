@@ -64,11 +64,10 @@ fn with_scratch(write: impl FnOnce(&mut Vec<u8>) -> Result<(), String>) -> Resul
     let result = write(&mut out);
     // SAFETY: every byte written is ASCII punctuation, ASCII digits, an escape
     // sequence, or a whole run copied from a `&str` — so the buffer is UTF-8.
-    let text = result.map(|()| unsafe { String::from_utf8_unchecked(out.as_slice().to_vec()) });
-    if out.capacity() > SCRATCH_KEEP {
-        out = Vec::new();
+    let text = result.map(|()| unsafe { String::from_utf8_unchecked(out.to_vec()) });
+    if out.capacity() <= SCRATCH_KEEP {
+        SCRATCH.with(|cell| cell.set(out));
     }
-    SCRATCH.with(|cell| cell.set(out));
     text
 }
 

@@ -306,6 +306,22 @@ mod tests {
         crate::template::vm_template::tests::render_nodes_on_view_vm(nodes, data)
     }
 
+    #[test]
+    fn nested_delimiters_render_in_simple_and_loop_views() -> Result<(), String> {
+        let data = make_hash(vec![]);
+        let tag = r##"<%- "A#{ "100%>" }B" %>"##;
+        for (src, expected) in [
+            (tag.to_owned(), "A100%>B"),
+            (
+                format!("<% for i in [1, 2] %>{tag}<% end %>"),
+                "A100%>BA100%>B",
+            ),
+        ] {
+            assert_eq!(render_nodes(&parse_template(&src)?, &data, None)?, expected);
+        }
+        Ok(())
+    }
+
     fn make_hash(pairs: Vec<(&str, Value)>) -> Value {
         let hash: HashPairs = pairs
             .into_iter()

@@ -58,41 +58,6 @@ use std::rc::Rc;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{Class, NativeFunction, Value};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn controller_class() -> Rc<Class> {
-        let mut env = Environment::new();
-        register_controller_class(&mut env);
-        match env.get("Controller").unwrap() {
-            Value::Class(c) => c,
-            _ => panic!("Controller should be registered as a Class"),
-        }
-    }
-
-    // `this.before_action(:show) = fn(...)` is parsed as a call to `before_action`.
-    // At class-definition time we need the static method to exist on Controller so
-    // the call doesn't blow up with "Cannot access property 'before_action'".
-    // Actual hook registration happens via the registry's textual scan.
-    #[test]
-    fn controller_exposes_noop_before_action_and_after_action() {
-        let class = controller_class();
-        assert!(
-            class.native_static_methods.contains_key("before_action"),
-            "Controller must expose a static before_action so the filtered-hook DSL call resolves"
-        );
-        assert!(
-            class.native_static_methods.contains_key("after_action"),
-            "Controller must expose a static after_action for symmetry with before_action"
-        );
-        let f = class.native_static_methods.get("before_action").unwrap();
-        // No-op: returns Null regardless of arity so `before_action(:a, :b, handler)` is safe.
-        let result = (f.func)(&[Value::Null, Value::Int(1)]).unwrap();
-        assert!(matches!(result, Value::Null));
-    }
-}
-
 /// Register all controller built-ins in the environment.
 pub fn register_controller_builtins(env: &mut Environment) {
     register_controller_class(env);
@@ -325,5 +290,40 @@ impl ControllerInfo {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn controller_class() -> Rc<Class> {
+        let mut env = Environment::new();
+        register_controller_class(&mut env);
+        match env.get("Controller").unwrap() {
+            Value::Class(c) => c,
+            _ => panic!("Controller should be registered as a Class"),
+        }
+    }
+
+    // `this.before_action(:show) = fn(...)` is parsed as a call to `before_action`.
+    // At class-definition time we need the static method to exist on Controller so
+    // the call doesn't blow up with "Cannot access property 'before_action'".
+    // Actual hook registration happens via the registry's textual scan.
+    #[test]
+    fn controller_exposes_noop_before_action_and_after_action() {
+        let class = controller_class();
+        assert!(
+            class.native_static_methods.contains_key("before_action"),
+            "Controller must expose a static before_action so the filtered-hook DSL call resolves"
+        );
+        assert!(
+            class.native_static_methods.contains_key("after_action"),
+            "Controller must expose a static after_action for symmetry with before_action"
+        );
+        let f = class.native_static_methods.get("before_action").unwrap();
+        // No-op: returns Null regardless of arity so `before_action(:a, :b, handler)` is safe.
+        let result = (f.func)(&[Value::Null, Value::Int(1)]).unwrap();
+        assert!(matches!(result, Value::Null));
     }
 }

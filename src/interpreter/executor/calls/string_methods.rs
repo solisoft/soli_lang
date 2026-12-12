@@ -372,7 +372,11 @@ pub(crate) fn truncate_chars(s: &str, length: usize, suffix: &str) -> Option<Str
     if s.len() <= length {
         return None;
     }
-    let keep = length.saturating_sub(suffix.chars().count());
+    let suffix = match suffix.char_indices().nth(length) {
+        Some((end, _)) => &suffix[..end],
+        None => suffix,
+    };
+    let keep = length - suffix.chars().count();
     let cut = if s.is_ascii() {
         // More bytes than `length` is more characters than `length`.
         keep
@@ -2123,14 +2127,14 @@ mod tests {
             truncate_chars("hello world", 8, "~").as_deref(),
             Some("hello w~")
         );
-        // A suffix longer than the limit is all that is left, as before.
+        // The suffix itself must fit the limit.
         assert_eq!(
             truncate_chars("hello world", 2, "...").as_deref(),
-            Some("...")
+            Some("..")
         );
         assert_eq!(
             truncate_chars("héllo wörld", 2, "...").as_deref(),
-            Some("...")
+            Some("..")
         );
         assert_eq!(truncate_chars("abc", usize::MAX, "..."), None);
     }

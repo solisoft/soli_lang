@@ -125,7 +125,7 @@ println(epoch.year())  # 1970</code></pre>
                 <p class="text-gray-400 mb-3">Create a DateTime from a Unix timestamp (seconds since epoch), reading in UTC.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Parameters</h4>
                 <div class="text-sm text-gray-400">
-                    <code class="text-amber-400">timestamp</code> : <code class="text-orange-400">Int</code> - Unix timestamp in seconds
+                    <code class="text-amber-400">timestamp</code> : <code class="text-orange-400">Int or Float</code> - Unix timestamp in seconds. Fractional seconds are truncated toward zero.
                 </div>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Returns</h4>
                 <div class="text-sm text-gray-400">
@@ -324,10 +324,10 @@ println(dt.weekday())  # "monday"</code></pre>
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Get the Unix timestamp (seconds since epoch).</p>
+                <p class="text-gray-400 mb-3">Get whole seconds since the epoch, rounded down. Half a second before the epoch gives <code>-1</code>.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Returns</h4>
                 <div class="text-sm text-gray-400">
-                    <code class="text-orange-400">Int</code> - Unix timestamp in seconds
+                    <code class="text-orange-400">Int or Float</code> - Unix timestamp in seconds. Fractional seconds are truncated toward zero.
                 </div>
                 <pre data-filename="Example"><code class="language-soli text-sm">dt = DateTime.now
 println(dt.to_unix())  # 1705315800</code></pre>
@@ -413,7 +413,7 @@ dt.format("%A %d %B %Y", "en")   # "Wednesday 06 March 2024"</code></pre>
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Add days to the date. Use negative values to subtract.</p>
+                <p class="text-gray-400 mb-3">Add days to the date. Use negative values to subtract. Date arithmetic raises if the result exceeds the DateTime range.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Parameters</h4>
                 <div class="text-sm text-gray-400">
                     <code class="text-amber-400">n</code> : <code class="text-orange-400">Int</code> - Number of days to add
@@ -575,7 +575,7 @@ next_month_start = DateTime.now.add_days(28).beginning_of_month()</code></pre>
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Set the time to 23:59:59.999, keeping the same day.</p>
+                <p class="text-gray-400 mb-3">Set the time to 23:59:59.999, keeping the same day. Boundary methods raise if the result exceeds the DateTime range.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Returns</h4>
                 <div class="text-sm text-gray-400">
                     <code class="text-orange-400">DateTime</code> - A new DateTime instance

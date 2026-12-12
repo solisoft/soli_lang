@@ -15,6 +15,27 @@ def jobs_for(handler)
 end
 
 describe("Job argument validation") do
+  test("run_at must be valid and cannot override a schedule") do
+    assert_raises("invalid datetime") do
+      Job.enqueue("Tomorrow", {}, {"run_at": "!"})
+    end
+    assert_raises("run_at conflicts") do
+      Job.enqueue_in("Tomorrow", 3600, {}, {"run_at": "2038-01-01T00:00:00Z"})
+    end
+    assert_raises("scheduled time out of range") do
+      Job.enqueue_at("Tomorrow", "9999-12-31T23:59:59-01:00", {})
+    end
+  end
+
+  test("impossible delays cannot schedule a job immediately") do
+    assert_raises("scheduled time out of range") do
+      Job.enqueue_in("Tomorrow", 9223372036854775807, {})
+    end
+    assert_raises("duration out of range") do
+      Job.enqueue_in("Tomorrow", "9223372036854775807 days", {})
+    end
+  end
+
   test("enqueue needs a handler and args") do
     assert_raises("Job.enqueue(handler, args, queue_or_opts?) requires at least 2 arguments") do
       Job.enqueue("OnlyHandler")
@@ -94,6 +115,11 @@ describe("Job queue") do
       assert_eq(job["state"], "scheduled")
       delay = DateTime.parse(job["run_at"]).to_unix - DateTime.parse(job["created_at"]).to_unix
       assert_eq(delay, 600)
+    end
+
+    test("run_at options use UTC for comparisons") do
+      track(Job.enqueue("SpecOffsetJob", {}, {"run_at": "2038-01-01T03:00:00+02:00"}))
+      assert_eq(jobs_for("SpecOffsetJob")[0]["run_at"], "2038-01-01T01:00:00Z")
     end
 
     test("enqueue_at stores the given run_at") do
