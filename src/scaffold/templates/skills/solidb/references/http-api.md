@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- solidb-restore requires the server to account for every document, blob chunk and columnar row. A missing or mismatched count or a blob header without a valid length fails the restore. Check the target before retrying because earlier batches can remain.
+
 - An unavailable primary or a failed shard stream interrupts the export. Check the HTTP status and consume the whole body successfully before keeping the file. Discard any partial download.
 
 - Truncate checks assigned primaries and replicas and counts each primary once. An unreachable owner or failed deletion returns an error. A partial failure can leave some shards empty. Pause writes, check all owners and retry.
