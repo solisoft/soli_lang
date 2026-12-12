@@ -412,6 +412,8 @@ again is not deflated again. **Off by default.**
 | `SOLI_COMPRESS_MIN_BYTES` | Bodies smaller than this are sent as they are. | `1024` |
 | `SOLI_COMPRESS_CACHE_MB` | Size of the cache of compressed bodies, shared by the workers (originals kept alive included), least recently used out. `0` compresses every time. A body over a quarter of it is compressed but not kept. | `64` |
 
+Automatic ETag revalidation applies to buffered 200 responses for GET and HEAD outside development mode. Other methods and statuses keep the controller’s response.
+
 What is compressed: a reply to a client whose `Accept-Encoding` takes gzip
 (q-values honoured, `*` included), with a body of at least
 `SOLI_COMPRESS_MIN_BYTES`, a text-like type (`text/*` except

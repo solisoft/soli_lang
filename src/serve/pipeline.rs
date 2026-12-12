@@ -92,7 +92,9 @@ pub(super) async fn intake(
     // short-circuit to 304 when the controller's rendered ETag matches the
     // browser's cached copy. Read here because `headers` is about to become
     // the worker's.
-    let if_none_match = header_str(&headers, "if-none-match").map(|v| v.to_owned());
+    let if_none_match = header_str(&headers, "if-none-match")
+        .filter(|_| matches!(method.as_ref(), "GET" | "HEAD"))
+        .map(str::to_owned);
 
     // Is this a browser speculative prefetch (hover-preload)? If so `assemble`
     // relaxes the HTML `Cache-Control` so the eventual click reuses the
@@ -720,7 +722,7 @@ pub(super) fn assemble(
     // Skipped in --dev: the dev bar is injected after the ETag is
     // computed, so a 304 would replay an HTML snapshot with stale
     // bar contents (old timings, old query log, old req counter).
-    if !dev_mode {
+    if !dev_mode && resp_data.status == 200 {
         if let Some(client_etag) = if_none_match {
             if let Some(server_etag) = resp_data.headers.iter().find_map(|(k, v)| {
                 if k.eq_ignore_ascii_case("etag") {
@@ -1334,6 +1336,21 @@ mod tests {
         );
         assert!(header_of(&response, "content-type").is_none());
         assert_eq!(body_of(response).await, "");
+    }
+
+    #[test]
+    fn matching_etags_do_not_hide_non_ok_statuses() {
+        for status in [201, 302, 404, 500] {
+            let response = assemble(
+                buffered(status, &[("ETag", "\"v1\"")], "body"),
+                Some("\"v1\""),
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status().as_u16(), status);
+        }
     }
 
     /// A proxy in front may weaken either side's validator, so the comparison
