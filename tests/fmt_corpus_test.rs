@@ -132,3 +132,51 @@ fn formatter_output_re_parses_on_every_repo_file() {
         panic!("{}", msg);
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_format_write_preserves_the_original() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("input.sl");
+    let source = "x=1\n".repeat(1024);
+    std::fs::write(&path, &source)?;
+    // Constrain the child only. Ignore SIGXFSZ so the write returns an error.
+    let result = std::process::Command::new("sh")
+        .current_dir(dir.path())
+        .args([
+            "-c",
+            r#"trap '' XFSZ && ulimit -f 1 && exec "$0" fmt input.sl"#,
+        ])
+        .arg(env!("CARGO_BIN_EXE_soli"))
+        .output()?;
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("error writing"));
+    assert_eq!(std::fs::read_to_string(path)?, source);
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn formatting_follows_symlinks_and_preserves_mode() -> std::io::Result<()> {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("input.sl");
+    let link = dir.path().join("alias.sl");
+    std::fs::write(&path, "x=1\n")?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o750))?;
+    symlink("input.sl", &link)?;
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
+        .current_dir(dir.path())
+        .args(["fmt", "alias.sl"])
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(link.is_symlink());
+    assert_eq!(std::fs::read_to_string(&path)?, "x = 1\n");
+    assert_eq!(std::fs::metadata(path)?.permissions().mode() & 0o777, 0o750);
+    Ok(())
+}

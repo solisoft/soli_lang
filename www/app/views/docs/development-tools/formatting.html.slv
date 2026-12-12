@@ -50,6 +50,7 @@ soli fmt --stdin &lt; in.sl &gt; out.sl</code></pre>
         <li><code class="text-amber-400">--stdin</code> reads from stdin and writes to stdout — no file is touched. Use this for editor "format on save" hooks.</li>
     </ul>
 
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">soli fmt</code> stages changes in the target directory, then replaces the file. The directory must be writable. A symbolic link keeps pointing to the formatted target. On Unix, the formatter refuses to split hard links or change ownership. Use <code class="text-cyan-400">--stdin</code> to obtain the output separately.</p>
     <h2 class="text-2xl font-bold text-white mb-6">Style</h2>
 
     <div class="overflow-hidden rounded-xl ring-1 ring-white/10 mb-12">

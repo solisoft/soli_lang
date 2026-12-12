@@ -27,6 +27,8 @@ A few details worth knowing:
   the mode editor integrations should use to run a "format on save" or
   "format selection" command.
 
+`soli fmt` stages changes in the target directory, then replaces the file. The directory must be writable. A symbolic link keeps pointing to the formatted target. On Unix, the formatter refuses to split hard links or change ownership. Use `--stdin` to obtain the output separately.
+
 ## Style
 
 | Rule | Detail |
