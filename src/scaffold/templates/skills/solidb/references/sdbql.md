@@ -718,3 +718,10 @@ INSERT @doc INTO users OPTIONS {overwriteMode: "update"}    -- {"doc": {...}}
 Errors: `{"code": 400, "error": "…", "type": "ParseError"}` (syntax),
 `{"code": 500, "type": "ExecutionError"}` (runtime), `404 CollectionNotFound`,
 `409 ConflictError`. See http-api.md for paging.
+
+## SDBQL 3.8 development build (verified locally)
+
+- `RETURN FILTER_MAP([1,2,3], x -> x > 1, y -> y * 2)` returns `[[4,6]]`. Predicate and mapper run per item.
+- Inside `FOR i IN 1..5 COLLECT AGGREGATE`, use `t=TOP_K_BY(i,i,2)` for the two highest values and `h=HISTOGRAM(i,[1,3,5])` for bucket counts 2 and 3. Use a positive literal for k and explicit increasing edges for a grouped histogram.
+- To keep other aggregates over all rows, use `PERCENTILE_IF(i,50,i<4)`, `PERCENTILES_IF(i,[50,100],i<4)`, `APPROX_COUNT_DISTINCT_IF(i,i<4)` or `APPROX_PERCENTILES_IF(i,[50,100],i<4)`. Ranks precede the condition.
+- For array binds, boolean POSITION and CONTAINS_ARRAY on a field can plan as IN. POSITION with a true third argument still returns an index.
