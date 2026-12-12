@@ -720,6 +720,23 @@ mod contract_tests {
     }
 
     #[test]
+    fn indexed_writes_check_nested_literals() {
+        code("let a: Int[][] = [[1]]\na[0] = [1, \"x\"]", &["E0401"]);
+        code(
+            "let h: Hash<String, Int[]> = {\"a\": [1]}\nlet b = h\nb[\"a\"] = [2, \"x\"]",
+            &["E0401"],
+        );
+        code(
+            "let h: Hash<String, Int[]> = {\"a\": [1]}\nh[\"a\"] = [2, 3]",
+            &[],
+        );
+        code(
+            "def f() -> String?\n nil\nend\nlet a: String[] = [\"a\"]\na[0] = f()",
+            &["E0406"],
+        );
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

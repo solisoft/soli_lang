@@ -200,6 +200,14 @@ impl TypeChecker {
         target: &Expr,
         value: &Expr,
     ) -> TypeResult<Type> {
+        // Validate nested literals before inference can widen mixed entries to Any.
+        if let ExprKind::Index { object, .. } = &target.kind {
+            if self.declared_collection(object) {
+                let slot = self.check_expr_slot(target)?;
+                self.check_entry(value, &slot)?;
+                return Ok(slot);
+            }
+        }
         let value_type = if let ExprKind::Variable(name) = &target.kind {
             self.fresh_array = None;
             if let Some(expected) = self.env.get(name).filter(|_| !self.env.is_widenable(name)) {

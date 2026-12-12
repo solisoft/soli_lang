@@ -20,6 +20,7 @@
 - **Relation filter bindings.** A `join` or `includes` filter cannot silently replace an earlier bind value and change which parents a query reads or writes.
 - **Repeated relation filters.** On SQL, replacing an earlier `join` or `includes` keeps its hash predicate on the named relation and preserves the other filters.
 - **SoliDB cron claims.** The scheduler skips a disabled or revised schedule even when its next run time still matches the poll snapshot.
+- **Nested collection writes.** Indexed writes into typed arrays and hashes validate each entry of the assigned literal before mixed values can widen to `Any`.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
