@@ -808,6 +808,19 @@ mod contract_tests {
     }
 
     #[test]
+    fn local_fallback_does_not_inherit_a_function_signature() {
+        code(
+            "def f(x: Int[]?) -> Int[]\n values = x ?? []\n values\nend",
+            &[],
+        );
+        code(
+            "def f(x: String?) -> String\n field = x ?? \"name\"\n field\nend",
+            &[],
+        );
+        code("let x: Int = 0\nx = nil ?? \"bad\"", &["E0401"]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

@@ -217,7 +217,11 @@ impl TypeChecker {
         }
         let value_type = if let ExprKind::Variable(name) = &target.kind {
             self.fresh_array = None;
-            if let Some(expected) = self.env.get(name).filter(|_| !self.env.is_widenable(name)) {
+            if let Some(expected) = self
+                .env
+                .get(name)
+                .filter(|_| self.env.is_variable(name) && !self.env.is_widenable(name))
+            {
                 self.stored_as(value, &expected)?
             } else {
                 self.inferred_binding(value)?
