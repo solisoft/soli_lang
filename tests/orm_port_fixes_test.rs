@@ -43,6 +43,29 @@ fn on_both_engines(script: &str, expected: &[&str]) {
 }
 
 #[test]
+fn only_deleted_cannot_write_to_a_model_without_soft_delete() {
+    on_both_engines(
+        r##"
+class Entry < Model
+end
+Entry.create({"name":"A"})
+try {
+    Entry.only_deleted().update_all({"name":"B"})
+} catch e {
+    print(str(e).includes?("requires a soft_delete model"))
+}
+try {
+    Entry.only_deleted().delete_all
+} catch e {
+    print(str(e).includes?("requires a soft_delete model"))
+}
+print(Entry.where({"name":"A"}).count)
+"##,
+        &["true", "true", "1"],
+    );
+}
+
+#[test]
 fn ranked_search_cannot_widen_a_bulk_write() {
     on_both_engines(
         r##"

@@ -2637,6 +2637,11 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Result<Value, String>
 // Vector ranking only runs on the read path. Dropping it would turn
 // a top-k selection into a write to every row in the underlying scope.
 fn check_bulk_scope(qb: &QueryBuilder, operation: &str) -> Result<(), String> {
+    if qb.soft_delete_mode == SoftDeleteMode::OnlyDeleted && !qb.is_soft_delete_model {
+        return Err(format!(
+            "{operation} after only_deleted() requires a soft_delete model"
+        ));
+    }
     if qb.similar_query.is_some() {
         return Err(format!("{operation} after .similar() is unsupported. Read the matches first and filter by their keys."));
     }
@@ -2686,6 +2691,7 @@ fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Result<Value, St
     // of the shared collection, and `user.projects.where(…).exists` answered
     // for any project.
     let mut query = qb.for_head();
+    query.push_str(soft_delete_clause(qb));
 
     let bind_vars_str: HashMap<String, serde_json::Value> = qb.bind_vars.clone();
 
@@ -2787,6 +2793,7 @@ fn execute_query_builder_update_all_inner(
     // of the shared collection, and `user.projects.where(…).exists` answered
     // for any project.
     let mut query = qb.for_head();
+    query.push_str(soft_delete_clause(qb));
 
     let mut bind_vars_str: HashMap<String, serde_json::Value> = qb.bind_vars.clone();
 

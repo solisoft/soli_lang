@@ -403,6 +403,20 @@ describe("against SoliDB") do
       assert_eq(names_of(AdvSoft.only_deleted().all), ["OnlyDeletedTest"])
     end
 
+    test("bulk writes preserve the soft-delete selection") do
+      AdvSoft.create({"name": "Kept"})
+      AdvSoft.create({"name": "Gone"}).delete
+      AdvSoft.only_deleted().update_all({"name": "Archived"})
+      assert_eq(names_of(AdvSoft.all), ["Kept"])
+      assert_eq(names_of(AdvSoft.only_deleted().all), ["Archived"])
+      AdvSoft.where({"name": "Archived"}).delete_all
+      assert_eq(AdvSoft.only_deleted().count, 1)
+      AdvSoft.only_deleted().delete_all
+      assert_eq(names_of(AdvSoft.with_deleted().all), ["Kept"])
+      AdvSoft.with_deleted().delete_all
+      assert_eq(AdvSoft.count, 0)
+    end
+
     test("restore clears deleted_at") do
       record = AdvSoft.create({"name": "RestoreTest"})
       record.delete

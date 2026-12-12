@@ -727,7 +727,7 @@ field or an aggregate alias).
 | `.first(n)` | Execute query, return the first `n` records as an **array**. Equivalent to `.limit(n).all`; an existing `.limit()` is overridden. Not available on aggregate or `exists` queries, which return a single value rather than rows. |
 | `.count` | Execute query, return count |
 | `.exists` | Returns a QueryBuilder; chain `.first` for the boolean (`User.where(...).exists.first`) |
-| `.delete_all` | Bulk delete of every matching row: one `DELETE` on SQL; on SoliDB the matching keys are read, then removed by key (a thousand per statement), so nothing outside the match can be reached. Hard delete (ignores soft-delete mode); order/limit/offset/select/group_by are ignored since they don't compose with REMOVE. Returns `null`. |
+| `.delete_all` | Bulk delete of every matching row: one `DELETE` on SQL; on SoliDB the matching keys are read, then removed by key (a thousand per statement), so nothing outside the match can be reached. Hard delete within the selected soft-delete scope; order/limit/offset/select/group_by are ignored since they don't compose with REMOVE. Returns `null`. |
 | `.update_all(hash)` | Execute as a bulk UPDATE — every matching row is patched with `hash` in a single statement, applying [merge-patch semantics](#merge-patch-semantics). Skips validations and lifecycle callbacks; order/limit/offset/select/group_by are ignored since they don't compose with UPDATE. Returns `null`. A write the database refuses raises (as a failed `.first`, `.exists.first` or `delete_all` does) — it is never returned as a value. `record.delete` raises on a refused delete too, with three in-band answers left: `false` when a `before_delete` or a foreign key says no (`_errors` says why), and on SoliDB an `"Error: … not found"` string for a row that is already gone — test `== false` or `type(result) == "string"`, not truthiness. `find_by` / `first_by` raise on SoliDB as on SQL. `sum` over no rows is `0` on SoliDB and `nil` on the SQL adapters — read it with `?? 0`. `Model.transaction(sdbql)` and the static `Model.update(id, …)` / `Model.delete(id)` raise on a refusal too; like `record.delete`, they keep one in-band answer, an `"Error: … not found"` string for a row that is not there. On Postgres a patch containing a *nested object* is refused — merging into a stored object needs per-row recursion, which a bulk statement cannot do. |
 | `.sum(field)` | Sum of field (chain `.first`). |
 | `.avg(field)` | Average of field (chain `.first`). |
@@ -746,6 +746,8 @@ field or an aggregate alias).
 | `record.shortest_path(other, via:, direction?)` | Instance method, executes immediately: vertices along the shortest path (`[]` when unconnected). |
 
 Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
+
+On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
 

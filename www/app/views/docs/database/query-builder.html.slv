@@ -136,7 +136,7 @@ User.where("active == @a", { "a": false }).update_all({ "archived": true })</cod
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">.delete_all</code></td>
-                    <td class="py-3 px-4 text-gray-400">Bulk hard-delete every row matching the accumulated <code>.where</code>/<code>.join</code> clauses in a single AQL <code>REMOVE</code>. Ignores <code>.order</code>/<code>.limit</code>/<code>.offset</code>/<code>.select</code>/<code>.group_by</code> (they don't compose with <code>REMOVE</code>). Hard delete — bypasses soft-delete mode. Returns <code>null</code>.</td>
+                    <td class="py-3 px-4 text-gray-400">Bulk hard-delete every row matching the accumulated <code>.where</code>/<code>.join</code> clauses in a single AQL <code>REMOVE</code>. Ignores <code>.order</code>/<code>.limit</code>/<code>.offset</code>/<code>.select</code>/<code>.group_by</code> (they don't compose with <code>REMOVE</code>). Hard delete within the selected soft-delete scope. Returns <code>null</code>.</td>
                 </tr>
                 <tr>
                     <td class="py-3 px-4"><code class="text-amber-300">.update_all(hash)</code></td>
@@ -223,6 +223,7 @@ User.where("active == @a", { "a": false }).update_all({ "archived": true })</cod
     </div>
 
     <p class="text-gray-400 mb-4">Vector ranking runs on reads. Calling <code class="text-cyan-400">update_all</code> or <code class="text-cyan-400">delete_all</code> after <code class="text-cyan-400">.similar()</code> raises even when the query includes a <code class="text-cyan-400">where</code> filter. Fetch matches with <code class="text-cyan-400">.all</code> first and restrict the write to their keys. Skip the write if there are no matches.</p>
+    <p class="text-gray-400 mb-4">On a soft-delete model, QueryBuilder writes target live rows by default. Use <code class="text-cyan-400">only_deleted()</code> for archived rows or <code class="text-cyan-400">with_deleted()</code> for both. The selected rows are permanently removed by <code class="text-cyan-400">delete_all</code>. On a model without soft deletion, <code class="text-cyan-400">only_deleted()</code> raises when used with <code class="text-cyan-400">update_all</code> or <code class="text-cyan-400">delete_all</code>.</p>
     <h2 class="text-2xl font-bold text-white mb-6">Query Generation (SDBQL)</h2>
     <p class="text-gray-400 mb-6">Under the hood, QueryBuilder methods generate SDBQL (SoliDB Query Language) queries. Use <code>.to_query</code> to inspect the generated output:</p>
 
