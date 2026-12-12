@@ -242,9 +242,9 @@ Zero batch size returns HTTP 400 (verified post-3.7.0).
   non-numeric one → `400`, a write → `409` (a write runs to its end). A read
   also stops when its HTTP client or driver connection goes away, and its
   sub-queries on other shard nodes with it.
-- **Cache:** a second identical query answers from the query cache with
-  `"cached": true`, **all rows, no `id`, `batchSize` ignored**. Pass
-  `"cache": false` when paging.
+- Verified post-3.7.0, cache hits and transactional queries honor
+  `batchSize`. Repeating `FOR i IN 1..1201 RETURN i` with a batch size of
+  two returns the first two rows and a fresh continuation ID on both calls.
 - A database that does not exist is not an error for a query that touches no
   collection (`RETURN 1` works on `/_api/database/nodb/cursor`).
 
@@ -295,6 +295,9 @@ this body to `POST /_api/database/{db}/explain`:
 ```json
 {"query":"FOR o IN orders FILTER o.created == 5 RETURN o.created","virtualIndex":{"collection":"orders","fields":["created"]}}
 ```
+
+Verified post-3.7.0, include representative `bindVars` for every parameter
+in the preview query. A missing value returns HTTP 400.
 
 Look for `__virtual` in `virtual_plan.collections[].index_used`. Both plans
 are estimates. This request neither runs the query nor builds an index.
@@ -894,6 +897,9 @@ or earlier: the routes answer 404.
 | `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed"}` |
 | `POST …/transaction/{tx_id}/rollback` | | `{"id","status":"aborted"}` |
 
+- Verified post-3.7.0, `POST …/sql` honors `X-Transaction-ID`. A rollback
+  discards a pending SQL insert. A document GET with the same header can
+  read a pending document. A malformed ID returns HTTP 400.
 - Verified post-3.7.0, `POST …/cursor` with `X-Transaction-ID` stages
   UPSERT and sees staged rows. A concurrent change to a serializable
   read returns 409 at commit, as on the dedicated transaction route.
