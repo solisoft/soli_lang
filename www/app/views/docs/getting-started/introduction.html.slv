@@ -495,6 +495,7 @@ end</code></pre>
     </div>
 
     <h2 class="text-2xl font-bold text-white mb-6">The Package Manager</h2>
+    <p class="text-gray-400 mb-4">Pass the path as one shell argument. <code class="text-cyan-400">soli add</code> handles TOML escaping for you, including quotes and Windows backslashes.</p>
     <p class="text-gray-400 mb-6">Soli ships with a built-in package manager &mdash; no separate tool needed:</p>
 
     <pre data-filename="Terminal"><code class="language-bash text-sm">soli init                       # create soli.toml in the current directory

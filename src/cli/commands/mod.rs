@@ -2563,7 +2563,13 @@ pub fn run_add(
 /// Write the package's dependencies into its `soli.toml`, the rest as it was.
 fn write_dependencies(manifest: &Path, package: &solilang::module::Package) -> std::io::Result<()> {
     let text = fs::read_to_string(manifest)?;
-    replace_project_file(manifest, &text, &package.write_dependencies(&text))
+    let updated = package.write_dependencies(&text);
+    if text.parse::<toml::Table>().is_ok() {
+        updated
+            .parse::<toml::Table>()
+            .map_err(std::io::Error::other)?;
+    }
+    replace_project_file(manifest, &text, &updated)
 }
 
 pub fn run_remove(name: &str) {
