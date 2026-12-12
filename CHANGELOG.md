@@ -8,6 +8,7 @@
 - **Job cancellation.** Once cancellation wins, `Job.retry` cannot requeue the job while its row is being removed or after a cleanup error.
 - **Formatter writes.** A failed write by `soli fmt` or `--migrate-raw-strings` leaves the original source intact, including when the filesystem runs out of space.
 - **Dependency files.** An invalid `soli.lock` stops dependency commands before they edit `soli.toml` or discard pinned versions. Each file is replaced only after its new contents have been written.
+- **Negated nil guards.** Strict checking recognizes `!s.nil? && s.upcase == "A"` as guarded, including when a formatter produced the negation.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

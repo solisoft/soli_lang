@@ -28,6 +28,7 @@ class Contracts(unittest.TestCase):
             ('def f(s: String?) -> String\n s&.upcase\nend', "E0406", 2),
             ('def f() -> String?\n nil\nend\nprint(f().upcase)', "E0406", 4),
             ('def f(s: String?) -> Bool\n s != nil && s.upcase == "A"\nend', None, None),
+            ('def f(s: String?) -> Bool\n !s.nil? && s.upcase == "A"\nend', None, None),
             ('def f(s: String?) -> String\n if s.nil?\n return ""\n else\n s = nil\n end\n s.upcase\nend', "E0406", 7),
             (table + 'h["b"] = "x"', "E0401", 2),
             (table + "h[1] = 3", "E0401", 2),

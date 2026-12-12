@@ -702,6 +702,24 @@ mod contract_tests {
     }
 
     #[test]
+    fn negated_guards_protect_only_the_non_nil_path() {
+        for guard in ["!s.nil?", "!(s == nil)", "!!(s != nil)"] {
+            code(
+                &format!("def f(s: String?) -> Bool\n {guard} && s.upcase == \"A\"\nend"),
+                &[],
+            );
+        }
+        code(
+            "def f(s: String?) -> Bool\n !s.nil? || s.upcase == \"A\"\nend",
+            &["E0406"],
+        );
+        code(
+            "def f(s: String?) -> String\n return \"\" unless !s.nil?\n s.upcase\nend",
+            &[],
+        );
+    }
+
+    #[test]
     fn strict_nullable_expressions_and_paths() {
         code(
             "def f() -> String?\n nil\nend\nprint(f().upcase)",

@@ -11,6 +11,10 @@ use super::{TypeChecker, TypeResult};
 pub(super) fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
     match &condition.without_parens().kind {
         ExprKind::Variable(name) => Some((name, true)),
+        ExprKind::Unary {
+            operator: UnaryOp::Not,
+            operand,
+        } => nil_guard(operand).map(|(name, when)| (name, !when)),
         ExprKind::Binary {
             left,
             operator,
