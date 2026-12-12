@@ -1472,14 +1472,21 @@ pub fn run_lsp() {
     std::process::exit(1);
 }
 
+// Keep the first spelling and order for diagnostics when CLI targets overlap.
+fn unique_paths(paths: &mut Vec<std::path::PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
+}
+
 pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     // Translation tables are data, not code — walking into them yields
     // hundreds of unactionable style hits. A file named explicitly on the
@@ -1503,6 +1510,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
             // Still one JSON document: a CI step parsing stdout must not
@@ -1826,13 +1834,14 @@ pub fn run_check(
     level: Option<solilang::check::Level>,
     views: bool,
 ) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -1851,6 +1860,7 @@ pub fn run_check(
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
             println!(
@@ -2010,13 +2020,14 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         return;
     }
 
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -2030,6 +2041,7 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         println!("No .sl files found.");
         return;

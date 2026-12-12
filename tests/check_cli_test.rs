@@ -460,3 +460,34 @@ fn unreadable_sources_fail_text_and_json_checks() {
     assert_eq!(report["diagnostics"][0]["code"], "io/error");
     assert_eq!(report["diagnostics"][0]["file"], "bad.sl");
 }
+
+#[test]
+fn overlapping_cli_targets_process_each_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "src/demo.sl", "let x: Int=\"wrong\"\n");
+    for (command, count) in [
+        ("check", "files_checked"),
+        ("lint", "files_linted"),
+        ("fmt", ""),
+    ] {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_soli"));
+        cli.current_dir(root).arg(command);
+        if command == "fmt" {
+            cli.arg("--check");
+        } else {
+            cli.args(["--format", "json"]);
+        }
+        let output = cli.args(["src", "src/demo.sl", "./src"]).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        if command == "fmt" {
+            assert_eq!(text.matches("would reformat:").count(), 1, "{text}");
+        } else {
+            let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(report[count], 1, "{text}");
+            if command == "check" {
+                assert_eq!(report["errors"], 1);
+            }
+        }
+    }
+}

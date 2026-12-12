@@ -597,6 +597,8 @@ A known invalid argument label stops execution before a surrounding `try` runs. 
 
 When a source cannot be read as UTF-8, `soli check --format json` includes an `io/error` diagnostic for that path. The checker continues with the remaining files and exits 1.
 
+Passing both a directory and an individual file under it produces one set of diagnostics. The first path encountered determines how that file is displayed.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the

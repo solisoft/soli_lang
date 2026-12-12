@@ -636,6 +636,7 @@ end</code></pre>
     <p class="text-gray-400 mb-4">When a file ends after an opening parenthesis or bracket, <code class="text-cyan-400">soli check</code> reports the missing expression at EOF.</p>
     <p class="text-gray-400 mb-4">A known invalid argument label stops execution before a surrounding <code class="text-cyan-400">try</code> runs. The parity suite uses <code class="text-cyan-400">--no-type-check</code> to exercise the runtime error path separately.</p>
     <p class="text-gray-400 mb-4">When a source cannot be read as UTF-8, <code class="text-cyan-400">soli check --format json</code> includes an <code class="text-cyan-400">io/error</code> diagnostic for that path. The checker continues with the remaining files and exits 1.</p>
+    <p class="text-gray-400 mb-4">Passing both a directory and an individual file under it produces one set of diagnostics. The first path encountered determines how that file is displayed.</p>
             <h3 class="text-lg font-semibold text-white mt-8 mb-3">Where it answers <code class="text-amber-400">Any</code> on purpose</h3>
             <p class="text-gray-400">
                 Annotations are optional in Soli, and the checker treats a missing one as unknown rather than as a claim. Four cases where it therefore says nothing rather than something wrong:
