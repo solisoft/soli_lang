@@ -593,6 +593,8 @@ The repository’s `bench/engine-parity/checkscan.sh` compares type checking wit
 
 When a file ends after an opening parenthesis or bracket, `soli check` reports the missing expression at EOF.
 
+A known invalid argument label stops execution before a surrounding `try` runs. The parity suite uses `--no-type-check` to exercise the runtime error path separately.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the
