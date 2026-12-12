@@ -2,28 +2,30 @@
 
 ## [Unreleased]
 
-Since v3.4.1, Soli adds deferred cleanup and request profiling, speeds up component rendering and reuses model metadata when loading lists.
+## [3.5.0] - 2026-12-12
+
+Soli 3.5.0 adds deferred cleanup and request profiling, speeds up component rendering and reuses model metadata when loading lists.
 
 ### Language
 
-- **Deferred cleanup.** Register a call with `defer file.close` or several statements with `defer do … end`. On return or exception, the function runs the actions in reverse order. A failed cleanup still lets the remaining actions run. [Deferred cleanup](www/docs/soli-language.md#deferred-cleanup).
+- **Deferred cleanup.** Register a call with `defer file.close` or several statements with `defer do … end`. On return or exception, the function runs the actions in reverse order. A failed cleanup still lets the remaining actions run. [Deferred cleanup](https://soli.solisoft.net/docs/language/error-handling#section-defer).
 
 ### Developer tools
 
-- **Inspect a request.** After visiting a page in development, run `soli perf --route /orders` to see its timings and database reads without sending the request again. [Request profiling](www/docs/debugging.md#the-query-log).
-- **Compare requests in CI.** Save a report with `--json`, then use `--compare before.json --ci` on a later request. An increased query count can fail the check. Timing changes are informational. [Comparison options](www/docs/debugging.md#the-query-log).
-- **Find repeated reads.** The dev bar and the agent request detail flag identical reads with matching parameters and simple SoliDB scans that differ only by limit. Query numbers point to the calls to review. [Query log](www/docs/debugging.md#the-query-log).
+- **Inspect a request.** After visiting a page in development, run `soli perf --route /orders` to see its timings and database reads without sending the request again. [Request profiling](https://soli.solisoft.net/docs/development-tools/debugging#aql-query-log).
+- **Compare requests in CI.** Save a report with `--json`, then use `--compare before.json --ci` on a later request. An increased query count can fail the check. Timing changes are informational. [Comparison options](https://soli.solisoft.net/docs/development-tools/debugging#perf-compare).
+- **Find repeated reads.** The dev bar and the agent request detail flag identical reads with matching parameters and simple SoliDB scans that differ only by limit. Query numbers point to the calls to review. [Query log](https://soli.solisoft.net/docs/development-tools/debugging#overlapping-reads).
 
 ### Views and observability
 
-- **Component lookup.** Repeated calls to the same block component reuse the resolved template path and class name. Each render still gets its own props and instance. [Components](www/docs/views.md#components).
-- **Component timings.** With metrics enabled, eligible block components share the page VM. Each completed render still records a separate duration, including nested components. [Template metrics](www/docs/observability.md#metrics-_metrics).
-- **Production HTML.** Using `SOLI_LOG=timing` or `SOLI_SLOW_REQUEST_MS` keeps per-template timings without adding development overlay comments to the response. [Production logging](www/docs/configuration.md#slow-request-logging-soli_slow_request_ms).
+- **Component lookup.** Repeated calls to the same block component reuse the resolved template path and class name. Each render still gets its own props and instance. [Components](https://soli.solisoft.net/docs/core-concepts/views#components).
+- **Component timings.** With metrics enabled, eligible block components share the page VM. Each completed render still records a separate duration, including nested components. [Template metrics](https://soli.solisoft.net/docs/development-tools/observability#component-timings).
+- **Production HTML.** Using `SOLI_LOG=timing` or `SOLI_SLOW_REQUEST_MS` keeps per-template timings without adding development overlay comments to the response. [Production logging](https://soli.solisoft.net/docs/getting-started/configuration#view-timings).
 
 ### Database and models
 
-- **Loading model lists.** Rows from the same collection reuse field conversion rules within a query result. Each record keeps its own change tracking, and rows with a type discriminator still resolve their class individually. [Finding records](www/docs/models.md#finding-records).
-- **SoliDB guidance for new apps.** The bundled agent skill documents `FILTER_MAP`, `TOP_K_BY` and `HISTOGRAM`, plus `multikey` and `nonempty` indexes. These examples target the SoliDB 3.8 development build. [Bundled skills](www/docs/ai-agents.md#what-you-get).
+- **Loading model lists.** Rows from the same collection reuse field conversion rules within a query result. Each record keeps its own change tracking, and rows with a type discriminator still resolve their class individually. [Finding records](https://soli.solisoft.net/docs/database/models#finding-records).
+- **SoliDB guidance for new apps.** The bundled agent skill documents `FILTER_MAP`, `TOP_K_BY` and `HISTOGRAM`, plus `multikey` and `nonempty` indexes. These examples target the SoliDB 3.8 development build. [Bundled skills](https://soli.solisoft.net/docs/development-tools/ai-agents#bundled-skills).
 
 ## [3.4.1] - 2026-12-12
 
