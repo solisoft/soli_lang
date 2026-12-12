@@ -929,7 +929,9 @@ or earlier: the routes answer 404.
   `repeatable_read`, `serializable`, `read_uncommitted`). Through 2.9.3 the
   level only decides whether the commit is fsynced. After 2.9.3,
   `repeatable_read` and `serializable` (alike) record what the transaction's
-  queries read and check it at commit: a document read by key must still be
+  queries read and check it at commit. Verified post-3.7.0, this includes
+  document GETs with the transaction ID in the path or header, even when
+  the key is missing. A document read by key must still be
   at that revision (or still absent); a collection read by scan or index
   must not have been written at all since. Otherwise commit → `409`
   `TransactionConflict` ("Read conflict: …"), nothing written: roll back and
