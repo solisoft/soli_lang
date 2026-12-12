@@ -17,7 +17,8 @@
 # green whether or not the waiver is still needed. Re-check them
 # periodically by running `cargo audit` from a directory without this file
 # and confirming each entry below still applies.
-# Last verified against crates.io: 2026-09-08.
+# Scope and review dates are tracked in .cargo/waivers.toml.
+# Run python3 scripts/ci/check_waivers.py after updating a dependency.
 
 [advisories]
 ignore = [

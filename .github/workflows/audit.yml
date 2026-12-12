@@ -30,6 +30,8 @@ on:
     paths:
       - "**/Cargo.lock"
       - ".cargo/audit.toml"
+      - ".cargo/waivers.toml"
+      - "scripts/ci/check_waivers.py"
       - ".github/workflows/audit.yml"
 
 permissions:
@@ -59,6 +61,12 @@ jobs:
         run: |
           status=0
           : > report.md
+          if ! python3 scripts/ci/check_waivers.py > reviews.txt 2>&1; then
+            status=1
+            echo "### Dependency waivers require review" >> report.md
+            cat reviews.txt >> report.md
+          fi
+          cat reviews.txt
           for lock in $(git ls-files '*Cargo.lock' | sort); do
             echo "::group::$lock"
             if cargo audit --deny warnings --file "$lock" > out.txt 2>&1; then

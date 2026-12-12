@@ -80,5 +80,25 @@ class ServerVersion(unittest.TestCase):
             self.assertEqual(run.returncode == 0, ok, reply)
 
 
+class Waivers(unittest.TestCase):
+    def test_expired_missing_and_changed_reviews(self):
+        from datetime import date, timedelta
+        from check_waivers import problems
+
+        today = date(2026, 12, 12)
+        review = {"owner": "team", "reviewed": today, "package": "example",
+                  "locks": {"Cargo.lock": ["1.0.0"]}}
+        locks = {"Cargo.lock": [{"name": "example", "version": "1.0.0"}]}
+        def errors(records, day=today):
+            return list(problems(["ID"], records, locks, day))
+
+        self.assertFalse(errors({"ID": review}))
+        self.assertTrue(errors({}))
+        self.assertTrue(errors({"ID": review}, today + timedelta(days=90)))
+        self.assertTrue(errors({"ID": dict(review, owner="")}))
+        locks["edge/Cargo.lock"] = locks["Cargo.lock"]
+        self.assertTrue(errors({"ID": review}))
+
+
 if __name__ == "__main__":
     unittest.main()

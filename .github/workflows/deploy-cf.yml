@@ -19,6 +19,8 @@ on:
       - 'examples/cloudflare-worker/**'
       - 'edge/**'
       - '.cargo/audit.toml'
+      - '.cargo/waivers.toml'
+      - 'scripts/ci/check_waivers.py'
       - 'crates/soli-platform/src/log.rs'
       - 'src/edge_build.rs'
       - 'src/serve/edge.rs'
@@ -67,6 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo install cargo-audit --version 0.23.0 --locked
+          python3 scripts/ci/check_waivers.py
           cargo audit --deny warnings --file edge/Cargo.lock
 
       # The CLI must be the version edge/Cargo.toml pins; build-edge.sh checks.

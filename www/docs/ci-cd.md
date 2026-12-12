@@ -322,6 +322,8 @@ The Cloudflare workflow runs `cargo audit --deny warnings --file edge/Cargo.lock
 
 The documentation site requires the exact tested Soli version on the server. Align `SOLI_VERSION` with the server before deploying. A version mismatch stops the workflow before file transfer and migrations.
 
+Maintainers review each exception in `.cargo/audit.toml` against its removal conditions and record the result in `.cargo/waivers.toml`. Run `python3 scripts/ci/check_waivers.py` to check the inventory. Review is required after 90 days or when a recorded package changes version or lockfile.
+
 ## See also
 
 - [Deployment](/docs/development-tools/deploy) — `soli deploy`, bundles, standalone and script
