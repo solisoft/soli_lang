@@ -50,6 +50,8 @@ Point liveness probes at `/_health` and readiness probes at `/_ready`. On `SIGTE
 
 ## Metrics (`/_metrics`)
 
+With metrics enabled, a compiled block component can write directly into the page buffer. Its duration contributes to `soli_template_render_duration_seconds` and includes nested components. It adds no separate `soli_vm_execution_seconds` sample when it shares the page VM. Development overlays, detailed view logs and tracing still use the instrumented renderer.
+
 Collection is opt-in: `SOLI_METRICS=1` (or `true`), a DogStatsD target or OTLP metrics export each turn it on. Until one is set, counters stay at zero, the hot path skips the per-operation clocks, and an app metric call is validated and dropped. `/_metrics` is always served.
 
 ```bash

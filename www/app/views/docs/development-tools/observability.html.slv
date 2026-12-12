@@ -161,6 +161,7 @@ curl -s localhost:5011/_metrics</code></pre>
     <p class="text-gray-400 mb-4">
         Every <code>*_seconds</code> series is a <strong class="text-white">histogram</strong>: <code>_bucket{le="…"}</code> (cumulative), <code>_sum</code> and <code>_count</code>. The buckets are seconds &mdash; <code>0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10</code> &mdash; and <code>SOLI_METRICS_BUCKETS="0.01,0.1,1"</code> replaces them (increasing, comma-separated; a bad list warns and keeps the defaults). They apply to app histograms too. A p95 in PromQL:
     </p>
+        <p class="text-gray-400 mb-4">With metrics enabled, a compiled block component can write directly into the page buffer. Its duration contributes to <code class="text-cyan-400">soli_template_render_duration_seconds</code> and includes nested components. It adds no separate <code class="text-cyan-400">soli_vm_execution_seconds</code> sample when it shares the page VM. Development overlays, detailed view logs and tracing still use the instrumented renderer.</p>
     <pre class="rounded-xl border border-white/10 bg-black/40 p-4 text-sm text-gray-300 overflow-x-auto mb-4"><code>histogram_quantile(0.95,
   sum by (le, route) (rate(soli_http_request_duration_seconds_bucket[5m])))</code></pre>
     <div class="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-gray-300 mb-8">

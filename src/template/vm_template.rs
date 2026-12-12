@@ -731,7 +731,8 @@ pub(crate) type ComponentCall = (Rc<VmClosure>, Vec<Value>);
 /// the tree-walker.
 ///
 /// `None` when the component takes [`render_component_block`]: the view log,
-/// the metrics, the dev prop warnings or a span log watch includes there; a component class, a Markdown template, one that
+/// dev prop warnings or a span log watch includes there. A component class,
+/// a Markdown template, one that
 /// does not compile, asks about its scope (`defined`), or whose free names do
 /// not all bind are rendered there too.
 pub(crate) fn component_frame(
@@ -743,7 +744,6 @@ pub(crate) fn component_frame(
     use crate::interpreter::value::{HashKey, HashPairs};
     if crate::serve::view_log::is_enabled()
         || crate::serve::template_warnings::is_enabled()
-        || crate::metrics::metrics_enabled()
         || crate::serve::span_log::is_enabled()
     {
         return Ok(None);

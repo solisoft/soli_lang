@@ -75,6 +75,8 @@ pub enum FrameReturn {
     /// instance (`Vm::push_field_defaults`), run before its constructor
     /// starts, or once the instance is the call's value.
     Discard,
+    /// Discard the result and count a completed component render.
+    TimedComponent,
 }
 
 /// Whether a positional call of `argc` arguments binds `proto` without an
@@ -224,6 +226,10 @@ pub struct Vm {
     pub template_out: String,
     /// Pages set aside by `Op::TemplateCaptureStart`, innermost last.
     pub template_captures: Vec<String>,
+    // Indexed by frame depth so an exception needs no cleanup. A new component
+    // always overwrites its slot. Only timed view VMs allocate storage, and
+    // ordinary call frames do not grow to hold a clock.
+    component_starts: Vec<web_time::Instant>,
     /// The page a compiled layout's `yield` writes; `None` in a view, a
     /// partial or a component.
     pub template_page: Option<String>,
@@ -772,6 +778,19 @@ impl Vm {
         }
     }
 
+    fn time_component(&mut self, start: web_time::Instant) {
+        let depth = self.frames.len();
+        if depth >= self.component_starts.len() {
+            self.component_starts.resize(depth + 1, start);
+        } else {
+            self.component_starts[depth] = start;
+        }
+    }
+
+    fn finish_component(&self, depth_after: usize) {
+        Metrics::global().record_template_render(self.component_starts[depth_after].elapsed());
+    }
+
     /// Pop the running frame as `Op::Return` does — its upvalues closed, the
     /// value and iterator stacks and its `try` handlers cut back — and hand
     /// it back. For `Op::BlockBreak`, which leaves several frames in a row.
@@ -822,6 +841,7 @@ impl Vm {
             iter_stack: Vec::new(),
             template_out: String::new(),
             template_captures: Vec::new(),
+            component_starts: Vec::new(),
             template_page: None,
             template_content_before: None,
             tree_walk_env: None,
@@ -1999,7 +2019,13 @@ impl Vm {
                         )
                     };
                     if on_return != FrameReturn::Value {
-                        if on_return == FrameReturn::Discard {
+                        if matches!(
+                            on_return,
+                            FrameReturn::Discard | FrameReturn::TimedComponent
+                        ) {
+                            if on_return == FrameReturn::TimedComponent {
+                                self.finish_component(depth_after);
+                            }
                             // Its value goes nowhere: the frame leaves the
                             // stack beneath it as it found it.
                             self.stack.pop();
@@ -3946,7 +3972,10 @@ impl Vm {
                         // The value goes nowhere. At the edge of a nested run
                         // the run's value is what the frame found beneath it:
                         // the instance whose field defaults it ran.
-                        FrameReturn::Discard => {
+                        FrameReturn::Discard | FrameReturn::TimedComponent => {
+                            if frame.on_return == FrameReturn::TimedComponent {
+                                self.finish_component(depth);
+                            }
                             if self.frames.len() <= self.return_depth {
                                 return Ok(self.pop());
                             }
@@ -6042,6 +6071,7 @@ impl Vm {
                     // Entered as a frame of this render, writing to this
                     // page, when it can be: its value is dropped, the
                     // `nil` beneath it is the op's.
+                    let started = self.time_runs.then(web_time::Instant::now);
                     if let Some((closure, args)) =
                         crate::template::vm_template::component_frame(self, &name, &props, &content)
                             .map_err(|e| RuntimeError::new(e, span))?
@@ -6059,7 +6089,12 @@ impl Vm {
                             None,
                             positional_supplied_mask(argc),
                         );
-                        frame.on_return = FrameReturn::Discard;
+                        frame.on_return = if let Some(start) = started {
+                            self.time_component(start);
+                            FrameReturn::TimedComponent
+                        } else {
+                            FrameReturn::Discard
+                        };
                         self.frames.push(frame);
                         self.debug_entered();
                         continue;

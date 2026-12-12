@@ -3582,3 +3582,61 @@ fn perf_inspects_the_selected_request_and_compares_a_saved_report(
     assert_eq!(inspect(&["--route"])?.status.code(), Some(64));
     Ok(())
 }
+
+#[test]
+fn metrics_count_nested_components_without_starting_a_vm_per_render(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    // Passing the controller instance keeps the static response cache from
+    // serving the second request without rendering the components.
+    let server = serve_app_in(
+        dir.path(),
+        &[
+            (
+                "config/routes.sl",
+                r#"get("/ping", "home#ping")
+get("/cards", "home#cards")"#,
+            ),
+            (
+                "app/controllers/home_controller.sl",
+                r#"class HomeController < Controller
+  def ping(req)
+    render_text("pong")
+  end
+
+  def cards(req)
+    render("home/cards", {"owner": this}, {"layout": false})
+  end
+end"#,
+            ),
+            (
+                "app/views/home/cards.html.slv",
+                r#"<% for i in 0...20 %><%- component "card" do %><%= i %><% end %><% end %>"#,
+            ),
+            (
+                "app/views/components/card.html.slv",
+                r#"<%- component "label" do %><%= yield %><% end %>"#,
+            ),
+            ("app/views/components/label.html.slv", "[<%= yield %>]"),
+        ],
+        &[
+            ("SOLI_METRICS", "1"),
+            ("SOLI_NAV", "off"),
+            ("SOLI_PREFETCH", "off"),
+            ("SOLI_LOG", ""),
+            ("SOLI_SLOW_REQUEST_MS", ""),
+        ],
+    );
+    let renders = "soli_template_render_duration_seconds_count";
+    let executions = "soli_vm_execution_seconds_count";
+    let expected: String = (0..20).map(|i| format!("[{i}]")).collect();
+    for _ in 0..2 {
+        let before = metric(&server, renders);
+        let vm_before = metric(&server, executions);
+        let body = body_string(ureq::get(&server.url("/cards")).call()?);
+        assert_eq!(body, expected);
+        assert_eq!(metric(&server, renders) - before, 41);
+        assert!(metric(&server, executions) - vm_before < 20);
+    }
+    Ok(())
+}
