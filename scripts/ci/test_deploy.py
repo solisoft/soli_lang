@@ -54,5 +54,16 @@ class Release(unittest.TestCase):
         self.assertLess(WWW.index("bash scripts/ci/verify-site-release.sh"), WWW.index("tar -xzf"))
 
 
+class Worker(unittest.TestCase):
+    def test_worker_audit_is_mandatory(self):
+        workflow = (ROOT / ".github/workflows/deploy-cf.yml").read_text()
+        audit = workflow.split("- name: Audit the Worker dependencies", 1)[1].split("- name:", 1)[0]
+        self.assertIn("cargo audit --deny warnings --file edge/Cargo.lock", audit)
+        self.assertNotIn("continue-on-error", audit)
+        self.assertNotIn("if:", audit)
+        self.assertLess(workflow.index("cargo audit --deny"), workflow.index("scripts/build-edge.sh --pdf"))
+        self.assertLess(workflow.index("cargo audit --deny"), workflow.index("- name: Deploy"))
+
+
 if __name__ == "__main__":
     unittest.main()

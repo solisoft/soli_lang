@@ -318,6 +318,8 @@ start it. Each executable carries the whole runtime, so expect 40 to 80 MB per f
 
 The Soli site workflow uses the repository variable `SOLI_RELEASE_PUBKEY`. For a historical unsigned release with no configured key, set `SOLI_WWW_ARCHIVE_PIN` to `vVERSION:SHA256` using an independently approved lowercase digest. A configured key always requires a valid signature.
 
+The Cloudflare workflow runs `cargo audit --deny warnings --file edge/Cargo.lock` before building. The same check applies to manual deployments and tags.
+
 ## See also
 
 - [Deployment](/docs/development-tools/deploy) — `soli deploy`, bundles, standalone and script

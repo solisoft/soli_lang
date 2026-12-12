@@ -18,6 +18,7 @@ on:
     paths:
       - 'examples/cloudflare-worker/**'
       - 'edge/**'
+      - '.cargo/audit.toml'
       - 'crates/soli-platform/src/log.rs'
       - 'src/edge_build.rs'
       - 'src/serve/edge.rs'
@@ -61,6 +62,12 @@ jobs:
         with:
           key: deploy-cf
           save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Audit the Worker dependencies before building
+        run: |
+          set -euo pipefail
+          cargo install cargo-audit --version 0.23.0 --locked
+          cargo audit --deny warnings --file edge/Cargo.lock
 
       # The CLI must be the version edge/Cargo.toml pins; build-edge.sh checks.
       - name: Install wasm-bindgen
