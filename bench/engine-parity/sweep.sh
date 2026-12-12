@@ -12,7 +12,7 @@ while IFS= read -r expr || [[ -n "$expr" ]]; do
   IFS= read -r w <&3
   [ -z "$expr" ] && continue
   total=$((total+1))
-  v=$($S --vm -e "print($expr)" 2>&1 | head -2 | norm)
+  v=$("$S" --vm -e "print($expr)" 2>&1 | head -2 | norm)
   # `read` drops the trailing space `norm` leaves; compare without it.
   if [ "$w" != "${v% }" ] && [ "$w" != "$v" ]; then
     diffs=$((diffs+1))

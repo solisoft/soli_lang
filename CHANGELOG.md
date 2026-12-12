@@ -59,6 +59,7 @@
 - **Overlapping CLI paths.** `check`, `lint` and `fmt` process a source only once when it is selected by multiple paths.
 - **Check output failures.** A closed output pipe now makes `soli check` exit cleanly with status 1 instead of panicking.
 - **Final corpus entry.** Parity scripts now check the final expression even if its line has no trailing newline.
+- **Parity binary paths.** The engine comparison accepts a `SOLI` executable path containing whitespace.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

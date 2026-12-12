@@ -64,6 +64,20 @@ class ArityScan(unittest.TestCase):
 
 
 class Corpus(unittest.TestCase):
+    def test_binary_path_with_spaces(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "my soli"
+            binary.symlink_to(SOLI)
+            expected = Path(directory) / "expected"
+            expected.write_text("1\n")
+            result = subprocess.run(
+                ["bash", ROOT / "bench/engine-parity/sweep.sh"],
+                env=dict(os.environ, SOLI=str(binary), EXPECTED=str(expected)),
+                input="1\n", capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result)
+
+
     def test_final_expression_without_a_newline(self):
         with tempfile.TemporaryDirectory() as directory:
             expected = Path(directory) / "expected"

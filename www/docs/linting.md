@@ -603,6 +603,8 @@ When piping text or JSON diagnostics to another process, read the complete outpu
 
 A corpus supplied on standard input to the engine comparison scripts may end directly after its final expression.
 
+Set `SOLI` to the path of a single binary when running the comparison scripts. Paths containing spaces are supported.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the
