@@ -740,3 +740,28 @@ fn rejects_invalid_coverage_percentages() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn a_coverage_minimum_cannot_be_silently_disabled() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    for args in [
+        ["--coverage-min=99", "--no-coverage"],
+        ["--no-coverage", "--coverage-min=99"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+            .args(["test", "tests"])
+            .args(args)
+            .current_dir(dir.path())
+            .output()?;
+        assert_eq!(output.status.code(), Some(64));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("--coverage-min requires coverage")
+        );
+    }
+    add_controller(dir.path(), "    render_text(\"never called\")")?;
+    let (code, text) = soli_test(dir.path(), &["--coverage", "--coverage-min=99"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("below threshold 99%"), "{text}");
+    Ok(())
+}

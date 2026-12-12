@@ -3305,6 +3305,7 @@ pub fn parse_args() -> Options {
                                 }));
                             }
                             "--coverage" => {
+                                no_coverage = false;
                                 if !coverage_formats.iter().any(|f| f == "console") {
                                     coverage_formats.push("console".to_string());
                                 }
@@ -3420,6 +3421,10 @@ pub fn parse_args() -> Options {
                     }
                     i += 1;
                 }
+                if no_coverage && coverage_min.is_some() {
+                    eprintln!("--coverage-min requires coverage; remove --no-coverage");
+                    process::exit(64);
+                }
                 options.command = Command::Test {
                     paths,
                     jobs,
@@ -3428,7 +3433,7 @@ pub fn parse_args() -> Options {
                     } else {
                         coverage_formats
                     },
-                    coverage_min: if no_coverage { None } else { coverage_min },
+                    coverage_min,
                     no_coverage,
                     show_uncovered,
                     fail_on_n1,
