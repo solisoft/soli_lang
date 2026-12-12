@@ -32,6 +32,7 @@
 - **Conditional request lists.** ETag comparison recognizes weak validators, lists and wildcards across controller responses and assets. Commas within quoted tags stay intact.
 - **Coverage percentages.** Invalid coverage thresholds can no longer silently pass a test run.
 - **Coverage options.** Combining a coverage minimum with disabled coverage is a usage error. An explicit `--coverage` re-enables reporting after `--no-coverage`.
+- **Nested projects.** A parent folder named `tests` no longer removes application code from the coverage denominator.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

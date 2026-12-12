@@ -1819,6 +1819,7 @@ pub fn run_test(
         if let Some(ref tracker_rc) = tracker {
             let coverage = tracker_rc.lock().unwrap().get_aggregated_coverage();
 
+            let coverage_root = fs::canonicalize(&app_dir).unwrap_or_else(|_| app_dir.clone());
             let app_coverage = AggregatedCoverage {
                 file_coverages: coverage
                     .file_coverages
@@ -1834,7 +1835,11 @@ pub fn run_test(
                             || path
                                 .file_name()
                                 .is_some_and(|name| name.to_string_lossy().starts_with('<'));
-                        !synthetic && !s.contains("/tests/") && !s.starts_with("tests/")
+                        let relative = path
+                            .strip_prefix(&coverage_root)
+                            .or_else(|_| path.strip_prefix(&app_dir))
+                            .unwrap_or(path);
+                        !synthetic && !relative.starts_with("tests")
                     })
                     // A file that says `# coverage: off` (the EUI catalogue
                     // `soli new --eui` writes) is code the app carries, not

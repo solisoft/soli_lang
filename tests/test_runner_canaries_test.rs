@@ -765,3 +765,15 @@ fn a_coverage_minimum_cannot_be_silently_disabled() -> TestResult {
     assert!(text.contains("below threshold 99%"), "{text}");
     Ok(())
 }
+
+#[test]
+fn a_parent_named_tests_does_not_hide_application_code() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("tests/nested");
+    write_app(&root, GOOD)?;
+    add_controller(&root, "    render_text(\"never called\")")?;
+    let (code, text) = soli_test(&root, &["--coverage", "--coverage-min=99"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("below threshold 99%"), "{text}");
+    Ok(())
+}

@@ -570,6 +570,8 @@ Use a finite percentage between 0 and 100 inclusive for `--coverage-min`. Both `
 
 A minimum requires coverage collection. If the last coverage switch is `--no-coverage`, adding `--coverage-min` exits with status 64 regardless of option order.
 
+The test runner excludes the project’s own `tests/` directory. A checkout such as `tests/my-app/` still measures `my-app/app/`.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 
