@@ -161,6 +161,8 @@ An object passed as `args` replaces the previous payload. On a finite schedule t
 
 An invalid expression is rejected by `Cron.schedule` / `Cron.update` with an error naming the expected shape — a schedule that could never fire is never stored.
 
+A schedule that fell behind (the app was down, or stopped for a while) runs once for all the occurrences it missed, then resumes at the next one after now: a `Cron.every("2 seconds")` stopped for a day enqueues one job on restart, not 43,200.
+
 Two runs of one schedule never overlap: each fired job carries the [`concurrency_key`](#one-job-at-a-time-per-key) `cron:<name>`, so a run that outlasts the interval makes the next one wait instead of running beside it. A schedule declared, changed or re-enabled in another process (the web process, when `soli jobs` runs the jobs) is picked up at once over SoliDB's changefeed, else within 30 seconds.
 
 ### Convention (declarative)

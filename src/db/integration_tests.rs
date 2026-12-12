@@ -644,6 +644,34 @@ fn failed_enqueue_keeps_the_501st_slot_due_for_retry() {
     });
 }
 
+/// A schedule left far behind (the app was down) fires once for every slot it
+/// missed and resumes after now. It used to fire one job per missed slot, one
+/// per poller wake, without sleeping: a `*/2` cron 24 days behind queued about
+/// a million jobs and held a core at 100 % (#1355).
+#[test]
+fn a_schedule_far_behind_fires_once_and_resumes_after_now() {
+    use crate::jobs::{scheduler, store};
+    with_sqlite("cron-behind", || {
+        store::upsert_cron(
+            "push",
+            "*/2 * * * * *",
+            "PushJob",
+            serde_json::json!({}),
+            "2021-01-01T00:00:00Z",
+        )
+        .expect("schedule");
+        scheduler::invalidate_due();
+        assert_eq!(scheduler::tick().expect("first"), 1);
+        let row = store::get_cron("push").expect("fetch").expect("schedule");
+        let next = row["next_run_at"].as_str().expect("a position");
+        assert!(next > crate::jobs::now_iso().as_str(), "{next}");
+        scheduler::invalidate_due();
+        assert_eq!(scheduler::tick().expect("again"), 0, "nothing more is due");
+        assert_eq!(store::list(None).expect("jobs").len(), 1);
+        scheduler::invalidate_due();
+    });
+}
+
 #[test]
 fn missing_sql_schedules_cannot_be_updated_or_deleted() {
     use crate::jobs::store;

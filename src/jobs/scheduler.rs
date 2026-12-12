@@ -107,6 +107,27 @@ fn occurrence_after(expression: &str, after_unix: i64) -> Result<Option<String>,
         .map(|next| next.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
 }
 
+/// Where a schedule goes after firing its slot at `slot_unix`: the next
+/// occurrence after that slot, or — when that one has passed too, the
+/// schedule having fallen behind (the app was down, the poller paused) — the
+/// first occurrence after `now_unix`. A schedule that missed many slots fires
+/// once for all of them and resumes on time, rather than enqueueing a job per
+/// missed slot without sleeping: a `*/2` cron left 24 days behind queued about
+/// a million jobs and held a core at 100 % (#1355). `None`: a finite
+/// schedule with nothing left.
+fn next_position(
+    expression: &str,
+    slot_unix: i64,
+    now_unix: i64,
+) -> Result<Option<String>, String> {
+    match occurrence_after(expression, slot_unix)? {
+        Some(next) if parse_iso(&next).is_some_and(|at| at < now_unix) => {
+            occurrence_after(expression, now_unix)
+        }
+        other => Ok(other),
+    }
+}
+
 /// Validate an expression without computing a schedule position.
 pub fn validate(expression: &str) -> Result<(), String> {
     next_run_after(expression, super::unix_now()).map(|_| ())
@@ -168,10 +189,10 @@ pub fn tick() -> Result<usize, String> {
             continue;
         }
 
-        // Advance from the slot we are firing, not from "now" — otherwise a
-        // slow tick would skip intervening occurrences of a fast schedule.
+        // Advance from the slot we are firing, and past "now" only when the
+        // schedule has fallen behind: one job covers every slot it missed.
         let anchor = parse_iso(next_run_at).unwrap_or_else(super::unix_now);
-        let following = match occurrence_after(expression, anchor) {
+        let following = match next_position(expression, anchor, super::unix_now()) {
             Ok(next) => next,
             Err(e) => {
                 // The row stays due and cannot advance. Keep reading every tick
@@ -326,6 +347,36 @@ mod tests {
         // Firing from that slot yields the following day, never the same slot.
         let following = next_run_after("0 0 3 * * *", parse_iso(&next).unwrap()).unwrap();
         assert_eq!(following, "2021-01-02T03:00:00Z");
+    }
+
+    #[test]
+    fn a_schedule_behind_fires_once_and_resumes_after_now() {
+        // `*/2` seconds, last fired 24 days ago (#1355).
+        let slot = 1_609_459_200;
+        let now = slot + 24 * 86_400 + 1;
+        let next = next_position("*/2 * * * * *", slot, now).unwrap().unwrap();
+        assert!(parse_iso(&next).unwrap() > now, "{next}");
+        assert_eq!(parse_iso(&next).unwrap() - now, 1);
+    }
+
+    #[test]
+    fn a_schedule_on_time_steps_from_its_slot() {
+        // Fired at its slot, polled a second later: the next slot is still
+        // ahead, so nothing is skipped.
+        let slot = 1_609_459_200;
+        let next = next_position("0 * * * * *", slot, slot + 1).unwrap();
+        assert_eq!(next.as_deref(), Some("2021-01-01T00:01:00Z"));
+        // Exactly due again at the next slot: that slot is not skipped either.
+        let at_next = next_position("0 * * * * *", slot, slot + 59).unwrap();
+        assert_eq!(at_next.as_deref(), Some("2021-01-01T00:01:00Z"));
+    }
+
+    #[test]
+    fn a_finite_schedule_behind_ends_after_one_run() {
+        // 2021-01-01 03:00, a single year: two years later nothing is left.
+        let slot = 1_609_470_000;
+        let now = slot + 2 * 366 * 86_400;
+        assert_eq!(next_position("0 0 3 1 1 * 2021", slot, now).unwrap(), None);
     }
 
     #[test]

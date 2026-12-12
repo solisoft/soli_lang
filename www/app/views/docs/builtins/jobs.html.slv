@@ -307,6 +307,7 @@ Job.enqueue("WelcomeEmailJob", { "user_id": 42 }, { "queue": "mailers", "priorit
                     <code class="text-lg font-mono text-amber-400">Cron.schedule(name, expr, handler, args?)</code>
                 </a>
                 <p class="text-gray-400 mb-3"><span class="text-orange-400 font-semibold">Idempotent upsert by name.</span> Calling twice with the same name updates the existing entry rather than creating a duplicate.</p>
+                <p class="text-gray-400 mb-3">A schedule that fell behind (the app was down, or stopped for a while) runs once for all the occurrences it missed, then resumes at the next one after now: a <code class="text-cyan-400">Cron.every("2 seconds")</code> stopped for a day enqueues one job on restart, not 43,200.</p>
                 <p class="text-gray-400 mb-3">Two runs of one schedule never overlap: each fired job carries the <a href="#section-concurrency" class="text-amber-400 hover:text-amber-300"><code class="text-amber-400">concurrency_key</code></a> <code class="text-amber-400">cron:&lt;name&gt;</code>. A schedule declared, changed or re-enabled in another process is picked up at once over SoliDB&rsquo;s changefeed, else within 30 seconds.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">Cron.schedule("nightly_report", Cron.daily_at("03:00"), "ReportJob", {})
 Cron.schedule("warm_cache",     Cron.every("5 minutes"),  "WarmCacheJob", {})</code></pre>
