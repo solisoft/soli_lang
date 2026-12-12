@@ -146,6 +146,7 @@ Job.enqueue("WelcomeEmailJob", { "user_id": 42 }, { "queue": "mailers", "priorit
             </div>
         </section>
 
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">Job.cancel</code> marks waiting work as <code class="text-cyan-400">cancelled</code> before removing it. If removal fails, the call raises and the row may remain visible in <code class="text-cyan-400">Job.list</code>. Workers skip it and <code class="text-cyan-400">Job.retry</code> refuses it. A job already running still cannot be cancelled.</p>
         <section id="def-job-retry" class="scroll-mt-20 mb-6">
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <a href="#def-job-retry" class="group flex items-center gap-2 mb-3">

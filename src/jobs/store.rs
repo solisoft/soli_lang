@@ -368,23 +368,14 @@ pub fn queues() -> Result<Vec<serde_json::Value>, String> {
     // table into memory every time the dashboard rendered its queue filter.
     let rows = if db::is_sql() {
         let mut query = list_query(JOBS_COLLECTION, BTreeMap::new(), None, None);
-        // Two `Ne`s ANDed, so both reach the WHERE clause.
-        query.hash_filter = Some(db::hash_filter::HashFilter::And(vec![
-            db::hash_filter::HashFilter::Cmp {
-                field: "state".to_string(),
-                op: db::hash_filter::CmpOp::Ne,
-                value: serde_json::Value::String("done".to_string()),
-            },
-            db::hash_filter::HashFilter::Cmp {
-                field: "state".to_string(),
-                op: db::hash_filter::CmpOp::Ne,
-                value: serde_json::Value::String("dead".to_string()),
-            },
-        ]));
+        query.hash_filter = Some(db::hash_filter::HashFilter::In {
+            field: "state".to_string(),
+            values: string_values(&OPEN_STATES),
+        });
         db::sql::group_by(&query, &["queue".to_string()], &[])?
     } else {
         let sdbql = format!(
-            "FOR doc IN {} FILTER doc.state NOT IN [\"done\", \"dead\"] \
+            "FOR doc IN {} FILTER doc.state NOT IN [\"done\", \"dead\", \"cancelled\"] \
              COLLECT queue = doc.queue RETURN {{queue: queue}}",
             JOBS_COLLECTION
         );
@@ -404,7 +395,8 @@ pub fn queues() -> Result<Vec<serde_json::Value>, String> {
 /// Cancel a not-yet-running job. Errors when it is already running or terminal
 /// so a caller never believes it stopped work that is actually in flight.
 ///
-/// The row is first marked `dead` on the condition that it is still waiting,
+/// Unlike a dead job, a cancelled row cannot be retried between the state
+/// transition and deletion, even if cleanup fails. It is marked only while waiting,
 /// then removed: a poller claiming it between our read and our write wins,
 /// and the cancel says the job runs instead of answering that it stopped it.
 pub fn cancel(id: &str) -> Result<bool, String> {
@@ -419,7 +411,7 @@ pub fn cancel(id: &str) -> Result<bool, String> {
         "state",
         &["pending", "scheduled", "failed"],
         serde_json::json!({
-            "state": JobState::Dead.as_str(),
+            "state": JobState::Cancelled.as_str(),
             "last_error": "cancelled",
             "finished_at": super::now_iso(),
         }),

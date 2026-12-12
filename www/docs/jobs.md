@@ -77,6 +77,8 @@ queue_names = Job.queues();      # queues with non-terminal work
 
 `Job.cancel` only applies to work that hasn't started (`scheduled`, `pending`, `failed`). A `running` job holds a worker and a lease, so cancelling it raises rather than pretending to stop it.
 
+`Job.cancel` marks waiting work as `cancelled` before removing it. If removal fails, the call raises and the row may remain visible in `Job.list`. Workers skip it and `Job.retry` refuses it. A job already running still cannot be cancelled.
+
 `Job.retry` puts a `failed` or `dead` row back on the queue immediately. It keeps `attempts` and `last_error` so the dashboard still shows why it died. Other states raise.
 
 ## Webhook Jobs (Arbitrary URLs)

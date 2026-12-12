@@ -46,7 +46,9 @@ pub enum JobState {
     Running,
     /// Failed and awaiting the next retry at `run_at`.
     Failed,
-    /// Exhausted its retries (or cancelled) — terminal.
+    /// Cancellation won the claim race. Only physical removal remains.
+    Cancelled,
+    /// Exhausted its retries — terminal.
     Dead,
     /// Completed successfully — terminal, pruned after the retention window.
     Done,
@@ -59,6 +61,7 @@ impl JobState {
             JobState::Pending => "pending",
             JobState::Running => "running",
             JobState::Failed => "failed",
+            JobState::Cancelled => "cancelled",
             JobState::Dead => "dead",
             JobState::Done => "done",
         }
@@ -439,6 +442,7 @@ mod tests {
             JobState::Running,
             JobState::Failed,
             JobState::Dead,
+            JobState::Cancelled,
             JobState::Done,
         ] {
             let json = serde_json::to_value(state).unwrap();
@@ -463,6 +467,7 @@ mod tests {
     fn only_failed_and_dead_are_retryable() {
         assert!(JobState::Failed.is_retryable());
         assert!(JobState::Dead.is_retryable());
+        assert!(!JobState::Cancelled.is_retryable());
         assert!(!JobState::Pending.is_retryable());
         assert!(!JobState::Scheduled.is_retryable());
         assert!(!JobState::Running.is_retryable());
