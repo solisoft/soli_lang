@@ -550,7 +550,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 crate::interpreter::builtins::model::core::reject_reserved_bind_name(&k, "where")
                     .map_err(|message| RuntimeError::General { message, span })?;
             }
-            new_qb.bind_vars.insert(k, v);
+            new_qb.merge_filter_bind(k, v, span)?;
         }
         if let Some(pred) = new_pred {
             new_qb.hash_filter = Some(match new_qb.hash_filter.take() {
@@ -1930,7 +1930,7 @@ through relation's records instead"
                             v, key, "having",
                         )
                         .map_err(|e| RuntimeError::General { message: e, span })?;
-                    new_qb.bind_vars.insert(key.to_string(), json_val);
+                    new_qb.merge_filter_bind(key.to_string(), json_val, span)?;
                 }
             }
         } else if let Some(other) = arguments.get(1) {
@@ -2195,4 +2195,23 @@ fn runs_query(method_name: &str) -> bool {
             | "to_a"
             | "to_array"
     )
+}
+
+impl crate::interpreter::builtins::model::QueryBuilder {
+    // All clauses share one SDBQL bind map. Never change an earlier predicate.
+    fn merge_filter_bind(
+        &mut self,
+        key: String,
+        value: serde_json::Value,
+        span: Span,
+    ) -> RuntimeResult<()> {
+        if self.bind_vars.get(&key).is_some_and(|old| old != &value) {
+            return Err(RuntimeError::new(
+                format!("conflicting values for @{key} in chained filters"),
+                span,
+            ));
+        }
+        self.bind_vars.insert(key, value);
+        Ok(())
+    }
 }

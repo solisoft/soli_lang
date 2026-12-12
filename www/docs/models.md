@@ -747,6 +747,8 @@ field or an aggregate alias).
 
 Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
 
+String filters share a bind map. Use distinct names such as `@min` and `@max` for different values across chained `where` and `having` calls. Repeating a name with the same value is allowed.
+
 On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
