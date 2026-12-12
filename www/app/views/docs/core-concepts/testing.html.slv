@@ -1397,11 +1397,9 @@ end</code></pre>
         <h2 class="text-2xl font-bold text-white mb-6" id="section-coverage">Coverage Reporting</h2>
         <p class="text-gray-400 mb-4">Coverage is <strong class="text-white">on by default</strong>: every <code>soli test</code> prints the console report. <code class="text-emerald-300">--no-coverage</code> turns it off for a faster loop; the flags below pick report formats and the gate.</p>
 
-        <pre data-filename="Coverage Output"><code class="language-text text-sm">Coverage: 87.5% (1250/1428 lines) ✓
-
-src/controllers/users.sl     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  94.2%
-src/models/user.sl           ▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  91.1%
-src/controllers/posts.sl     ▓▓▓▓▓▓▓▓▓░░░░░░░░░░░░  78.5%</code></pre>
+        <pre data-filename="Coverage Output"><code class="language-text text-sm">Coverage: 87.5% (7/8, threshold: 80%) ✓
+  app/controllers/users.sl                 ▓▓▓▓▓▓▓▓▓▓  100.0%
+  app/models/user.sl                       ▓▓▓▓▓▓▓░░░   75.0%</code></pre>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-12">
             <div class="p-4 rounded-xl bg-white/5 border border-white/10">
@@ -1422,16 +1420,20 @@ src/controllers/posts.sl     ▓▓▓▓▓▓▓▓▓░░░░░░░░
             </div>
         </div>
 
-    <p class="text-gray-400 mb-4">Use a finite percentage between 0 and 100 inclusive for <code class="text-cyan-400">--coverage-min</code>. Both <code class="text-cyan-400">--coverage-min 82.5</code> and <code class="text-cyan-400">--coverage-min=82.5</code> are accepted. Invalid values exit with status 64.</p>
-    <p class="text-gray-400 mb-4">A minimum requires coverage collection. If the last coverage switch is <code class="text-cyan-400">--no-coverage</code>, adding <code class="text-cyan-400">--coverage-min</code> exits with status 64 regardless of option order.</p>
-    <p class="text-gray-400 mb-4">The test runner excludes the project’s own <code class="text-cyan-400">tests/</code> directory. A checkout such as <code class="text-cyan-400">tests/my-app/</code> still measures <code class="text-cyan-400">my-app/app/</code>.</p>
-    <p class="text-gray-400 mb-4">The <code class="text-cyan-400">summary</code> in <code class="text-cyan-400">coverage/coverage.json</code> includes <code class="text-cyan-400">test_count</code>, <code class="text-cyan-400">passed_count</code>, <code class="text-cyan-400">failed_count</code> and <code class="text-cyan-400">pending_count</code>, matching the test runner.</p>
-    <p class="text-gray-400 mb-4">Paths containing characters such as <code class="text-cyan-400">&amp;</code> and double quotes remain readable by XML tools in <code class="text-cyan-400">coverage/cobertura.xml</code>.</p>
-    <p class="text-gray-400 mb-4">Read XML files at <code class="text-cyan-400">coverage/packages/package/classes/class</code>. Each class contains an empty method list and line hit counts.</p>
-    <p class="text-gray-400 mb-4">The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.</p>
-    <p class="text-gray-400 mb-4">Open <code class="text-cyan-400">coverage/index.html</code> to navigate to a source file by path. Page numbers under <code class="text-cyan-400">coverage/src/</code> are specific to the current run.</p>
-    <p class="text-gray-400 mb-4">If coverage falls below the requested minimum or the reporter cannot write a file, the runner cleans up its workers and exits with status 1. Failed runs retain test server logs.</p>
-    <p class="text-gray-400 mb-4">The comparison uses the unrounded percentage. For example, covering two of three lines falls short of <code class="text-cyan-400">--coverage-min=66.7</code> even though the summary rounds the result to 66.7%.</p>
+        <h3 class="text-xl font-semibold text-white mb-3">Enforcing a minimum</h3>
+        <p class="text-gray-400 mb-4">Use a finite percentage between 0 and 100 inclusive for <code class="text-cyan-400">--coverage-min</code>. Both <code class="text-cyan-400">--coverage-min 82.5</code> and <code class="text-cyan-400">--coverage-min=82.5</code> are accepted. Invalid values exit with status 64.</p>
+        <p class="text-gray-400 mb-4">A minimum requires coverage collection. If the last coverage switch is <code class="text-cyan-400">--no-coverage</code>, adding <code class="text-cyan-400">--coverage-min</code> exits with status 64 regardless of option order.</p>
+        <p class="text-gray-400 mb-4">The comparison uses the unrounded percentage. For example, covering two of three lines falls short of <code class="text-cyan-400">--coverage-min=66.7</code> even though the summary rounds the result to 66.7%.</p>
+        <p class="text-gray-400 mb-4">If coverage falls below the requested minimum or the reporter cannot write a file, the runner cleans up its workers and exits with status 1. Failed runs retain test server logs.</p>
+
+        <h3 class="text-xl font-semibold text-white mb-3">Reading reports</h3>
+        <p class="text-gray-400 mb-4">The runner excludes the project’s own <code class="text-cyan-400">tests/</code> directory. A checkout under <code class="text-cyan-400">tests/my-app/</code> still measures application code.</p>
+        <p class="text-gray-400 mb-4">The <code class="text-cyan-400">summary</code> in <code class="text-cyan-400">coverage/coverage.json</code> includes <code class="text-cyan-400">test_count</code>, <code class="text-cyan-400">passed_count</code>, <code class="text-cyan-400">failed_count</code> and <code class="text-cyan-400">pending_count</code>, matching the test runner.</p>
+        <p class="text-gray-400 mb-4">Open <code class="text-cyan-400">coverage/index.html</code> to navigate to a source file by path. Page numbers under <code class="text-cyan-400">coverage/src/</code> are specific to the current run.</p>
+        <p class="text-gray-400 mb-4">Read XML files at <code class="text-cyan-400">coverage/packages/package/classes/class</code>. Each class contains an empty method list and line hit counts.</p>
+        <p class="text-gray-400 mb-4">The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.</p>
+        <p class="text-gray-400 mb-4">Paths containing characters such as <code class="text-cyan-400">&amp;</code> and double quotes remain readable by XML tools in <code class="text-cyan-400">coverage/cobertura.xml</code>.</p>
+
         <h3 class="text-xl font-semibold text-white mb-3" id="section-coverage-routes">Route coverage</h3>
         <p class="text-gray-400 mb-4">When the specs call the app (<code>get("/posts")</code>, <code>post(...)</code>), the report also says what share of the app&rsquo;s routes they reached, and names the ones they did not &mdash; the first ten, every one with <code class="text-emerald-300">--show-uncovered</code>.</p>
         <pre data-filename="Route coverage"><code class="language-text text-sm">Route coverage: 87.6% (438/500 routes reached by e2e specs)
