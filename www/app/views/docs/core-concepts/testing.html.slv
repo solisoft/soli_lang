@@ -1422,6 +1422,7 @@ src/controllers/posts.sl     ▓▓▓▓▓▓▓▓▓░░░░░░░░
             </div>
         </div>
 
+    <p class="text-gray-400 mb-4">Use a finite percentage between 0 and 100 inclusive for <code class="text-cyan-400">--coverage-min</code>. Both <code class="text-cyan-400">--coverage-min 82.5</code> and <code class="text-cyan-400">--coverage-min=82.5</code> are accepted. Invalid values exit with status 64.</p>
         <h3 class="text-xl font-semibold text-white mb-3" id="section-coverage-routes">Route coverage</h3>
         <p class="text-gray-400 mb-4">When the specs call the app (<code>get("/posts")</code>, <code>post(...)</code>), the report also says what share of the app&rsquo;s routes they reached, and names the ones they did not &mdash; the first ten, every one with <code class="text-emerald-300">--show-uncovered</code>.</p>
         <pre data-filename="Route coverage"><code class="language-text text-sm">Route coverage: 87.6% (438/500 routes reached by e2e specs)

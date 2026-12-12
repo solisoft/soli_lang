@@ -719,3 +719,24 @@ fn coverage_reports_the_routes_the_specs_reached() -> TestResult {
     assert!(!missed.contains("GET / "), "{text}");
     Ok(())
 }
+
+#[test]
+fn rejects_invalid_coverage_percentages() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    for invalid in ["NaN", "inf", "-1", "100.1"] {
+        for args in [
+            vec![format!("--coverage-min={invalid}")],
+            vec!["--coverage-min".into(), invalid.into()],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+                .args(["test", "tests"])
+                .args(args)
+                .current_dir(dir.path())
+                .output()?;
+            assert_eq!(output.status.code(), Some(64));
+            assert!(String::from_utf8_lossy(&output.stderr).contains("Invalid coverage percentage"));
+        }
+    }
+    Ok(())
+}

@@ -566,6 +566,8 @@ replaces nothing in an application whose suite is green.
 
 ## Coverage Reporting
 
+Use a finite percentage between 0 and 100 inclusive for `--coverage-min`. Both `--coverage-min 82.5` and `--coverage-min=82.5` are accepted. Invalid values exit with status 64.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

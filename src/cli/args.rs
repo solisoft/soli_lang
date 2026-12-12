@@ -3180,6 +3180,15 @@ pub fn parse_args() -> Options {
                 let mut jobs: Option<usize> = None;
                 let mut coverage_formats: Vec<String> = vec!["console".to_string()];
                 let mut coverage_min: Option<f64> = None;
+                let percentage = |s: &str| {
+                    s.parse::<f64>()
+                        .ok()
+                        .filter(|n| (0.0..=100.0).contains(n))
+                        .unwrap_or_else(|| {
+                            eprintln!("Invalid coverage percentage: {s} (expected 0 to 100)");
+                            process::exit(64);
+                        })
+                };
                 let mut no_coverage = false;
                 let mut show_uncovered = false;
                 let mut fail_on_n1 = false;
@@ -3278,10 +3287,7 @@ pub fn parse_args() -> Options {
                             continue;
                         }
                         if let Some(rest) = args[i].strip_prefix("--coverage-min=") {
-                            coverage_min = Some(rest.parse().unwrap_or_else(|_| {
-                                eprintln!("Invalid coverage percentage: {}", rest);
-                                process::exit(64);
-                            }));
+                            coverage_min = Some(percentage(rest));
                             i += 1;
                             continue;
                         }
@@ -3401,10 +3407,7 @@ pub fn parse_args() -> Options {
                                     print_usage();
                                     process::exit(64);
                                 }
-                                coverage_min = Some(args[i].parse().unwrap_or_else(|_| {
-                                    eprintln!("Invalid coverage percentage: {}", args[i]);
-                                    process::exit(64);
-                                }));
+                                coverage_min = Some(percentage(&args[i]));
                             }
                             _ => {
                                 eprintln!("Unknown option for test: {}", args[i]);
