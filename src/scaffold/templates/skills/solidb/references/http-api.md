@@ -256,7 +256,22 @@ now the server failing (`InternalError`), and an LLM provider failing behind
 `NL`/embeddings answers 503. From 3.4.0 (observed on a build of main,
 2026-12-03, card #1225).
 
+### Collection settings and offline pulls (verified post-3.7.0)
+
+- Creating a collection with `autoIndex: false` persists the explicit opt-out.
+  The list response exposes `autoIndexOverride` for explicit choices.
+  Invalid schemas and unknown validation modes return 400 before creation.
+- Apply a pull locally, then send its `server_vector` as `applied_vector`
+  to `POST /_api/sync/ack` with the session ID. Retrying with the previous
+  client vector before acknowledgement replays the pending page.
+- Logical dumps preserve graph definitions, index sparsity, the versioning
+  flag, explicit auto-index preferences and columnar retention.
+
 ### Materialized views (verified on main after 3.7.0)
+
+- A defining query with bind variables returns 400. A direct document
+  write to the result collection returns 409. Change the source rows
+  and run `REFRESH MATERIALIZED VIEW recent` instead.
 
 - After `CREATE MATERIALIZED VIEW recent AS FOR o IN orders RETURN o`,
   `FOR v IN _views RETURN v.query_text` returned `["FOR o IN orders RETURN o"]`.
@@ -879,6 +894,9 @@ or earlier: the routes answer 404.
 | `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed"}` |
 | `POST …/transaction/{tx_id}/rollback` | | `{"id","status":"aborted"}` |
 
+- Verified post-3.7.0, `POST …/cursor` with `X-Transaction-ID` stages
+  UPSERT and sees staged rows. A concurrent change to a serializable
+  read returns 409 at commit, as on the dedicated transaction route.
 - `{tx_id}` is the full `"tx:…"` string from `begin`.
 - Writes are invisible outside the transaction until commit (a plain `GET`
   answers `404`), and discarded on rollback.
