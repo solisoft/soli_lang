@@ -1977,43 +1977,7 @@ pub fn run_check(
     println!("No type errors. Checked {} file(s).", checked);
 }
 
-/// Stage in the target directory so a short write cannot truncate the source.
-/// Resolve a symlink before replacing its target and keep executable bits.
-fn save_formatted(path: &Path, original: &str, replacement: &str) -> std::io::Result<()> {
-    use std::io::{Error, Write};
-
-    let target = fs::canonicalize(path)?;
-    let parent = target
-        .parent()
-        .ok_or_else(|| Error::other("missing parent directory"))?;
-    // Directory permissions alone must not make a read-only file writable.
-    let metadata = File::options().write(true).open(&target)?.metadata()?;
-    if !metadata.is_file() || metadata.permissions().readonly() {
-        return Err(Error::other("expected a writable regular file"));
-    }
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if metadata.nlink() != 1 {
-            return Err(Error::other(
-                "cannot replace a file with multiple hard links",
-            ));
-        }
-        let created = staged.as_file().metadata()?;
-        if metadata.uid() != created.uid() || metadata.gid() != created.gid() {
-            return Err(Error::other("cannot preserve file ownership"));
-        }
-    }
-    staged.write_all(replacement.as_bytes())?;
-    staged.as_file().set_permissions(metadata.permissions())?;
-    staged.as_file().sync_all()?;
-    if fs::read(&target)? != original.as_bytes() {
-        return Err(Error::other("file changed while formatting, retry"));
-    }
-    staged.persist(&target).map_err(|e| e.error)?;
-    Ok(())
-}
+use solilang::module::replace_project_file;
 
 pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: bool) {
     use std::io::Read;
@@ -2104,7 +2068,7 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
                 // The migration is worth keeping even when the file does not
                 // format (yet): it is what makes it parse again.
                 if !check && migrated != source {
-                    if let Err(e) = save_formatted(file, &source, &migrated) {
+                    if let Err(e) = replace_project_file(file, &source, &migrated) {
                         eprintln!("{}: error writing: {}", file.display(), e);
                     }
                 }
@@ -2118,7 +2082,7 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         if check {
             println!("would reformat: {}", file.display());
             print_unified_diff(&source, &formatted);
-        } else if let Err(e) = save_formatted(file, &source, &formatted) {
+        } else if let Err(e) = replace_project_file(file, &source, &formatted) {
             eprintln!("{}: error writing: {}", file.display(), e);
             errors += 1;
         } else {
@@ -2524,6 +2488,13 @@ pub fn run_init() {
     println!();
 }
 
+fn load_project_lock(path: &Path) -> solilang::module::lockfile::LockFile {
+    solilang::module::lockfile::LockFile::load(path).unwrap_or_else(|error| {
+        eprintln!("Error loading {}: {error}", path.display());
+        process::exit(1);
+    })
+}
+
 pub fn run_add(
     name: &str,
     git: &Option<String>,
@@ -2533,7 +2504,7 @@ pub fn run_add(
     rev: &Option<String>,
     version: &Option<String>,
 ) {
-    use solilang::module::{installer, lockfile::LockFile, Dependency, Package};
+    use solilang::module::{installer, Dependency, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
         Some(p) => p,
@@ -2565,6 +2536,8 @@ pub fn run_add(
         process::exit(64);
     };
 
+    let lock_path = toml_path.with_file_name("soli.lock");
+    let mut lock = load_project_lock(&lock_path);
     installer::add_dependency(&mut pkg, name, dep.clone());
 
     write_dependencies(&toml_path, &pkg).unwrap_or_else(|e| {
@@ -2576,9 +2549,6 @@ pub fn run_add(
     println!("  \x1b[32m\x1b[1m✓\x1b[0m Added dependency '{}'", name);
 
     if matches!(dep, Dependency::Git { .. } | Dependency::Version(_)) {
-        let lock_path = toml_path.with_file_name("soli.lock");
-        let mut lock = LockFile::load(&lock_path).unwrap_or_default();
-
         println!();
         println!("  Installing...");
         if let Err(e) = installer::install_all(&pkg, &mut lock, &lock_path) {
@@ -2593,11 +2563,11 @@ pub fn run_add(
 /// Write the package's dependencies into its `soli.toml`, the rest as it was.
 fn write_dependencies(manifest: &Path, package: &solilang::module::Package) -> std::io::Result<()> {
     let text = fs::read_to_string(manifest)?;
-    fs::write(manifest, package.write_dependencies(&text))
+    replace_project_file(manifest, &text, &package.write_dependencies(&text))
 }
 
 pub fn run_remove(name: &str) {
-    use solilang::module::{installer, lockfile::LockFile, Package};
+    use solilang::module::{installer, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
         Some(p) => p,
@@ -2618,7 +2588,7 @@ pub fn run_remove(name: &str) {
     }
 
     let lock_path = toml_path.with_file_name("soli.lock");
-    let mut lock = LockFile::load(&lock_path).unwrap_or_default();
+    let mut lock = load_project_lock(&lock_path);
 
     installer::remove_dependency(&mut pkg, name, &mut lock);
 
@@ -2628,7 +2598,8 @@ pub fn run_remove(name: &str) {
     });
 
     if let Err(e) = lock.save(&lock_path) {
-        eprintln!("Warning: Failed to update lock file: {}", e);
+        eprintln!("Error: soli.toml changed but updating soli.lock failed: {e}");
+        process::exit(1);
     }
 
     println!();
@@ -2637,7 +2608,7 @@ pub fn run_remove(name: &str) {
 }
 
 pub fn run_install() {
-    use solilang::module::{installer, lockfile::LockFile, Package};
+    use solilang::module::{installer, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
         Some(p) => p,
@@ -2653,7 +2624,7 @@ pub fn run_install() {
     });
 
     let lock_path = toml_path.with_file_name("soli.lock");
-    let mut lock = LockFile::load(&lock_path).unwrap_or_default();
+    let mut lock = load_project_lock(&lock_path);
 
     let remote_deps: Vec<_> = pkg
         .dependencies
@@ -2735,7 +2706,7 @@ pub fn run_update_docs(folder: &str) {
 }
 
 pub fn run_update(name: Option<&str>) {
-    use solilang::module::{installer, lockfile::LockFile, Package};
+    use solilang::module::{installer, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
         Some(p) => p,
@@ -2751,7 +2722,7 @@ pub fn run_update(name: Option<&str>) {
     });
 
     let lock_path = toml_path.with_file_name("soli.lock");
-    let mut lock = LockFile::load(&lock_path).unwrap_or_default();
+    let mut lock = load_project_lock(&lock_path);
 
     println!();
     println!("  \x1b[1mUpdating dependencies...\x1b[0m");

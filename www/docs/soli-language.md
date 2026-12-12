@@ -4932,6 +4932,8 @@ does not switch for them.
 > chose*. Soli therefore always prints the version and the manifest before
 > fetching, and never fetches for `--version` or `--help`.
 
+If `soli.lock` cannot be read or parsed, `soli install`, `soli add`, `soli remove` and `soli update NAME` stop. Restore the lock file from version control before retrying. A missing lock file is allowed. The two files are saved separately, so check both if a later installation or save fails.
+
 #### Lockfile integrity
 
 `soli install`, `soli add` and `soli update` record, in `soli.lock`, a

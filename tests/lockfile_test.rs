@@ -213,3 +213,33 @@ fn is_satisfied_unknown_package_returns_false() {
     };
     assert!(!lock.is_satisfied("unknown", &dep));
 }
+
+#[test]
+fn dependency_commands_do_not_overwrite_a_broken_lock() -> std::io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let manifest = dir.path().join("soli.toml");
+    let lock = dir.path().join("soli.lock");
+    let package = "[package]\nname = \"demo\"\nversion = \"1.0.0\"\n[dependencies]\nfoo = { path = \"./foo\" }\n";
+    let pins = "keep|example|rev|local|main\ninvalid\n";
+    std::fs::write(&manifest, package)?;
+    std::fs::write(&lock, pins)?;
+    for args in [
+        &["add", "newdep", "--path", "./newdep"][..],
+        &["remove", "foo"],
+        &["install"],
+        &["update", "foo"],
+    ] {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
+            .args(args)
+            .current_dir(dir.path())
+            .output()?;
+        assert!(!result.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains("soli.lock"),
+            "{result:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&manifest)?, package);
+        assert_eq!(std::fs::read_to_string(&lock)?, pins);
+    }
+    Ok(())
+}

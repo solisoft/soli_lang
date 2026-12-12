@@ -63,13 +63,13 @@ const INTEGRITY_PREFIX: &str = "#@integrity ";
 impl LockFile {
     /// Load a lock file from disk.
     pub fn load(path: &Path) -> Result<Self, String> {
-        if !path.exists() {
-            return Ok(LockFile::default());
+        match fs::read_to_string(path) {
+            Ok(content) => Self::parse(&content),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
+                Ok(Self::default())
+            }
+            Err(e) => Err(format!("Failed to read lock file: {e}")),
         }
-
-        let content =
-            fs::read_to_string(path).map_err(|e| format!("Failed to read lock file: {}", e))?;
-        Self::parse(&content)
     }
 
     /// Parse lock file content.
@@ -159,7 +159,28 @@ impl LockFile {
 
     /// Save the lock file to disk.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        fs::write(path, self.render()).map_err(|e| format!("Failed to write lock file: {}", e))
+        self.save_inner(path)
+            .map_err(|e| format!("Failed to write lock file: {e}"))
+    }
+
+    fn save_inner(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let rendered = self.render();
+        match fs::read_to_string(path) {
+            Ok(original) => crate::replace_project_file(path, &original, &rendered),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let parent = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                let mut file = tempfile::NamedTempFile::new_in(parent)?;
+                file.write_all(rendered.as_bytes())?;
+                file.as_file().sync_all()?;
+                file.persist_noclobber(path).map_err(|e| e.error)?;
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Serialize the lock file.

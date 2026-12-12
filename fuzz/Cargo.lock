@@ -5569,6 +5569,7 @@ dependencies = [
  "soli-platform",
  "soli-syntax",
  "tar",
+ "tempfile",
  "tokio",
  "toml",
  "ureq",

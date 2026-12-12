@@ -530,6 +530,7 @@ soli 2.0.3
         </div>
     </section>
 
+    <p class="text-gray-400 mb-4">If <code class="text-cyan-400">soli.lock</code> cannot be read or parsed, <code class="text-cyan-400">soli install</code>, <code class="text-cyan-400">soli add</code>, <code class="text-cyan-400">soli remove</code> and <code class="text-cyan-400">soli update NAME</code> stop. Restore the lock file from version control before retrying. A missing lock file is allowed. The two files are saved separately, so check both if a later installation or save fails.</p>
     <!-- Lockfile Integrity -->
     <section id="section-lockfile-integrity" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Lockfile Integrity</h2>
