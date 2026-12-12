@@ -108,7 +108,7 @@ pub(super) async fn intake(
     // Whether `assemble` may gzip the reply. See `compression`.
     let accepts_gzip = method != "HEAD"
         && super::compression::settings().is_some()
-        && header_str(&headers, "accept-encoding").is_some_and(super::compression::accepts_gzip);
+        && super::client_accepts_gzip(&headers);
 
     // Content headers used by the body-reading block below.
     let declared_content_length =
@@ -1367,6 +1367,16 @@ mod tests {
         );
         assert!(header_of(&response, "content-type").is_none());
         assert_eq!(body_of(response).await, "");
+    }
+
+    #[test]
+    fn gzip_negotiation_reads_all_encoding_fields() {
+        for (first, second, allowed) in [("*", "gzip;q=0", false), ("br", "gzip", true)] {
+            let mut headers = hyper::HeaderMap::new();
+            headers.append("accept-encoding", first.parse().unwrap());
+            headers.append("accept-encoding", second.parse().unwrap());
+            assert_eq!(crate::serve::client_accepts_gzip(&headers), allowed);
+        }
     }
 
     #[test]

@@ -526,17 +526,24 @@ pub(crate) fn header_str<'a>(headers: &'a hyper::header::HeaderMap, name: &str) 
 
 /// List-valued headers may arrive in several fields. Borrow the common
 /// single-line case, joining only when there are additional values.
-fn if_none_match_list(headers: &hyper::HeaderMap) -> Option<Cow<'_, str>> {
-    let mut fields = headers
-        .get_all("if-none-match")
-        .iter()
-        .filter_map(|v| v.to_str().ok());
+fn header_list<'a>(headers: &'a hyper::HeaderMap, name: &'static str) -> Option<Cow<'a, str>> {
+    let mut fields = headers.get_all(name).iter().filter_map(|v| v.to_str().ok());
     let mut value = Cow::Borrowed(fields.next()?);
     for field in fields {
         value.to_mut().push(',');
         value.to_mut().push_str(field);
     }
     Some(value)
+}
+
+fn if_none_match_list(headers: &hyper::HeaderMap) -> Option<Cow<'_, str>> {
+    header_list(headers, "if-none-match")
+}
+
+fn client_accepts_gzip(headers: &hyper::HeaderMap) -> bool {
+    header_list(headers, "accept-encoding")
+        .as_deref()
+        .is_some_and(compression::accepts_gzip)
 }
 
 /// Response data from interpreter thread
@@ -2884,8 +2891,7 @@ async fn handle_hyper_request(
         let headers = req.headers();
         let if_none_match = if_none_match_list(headers);
         let is_prefetch = prefetch::is_prefetch_request(|name| header_str(headers, name));
-        let accepts_gzip = compression::settings().is_some()
-            && header_str(headers, "accept-encoding").is_some_and(compression::accepts_gzip);
+        let accepts_gzip = compression::settings().is_some() && client_accepts_gzip(headers);
         return Ok(pipeline::assemble(
             WorkerResponse::Buffered(kept),
             if_none_match.as_deref(),

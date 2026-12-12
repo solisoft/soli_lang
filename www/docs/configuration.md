@@ -418,6 +418,8 @@ When revalidating a compressed response, a 304 carries the same weak ETag as the
 
 A client can send several validators in `If-None-Match`. A match with any listed tag, including a weak one, revalidates the cached response. The wildcard `*` matches any current tag.
 
+Multiple `Accept-Encoding` lines form one list. A separate `gzip;q=0` excludes gzip even when an earlier line allows `*`.
+
 What is compressed: a reply to a client whose `Accept-Encoding` takes gzip
 (q-values honoured, `*` included), with a body of at least
 `SOLI_COMPRESS_MIN_BYTES`, a text-like type (`text/*` except
