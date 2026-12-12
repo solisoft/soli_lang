@@ -1851,10 +1851,10 @@ pub fn run_test(
                     })
                     .map(|(path, cov)| (path.clone(), cov.clone()))
                     .collect(),
-                test_count: coverage.test_count,
-                passed_count: coverage.passed_count,
-                failed_count: coverage.failed_count,
-                pending_count: coverage.pending_count,
+                test_count: tests_run,
+                passed_count: live.tests_passed,
+                failed_count: live.tests_failed,
+                pending_count: live.tests_pending,
             };
 
             if app_coverage.file_coverages.is_empty() && coverage.total_lines() == 0 {

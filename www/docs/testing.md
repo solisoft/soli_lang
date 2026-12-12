@@ -572,6 +572,8 @@ A minimum requires coverage collection. If the last coverage switch is `--no-cov
 
 The test runner excludes the project’s own `tests/` directory. A checkout such as `tests/my-app/` still measures `my-app/app/`.
 
+The `summary` in `coverage/coverage.json` includes `test_count`, `passed_count`, `failed_count` and `pending_count`, matching the test runner.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

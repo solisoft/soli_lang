@@ -777,3 +777,20 @@ fn a_parent_named_tests_does_not_hide_application_code() -> TestResult {
     assert!(text.contains("below threshold 99%"), "{text}");
     Ok(())
 }
+
+#[test]
+fn json_coverage_includes_the_run_counts() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    add_controller(dir.path(), "    render_text(\"never called\")")?;
+    let (code, text) = soli_test(dir.path(), &["--coverage=json"])?;
+    assert_eq!(code, 0, "{text}");
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join("coverage/coverage.json"))?)?;
+    let summary = &report["summary"];
+    assert_eq!(summary["test_count"], 1);
+    assert_eq!(summary["passed_count"], 1);
+    assert_eq!(summary["failed_count"], 0);
+    assert_eq!(summary["pending_count"], 0);
+    Ok(())
+}

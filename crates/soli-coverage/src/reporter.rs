@@ -523,7 +523,8 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                 "total_files": coverage.file_coverages.len(),
                 "test_count": coverage.test_count,
                 "passed_count": coverage.passed_count,
-                "failed_count": coverage.failed_count
+                "failed_count": coverage.failed_count,
+                "pending_count": coverage.pending_count
             },
             "files": files
         });
