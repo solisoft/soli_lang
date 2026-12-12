@@ -62,6 +62,7 @@
 - **Parity binary paths.** The engine comparison accepts a `SOLI` executable path containing whitespace.
 - **Site release verification.** The documentation workflow verifies the signed release or an approved version-specific SHA-256 pin before extraction.
 - **Worker dependencies.** Cloudflare builds now require a successful audit of the Worker lockfile on the revision being deployed.
+- **Site runtime version.** The site deployment checks the server version before syncing files and stops on a mismatch.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

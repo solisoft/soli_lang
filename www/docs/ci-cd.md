@@ -320,6 +320,8 @@ The Soli site workflow uses the repository variable `SOLI_RELEASE_PUBKEY`. For a
 
 The Cloudflare workflow runs `cargo audit --deny warnings --file edge/Cargo.lock` before building. The same check applies to manual deployments and tags.
 
+The documentation site requires the exact tested Soli version on the server. Align `SOLI_VERSION` with the server before deploying. A version mismatch stops the workflow before file transfer and migrations.
+
 ## See also
 
 - [Deployment](/docs/development-tools/deploy) — `soli deploy`, bundles, standalone and script

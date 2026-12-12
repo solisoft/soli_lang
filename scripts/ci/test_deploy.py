@@ -65,5 +65,20 @@ class Worker(unittest.TestCase):
         self.assertLess(workflow.index("cargo audit --deny"), workflow.index("- name: Deploy"))
 
 
+class ServerVersion(unittest.TestCase):
+    def test_compare_before_sync(self):
+        check = "- name: Require the tested Soli version before sync"
+        self.assertLess(WWW.index(check), WWW.index("rsync -rlzv"))
+        body = WWW.split(check, 1)[1].split("run: |", 1)[1].split("- name:", 1)[0]
+        for reply, ok in [("Soli 3.3.3", True), ("Soli 3.3.4", False),
+                          ("Soli 3.3.3-rc1", False), ("", False)]:
+            run = subprocess.run(
+                ["bash", "-c", 'ssh() { echo "$REPLY"; }\n' + body],
+                env=dict(os.environ, REPLY=reply, SOLI_VERSION="3.3.3", HOST="local", USER="ci"),
+                capture_output=True, timeout=10,
+            )
+            self.assertEqual(run.returncode == 0, ok, reply)
+
+
 if __name__ == "__main__":
     unittest.main()
