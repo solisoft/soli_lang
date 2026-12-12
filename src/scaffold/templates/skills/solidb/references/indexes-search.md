@@ -322,3 +322,4 @@ Use one field or an equality prefix and one field, sparse and non-unique.
 - `{"name":"by_metric","type":"multikey","fields":["customer_id","metric_ids"]}` serves `i.customer_id == @c AND @metric IN i.metric_ids`. Duplicate scalar elements yield one match per document.
 - `{"name":"linked","type":"nonempty","fields":["customer_id","measure_ids"]}` serves `i.customer_id == @c AND LENGTH(i.measure_ids) > 0`. The partial predicate is fixed.
 - Prefixes beyond 256 string bytes, null, complex values or numeric magnitudes at least 2^53 fall back to another read.
+- Guard the field with IS_ARRAY(d.tags) before CONTAINS_ANY or CONTAINS_ALL for multikey reads in 3.8. A positive INTERSECTION_COUNT or LENGTH(INTERSECTION(...)) accepts the same guard. Without it text may mean a substring.
