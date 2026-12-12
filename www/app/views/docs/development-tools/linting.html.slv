@@ -628,6 +628,7 @@ end</code></pre>
                 The in-repo corpus &mdash; this docs site, <code class="text-cyan-400">examples/</code>, and what <code class="text-cyan-400">soli new</code>, <code class="text-cyan-400">soli new --eui</code>, <code class="text-cyan-400">soli generate auth</code> (with and without <code class="text-cyan-400">--passkeys</code>) and <code class="text-cyan-400">soli generate scaffold</code> write &mdash; checks with <strong class="text-white">zero</strong> errors, and a test keeps it there: a per-file ratchet that may only go down.
             </p>
 
+    <p class="text-gray-400 mb-4">The repository’s <code class="text-cyan-400">scripts/check-examples.sh</code> checks the syntax of shipped examples, including paths containing whitespace.</p>
             <h3 class="text-lg font-semibold text-white mt-8 mb-3">Where it answers <code class="text-amber-400">Any</code> on purpose</h3>
             <p class="text-gray-400">
                 Annotations are optional in Soli, and the checker treats a missing one as unknown rather than as a claim. Four cases where it therefore says nothing rather than something wrong:

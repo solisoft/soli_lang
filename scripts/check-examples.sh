@@ -29,7 +29,7 @@ skipped=0
 failed=0
 checked=0
 
-for f in $(find examples -name '*.sl' | sort); do
+while IFS= read -r -d '' f; do
   for s in "${SKIP[@]}"; do
     if [ "$f" = "$s" ]; then
       skipped=$((skipped + 1))
@@ -50,7 +50,7 @@ for f in $(find examples -name '*.sl' | sort); do
     failed=$((failed + 1))
     printf 'BROKEN  %-40s %s\n' "$f" "$err"
   fi
-done
+done < <(find examples -type f -name '*.sl' -print0)
 
 echo "--- $checked example(s) parsed, $failed broken, $skipped skipped ---"
 [ "$failed" -eq 0 ]

@@ -581,6 +581,8 @@ The in-repo corpus — the docs site, `examples/`, and what `soli new`,
 `soli generate scaffold` write — checks with **zero** errors, and a test keeps
 it there (`tests/check_corpus_test.rs`, a ratchet that may only go down).
 
+The repository’s `scripts/check-examples.sh` checks the syntax of shipped examples, including paths containing whitespace.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the
