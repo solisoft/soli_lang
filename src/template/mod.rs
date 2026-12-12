@@ -2287,7 +2287,8 @@ mod tests {
     }
 
     #[test]
-    fn production_timing_preserves_html_and_records_nested_views() -> std::io::Result<()> {
+    fn production_timing_preserves_html_and_records_nested_views(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         use crate::serve::view_log;
         let dir = tempfile::tempdir()?;
         let root = dir.path();
@@ -2301,13 +2302,11 @@ mod tests {
         let cache = TemplateCache::new(root);
         view_log::clear();
         view_log::configure(false, true);
-        let html = cache
-            .render("show", &Value::Null, Some(Some("application")))
-            .unwrap();
+        let html = cache.render("show", &Value::Null, Some(Some("application")));
         let log = view_log::snapshot();
         view_log::set_enabled(false);
         view_log::clear();
-        assert_eq!(html, "<main>AB</main>");
+        assert_eq!(html?, "<main>AB</main>");
         assert_eq!(log.len(), 3);
         assert!(log.iter().any(|entry| entry.1.is_some()));
         Ok(())
