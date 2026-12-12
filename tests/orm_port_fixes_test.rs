@@ -295,3 +295,31 @@ q.join("essays", "name == @v", {"v":"A"})
         &["true", "true", "true"],
     );
 }
+
+#[test]
+fn replacing_a_relation_keeps_other_sql_filters_in_place() {
+    on_both_engines(
+        r##"
+class Author < Model
+  has_many("books")
+  has_many("notes")
+end
+class Book < Model
+  belongs_to("author")
+end
+class Note < Model
+  belongs_to("author")
+end
+ada = Author.create({"name":"A"})
+Book.create({"author_id":ada._key,"title":"ok"})
+Note.create({"author_id":ada._key,"approved":true})
+q = Author.join("books").join("notes", {"approved":true}).join("books", {"title":"ok"})
+print(q.all.length)
+rows = Author.includes("books").includes("notes", {"approved":true}).includes("books", {"title":"ok"}).all
+print(rows[0].books.length)
+print(rows[0].notes.length)
+print(Author.join("books").join("notes", {"approved":false}).join("books", {"title":"ok"}).all.length)
+"##,
+        &["1", "1", "1", "0"],
+    );
+}

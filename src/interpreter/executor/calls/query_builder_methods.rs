@@ -855,8 +855,12 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 options.fields,
             );
             if let Some(pred) = hash_filter {
-                if let Some(last) = new_qb.includes.last_mut() {
-                    last.hash_filter = Some(pred);
+                if let Some(clause) = new_qb
+                    .includes
+                    .iter_mut()
+                    .find(|clause| clause.relation_name == rel_name.as_ref())
+                {
+                    clause.hash_filter = Some(pred);
                 }
             }
         } else {
@@ -1049,8 +1053,12 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
         }
         new_qb.add_join(rel_name.to_string(), rel, filter, bind_vars);
         if let Some(pred) = hash_filter {
-            if let Some(last) = new_qb.joins.last_mut() {
-                last.hash_filter = Some(pred);
+            if let Some(clause) = new_qb
+                .joins
+                .iter_mut()
+                .find(|clause| clause.relation_name == rel_name.as_ref())
+            {
+                clause.hash_filter = Some(pred);
             }
         }
         Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(

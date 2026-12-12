@@ -18,6 +18,7 @@
 - **Streaming evaluation.** The `llm-stream` grader runs `ask` with an empty request and a local SSE stand-in. The action must reach `llm_stream` on the supplied emitter.
 - **Visible validation errors.** For each missing or empty email submission the grader parses the returned HTML. It ignores hidden elements, templates, scripts and inline `display: none` or `visibility: hidden`. External stylesheets are not evaluated.
 - **Relation filter bindings.** A `join` or `includes` filter cannot silently replace an earlier bind value and change which parents a query reads or writes.
+- **Repeated relation filters.** On SQL, replacing an earlier `join` or `includes` keeps its hash predicate on the named relation and preserves the other filters.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
