@@ -8,7 +8,7 @@ EXPECTED="${EXPECTED:-$(dirname "$0")/expressions.expected}"
 norm() { sed -E 's/ at [0-9]+:[0-9]+//g' | tr '\n' ' '; }
 diffs=0; total=0
 exec 3< "$EXPECTED"
-while IFS= read -r expr; do
+while IFS= read -r expr || [[ -n "$expr" ]]; do
   IFS= read -r w <&3
   [ -z "$expr" ] && continue
   total=$((total+1))

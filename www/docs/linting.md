@@ -601,6 +601,8 @@ Passing both a directory and an individual file under it produces one set of dia
 
 When piping text or JSON diagnostics to another process, read the complete output. If the reader closes early and a write fails, `soli check` returns 1.
 
+A corpus supplied on standard input to the engine comparison scripts may end directly after its final expression.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the

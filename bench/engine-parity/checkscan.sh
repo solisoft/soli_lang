@@ -43,7 +43,7 @@ probe() {
   first=${output%%$'\n'*}
 }
 
-while IFS= read -r expr; do
+while IFS= read -r expr || [[ -n "$expr" ]]; do
   [ -z "$expr" ] && continue
   total=$((total + 1))
 

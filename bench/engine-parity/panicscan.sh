@@ -16,7 +16,7 @@
 S="${SOLI:-./target/release/soli}"
 found=0
 total=0
-while IFS= read -r expr; do
+while IFS= read -r expr || [[ -n "$expr" ]]; do
   [ -z "$expr" ] && continue
   total=$((total + 1))
   for eng in "" "--vm"; do

@@ -63,5 +63,24 @@ class ArityScan(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result)
 
 
+class Corpus(unittest.TestCase):
+    def test_final_expression_without_a_newline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            expected = Path(directory) / "expected"
+            expected.write_text("1\nwrong\n")
+            for script, status, marker in [
+                ("sweep", 1, "1 divergences out of 2"),
+                ("checkscan", 0, "out of 2 probed"),
+                ("panicscan", 0, "across 2 expressions"),
+            ]:
+                result = subprocess.run(
+                    ["bash", ROOT / "bench/engine-parity" / (script + ".sh")],
+                    env=dict(os.environ, SOLI=str(SOLI), EXPECTED=str(expected)),
+                    input="1\n2", capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, status, result)
+                self.assertIn(marker, result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
