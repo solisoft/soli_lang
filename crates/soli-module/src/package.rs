@@ -249,12 +249,16 @@ fn strip_comment(line: &str) -> &str {
 fn parse_string_value(value: &str) -> Result<String, PackageError> {
     let value = value.trim();
 
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        Ok(value[1..value.len() - 1].to_string())
+    if value.starts_with(['"', '\'']) {
+        #[derive(serde::Deserialize)]
+        struct Quoted {
+            text: String,
+        }
+        toml::from_str::<Quoted>(&format!("text = {value}"))
+            .map(|field| field.text)
+            .map_err(|error| PackageError::ParseError(error.to_string()))
     } else {
-        // Unquoted value
+        // Preserve legacy unquoted package fields.
         Ok(value.to_string())
     }
 }
@@ -264,14 +268,12 @@ fn parse_dependency(value: &str) -> Result<Dependency, PackageError> {
     let value = value.trim();
 
     // Simple string: "path/to/dep"
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        let path = &value[1..value.len() - 1];
+    if value.starts_with(['"', '\'']) {
+        let path = parse_string_value(value)?;
         if path.starts_with('.') || path.starts_with('/') || path.contains('/') {
-            return Ok(Dependency::Path(path.to_string()));
+            return Ok(Dependency::Path(path));
         } else {
-            return Ok(Dependency::Version(path.to_string()));
+            return Ok(Dependency::Version(path));
         }
     }
 
@@ -668,6 +670,36 @@ pub fn enforce_min_soli_version(start_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_strings_follow_toml_rules() {
+        for quote in ["\"", "'", "\"unfinished"] {
+            assert!(Package::parse(&format!("[package]\nname = {quote}")).is_err());
+            assert!(Package::parse(&format!(
+                "[package]\nname = app\n[dependencies]\nx = {quote}"
+            ))
+            .is_err());
+        }
+        let package = Package::parse(
+            r#"[package]
+name = app
+description = "a \"quoted\" # title"
+[dependencies]
+x = "..\u002fshared"
+y = '../raw\path'
+"#,
+        )
+        .unwrap();
+        assert_eq!(package.description.as_deref(), Some("a \"quoted\" # title"));
+        assert_eq!(
+            package.dependencies["x"],
+            Dependency::Path("../shared".into())
+        );
+        assert_eq!(
+            package.dependencies["y"],
+            Dependency::Path(r"../raw\path".into())
+        );
+    }
 
     #[test]
     fn dependency_strings_round_trip_through_toml_and_soli() {
