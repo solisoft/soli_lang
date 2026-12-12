@@ -1155,10 +1155,7 @@ fn execute_query_builder_inner(qb: &QueryBuilder) -> Result<Value, String> {
             bind_vars,
             Box::new(move |rows| {
                 let values: Vec<Value> = match &class {
-                    Some(c) => rows
-                        .into_iter()
-                        .map(|j| super::crud::json_doc_to_instance_owned(c, j))
-                        .collect(),
+                    Some(c) => super::crud::hydrate_documents(c, rows),
                     None => rows
                         .into_iter()
                         .map(super::crud::json_to_value_owned)
@@ -2221,10 +2218,7 @@ fn project_select_row(row: &serde_json::Value, fields: &[String]) -> serde_json:
 
 fn hydrate_rows(qb: &QueryBuilder, rows: Vec<serde_json::Value>) -> Value {
     let values: Vec<Value> = match qb.hydration_class() {
-        Some(class) => rows
-            .into_iter()
-            .map(|j| super::crud::json_doc_to_instance_owned(class, j))
-            .collect(),
+        Some(class) => super::crud::hydrate_documents(class, rows),
         None => rows
             .into_iter()
             .map(super::crud::json_to_value_owned)

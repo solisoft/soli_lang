@@ -277,6 +277,8 @@ raises.
 
 ### Finding Records
 
+When loading a list, Soli reuses model metadata within the result. Rows with a string `type` discriminator still resolve their class individually. Use `pluck` when you only need values and can skip model construction.
+
 ```soli
 # Find by ID
 user = User.find("user123");

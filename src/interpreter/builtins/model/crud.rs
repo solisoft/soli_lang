@@ -646,19 +646,17 @@ pub fn encode_key_for_url(key: &str) -> Result<String, String> {
 }
 
 /// Extract the collection from an _id: "default:organisations/UUID" → "organisations"
-fn collection_from_id(id: &str) -> String {
-    let parts: Vec<&str> = id.split('/').collect();
-    parts[0]
-        .split(':')
-        .next_back()
-        .unwrap_or(parts[0])
-        .to_string()
+fn collection_from_id(id: &str) -> &str {
+    let prefix = id.split_once('/').map_or(id, |(prefix, _)| prefix);
+    prefix
+        .rsplit_once(':')
+        .map_or(prefix, |(_, collection)| collection)
 }
 
 /// Extract class name from _id field: "default:organisations/UUID" → "Organisation"
 fn class_name_from_id(id: &str) -> String {
     if id.contains('/') {
-        super::relations::classify(&collection_from_id(id))
+        super::relations::classify(collection_from_id(id))
     } else {
         "Instance".to_string()
     }
@@ -684,15 +682,115 @@ pub fn json_doc_to_instance(class: &Rc<Class>, json: &serde_json::Value) -> Valu
 /// and keys move into Soli without cloning. Prefer this when the document is
 /// owned (query result rows, batch transforms).
 pub fn json_doc_to_instance_owned(class: &Rc<Class>, json: serde_json::Value) -> Value {
-    let target_class = resolve_instance_class(class, &json);
-    let mut instance = Instance::with_capacity(target_class.clone(), column_count(&json));
-    if let serde_json::Value::Object(map) = json {
-        for (k, v) in map {
-            instance.set(k, json_to_value_owned(v));
+    let class = resolve_instance_class(class, &json);
+    RowLoader::new(class).load(json)
+}
+
+/// Resolve metadata once per consecutive run of rows from the same
+/// collection. Keep this local to a single result, never across reloads or
+/// tenants. A type discriminator always goes through the full STI check.
+pub(super) fn hydrate_documents(class: &Rc<Class>, rows: Vec<serde_json::Value>) -> Vec<Value> {
+    let mut previous: Option<(Option<String>, RowLoader)> = None;
+    rows.into_iter()
+        .map(|row| {
+            if row.get("type").is_some_and(serde_json::Value::is_string) {
+                return json_doc_to_instance_owned(class, row);
+            }
+            let id = row.get("_id").and_then(serde_json::Value::as_str);
+            if id.is_some_and(|id| !id.contains('/')) {
+                return json_doc_to_instance_owned(class, row);
+            }
+            let collection = id.map(collection_from_id);
+            if let Some((key, loader)) = &previous {
+                if key.as_deref() == collection {
+                    return loader.load(row);
+                }
+            }
+            let loader = RowLoader::new(resolve_instance_class(class, &row));
+            let key = collection.map(str::to_owned);
+            let value = loader.load(row);
+            previous = Some((key, loader));
+            value
+        })
+        .collect()
+}
+
+struct RowLoader {
+    class: Rc<Class>,
+    encrypted: Vec<String>,
+    types: Option<super::attributes::AttributeTypes>,
+    enums: Vec<(String, Rc<Class>)>,
+    values: Vec<(String, String)>,
+    model: bool,
+}
+
+impl RowLoader {
+    fn new(class: Rc<Class>) -> Self {
+        let (encrypted, types) = super::attributes::load_transforms(&class.name);
+        Self {
+            encrypted,
+            types,
+            enums: super::registry::get_enum_fields(&class.name),
+            values: super::registry::get_value_fields(&class.name),
+            model: class.is_model_subclass(),
+            class,
         }
     }
-    apply_instance_post_load(&target_class, &mut instance);
-    Value::Instance(Rc::new(RefCell::new(instance)))
+
+    fn load(&self, json: serde_json::Value) -> Value {
+        let mut instance = Instance::with_capacity(self.class.clone(), column_count(&json));
+        if let serde_json::Value::Object(map) = json {
+            for (k, v) in map {
+                instance.set(k, json_to_value_owned(v));
+            }
+        }
+        self.finish(&mut instance);
+        Value::Instance(Rc::new(RefCell::new(instance)))
+    }
+
+    fn finish(&self, instance: &mut Instance) {
+        // Decrypt declared `encrypts` fields. Best-effort: a value that isn't valid
+        // ciphertext (e.g. legacy plaintext written before `encrypts` was added) is
+        // left untouched rather than erroring the whole read.
+        for field in &self.encrypted {
+            if let Some(Value::String(ciphertext)) = instance.get(field) {
+                if let Ok(plaintext) =
+                    crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
+                {
+                    instance.set(field.as_str(), Value::String(plaintext.into()));
+                }
+            }
+        }
+        // Typed fields: JSON has no Decimal or DateTime, and a row written before
+        // the field was typed holds what the form sent.
+        if let Some(types) = &self.types {
+            super::attributes::cast_instance(types, instance);
+        }
+        // Reconstruct declared `enum_field` columns: turn the stored tag string /
+        // tagged object back into the enum value (e.g. "Active" → Status.Active).
+        for (field, enum_class) in &self.enums {
+            if let Some(stored @ (Value::String(_) | Value::Hash(_))) = instance.get(field) {
+                let enum_value = crate::interpreter::value::build_enum_value(enum_class, &stored);
+                instance.set(field.as_str(), enum_value);
+            }
+        }
+        // `value_field` columns: the stored hash (or array of them) back into
+        // value objects.
+        for (field, spec) in &self.values {
+            if let Some(stored @ (Value::Hash(_) | Value::Array(_))) = instance.get(field) {
+                if let Some(value) = crate::interpreter::domain::hydrate_field(spec, &stored) {
+                    instance.set(field.as_str(), value);
+                }
+            }
+        }
+        // Dirty-tracking baseline: what this record looked like in the database.
+        if self.model {
+            super::dirty::seed_snapshot(instance);
+        }
+    }
+}
+pub(super) fn apply_instance_post_load(target_class: &Rc<Class>, instance: &mut Instance) {
+    RowLoader::new(target_class.clone()).finish(instance);
 }
 
 /// How many fields a row's document becomes: its key count. The instance's
@@ -703,48 +801,6 @@ fn column_count(json: &serde_json::Value) -> usize {
     match json {
         serde_json::Value::Object(map) => map.len(),
         _ => 0,
-    }
-}
-
-pub(super) fn apply_instance_post_load(target_class: &Rc<Class>, instance: &mut Instance) {
-    let (encrypted_fields, attribute_types) =
-        super::attributes::load_transforms(&target_class.name);
-    // Decrypt declared `encrypts` fields. Best-effort: a value that isn't valid
-    // ciphertext (e.g. legacy plaintext written before `encrypts` was added) is
-    // left untouched rather than erroring the whole read.
-    for field in encrypted_fields {
-        if let Some(Value::String(ciphertext)) = instance.get(&field) {
-            if let Ok(plaintext) = crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
-            {
-                instance.set(field, Value::String(plaintext.into()));
-            }
-        }
-    }
-    // Typed fields: JSON has no Decimal or DateTime, and a row written before
-    // the field was typed holds what the form sent.
-    if let Some(types) = &attribute_types {
-        super::attributes::cast_instance(types, instance);
-    }
-    // Reconstruct declared `enum_field` columns: turn the stored tag string /
-    // tagged object back into the enum value (e.g. "Active" → Status.Active).
-    for (field, enum_class) in super::registry::get_enum_fields(&target_class.name) {
-        if let Some(stored @ (Value::String(_) | Value::Hash(_))) = instance.get(&field) {
-            let enum_value = crate::interpreter::value::build_enum_value(&enum_class, &stored);
-            instance.set(field, enum_value);
-        }
-    }
-    // `value_field` columns: the stored hash (or array of them) back into
-    // value objects.
-    for (field, spec) in super::registry::get_value_fields(&target_class.name) {
-        if let Some(stored @ (Value::Hash(_) | Value::Array(_))) = instance.get(&field) {
-            if let Some(value) = crate::interpreter::domain::hydrate_field(&spec, &stored) {
-                instance.set(field, value);
-            }
-        }
-    }
-    // Dirty-tracking baseline: what this record looked like in the database.
-    if target_class.is_model_subclass() {
-        super::dirty::seed_snapshot(instance);
     }
 }
 
@@ -786,10 +842,10 @@ pub fn exec_auto_collection_as_instances(
     collection_name: &str,
     class: &Rc<Class>,
 ) -> Result<Value, String> {
-    let values: Vec<Value> = exec_with_auto_collection(sdbql, None, collection_name)?
-        .into_iter()
-        .map(|json| json_doc_to_instance_owned(class, json))
-        .collect();
+    let values = hydrate_documents(
+        class,
+        exec_with_auto_collection(sdbql, None, collection_name)?,
+    );
     Ok(Value::Array(Rc::new(RefCell::new(values))))
 }
 
@@ -800,10 +856,10 @@ pub fn exec_auto_collection_as_instances_with_binds(
     collection_name: &str,
     class: &Rc<Class>,
 ) -> Result<Value, String> {
-    let values: Vec<Value> = exec_with_auto_collection(sdbql, Some(bind_vars), collection_name)?
-        .into_iter()
-        .map(|json| json_doc_to_instance_owned(class, json))
-        .collect();
+    let values = hydrate_documents(
+        class,
+        exec_with_auto_collection(sdbql, Some(bind_vars), collection_name)?,
+    );
     Ok(Value::Array(Rc::new(RefCell::new(values))))
 }
 
@@ -3262,6 +3318,44 @@ mod tests {
         assert_eq!(class_name_from_id("default:users/xyz789"), "User");
         assert_eq!(class_name_from_id("default:blog_posts/def456"), "BlogPost");
         assert_eq!(class_name_from_id("no_slash"), "Instance");
+    }
+
+    #[test]
+    fn batch_hydration_matches_single_rows_across_collections_and_types() {
+        clear_model_classes();
+        let class = Rc::new(Class {
+            name: "Contact".into(),
+            ..Default::default()
+        });
+        let org = Rc::new(Class {
+            name: "Organisation".into(),
+            ..Default::default()
+        });
+        register_model_class("Contact", class.clone());
+        register_model_class("Organisation", org);
+        let rows = vec![
+            serde_json::json!({"_id":"a:organisations/1","n":1}),
+            serde_json::json!({"_id":"a:organisations/2","n":2}),
+            serde_json::json!({"_id":"a:contacts/3","type":"Organisation","n":3}),
+            serde_json::json!({"type":"Organisation","n":4}),
+            serde_json::json!({"n":5}),
+            serde_json::json!({"_id":"b:organisations/6","n":6}),
+        ];
+        for (loaded, row) in hydrate_documents(&class, rows.clone())
+            .into_iter()
+            .zip(&rows)
+        {
+            let Value::Instance(record) = loaded else {
+                panic!("expected instance")
+            };
+            let record = record.borrow();
+            assert!(Rc::ptr_eq(
+                &record.class,
+                &resolve_instance_class(&class, row)
+            ));
+            assert_eq!(record.get("n"), Some(json_to_value(&row["n"])));
+        }
+        clear_model_classes();
     }
 
     #[test]
