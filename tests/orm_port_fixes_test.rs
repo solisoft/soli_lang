@@ -321,3 +321,28 @@ print(Sample.group_by("n").aggregate({"rows": ["count"]}).all[0]["n"])
         &["conflict", "red"],
     );
 }
+
+#[test]
+fn chained_filters_cannot_rebind_an_earlier_predicate() {
+    on_both_engines(
+        r##"
+class Entry < Model
+end
+Entry.create({"name":"B"})
+q = Entry.where("name == @v", {"v":"A"})
+q.where("name == @v", {"v":"A"})
+try {
+    q.where("name == @v", {"v":"B"}).delete_all
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    q.group_by("name").having("total > @v", {"v":2})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+print(Entry.where({"name":"B"}).count)
+"##,
+        &["true", "true", "1"],
+    );
+}
