@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-12
+
 ### Database and migrations
 
 - **SQLite equality.** An integer and an equal Float now match the same documents above 2^53. Adjacent integer IDs remain distinct.
