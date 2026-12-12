@@ -98,6 +98,7 @@ src/vm/vm_domain.rs NESTED_RUNS
 src/serve/app_loader.rs LOAD_STATS
 crates/soli-metrics/src/span_log.rs ENABLED
 src/serve/template_warnings.rs ENABLED
+src/serve/view_log.rs DEV_MARKERS
 src/serve/view_log.rs ENABLED
 crates/soli-template-parser/src/parser.rs BLOCK_DEPTH
 
