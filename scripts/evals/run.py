@@ -18,6 +18,7 @@ Does not invent scores. Missing token/cost from a CLI is stored as null.
 from __future__ import annotations
 
 import argparse
+from html.parser import HTMLParser
 from contextlib import closing, contextmanager
 import re
 import secrets
@@ -275,6 +276,54 @@ ask({{}})
     return result.returncode == 0 and marker in result.stdout.splitlines()
 
 
+class ValidationPage(HTMLParser):
+    """Check rendered markup, ignoring hidden subtrees and separating field labels."""
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = []
+        self.text = []
+        self.form = self.email = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        style = attrs.get("style") or ""
+        hidden = (tag in {"template", "script", "style", "head"} or "hidden" in attrs
+                  or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", style))
+        if self.hidden or hidden:
+            if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                           "link", "meta", "param", "source", "track", "wbr"}:
+                self.hidden.append(tag)
+            return
+        if tag == "form":
+            self.form = True
+        if tag == "input" and attrs.get("name") == "email" and attrs.get("type") != "hidden":
+            self.email = True
+        if tag in {"label", "p", "div", "li", "form", "input", "br", "section"}:
+            self.text.append("|")
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if self.hidden[-1] == tag:
+                self.hidden.pop()
+        elif tag in {"label", "p", "div", "li", "form", "section"}:
+            self.text.append("|")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+
+    def valid(self, path):
+        if not path.is_file():
+            return False
+        self.feed(path.read_text())
+        self.close()
+        problem = r"(blank|required|missing|empty|invalid|obligatoire|vide|requis)"
+        text = " ".join("".join(self.text).split())
+        return self.form and self.email and re.search(
+            rf"email[^|]{{0,60}}{problem}|{problem}[^|]{{0,60}}email", text)
+
+
 def source_contract(task, app, env):
     """Check explicitly required syntax separately from API adoption metrics."""
     def code(path):
@@ -294,7 +343,9 @@ def source_contract(task, app, env):
     if task == "scaffold-resource":
         return re.search(r"\bresources\s*\(", routes)
     if task == "validation":
-        return re.search(r"\bvalidates\b", code("app/models/order.sl"))
+        return (re.search(r"\bvalidates\b", code("app/models/order.sl"))
+                and all(ValidationPage().valid(app / "hidden" / file)
+                        for file in ("missing.html", "empty.html")))
     if task in ("unless-guard", "llm-stream"):
         return bool(controller) and action_contract(task, app, env)
     patterns = {

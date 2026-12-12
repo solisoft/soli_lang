@@ -189,6 +189,15 @@ class Grading(unittest.TestCase):
             self.grade("llm-stream", lambda app: add_action(app, '  def ask(req)\n    sse(req) { |sink| '
                        + receiver + '.llm_stream("Short", "Hello") }\n  end'), verdict)
 
+    def test_hidden_validation_errors(self):
+        for attr in ["hidden", 'style="display: none"', 'style="visibility:hidden"']:
+            def incomplete(app):
+                validation(app)
+                (app / "app/views/orders/new.html.slv").write_text(
+                    f'<form><input name="email"><div {attr}><span>Email is required</span></div></form>'
+                )
+            self.grade("validation", incomplete, "failed")
+
     def test_unrelated_help_is_not_an_error(self):
         def incomplete(app):
             validation(app)
