@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- A batch with rejected rows returns an execution error with the inserted and failed counts. Check the rows already stored before retrying. The batch does not roll back successful shards.
+
 - solidb-restore requires the server to account for every document, blob chunk and columnar row. A missing or mismatched count or a blob header without a valid length fails the restore. Check the target before retrying because earlier batches can remain.
 
 - An unavailable primary or a failed shard stream interrupts the export. Check the HTTP status and consume the whole body successfully before keeping the file. Discard any partial download.
