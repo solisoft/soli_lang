@@ -243,6 +243,7 @@ def action_contract(task, app, env):
         probe = app / "hidden/guard_probe_spec.sl"
         probe.write_text('describe("index guard") do\n  test("takes guard") do\n'
                          '    assert_eq(res_json(get("/eval-orders")), {"orders": ["' + marker + '"]})\n'
+                         '    assert_not(res_json(get("/eval-orders?q=probe")) == {"orders": ["' + marker + '"]})\n'
                          '  end\nend\n')
         return run_specs(app, env, str(probe.relative_to(app))).returncode == 0
     stream = re.search(

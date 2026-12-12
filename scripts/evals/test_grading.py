@@ -161,6 +161,13 @@ class Grading(unittest.TestCase):
     end
   end"""), "failed")
 
+    def test_guard_skips_present_query(self):
+        def always(app):
+            reference("unless-guard", app)
+            path = app / "app/controllers/orders_controller.sl"
+            path.write_text(path.read_text().replace('unless params["q"]', 'unless params["q"] && false'))
+        self.grade("unless-guard", always, "failed")
+
     def test_guard_must_run(self):
         def inactive(app):
             reference("unless-guard", app)

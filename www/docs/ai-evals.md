@@ -54,6 +54,8 @@ Stage 2 (not this cycle): multi-step features across model + job + view.
 
 ## Grading
 
+The `unless-guard` probe checks both a missing query and a nonempty `q`. An unconditional early return fails.
+
 For each run:
 
 1. Copy `evals/app` to a fresh worktree.
