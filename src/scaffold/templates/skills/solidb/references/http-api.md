@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Backups and point-in-time restore
 
+Verified post-3.7.0, `solidb-dump -o latest.jsonl` preserves the previous regular file on export failure. Allow space for both files. Shell redirection to that path can truncate it immediately.
+
 Observed 2026-11-17 on a build of `main` after 2.13.0 (throwaway server,
 solistore). The checkpoint (`POST /_api/backup`) exists since 2.x; the log
 position, the log archive and the replay are after 2.13.0 (card #852).
