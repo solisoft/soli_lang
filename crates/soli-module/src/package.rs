@@ -446,16 +446,16 @@ impl Package {
         let mut out = String::new();
 
         out.push_str("[package]\n");
-        out.push_str(&format!("name = \"{}\"\n", self.name));
-        out.push_str(&format!("version = \"{}\"\n", self.version));
+        out.push_str(&format!("name = {}\n", quoted(&self.name)));
+        out.push_str(&format!("version = {}\n", quoted(&self.version)));
         if let Some(ref v) = self.soli_version {
-            out.push_str(&format!("soli_version = \"{}\"\n", v));
+            out.push_str(&format!("soli_version = {}\n", quoted(v)));
         }
         if let Some(ref desc) = self.description {
-            out.push_str(&format!("description = \"{}\"\n", desc));
+            out.push_str(&format!("description = {}\n", quoted(desc)));
         }
         if self.main != "app.sl" {
-            out.push_str(&format!("main = \"{}\"\n", self.main));
+            out.push_str(&format!("main = {}\n", quoted(&self.main)));
         }
 
         out
@@ -699,6 +699,17 @@ y = '../raw\path'
             package.dependencies["y"],
             Dependency::Path(r"../raw\path".into())
         );
+    }
+
+    #[test]
+    fn package_header_survives_serialization() {
+        let mut pkg = Package::parse("[package]\nname = app").unwrap();
+        pkg.description = Some("a \"quoted\" title\nline two".into());
+        pkg.main = r"app\main.sl".into();
+        let text = pkg.to_toml();
+        let parsed = Package::parse(&text).unwrap();
+        assert_eq!(parsed.description, pkg.description);
+        assert_eq!(parsed.main, pkg.main);
     }
 
     #[test]

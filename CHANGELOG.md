@@ -41,6 +41,7 @@
 - **Coverage failure cleanup.** Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics.
 - **Fractional coverage thresholds.** The console keeps decimal minima and distinguishes a near miss from an exact match.
 - **Manifest strings.** The manifest reader decodes quoted package fields and simple dependency strings using TOML and reports incomplete quotes as parse errors.
+- **Package metadata.** Manifest serialization escapes package metadata so quotes, newlines and backslashes survive a round trip.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
