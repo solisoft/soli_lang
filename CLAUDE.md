@@ -135,6 +135,10 @@ each distinct user-visible fix its own short entry with the affected command
 or API, when it matters, and the observable result. Include a small example
 when it clarifies the change. Check the rendered changelog page after editing,
 including the Unreleased block and release pagination.
+Use a single summary paragraph, then an `h3` and a list per area. Start entries
+with `<li><strong` so the home page can extract its highlights. Link each entry
+to the relevant docs section and keep a matching link in the Markdown file.
+Verify the targets and the home page card when changing the section.
 
 ## Code traps in this codebase
 

@@ -1083,7 +1083,7 @@ end</code></pre>
         Besides the keys you passed, <code>locals</code> holds the controller&rsquo;s inherited <code>@ivars</code> (your keys win over them), so <code>locals["current_user_id"]</code> reads an <code>@current_user_id</code> the caller did not pass. View helpers are not in it.
     </p>
 
-    <h2 class="text-2xl font-bold text-white mb-6">Components</h2>
+    <h2 id="components" class="text-2xl font-bold text-white mb-6">Components</h2>
         <p class="text-gray-400 mb-4">A bare component name such as <code class="text-cyan-400">stat_card</code> resolves under <code class="text-cyan-400">components/</code>. Soli caches the template lookup and the derived name <code class="text-cyan-400">StatCardComponent</code> per worker. It still looks up the current class for each render. This lookup cache does not store rendered HTML.</p>
     <p class="text-gray-400 mb-6">
       Components provide a dedicated convention and helper for reusable UI primitives. Use <code>component()</code> when you want to signal "this is a designed building block" rather than a generic fragment.

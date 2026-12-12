@@ -2,19 +2,28 @@
 
 ## [Unreleased]
 
-- **Language.** Schedule a call with `defer file.close` or a block with `defer do … end`. Actions run in reverse order when the function returns or raises.
+Since v3.4.1, Soli adds deferred cleanup and request profiling, speeds up component rendering and reuses model metadata when loading lists.
 
-- **Component lookup.** Repeated block components reuse the resolved template path and class name. Class instances and props stay local to each render.
+### Language
 
-- **Component rendering with metrics.** Eligible block components now render inside the page VM with metrics enabled. Each successful component still contributes its own template timing.
+- **Deferred cleanup.** Register a call with `defer file.close` or several statements with `defer do … end`. On return or exception, the function runs the actions in reverse order. A failed cleanup still lets the remaining actions run. [Deferred cleanup](www/docs/soli-language.md#deferred-cleanup).
 
-- **Inspect request performance.** `soli perf` shows timings and repeated reads for the latest matching development request. Save a JSON report to compare query counts in CI.
+### Developer tools
 
-- **Repeated reads.** The dev bar and agent request detail flag identical reads with matching binds and simple SoliDB scans with different limits.
+- **Inspect a request.** After visiting a page in development, run `soli perf --route /orders` to see its timings and database reads without sending the request again. [Request profiling](www/docs/debugging.md#the-query-log).
+- **Compare requests in CI.** Save a report with `--json`, then use `--compare before.json --ci` on a later request. An increased query count can fail the check. Timing changes are informational. [Comparison options](www/docs/debugging.md#the-query-log).
+- **Find repeated reads.** The dev bar and the agent request detail flag identical reads with matching parameters and simple SoliDB scans that differ only by limit. Query numbers point to the calls to review. [Query log](www/docs/debugging.md#the-query-log).
 
-- **Model reads.** Consecutive documents from one collection now share the model lookup and field conversion rules within a query result. Each row still has its own change tracking.
+### Views and observability
 
-- **Production view timings.** `SOLI_LOG=timing` and `SOLI_SLOW_REQUEST_MS` keep per-template timings without inserting dev overlay comments into production HTML.
+- **Component lookup.** Repeated calls to the same block component reuse the resolved template path and class name. Each render still gets its own props and instance. [Components](www/docs/views.md#components).
+- **Component timings.** With metrics enabled, eligible block components share the page VM. Each completed render still records a separate duration, including nested components. [Template metrics](www/docs/observability.md#metrics-_metrics).
+- **Production HTML.** Using `SOLI_LOG=timing` or `SOLI_SLOW_REQUEST_MS` keeps per-template timings without adding development overlay comments to the response. [Production logging](www/docs/configuration.md#slow-request-logging-soli_slow_request_ms).
+
+### Database and models
+
+- **Loading model lists.** Rows from the same collection reuse field conversion rules within a query result. Each record keeps its own change tracking, and rows with a type discriminator still resolve their class individually. [Finding records](www/docs/models.md#finding-records).
+- **SoliDB guidance for new apps.** The bundled agent skill documents `FILTER_MAP`, `TOP_K_BY` and `HISTOGRAM`, plus `multikey` and `nonempty` indexes. These examples target the SoliDB 3.8 development build. [Bundled skills](www/docs/ai-agents.md#what-you-get).
 
 ## [3.4.1] - 2026-12-12
 

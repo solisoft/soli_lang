@@ -20,14 +20,28 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.4.1.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Language.</strong> Schedule a call with <code class="text-cyan-400">defer file.close</code> or a block with <code class="text-cyan-400">defer do … end</code>. Actions run in reverse order when the function returns or raises.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Component lookup.</strong> Repeated block components reuse the resolved template path and class name. Class instances and props stay local to each render.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Component rendering with metrics.</strong> Eligible block components now render inside the page VM with metrics enabled. Each successful component still contributes its own template timing.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Inspect request performance.</strong> <code class="text-cyan-400">soli perf</code> shows timings and repeated reads for the latest matching development request. Save a JSON report to compare query counts in CI.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Repeated reads.</strong> The dev bar and agent request detail flag identical reads with matching binds and simple SoliDB scans with different limits.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Model reads.</strong> Consecutive documents from one collection now share the model lookup and field conversion rules within a query result. Each row still has its own change tracking.</p>
-        <p class="text-gray-400 mb-4"><strong class="text-white">Production view timings.</strong> <code class="text-cyan-400">SOLI_LOG=timing</code> and <code class="text-cyan-400">SOLI_SLOW_REQUEST_MS</code> keep per-template timings without inserting dev overlay comments into production HTML.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.4.1, Soli adds deferred cleanup and request profiling, speeds up component rendering and reuses model metadata when loading lists.</p>
+        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Deferred cleanup.</strong> Register a call with <code class="text-cyan-400">defer file.close</code> or several statements with <code class="text-cyan-400">defer do … end</code>. On return or exception, the function runs the actions in reverse order. A failed cleanup still lets the remaining actions run. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-defer">Deferred cleanup</a>.</li>
+        </ul>
+        <h3 id="unreleased-developer-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Inspect a request.</strong> After visiting a page in development, run <code class="text-cyan-400">soli perf --route /orders</code> to see its timings and database reads without sending the request again. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#aql-query-log">Request profiling</a>.</li>
+            <li><strong class="text-white">Compare requests in CI.</strong> Save a report with <code class="text-cyan-400">--json</code>, then use <code class="text-cyan-400">--compare before.json --ci</code> on a later request. An increased query count can fail the check. Timing changes are informational. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#perf-compare">Comparison options</a>.</li>
+            <li><strong class="text-white">Find repeated reads.</strong> The dev bar and the agent request detail flag identical reads with matching parameters and simple SoliDB scans that differ only by limit. Query numbers point to the calls to review. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#overlapping-reads">Query log</a>.</li>
+        </ul>
+        <h3 id="unreleased-views-and-observability" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views and observability</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Component lookup.</strong> Repeated calls to the same block component reuse the resolved template path and class name. Each render still gets its own props and instance. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components</a>.</li>
+            <li><strong class="text-white">Component timings.</strong> With metrics enabled, eligible block components share the page VM. Each completed render still records a separate duration, including nested components. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/observability#component-timings">Template metrics</a>.</li>
+            <li><strong class="text-white">Production HTML.</strong> Using <code class="text-cyan-400">SOLI_LOG=timing</code> or <code class="text-cyan-400">SOLI_SLOW_REQUEST_MS</code> keeps per-template timings without adding development overlay comments to the response. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#view-timings">Production logging</a>.</li>
+        </ul>
+        <h3 id="unreleased-database-and-models" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database and models</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Loading model lists.</strong> Rows from the same collection reuse field conversion rules within a query result. Each record keeps its own change tracking, and rows with a type discriminator still resolve their class individually. <a class="text-cyan-400 hover:underline" href="/docs/database/models#finding-records">Finding records</a>.</li>
+            <li><strong class="text-white">SoliDB guidance for new apps.</strong> The bundled agent skill documents <code class="text-cyan-400">FILTER_MAP</code>, <code class="text-cyan-400">TOP_K_BY</code> and <code class="text-cyan-400">HISTOGRAM</code>, plus <code class="text-cyan-400">multikey</code> and <code class="text-cyan-400">nonempty</code> indexes. These examples target the SoliDB 3.8 development build. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#bundled-skills">Bundled skills</a>.</li>
+        </ul>
     </section>
 
     <section id="v3-4-1" class="mb-16 scroll-mt-24">
