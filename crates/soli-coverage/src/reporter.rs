@@ -202,18 +202,31 @@ impl CoverageReporter {
         let output_dir = &self.config.output_dir;
         fs::create_dir_all(output_dir)?;
 
-        let html = self.html_dashboard(coverage);
+        let mut file_data: Vec<(&PathBuf, &FileCoverage)> =
+            coverage.file_coverages.iter().collect();
+        file_data.sort_by(|a, b| {
+            b.1.combined_coverage_percent()
+                .partial_cmp(&a.1.combined_coverage_percent())
+                .unwrap()
+                .then_with(|| a.0.cmp(b.0))
+        });
+
+        let html = self.html_dashboard(coverage, &file_data);
         fs::write(output_dir.join("index.html"), html)?;
 
         let assets_dir = output_dir.join("assets");
         fs::create_dir_all(&assets_dir)?;
 
         self.write_html_assets(&assets_dir)?;
-        self.write_html_source_files(coverage, output_dir)?;
+        self.write_html_source_files(&file_data, output_dir)?;
         self.write_html_breakdown_json(coverage, output_dir)
     }
 
-    fn html_dashboard(&self, coverage: &AggregatedCoverage) -> String {
+    fn html_dashboard(
+        &self,
+        coverage: &AggregatedCoverage,
+        file_data: &[(&PathBuf, &FileCoverage)],
+    ) -> String {
         let total_percent = coverage.total_line_coverage_percent();
         let _pie_data = format!(
             "{{\"labels\": [\"Covered\", \"Uncovered\"], \"data\": [{}, {}]}}",
@@ -222,19 +235,10 @@ impl CoverageReporter {
         );
 
         let mut file_rows = String::new();
-        let mut file_data: Vec<(&PathBuf, &FileCoverage)> =
-            coverage.file_coverages.iter().collect();
-        file_data.sort_by(|a, b| {
-            b.1.combined_coverage_percent()
-                .partial_cmp(&a.1.combined_coverage_percent())
-                .unwrap()
-        });
-
-        for (path, file_cov) in &file_data {
+        for (page, (path, file_cov)) in file_data.iter().enumerate() {
             let percent = file_cov.combined_coverage_percent();
             let color = self.html_coverage_color(percent);
-            let display_path = path.to_string_lossy();
-            let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+            let display_path = escape_html(&path.to_string_lossy());
 
             file_rows.push_str(&format!(
                 r#"<tr class="clickable-row" data-href="src/{}.html">
@@ -243,7 +247,7 @@ impl CoverageReporter {
                     <td>{}/{}</td>
                     <td>{:.1}%</td>
                 </tr>"#,
-                file_name,
+                page,
                 color,
                 percent,
                 display_path,
@@ -386,20 +390,15 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
 
     fn write_html_source_files(
         &self,
-        coverage: &AggregatedCoverage,
+        file_data: &[(&PathBuf, &FileCoverage)],
         output_dir: &Path,
     ) -> io::Result<()> {
         let src_dir = output_dir.join("src");
         fs::create_dir_all(&src_dir)?;
 
-        for (path, file_cov) in &coverage.file_coverages {
+        for (page, (path, file_cov)) in file_data.iter().enumerate() {
             let source_html = self.html_source_file(path, file_cov);
-            if let Some(file_name) = path.file_name() {
-                fs::write(
-                    src_dir.join(format!("{}.html", file_name.to_string_lossy())),
-                    source_html,
-                )?;
-            }
+            fs::write(src_dir.join(format!("{page}.html")), source_html)?;
         }
         Ok(())
     }
@@ -441,7 +440,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             ));
         }
 
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        let file_name = escape_html(&path.to_string_lossy());
 
         format!(
             r#"<!DOCTYPE html>
@@ -842,5 +841,30 @@ mod report_tests {
         assert!(xml.contains(r#"package name="app" line-rate="1.000" branch-rate="0.500""#));
         assert!(xml.contains(r#"package name="lib" line-rate="0.000" branch-rate="0.000""#));
         assert!(!xml.contains(r#"line number="2""#));
+    }
+
+    #[test]
+    fn html_distinguishes_files_with_the_same_name() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut config = CoverageConfig::new();
+        config.output_dir = dir.path().join("coverage");
+        let mut coverage = AggregatedCoverage::new();
+        for name in ["a&b", "other"] {
+            let path = dir.path().join(name).join("test.sl");
+            fs::create_dir_all(dir.path().join(name))?;
+            fs::write(&path, "1")?;
+            coverage
+                .file_coverages
+                .insert(path.clone(), FileCoverage::new(path));
+        }
+        CoverageReporter::new(config).generate_html_report(&coverage)?;
+        let index = fs::read_to_string(dir.path().join("coverage/index.html"))?;
+        for (page, name) in ["a&amp;b", "other"].iter().enumerate() {
+            let link = format!("src/{page}.html");
+            assert!(index.contains(&link));
+            let source = fs::read_to_string(dir.path().join("coverage").join(link))?;
+            assert!(source.contains(name));
+        }
+        Ok(())
     }
 }

@@ -1429,6 +1429,7 @@ src/controllers/posts.sl     ▓▓▓▓▓▓▓▓▓░░░░░░░░
     <p class="text-gray-400 mb-4">Paths containing characters such as <code class="text-cyan-400">&amp;</code> and double quotes remain readable by XML tools in <code class="text-cyan-400">coverage/cobertura.xml</code>.</p>
     <p class="text-gray-400 mb-4">Read XML files at <code class="text-cyan-400">coverage/packages/package/classes/class</code>. Each class contains an empty method list and line hit counts.</p>
     <p class="text-gray-400 mb-4">The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.</p>
+    <p class="text-gray-400 mb-4">Open <code class="text-cyan-400">coverage/index.html</code> to navigate to a source file by path. Page numbers under <code class="text-cyan-400">coverage/src/</code> are specific to the current run.</p>
         <h3 class="text-xl font-semibold text-white mb-3" id="section-coverage-routes">Route coverage</h3>
         <p class="text-gray-400 mb-4">When the specs call the app (<code>get("/posts")</code>, <code>post(...)</code>), the report also says what share of the app&rsquo;s routes they reached, and names the ones they did not &mdash; the first ten, every one with <code class="text-emerald-300">--show-uncovered</code>.</p>
         <pre data-filename="Route coverage"><code class="language-text text-sm">Route coverage: 87.6% (438/500 routes reached by e2e specs)

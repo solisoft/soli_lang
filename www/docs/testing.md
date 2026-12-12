@@ -580,6 +580,8 @@ Read XML files at `coverage/packages/package/classes/class`. Each class contains
 
 The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.
 
+Open `coverage/index.html` to navigate to a source file by path. Page numbers under `coverage/src/` are specific to the current run.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 
