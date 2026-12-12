@@ -745,6 +745,21 @@ mod contract_tests {
     }
 
     #[test]
+    fn constant_collection_contracts() {
+        code("const A: Int[] = [1, \"bad\"]", &["E0401"]);
+        code("const A: Int[] = [1]\nA.push(\"bad\")", &["E0401"]);
+        code(
+            "const H: Hash<String, Int> = {\"a\": 1}\nlet h = H\nh[\"b\"] = \"bad\"",
+            &["E0401"],
+        );
+        code(
+            "let a: Int[] = [1]\nconst B = a\nB[0] = \"bad\"",
+            &["E0401"],
+        );
+        code("const A = [1]\nA.push(\"ok\")", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

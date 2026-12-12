@@ -248,7 +248,11 @@ impl TypeChecker {
                 initializer,
             } => {
                 let declared_type = type_annotation.as_ref().map(|t| self.resolve_type(t));
-                let init_type = self.check_expr(initializer)?;
+                let init_type = if let Some(expected) = &declared_type {
+                    self.stored_as(initializer, expected)?
+                } else {
+                    self.inferred_binding(initializer)?
+                };
 
                 let const_type = match declared_type {
                     Some(decl) => {
@@ -264,7 +268,13 @@ impl TypeChecker {
                     None => init_type,
                 };
 
-                self.env.define(name.clone(), const_type);
+                if type_annotation.is_some() {
+                    self.env.define_annotated(name.clone(), const_type);
+                } else {
+                    let alias = self.declared_collection(initializer);
+                    self.env.define(name.clone(), const_type);
+                    self.env.set_collection_alias(name, alias);
+                }
                 Ok(())
             }
 
