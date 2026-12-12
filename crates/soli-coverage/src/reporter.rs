@@ -564,8 +564,8 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                     r#"    <class name="{}" filename="{}" line-rate="{:.3}" branch-rate="{:.3}">
         <lines>
 "#,
-                    file_name,
-                    file_cov.path.to_string_lossy(),
+                    escape_html(&file_name),
+                    escape_html(&file_cov.path.to_string_lossy()),
                     file_cov.line_coverage_percent() / 100.0,
                     file_cov.branch_coverage_percent() / 100.0
                 ));
@@ -586,7 +586,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
 {}
   </package>
 "#,
-                dir_path,
+                escape_html(&dir_path),
                 coverage.total_line_coverage_percent() / 100.0,
                 coverage.total_branch_coverage_percent() / 100.0,
                 classes
@@ -760,5 +760,24 @@ fn token_class(kind: &crate::lexer::token::TokenKind) -> &'static str {
             }
         }
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn xml_escapes_paths() {
+        let mut coverage = AggregatedCoverage::new();
+        let path = PathBuf::from("a&b/\"test\".sl");
+        coverage
+            .file_coverages
+            .insert(path.clone(), FileCoverage::new(path));
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        assert!(xml.contains(r#"package name="a&amp;b""#));
+        assert!(xml.contains(
+            r#"class name="&quot;test&quot;.sl" filename="a&amp;b/&quot;test&quot;.sl""#
+        ));
     }
 }

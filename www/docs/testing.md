@@ -574,6 +574,8 @@ The test runner excludes the project’s own `tests/` directory. A checkout such
 
 The `summary` in `coverage/coverage.json` includes `test_count`, `passed_count`, `failed_count` and `pending_count`, matching the test runner.
 
+Paths containing characters such as `&` and double quotes remain readable by XML tools in `coverage/cobertura.xml`.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 
