@@ -1079,6 +1079,10 @@ a schedule and reports `solidb_fk_orphans{database,collection}` and
 `solidb_unique_duplicates{database,collection}` on `/metrics`, plus a
 warning in the log. Nothing is repaired.
 
+## Integrity checks after 3.7.0
+
+- Imports and solidb-restore route documents to shard primaries. Check the returned counts and read back the keys. A failed batch may have written a prefix. Use the blob upload API for sharded blobs.
+
 ## Backups and point-in-time restore
 
 Verified post-3.7.0, `solidb-dump -o latest.jsonl` preserves the previous regular file on export failure. Allow space for both files. Shell redirection to that path can truncate it immediately. A schema request returning HTTP 503 now fails the export. HTTP 404 is still tolerated for optional schema, rules, foreign-key and counter routes. Dump cursors require a Boolean `has_more` and a nonempty `id` when more rows remain. An incomplete continuation fails the export. Malformed database and columnar listings also fail the dump, including entries without names.
