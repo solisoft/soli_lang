@@ -58,7 +58,7 @@ For each run:
 
 1. Copy `evals/app` to a fresh worktree.
 2. Apply the prompt with one of the frozen CLIs (`claude -p`, `opencode run`, `grok --prompt-file`). Hidden tests are not in the tree yet.
-3. The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For `test-spec` the submitted spec must pass on the reference app and detect a mutation of `1 + 1`. Syntax requirements are checked separately. Streaming is inspected without calling a model. Infrastructure failures stop the run and API recall is informational.
+3. The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For `test-spec` the submitted spec must pass on the reference app and detect a mutation of `1 + 1`. Syntax requirements are checked separately. The grader checks that the email error appears with the field name. It probes the `unless` block inside `index` with a temporary response and checks that `ask` calls `llm_stream` on its SSE output without contacting a model. Infrastructure failures stop the run and API recall is informational.
 4. Run `python3 -B scripts/evals/test_grading.py` to replay offline reference and negative controls.
 
 **3 runs per model.** Published:
@@ -93,4 +93,4 @@ committed. Until `models` is non-empty, `/ai` shows an empty state —
 never placeholder scores. Token/cost stay `null` when a CLI does not
 report them (do not fill them from a guessed price table).
 
-Harness id: `soli-evals/0.3`.
+Harness id: `soli-evals/0.4`.

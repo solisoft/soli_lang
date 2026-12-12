@@ -521,9 +521,9 @@ call non-function value"), so `soli check` reports it. Use the methods
 
 For a known source signature, positional and named arguments use the same declared types. Labels can skip defaults. Unknown labels and missing required arguments report `E0405`. Strict mode also rejects duplicate bindings. Dynamic calls still rely on runtime binding.
 
-Declared arrays check `push`, `insert`, `unshift` and `concat`. Declared hashes check keys and values on indexed writes. Direct local aliases retain these checks. Inferred literals remain flexible. Passing a value through `Any` or an untyped function can lose the contract.
+Declared arrays check `push`, `insert`, `unshift` and `concat`. Use positional arguments for array mutations. `push` takes one value and `insert` takes an index and at least one value. The element type also applies to `<<`, `+`, `+=` and spreads in typed array literals. Declared hashes check keys and values on indexed writes. Direct local aliases retain these checks. Inferred literals remain flexible. Passing a value through `Any` or an untyped function can lose the contract.
 
-Strict mode checks both results of a final `if` or `unless`. A missing branch yields nil. Guard a nullable local before accessing it, for example with `return "" if s.nil?`. Safe navigation is also available. Reassignment invalidates a guard.
+Strict mode checks both results of a final `if` or `unless`. A missing branch yields nil. Guard a nullable local before accessing it, for example with `return "" if s.nil?`. A nullable call result needs the same check. Safe navigation such as `s&.upcase` can still yield nil. Use a nullable return type or provide a fallback. A guard like `s != nil && s.upcase == "A"` protects the right operand. Reassigning the variable on any continuing path invalidates that guard.
 
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 

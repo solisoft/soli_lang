@@ -126,7 +126,6 @@ impl TypeChecker {
         callee: &Expr,
         arguments: &[Argument],
     ) -> TypeResult<Type> {
-        self.check_receiver(callee)?;
         // `Inner.new(...)` naming a class this scope cannot see — a nested
         // class from inside its outer class — is left to the runtime, as
         // `new Inner(...)` is (see `check_new_expr`).
@@ -167,7 +166,7 @@ impl TypeChecker {
                     && matches!(name.as_str(), "push" | "unshift" | "insert" | "concat") =>
             {
                 let (mut member, receiver) =
-                    self.check_member_callee_and_receiver(callee.span, object, name)?;
+                    self.check_member_callee_and_receiver(callee, object, name)?;
                 if let (
                     Type::Array(inner),
                     Type::Function {
@@ -176,6 +175,23 @@ impl TypeChecker {
                     },
                 ) = (receiver, &mut member)
                 {
+                    let count = arguments.len();
+                    if (name == "push" && count != 1) || (name == "insert" && count < 2) {
+                        return Err(TypeError::WrongArity {
+                            expected: if name == "push" { 1 } else { 2 },
+                            got: count,
+                            span,
+                            declared: None,
+                        });
+                    }
+                    if let Some(Argument::Named(arg)) =
+                        arguments.iter().find(|a| matches!(a, Argument::Named(_)))
+                    {
+                        return Err(TypeError::NamedArgument {
+                            message: format!("Array.{name} expects positional arguments"),
+                            span: arg.span,
+                        });
+                    }
                     **return_type = Type::Array(inner.clone());
                     let expected = if name == "concat" {
                         Type::Array(inner)
@@ -199,7 +215,7 @@ impl TypeChecker {
                 if !arguments.is_empty() && super::xml::is_query_method(name) =>
             {
                 let (member, receiver) =
-                    self.check_member_callee_and_receiver(callee.span, object, name)?;
+                    self.check_member_callee_and_receiver(callee, object, name)?;
                 query_receiver = Some((receiver, name.as_str()));
                 member
             }
@@ -208,7 +224,10 @@ impl TypeChecker {
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
                 if !arguments.is_empty() =>
             {
-                self.check_member_callee_with_args(callee.span, object, name)?
+                self.check_member_callee_with_args(callee, object, name)?
+            }
+            ExprKind::SafeMember { object, name } => {
+                self.check_member_expr(callee, object, name)?
             }
             _ => self.check_expr(callee)?,
         };

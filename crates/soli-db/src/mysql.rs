@@ -1764,7 +1764,8 @@ pub fn claim_cron_slot(
                     .exec_iter(
                         "UPDATE `_cron_jobs` \
                          SET doc = JSON_MERGE_PATCH(doc, CAST(? AS JSON)) \
-                         WHERE _key = ? AND JSON_UNQUOTE(JSON_EXTRACT(doc, '$.next_run_at')) = ?",
+                         WHERE _key = ? AND JSON_UNQUOTE(JSON_EXTRACT(doc, '$.next_run_at')) = ? \
+                         AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(doc, '$.enabled')), 'true') <> 'false'",
                         (&patch_str, key, expected_next_run_at),
                     )
                     .map_err(|e| my_error("mysql claim_cron_slot", &e))?

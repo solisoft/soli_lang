@@ -2113,7 +2113,8 @@ pub fn claim_cron_slot(
                 let changed = conn
                     .execute(
                         "UPDATE \"_cron_jobs\" SET doc = json_patch(doc, json(?2)) \
-                         WHERE _key = ?1 AND (doc ->> '$.next_run_at') = ?3",
+                         WHERE _key = ?1 AND (doc ->> '$.next_run_at') = ?3 \
+                         AND COALESCE(doc ->> '$.enabled', 1) <> 0",
                         rusqlite::params![key, &patch_str, expected_next_run_at],
                     )
                     .map_err(|e| lite_error("sqlite claim_cron_slot", &e))?;
@@ -3719,6 +3720,22 @@ mod tests {
                 "last_run_at": "2026-08-12T03:00:00Z",
                 "next_run_at": "2026-08-13T03:00:00Z",
             });
+            // Simulate Cron.update between the scheduler's read and its claim.
+            update(
+                "_cron_jobs",
+                "nightly",
+                serde_json::json!({"enabled":false}),
+                true,
+            )
+            .unwrap();
+            assert!(!claim_cron_slot("nightly", "2026-08-12T03:00:00Z", patch.clone()).unwrap());
+            update(
+                "_cron_jobs",
+                "nightly",
+                serde_json::json!({"enabled":true}),
+                true,
+            )
+            .unwrap();
             assert!(claim_cron_slot("nightly", "2026-08-12T03:00:00Z", patch.clone()).unwrap());
             // The loser sees the moved slot and claims nothing.
             assert!(!claim_cron_slot("nightly", "2026-08-12T03:00:00Z", patch).unwrap());

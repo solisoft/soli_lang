@@ -12,11 +12,11 @@ impl TypeChecker {
     /// callee of a call without arguments (`"12".to_i()`).
     pub(crate) fn check_member_expr(
         &mut self,
-        span: Span,
+        expr: &Expr,
         object: &Expr,
         name: &str,
     ) -> TypeResult<Type> {
-        self.check_member_access(span, object, name, false)
+        self.check_member_access(expr, object, name, false)
     }
 
     /// The member callee of a call that passes arguments (`"ff".to_i(16)`,
@@ -26,11 +26,11 @@ impl TypeChecker {
     /// [`builtin_member_type`].
     pub(crate) fn check_member_callee_with_args(
         &mut self,
-        span: Span,
+        expr: &Expr,
         object: &Expr,
         name: &str,
     ) -> TypeResult<Type> {
-        self.check_member_access(span, object, name, true)
+        self.check_member_access(expr, object, name, true)
     }
 
     /// [`Self::check_member_callee_with_args`], plus the receiver's type: a
@@ -39,18 +39,16 @@ impl TypeChecker {
     /// second time would cost a chain of calls exponential time.
     pub(crate) fn check_member_callee_and_receiver(
         &mut self,
-        span: Span,
+        expr: &Expr,
         object: &Expr,
         name: &str,
     ) -> TypeResult<(Type, Type)> {
-        let obj_type = self.check_expr(object)?;
-        let member = self.member_of_type(span, object, obj_type.clone(), name, true)?;
-        Ok((member, obj_type))
+        self.checked_member(expr, object, name, true)
     }
 
     fn check_member_access(
         &mut self,
-        span: Span,
+        expr: &Expr,
         object: &Expr,
         name: &str,
         called_with_args: bool,
@@ -59,8 +57,41 @@ impl TypeChecker {
         if self.view && matches!(object.kind, ExprKind::This) {
             return Ok(Type::Any);
         }
-        let obj_type = self.check_expr(object)?;
-        self.member_of_type(span, object, obj_type, name, called_with_args)
+        Ok(self.checked_member(expr, object, name, called_with_args)?.0)
+    }
+
+    fn checked_member(
+        &mut self,
+        expr: &Expr,
+        object: &Expr,
+        name: &str,
+        called_with_args: bool,
+    ) -> TypeResult<(Type, Type)> {
+        let slot = self.check_expr_slot(object)?;
+        let nullable = self.may_be_nil(object, &slot);
+        let safe = matches!(expr.kind, ExprKind::SafeMember { .. });
+        if nullable
+            && !safe
+            && !matches!(
+                name,
+                "nil?" | "is_nil" | "blank?" | "present?" | "to_s" | "inspect"
+            )
+        {
+            return Err(Self::nullable_error(object));
+        }
+        let receiver = slot.strip_nullable();
+        let mut member =
+            self.member_of_type(expr.span, object, receiver.clone(), name, called_with_args)?;
+        if nullable && safe {
+            let result = match &mut member {
+                Type::Function { return_type, .. } => return_type.as_mut(),
+                value => value,
+            };
+            if !matches!(result, Type::Nullable(_)) {
+                *result = Type::Nullable(Box::new(result.clone()));
+            }
+        }
+        Ok((member, receiver))
     }
 
     /// `object.name`, `object` being of type `obj_type`.
@@ -901,7 +932,11 @@ impl TypeChecker {
                 }
             }
         }
-        let obj_type = self.check_expr(object)?;
+        let slot = self.check_expr_slot(object)?;
+        if self.may_be_nil(object, &slot) {
+            return Err(Self::nullable_error(object));
+        }
+        let obj_type = slot.strip_nullable();
         let idx_type = self.check_expr(index)?;
 
         match &obj_type {

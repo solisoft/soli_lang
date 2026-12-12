@@ -8,7 +8,7 @@ use super::{TypeChecker, TypeResult};
 
 // Only a comparison with nil (or a truthy value) establishes a fact
 // about the same binding. Its lexical depth keeps shadows independent.
-fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
+pub(super) fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
     match &condition.without_parens().kind {
         ExprKind::Variable(name) => Some((name, true)),
         ExprKind::Binary {
@@ -56,7 +56,6 @@ fn exits(stmt: &Stmt) -> bool {
 
 impl TypeChecker {
     fn check_branch(&mut self, branch: &Stmt, tail: bool, guard: Option<&str>) {
-        let saved = self.non_nil.clone();
         if let Some(name) = guard {
             self.non_nil
                 .insert((name.to_owned(), self.env.binding_depth(name)));
@@ -75,7 +74,6 @@ impl TypeChecker {
         } else {
             self.check_body(std::slice::from_ref(branch));
         }
-        self.non_nil.retain(|key| saved.contains(key));
     }
 
     fn check_conditional(&mut self, stmt: &Stmt, tail: bool) -> TypeResult<()> {
@@ -96,23 +94,31 @@ impl TypeChecker {
         let guard = nil_guard(condition);
         let yes_guard = guard.filter(|(_, when)| *when != unless).map(|g| g.0);
         let no_guard = guard.filter(|(_, when)| *when == unless).map(|g| g.0);
+        // Both arms start with the same facts. Only facts that survived
+        // every path reaching the next statement may escape the conditional.
+        let before = self.non_nil.clone();
         self.check_branch(yes, tail, yes_guard);
+        let yes_out = std::mem::replace(&mut self.non_nil, before);
         if let Some(other) = no {
             self.check_branch(other, tail, no_guard);
-        } else if tail {
-            self.check_nil_tail(stmt);
-        }
-        let after = if exits(yes) {
-            no_guard
-        } else if no.as_deref().is_some_and(exits) {
-            yes_guard
         } else {
-            None
-        };
-        if let Some(name) = after {
-            self.non_nil
-                .insert((name.to_owned(), self.env.binding_depth(name)));
+            if tail {
+                self.check_nil_tail(stmt);
+            }
+            if let Some(name) = no_guard {
+                self.non_nil
+                    .insert((name.to_owned(), self.env.binding_depth(name)));
+            }
         }
+        if !exits(yes) {
+            if no.as_deref().is_some_and(exits) {
+                self.non_nil = yes_out;
+            } else {
+                self.non_nil.retain(|key| yes_out.contains(key));
+            }
+        }
+        self.non_nil
+            .retain(|(name, binding)| *binding == self.env.binding_depth(name));
         Ok(())
     }
 

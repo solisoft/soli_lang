@@ -91,6 +91,6 @@ impl TypeChecker {
 
     /// Check grouping expression (parentheses).
     pub(crate) fn check_grouping(&mut self, inner: &Expr) -> TypeResult<Type> {
-        self.check_expr(inner)
+        self.check_expr_slot(inner)
     }
 }

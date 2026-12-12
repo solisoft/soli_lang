@@ -25,7 +25,7 @@ database for each copy. A passing grade exits 0, a failed solution exits 1
 and an infrastructure error exits 2. Run `python3 -B scripts/evals/test_grading.py`
 for the twelve reference solutions, empty submissions, comments and mutants.
 Run `python3 -B scripts/evals/test_contracts.py` to compare strict diagnostics
-before and after formatting. No model or published board is involved.
+before and after formatting. Harness 0.4 checks the email error in context, probes the missing-query guard in index and inspects the SSE output binding in ask. No model or published board is involved.
 
 ```bash
 # lint + test the fixture as-is (no model)

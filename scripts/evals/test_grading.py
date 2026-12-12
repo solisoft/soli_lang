@@ -146,6 +146,41 @@ class Grading(unittest.TestCase):
             (app / "app/views/orders/new.html.slv").write_text('<form><input name="email"></form>')
         self.grade("validation", incomplete, "failed")
 
+    def test_unrelated_code(self):
+        self.grade("unless-guard", lambda app: add_action(app, """  def unrelated
+    unless params["q"]
+      return render_json({"orders": []})
+    end
+  end"""), "failed")
+        self.grade("llm-stream", lambda app: add_action(app, """  def ask(req)
+    return "no stream"
+  end
+  def unused(req)
+    sse(req) do |out|
+      out.llm_stream("Short", "Hello")
+    end
+  end"""), "failed")
+
+    def test_guard_must_run(self):
+        def inactive(app):
+            reference("unless-guard", app)
+            path = app / "app/controllers/orders_controller.sl"
+            path.write_text(path.read_text().replace('unless params["q"]', 'unless params["q"] == nil'))
+        self.grade("unless-guard", inactive, "failed")
+
+    def test_stream_braces_and_block_binding(self):
+        for receiver, verdict in [("sink", "passed"), ("req", "failed")]:
+            self.grade("llm-stream", lambda app: add_action(app, '  def ask(req)\n    sse(req) { |sink| '
+                       + receiver + '.llm_stream("Short", "Hello") }\n  end'), verdict)
+
+    def test_unrelated_help_is_not_an_error(self):
+        def incomplete(app):
+            validation(app)
+            (app / "app/views/orders/new.html.slv").write_text(
+                '<form><label>Email</label><input name="email"><p>Optional notes can be empty</p></form>'
+            )
+        self.grade("validation", incomplete, "failed")
+
     def test_fake_specs(self):
         for text in ("# describe test assert_eq(1 + 1, 2)", SPEC.replace("1 + 1", "2"),
                      SPEC.replace("assert_eq(1 + 1, 2)", "assert_eq(2, 2) # 1 + 1"),

@@ -1938,7 +1938,8 @@ pub fn claim_cron_slot(
                 let n = client
                     .execute(
                         "UPDATE _cron_jobs SET doc = doc || $1 \
-                         WHERE _key = $2 AND (doc->>'next_run_at') = $3",
+                         WHERE _key = $2 AND (doc->>'next_run_at') = $3 \
+                         AND (doc->>'enabled') IS DISTINCT FROM 'false'",
                         &[&patch, &key, &expected_next_run_at],
                     )
                     .map_err(|e| pg_error("postgres claim_cron_slot", &e))?;

@@ -679,6 +679,52 @@ mod contract_tests {
     }
 
     #[test]
+    fn typed_array_operators_and_argument_shapes() {
+        for write in [
+            r#"a << "x""#,
+            r#"a += ["x"]"#,
+            r#"a + [1, "x"]"#,
+            r#"let b: Int[] = [...a, "x"]"#,
+            r#"let b: Int[] = [...["x"], 1]"#,
+            "let other = [\"x\"]\na + other",
+        ] {
+            code(
+                &format!("let xs: Int[] = [1]\nlet a = xs\n{write}"),
+                &["E0401"],
+            );
+        }
+        code("let a: Int[] = []\na.push(value: 2)", &["E0405"]);
+        for call in ["a.push()", "a.push(1, 2)", "a.insert(0)"] {
+            code(&format!("let a: Int[] = []\n{call}"), &["E0403"]);
+        }
+        code("let a: Int[] = [1]\na << 2\na += [3]\nlet b: Int[] = [...a, 4]\nb.insert(1, 2, 3)\nb.concat(a, [4])", &[]);
+        code("let a = [1]\na << \"x\"\na += [true]", &[]);
+    }
+
+    #[test]
+    fn strict_nullable_expressions_and_paths() {
+        code(
+            "def f() -> String?\n nil\nend\nprint(f().upcase)",
+            &["E0406"],
+        );
+        code("def f(s: String?) -> String\n s&.upcase\nend", &["E0406"]);
+        code("def f(s: String?) -> String?\n s&.upcase\nend", &[]);
+        code("def f(s: String?) -> String\n if s.nil?\n return \"\"\n else\n s = nil\n end\n s.upcase\nend", &["E0406"]);
+        code(
+            "def f(s: String?) -> Bool\n s != nil && s.upcase == \"A\"\nend",
+            &[],
+        );
+        code(
+            "def f(s: String?) -> Bool\n s == nil || s.upcase == \"A\"\nend",
+            &[],
+        );
+        code(
+            "def f(s: String?) -> String\n s != nil && s.upcase == \"A\"\n s.upcase\nend",
+            &["E0406"],
+        );
+    }
+
+    #[test]
     fn strict_literal_lookups_require_proof() {
         code("let a: String[] = [\"a\"]\nprint(a[3].upcase)", &["E0502"]);
         code(

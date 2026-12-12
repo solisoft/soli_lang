@@ -51,7 +51,7 @@
     <ol class="list-decimal pl-6 text-gray-400 space-y-2 mb-8">
         <li>Copy <code>evals/app</code> to a fresh worktree.</li>
         <li>Apply <code>prompt.md</code> with a single-shot coding agent.</li>
-        <li>The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For <code class="text-cyan-400">test-spec</code> the submitted spec must pass on the reference app and detect a mutation of <code class="text-cyan-400">1 + 1</code>. Syntax requirements are checked separately. Streaming is inspected without calling a model. Infrastructure failures stop the run and API recall is informational.</li>
+        <li>The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For <code class="text-cyan-400">test-spec</code> the submitted spec must pass on the reference app and detect a mutation of <code class="text-cyan-400">1 + 1</code>. Syntax requirements are checked separately. The grader checks that the email error appears with the field name. It probes the <code class="text-cyan-400">unless</code> block inside <code class="text-cyan-400">index</code> with a temporary response and checks that <code class="text-cyan-400">ask</code> calls <code class="text-cyan-400">llm_stream</code> on its SSE output without contacting a model. Infrastructure failures stop the run and API recall is informational.</li>
         <li>Run <code>python3 -B scripts/evals/test_grading.py</code> for offline controls.</li>
     </ol>
     <p class="text-gray-400 mb-8">
@@ -74,6 +74,6 @@ python3 scripts/evals/run.py --models claude,opencode,grok --out www/data/ai_eva
         Until a paid run is committed, <code>models</code> in the JSON is empty and
         <a href="/ai" class="text-amber-400 hover:underline">/ai</a> shows that empty
         state. Do not invent scores. Token/cost stay null when a CLI does not
-        report them. Harness id: <code>soli-evals/0.3</code>.
+        report them. Harness id: <code>soli-evals/0.4</code>.
     </p>
 </div>

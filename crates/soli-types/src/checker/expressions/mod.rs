@@ -15,32 +15,34 @@ use crate::type_repr::Type;
 use super::{TypeChecker, TypeResult};
 
 impl TypeChecker {
-    pub(crate) fn check_receiver(&self, expr: &Expr) -> TypeResult<()> {
-        if self.strict {
-            if let ExprKind::Member { object, name } = &expr.kind {
-                if !matches!(
-                    name.as_str(),
-                    "nil?" | "is_nil" | "blank?" | "present?" | "to_s" | "inspect"
-                ) {
-                    self.require_non_nil(object)?;
-                }
-            }
-        }
-        Ok(())
+    fn may_be_nil(&self, expr: &Expr, ty: &Type) -> bool {
+        self.strict
+            && matches!(ty, Type::Nullable(_))
+            && !matches!(
+                &expr.without_parens().kind, ExprKind::Variable(name)
+                if self.non_nil.contains(&(name.clone(), self.env.binding_depth(name)))
+            )
     }
 
-    pub(crate) fn require_non_nil(&self, object: &Expr) -> TypeResult<()> {
-        if let ExprKind::Variable(name) = &object.without_parens().kind {
-            if matches!(self.env.get(name), Some(Type::Nullable(_)))
-                && !self
-                    .non_nil
-                    .contains(&(name.clone(), self.env.binding_depth(name)))
-            {
-                return Err(crate::error::TypeError::NullableAccess {
-                    message: format!("'{name}' may be nil; guard it before access or use &."),
-                    span: object.span,
-                });
-            }
+    fn nullable_error(expr: &Expr) -> crate::error::TypeError {
+        let subject = match &expr.without_parens().kind {
+            ExprKind::Variable(name) => format!("'{name}'"),
+            _ => "this expression".to_owned(),
+        };
+        crate::error::TypeError::NullableAccess {
+            message: format!("{subject} may be nil; guard it or provide a fallback"),
+            span: expr.span,
+        }
+    }
+
+    fn check_entry(&mut self, item: &Expr, ty: &Type) -> TypeResult<()> {
+        let actual = self.stored_as(item, ty)?;
+        if !actual.is_assignable_to(ty) {
+            return Err(crate::error::TypeError::mismatch(
+                ty.to_string(),
+                actual.to_string(),
+                item.span,
+            ));
         }
         Ok(())
     }
@@ -48,31 +50,14 @@ impl TypeChecker {
     /// Validate each literal entry before heterogeneous inference widens
     /// the element type to Any. Untyped literals keep their normal inference.
     pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
-        if self.strict
-            && !matches!(
-                expected,
-                Type::Any | Type::Unknown | Type::Nullable(_) | Type::Param(_)
-            )
-        {
-            self.require_non_nil(expr)?;
-        }
-        let mut entry = |item: &Expr, ty: &Type| -> TypeResult<()> {
-            let actual = self.stored_as(item, ty)?;
-            if !actual.is_assignable_to(ty) {
-                return Err(crate::error::TypeError::mismatch(
-                    ty.to_string(),
-                    actual.to_string(),
-                    item.span,
-                ));
-            }
-            Ok(())
-        };
         match (&expr.without_parens().kind, expected) {
-            (ExprKind::Array(items), Type::Array(inner))
-                if !items.iter().any(|e| matches!(e.kind, ExprKind::Spread(_))) =>
-            {
+            (ExprKind::Array(items), Type::Array(inner)) => {
                 for item in items {
-                    entry(item, inner)?;
+                    if let ExprKind::Spread(values) = &item.kind {
+                        self.check_entry(values, expected)?;
+                    } else {
+                        self.check_entry(item, inner)?;
+                    }
                 }
             }
             (
@@ -86,11 +71,25 @@ impl TypeChecker {
                 .any(|(k, _)| matches!(k.kind, ExprKind::Spread(_))) =>
             {
                 for (key, value) in pairs {
-                    entry(key, key_type)?;
-                    entry(value, value_type)?;
+                    self.check_entry(key, key_type)?;
+                    self.check_entry(value, value_type)?;
                 }
             }
-            _ => return self.check_stored(expr),
+            _ => {
+                let actual = self.check_expr_slot(expr)?;
+                if self.may_be_nil(expr, &actual)
+                    && !matches!(
+                        expected,
+                        Type::Any | Type::Unknown | Type::Nullable(_) | Type::Param(_) | Type::Void
+                    )
+                {
+                    return Err(Self::nullable_error(expr));
+                }
+                return Ok(match actual {
+                    Type::Nullable(inner) => *inner,
+                    other => other,
+                });
+            }
         }
         Ok(expected.clone())
     }
@@ -142,9 +141,12 @@ impl TypeChecker {
             ExprKind::Unary { operator, operand } => {
                 self.check_unary_expr(expr.span, operator, operand)
             }
-            ExprKind::LogicalAnd { left, right } | ExprKind::LogicalOr { left, right } => {
-                self.check_logical(left, right)
-            }
+            ExprKind::LogicalAnd { left, right } | ExprKind::LogicalOr { left, right } => self
+                .check_logical(
+                    left,
+                    right,
+                    matches!(expr.kind, ExprKind::LogicalAnd { .. }),
+                ),
             ExprKind::NullishCoalescing { left, right } => {
                 self.check_nullish_coalescing(left, right)
             }
@@ -166,15 +168,9 @@ impl TypeChecker {
                 }
             }
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
-                self.check_receiver(expr)?;
-                self.check_member_expr(expr.span, object, name)
+                self.check_member_expr(expr, object, name)
             }
-            ExprKind::Index { object, index } => {
-                if self.strict {
-                    self.require_non_nil(object)?;
-                }
-                self.check_index_expr(expr.span, object, index)
-            }
+            ExprKind::Index { object, index } => self.check_index_expr(expr.span, object, index),
 
             // Objects and collections
             ExprKind::New {
@@ -236,8 +232,19 @@ impl TypeChecker {
             ExprKind::SdqlBlock { .. } => Ok(Type::Any),
 
             // Compound assignment returns the computed value type
-            ExprKind::CompoundAssign { target, value, .. } => {
-                self.check_expr(target)?;
+            ExprKind::CompoundAssign {
+                target,
+                value,
+                operator,
+            } => {
+                let target_type = self.check_expr(target)?;
+                if matches!(operator, CompoundOp::Add)
+                    && matches!(target_type, Type::Array(_))
+                    && self.declared_collection(target)
+                {
+                    self.check_entry(value, &target_type)?;
+                    return Ok(target_type);
+                }
                 self.check_expr(value)
             }
 

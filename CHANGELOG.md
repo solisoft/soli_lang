@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
+- **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
+- **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
+- **Nullable expressions.** Strict mode checks nullable call results and safe navigation, honors short-circuit guards and discards a guard after reassignment on a continuing branch.
+- **Evaluation accuracy.** The grader checks the email error in context, verifies that a missing query enters the guard in `index` and checks the SSE output used in `ask`.
 - **Named arguments.** Known functions and methods check labels against declared parameters, including defaults and reordered calls. A wrong value reports `E0401` at the argument. Invalid labels report `E0405`.
 - **Typed collections.** Array mutations and indexed hash writes check declared element, key and value types through direct aliases. Untyped literals still accept heterogeneous values.
 - **Formatting explicit types.** `soli fmt` keeps `: Any` on parameters so a second strict check still sees the annotation.

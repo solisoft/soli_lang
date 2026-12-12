@@ -326,6 +326,7 @@ Cron.schedule("warm_cache",     Cron.every("5 minutes"),  "WarmCacheJob", {})</c
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <a href="#def-cron-update" class="group flex items-center gap-2 mb-3">
                     <code class="text-lg font-mono text-amber-400">Cron.update(name, fields)</code>
+                    <p class="text-gray-400 mb-3">On SQLite, PostgreSQL and MySQL, disabling a schedule before the worker claims an occurrence prevents it from being queued. Jobs already queued are unaffected.</p>
                 </a>
                 <p class="text-gray-400 mb-3">Update an existing cron entry, by the name given to <code class="text-amber-400">Cron.schedule</code>. Pass a hash of fields to change. The fields are <code>cron_expression</code>, <code>handler</code>, <code>args</code> and <code>enabled</code>; any other raises.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">Cron.update("nightly_report", { "cron_expression": "0 0 4 * * *" })</code></pre>

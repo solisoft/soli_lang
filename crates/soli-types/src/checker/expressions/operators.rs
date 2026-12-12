@@ -17,6 +17,21 @@ impl TypeChecker {
         right: &Expr,
     ) -> TypeResult<Type> {
         let left_type = self.check_expr(left)?;
+        if let Type::Array(inner) = &left_type {
+            if self.declared_collection(left) {
+                match operator {
+                    BinaryOp::Shovel => {
+                        self.check_entry(right, inner)?;
+                        return Ok(left_type);
+                    }
+                    BinaryOp::Add if matches!(right.without_parens().kind, ExprKind::Array(_)) => {
+                        self.check_entry(right, &left_type)?;
+                        return Ok(left_type);
+                    }
+                    _ => {}
+                }
+            }
+        }
         let right_type = self.check_expr(right)?;
 
         match operator {
@@ -24,6 +39,16 @@ impl TypeChecker {
                 if matches!(left_type, Type::String) || matches!(right_type, Type::String) {
                     Ok(Type::String)
                 } else if let Type::Array(elem) = &left_type {
+                    if self.declared_collection(left)
+                        && matches!(right_type, Type::Array(_))
+                        && !right_type.is_assignable_to(&left_type)
+                    {
+                        return Err(TypeError::mismatch(
+                            left_type.to_string(),
+                            right_type.to_string(),
+                            right.span,
+                        ));
+                    }
                     if matches!(&right_type, Type::Array(_) | Type::Any | Type::Unknown) {
                         Ok(Type::Array(elem.clone()))
                     } else {
@@ -57,6 +82,16 @@ impl TypeChecker {
                         Ok(Type::Int)
                     }
                 } else if let Type::Array(elem) = &left_type {
+                    if self.declared_collection(left)
+                        && matches!(right_type, Type::Array(_))
+                        && !right_type.is_assignable_to(&left_type)
+                    {
+                        return Err(TypeError::mismatch(
+                            left_type.to_string(),
+                            right_type.to_string(),
+                            right.span,
+                        ));
+                    }
                     if matches!(&right_type, Type::Array(_) | Type::Any | Type::Unknown) {
                         Ok(Type::Array(elem.clone()))
                     } else {
@@ -185,9 +220,22 @@ impl TypeChecker {
     /// no union type to name here, so two operands that disagree give `Any`.
     /// That is wider than the truth and never wrong, and conditions accept
     /// `Any`, so `if a || b` still checks.
-    pub(crate) fn check_logical(&mut self, left: &Expr, right: &Expr) -> TypeResult<Type> {
+    pub(crate) fn check_logical(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        and: bool,
+    ) -> TypeResult<Type> {
         let left_type = self.check_expr(left)?;
-        let right_type = self.check_expr(right)?;
+        let guard = super::super::statements::nil_guard(left)
+            .filter(|(_, when)| self.strict && *when == and)
+            .map(|(name, _)| (name.to_owned(), self.env.binding_depth(name)))
+            .filter(|key| self.non_nil.insert(key.clone()));
+        let result = self.check_expr(right);
+        if let Some(key) = guard {
+            self.non_nil.remove(&key);
+        }
+        let right_type = result?;
         Ok(if left_type == right_type {
             left_type
         } else {

@@ -18,7 +18,7 @@ Does not invent scores. Missing token/cost from a CLI is stored as null.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import re
 import secrets
 import socket
@@ -38,7 +38,7 @@ from shutil import which
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "evals" / "app"
 TASKS = ROOT / "evals" / "tasks"
-HARNESS = "soli-evals/0.3"
+HARNESS = "soli-evals/0.4"
 DEFAULT_RUNS = 3
 DEFAULT_TIMEOUT = 600
 
@@ -202,7 +202,56 @@ def install_probe_route(task, app):
                 routes.write('\npost("/eval-create", "orders#create")\n')
 
 
-def source_contract(task, app):
+def action_contract(task, app, env):
+    """Use formatter indentation to bound the action and its nested block."""
+    path = app / "app/controllers/orders_controller.sl"
+    source = path.read_text()
+    if task == "unless-guard":
+        # A comment keeps fmt from folding a one-line body into a postfix
+        # guard. Insert it only at real block headers in this scratch string.
+        for header in reversed(list(re.finditer(r"(?m)^[ \t]*unless\b.*$", code_only(source)))):
+            source = source[:header.end()] + "\n# keep block" + source[header.end():]
+    fmt = subprocess.run(["soli", "fmt", "--stdin"], input=source, text=True,
+                         capture_output=True, timeout=15, cwd=app, env=env)
+    if fmt.returncode:
+        return False
+    code = code_only(fmt.stdout)
+    klass = re.search(r"(?ms)^class OrdersController\b.*?^end\b", code)
+    if not klass:
+        return False
+    name = "index" if task == "unless-guard" else "ask"
+    action = re.search(rf"(?ms)^  def {name}\b[^\n]*\n(.*?)^  end\b", klass.group())
+    if not action:
+        return False
+    body = action[1]
+    if task == "unless-guard":
+        guard = re.search(r"(?ms)^    unless ([^\n]+)\n(.*?)^    end\b", body)
+        if not guard:
+            return False
+        start = klass.start() + action.start(1) + guard.start(1)
+        condition = fmt.stdout[start:start + len(guard[1])]
+        if not re.search(r"""params\[\s*["']q["']\s*\]""", condition):
+            return False
+        # The fixture already returns an empty list. Verify that the missing-q
+        # request actually takes this guard, even if the fallback is unchanged.
+        if not re.search(r"\brender_json\s*\(", guard[2]):
+            return False
+        pos = klass.start() + action.start(1) + guard.start(2)
+        marker = secrets.token_hex(12)
+        path.write_text(fmt.stdout[:pos] + '      return render_json({"orders": ["' + marker + '"]})\n'
+                        + fmt.stdout[pos:])
+        probe = app / "hidden/guard_probe_spec.sl"
+        probe.write_text('describe("index guard") do\n  test("takes guard") do\n'
+                         '    assert_eq(res_json(get("/eval-orders")), {"orders": ["' + marker + '"]})\n'
+                         '  end\nend\n')
+        return run_specs(app, env, str(probe.relative_to(app))).returncode == 0
+    stream = re.search(
+        r"(?ms)^    (?:return )?sse\([^\n]*?\) (?:do|\{) \|(\w+)\|(.*?)(?:^    end\b|\})", body)
+    return bool(stream and not re.search(r"(?m)^    return\b", body[:stream.start()])
+                and re.search(rf"\b{re.escape(stream[1])}\.llm_stream\s*\(", stream[2]))
+
+
+def source_contract(task, app, env):
     """Check explicitly required syntax separately from API adoption metrics."""
     def code(path):
         file = app / path
@@ -222,12 +271,12 @@ def source_contract(task, app):
         return re.search(r"\bresources\s*\(", routes)
     if task == "validation":
         return re.search(r"\bvalidates\b", code("app/models/order.sl"))
+    if task in ("unless-guard", "llm-stream"):
+        return bool(controller) and action_contract(task, app, env)
     patterns = {
         "form-permit": r"\bpermit\b",
         "hash-where": r"\bOrder\s*\.\s*where\s*\(\s*\{",
         "job-enqueue": r"\bNotifyJob\s*\.\s*perform_later\b",
-        "unless-guard": r"(?m)^\s*unless\b",
-        "llm-stream": r"(?s)\bdef\s+ask\b.*?\bsse\s*\(.*?\.\s*llm_stream\s*\(",
     }
     return task not in patterns or re.search(patterns[task], controller)
 
@@ -282,7 +331,7 @@ def grade_task(task: str, dest: Path) -> dict:
             with test_database(root) as env:
                 if task == "column-sti":
                     database = root / "payments.sqlite"
-                    with sqlite3.connect(database) as db:
+                    with closing(sqlite3.connect(database)) as db, db:
                         db.execute("CREATE TABLE payments (id INTEGER PRIMARY KEY, type TEXT, total INTEGER)")
                     env.update(SOLI_DB_ADAPTER="sqlite", DATABASE_URL=f"sqlite://{database}")
                 lint = subprocess.run(["soli", "lint"], cwd=app, env=env, text=True,
@@ -290,7 +339,7 @@ def grade_task(task: str, dest: Path) -> dict:
                 result.update(lint_ok=lint.returncode == 0, lint_stderr=transcript(lint)[-2000:])
                 test = run_specs(app, env, "tests" if fixture else "hidden")
                 ok, details = test.returncode == 0, transcript(test)
-                if ok and not source_contract(task, app):
+                if ok and not source_contract(task, app, env):
                     ok, details = False, "required API or syntax missing from executable code"
                 if ok and task == "test-spec":
                     ok, details = grade_spec(app, env)

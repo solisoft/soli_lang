@@ -159,6 +159,11 @@ impl TypeChecker {
                     && matches!(self.env.get(name), Some(Type::Array(_) | Type::Hash { .. }))
             }
             ExprKind::Index { object, .. } => self.declared_collection(object),
+            ExprKind::Binary {
+                left,
+                operator: BinaryOp::Shovel,
+                ..
+            } => self.declared_collection(left),
             ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Member{object,name}
                 if matches!(name.as_str(), "push" | "insert" | "concat" | "unshift") && self.declared_collection(object)),
             ExprKind::Member { object, name } => {

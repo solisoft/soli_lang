@@ -17,9 +17,12 @@ describe("POST /orders") do
       body = res_body(response).downcase
       assert_match(body, "<form\\b")
       assert_match(body, "<input[^>]*name=[\"']email[\"']")
-      visible = body.gsub("<[^>]+>", " ").gsub("\\s+", " ")
-      assert_match(visible, "email")
-      assert_match(visible, "blank|required|missing|empty|invalid|obligatoire|vide|requis")
+      # A field label and unrelated help text are not an email error.
+      visible = body.gsub("(?s)<!--.*?-->|<script\\b.*?</script>|<style\\b.*?</style>", " ")
+      visible = visible.gsub("</?(label|p|div|li|form|input|br|section|h[1-6])\\b[^>]*>", "|")
+      visible = visible.gsub("<[^>]+>", " ").gsub("\\s+", " ")
+      problem = "(blank|required|missing|empty|invalid|obligatoire|vide|requis)"
+      assert_match(visible, "email[^|]{0,60}" + problem + "|" + problem + "[^|]{0,60}email")
       assert_eq(Order.count, before)
     end
   end
