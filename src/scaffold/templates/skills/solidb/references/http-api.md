@@ -212,7 +212,8 @@ SDBQL `FOR d IN @docs INSERT d INTO coll` for bulk inserts.
 ```
 
 `bindVars` (alias `bind_vars`), `batchSize` (alias `batch_size`, default
-1000) and `cache` (default `true`) are optional.
+1000, capped at 10000) and `cache` (default `true`) are optional.
+Zero batch size returns HTTP 400 (verified post-3.7.0).
 
 ```json
 {"result":[1,2],"count":5,"has_more":true,"id":"01a16832-…","cached":false,
@@ -263,6 +264,30 @@ now the server failing (`InternalError`), and an LLM provider failing behind
 - `DELETE /_api/database/{db}/materialized-view/recent` (Admin) removes the
   stored results and the definition (204). The same metadata query then
   returned `[]`. Direct document writes to `_views` remain forbidden.
+
+- Post-3.7.0, refresh replaces results atomically on the local node.
+  Refresh and deletion require a matching backing identity. Logical database
+  dumps carry view definitions for recreation after the source collections.
+  A failed replacement with `solidb-restore --drop` exits nonzero.
+
+### Index diagnostics (verified post-3.7.0)
+
+As admin, `GET /_api/database/{db}/query/advisor?include_history=true`
+also reports `unused_indexes`, `regressions` and `autopilot`.
+To compare a hypothetical persistent index with the current plan, send
+this body to `POST /_api/database/{db}/explain`:
+
+```json
+{"query":"FOR o IN orders FILTER o.created == 5 RETURN o.created","virtualIndex":{"collection":"orders","fields":["created"]}}
+```
+
+Look for `__virtual` in `virtual_plan.collections[].index_used`. Both plans
+are estimates. This request neither runs the query nor builds an index.
+Background creation is a separate opt-in on a standalone server. Set
+`SOLIDB_AUTOPILOT_DATABASE` and a positive `SOLIDB_AUTOPILOT_BYTES`
+(logical build budget, excluding WAL and compaction). Five qualifying
+slow uncached admin reads can trigger a build. Five further reads measure
+median gain and index use. Unconfirmed indexes remain for manual review.
 
 ### Explain
 
