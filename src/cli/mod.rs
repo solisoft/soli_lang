@@ -1,6 +1,7 @@
 pub mod args;
 mod commands;
 mod macho;
+mod perf;
 mod standalone;
 mod toolchain;
 
@@ -241,6 +242,7 @@ pub fn run() {
             folder,
             database,
         } => commands::run_graph_forget(key, folder, database.as_deref()),
+        Command::Perf(options) => perf::run(options),
         Command::Agent { port, dev_token } => {
             let dir = std::env::current_dir().unwrap_or_else(|_| ".".into());
             std::process::exit(solilang::dev_agent::run(solilang::dev_agent::Options {

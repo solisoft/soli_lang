@@ -265,6 +265,8 @@ dashboard is credential-free only from a loopback peer with a local `Host`.
 
 ## The query log
 
+Start `soli serve . --dev`, visit the page, then run `soli perf --route /orders` from the app root. Omit the route for the latest request or specify a handler such as `orders#index`. Soli reads the dev buffer without replaying requests. Phase timings can overlap. Nested views count once. Save a sample with `soli perf --route /orders --json > before.json`. After the next visit use `soli perf --route /orders --compare before.json --ci`. The file must match the HTTP method, path and status. CI fails on HTTP errors, N+1 groups, possible redundant reads or an increased query count. Timing changes are informational. Reports contain the request path and omit statements and binds.
+
 The DB panel numbers queries from 1. `overlapping_reads` in the agent request detail lists these positions for matching `SELECT` or `FOR` reads with equal binds, or plain SoliDB collection scans with different numeric limits. A write or unrecognized statement ends the comparison. Review ordering, connections and freshness before reusing a result. The diagnostic never combines queries or changes the N+1 test gate.
 
 Under `--dev`, every query a request runs through the Model layer is captured

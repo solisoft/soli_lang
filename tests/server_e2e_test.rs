@@ -3528,3 +3528,57 @@ fn next_in_a_served_helpers_block_skips_the_element() {
     assert!(body.contains("slugs=A,B numbers=2,4"), "{body}");
     drop(server);
 }
+
+#[test]
+fn perf_inspects_the_selected_request_and_compares_a_saved_report(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let server = serve_app_with_args(
+        root,
+        &[
+            (
+                "app/controllers/home_controller.sl",
+                HOME_CONTROLLER_WITH_PING,
+            ),
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/work\", \"home#work\")\n",
+            ),
+        ],
+        &[],
+        &["--dev"],
+    );
+    assert_eq!(status_of(&server, "/work", None), 200);
+    assert_eq!(status_of(&server, "/ping", None), 200);
+    let inspect = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_soli"))
+            .current_dir(root)
+            .arg("perf")
+            .args(args)
+            .output()
+    };
+    let result = inspect(&["--json", "--route", "/work"])?;
+    assert!(result.status.success(), "{result:?}");
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(report["path"], "/work");
+    assert_eq!(report["status"], 200);
+    std::fs::write(root.join("before.json"), result.stdout)?;
+    let diff = inspect(&[
+        "--route",
+        "home#work",
+        "--compare",
+        "before.json",
+        "--json",
+        "--ci",
+    ])?;
+    assert!(diff.status.success(), "{diff:?}");
+    let after: serde_json::Value = serde_json::from_slice(&diff.stdout)?;
+    assert_eq!(after["change"]["query_count"], 0);
+    assert!(!inspect(&["--route", "/ping", "--compare", "before.json"])?
+        .status
+        .success());
+    assert!(!inspect(&["--route", "/missing"])?.status.success());
+    assert_eq!(inspect(&["--route"])?.status.code(), Some(64));
+    Ok(())
+}

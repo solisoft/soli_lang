@@ -199,30 +199,20 @@ pub fn inject_dev_bar(html: &str, ctx: &DevBarContext) -> String {
     out
 }
 
-fn render_bar(ctx: &DevBarContext) -> String {
-    let elapsed_us = ctx.elapsed_us;
-    let render_str = fmt_duration_us(elapsed_us);
-    let rss_str = read_rss_str();
+pub(super) struct Timings {
+    pub db: u64,
+    pub middleware: u64,
+    pub view: u64,
+    pub http: u64,
+    pub kv: u64,
+}
 
-    let q_count = ctx.queries.len();
+pub(super) fn timings(ctx: &DevBarContext) -> Timings {
     let q_total_us: u64 = ctx
         .queries
         .iter()
         .map(|q| (q.duration_ms * 1000.0).max(0.0) as u64)
         .sum();
-    let q_total_str = fmt_duration_us(q_total_us);
-
-    let status = ctx.status;
-    let status_color = match status {
-        100..=199 => "#8be9fd",
-        200..=299 => "#b8e986",
-        300..=399 => "#f0c674",
-        400..=499 => "#ffb86c",
-        _ => "#ff6b6b",
-    };
-
-    // Phase breakdown. middleware/view come from phase_log; db/http reuse the
-    // existing per-call totals; controller is whatever is left over.
     let mw_us: u64 = ctx
         .phases
         .iter()
@@ -265,6 +255,41 @@ fn render_bar(ctx: &DevBarContext) -> String {
         .iter()
         .map(|c| (c.duration_ms * 1000.0).max(0.0) as u64)
         .sum();
+    Timings {
+        db: q_total_us,
+        middleware: mw_us,
+        view: view_us,
+        http: h_us_total,
+        kv: kv_us_total,
+    }
+}
+
+fn render_bar(ctx: &DevBarContext) -> String {
+    let elapsed_us = ctx.elapsed_us;
+    let render_str = fmt_duration_us(elapsed_us);
+    let rss_str = read_rss_str();
+
+    let q_count = ctx.queries.len();
+    let Timings {
+        db: q_total_us,
+        middleware: mw_us,
+        view: view_us,
+        http: h_us_total,
+        kv: kv_us_total,
+    } = timings(ctx);
+    let q_total_str = fmt_duration_us(q_total_us);
+
+    let status = ctx.status;
+    let status_color = match status {
+        100..=199 => "#8be9fd",
+        200..=299 => "#b8e986",
+        300..=399 => "#f0c674",
+        400..=499 => "#ffb86c",
+        _ => "#ff6b6b",
+    };
+
+    // Phase breakdown. middleware/view come from phase_log; db/http reuse the
+    // existing per-call totals; controller is whatever is left over.
     let measured_us = mw_us
         .saturating_add(view_us)
         .saturating_add(q_total_us)

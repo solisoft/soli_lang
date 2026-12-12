@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Inspect request performance.** `soli perf` shows timings and repeated reads for the latest matching development request. Save a JSON report to compare query counts in CI.
+
 - **Repeated reads.** The dev bar and agent request detail flag identical reads with matching binds and simple SoliDB scans with different limits.
 
 - **Model reads.** Consecutive documents from one collection now share the model lookup and field conversion rules within a query result. Each row still has its own change tracking.

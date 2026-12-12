@@ -108,11 +108,29 @@ pub(crate) fn request_detail(ctx: &DevBarContext) -> Value {
     if !ctx.warnings.is_empty() {
         obj.insert("warnings".into(), json!(ctx.warnings));
     }
+    let spans = super::dev_bar::timings(ctx);
     let overlaps = overlapping_reads(&ctx.queries);
+    let n1 = detect_n_plus_one(&ctx.queries, 2);
+    obj.insert(
+        "performance".into(),
+        json!({
+            "method": ctx.method,
+            "path": ctx.path,
+            "status": ctx.status,
+            "elapsed_us": ctx.elapsed_us,
+            "db_us": spans.db,
+            "view_us": spans.view,
+            "middleware_us": spans.middleware,
+            "http_us": spans.http,
+            "kv_us": spans.kv,
+            "query_count": ctx.queries.len(),
+            "n_plus_one_groups": n1.len(),
+            "overlapping_groups": overlaps.len(),
+        }),
+    );
     if !overlaps.is_empty() {
         obj.insert("overlapping_reads".into(), json!(overlaps));
     }
-    let n1 = detect_n_plus_one(&ctx.queries, 2);
     if !n1.is_empty() {
         let groups: Vec<Value> = n1
             .into_iter()
@@ -247,6 +265,18 @@ mod tests {
             spans: vec![],
             warnings: vec![],
         }
+    }
+
+    #[test]
+    fn performance_excludes_nested_view_time_and_query_contents() {
+        let mut request = ctx(vec![query("SELECT * FROM orders WHERE id=$1", "private")]);
+        request.views.push((2, Some(1), "row".into(), 100));
+        let report = &request_detail(&request)["performance"];
+        assert_eq!(report["view_us"], 250);
+        assert_eq!(report["db_us"], 1500);
+        assert_eq!(report["query_count"], 1);
+        assert!(!report.to_string().contains("private"));
+        assert!(!report.to_string().contains("SELECT"));
     }
 
     #[test]

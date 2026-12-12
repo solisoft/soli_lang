@@ -71,6 +71,7 @@ pub enum CloudAction {
 }
 
 pub enum Command {
+    Perf(super::perf::Options),
     Run {
         file: String,
     },
@@ -1001,6 +1002,7 @@ pub fn print_usage() {
     eprintln!("  db:migrate           Database migration commands");
     eprintln!("  db:seed              Run database seed scripts (db/seeds.sl, db/seeds/*.sl, or a given file)");
     eprintln!("  routes [folder]      Print the app's route table (-g PATTERN to filter, --json for tooling)");
+    eprintln!("  perf                 Inspect the latest dev request [--route PATH] [--json] [--compare FILE] [--ci]");
     eprintln!("  i18n:export <locale> Write Soli's built-in validation messages to config/locales to edit");
     eprintln!("  i18n:missing <locale> List the translation keys a locale lacks (exit 1 when any)");
     eprintln!("  graph build [folder] Build a code graph in SolidB for agents (graph RAG); --dry-run for JSON");
@@ -1949,6 +1951,42 @@ pub fn parse_args() -> Options {
                     i += 1;
                 }
                 options.command = Command::Routes { folder, grep, json };
+                return options;
+            }
+            "perf" => {
+                let mut perf = super::perf::Options::default();
+                i += 1;
+                while i < args.len() {
+                    let flag = args[i].as_str();
+                    match flag {
+                        "--ci" => perf.ci = true,
+                        "--json" => perf.json = true,
+                        "--route" | "--compare" => {
+                            i += 1;
+                            let Some(value) =
+                                args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-'))
+                            else {
+                                eprintln!("soli perf: {flag} needs a value");
+                                process::exit(64);
+                            };
+                            if flag == "--route" {
+                                perf.route = Some(value.clone());
+                            } else {
+                                perf.compare = Some(value.clone());
+                            }
+                        }
+                        "--help" | "-h" => {
+                            println!("soli perf [--route PATH|HANDLER] [--json] [--compare FILE] [--ci]\nInspect the newest matching request recorded by soli serve --dev. Compare a saved JSON report. --ci fails on HTTP errors, repeated reads or a query count increase.");
+                            process::exit(0);
+                        }
+                        _ => {
+                            eprintln!("Unknown option for perf: {flag}");
+                            process::exit(64);
+                        }
+                    }
+                    i += 1;
+                }
+                options.command = Command::Perf(perf);
                 return options;
             }
             "agent" => {
