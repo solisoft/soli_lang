@@ -775,6 +775,16 @@ mod contract_tests {
     }
 
     #[test]
+    fn typed_ternaries_validate_each_branch() {
+        code("let a: Int[] = true ? [1, \"bad\"] : [2]", &["E0401"]);
+        code("let a: Int = false ? 1 : \"bad\"", &["E0401"]);
+        code("let x: Int? = nil\nlet a: Int = x != nil ? x : 0", &[]);
+        code("let x: Int? = nil\nlet a: Int = x == nil ? 0 : x", &[]);
+        code("let x: Int[]? = false ? [1] : nil", &[]);
+        code("let a = true ? [1, \"ok\"] : [2]", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

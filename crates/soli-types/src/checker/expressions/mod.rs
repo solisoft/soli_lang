@@ -61,6 +61,35 @@ impl TypeChecker {
         let shape = Self::non_nil_shape(expected);
         match (&expr.without_parens().kind, shape) {
             (
+                ExprKind::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(other),
+                },
+                _,
+            ) if !matches!(
+                shape,
+                Type::Any | Type::Unknown | Type::Void | Type::Param(_)
+            ) =>
+            {
+                self.check_expr(condition)?;
+                // Check before inference widens incompatible branches to Any.
+                let before = self.non_nil.clone();
+                let mut retained = before.clone();
+                for (truth, branch) in [(true, then_branch), (false, other)] {
+                    for name in super::statements::nil_guards(condition, truth) {
+                        self.non_nil
+                            .insert((name.to_owned(), self.env.binding_depth(name)));
+                    }
+                    let result = self.check_entry(branch, expected);
+                    let after = std::mem::replace(&mut self.non_nil, before.clone());
+                    result?;
+                    retained.retain(|key| after.contains(key));
+                }
+                self.non_nil = retained;
+                return Ok(expected.clone());
+            }
+            (
                 ExprKind::Binary {
                     left,
                     operator: BinaryOp::Add,

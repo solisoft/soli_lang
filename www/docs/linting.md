@@ -541,6 +541,8 @@ For `const A: Int[] = [1]`, the checker rejects a string in the initializer, in 
 
 For `Int[]?`, the collection may be nil. Every item must still be an integer. To allow nil items use `Array<Int?>`.
 
+Both alternatives in `let xs: Int[] = flag ? [1] : [2, "x"]` must satisfy `Int[]`. A guard such as `x != nil ? x : 0` still narrows a nullable value inside its branch.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report

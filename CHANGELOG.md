@@ -45,6 +45,7 @@
 - **Repeated encoding fields.** Cached and fresh responses honor gzip preferences across repeated `Accept-Encoding` fields.
 - **Typed constants.** Collections declared with `const` retain their types when initialized, mutated or accessed through an alias.
 - **Nullable collections.** Nullable arrays and hashes accept nil while enforcing their declared entry types on non-nil values.
+- **Conditional expressions.** Assignments and calls with declared types check each ternary branch before mixed values can widen to `Any`.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
