@@ -2634,6 +2634,15 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Result<Value, String>
     Ok(result)
 }
 
+// Vector ranking only runs on the read path. Dropping it would turn
+// a top-k selection into a write to every row in the underlying scope.
+fn check_bulk_scope(qb: &QueryBuilder, operation: &str) -> Result<(), String> {
+    if qb.similar_query.is_some() {
+        return Err(format!("{operation} after .similar() is unsupported. Read the matches first and filter by their keys."));
+    }
+    Ok(())
+}
+
 /// Execute a QueryBuilder as a bulk REMOVE — every row matching the
 /// accumulated filter / join clauses is deleted in a single AQL statement.
 /// Mirrors Rails' `Model.where(...).delete_all` so callers don't have to
@@ -2644,6 +2653,7 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Result<Value, String>
 /// a real REMOVE here (this is a hard delete, not a soft-delete shortcut).
 pub fn execute_query_builder_delete_all(qb: &QueryBuilder) -> Result<Value, String> {
     let _tenant = super::tenant_guard::check_builder(qb, "delete_all")?;
+    check_bulk_scope(qb, "delete_all")?;
     if qb.never_matches {
         return Ok(Value::Null);
     }
@@ -2741,6 +2751,7 @@ pub fn execute_query_builder_update_all(
     update_data: serde_json::Value,
 ) -> Result<Value, String> {
     let _tenant = super::tenant_guard::check_builder(qb, "update_all")?;
+    check_bulk_scope(qb, "update_all")?;
     if qb.never_matches {
         return Ok(Value::Null);
     }

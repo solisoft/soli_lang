@@ -745,6 +745,8 @@ field or an aggregate alias).
 | `record.traverse(EdgeModel, opts?)` | Instance method: start a graph-traversal QueryBuilder from a saved record. See [Graph Models](#graph-models-edges-and-traversal). |
 | `record.shortest_path(other, via:, direction?)` | Instance method, executes immediately: vertices along the shortest path (`[]` when unconnected). |
 
+Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
+
 ## Query timeouts
 
 A request to SoliDB, over HTTP or its driver, has **10 seconds**.

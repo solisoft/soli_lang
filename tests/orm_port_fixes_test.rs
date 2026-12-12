@@ -43,6 +43,33 @@ fn on_both_engines(script: &str, expected: &[&str]) {
 }
 
 #[test]
+fn ranked_search_cannot_widen_a_bulk_write() {
+    on_both_engines(
+        r##"
+class Entry < Model
+end
+Entry.create({"name":"A", "vec":[1,0]})
+Entry.create({"name":"B", "vec":[0,1]})
+try {
+    Entry.similar([1,0], "vec", 1).update_all({"flag":true})
+} catch e {
+    print(str(e).includes?("update_all after .similar()"))
+}
+print(Entry.where({"flag":true}).count)
+try {
+    Entry.where({"name":"A"}).similar([1,0], "vec", 1).delete_all
+} catch e {
+    print(str(e).includes?("delete_all after .similar()"))
+}
+print(Entry.count)
+Entry.where({"name":"A"}).delete_all
+print(Entry.count)
+"##,
+        &["true", "0", "true", "2", "1"],
+    );
+}
+
+#[test]
 fn create_writes_literal_defaults_and_builds_value_objects() {
     on_both_engines(
         r##"

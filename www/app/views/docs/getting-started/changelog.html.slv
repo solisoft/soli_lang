@@ -23,6 +23,7 @@
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Changes landing on <code class="text-cyan-400">main</code> since v3.3.6.</p>
         <h3 class="text-xl font-semibold text-white mb-4">Fixed</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Vector search writes.</strong> Calling <code class="text-cyan-400">update_all</code> or <code class="text-cyan-400">delete_all</code> after <code class="text-cyan-400">.similar()</code> raises before writing. Previously a search for one result could change every row.</li>
             <li><strong class="text-white">Disabled schedules.</strong> SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.</li>
             <li><strong class="text-white">Array operators.</strong> Declared element types apply to <code class="text-cyan-400">&lt;&lt;</code>, <code class="text-cyan-400">+</code>, <code class="text-cyan-400">+=</code> and spread entries such as <code class="text-cyan-400">[...xs, "bad"]</code> in a typed array.</li>
             <li><strong class="text-white">Array arguments.</strong> Typed array mutations require positional arguments. <code class="text-cyan-400">push</code> expects one value and <code class="text-cyan-400">insert</code> requires an index and at least one value.</li>

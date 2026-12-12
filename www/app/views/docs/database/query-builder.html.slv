@@ -222,6 +222,7 @@ User.where("active == @a", { "a": false }).update_all({ "archived": true })</cod
         </table>
     </div>
 
+    <p class="text-gray-400 mb-4">Vector ranking runs on reads. Calling <code class="text-cyan-400">update_all</code> or <code class="text-cyan-400">delete_all</code> after <code class="text-cyan-400">.similar()</code> raises even when the query includes a <code class="text-cyan-400">where</code> filter. Fetch matches with <code class="text-cyan-400">.all</code> first and restrict the write to their keys. Skip the write if there are no matches.</p>
     <h2 class="text-2xl font-bold text-white mb-6">Query Generation (SDBQL)</h2>
     <p class="text-gray-400 mb-6">Under the hood, QueryBuilder methods generate SDBQL (SoliDB Query Language) queries. Use <code>.to_query</code> to inspect the generated output:</p>
 

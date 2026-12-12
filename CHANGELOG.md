@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- **Vector search writes.** Calling `update_all` or `delete_all` after `.similar()` raises before writing. Previously a search for one result could change every row.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.
