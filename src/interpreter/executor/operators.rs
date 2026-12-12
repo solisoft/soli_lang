@@ -20,6 +20,38 @@ use crate::span::Span;
 
 use super::{Interpreter, RuntimeResult};
 
+/// Compare the exact binary value of a Float with the decimal coefficient.
+/// Cross-multiplication also covers subnormals and Decimals outside i64.
+pub(crate) fn compare_decimal_float(
+    d: rust_decimal::Decimal,
+    f: f64,
+) -> Option<std::cmp::Ordering> {
+    use num_bigint::BigInt;
+    if !f.is_finite() {
+        return 0.0_f64.partial_cmp(&f);
+    }
+    if f == 0.0 {
+        return Some(d.mantissa().cmp(&0));
+    }
+    if d.is_zero() {
+        return 0.0_f64.partial_cmp(&f);
+    }
+    let bits = f.to_bits();
+    let exponent = ((bits >> 52) & 0x7ff) as i32;
+    let mut significand = (bits & ((1 << 52) - 1)) as i64;
+    if exponent != 0 {
+        significand |= 1 << 52;
+    }
+    if f.is_sign_negative() {
+        significand = -significand;
+    }
+    // f = significand * 2^shift, d = mantissa / 10^scale.
+    let shift = exponent.max(1) - 1023 - 52;
+    let left = BigInt::from(d.mantissa()) << (-shift).max(0) as usize;
+    let right = (BigInt::from(significand) * 10_i128.pow(d.scale())) << shift.max(0) as usize;
+    Some(left.cmp(&right))
+}
+
 /// An ordering operator, as [`Interpreter::compare_ordered`] applies it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum OrdOp {
@@ -596,8 +628,10 @@ create the record first, or use {}.create({{...}})",
             (Value::Decimal(a), Value::Decimal(b)) => Some(a.0.cmp(&b.0)),
             (Value::Decimal(a), Value::Int(b)) => Some(a.0.cmp(&(*b).into())),
             (Value::Int(a), Value::Decimal(b)) => Some(b.0.cmp(&(*a).into()).reverse()),
-            (Value::Decimal(a), Value::Float(b)) => a.to_f64().partial_cmp(b),
-            (Value::Float(a), Value::Decimal(b)) => a.partial_cmp(&b.to_f64()),
+            (Value::Decimal(a), Value::Float(b)) => compare_decimal_float(a.0, *b),
+            (Value::Float(a), Value::Decimal(b)) => {
+                compare_decimal_float(b.0, *a).map(std::cmp::Ordering::reverse)
+            }
             (Value::String(a), Value::String(b)) => Some(a.as_str().cmp(b.as_str())),
             _ => match (left.datetime_ts(), right.datetime_ts()) {
                 (Some(a), Some(b)) => Some(a.cmp(&b)),

@@ -34,6 +34,7 @@ impl Manager for PgManager {
         Ok(PgConn {
             client,
             statements: HashMap::new(),
+            discard: false,
         })
     }
 
@@ -42,7 +43,7 @@ impl Manager for PgManager {
     }
 
     fn is_broken(&self, conn: &mut PgConn) -> bool {
-        conn.client.is_closed()
+        conn.discard || conn.client.is_closed()
     }
 }
 
@@ -64,6 +65,7 @@ const STATEMENT_CACHE: usize = 256;
 /// so call sites read as before; everything else derefs to the `Client`.
 pub(crate) struct PgConn {
     client: postgres::Client,
+    discard: bool,
     statements: HashMap<String, postgres::Statement>,
 }
 
@@ -1461,11 +1463,29 @@ pub fn execute_ddl(sql: &str) -> Result<(), String> {
     })
 }
 
+/// A migration can change session state with raw SQL. Retire its
+/// connection after commit or rollback, including on an early error.
+pub(crate) fn begin_migration() -> Result<(), String> {
+    begin_transaction(None)?;
+    with_conn(|conn| {
+        conn.discard = true;
+        Ok(())
+    })
+}
+
 /// `db.execute`: a dedicated connection, dropped afterwards, so `SET ROLE` /
 /// `SET search_path` cannot leak into the pool.
 pub fn execute_raw(sql: &str) -> Result<(), String> {
     // Tables may be gone after this: stop skipping their `ensure_table`.
     super::ensured::forget_all();
+    let name = active_connection_name();
+    if TX.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|tx| tx.name == name && tx.conn.discard)
+    }) {
+        return execute_ddl(sql);
+    }
     let spec = active_spec()?;
     let url = spec
         .url
@@ -2695,6 +2715,23 @@ mod integration_tests {
             let applied = list_applied_migrations().expect("list");
             assert!(applied.iter().any(|(v, _)| v == "20990101000000"));
             remove_migration("20990101000000").expect("remove");
+        });
+    }
+
+    #[test]
+    fn raw_migration_sql_uses_the_transaction_session_when_pg_available() {
+        with_pg(|| {
+            if let Err(e) = ensure_connected() {
+                crate::skip_unless_required(&format!("postgres pool: {e}"));
+                return;
+            }
+            let result: Result<(), String> = crate::sql::run_migration(|| {
+                execute_raw("CREATE TEMP TABLE migration_probe (id INTEGER)")?;
+                execute_ddl("INSERT INTO pg_temp.migration_probe VALUES (1)")?;
+                Err("roll back probe".into())
+            });
+            assert_eq!(result, Err("roll back probe".into()));
+            assert!(!has_active_tx());
         });
     }
 

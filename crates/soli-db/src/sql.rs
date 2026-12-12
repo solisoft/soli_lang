@@ -153,6 +153,45 @@ pub fn has_active_tx() -> bool {
     active
 }
 
+/// Keep schema changes and the corresponding history write together on
+/// backends with transactional DDL. MySQL DDL implicitly commits. Edge
+/// adapters do not provide a session spanning arbitrary migration code.
+pub fn run_migration<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if !(is_sqlite() || is_postgres() && !super::hyperdrive::routes()) {
+        return run();
+    }
+    if has_active_tx() {
+        return Err("Cannot start a migration inside an open SQL transaction".into());
+    }
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            clear_transaction();
+            super::ensured::forget_all();
+            super::introspect::clear_schema_cache();
+        }
+    }
+    let _guard = Guard;
+    #[cfg(feature = "postgres")]
+    if is_postgres() {
+        super::postgres::begin_migration()?;
+    } else {
+        begin_transaction(None)?;
+    }
+    #[cfg(not(feature = "postgres"))]
+    begin_transaction(None)?;
+    match run() {
+        Ok(value) => {
+            commit_transaction()?;
+            Ok(value)
+        }
+        Err(error) => {
+            rollback_transaction().map_err(|e| format!("{error}, rollback failed: {e}"))?;
+            Err(error)
+        }
+    }
+}
+
 pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String> {
     route_sql!(
         super::postgres::begin_transaction(isolation_level),

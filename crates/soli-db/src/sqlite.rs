@@ -537,10 +537,17 @@ pub fn commit_transaction() -> Result<(), String> {
         }
         let state = slot.take().expect("tx present");
         TX_ACTIVE.set(false);
-        state
-            .conn
-            .execute_batch("COMMIT")
-            .map_err(|e| lite_error("sqlite COMMIT", &e))
+        if let Err(e) = state.conn.execute_batch("COMMIT") {
+            // Deferred constraints can fail at commit with the transaction
+            // still open. Never return that transaction to the pool.
+            if !state.conn.is_autocommit() {
+                state.conn.execute_batch("ROLLBACK").map_err(|rollback| {
+                    format!("sqlite COMMIT: {e}, rollback failed: {rollback}")
+                })?;
+            }
+            return Err(lite_error("sqlite COMMIT", &e));
+        }
+        Ok(())
     })
 }
 
@@ -2172,7 +2179,7 @@ fn table_exists(table: &str) -> Result<bool, String> {
     with_conn(|conn| {
         let found: Option<i64> = conn
             .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ?",
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ? COLLATE NOCASE",
                 [table],
                 |r| r.get(0),
             )

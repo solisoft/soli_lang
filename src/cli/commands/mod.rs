@@ -3671,9 +3671,13 @@ pub fn run_db_migrate(
 
                 let runner =
                     MigrationRunner::new(config, app_path).with_connection_filter(connection);
-                let outcome = runner
-                    .migrate_down_steps(if all { None } else { Some(1) })
-                    .and_then(|_| runner.migrate_up());
+                let outcome = if all {
+                    runner
+                        .migrate_down_steps(None)
+                        .and_then(|_| runner.migrate_up())
+                } else {
+                    runner.migrate_redo()
+                };
                 match outcome {
                     Ok(result) => {
                         println!();

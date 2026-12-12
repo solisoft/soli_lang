@@ -124,12 +124,30 @@ soli db:migrate redo
 soli db:migrate reset
 ```
 
+`redo` validates the applied history, then runs `down` and `up` for the
+last applied migration only. It leaves pending files alone and does nothing
+on a fresh database. Use `up` to apply pending files. A `--to` target must
+have both a file and an applied record on each connection where it occurs.
+
+SQLite connections pointing to the same file share one history. SQLite
+recognizes the history table regardless of ASCII letter case.
+
+On SQLite and native PostgreSQL each migration runs in a transaction with
+its history update. Both halves of `redo` share one transaction. If a
+migration fails, earlier completed migrations remain committed. Keep
+transaction control out of `db.execute`. Commands that require running outside
+a transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY`, must run
+separately. Changes on other connections and external side effects are outside
+this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.
+
 ### Check Status
 
 ```bash
 # Show migration status
 soli db:migrate status
 ```
+
+An applied version with no matching file appears as `up (missing file)`. Restore the original file before rolling it back.
 
 Output:
 ```

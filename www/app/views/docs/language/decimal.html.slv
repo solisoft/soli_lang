@@ -12,7 +12,7 @@
             <span class="bg-gradient-to-r from-amber-400 to-orange-400 bg-clip-text text-transparent">Decimal Type</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Exact decimal arithmetic for financial calculations. Ordering a Decimal against an Int preserves every digit, even above 2<sup>53</sup>. The same rule applies to <code>sort</code>, <code>min</code> and <code>max</code>.
+            Exact decimal arithmetic for financial calculations. Ordering a Decimal against an Int preserves every digit, even above 2<sup>53</sup>. Ordering against a Float uses its exact binary value, so <code>0.1D &lt; 0.1</code> is true. The same rule applies to <code>sort</code>, <code>min</code> and <code>max</code>.
         </p>
     </div>
 

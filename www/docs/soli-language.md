@@ -148,6 +148,8 @@ price = 19.99D
 rate = 0.0675D
 # Decimal and Int order exactly, even beyond the precision of a Float.
 print(9007199254740993.00D > 9007199254740992)  # true
+# Ordering uses the exact binary value of a Float, even in sort, min and max.
+print(0.1D < 0.1)  # true, the binary Float is slightly larger
 # Past Decimal's range (about 7.9e28) a literal raises "Invalid decimal
 # literal"; digits past the 28th decimal place are rounded.
 
@@ -2191,6 +2193,8 @@ print(orders.count_by("status"));     # {"paid": 2, "open": 1}
 print([1, 2, 2, 3].tally());          # {1: 1, 2: 2, 3: 1}
 
 # avg and avg_by include Int, Decimal and Float values.
+# Int and Decimal contributions are added exactly before conversion to Float.
+print([9007199254740993.00D, -9007199254740992.00D].avg)  # 0.5
 print([1.25D, 2.75D].avg)  # 2.0
 # A mean is a Float. An average is a ratio, so integer
 # division would report [2, 3].avg() as 2. Nothing to average is null, never a

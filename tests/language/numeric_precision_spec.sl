@@ -106,3 +106,33 @@ describe("Mixed numeric operations") do
     end
   end
 end
+
+describe("Numeric ordering and means") do
+  test("Decimal and Float ordering agrees with exact integer ordering") do
+    high = 9007199254740993
+    amount = 9007199254740993.00D
+    low = 9007199254740992.0
+    assert(amount > low)
+    assert(low < amount)
+    assert(-amount < -low)
+    assert_eq([high, amount, low].sort, [
+      low,
+      high,
+      amount
+    ])
+    assert_eq([amount, low].min, low)
+    assert_eq([low, amount].max, amount)
+    assert(0.1D < 0.1)
+    assert(0.00D >= -0.0)
+    assert(0.00D <= -0.0)
+  end
+
+  test("avg and avg_by cancel large exact values before rounding") do
+    a = 9007199254740993.00D
+    b = -9007199254740992.00D
+    assert_eq([a, b].avg, 0.5)
+    assert_eq([{"n": a}, {"n": b}].avg_by("n"), 0.5)
+    assert_eq([9007199254740993, b].avg, 0.5)
+    assert_eq([1.23D, 4.567D, -1.23D, -4.567D].avg, 0.0)
+  end
+end

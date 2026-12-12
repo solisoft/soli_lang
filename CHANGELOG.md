@@ -3,8 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
-- **Migrations.** Versions sort numerically. Duplicate checks and rollback use the resolved connection. SoliDB migrations use the selected tenant’s database for both schema changes and history. Rollback checks every selected version and name against the relevant histories before reverting anything, even when a connection has lost its last file. History read failures stop the run.
-- **Arrays and decimals.** Sums promote in input order and averages include Decimal values. Fractional Float keys stay distinct in hashes and groups. Comparisons of Int with Decimal or Float preserve integer precision.
+- **Migrations.** Versions sort numerically. Duplicate checks and rollback use the resolved connection. SoliDB migrations use the selected tenant’s database for both schema changes and history. Rollback checks every selected version and name against the relevant histories before reverting anything, even when a connection has lost its last file. History read failures stop the run. Redo replays only the last applied file after validating history. Rollback targets must be applied. Status identifies missing files. SQLite recognizes history across file aliases and table name casing. SQLite and native PostgreSQL roll back failed migrations with their history updates.
+- **Arrays and decimals.** Sums promote in input order and averages include Decimal values. Fractional Float keys stay distinct in hashes and groups. Ordering uses the exact values of Int, Decimal and Float operands. Averages sum Int and Decimal contributions before conversion to Float.
 - **Money.** Money.format and Money.allocate preserve amounts beyond 64-bit minor units. Allocation uses exact remainders and reports out-of-range calculations. Addition, subtraction and multiplication raise catchable overflow errors.
 
 ## [3.3.6] - 2026-12-11

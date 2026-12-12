@@ -8,6 +8,7 @@
 //! engines in lockstep so a fix lands in exactly one place.
 
 use crate::error::RuntimeError;
+use crate::interpreter::executor::operators::compare_decimal_float;
 use crate::interpreter::value::{compare_int_float, HashPairs, SoliStr, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -662,12 +663,19 @@ pub(crate) fn float_order(x: f64, y: f64) -> std::cmp::Ordering {
 /// answered `Equal` for these, so `[d2, d0, d1].sort` kept its input order
 /// while `d0 < d1` was true (#636).
 fn decimal_or_datetime_order(a: &Value, b: &Value) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
     match (a, b) {
         (Value::Decimal(x), Value::Decimal(y)) => Some(x.0.cmp(&y.0)),
         (Value::Decimal(x), Value::Int(y)) => Some(x.0.cmp(&(*y).into())),
         (Value::Int(x), Value::Decimal(y)) => Some(y.0.cmp(&(*x).into()).reverse()),
-        (Value::Decimal(x), Value::Float(y)) => Some(float_order(x.to_f64(), *y)),
-        (Value::Float(x), Value::Decimal(y)) => Some(float_order(*x, y.to_f64())),
+        (Value::Decimal(x), Value::Float(y)) => {
+            Some(compare_decimal_float(x.0, *y).unwrap_or(Ordering::Less))
+        }
+        (Value::Float(x), Value::Decimal(y)) => Some(
+            compare_decimal_float(y.0, *x)
+                .unwrap_or(Ordering::Less)
+                .reverse(),
+        ),
         _ => match (a.datetime_ts(), b.datetime_ts()) {
             (Some(x), Some(y)) => Some(x.cmp(&y)),
             _ => None,
@@ -1018,30 +1026,47 @@ pub(crate) fn min_by(items: &[Value], field: &Value) -> Value {
 /// Cloning each element instead cost ~3.5 ns apiece — measurable next to
 /// `sum`'s 0.4 ns, which reads through references for exactly this reason.
 fn mean_of<V: std::borrow::Borrow<Value>>(values: impl Iterator<Item = V>) -> Value {
-    let mut total = 0.0f64;
-    let mut count = 0u64;
+    // Sum Ints and Decimals exactly before converting to Float. Even a
+    // representable mean may have an intermediate sum wider than Decimal.
+    use num_bigint::BigInt;
+    use rust_decimal::prelude::ToPrimitive;
+    let mut ints = 0_i128;
+    let mut decimals = BigInt::default();
+    let mut scale = 0;
+    let mut floats = 0.0;
+    let mut count = 0_u64;
     for value in values {
         match value.borrow() {
-            Value::Int(n) => {
-                total += *n as f64;
-                count += 1;
-            }
-            Value::Float(f) => {
-                total += *f;
-                count += 1;
-            }
+            Value::Int(n) => ints += i128::from(*n),
+            Value::Float(f) => floats += f,
             Value::Decimal(d) => {
-                total += d.to_f64();
-                count += 1;
+                let places = d.0.scale();
+                if places > scale {
+                    decimals *= 10_i128.pow(places - scale);
+                    scale = places;
+                }
+                decimals += BigInt::from(d.0.mantissa()) * 10_i128.pow(scale - places);
             }
-            _ => {}
+            _ => continue,
         }
+        count += 1;
     }
     if count == 0 {
-        Value::Null
-    } else {
-        Value::Float(total / count as f64)
+        return Value::Null;
     }
+    let factor = 10_i128.pow(scale);
+    let exact = if decimals == BigInt::default() {
+        ints as f64
+    } else {
+        let total = decimals + BigInt::from(ints) * factor;
+        // At most usize::MAX values of up to 29 digits, scaled by at
+        // most 10^28. The coefficient is always in the finite f64 range.
+        let Some(n) = total.to_f64() else {
+            return Value::Null;
+        };
+        n / factor as f64
+    };
+    Value::Float((exact + floats) / count as f64)
 }
 
 /// `avg()` — mean of a flat numeric array.

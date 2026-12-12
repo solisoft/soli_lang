@@ -331,6 +331,15 @@ pub fn collect_model_preamble_files(app_path: &Path) -> Vec<(PathBuf, String)> {
     out
 }
 
+/// A history row can outlive its file. A file can also be pending.
+struct MigrationState {
+    connection: String,
+    version: String,
+    name: String,
+    file: Option<Migration>,
+    applied: bool,
+}
+
 /// Migration runner that handles up/down/status operations
 pub struct MigrationRunner {
     config: DbConfig,
@@ -417,6 +426,46 @@ impl MigrationRunner {
         }
     }
 
+    /// Map aliases of the same SQLite file to a stable history owner. Keep
+    /// the original connection for running the migration and for diagnostics.
+    fn history_owners(&self) -> Result<std::collections::BTreeMap<String, String>, String> {
+        let reg = crate::db::registry();
+        let tenant = crate::db::tenancy::current().is_some();
+        let mut owners = std::collections::BTreeMap::new();
+        #[cfg(feature = "sqlite")]
+        let mut paths = HashMap::new();
+        let mut names: Vec<_> = reg.connections.keys().collect();
+        names.sort();
+        for name in names {
+            let spec = &reg.connections[name];
+            if self
+                .connection_filter
+                .as_ref()
+                .is_some_and(|filter| filter != name)
+                || crate::db::tenancy::is_template(spec) != tenant
+            {
+                continue;
+            }
+            #[cfg(feature = "sqlite")]
+            if spec.adapter == crate::db::Adapter::Sqlite {
+                let active = crate::db::with_connection(name, crate::db::active_spec)?;
+                if let Some(crate::db::sqlite::Target::File(path)) =
+                    active.url.as_deref().map(crate::db::sqlite::parse_target)
+                {
+                    // A first migration may precede the creation of the file.
+                    let path = std::fs::canonicalize(&path)
+                        .or_else(|_| std::path::absolute(&path))
+                        .map_err(|e| format!("Cannot resolve {}: {e}", path.display()))?;
+                    let owner = paths.entry(path).or_insert_with(|| name.clone());
+                    owners.insert(name.clone(), owner.clone());
+                    continue;
+                }
+            }
+            owners.insert(name.clone(), name.clone());
+        }
+        Ok(owners)
+    }
+
     /// One history per resolved connection, shared by explicit and implicit targets.
     fn is_applied(
         &self,
@@ -472,7 +521,7 @@ impl MigrationRunner {
     }
 
     /// Ensure the configured database exists, creating it if absent. Lets
-    /// `db:migrate up` (and `status`) bootstrap a brand-new database
+    /// `db:migrate up` bootstrap a brand-new database
     /// instead of failing with a 404 when no one has created it yet — the
     /// database-level analogue of the `_migrations` collection bootstrap.
     fn ensure_database(&self) -> Result<(), String> {
@@ -553,9 +602,11 @@ impl MigrationRunner {
 
         // An implicit target and an explicit connection can refer to the
         // same version table. Equal versions on other connections are legal.
+        let owners = self.history_owners()?;
         let mut seen = HashMap::new();
         for migration in &migrations {
             let target = self.connection_of(migration);
+            let target = owners.get(&target).cloned().unwrap_or(target);
             if let Some(first) = seen.insert((target, &migration.version), &migration.path) {
                 return Err(format!(
                     "two migrations share the version {}: {} and {}. Rename one of them (a later number keeps the order).",
@@ -1097,7 +1148,9 @@ let db = MigrationDb();
             }
 
             let target = self.connection_of(migration);
-            self.run_on(Some(&target), || self.apply_migration(migration))?;
+            self.run_on(Some(&target), || {
+                crate::db::sql::run_migration(|| self.apply_migration(migration))
+            })?;
             cache
                 .entry(target)
                 .or_default()
@@ -1128,66 +1181,126 @@ let db = MigrationDb();
         })
     }
 
-    /// Build the complete plan before changing any schema. A connection whose
-    /// last file disappeared still has an independent history. Only inspect
-    /// connections in the selected tenant scope and explicit CLI filter.
-    fn rollback_plan(
-        &self,
-        steps: Option<usize>,
-        to: Option<&str>,
-    ) -> Result<Vec<Migration>, String> {
-        let mut files = HashMap::new();
-        for m in self.get_migrations()? {
-            if !self.excluded(&m) {
-                let connection = self.connection_of(&m);
-                files.insert((connection, m.version.clone()), m);
-            }
-        }
-        if let Some(boundary) = to {
-            if !files.values().any(|m| m.version == boundary) {
-                return Err(format!("Unknown migration version {boundary}"));
-            }
-        }
-
-        let mut applied = Vec::new();
-        let tenant = crate::db::tenancy::current().is_some();
+    /// Join files with history in both directions. Read each database
+    /// once, even when the last file targeting it has been removed.
+    fn inventory(&self) -> Result<Vec<MigrationState>, String> {
+        let migrations = self.get_migrations()?;
         self.ensure_adapter()?;
-        for (connection, spec) in &crate::db::registry().connections {
-            if self
-                .connection_filter
-                .as_ref()
-                .is_some_and(|filter| filter != connection)
-                || crate::db::tenancy::is_template(spec) != tenant
-            {
+        let owners = self.history_owners()?;
+        let mut files = HashMap::new();
+        for m in migrations {
+            if !self.excluded(&m) {
+                let target = self.connection_of(&m);
+                let owner = owners
+                    .get(&target)
+                    .ok_or_else(|| format!("Unknown connection {target}"))?;
+                files.insert((owner.clone(), m.version.clone()), m);
+            }
+        }
+        let mut rows = Vec::new();
+        for (connection, owner) in &owners {
+            if connection != owner {
                 continue;
             }
             let history = self
                 .run_on(Some(connection), || self.history(false))
                 .map_err(|e| format!("Cannot read migration history on {connection}: {e}"))?;
             for (version, name) in history {
-                if to.is_none_or(|boundary| version_key(&version) > version_key(boundary)) {
-                    applied.push((connection.clone(), version, name));
+                let file = files.remove(&(connection.clone(), version.clone()));
+                let connection = file
+                    .as_ref()
+                    .map(|m| self.connection_of(m))
+                    .unwrap_or_else(|| connection.clone());
+                if let Some(m) = &file {
+                    Self::verify_name(m, &connection, &name)?;
+                }
+                rows.push(MigrationState {
+                    connection,
+                    version,
+                    name,
+                    file,
+                    applied: true,
+                });
+            }
+        }
+        rows.extend(files.into_values().map(|m| MigrationState {
+            connection: self.connection_of(&m),
+            version: m.version.clone(),
+            name: m.name.clone(),
+            file: Some(m),
+            applied: false,
+        }));
+        rows.sort_by(|a, b| {
+            version_key(&a.version)
+                .cmp(&version_key(&b.version))
+                .then(b.connection.cmp(&a.connection))
+        });
+        Ok(rows)
+    }
+
+    fn rollback_plan(
+        &self,
+        steps: Option<usize>,
+        to: Option<&str>,
+    ) -> Result<Vec<Migration>, String> {
+        let rows = self.inventory()?;
+        if let Some(boundary) = to {
+            let mut targets = rows.iter().filter(|row| row.version == boundary).peekable();
+            if targets.peek().is_none() {
+                return Err(format!("Unknown migration version {boundary}"));
+            }
+            for target in targets {
+                if !target.applied || target.file.is_none() {
+                    return Err(format!("Migration {boundary} on {} must have both an applied record and a file before rollback", target.connection));
                 }
             }
         }
-        applied.sort_by(|a, b| {
-            version_key(&b.1)
-                .cmp(&version_key(&a.1))
-                .then(a.0.cmp(&b.0))
-        });
         let mut plan = Vec::new();
-        for (connection, version, name) in applied.into_iter().take(steps.unwrap_or(usize::MAX)) {
-            let Some(migration) = files.remove(&(connection.clone(), version.clone())) else {
+        for row in rows
+            .into_iter()
+            .rev()
+            .filter(|row| {
+                row.applied && to.is_none_or(|v| version_key(&row.version) > version_key(v))
+            })
+            .take(steps.unwrap_or(usize::MAX))
+        {
+            let Some(m) = row.file else {
                 return Err(format!(
-                    "Cannot roll back: migration {version} is recorded as applied on {connection} \
-                     but its file is missing from {}. Restore {version}_{name}.sl before rolling back.",
-                    self.migrations_path.display()
+                    "Cannot roll back: migration {} is recorded as applied on {} \
+                     but its file is missing from {}. Restore {}_{}.sl before rolling back.",
+                    row.version,
+                    row.connection,
+                    self.migrations_path.display(),
+                    row.version,
+                    row.name
                 ));
             };
-            Self::verify_name(&migration, &connection, &name)?;
-            plan.push(migration);
+            plan.push(m);
         }
         Ok(plan)
+    }
+
+    /// Check the full history before undoing anything, then replay exactly
+    /// the selected file. Pending migrations belong to `up` and `reset`.
+    pub fn migrate_redo(&self) -> Result<MigrationResult, String> {
+        let Some(m) = self.rollback_plan(None, None)?.into_iter().next() else {
+            return Ok(MigrationResult {
+                message: "No migrations to redo".into(),
+                applied: vec![],
+            });
+        };
+        let target = self.connection_of(&m);
+        self.run_on(Some(&target), || {
+            crate::db::sql::run_migration(|| {
+                self.execute_migration(&m, "down")?;
+                self.remove_migration_record(&m)?;
+                self.apply_migration(&m)
+            })
+        })?;
+        Ok(MigrationResult {
+            message: format!("Redid {} on {target}", m.full_name()),
+            applied: vec![m.full_name()],
+        })
     }
 
     fn revert(&self, migration: &Migration) -> Result<(), String> {
@@ -1202,8 +1315,10 @@ let db = MigrationDb();
 
         let target = self.target_of(migration);
         self.run_on(target.as_deref(), || {
-            self.execute_migration(migration, "down")?;
-            self.remove_migration_record(migration)
+            crate::db::sql::run_migration(|| {
+                self.execute_migration(migration, "down")?;
+                self.remove_migration_record(migration)
+            })
         })?;
 
         println!("  \x1b[32m   Reverted\x1b[0m {}", migration.full_name());
@@ -1249,22 +1364,23 @@ let db = MigrationDb();
 
     /// Show migration status
     pub fn status(&self) -> Result<MigrationStatus, String> {
-        let migrations = self.get_migrations()?;
-        let mut cache = HashMap::new();
-
-        let mut statuses: Vec<MigrationStatusEntry> = Vec::with_capacity(migrations.len());
-        for m in &migrations {
-            if self.excluded(m) {
-                continue;
-            }
-            let applied = self.is_applied(&mut cache, m)?;
-            statuses.push(MigrationStatusEntry {
-                version: m.version.clone(),
-                name: m.name.clone(),
-                applied,
-                connection: m.connection.clone(),
-            });
-        }
+        let statuses: Vec<_> = self
+            .inventory()?
+            .into_iter()
+            .map(|row| {
+                let missing = row.file.is_none();
+                MigrationStatusEntry {
+                    version: row.version,
+                    name: row.name,
+                    applied: row.applied,
+                    missing,
+                    connection: match row.file {
+                        Some(m) => m.connection,
+                        None => Some(row.connection),
+                    },
+                }
+            })
+            .collect();
 
         let pending_count = statuses.iter().filter(|s| !s.applied).count();
         let applied_count = statuses.iter().filter(|s| s.applied).count();
@@ -1295,6 +1411,7 @@ pub struct MigrationStatusEntry {
     pub version: String,
     pub name: String,
     pub applied: bool,
+    pub missing: bool,
     /// Connection declared in the file, when it declares one.
     pub connection: Option<String>,
 }
@@ -1439,7 +1556,9 @@ pub fn print_status(status: &MigrationStatus) {
     }
 
     for entry in &status.entries {
-        let status_str = if entry.applied {
+        let status_str = if entry.missing {
+            "\x1b[31mup (missing file)\x1b[0m"
+        } else if entry.applied {
             "\x1b[32m   up   \x1b[0m"
         } else {
             "\x1b[33m  down  \x1b[0m"
@@ -1995,7 +2114,10 @@ end
                 assert!(r.migrate_up().is_ok());
                 write_migration(app, "002_b.sl", &format!("connection \"other\"\n{body}"));
                 assert!(r.migrate_down().is_err_and(|e| e.contains("002")));
-                assert!(r.status().is_ok_and(|s| s.applied_count == 1));
+                assert!(r
+                    .status()
+                    .is_ok_and(|s| s.applied_count == 2
+                        && s.entries.iter().any(|e| e.missing && e.applied)));
             });
         }
 
@@ -2018,6 +2140,122 @@ end
         const EMPTY_MIGRATION: &str = "def up(db)\nend\ndef down(db)\nend\n";
 
         #[test]
+        fn redo_runs_only_the_last_applied_file() {
+            with_sqlite_app(&["redo"], |app| {
+                write_migration(app, "1_base.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                assert!(r.migrate_redo().is_ok_and(|r| r.applied.is_empty()));
+                assert!(r.migrate_up().is_ok());
+                write_migration(app, "2_pending.sl", EMPTY_MIGRATION);
+                assert!(r.migrate_redo().is_ok_and(|r| r.applied == ["1_base"]));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
+            });
+        }
+
+        #[test]
+        fn redo_validates_older_history_before_running_down() {
+            with_sqlite_app(&["redo_check"], |app| {
+                write_migration(app, "1_base.sl", EMPTY_MIGRATION);
+                write_migration(app, "2_last.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(fs::rename(
+                    app.join("db/migrations/1_base.sl"),
+                    app.join("db/migrations/1_new.sl")
+                )
+                .is_ok());
+                assert!(r.migrate_redo().is_err_and(|e| e.contains("1_base.sl")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1", "2"]));
+            });
+        }
+
+        #[test]
+        fn failed_sqlite_migrations_restore_schema_and_history() {
+            with_sqlite_app(&["atomic"], |app| {
+                let r = runner(app);
+                let source = r#"def up(db)
+  db.execute("CREATE TABLE probe (id INTEGER)")
+  throw "stop"
+end
+def down(db)
+  db.execute("DROP TABLE probe")
+end
+"#;
+                write_migration(app, "1_probe.sl", source);
+                assert!(r.migrate_up().is_err_and(|e| e.contains("stop")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v.is_empty()));
+                write_migration(app, "1_probe.sl", &source.replace("throw \"stop\"", ""));
+                assert!(r.migrate_up().is_ok());
+                write_migration(app, "1_probe.sl", source);
+                assert!(r.migrate_redo().is_err_and(|e| e.contains("stop")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
+                assert!(crate::db::sql::execute_raw("INSERT INTO probe VALUES (1)").is_ok());
+                assert!(crate::db::sql::execute_raw("CREATE TRIGGER reject_delete BEFORE DELETE ON _migrations BEGIN SELECT RAISE(ABORT, 'keep'); END").is_ok());
+                assert!(r.migrate_down().is_err_and(|e| e.contains("keep")));
+                assert!(crate::db::sql::execute_raw("INSERT INTO probe VALUES (2)").is_ok());
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
+            });
+        }
+
+        #[test]
+        fn history_table_name_follows_sqlite_case_rules() {
+            with_sqlite_app(&["case_history"], |app| {
+                write_migration(app, "1_base.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(crate::db::sql::execute_raw("ALTER TABLE _migrations RENAME TO tmp_history; ALTER TABLE tmp_history RENAME TO _MIGRATIONS").is_ok());
+                assert!(r.migrate_up().is_ok_and(|r| r.applied.is_empty()));
+                assert!(r.migrate_down().is_ok_and(|r| r.applied == ["1_base"]));
+            });
+        }
+
+        #[test]
+        fn rollback_to_pending_version_leaves_applied_rows_alone() {
+            with_sqlite_app(&["pending_boundary"], |app| {
+                write_migration(app, "1_base.sl", EMPTY_MIGRATION);
+                write_migration(app, "3_last.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                write_migration(app, "2_pending.sl", EMPTY_MIGRATION);
+                assert!(r.migrate_down_to("2").is_err_and(|e| e.contains("applied")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1", "3"]));
+            });
+        }
+
+        #[test]
+        fn sqlite_aliases_share_history_but_execute_on_the_declared_connection() {
+            with_sqlite_app(&["primary", "alias"], |app| {
+                let mut reg = (*crate::db::registry()).clone();
+                let url = reg.connections["primary"].url.clone();
+                let Some(alias) = reg.connections.get_mut("alias") else {
+                    panic!("no alias")
+                };
+                alias.url = url;
+                crate::db::set_registry_for_tests(reg);
+                write_migration(app, "1_base.sl", EMPTY_MIGRATION);
+                write_migration(
+                    app,
+                    "2_extra.sl",
+                    &format!("connection \"alias\"\n{EMPTY_MIGRATION}"),
+                );
+                let r = runner(app);
+                assert!(r.migrate_up().is_ok());
+                assert!(r
+                    .status()
+                    .is_ok_and(|s| s.applied_count == 2 && s.entries.len() == 2));
+                assert!(r
+                    .migrate_down_steps(None)
+                    .is_ok_and(|r| r.applied == ["2_extra", "1_base"]));
+                write_migration(
+                    app,
+                    "1_duplicate.sl",
+                    &format!("connection \"alias\"\n{EMPTY_MIGRATION}"),
+                );
+                assert!(r.get_migrations().is_err());
+            });
+        }
+
+        #[test]
         fn global_rollback_checks_connections_whose_last_file_is_gone() {
             with_sqlite_app(&["main", "extra"], |app| {
                 write_migration(app, "1_old.sl", EMPTY_MIGRATION);
@@ -2030,7 +2268,10 @@ end
                 assert!(r.migrate_up().is_ok());
                 assert!(fs::remove_file(app.join("db/migrations/2_new.sl")).is_ok());
                 assert!(r.migrate_down().is_err_and(|e| e.contains("2_new.sl")));
-                assert!(r.status().is_ok_and(|s| s.applied_count == 1));
+                assert!(r
+                    .status()
+                    .is_ok_and(|s| s.applied_count == 2
+                        && s.entries.iter().any(|e| e.missing && e.applied)));
                 assert!(r
                     .with_connection_filter(Some("main"))
                     .migrate_down()
