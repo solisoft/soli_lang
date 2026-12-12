@@ -1562,3 +1562,10 @@ fn case_when_with_a_comment_keeps_the_block_form() {
     let src = "case x\nwhen 1\n  # the one\n  \"a\"\nend\n";
     assert_fmt(src, src);
 }
+
+#[test]
+fn explicit_any_survives_formatting_without_annotating_other_parameters() {
+    let source = "def cost(n: Any, other) -> Int\n  return n\nend\n";
+    assert_fmt(source, source);
+    assert_idempotent(source);
+}

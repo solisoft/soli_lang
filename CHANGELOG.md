@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Fixed
+- **Named arguments.** Known functions and methods check labels against declared parameters, including defaults and reordered calls. A wrong value reports `E0401` at the argument. Invalid labels report `E0405`.
+- **Typed collections.** Array mutations and indexed hash writes check declared element, key and value types through direct aliases. Untyped literals still accept heterogeneous values.
+- **Formatting explicit types.** `soli fmt` keeps `: Any` on parameters so a second strict check still sees the annotation.
+- **Nullable values.** Strict mode reports `E0406` on unguarded nullable access. A guard such as `return "" if s.nil?` allows subsequent access.
+- **Conditional returns.** Strict mode checks implicit results on both branches of a final `if` or `unless` and reports a missing result for a non-nullable return type.
+- **Literal lookups.** Strict checks catch an immediately out-of-range literal array index and a missing literal key returned directly from a hash argument.
+- **Evaluation controls.** The offline grader uses disposable databases. A comment cannot satisfy order validation. The submitted arithmetic test must detect an incorrect result.
 - **Migrations.** Versions sort numerically. Duplicate checks and rollback use the resolved connection. SoliDB migrations use the selected tenant’s database for both schema changes and history. Rollback checks every selected version and name against the relevant histories before reverting anything, even when a connection has lost its last file. History read failures stop the run. Redo replays only the last applied file after validating history. Rollback targets must be applied. Status identifies missing files. SQLite recognizes history across file aliases and table name casing. SQLite and native PostgreSQL roll back failed migrations with their history updates.
 - **Arrays and decimals.** Sums promote in input order and averages include Decimal values. Fractional Float keys stay distinct in hashes and groups. Ordering uses the exact values of Int, Decimal and Float operands. Averages sum Int and Decimal contributions before conversion to Float.
 - **Money.** Money.format and Money.allocate preserve amounts beyond 64-bit minor units. Allocation uses exact remainders and reports out-of-range calculations. Addition, subtraction and multiplication raise catchable overflow errors.

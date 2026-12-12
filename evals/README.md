@@ -20,6 +20,13 @@ scripts/evals/run.py       copy → (optional agent) → lint + test → JSON
 
 ## Grade locally (no paid run)
 
+Put `soli` and `solidb` on PATH. The grader starts a disposable loopback
+database for each copy. A passing grade exits 0, a failed solution exits 1
+and an infrastructure error exits 2. Run `python3 -B scripts/evals/test_grading.py`
+for the twelve reference solutions, empty submissions, comments and mutants.
+Run `python3 -B scripts/evals/test_contracts.py` to compare strict diagnostics
+before and after formatting. No model or published board is involved.
+
 ```bash
 # lint + test the fixture as-is (no model)
 python3 scripts/evals/run.py --grade-fixture

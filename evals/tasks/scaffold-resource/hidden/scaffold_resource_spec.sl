@@ -1,10 +1,7 @@
-describe("scaffold-resource", fn() {
-    test("resources notes and NotesController", fn() {
-        let routes = File.read("config/routes.sl")
-        assert(routes.includes?("resources"))
-        assert(routes.includes?("notes"))
-        assert(File.exists("app/controllers/notes_controller.sl"))
-        let src = File.read("app/controllers/notes_controller.sl")
-        assert(src.includes?("NotesController"))
-    })
-})
+describe("GET /notes") do
+  test("returns an empty notes list") do
+    response = get("/notes")
+    assert_eq(res_status(response), 200)
+    assert_eq(res_json(response), {"notes": []})
+  end
+end

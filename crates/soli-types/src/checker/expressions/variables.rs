@@ -64,6 +64,9 @@ impl TypeChecker {
     /// name is the call, so `clock - start` is a `Float`; a callee is typed by
     /// [`check_variable`](Self::check_variable), so `clock()` still is too.
     pub(crate) fn check_variable_value(&mut self, name: &str, span: Span) -> TypeResult<Type> {
+        if self.fresh_array.as_ref().is_some_and(|(n, _)| n == name) {
+            self.fresh_array = None;
+        }
         let ty = self.check_variable(name, span)?;
         if crate::hooks::is_bare_call_builtin(name) {
             return Ok(super::access::collapse_zero_arg_method(ty));

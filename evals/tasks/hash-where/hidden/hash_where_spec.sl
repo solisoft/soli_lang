@@ -1,9 +1,9 @@
-describe("hash-where", fn() {
-    test("index uses Order.where with a hash comparison", fn() {
-        let src = File.read("app/controllers/orders_controller.sl")
-        assert(src.includes?("Order.where"))
-        let has_gt = src.includes?("gt") || src.includes?(">")
-        assert(has_gt)
-        assert_not(src.includes?("doc.total"))
-    })
-})
+describe("orders#index") do
+  test("returns exactly orders above the threshold") do
+    [9, 10, 11, 99].each do |price|
+      Order.create({"total": price})
+    end
+    rows = res_json(get("/eval-orders"))["orders"]
+    assert_eq(rows.map { |row| row["total"] }.sort, [11, 99])
+  end
+end

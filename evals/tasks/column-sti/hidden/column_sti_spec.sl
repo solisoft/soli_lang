@@ -1,10 +1,9 @@
-describe("column-sti", fn() {
-    test("Payment table + CardPayment subclass", fn() {
-        assert(File.exists("app/models/payment.sl"))
-        let src = File.read("app/models/payment.sl")
-        assert(src.includes?("table"))
-        assert(src.includes?("payments"))
-        let has_child = File.exists("app/models/card_payment.sl") || src.includes?("CardPayment")
-        assert(has_child)
-    })
-})
+describe("Payment STI") do
+  test("the child inherits Payment") do
+    assert(CardPayment.new().is_a?("Payment"))
+    card = CardPayment.create({"total": 42})
+    assert_eq(card["type"], "CardPayment")
+    assert_eq(Payment.count, 1)
+    assert_eq(Payment.all[0]["total"], 42)
+  end
+end

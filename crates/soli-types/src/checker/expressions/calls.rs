@@ -10,6 +10,115 @@ use crate::type_repr::Type;
 use super::{TypeChecker, TypeResult};
 
 impl TypeChecker {
+    // VM binding fills positional slots first. Labels may skip defaulted
+    // arguments, so arity alone cannot tell whether a call is complete.
+    fn named_slots(
+        &self,
+        callee: &Expr,
+        ty: &Type,
+        args: &[Argument],
+        span: Span,
+    ) -> TypeResult<Option<Vec<usize>>> {
+        if !args.iter().any(|a| matches!(a, Argument::Named(_))) {
+            return Ok(None);
+        }
+        let key = match &callee.kind {
+            ExprKind::Variable(name)
+                if self
+                    .function_arities
+                    .get(name)
+                    .is_some_and(|(_, _, declared, _)| declared == ty) =>
+            {
+                name.clone()
+            }
+            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
+                let class_name = match &object.kind {
+                    ExprKind::Variable(n) => match self.env.get(n) {
+                        Some(Type::Class(class)) => Some(class.name),
+                        _ if self.env.get_class(n).is_some() => Some(n.clone()),
+                        _ => self.constructed_class_of(object),
+                    },
+                    ExprKind::This => self.env.current_class().map(|n| n.to_string()),
+                    _ => self.constructed_class_of(object),
+                };
+                let Some((_, owner)) = class_name
+                    .as_deref()
+                    .and_then(|n| self.env.get_class(n))
+                    .and_then(|c| c.find_method_with_owner(name))
+                else {
+                    return Ok(None);
+                };
+                format!("{owner}.{name}")
+            }
+            ExprKind::Variable(name) if self.is_implicit_self_call(callee) => {
+                let Some(class) = self.env.current_class() else {
+                    return Ok(None);
+                };
+                format!("{class}.{name}")
+            }
+            _ => return Ok(None),
+        };
+        let Some(slots) = self.slots.get(&key) else {
+            return Ok(None);
+        };
+        let mut used = vec![false; slots.len()];
+        let mut indices = vec![usize::MAX; args.len()];
+        let mut next = 0;
+        for (i, arg) in args.iter().enumerate() {
+            if matches!(arg, Argument::Positional(_)) {
+                if next >= slots.len() {
+                    return Err(TypeError::WrongArity {
+                        expected: slots.len(),
+                        got: args.len(),
+                        span,
+                        declared: None,
+                    });
+                }
+                indices[i] = next;
+                used[next] = true;
+                next += 1;
+            }
+        }
+        for (i, arg) in args.iter().enumerate() {
+            if let Argument::Named(named) = arg {
+                let Some(index) = slots.iter().position(|p| p.name == named.name) else {
+                    return Err(TypeError::NamedArgument {
+                        message: format!("unknown named argument '{}' for {key}", named.name),
+                        span: named.span,
+                    });
+                };
+                if used[index] {
+                    if self.strict {
+                        return Err(TypeError::NamedArgument {
+                            message: format!("duplicate argument '{}' for {key}", named.name),
+                            span: named.span,
+                        });
+                    }
+                    // Ordinary execution keeps the first value, like the VM.
+                    continue;
+                }
+                indices[i] = index;
+                used[index] = true;
+            }
+        }
+        if args.iter().any(|a| matches!(a, Argument::Block(_))) {
+            if let Some(i) = slots
+                .iter()
+                .position(|p| p.block)
+                .or_else(|| slots.len().checked_sub(1))
+            {
+                used[i] = true;
+            }
+        }
+        if let Some((p, _)) = slots.iter().zip(used).find(|(p, used)| p.required && !used) {
+            return Err(TypeError::NamedArgument {
+                message: format!("missing required argument '{}' for {key}", p.name),
+                span,
+            });
+        }
+        Ok(Some(indices))
+    }
+
     /// Check call expression.
     pub(crate) fn check_call_expr(
         &mut self,
@@ -17,6 +126,7 @@ impl TypeChecker {
         callee: &Expr,
         arguments: &[Argument],
     ) -> TypeResult<Type> {
+        self.check_receiver(callee)?;
         // `Inner.new(...)` naming a class this scope cannot see — a nested
         // class from inside its outer class — is left to the runtime, as
         // `new Inner(...)` is (see `check_new_expr`).
@@ -52,6 +162,33 @@ impl TypeChecker {
         // expression decides — see `xml::xml_query_type`.
         let mut query_receiver = None;
         let callee_type = match &callee.kind {
+            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
+                if self.declared_collection(object)
+                    && matches!(name.as_str(), "push" | "unshift" | "insert" | "concat") =>
+            {
+                let (mut member, receiver) =
+                    self.check_member_callee_and_receiver(callee.span, object, name)?;
+                if let (
+                    Type::Array(inner),
+                    Type::Function {
+                        params,
+                        return_type,
+                    },
+                ) = (receiver, &mut member)
+                {
+                    **return_type = Type::Array(inner.clone());
+                    let expected = if name == "concat" {
+                        Type::Array(inner)
+                    } else {
+                        *inner
+                    };
+                    *params = vec![expected; arguments.len()];
+                    if name == "insert" && !params.is_empty() {
+                        params[0] = Type::Int;
+                    }
+                }
+                member
+            }
             ExprKind::Variable(name) => {
                 self.view_callee = true;
                 let callee_type = self.check_variable(name, callee.span);
@@ -76,12 +213,14 @@ impl TypeChecker {
             _ => self.check_expr(callee)?,
         };
 
+        let slots = self.named_slots(callee, &callee_type, arguments, span)?;
+        let slot = |i: usize| slots.as_ref().map_or(i, |v| v[i]);
         // A `def` of this file or of the project: its parameters, defaults
         // included, are known — an untyped parameter used to switch the
         // count off altogether.
         if let ExprKind::Variable(name) = &callee.kind {
             if let Some((min, max, declared, at)) = self.function_arities.get(name) {
-                if *declared == callee_type {
+                if slots.is_none() && *declared == callee_type {
                     let mut given = arguments
                         .iter()
                         .filter(|a| !matches!(a, Argument::Block(_)))
@@ -128,9 +267,12 @@ impl TypeChecker {
                     for (i, arg) in arguments.iter().enumerate() {
                         let arg_type = match arg {
                             Argument::Positional(expr) => Some(self.check_stored(expr)?),
+                            Argument::Named(n) if slots.is_some() => {
+                                Some(self.check_stored(&n.value)?)
+                            }
                             _ => None,
                         };
-                        if let (Some(arg_type), Some(param)) = (&arg_type, params.get(i)) {
+                        if let (Some(arg_type), Some(param)) = (&arg_type, params.get(slot(i))) {
                             generics::unify(param, arg_type, &mut bindings);
                         }
                         checked.push(arg_type);
@@ -150,7 +292,10 @@ impl TypeChecker {
                 // Check argument count (allow fewer args for default parameters)
                 // Note: We only check upper bound since we can't easily know which params have defaults
                 // The runtime will handle default parameter filling
-                if total_args > params.len() && !params.iter().any(|p| matches!(p, Type::Any)) {
+                if slots.is_none()
+                    && total_args > params.len()
+                    && !params.iter().any(|p| matches!(p, Type::Any))
+                {
                     return Err(TypeError::WrongArity {
                         expected: params.len(),
                         got: total_args,
@@ -159,57 +304,45 @@ impl TypeChecker {
                     });
                 }
 
-                // Get parameter names for named argument validation
-                // For now, we use index-based matching since we can't resolve callee name
-                let _param_count = params.len();
-                let param_names: Vec<String> = params
-                    .iter()
-                    .enumerate()
-                    .map(|(i, _)| format!("param_{}", i))
-                    .collect();
-
-                // Check argument types
                 for (i, arg) in arguments.iter().enumerate() {
                     match arg {
-                        Argument::Positional(expr) => {
+                        Argument::Named(n) if slots.is_none() => {
+                            self.check_expr(&n.value)?;
+                        }
+                        Argument::Positional(expr)
+                        | Argument::Named(crate::ast::expr::NamedArgument {
+                            value: expr, ..
+                        }) => {
                             let arg_type = match checked.get_mut(i).and_then(Option::take) {
-                                Some(arg_type) => arg_type,
-                                None => self.check_stored(expr)?,
+                                Some(ty) => ty,
+                                None => match params.get(slot(i)) {
+                                    Some(expected) => self.stored_as(expr, expected)?,
+                                    None => self.check_stored(expr)?,
+                                },
                             };
-                            if let Some(param_type) = params.get(i) {
-                                // Allow Any param type to accept any argument (for map/filter/each)
-                                if matches!(param_type, Type::Any) {
-                                    continue;
+                            if self.strict {
+                                if let (ExprKind::Variable(name), ExprKind::Hash(pairs)) =
+                                    (&callee.kind, &expr.kind)
+                                {
+                                    if let Some((param, key)) = self.returned_keys.get(name) {
+                                        if *param == slot(i) && pairs.iter().all(|(k,_)| matches!(&k.kind, ExprKind::StringLiteral(s) if s != key)) {
+                                            return Err(TypeError::NullableAccess {
+                                                message: format!("{name} returns the value of missing key {key:?}, which is nil"),
+                                                span: expr.span,
+                                            });
+                                        }
+                                    }
                                 }
-                                if !arg_type.is_assignable_to(param_type) {
+                            }
+                            if let Some(expected) = params.get(slot(i)) {
+                                if !arg_type.is_assignable_to(expected) {
                                     return Err(TypeError::mismatch(
-                                        format!("{}", param_type),
-                                        format!("{}", arg_type),
+                                        expected.to_string(),
+                                        arg_type.to_string(),
                                         expr.span,
                                     ));
                                 }
                             }
-                        }
-                        Argument::Named(named) => {
-                            // For named arguments, find the corresponding parameter
-                            if let Some(param_idx) =
-                                param_names.iter().position(|n| n == &named.name)
-                            {
-                                if let Some(param_type) = params.get(param_idx) {
-                                    let arg_type = self.check_expr(&named.value)?;
-                                    if matches!(param_type, Type::Any) {
-                                        continue;
-                                    }
-                                    if !arg_type.is_assignable_to(param_type) {
-                                        return Err(TypeError::mismatch(
-                                            format!("{}", param_type),
-                                            format!("{}", arg_type),
-                                            named.span,
-                                        ));
-                                    }
-                                }
-                            }
-                            // Unknown named argument - runtime will catch this
                         }
                         Argument::Block(expr) => {
                             // Block arguments - type check the block expression
@@ -305,6 +438,13 @@ impl TypeChecker {
 
     /// Check pipeline expression.
     pub(crate) fn check_pipeline_expr(&mut self, left: &Expr, right: &Expr) -> TypeResult<Type> {
+        if let ExprKind::Call { callee, arguments } = &right.kind {
+            if arguments.iter().any(|a| matches!(a, Argument::Named(_))) {
+                let mut all = vec![Argument::Positional(left.clone())];
+                all.extend_from_slice(arguments);
+                return self.check_call_expr(right.span, callee, &all);
+            }
+        }
         let left_type = self.check_expr(left)?;
 
         // Right side can be a call or a function value

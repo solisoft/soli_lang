@@ -152,6 +152,32 @@ impl TypeChecker {
         Ok(Type::Null)
     }
 
+    pub(crate) fn declared_collection(&self, expr: &Expr) -> bool {
+        match &expr.without_parens().kind {
+            ExprKind::Variable(name) => {
+                self.env.has_contract(name)
+                    && matches!(self.env.get(name), Some(Type::Array(_) | Type::Hash { .. }))
+            }
+            ExprKind::Index { object, .. } => self.declared_collection(object),
+            ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Member{object,name}
+                if matches!(name.as_str(), "push" | "insert" | "concat" | "unshift") && self.declared_collection(object)),
+            ExprKind::Member { object, name } => {
+                let class = match &object.kind {
+                    ExprKind::This => self.env.current_class_type(),
+                    ExprKind::Variable(n) => match self.env.get(n) {
+                        Some(Type::Class(ty)) => self.env.get_class(&ty.name),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                class
+                    .and_then(|c| c.find_field_with_owner(name))
+                    .is_some_and(|(f, _)| matches!(f.ty, Type::Array(_) | Type::Hash { .. }))
+            }
+            _ => false,
+        }
+    }
+
     /// Check assignment expression.
     pub(crate) fn check_assign_expr(
         &mut self,
@@ -159,7 +185,16 @@ impl TypeChecker {
         target: &Expr,
         value: &Expr,
     ) -> TypeResult<Type> {
-        let value_type = self.check_expr(value)?;
+        let value_type = if let ExprKind::Variable(name) = &target.kind {
+            self.fresh_array = None;
+            if let Some(expected) = self.env.get(name).filter(|_| !self.env.is_widenable(name)) {
+                self.stored_as(value, &expected)?
+            } else {
+                self.check_expr(value)?
+            }
+        } else {
+            self.check_expr(value)?
+        };
 
         // In a view, `@title = …` sets a template value and `page_url = …` a
         // template local, whatever a global of that name is.
@@ -180,6 +215,8 @@ impl TypeChecker {
 
         // Auto-define: if target is an undefined variable, define it with the RHS type
         if let ExprKind::Variable(name) = &target.kind {
+            self.non_nil
+                .remove(&(name.clone(), self.env.binding_depth(name)));
             // A name the checker knows only as a function the runtime does not
             // install — a stale model of an old global (`push`), or a sibling
             // file's `def` — is a fresh local here, not a rebinding the value
@@ -207,11 +244,20 @@ impl TypeChecker {
                     Type::Null => Type::Any,
                     ref other => other.clone(),
                 };
+                let alias = self.declared_collection(value);
                 self.env.define(name.clone(), defined_type);
+                self.env.set_collection_alias(name, alias);
                 self.note_constructed_class(name, Some(value));
                 return Ok(value_type);
             }
             self.note_constructed_class(name, Some(value));
+            if self.env.is_widenable(name) {
+                let alias = self.declared_collection(value);
+                self.env.set_collection_alias(name, alias);
+                if alias {
+                    self.env.widen(name, value_type.clone());
+                }
+            }
         }
 
         // Writing a key into a hash. The value type of a hash literal is a
@@ -221,7 +267,9 @@ impl TypeChecker {
         // reading the snapshot as a constraint rejected it as
         // "expected Int, found String".
         if let ExprKind::Index { object, .. } = &target.kind {
-            if matches!(self.check_expr(object)?, Type::Hash { .. }) {
+            if !self.declared_collection(object)
+                && matches!(self.check_expr(object)?, Type::Hash { .. })
+            {
                 return Ok(value_type);
             }
         }

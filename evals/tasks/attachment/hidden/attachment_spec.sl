@@ -1,7 +1,7 @@
-describe("attachment", fn() {
-    test("has_one_attached receipt", fn() {
-        let src = File.read("app/models/order.sl")
-        assert(src.includes?("has_one_attached"))
-        assert(src.includes?("receipt"))
-    })
-})
+describe("receipt") do
+  test("registers one uploader") do
+    config = model_uploader_config(Order, "receipt")
+    assert_eq(config["name"], "receipt")
+    assert_eq(config["multiple"], false)
+  end
+end

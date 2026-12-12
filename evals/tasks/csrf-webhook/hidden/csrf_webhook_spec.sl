@@ -1,9 +1,6 @@
-describe("csrf-webhook", fn() {
-    test("skip_csrf on webhook only", fn() {
-        let src = File.read("app/controllers/orders_controller.sl")
-        assert(src.includes?("skip_csrf"))
-        assert(src.includes?("webhook"))
-        let routes = File.read("config/routes.sl")
-        assert(routes.includes?("webhook"))
-    })
-})
+describe("stripe webhook") do
+  test("accepts a webhook delivery") do
+    response = post("/webhooks/stripe", {})
+    assert(res_status(response) >= 200 && res_status(response) < 300)
+  end
+end

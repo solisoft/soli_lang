@@ -27,3 +27,5 @@ E0702 circular-import
 E0703 import-error
 E0704 module-syntax-error
 W0401 non-exhaustive-match
+E0405 named-argument
+E0406 nullable-access

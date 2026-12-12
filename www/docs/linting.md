@@ -446,7 +446,7 @@ How much `soli check` reports is set per file, per run or per project:
 | Level | Reports |
 |---|---|
 | `off` | nothing — the file is not checked |
-| `loose` | only what certainly fails at run time: an undefined name or type (`E0301`–`E0303`), an unknown member (`E0304`), calling what is not a function (`E0402`), a wrong number of arguments (`E0403`) |
+| `loose` | only what certainly fails at run time: an undefined name or type (`E0301`–`E0303`), an unknown member (`E0304`), calling what is not a function (`E0402`), a wrong number of arguments (`E0403`), invalid argument labels (`E0405`) |
 | `standard` | everything the checker knows — the default |
 | `strict` | `standard`, and every parameter and return type must be written (`E0404`) |
 
@@ -517,6 +517,16 @@ application's environment, and calling one of them there is a 500 ("Cannot
 call non-function value"), so `soli check` reports it. Use the methods
 (`DateTime.from_unix(ts).format("%Y")`, `text.substring(0, 3)`).
 
+### Calls, mutations and strict control flow
+
+For a known source signature, positional and named arguments use the same declared types. Labels can skip defaults. Unknown labels and missing required arguments report `E0405`. Strict mode also rejects duplicate bindings. Dynamic calls still rely on runtime binding.
+
+Declared arrays check `push`, `insert`, `unshift` and `concat`. Declared hashes check keys and values on indexed writes. Direct local aliases retain these checks. Inferred literals remain flexible. Passing a value through `Any` or an untyped function can lose the contract.
+
+Strict mode checks both results of a final `if` or `unless`. A missing branch yields nil. Guard a nullable local before accessing it, for example with `return "" if s.nil?`. Safe navigation is also available. Reassignment invalidates a guard.
+
+Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
+
 ### What it does not report
 
 `soli check` is a gate you can trust only if it does not cry wolf, so code that
@@ -534,8 +544,7 @@ runs is not refused for being Soli:
   the next `helper()` fails. Rename the local, or write `let helper = 5` to
   shadow it. Inside a function, a builtin's name is an ordinary local.
 - **`T?` takes `nil`.** `def f(x: Int?)` accepts `f(nil)` and `f(2)`, and
-  `x = nil` or `return nil` into an `Int?` slot is fine. A value read from it
-  is used as the `T` (there is no narrowing after `x.nil?` yet).
+  `x = nil` or `return nil` into an `Int?` slot is fine. Standard mode permits reads as `T`. Strict mode checks direct uses as described above.
 - **A union takes any of its members.** `def f(x: Int | String)` accepts
   `f(1)` and `f("a")`, refuses `f(1.5)`; a union *value* goes only where every
   member fits (`let n: Int = int_or_string` is refused). A value read from a

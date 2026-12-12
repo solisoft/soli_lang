@@ -841,7 +841,7 @@ impl Printer<'_> {
             .map(|p| {
                 let mut w = p.name.len() + if p.is_block_param { 1 } else { 0 };
                 let ty = format_type(&p.type_annotation);
-                if !ty.is_empty() && ty != "Any" {
+                if !ty.is_empty() && (ty != "Any" || p.type_annotation.span.start != p.span.start) {
                     w += 2 + ty.len();
                 }
                 if let Some(def) = &p.default_value {
@@ -883,7 +883,7 @@ impl Printer<'_> {
         }
         self.write(&p.name);
         let ty_str = format_type(&p.type_annotation);
-        if !ty_str.is_empty() && ty_str != "Any" {
+        if !ty_str.is_empty() && (ty_str != "Any" || p.type_annotation.span.start != p.span.start) {
             self.write(": ");
             self.write(&ty_str);
         }

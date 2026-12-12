@@ -93,6 +93,10 @@ impl TypeChecker {
 
         // Add methods
         for method in &decl.methods {
+            self.slots.insert(
+                format!("{}.{}", decl.name, method.name),
+                method.params.iter().map(super::ParamSlot::from).collect(),
+            );
             let params: Vec<(String, Type)> = method
                 .params
                 .iter()
@@ -276,6 +280,19 @@ impl TypeChecker {
         let max = params.clone().count();
         let min = params.filter(|p| p.default_value.is_none()).count();
         let at = (!self.declaring_project).then_some(decl.span);
+        self.slots.insert(
+            decl.name.clone(),
+            decl.params.iter().map(super::ParamSlot::from).collect(),
+        );
+        // A body consisting solely of row["field"] has no opportunity
+        // to populate a missing key. Only propagate this fact for a concrete
+        // non-null result and a literal argument at the call site.
+        self.returned_keys.remove(&decl.name);
+        if self.strict {
+            if let Some(key) = returned_key(decl, ty) {
+                self.returned_keys.insert(decl.name.clone(), key);
+            }
+        }
         self.function_arities
             .insert(decl.name.clone(), (min, max, ty.clone(), at));
     }
@@ -297,6 +314,39 @@ impl TypeChecker {
             return_type: Box::new(return_type),
         }
     }
+}
+
+fn returned_key(decl: &FunctionDecl, ty: &Type) -> Option<(usize, String)> {
+    let Type::Function {
+        params,
+        return_type,
+    } = ty
+    else {
+        return None;
+    };
+    if matches!(
+        return_type.as_ref(),
+        Type::Nullable(_) | Type::Any | Type::Unknown | Type::Void | Type::Null | Type::Param(_)
+    ) {
+        return None;
+    }
+    let [stmt] = &decl.body[..] else {
+        return None;
+    };
+    let expr = match &stmt.kind {
+        StmtKind::Expression(e) => e,
+        StmtKind::Return(Some(e)) => e,
+        _ => return None,
+    };
+    let ExprKind::Index { object, index } = &expr.without_parens().kind else {
+        return None;
+    };
+    let (ExprKind::Variable(name), ExprKind::StringLiteral(key)) = (&object.kind, &index.kind)
+    else {
+        return None;
+    };
+    let i = decl.params.iter().position(|p| &p.name == name)?;
+    matches!(params.get(i), Some(Type::Hash { .. })).then(|| (i, key.clone()))
 }
 
 /// What `jobs::inject_facade_methods` adds to a job class.

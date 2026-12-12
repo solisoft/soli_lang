@@ -35,6 +35,7 @@ fn static_base() -> &'static BaseTypeEnv {
         let mut env = TypeEnvironment {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
+            collection_aliases: vec![HashSet::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
             interfaces: HashMap::new(),
@@ -178,6 +179,9 @@ pub struct TypeEnvironment {
     /// Per scope, the bindings whose type was written down (`let x: Int`, a
     /// parameter): a reassignment may widen any other binding, not these.
     annotated: Vec<HashSet<String>>,
+    // Collection contracts follow aliases without turning the alias itself
+    // into an annotated binding. Keep them scoped like the variable names.
+    collection_aliases: Vec<HashSet<String>>,
     classes: HashMap<String, ClassType>,
     enums: HashMap<String, EnumType>,
     interfaces: HashMap<String, InterfaceType>,
@@ -191,6 +195,7 @@ impl TypeEnvironment {
         Self {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
+            collection_aliases: vec![HashSet::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
             interfaces: HashMap::new(),
@@ -3536,16 +3541,51 @@ impl TypeEnvironment {
     pub fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
         self.annotated.push(HashSet::new());
+        self.collection_aliases.push(HashSet::new());
     }
 
     /// Exit the current scope.
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.annotated.pop();
+        self.collection_aliases.pop();
+    }
+
+    pub(crate) fn set_collection_alias(&mut self, name: &str, active: bool) {
+        if let Some(i) = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+        {
+            if active {
+                self.collection_aliases[i].insert(name.to_owned());
+            } else {
+                self.collection_aliases[i].remove(name);
+            }
+        }
+    }
+
+    pub(crate) fn binding_depth(&self, name: &str) -> usize {
+        self.scopes
+            .iter()
+            .rposition(|s| s.contains_key(name))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn has_contract(&self, name: &str) -> bool {
+        self.scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))
+            .is_some_and(|i| {
+                self.annotated[i].contains(name) || self.collection_aliases[i].contains(name)
+            })
     }
 
     /// Define a variable in the current scope.
     pub fn define(&mut self, name: String, ty: Type) {
+        if let Some(aliases) = self.collection_aliases.last_mut() {
+            aliases.remove(&name);
+        }
         if let Some(annotated) = self.annotated.last_mut() {
             annotated.remove(&name);
         }
@@ -3557,6 +3597,9 @@ impl TypeEnvironment {
     /// Define a variable whose type was declared (`let x: Int`, a parameter),
     /// which a reassignment must then respect rather than widen.
     pub fn define_annotated(&mut self, name: String, ty: Type) {
+        if let Some(aliases) = self.collection_aliases.last_mut() {
+            aliases.remove(&name);
+        }
         if let Some(annotated) = self.annotated.last_mut() {
             annotated.insert(name.clone());
         }

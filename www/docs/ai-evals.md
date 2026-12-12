@@ -58,12 +58,8 @@ For each run:
 
 1. Copy `evals/app` to a fresh worktree.
 2. Apply the prompt with one of the frozen CLIs (`claude -p`, `opencode run`, `grok --prompt-file`). Hidden tests are not in the tree yet.
-3. Copy `evals/tasks/<slug>/hidden/` into that tree.
-4. Run `soli lint` and `soli test hidden`.
-5. Scan the diff for the identifiers in `expect.md`.
-
-Pass = lint green **and** hidden tests green. Failures and refusals are
-fails.
+3. The grader runs lint and strict hidden tests in a temporary copy with a fresh local SoliDB. The column task also uses SQLite. The validation task posts missing, empty and valid email addresses, checks the response and counts stored orders. For `test-spec` the submitted spec must pass on the reference app and detect a mutation of `1 + 1`. Syntax requirements are checked separately. Streaming is inspected without calling a model. Infrastructure failures stop the run and API recall is informational.
+4. Run `python3 -B scripts/evals/test_grading.py` to replay offline reference and negative controls.
 
 **3 runs per model.** Published:
 
@@ -97,4 +93,4 @@ committed. Until `models` is non-empty, `/ai` shows an empty state —
 never placeholder scores. Token/cost stay `null` when a CLI does not
 report them (do not fill them from a guessed price table).
 
-Harness id: `soli-evals/0.2`.
+Harness id: `soli-evals/0.3`.

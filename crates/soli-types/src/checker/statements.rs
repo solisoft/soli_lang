@@ -6,7 +6,131 @@ use crate::type_repr::Type;
 
 use super::{TypeChecker, TypeResult};
 
+// Only a comparison with nil (or a truthy value) establishes a fact
+// about the same binding. Its lexical depth keeps shadows independent.
+fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
+    match &condition.without_parens().kind {
+        ExprKind::Variable(name) => Some((name, true)),
+        ExprKind::Binary {
+            left,
+            operator,
+            right,
+        } if matches!(operator, BinaryOp::Equal | BinaryOp::NotEqual) => {
+            match (&left.kind, &right.kind) {
+                (ExprKind::Variable(n), ExprKind::Null)
+                | (ExprKind::Null, ExprKind::Variable(n)) => {
+                    Some((n, *operator == BinaryOp::NotEqual))
+                }
+                _ => None,
+            }
+        }
+        ExprKind::Member { object, name } if name == "nil?" => {
+            if let ExprKind::Variable(n) = &object.kind {
+                Some((n, false))
+            } else {
+                None
+            }
+        }
+        ExprKind::Call { callee, arguments } if arguments.is_empty() => nil_guard(callee),
+        _ => None,
+    }
+}
+
+fn exits(stmt: &Stmt) -> bool {
+    match &stmt.kind {
+        StmtKind::Return(_) | StmtKind::Throw(_) => true,
+        StmtKind::Block(body) => body.iter().any(exits),
+        StmtKind::If {
+            then_branch,
+            else_branch: Some(other),
+            ..
+        }
+        | StmtKind::Unless {
+            then_branch,
+            else_branch: Some(other),
+            ..
+        } => exits(then_branch) && exits(other),
+        _ => false,
+    }
+}
+
 impl TypeChecker {
+    fn check_branch(&mut self, branch: &Stmt, tail: bool, guard: Option<&str>) {
+        let saved = self.non_nil.clone();
+        if let Some(name) = guard {
+            self.non_nil
+                .insert((name.to_owned(), self.env.binding_depth(name)));
+        }
+        if tail {
+            if let StmtKind::Block(body) = &branch.kind {
+                if body.is_empty() {
+                    self.check_nil_tail(branch);
+                }
+                self.env.push_scope();
+                self.check_tail(body);
+                self.env.pop_scope();
+            } else {
+                self.check_tail(std::slice::from_ref(branch));
+            }
+        } else {
+            self.check_body(std::slice::from_ref(branch));
+        }
+        self.non_nil.retain(|key| saved.contains(key));
+    }
+
+    fn check_conditional(&mut self, stmt: &Stmt, tail: bool) -> TypeResult<()> {
+        let (condition, yes, no, unless) = match &stmt.kind {
+            StmtKind::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => (condition, then_branch, else_branch, false),
+            StmtKind::Unless {
+                condition,
+                then_branch,
+                else_branch,
+            } => (condition, then_branch, else_branch, true),
+            _ => return Ok(()),
+        };
+        self.check_expr(condition)?;
+        let guard = nil_guard(condition);
+        let yes_guard = guard.filter(|(_, when)| *when != unless).map(|g| g.0);
+        let no_guard = guard.filter(|(_, when)| *when == unless).map(|g| g.0);
+        self.check_branch(yes, tail, yes_guard);
+        if let Some(other) = no {
+            self.check_branch(other, tail, no_guard);
+        } else if tail {
+            self.check_nil_tail(stmt);
+        }
+        let after = if exits(yes) {
+            no_guard
+        } else if no.as_deref().is_some_and(exits) {
+            yes_guard
+        } else {
+            None
+        };
+        if let Some(name) = after {
+            self.non_nil
+                .insert((name.to_owned(), self.env.binding_depth(name)));
+        }
+        Ok(())
+    }
+
+    fn check_nil_tail(&mut self, stmt: &Stmt) {
+        if let Some(expected) = self.env.return_type() {
+            if !matches!(
+                expected,
+                Type::Any | Type::Unknown | Type::Null | Type::Void | Type::Nullable(_)
+            ) {
+                self.errors.push(TypeError::mismatch(
+                    expected.to_string(),
+                    "nil on a missing branch",
+                    stmt.span,
+                ));
+            }
+        }
+    }
+
     pub(crate) fn check_stmt(&mut self, stmt: &Stmt) -> TypeResult<()> {
         match &stmt.kind {
             StmtKind::Expression(expr) => {
@@ -23,8 +147,8 @@ impl TypeChecker {
             } => {
                 let declared_type = type_annotation.as_ref().map(|t| self.resolve_type(t));
                 let init_type = if let Some(init) = initializer {
-                    Some(if declared_type.is_some() {
-                        self.check_stored(init)?
+                    Some(if let Some(expected) = &declared_type {
+                        self.stored_as(init, expected)?
                     } else {
                         self.check_expr(init)?
                     })
@@ -57,7 +181,11 @@ impl TypeChecker {
                 if type_annotation.is_some() {
                     self.env.define_annotated(name.clone(), var_type);
                 } else {
+                    let alias = initializer
+                        .as_ref()
+                        .is_some_and(|init| self.declared_collection(init));
                     self.env.define(name.clone(), var_type);
+                    self.env.set_collection_alias(name, alias);
                 }
                 if type_annotation.is_none() {
                     self.note_constructed_class(name, initializer.as_ref());
@@ -108,6 +236,9 @@ impl TypeChecker {
                 then_branch,
                 else_branch,
             } => {
+                if self.strict {
+                    return self.check_conditional(stmt, false);
+                }
                 // Any value is a condition: Soli tests truthiness (`false`
                 // and `nil` are falsy), so `if hash` runs, and refusing it
                 // refused working code.
@@ -189,7 +320,11 @@ impl TypeChecker {
 
             StmtKind::Return(value) => {
                 let return_type = if let Some(expr) = value {
-                    self.check_stored(expr)?
+                    if let Some(expected) = self.env.return_type().cloned() {
+                        self.stored_as(expr, &expected)?
+                    } else {
+                        self.check_stored(expr)?
+                    }
                 } else {
                     Type::Void
                 };
@@ -236,6 +371,9 @@ impl TypeChecker {
 
                 let outer_return = self.env.return_type().cloned();
                 self.env.set_return_type(Some(return_type));
+                if self.strict && decl.body.is_empty() {
+                    self.check_nil_tail(stmt);
+                }
                 self.check_function_body(&decl.body);
                 self.env.set_return_type(outer_return);
                 self.env.pop_scope();
@@ -308,15 +446,39 @@ impl TypeChecker {
     /// is judged (not an `if`, a `throw` or a guard clause), and only against
     /// a declared type other than `Any` or `Void`.
     pub(crate) fn check_function_body(&mut self, statements: &[Stmt]) {
+        let outer = std::mem::take(&mut self.non_nil);
+        self.check_tail(statements);
+        self.non_nil = outer;
+    }
+
+    fn check_tail(&mut self, statements: &[Stmt]) {
         let Some((last, rest)) = statements.split_last() else {
             return;
         };
         self.check_body(rest);
+        if self.strict
+            && !rest.iter().any(exits)
+            && matches!(last.kind, StmtKind::If { .. } | StmtKind::Unless { .. })
+        {
+            if let Err(error) = self.check_conditional(last, true) {
+                self.errors.push(error);
+            }
+            return;
+        }
         let StmtKind::Expression(expr) = &last.kind else {
             self.check_body(std::slice::from_ref(last));
             return;
         };
-        let value = match self.check_expr(expr) {
+        let result = if self.strict {
+            if let Some(expected) = self.env.return_type().cloned() {
+                self.stored_as(expr, &expected)
+            } else {
+                self.check_expr(expr)
+            }
+        } else {
+            self.check_expr(expr)
+        };
+        let value = match result {
             Ok(ty) => ty,
             Err(error) => {
                 self.errors.push(error);
@@ -341,9 +503,32 @@ impl TypeChecker {
 
     pub(crate) fn check_body(&mut self, statements: &[Stmt]) {
         for stmt in statements {
+            // A direct first use immediately after a declaration cannot
+            // have escaped to an alias. Drop the fact on any other use.
+            if !matches!(stmt.kind, StmtKind::Expression(_) | StmtKind::Return(_)) {
+                self.fresh_array = None;
+            }
             if let Err(error) = self.check_stmt(stmt) {
                 self.errors.push(error);
                 self.bind_after_error(stmt);
+            }
+            self.fresh_array = None;
+            if self.strict {
+                if let StmtKind::Let {
+                    name,
+                    initializer: Some(init),
+                    ..
+                } = &stmt.kind
+                {
+                    if let ExprKind::Array(items) = &init.kind {
+                        if !items
+                            .iter()
+                            .any(|item| matches!(item.kind, ExprKind::Spread(_)))
+                        {
+                            self.fresh_array = Some((name.clone(), items.len()));
+                        }
+                    }
+                }
             }
         }
     }

@@ -159,6 +159,18 @@ pub static CODES: &[ErrorCode] = &[
         "a type annotation `strict` requires is missing"
     ),
     code!(
+        "E0405",
+        "named-argument",
+        "ArgumentError",
+        "invalid named argument"
+    ),
+    code!(
+        "E0406",
+        "nullable-access",
+        "CheckError",
+        "unguarded access to a nullable value"
+    ),
+    code!(
         "E0501",
         "division-by-zero",
         "ZeroDivisionError",

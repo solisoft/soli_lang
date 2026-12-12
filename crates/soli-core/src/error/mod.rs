@@ -87,6 +87,15 @@ pub enum TypeError {
     #[error("Missing type annotation: {what} at {span}")]
     MissingAnnotation { what: String, span: Span },
 
+    #[error("{message} at {span}")]
+    NamedArgument { message: String, span: Span },
+
+    #[error("Array index {index} out of bounds for length {len} at {span}")]
+    IndexOutOfBounds { index: i64, len: usize, span: Span },
+
+    #[error("{message} at {span}")]
+    NullableAccess { message: String, span: Span },
+
     /// Non-blocking warning: a `match` on a known enum doesn't cover every
     /// variant and has no `_` catch-all. Surfaced by `soli check`; never fails
     /// the check or blocks `soli run`.
@@ -124,6 +133,9 @@ impl TypeError {
             Self::SuperOutsideClass(_) => Some("E0306"),
             Self::General { .. } => None,
             Self::MissingAnnotation { .. } => Some("E0404"),
+            Self::NamedArgument { .. } => Some("E0405"),
+            Self::NullableAccess { .. } => Some("E0406"),
+            Self::IndexOutOfBounds { .. } => Some("E0502"),
             Self::ExhaustivenessWarning { .. } => Some("W0401"),
         }
     }
@@ -146,7 +158,10 @@ impl TypeError {
             Self::ThisOutsideClass(span) => *span,
             Self::SuperOutsideClass(span) => *span,
             Self::General { span, .. } => *span,
-            Self::MissingAnnotation { span, .. } => *span,
+            Self::IndexOutOfBounds { span, .. }
+            | Self::NamedArgument { span, .. }
+            | Self::NullableAccess { span, .. }
+            | Self::MissingAnnotation { span, .. } => *span,
             Self::ExhaustivenessWarning { span, .. } => *span,
         }
     }

@@ -15,6 +15,86 @@ use crate::type_repr::Type;
 use super::{TypeChecker, TypeResult};
 
 impl TypeChecker {
+    pub(crate) fn check_receiver(&self, expr: &Expr) -> TypeResult<()> {
+        if self.strict {
+            if let ExprKind::Member { object, name } = &expr.kind {
+                if !matches!(
+                    name.as_str(),
+                    "nil?" | "is_nil" | "blank?" | "present?" | "to_s" | "inspect"
+                ) {
+                    self.require_non_nil(object)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_non_nil(&self, object: &Expr) -> TypeResult<()> {
+        if let ExprKind::Variable(name) = &object.without_parens().kind {
+            if matches!(self.env.get(name), Some(Type::Nullable(_)))
+                && !self
+                    .non_nil
+                    .contains(&(name.clone(), self.env.binding_depth(name)))
+            {
+                return Err(crate::error::TypeError::NullableAccess {
+                    message: format!("'{name}' may be nil; guard it before access or use &."),
+                    span: object.span,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate each literal entry before heterogeneous inference widens
+    /// the element type to Any. Untyped literals keep their normal inference.
+    pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
+        if self.strict
+            && !matches!(
+                expected,
+                Type::Any | Type::Unknown | Type::Nullable(_) | Type::Param(_)
+            )
+        {
+            self.require_non_nil(expr)?;
+        }
+        let mut entry = |item: &Expr, ty: &Type| -> TypeResult<()> {
+            let actual = self.stored_as(item, ty)?;
+            if !actual.is_assignable_to(ty) {
+                return Err(crate::error::TypeError::mismatch(
+                    ty.to_string(),
+                    actual.to_string(),
+                    item.span,
+                ));
+            }
+            Ok(())
+        };
+        match (&expr.without_parens().kind, expected) {
+            (ExprKind::Array(items), Type::Array(inner))
+                if !items.iter().any(|e| matches!(e.kind, ExprKind::Spread(_))) =>
+            {
+                for item in items {
+                    entry(item, inner)?;
+                }
+            }
+            (
+                ExprKind::Hash(pairs),
+                Type::Hash {
+                    key_type,
+                    value_type,
+                },
+            ) if !pairs
+                .iter()
+                .any(|(k, _)| matches!(k.kind, ExprKind::Spread(_))) =>
+            {
+                for (key, value) in pairs {
+                    entry(key, key_type)?;
+                    entry(value, value_type)?;
+                }
+            }
+            _ => return self.check_stored(expr),
+        }
+        Ok(expected.clone())
+    }
+
     /// Main expression type checker - dispatches to specialized checkers.
     ///
     /// A value read from a `T?` slot is typed `T` (see [`Type::Nullable`]);
@@ -86,9 +166,15 @@ impl TypeChecker {
                 }
             }
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
+                self.check_receiver(expr)?;
                 self.check_member_expr(expr.span, object, name)
             }
-            ExprKind::Index { object, index } => self.check_index_expr(expr.span, object, index),
+            ExprKind::Index { object, index } => {
+                if self.strict {
+                    self.require_non_nil(object)?;
+                }
+                self.check_index_expr(expr.span, object, index)
+            }
 
             // Objects and collections
             ExprKind::New {

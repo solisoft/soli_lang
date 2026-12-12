@@ -875,6 +875,32 @@ impl TypeChecker {
         object: &Expr,
         index: &Expr,
     ) -> TypeResult<Type> {
+        if self.strict {
+            if let ExprKind::IntLiteral(i) = index.kind {
+                let length = match &object.kind {
+                    ExprKind::Variable(name) => self
+                        .fresh_array
+                        .as_ref()
+                        .filter(|(n, _)| n == name)
+                        .map(|(_, len)| *len),
+                    ExprKind::Array(items)
+                        if !items
+                            .iter()
+                            .any(|item| matches!(item.kind, ExprKind::Spread(_))) =>
+                    {
+                        Some(items.len())
+                    }
+                    _ => None,
+                };
+                if let Some(len) = length.filter(|len| i >= *len as i64) {
+                    return Err(TypeError::IndexOutOfBounds {
+                        index: i,
+                        len,
+                        span: index.span,
+                    });
+                }
+            }
+        }
         let obj_type = self.check_expr(object)?;
         let idx_type = self.check_expr(index)?;
 
@@ -973,7 +999,7 @@ impl TypeChecker {
 
     /// The class `object` was built from: `new C(...)` / `C.new(...)` itself,
     /// or a variable noted by [`Self::note_constructed_class`].
-    fn constructed_class_of(&self, object: &Expr) -> Option<String> {
+    pub(crate) fn constructed_class_of(&self, object: &Expr) -> Option<String> {
         if let ExprKind::New { class_expr, .. } = &object.kind {
             return match &class_expr.kind {
                 ExprKind::Variable(class_name) => Some(class_name.clone()),

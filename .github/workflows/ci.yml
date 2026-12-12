@@ -210,6 +210,12 @@ jobs:
           cargo run --locked -- test --strict --max-pending 42 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
 
+      - name: Checker, formatter and offline grading controls
+        run: |
+          export PATH="$PWD/target/debug:/tmp/solidb:$PATH"
+          python3 -B scripts/evals/test_contracts.py
+          python3 -B scripts/evals/test_grading.py
+
       # A `pending("bug…")` whose spec passes is a fix nobody recorded, and a
       # regression nobody would see.
       - name: Pending bugs that pass

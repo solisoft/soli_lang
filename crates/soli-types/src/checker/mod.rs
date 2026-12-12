@@ -12,6 +12,23 @@ use crate::type_repr::{ClassType, Type};
 
 pub(crate) type TypeResult<T> = Result<T, TypeError>;
 
+#[derive(Clone)]
+pub(crate) struct ParamSlot {
+    name: String,
+    required: bool,
+    block: bool,
+}
+
+impl From<&Parameter> for ParamSlot {
+    fn from(p: &Parameter) -> Self {
+        Self {
+            name: p.name.clone(),
+            required: !p.is_block_param && p.default_value.is_none(),
+            block: p.is_block_param,
+        }
+    }
+}
+
 /// The type checker verifies type correctness of Solilang programs.
 pub struct TypeChecker {
     pub(crate) env: TypeEnvironment,
@@ -35,6 +52,7 @@ pub struct TypeChecker {
     /// For each `def` of the file or the project: the fewest and most
     /// arguments it takes, and the signature it was declared with (a call
     /// reaching another binding of the name is not checked against it).
+    pub(crate) slots: std::collections::HashMap<String, Vec<ParamSlot>>,
     pub(crate) function_arities:
         std::collections::HashMap<String, (usize, usize, Type, Option<crate::span::Span>)>,
     /// Set while the project's declarations are declared: their spans belong
@@ -46,6 +64,10 @@ pub struct TypeChecker {
     /// The `strict` level: every parameter and return type must be written
     /// (see [`TypeChecker::require_annotations`]).
     pub(crate) strict: bool,
+    // Strict facts deliberately limited to fresh literals and direct reads.
+    pub(crate) fresh_array: Option<(String, usize)>,
+    pub(crate) returned_keys: std::collections::HashMap<String, (usize, String)>,
+    pub(crate) non_nil: std::collections::HashSet<(String, usize)>,
     /// The annotations that named no known type when they were read. What is
     /// declared later settles them at the end of [`TypeChecker::check`].
     pub(crate) unresolved_types: std::cell::RefCell<Vec<(String, Span)>>,
@@ -72,10 +94,14 @@ impl TypeChecker {
             declared_functions: std::collections::HashSet::new(),
             abstract_methods: std::collections::HashMap::new(),
             source_methods: std::collections::HashMap::new(),
+            slots: Default::default(),
             function_arities: std::collections::HashMap::new(),
             declaring_project: false,
             job_classes: std::collections::HashSet::new(),
             strict: false,
+            fresh_array: None,
+            returned_keys: Default::default(),
+            non_nil: Default::default(),
             unresolved_types: Default::default(),
             route_helpers: false,
             view: false,
@@ -567,5 +593,127 @@ fn parents_first(classes: &[ClassDecl]) -> Vec<&ClassDecl> {
 impl Default for TypeChecker {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    fn check(source: &str, strict: bool) -> Vec<TypeError> {
+        let tokens = crate::lexer::Scanner::new(source)
+            .scan_tokens()
+            .expect("tokens");
+        let program = crate::parser::Parser::new(tokens).parse().expect("program");
+        let mut checker = TypeChecker::new();
+        if strict {
+            checker.require_annotations();
+        }
+        checker.check(&program).err().unwrap_or_default()
+    }
+
+    fn code(source: &str, expected: &[&str]) {
+        let errors = check(source, true);
+        assert_eq!(
+            errors
+                .iter()
+                .filter_map(TypeError::code)
+                .collect::<Vec<_>>(),
+            expected,
+            "{source}: {errors:?}"
+        );
+        assert_eq!(errors.len(), expected.len());
+    }
+
+    #[test]
+    fn labels_use_declared_slots() {
+        let decl = "def cost(n: Int, label: String = \"x\") -> String\n label\nend\n";
+        for call in [
+            "cost(n: 1)",
+            "cost(label: \"s\", n: 1)",
+            "cost(1, label: \"s\")",
+        ] {
+            code(&format!("{decl}{call}"), &[]);
+        }
+        for call in ["cost(nope: 1)", "cost(label: \"s\")", "cost(1, n: 2)"] {
+            code(&format!("{decl}{call}"), &["E0405"]);
+        }
+        code(&format!("{decl}cost(n: \"x\")"), &["E0401"]);
+        code(&format!("{decl}1 |> cost(label: 2)"), &["E0401"]);
+        code(
+            "class C\n def read(n: Int) -> Int\n n\n end\nend\nc = C.new()\nc.read(n: \"x\")",
+            &["E0401"],
+        );
+    }
+
+    #[test]
+    fn collection_writes_follow_direct_aliases_and_shadowing() {
+        for write in [
+            "a.push(\"x\")",
+            "a.unshift(\"x\")",
+            "a.insert(0, 2, \"x\")",
+            "a.concat([\"x\"])",
+            "a[0] = \"x\"",
+        ] {
+            code(
+                &format!("let xs: Array<Int> = [1]\nlet a = xs\n{write}"),
+                &["E0401"],
+            );
+        }
+        code("let xs: Int[] = [1]\na = xs\na.push(\"x\")", &["E0401"]);
+        code(
+            "let h: Hash<String, Int> = {}\nlet a = h\na[1] = 2",
+            &["E0401"],
+        );
+        code(
+            "let h: Hash<String, Int> = {}\nh[\"a\"] = \"x\"",
+            &["E0401"],
+        );
+        code(
+            "let h = {\"a\": 1}\nh[\"b\"] = \"x\"\nlet a = [1]\na.push(\"x\")",
+            &[],
+        );
+        code(
+            "let a: Int[] = [1]\nif true\n let a = [1]\n a.push(\"x\")\nend\na.push(2)",
+            &[],
+        );
+    }
+
+    #[test]
+    fn strict_literal_lookups_require_proof() {
+        code("let a: String[] = [\"a\"]\nprint(a[3].upcase)", &["E0502"]);
+        code(
+            "let a: String[] = [\"a\"]\na.push(\"b\")\nprint(a[1].upcase)",
+            &[],
+        );
+        let decl = "def cost(row: Hash<String, Int>) -> Int\n row[\"cost\"]\nend\n";
+        code(&format!("{decl}print(cost({{\"amount\": 3}}))"), &["E0406"]);
+        code(&format!("{decl}print(cost({{\"cost\": 3}}))"), &[]);
+        code("let xs: Int[] = [1, \"x\"]", &["E0401"]);
+        code("let xs: Int[] = [1]\nxs.push(2).push(\"x\")", &["E0401"]);
+        code(
+            "let h: Hash<String, Int> = {\"a\": 1, \"b\": \"x\"}",
+            &["E0401"],
+        );
+    }
+
+    #[test]
+    fn strict_guards_and_conditional_tails() {
+        let nullable = "def label(s: String?) -> String\n s.upcase\nend";
+        code(nullable, &["E0406"]);
+        assert!(check(nullable, false).is_empty());
+        code(
+            "def label(s: String?) -> String\n return \"\" if s == nil\n s.upcase\nend",
+            &[],
+        );
+        code(
+            "def label(s: String?) -> String\n if s != nil\n s.upcase\n else\n \"\"\n end\nend",
+            &[],
+        );
+        code("def f(b: Bool) -> Int\n return 1 if b\nend", &["E0401"]);
+        code(
+            "def f(b: Bool) -> Int\n if b\n 1\n else\n \"bad\"\n end\nend",
+            &["E0401"],
+        );
+        code("def f(b: Bool) -> Int?\n return 1 if b\nend", &[]);
     }
 }

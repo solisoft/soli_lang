@@ -1,10 +1,8 @@
-describe("hello-world", fn() {
-    test("app/hello.sl exists", fn() {
-        assert(File.exists("app/hello.sl"))
-    })
+import "./hello.sl"
 
-    test("defines greet", fn() {
-        let src = File.read("app/hello.sl")
-        assert(src.includes?("greet"))
-    })
-})
+describe("greet") do
+  test("greets the given name") do
+    assert_eq(greet("Ada"), "Hello, Ada!")
+    assert_eq(greet("Éva"), "Hello, Éva!")
+  end
+end

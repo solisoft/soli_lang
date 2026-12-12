@@ -112,7 +112,7 @@ impl Level {
             Self::Off => false,
             Self::Loose => matches!(
                 error.code(),
-                Some("E0301" | "E0302" | "E0303" | "E0304" | "E0402" | "E0403")
+                Some("E0301" | "E0302" | "E0303" | "E0304" | "E0402" | "E0403" | "E0405")
             ),
             Self::Standard | Self::Strict => true,
         }
