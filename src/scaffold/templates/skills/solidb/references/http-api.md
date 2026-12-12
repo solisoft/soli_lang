@@ -1081,7 +1081,7 @@ warning in the log. Nothing is repaired.
 
 ## Backups and point-in-time restore
 
-Verified post-3.7.0, `solidb-dump -o latest.jsonl` preserves the previous regular file on export failure. Allow space for both files. Shell redirection to that path can truncate it immediately.
+Verified post-3.7.0, `solidb-dump -o latest.jsonl` preserves the previous regular file on export failure. Allow space for both files. Shell redirection to that path can truncate it immediately. A schema request returning HTTP 503 now fails the export. HTTP 404 is still tolerated for optional schema, rules, foreign-key and counter routes.
 
 Observed 2026-11-17 on a build of `main` after 2.13.0 (throwaway server,
 solistore). The checkpoint (`POST /_api/backup`) exists since 2.x; the log
