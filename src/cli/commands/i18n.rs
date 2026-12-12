@@ -75,6 +75,10 @@ pub fn run_i18n_missing(locale: &str, folder: &str, from: Option<&str>) {
         keys
     };
     let wanted = keys_of(&reference);
+    if wanted.is_empty() {
+        eprintln!("i18n:missing: reference locale '{reference}' has no translation keys");
+        process::exit(64);
+    }
     let present = keys_of(locale);
     if !store.contains_key(locale) && helpers::builtin_catalog_source(locale).is_none() {
         println!(
