@@ -712,6 +712,14 @@ mod contract_tests {
     }
 
     #[test]
+    fn named_calls_follow_function_aliases() {
+        let defs = "def accept(n: Int) -> String\n \"ok\"\nend\ndef other(k: Int) -> String\n \"ok\"\nend\nlet cb = accept\n";
+        code(&format!("{defs}cb(n: \"oops\")"), &["E0401"]);
+        code(&format!("{defs}next_cb = cb\nnext_cb(k: 1)"), &["E0405"]);
+        code(&format!("{defs}cb(n: 1)\ncb = other\ncb(k: 1)"), &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

@@ -183,6 +183,16 @@ impl TypeChecker {
         }
     }
 
+    pub(crate) fn function_source(&self, value: &Expr) -> Option<String> {
+        let ExprKind::Variable(source) = &value.without_parens().kind else {
+            return None;
+        };
+        let key = self.env.function_origin(source);
+        self.function_arities
+            .contains_key(key)
+            .then(|| key.to_owned())
+    }
+
     /// Check assignment expression.
     pub(crate) fn check_assign_expr(
         &mut self,
@@ -250,10 +260,19 @@ impl TypeChecker {
                     ref other => other.clone(),
                 };
                 let alias = self.declared_collection(value);
+                let origin = self.function_source(value);
                 self.env.define(name.clone(), defined_type);
+                if origin.is_some() {
+                    self.env.set_function_origin(name, origin);
+                }
                 self.env.set_collection_alias(name, alias);
                 self.note_constructed_class(name, Some(value));
                 return Ok(value_type);
+            }
+            if matches!(value_type, Type::Function { .. }) || self.env.function_origin(name) != name
+            {
+                let origin = self.function_source(value);
+                self.env.set_function_origin(name, origin);
             }
             self.note_constructed_class(name, Some(value));
             if self.env.is_widenable(name) {

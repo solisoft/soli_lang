@@ -35,6 +35,7 @@ fn static_base() -> &'static BaseTypeEnv {
         let mut env = TypeEnvironment {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
+            function_aliases: vec![HashMap::new()],
             collection_aliases: vec![HashSet::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
@@ -181,6 +182,7 @@ pub struct TypeEnvironment {
     annotated: Vec<HashSet<String>>,
     // Collection contracts follow aliases without turning the alias itself
     // into an annotated binding. Keep them scoped like the variable names.
+    function_aliases: Vec<HashMap<String, String>>,
     collection_aliases: Vec<HashSet<String>>,
     classes: HashMap<String, ClassType>,
     enums: HashMap<String, EnumType>,
@@ -195,6 +197,7 @@ impl TypeEnvironment {
         Self {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
+            function_aliases: vec![HashMap::new()],
             collection_aliases: vec![HashSet::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
@@ -3541,6 +3544,7 @@ impl TypeEnvironment {
     pub fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
         self.annotated.push(HashSet::new());
+        self.function_aliases.push(HashMap::new());
         self.collection_aliases.push(HashSet::new());
     }
 
@@ -3548,7 +3552,26 @@ impl TypeEnvironment {
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
         self.annotated.pop();
+        self.function_aliases.pop();
         self.collection_aliases.pop();
+    }
+
+    pub(crate) fn function_origin<'a>(&'a self, name: &'a str) -> &'a str {
+        self.function_aliases
+            .get(self.binding_depth(name))
+            .and_then(|aliases| aliases.get(name))
+            .map_or(name, String::as_str)
+    }
+
+    pub(crate) fn set_function_origin(&mut self, name: &str, origin: Option<String>) {
+        let depth = self.binding_depth(name);
+        if let Some(aliases) = self.function_aliases.get_mut(depth) {
+            if let Some(key) = origin {
+                aliases.insert(name.to_owned(), key);
+            } else {
+                aliases.remove(name);
+            }
+        }
     }
 
     pub(crate) fn set_collection_alias(&mut self, name: &str, active: bool) {
@@ -3583,6 +3606,9 @@ impl TypeEnvironment {
 
     /// Define a variable in the current scope.
     pub fn define(&mut self, name: String, ty: Type) {
+        if let Some(functions) = self.function_aliases.last_mut() {
+            functions.remove(&name);
+        }
         if let Some(aliases) = self.collection_aliases.last_mut() {
             aliases.remove(&name);
         }
@@ -3597,6 +3623,9 @@ impl TypeEnvironment {
     /// Define a variable whose type was declared (`let x: Int`, a parameter),
     /// which a reassignment must then respect rather than widen.
     pub fn define_annotated(&mut self, name: String, ty: Type) {
+        if let Some(functions) = self.function_aliases.last_mut() {
+            functions.remove(&name);
+        }
         if let Some(aliases) = self.collection_aliases.last_mut() {
             aliases.remove(&name);
         }

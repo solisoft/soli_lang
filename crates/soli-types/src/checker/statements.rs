@@ -221,6 +221,9 @@ impl TypeChecker {
                     (None, None) => Type::Unknown,
                 };
 
+                let origin = initializer
+                    .as_ref()
+                    .and_then(|init| self.function_source(init));
                 if type_annotation.is_some() {
                     self.env.define_annotated(name.clone(), var_type);
                 } else {
@@ -229,6 +232,9 @@ impl TypeChecker {
                         .is_some_and(|init| self.declared_collection(init));
                     self.env.define(name.clone(), var_type);
                     self.env.set_collection_alias(name, alias);
+                }
+                if origin.is_some() {
+                    self.env.set_function_origin(name, origin);
                 }
                 if type_annotation.is_none() {
                     self.note_constructed_class(name, initializer.as_ref());
