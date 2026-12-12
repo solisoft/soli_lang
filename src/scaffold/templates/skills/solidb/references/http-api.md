@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- Document writes check the JSON schema and field rules of the logical collection. A strict schema rejects missing required fields with HTTP 400. Updating or removing a rule affects subsequent writes on that node.
+
 - Creating a unique secondary index on multiple shards returns HTTP 501. Expanding a collection with a unique secondary index to multiple shards returns 409. Existing per-shard indexes do not guarantee global uniqueness. Check duplicates before migrating to a single shard.
 
 - A document record requires a doc object and a columnar_row record requires a row object. Missing or invalid payloads stop restoration even with --allow-skipped. Earlier batches can remain in place.
