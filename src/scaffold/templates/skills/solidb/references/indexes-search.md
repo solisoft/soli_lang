@@ -13,7 +13,7 @@ sdb_api POST /_api/database/mydb/index/people '{"name":"idx_city_age","fields":[
 ```
 
 - Types accepted: `persistent` (aliases `skiplist`, `btree`), `hash`,
-  `fulltext`, `bloom`, `cuckoo`. `geo`, `vector` and `ttl` have their own
+  `fulltext`, `bloom`, `cuckoo`, `trigram`, `multikey` and `nonempty` (last two since 3.8). `geo`, `vector` and `ttl` have their own
   endpoints (`"type":"geo"` here → `400 Unknown index type: geo`).
 - A unique violation — from SDBQL `INSERT` or the document endpoint — is
   `400 InvalidDocument`: `Unique constraint violated: fields '["email"]' with
@@ -314,3 +314,11 @@ by the name **`idx_<field>`** — `Doc.similar(vec, "emb", 2)` called
 `POST /vector/docs/idx_emb/search` and failed with
 `Vector Index 'idx_emb' not found` against an index named otherwise. See
 orm-mapping.md for what `Model.search` / `near` / `within` send.
+
+## Array membership and nonempty fields (3.8 development, verified locally)
+
+POST to `/_api/database/{db}/index/indicators` after upgrading all nodes.
+Use one field or an equality prefix and one field, sparse and non-unique.
+- `{"name":"by_metric","type":"multikey","fields":["customer_id","metric_ids"]}` serves `i.customer_id == @c AND @metric IN i.metric_ids`. Duplicate scalar elements yield one match per document.
+- `{"name":"linked","type":"nonempty","fields":["customer_id","measure_ids"]}` serves `i.customer_id == @c AND LENGTH(i.measure_ids) > 0`. The partial predicate is fixed.
+- Prefixes beyond 256 string bytes, null, complex values or numeric magnitudes at least 2^53 fall back to another read.
