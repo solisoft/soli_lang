@@ -15,6 +15,7 @@
 - **Nullable aliases.** Strict mode keeps nullable results in inferred variables and follows combined guards into conditional branches.
 - **Function aliases.** Named arguments through local function aliases use the original parameter names and types.
 - **Query guard evaluation.** The `unless-guard` probe checks both a missing query and a nonempty `q`. An unconditional early return fails.
+- **Streaming evaluation.** The `llm-stream` grader runs `ask` with an empty request and a local SSE stand-in. The action must reach `llm_stream` on the supplied emitter.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

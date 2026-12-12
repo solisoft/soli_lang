@@ -175,6 +175,15 @@ class Grading(unittest.TestCase):
             path.write_text(path.read_text().replace('unless params["q"]', 'unless params["q"] == nil'))
         self.grade("unless-guard", inactive, "failed")
 
+    def test_unreachable_stream(self):
+        self.grade("llm-stream", lambda app: add_action(app, """  def ask(req)
+    sse(req) do |out|
+      if false
+        out.llm_stream("Short", "Hello")
+      end
+    end
+  end"""), "failed")
+
     def test_stream_braces_and_block_binding(self):
         for receiver, verdict in [("sink", "passed"), ("req", "failed")]:
             self.grade("llm-stream", lambda app: add_action(app, '  def ask(req)\n    sse(req) { |sink| '
