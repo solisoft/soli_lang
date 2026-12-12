@@ -47,6 +47,7 @@
 - **Nullable collections.** Nullable arrays and hashes accept nil while enforcing their declared entry types on non-nil values.
 - **Conditional expressions.** Assignments and calls with declared types check each ternary branch before mixed values can widen to `Any`.
 - **Nil fallback expressions.** Typed destinations check both the non-nil value and the fallback of `??`.
+- **Collection argument diagnostics.** A uniform literal passed to a method reports the full expected and actual collection types. Mixed literals still identify the incompatible entry.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

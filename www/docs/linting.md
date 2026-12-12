@@ -545,6 +545,8 @@ Both alternatives in `let xs: Int[] = flag ? [1] : [2, "x"]` must satisfy `Int[]
 
 In `let count: Int = value ?? 0`, a nil left operand selects zero. A string on the left still fails the type check.
 
+For `[[1], [2]].union([1])`, the diagnostic compares `Int[][]` with `Int[]` and points to the argument. Mixed literals are checked entry by entry.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report

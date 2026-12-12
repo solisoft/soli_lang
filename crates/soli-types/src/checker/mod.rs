@@ -794,6 +794,20 @@ mod contract_tests {
     }
 
     #[test]
+    fn diagnostics_show_the_whole_homogeneous_argument() {
+        let errors = check("[[1], [2]].union([1])", true);
+        assert!(
+            errors[0]
+                .to_string()
+                .contains("expected Int[][], found Int[]"),
+            "{errors:?}"
+        );
+        let errors = check("{\"a\": [1]}.merge({\"b\": 1})", true);
+        assert!(errors[0].to_string().contains("Hash"), "{errors:?}");
+        code("let x: Int[][] = []\nx.push([1, \"bad\"])", &["E0401"]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,
