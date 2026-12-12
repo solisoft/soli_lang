@@ -31,12 +31,26 @@ lax=0
 total=0
 lax_list=""
 
+# Keep the VM exit status. Piping through head would turn a failed
+# invocation (including a missing executable) into a successful probe.
+probe() {
+  output=$("$S" --vm "$@" 2>&1)
+  status=$?
+  if (( status != 0 && status != 70 )); then
+    printf 'Soli probe failed (exit %s): %s\n' "$status" "$output" >&2
+    exit 2
+  fi
+  first=${output%%$'\n'*}
+}
+
 while IFS= read -r expr; do
   [ -z "$expr" ] && continue
   total=$((total + 1))
 
   # Only interested in calls the checker turns away...
-  tc=$("$S" --vm -e "print($expr)" 2>&1 | head -1)
+  probe -e "print($expr)"
+  (( status == 70 )) || continue
+  tc=$first
   case "$tc" in *"Type error"*) ;; *) continue ;; esac
 
   # ...but not on a type mismatch. The corpus is generated with stand-in
@@ -46,15 +60,16 @@ while IFS= read -r expr; do
   case "$tc" in *"Type mismatch"*) continue ;; esac
 
   # ...that the runtime nonetheless runs.
-  rt=$("$S" --vm --no-type-check -e "print($expr)" 2>&1 | head -1)
-  case "$rt" in *Error*) continue ;; esac
+  probe --no-type-check -e "print($expr)"
+  (( status == 0 )) || continue
+  rt=$first
 
   # Drop the final argument and see whether the answer moves. If it does not,
   # the argument was never used.
   stripped=$(printf '%s' "$expr" | sed -E 's/, *[^,()]+\)$/)/; t; s/\([^()]+\)$/()/')
   if [ "$stripped" != "$expr" ]; then
-    base=$("$S" --vm --no-type-check -e "print($stripped)" 2>&1 | head -1)
-    if [ "$base" = "$rt" ]; then
+    probe --no-type-check -e "print($stripped)"
+    if (( status == 0 )) && [ "$first" = "$rt" ]; then
       lax=$((lax + 1))
       lax_list="$lax_list  $expr\n"
       continue
@@ -68,7 +83,7 @@ done
 echo "--- $checker checker-too-narrow (actionable), $lax runtime-lax, out of $total probed ---"
 if [ "$lax" -gt 0 ]; then
   echo "runtime-lax (checker is right; the runtime silently ignores the extra argument):"
-  printf "$lax_list" | sort -u | head -40
+  printf '%b' "$lax_list" | sort -u | head -40
 fi
 # Run without its corpus on stdin, it checked nothing: that is not a pass.
 if [ "$total" -eq 0 ]; then

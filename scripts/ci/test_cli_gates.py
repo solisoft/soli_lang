@@ -1,4 +1,4 @@
-"""Exercise the examples gate against the release binary, as CI does."""
+"""Exercise the CLI gates against the release binary, as CI does."""
 
 import os
 from pathlib import Path
@@ -43,6 +43,24 @@ class Examples(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("1 example(s) parsed, 1 broken", result.stdout)
+
+
+class ArityScan(unittest.TestCase):
+    def scan(self, binary, source):
+        return subprocess.run(
+            ["bash", ROOT / "bench/engine-parity/checkscan.sh"],
+            env=dict(os.environ, SOLI=str(binary)), input=source,
+            capture_output=True, text=True, timeout=30,
+        )
+
+    def test_missing_checker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = self.scan(Path(directory) / "missing", "1\n")
+        self.assertEqual(result.returncode, 2, result)
+
+    def test_normal_runtime_error(self):
+        result = self.scan(SOLI, "1 / 0\n")
+        self.assertEqual(result.returncode, 0, result)
 
 
 if __name__ == "__main__":

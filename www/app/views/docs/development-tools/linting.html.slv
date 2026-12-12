@@ -630,6 +630,7 @@ end</code></pre>
 
     <p class="text-gray-400 mb-4">The repository’s <code class="text-cyan-400">scripts/check-examples.sh</code> checks the syntax of shipped examples, including paths containing whitespace.</p>
     <p class="text-gray-400 mb-4">The example check exits 1 on syntax errors and 2 when no file was checked or the checker could not run. Type errors alone do not fail this syntax check.</p>
+    <p class="text-gray-400 mb-4">The repository’s <code class="text-cyan-400">bench/engine-parity/checkscan.sh</code> compares type checking with runtime arity. Exit 2 means the scan could not run correctly.</p>
             <h3 class="text-lg font-semibold text-white mt-8 mb-3">Where it answers <code class="text-amber-400">Any</code> on purpose</h3>
             <p class="text-gray-400">
                 Annotations are optional in Soli, and the checker treats a missing one as unknown rather than as a claim. Four cases where it therefore says nothing rather than something wrong:
