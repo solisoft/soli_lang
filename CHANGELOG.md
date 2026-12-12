@@ -25,6 +25,7 @@
 - **Locale comparison.** `soli i18n:missing` rejects an unknown or empty reference locale instead of reporting success for zero keys.
 - **Invalid locale files.** `soli i18n:missing` exits with an error when a catalog cannot be loaded, even if built-in translations cover all keys.
 - **Geographic bounds.** `Geo.bounding_box` accounts for spherical curvature and keeps nearby points across the date line or a pole.
+- **Engine help.** `soli --help` now identifies the VM as the default and describes `--tree` as a legacy option.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

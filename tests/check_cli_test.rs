@@ -431,3 +431,15 @@ fn a_route_helper_is_known_in_an_application() {
     let (ok, text) = check(dir.path(), "app");
     assert!(ok, "{text}");
 }
+
+#[test]
+fn help_does_not_advertise_the_removed_engine() {
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&output.stderr);
+    assert!(help.contains("soli test --engine vm"));
+    assert!(help.contains("Legacy flag, warns and uses the bytecode VM"));
+    assert!(!help.contains("instead of the VM"));
+}

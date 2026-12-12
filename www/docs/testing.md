@@ -538,6 +538,8 @@ N did not run.
 
 ## Choosing the Engine
 
+Use `--vm` for scripts or `--engine vm` for tests to select the default explicitly. The legacy `--tree` flag prints a warning and runs on the same VM.
+
 Specs run on the bytecode VM, the engine `soli serve` uses in development and production: the
 app's files, each spec file and the `before_each`, `test` and `after_each` blocks. The
 tree-walking interpreter was removed in 3.2; `--engine tree` says so and runs on the VM.
