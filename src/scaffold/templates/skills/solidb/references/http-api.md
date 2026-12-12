@@ -897,6 +897,9 @@ or earlier: the routes answer 404.
 | `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed"}` |
 | `POST …/transaction/{tx_id}/rollback` | | `{"id","status":"aborted"}` |
 
+- Verified post-3.7.0 on shared keyspaces, dropping and recreating a
+  collection after staging an insert makes commit return HTTP 409. The
+  replacement stays empty. Check its identity before retrying.
 - Verified post-3.7.0, `POST …/sql` honors `X-Transaction-ID`. A rollback
   discards a pending SQL insert. A document GET with the same header can
   read a pending document. A malformed ID returns HTTP 400.
