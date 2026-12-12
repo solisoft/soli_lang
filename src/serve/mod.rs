@@ -524,6 +524,21 @@ pub(crate) fn header_str<'a>(headers: &'a hyper::header::HeaderMap, name: &str) 
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
+/// List-valued headers may arrive in several fields. Borrow the common
+/// single-line case, joining only when there are additional values.
+fn if_none_match_list(headers: &hyper::HeaderMap) -> Option<Cow<'_, str>> {
+    let mut fields = headers
+        .get_all("if-none-match")
+        .iter()
+        .filter_map(|v| v.to_str().ok());
+    let mut value = Cow::Borrowed(fields.next()?);
+    for field in fields {
+        value.to_mut().push(',');
+        value.to_mut().push_str(field);
+    }
+    Some(value)
+}
+
 /// Response data from interpreter thread
 #[derive(Clone, Debug)]
 pub(crate) struct ResponseData {
@@ -2618,13 +2633,9 @@ async fn handle_hyper_request(
 
     // The built-in LiveView client. Before the same-origin gate, where it has
     // always been. See `framework_assets`.
-    if let Some(response) = framework_assets::live_client(
-        &path,
-        &method,
-        req.headers()
-            .get("if-none-match")
-            .and_then(|v| v.to_str().ok()),
-    ) {
+    if let Some(response) =
+        framework_assets::live_client(&path, &method, if_none_match_list(req.headers()).as_deref())
+    {
         return Ok(response);
     }
 
@@ -2699,9 +2710,7 @@ async fn handle_hyper_request(
     if let Some(response) = framework_assets::bundled(
         &path,
         &method,
-        req.headers()
-            .get("if-none-match")
-            .and_then(|v| v.to_str().ok()),
+        if_none_match_list(req.headers()).as_deref(),
         raw_query.as_deref(),
     ) {
         return Ok(response);
@@ -2873,7 +2882,7 @@ async fn handle_hyper_request(
             usage::record_cache_hit(request_start, slot, kept.status);
         }
         let headers = req.headers();
-        let if_none_match = header_str(headers, "if-none-match").map(str::to_owned);
+        let if_none_match = if_none_match_list(headers);
         let is_prefetch = prefetch::is_prefetch_request(|name| header_str(headers, name));
         let accepts_gzip = compression::settings().is_some()
             && header_str(headers, "accept-encoding").is_some_and(compression::accepts_gzip);

@@ -408,15 +408,15 @@ fn serve_static(file_path: &Path, headers: &HeaderMap, dev_mode: bool) -> Respon
         .ok();
 
     if let Some(etag) = &etag {
-        if let Some(client) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-            if client == etag || client == format!("W/{}", etag) {
-                return finish_response(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header("ETag", etag),
-                    Bytes::new(),
-                );
-            }
+        if crate::serve::if_none_match_list(headers)
+            .is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(&v, etag))
+        {
+            return finish_response(
+                Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header("ETag", etag),
+                Bytes::new(),
+            );
         }
     }
 

@@ -354,6 +354,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
         </div>
     <p class="text-gray-400 mb-4">Automatic ETag revalidation applies to buffered 200 responses for GET and HEAD outside development mode. Other methods and statuses keep the controller’s response.</p>
     <p class="text-gray-400 mb-4">When revalidating a compressed response, a 304 carries the same weak ETag as the corresponding 200. A client requesting the original uncompressed representation keeps its original validator.</p>
+    <p class="text-gray-400 mb-4">A client can send several validators in <code class="text-cyan-400">If-None-Match</code>. A match with any listed tag, including a weak one, revalidates the cached response. The wildcard <code class="text-cyan-400">*</code> matches any current tag.</p>
         <p class="text-gray-400 mb-4">
             What is compressed: a reply to a client whose <code>Accept-Encoding</code> takes gzip (q-values honoured, <code>*</code> included), with a body of at least <code>SOLI_COMPRESS_MIN_BYTES</code>, a text-like type (<code>text/*</code> except <code>text/event-stream</code>, JSON, JavaScript, XML, <code>*+json</code>, <code>*+xml</code>, SVG, wasm, icons, TrueType/OpenType), no <code>Content-Encoding</code> yet and no <code>Cache-Control: no-transform</code>. Never a <code>HEAD</code>, a 1xx, 204, 206 or 304, a streamed response or a SoliDB blob.
         </p>

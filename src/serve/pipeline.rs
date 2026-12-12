@@ -92,9 +92,11 @@ pub(super) async fn intake(
     // short-circuit to 304 when the controller's rendered ETag matches the
     // browser's cached copy. Read here because `headers` is about to become
     // the worker's.
-    let if_none_match = header_str(&headers, "if-none-match")
-        .filter(|_| matches!(method.as_ref(), "GET" | "HEAD"))
-        .map(str::to_owned);
+    let if_none_match = if matches!(method.as_ref(), "GET" | "HEAD") {
+        super::if_none_match_list(&headers).map(Cow::into_owned)
+    } else {
+        None
+    };
 
     // Is this a browser speculative prefetch (hover-preload)? If so `assemble`
     // relaxes the HTML `Cache-Control` so the eventual click reuses the
@@ -731,10 +733,7 @@ pub(super) fn assemble(
                     None
                 }
             }) {
-                fn strip_weak(s: &str) -> &str {
-                    s.trim_start_matches("W/").trim()
-                }
-                if strip_weak(client_etag) == strip_weak(server_etag) {
+                if super::blob_stream::if_none_match_hits(client_etag, server_etag) {
                     let mut b304 = Response::builder()
                         .status(StatusCode::NOT_MODIFIED)
                         .header("Server", "soliMVC");
@@ -1368,6 +1367,25 @@ mod tests {
         );
         assert!(header_of(&response, "content-type").is_none());
         assert_eq!(body_of(response).await, "");
+    }
+
+    #[test]
+    fn revalidation_checks_all_validator_lines_and_quoted_commas() {
+        let mut headers = hyper::HeaderMap::new();
+        headers.append("if-none-match", "\"stale\"".parse().unwrap());
+        headers.append("if-none-match", "W/\"a,b\"".parse().unwrap());
+        let validators = crate::serve::if_none_match_list(&headers);
+        for client in [validators.as_deref(), Some("*")] {
+            let response = assemble(
+                buffered(200, &[("ETag", "\"a,b\"")], "body"),
+                client,
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        }
     }
 
     #[test]

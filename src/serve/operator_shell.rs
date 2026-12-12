@@ -46,7 +46,7 @@ fn asset(
 ) -> Response<ResponseBody> {
     let etag = format!("\"{:x}\"", fnv1a_64(body.as_bytes()));
 
-    if if_none_match.is_some_and(|client| client == etag || client == format!("W/{etag}")) {
+    if if_none_match.is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(v, &etag)) {
         return finish_response(
             Response::builder()
                 .status(StatusCode::NOT_MODIFIED)

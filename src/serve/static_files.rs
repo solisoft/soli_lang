@@ -266,16 +266,16 @@ fn respond(
     // Conditional GET: 304 short-circuit on a matching ETag, before any read.
     // The weak form is accepted because a proxy in front may have weakened it.
     if let Some(etag) = etag {
-        if let Some(client_etag) = headers.get("if-none-match").and_then(|v| v.to_str().ok()) {
-            if client_etag == etag || client_etag == format!("W/{}", etag) {
-                return finish_response(
-                    Response::builder()
-                        .status(StatusCode::NOT_MODIFIED)
-                        .header("ETag", etag)
-                        .header("Cache-Control", cache_control),
-                    Bytes::new(),
-                );
-            }
+        if crate::serve::if_none_match_list(headers)
+            .is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(&v, etag))
+        {
+            return finish_response(
+                Response::builder()
+                    .status(StatusCode::NOT_MODIFIED)
+                    .header("ETag", etag)
+                    .header("Cache-Control", cache_control),
+                Bytes::new(),
+            );
         }
     }
 

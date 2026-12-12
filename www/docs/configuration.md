@@ -416,6 +416,8 @@ Automatic ETag revalidation applies to buffered 200 responses for GET and HEAD o
 
 When revalidating a compressed response, a 304 carries the same weak ETag as the corresponding 200. A client requesting the original uncompressed representation keeps its original validator.
 
+A client can send several validators in `If-None-Match`. A match with any listed tag, including a weak one, revalidates the cached response. The wildcard `*` matches any current tag.
+
 What is compressed: a reply to a client whose `Accept-Encoding` takes gzip
 (q-values honoured, `*` included), with a body of at least
 `SOLI_COMPRESS_MIN_BYTES`, a text-like type (`text/*` except
