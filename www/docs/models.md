@@ -749,6 +749,8 @@ Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.simil
 
 String filters share a bind map. Use distinct names such as `@min` and `@max` for different values across chained `where` and `having` calls. Repeating a name with the same value is allowed.
 
+Relation filters share binds with the parent query. Use distinct names such as `@author` and `@editor` for different values, even when filtering different models.
+
 On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
