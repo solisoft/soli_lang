@@ -26,6 +26,18 @@ class Examples(unittest.TestCase):
             capture_output=True, text=True, timeout=30,
         )
 
+    def test_empty_corpus(self):
+        self.assertEqual(self.check().returncode, 2)
+
+    def test_missing_checker(self):
+        (self.examples / "valid.sl").write_text("print(1)")
+        self.assertEqual(self.check(self.root / "missing").returncode, 2)
+
+    def test_type_errors_are_outside_the_syntax_gate(self):
+        (self.examples / "typed.sl").write_text('let x: Int = "bad"')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result)
+
     def test_whitespace_in_path(self):
         (self.examples / "broken file.sl").write_text("let x = (")
         result = self.check()
