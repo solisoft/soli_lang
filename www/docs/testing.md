@@ -576,6 +576,8 @@ The `summary` in `coverage/coverage.json` includes `test_count`, `passed_count`,
 
 Paths containing characters such as `&` and double quotes remain readable by XML tools in `coverage/cobertura.xml`.
 
+Read XML files at `coverage/packages/package/classes/class`. Each class contains an empty method list and line hit counts.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

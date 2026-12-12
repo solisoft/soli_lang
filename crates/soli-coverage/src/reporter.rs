@@ -561,7 +561,8 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                     .unwrap_or_default()
                     .to_string_lossy();
                 classes.push_str(&format!(
-                    r#"    <class name="{}" filename="{}" line-rate="{:.3}" branch-rate="{:.3}">
+                    r#"    <class name="{}" filename="{}" line-rate="{:.3}" branch-rate="{:.3}" complexity="0">
+        <methods/>
         <lines>
 "#,
                     escape_html(&file_name),
@@ -582,8 +583,10 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             }
 
             packages.push_str(&format!(
-                r#"  <package name="{}" line-rate="{:.3}" branch-rate="{:.3}">
+                r#"  <package name="{}" line-rate="{:.3}" branch-rate="{:.3}" complexity="0">
+    <classes>
 {}
+    </classes>
   </package>
 "#,
                 escape_html(&dir_path),
@@ -779,5 +782,19 @@ mod report_tests {
         assert!(xml.contains(
             r#"class name="&quot;test&quot;.sl" filename="a&amp;b/&quot;test&quot;.sl""#
         ));
+    }
+
+    #[test]
+    fn xml_groups_files_under_classes() {
+        let mut coverage = AggregatedCoverage::new();
+        let path = PathBuf::from("app/test.sl");
+        coverage
+            .file_coverages
+            .insert(path.clone(), FileCoverage::new(path));
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        let compact = xml.split_whitespace().collect::<String>();
+        assert!(compact.contains("><classes><classname="));
+        assert!(compact.contains("><methods/><lines>"));
+        assert!(compact.contains("</class></classes></package>"));
     }
 }
