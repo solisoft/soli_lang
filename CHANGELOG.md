@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Production view timings.** `SOLI_LOG=timing` and `SOLI_SLOW_REQUEST_MS` keep per-template timings without inserting dev overlay comments into production HTML.
+
 ## [3.4.1] - 2026-12-12
 
 ### Background jobs

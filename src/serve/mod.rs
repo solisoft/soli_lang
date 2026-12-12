@@ -1999,7 +1999,7 @@ fn worker_loop(
     // Phase timers (middleware/view) for the render-breakdown panel.
     phase_log::set_enabled(dev_mode || log_channels.collect_timing());
     middleware_log::set_enabled(dev_mode || log_channels.collect_timing());
-    view_log::set_enabled(dev_mode || log_channels.collect_timing());
+    view_log::configure(dev_mode, log_channels.collect_timing());
     // Span tree: always on in --dev (flamegraph). Also on when OpenTelemetry
     // is enabled so production can export the same hierarchy over OTLP.
     span_log::set_enabled(dev_mode || otel::enabled());

@@ -223,6 +223,8 @@ scrubbed of secret-bearing values before they reach the log.
 
 ### Slow-request logging (`SOLI_SLOW_REQUEST_MS`)
 
+Only `--dev` adds HTML markers for the view overlay. Production timing records views, layouts and partials without changing their output, even when slow-request logging is enabled.
+
 `SOLI_LOG=all` prints a block for every request — too noisy to leave on in
 production. `SOLI_SLOW_REQUEST_MS` instead emits the full detail block only
 for requests whose total time (queue wait + handler) crosses the threshold,

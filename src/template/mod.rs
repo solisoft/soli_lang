@@ -501,7 +501,7 @@ impl TemplateCache {
         // hover overlay can find this template's region in the page. Only
         // wraps the inner view (not the layout that wraps it later).
         let mut content = if let Some(id) = view_id {
-            wrap_dev_marker("view", id, template_name, &content)
+            wrap_dev_marker("view", id, template_name, content)
         } else {
             content
         };
@@ -717,7 +717,7 @@ impl TemplateCache {
             content
         };
         let result = if let Some(id) = view_id {
-            wrap_dev_marker(marker, id, name, &result)
+            wrap_dev_marker(marker, id, name, result)
         } else {
             result
         };
@@ -875,7 +875,7 @@ impl TemplateCache {
         };
 
         let result = match (result, view_id) {
-            (Ok(html), Some(id)) => Ok(wrap_dev_marker("layout", id, layout_key, &html)),
+            (Ok(html), Some(id)) => Ok(wrap_dev_marker("layout", id, layout_key, html)),
             (other, _) => other,
         };
 
@@ -1352,18 +1352,17 @@ pub fn without_dev_markers<T>(f: impl FnOnce() -> T) -> T {
 }
 
 /// Wrap rendered template output in HTML comment markers used by the dev
-/// bar's hover overlay. Only emitted when `view_log` is enabled (i.e.
-/// dev mode); production HTML is unchanged.
+/// bar's hover overlay. Production timing keeps the original buffer.
 ///
 /// `kind` is `"view"`, `"partial"`, or `"layout"`. `id` matches the
 /// id stored alongside the entry in `view_log`, which the dev bar emits
 /// as `data-solidev-view-idx` on the matching sub-row.
-fn wrap_dev_marker(kind: &str, id: u32, name: &str, body: &str) -> String {
+fn wrap_dev_marker(kind: &str, id: u32, name: &str, body: String) -> String {
     // Some rendered output leaves the process — mailer bodies above all. Dev
     // instrumentation has no business in an email, so a suppressed render emits
     // the body verbatim (view_log still records the timing either way).
-    if SUPPRESS_DEV_MARKERS.with(std::cell::Cell::get) {
-        return body.to_string();
+    if !crate::serve::view_log::dev_markers() || SUPPRESS_DEV_MARKERS.get() {
+        return body;
     }
     // Sanitize the template name for inclusion inside an HTML comment:
     // strip `--` (which would terminate the comment early) and any
@@ -1381,7 +1380,7 @@ fn wrap_dev_marker(kind: &str, id: u32, name: &str, body: &str) -> String {
     out.push_str(" name=");
     out.push_str(&safe_name);
     out.push_str("-->");
-    out.push_str(body);
+    out.push_str(&body);
     out.push_str("<!--solidev:");
     out.push_str(kind);
     out.push_str(":end id=");
@@ -2285,6 +2284,33 @@ mod tests {
 
         crate::serve::view_log::set_enabled(false);
         crate::serve::view_log::clear();
+    }
+
+    #[test]
+    fn production_timing_preserves_html_and_records_nested_views() -> std::io::Result<()> {
+        use crate::serve::view_log;
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir(root.join("layouts"))?;
+        fs::write(
+            root.join("layouts/application.html.slv"),
+            "<main><%= yield %></main>",
+        )?;
+        fs::write(root.join("show.html.slv"), "A<%= render 'card' %>")?;
+        fs::write(root.join("_card.html.slv"), "B")?;
+        let cache = TemplateCache::new(root);
+        view_log::clear();
+        view_log::configure(false, true);
+        let html = cache
+            .render("show", &Value::Null, Some(Some("application")))
+            .unwrap();
+        let log = view_log::snapshot();
+        view_log::set_enabled(false);
+        view_log::clear();
+        assert_eq!(html, "<main>AB</main>");
+        assert_eq!(log.len(), 3);
+        assert!(log.iter().any(|entry| entry.1.is_some()));
+        Ok(())
     }
 
     #[test]

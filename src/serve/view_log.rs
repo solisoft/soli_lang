@@ -7,8 +7,7 @@
 //! down per template (name + duration), so this module captures one entry
 //! per render call instead of a single rolling sum.
 //!
-//! Mirrors `middleware_log` in shape: thread-local Vec, gated on an
-//! `ENABLED` atomic so production has zero cost.
+//! Production logging can collect timings without the dev overlay.
 //!
 //! Note: nested calls (partials inside layouts inside the main view) each
 //! record their own entry. Their durations therefore overlap and will
@@ -16,7 +15,7 @@
 //! sub-rows are a flat list of *what was rendered*, not a partition.
 //!
 //! Each render also gets a stable per-request `id` (assigned at *start*
-//! of render via `next_id`). The template engine wraps the rendered
+//! of render via `next_id`). In dev mode the template engine wraps the rendered
 //! output in `<!--solidev:KIND:start id=ID …-->` HTML comments using
 //! that same id; the dev bar emits `data-solidev-view-idx="ID"` on the
 //! corresponding sub-row. The hover-overlay JS pairs them up to outline
@@ -40,6 +39,7 @@ thread_local! {
     // sets its own gate at startup (see `serve::mod::set_enabled`), and
     // unit tests that flip the flag on their test thread don't leak the
     // setting into parallel tests running on other threads.
+    static DEV_MARKERS: Cell<bool> = const { Cell::new(false) };
     static ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -53,7 +53,16 @@ crate::request_local! {
 }
 
 pub fn set_enabled(enabled: bool) {
-    ENABLED.with(|e| e.set(enabled));
+    configure(enabled, false);
+}
+
+pub(crate) fn configure(dev: bool, timing: bool) {
+    DEV_MARKERS.set(dev);
+    ENABLED.set(dev || timing);
+}
+
+pub(crate) fn dev_markers() -> bool {
+    DEV_MARKERS.get()
 }
 
 #[inline]
