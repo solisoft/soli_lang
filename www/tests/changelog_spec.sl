@@ -16,8 +16,15 @@ describe("Unreleased changelog") do
     end
   end
 
-  test("each entry links to an existing documentation section") do
-    entries = _unreleased_section().split("<li>")
+  test("the newest entries link to existing documentation sections") do
+    section = _unreleased_section()
+    # On release day the entries just moved to the first tagged version.
+    unless section.includes?("<li>")
+      source = File.read("app/views/docs/getting-started/changelog.html.slv")
+      section = source.split("    <section id=\"v")[1].split("</section>")[0]
+    end
+    entries = section.split("<li>")
+    assert(entries.length > 1)
     entries.slice(1, entries.length).each do |entry|
       links = entry.split("</li>")[0].split("href=\"/docs/")
       assert(links.length > 1)
