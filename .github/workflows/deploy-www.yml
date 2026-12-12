@@ -22,6 +22,7 @@ on:
     paths:
       - 'www/**'
       - '.github/workflows/deploy-www.yml'
+      - 'scripts/ci/verify-site-release.sh'
   workflow_dispatch:
 
 # Two pushes close together must not interleave halfway through an rsync, and a
@@ -54,12 +55,20 @@ jobs:
       # knows `latest`.
       - name: Install the pinned soli
         working-directory: .
+        env:
+          SOLI_RELEASE_PUBKEY: ${{ vars.SOLI_RELEASE_PUBKEY }}
+          SOLI_WWW_ARCHIVE_PIN: ${{ vars.SOLI_WWW_ARCHIVE_PIN }}
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/solisoft/soli_lang/releases/download/v$SOLI_VERSION/soli-linux-amd64.tar.gz" \
-            -o "$tmp/pkg.tar.gz"
-          tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
+          archive=soli-linux-amd64.tar.gz
+          url="https://github.com/solisoft/soli_lang/releases/download/v$SOLI_VERSION/$archive"
+          curl -fsSL "$url" -o "$tmp/$archive"
+          if [[ -n "$SOLI_RELEASE_PUBKEY" ]]; then
+            curl -fsSL "$url.sig" -o "$tmp/$archive.sig"
+          fi
+          bash scripts/ci/verify-site-release.sh "$tmp"
+          tar -xzf "$tmp/$archive" -C "$tmp"
           sudo install -m 0755 "$(find "$tmp" -type f -name soli -perm -u+x | head -1)" /usr/local/bin/soli
           rm -rf "$tmp"
           got="$(soli --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"

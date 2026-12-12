@@ -1,0 +1,58 @@
+"""Local deployment checks. No external accounts or release credentials."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+WWW = (ROOT / ".github/workflows/deploy-www.yml").read_text()
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name)
+        self.archive = self.directory / "soli-linux-amd64.tar.gz"
+        self.archive.write_bytes(b"fixture")
+        self.digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+
+    def verify(self, key="", pin=""):
+        return subprocess.run(
+            ["bash", ROOT / "scripts/ci/verify-site-release.sh", self.directory],
+            env=dict(os.environ, SOLI_VERSION="1.2.3", SOLI_RELEASE_PUBKEY=key,
+                     SOLI_WWW_ARCHIVE_PIN=pin),
+            capture_output=True, timeout=10,
+        ).returncode
+
+    def test_pinned_legacy_archive(self):
+        self.assertNotEqual(self.verify(), 0)
+        self.assertNotEqual(self.verify(pin="v1.2.2:" + self.digest), 0)
+        self.assertEqual(self.verify(pin="v1.2.3:" + self.digest), 0)
+
+    def test_signature_is_mandatory_when_configured(self):
+        def openssl(*args, data=b""):
+            return subprocess.check_output(["openssl", *args], input=data, timeout=10)
+
+        key = self.directory / "private"
+        openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                "-out", key)
+        public = openssl("pkey", "-in", key, "-pubout", "-outform", "DER")
+        point = base64.b64encode(public[-65:]).decode()
+        self.assertNotEqual(self.verify(point, "v1.2.3:" + self.digest), 0)
+        statement = f"v1.2.3\n{self.archive.name}\n{self.digest}\n".encode()
+        sig = openssl("dgst", "-sha256", "-sign", key, data=statement)
+        self.archive.with_suffix(".gz.sig").write_bytes(base64.b64encode(sig))
+        self.assertEqual(self.verify(point), 0)
+        self.archive.write_bytes(b"changed")
+        self.assertNotEqual(self.verify(point), 0)
+
+    def test_verify_before_extracting(self):
+        self.assertLess(WWW.index("bash scripts/ci/verify-site-release.sh"), WWW.index("tar -xzf"))
+
+
+if __name__ == "__main__":
+    unittest.main()

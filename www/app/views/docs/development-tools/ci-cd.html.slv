@@ -34,6 +34,9 @@
     </div>
     <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-8">
         <pre data-filename="Workflow step"><code class="language-yaml text-sm">- name: Install soli and SoliDB
+  env:
+    SOLI_SHA256: ${{ vars.SOLI_SHA256 }}
+    SOLIDB_SHA256: ${{ vars.SOLIDB_SHA256 }}
   run: |
     set -euo pipefail
     fetch() {
@@ -41,17 +44,19 @@
       tmp="$(mktemp -d)"
       curl -fsSL "https://github.com/$repo/releases/download/v$want/$name-linux-amd64.tar.gz" \
         -o "$tmp/pkg.tar.gz"
+      [[ "$4" =~ ^[a-f0-9]{64}$ ]]
+      printf '%s  %s\n' "$4" "$tmp/pkg.tar.gz" | sha256sum --check -
       tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
       sudo install -m 0755 "$(find "$tmp" -type f -name "$name" -perm -u+x | head -1)" \
         "/usr/local/bin/$name"
       got="$("$name" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
       [ "$got" = "$want" ] || { echo "$name: $got installed, $want expected" &gt;&amp;2; exit 1; }
     }
-    fetch soli   solisoft/soli_lang "$SOLI_VERSION"
-    fetch solidb solisoft/solidb    "$SOLIDB_VERSION"</code></pre>
+    fetch soli   solisoft/soli_lang "$SOLI_VERSION" "$SOLI_SHA256"
+    fetch solidb solisoft/solidb    "$SOLIDB_VERSION" "$SOLIDB_SHA256"</code></pre>
     </div>
     <p class="text-gray-400 mb-6">
-        Bump <code class="text-amber-400">SOLI_VERSION</code> in the same commit that upgrades the server, so CI always tests the soli that will serve the code.
+        Set both SHA-256 variables from independently approved digests before running this example. Bump <code class="text-amber-400">SOLI_VERSION</code> in the same commit that upgrades the server, so CI always tests the soli that will serve the code.
     </p>
     <h2 id="continuous-integration" class="text-2xl font-bold text-white mt-12 mb-6">Continuous integration</h2>
     <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-8">
@@ -300,6 +305,7 @@ jobs:
         A Windows target gets <code class="text-amber-400">.exe</code> appended. A darwin executable is re-signed ad hoc when it is built on a Mac; built on Linux, sign it on a Mac before distributing it, or Apple Silicon refuses to start it. Each executable carries the whole runtime, so expect 40 to 80 MB per file.
     </p>
 
+    <p class="text-gray-400 mb-4">The Soli site workflow uses the repository variable <code class="text-cyan-400">SOLI_RELEASE_PUBKEY</code>. For a historical unsigned release with no configured key, set <code class="text-cyan-400">SOLI_WWW_ARCHIVE_PIN</code> to <code class="text-cyan-400">vVERSION:SHA256</code> using an independently approved lowercase digest. A configured key always requires a valid signature.</p>
     <h2 class="text-2xl font-bold text-white mt-12 mb-6">Next Steps</h2>
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
         <a href="/docs/development-tools/deploy" class="group block p-6 rounded-xl bg-white/5 border border-white/10 hover:bg-white/10 hover:border-amber-500/50 transition-all">

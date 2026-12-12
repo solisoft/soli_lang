@@ -26,6 +26,9 @@ env:
 
 ```yaml
 - name: Install soli and SoliDB
+  env:
+    SOLI_SHA256: ${{ vars.SOLI_SHA256 }}
+    SOLIDB_SHA256: ${{ vars.SOLIDB_SHA256 }}
   run: |
     set -euo pipefail
     fetch() {
@@ -33,17 +36,19 @@ env:
       tmp="$(mktemp -d)"
       curl -fsSL "https://github.com/$repo/releases/download/v$want/$name-linux-amd64.tar.gz" \
         -o "$tmp/pkg.tar.gz"
+      [[ "$4" =~ ^[a-f0-9]{64}$ ]]
+      printf '%s  %s\n' "$4" "$tmp/pkg.tar.gz" | sha256sum --check -
       tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
       sudo install -m 0755 "$(find "$tmp" -type f -name "$name" -perm -u+x | head -1)" \
         "/usr/local/bin/$name"
       got="$("$name" --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
       [ "$got" = "$want" ] || { echo "$name: $got installed, $want expected" >&2; exit 1; }
     }
-    fetch soli   solisoft/soli_lang "$SOLI_VERSION"
-    fetch solidb solisoft/solidb    "$SOLIDB_VERSION"
+    fetch soli   solisoft/soli_lang "$SOLI_VERSION" "$SOLI_SHA256"
+    fetch solidb solisoft/solidb    "$SOLIDB_VERSION" "$SOLIDB_SHA256"
 ```
 
-Bump `SOLI_VERSION` in the same commit that upgrades the server, so CI always tests the soli
+Set both SHA-256 variables from independently approved digests before running this example. Bump `SOLI_VERSION` in the same commit that upgrades the server, so CI always tests the soli
 that will serve the code.
 
 ## Continuous integration
@@ -310,6 +315,8 @@ jobs:
 A Windows target gets `.exe` appended. A darwin executable is re-signed ad hoc when it is built
 on a Mac; built on Linux, sign it on a Mac before distributing it, or Apple Silicon refuses to
 start it. Each executable carries the whole runtime, so expect 40 to 80 MB per file.
+
+The Soli site workflow uses the repository variable `SOLI_RELEASE_PUBKEY`. For a historical unsigned release with no configured key, set `SOLI_WWW_ARCHIVE_PIN` to `vVERSION:SHA256` using an independently approved lowercase digest. A configured key always requires a valid signature.
 
 ## See also
 

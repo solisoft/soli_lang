@@ -534,6 +534,9 @@ jobs:
       # failing to lex since they were written — a reader opening one got an
       # error instead of an example. Parsing only: an example may legitimately
       # need a database or a running server.
+      - name: Deployment policy regressions
+        run: python3 scripts/ci/test_deploy.py
+
       - name: CLI gate regressions
         run: python3 scripts/ci/test_cli_gates.py
 
