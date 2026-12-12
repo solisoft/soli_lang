@@ -737,6 +737,14 @@ mod contract_tests {
     }
 
     #[test]
+    fn literal_array_writes_keep_index_checks() {
+        code("let a = [1]\na[0] = \"text\"", &[]);
+        code("let a = [1]\na[true] = \"text\"", &["E0401"]);
+        code("let a: Int[] = [1]\na[0] = \"text\"", &["E0401"]);
+        code("let h = {\"a\": 1}\nh[4] = \"text\"", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

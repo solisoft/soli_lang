@@ -292,17 +292,20 @@ impl TypeChecker {
             }
         }
 
-        // Writing a key into a hash. The value type of a hash literal is a
-        // snapshot of what that literal happened to hold, not a declaration:
-        // `let e = {"timeout": 10}` followed by `e["Authorization"] = "Bearer …"`
-        // is ordinary Soli — a hash is a heterogeneous bag at run time — and
-        // reading the snapshot as a constraint rejected it as
-        // "expected Int, found String".
-        if let ExprKind::Index { object, .. } = &target.kind {
-            if !self.declared_collection(object)
-                && matches!(self.check_expr(object)?, Type::Hash { .. })
-            {
-                return Ok(value_type);
+        // A literal's initial contents do not constrain later writes. An
+        // array still needs an integer index, and both keys must be checked
+        // as expressions even when there is no declared element type.
+        if let ExprKind::Index { object, index } = &target.kind {
+            match self.check_expr(object)? {
+                Type::Hash { .. } => {
+                    self.check_expr(index)?;
+                    return Ok(value_type);
+                }
+                Type::Array(_) => {
+                    self.check_expr_slot(target)?;
+                    return Ok(value_type);
+                }
+                _ => {}
             }
         }
 

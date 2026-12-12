@@ -535,6 +535,8 @@ With `let cb = accept`, a call like `cb(n: "oops")` is checked against the decla
 
 For `let rows: Int[][] = [[1]]`, assigning `rows[0] = [2, "x"]` raises `E0401`. The same check applies when an array is stored under a typed hash key.
 
+An array inferred from `let a = [1]` allows `a[0] = "text"`. Use an explicit `Int[]` to constrain future writes. Indices must still be integers.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report
