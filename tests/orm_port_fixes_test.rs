@@ -346,3 +346,35 @@ print(Entry.where({"name":"B"}).count)
         &["true", "true", "1"],
     );
 }
+
+#[test]
+fn relation_filters_cannot_change_parent_binds_in_either_order() {
+    on_both_engines(
+        r##"
+class Writer < Model
+  has_many("essays")
+end
+class Essay < Model
+  belongs_to("writer")
+end
+q = Writer.where("name == @v", {"v":"A"})
+try {
+    q.join("essays", "name == @v", {"v":"B"}).delete_all
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    q.includes("essays", "name == @v", {"v":"B"}).update_all({"flag":true})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    Writer.join("essays", "name == @v", {"v":"B"}).where("name == @v", {"v":"A"})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+q.join("essays", "name == @v", {"v":"A"})
+"##,
+        &["true", "true", "true"],
+    );
+}

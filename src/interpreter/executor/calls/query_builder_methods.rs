@@ -838,6 +838,14 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
             drop(options_hash);
+            for (key, value) in &options.bind_vars {
+                crate::interpreter::builtins::model::core::check_filter_bind(
+                    &new_qb.bind_vars,
+                    key,
+                    value,
+                )
+                .map_err(|message| RuntimeError::General { message, span })?;
+            }
             let hash_filter = options.hash_filter;
             new_qb.add_include(
                 rel_name.to_string(),
@@ -1031,6 +1039,14 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
 
+        for (key, value) in &bind_vars {
+            crate::interpreter::builtins::model::core::check_filter_bind(
+                &new_qb.bind_vars,
+                key,
+                value,
+            )
+            .map_err(|message| RuntimeError::General { message, span })?;
+        }
         new_qb.add_join(rel_name.to_string(), rel, filter, bind_vars);
         if let Some(pred) = hash_filter {
             if let Some(last) = new_qb.joins.last_mut() {
@@ -2205,12 +2221,8 @@ impl crate::interpreter::builtins::model::QueryBuilder {
         value: serde_json::Value,
         span: Span,
     ) -> RuntimeResult<()> {
-        if self.bind_vars.get(&key).is_some_and(|old| old != &value) {
-            return Err(RuntimeError::new(
-                format!("conflicting values for @{key} in chained filters"),
-                span,
-            ));
-        }
+        crate::interpreter::builtins::model::core::check_filter_bind(&self.bind_vars, &key, &value)
+            .map_err(|message| RuntimeError::General { message, span })?;
         self.bind_vars.insert(key, value);
         Ok(())
     }
