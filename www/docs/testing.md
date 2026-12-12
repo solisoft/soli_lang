@@ -582,6 +582,8 @@ The XML root totals cover all files. Each package rate divides covered lines or 
 
 Open `coverage/index.html` to navigate to a source file by path. Page numbers under `coverage/src/` are specific to the current run.
 
+If coverage falls below the requested minimum or the reporter cannot write a file, the runner cleans up its workers and exits with status 1. Failed runs retain test server logs.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

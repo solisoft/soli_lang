@@ -794,3 +794,26 @@ fn json_coverage_includes_the_run_counts() -> TestResult {
     assert_eq!(summary["pending_count"], 0);
     Ok(())
 }
+
+#[test]
+fn coverage_errors_reach_worker_cleanup() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), GOOD)?;
+    add_controller(dir.path(), "    render_text(\"never called\")")?;
+    let (code, text) = soli_test(dir.path(), &["--coverage", "--coverage-min=99"])?;
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(text.matches("below threshold 99%").count(), 1, "{text}");
+    assert!(text.contains("Test server log:"), "{text}");
+    let other = tempfile::tempdir()?;
+    write_app(other.path(), GOOD)?;
+    add_controller(other.path(), "    render_text(\"never called\")")?;
+    fs::write(other.path().join("coverage"), "occupied")?;
+    let (code, text) = soli_test(other.path(), &["--coverage=json"])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(
+        text.contains("Coverage report not written") && text.contains("Test server log:"),
+        "{text}"
+    );
+    assert!(!text.contains("JSON coverage report:"), "{text}");
+    Ok(())
+}

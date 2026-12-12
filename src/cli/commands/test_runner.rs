@@ -1721,6 +1721,7 @@ pub fn run_test(
     }
 
     write_test_reports(&app_dir);
+    let mut coverage_failed = false;
 
     if enable_coverage {
         // Fetch coverage from the subprocess test server (controllers,
@@ -1872,35 +1873,27 @@ pub fn run_test(
                     root_dir: Some(app_dir.clone()),
                 };
                 let reporter = CoverageReporter::new(config);
+                // The console reporter prints the verdict. Defer the exit until
+                // worker databases and child servers have been cleaned up.
+                coverage_failed = coverage_min
+                    .is_some_and(|min| app_coverage.total_line_coverage_percent() < min);
                 if let Err(e) = reporter.generate_reports(&app_coverage) {
-                    super::finish_profile();
+                    coverage_failed = true;
                     eprintln!("\n❌ Coverage report not written: {e}");
-                    solilang::debug::session::exit(1);
-                }
-                for fmt in &output_formats {
-                    match fmt {
-                        OutputFormat::Html => {
-                            println!("  HTML coverage report: coverage/index.html");
+                } else {
+                    for fmt in &output_formats {
+                        match fmt {
+                            OutputFormat::Html => {
+                                println!("  HTML coverage report: coverage/index.html");
+                            }
+                            OutputFormat::Json => {
+                                println!("  JSON coverage report: coverage/coverage.json");
+                            }
+                            OutputFormat::Xml => {
+                                println!("  Cobertura XML report: coverage/cobertura.xml");
+                            }
+                            OutputFormat::Console => {}
                         }
-                        OutputFormat::Json => {
-                            println!("  JSON coverage report: coverage/coverage.json");
-                        }
-                        OutputFormat::Xml => {
-                            println!("  Cobertura XML report: coverage/cobertura.xml");
-                        }
-                        OutputFormat::Console => {}
-                    }
-                }
-
-                if let Some(min) = coverage_min {
-                    if app_coverage.total_line_coverage_percent() < min {
-                        super::finish_profile();
-                        eprintln!(
-                            "\n❌ Coverage {:.1}% is below threshold {:.0}%",
-                            app_coverage.total_line_coverage_percent(),
-                            min
-                        );
-                        solilang::debug::session::exit(1);
                     }
                 }
             }
@@ -1933,7 +1926,7 @@ pub fn run_test(
     // `--profile`: written before the exit below, which skips everything after.
     super::finish_profile();
 
-    let mut gate_failed = failed > 0;
+    let mut gate_failed = failed > 0 || coverage_failed;
     // Where a database is required (CI), one that cannot be reset is a failure:
     // the specs ran on rows they did not write, or on none.
     if solilang::platform::test_skip::is_required("solidb") {
