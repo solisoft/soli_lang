@@ -549,6 +549,8 @@ For `[[1], [2]].union([1])`, the diagnostic compares `Int[][]` with `Int[]` and 
 
 Inside a method, a fresh local such as `field = params["field"] ?? "name"` takes its type from the expression. Explicitly annotated variables retain their declared type.
 
+An initializer such as `let xs: Array<Int> = ["a"]` reports `expected Int[], found String[]`. A mixed initializer still points to the incompatible element.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report

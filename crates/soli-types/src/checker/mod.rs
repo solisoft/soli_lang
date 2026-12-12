@@ -821,6 +821,18 @@ mod contract_tests {
     }
 
     #[test]
+    fn diagnostics_show_the_whole_homogeneous_initializer() {
+        let errors = check("let xs: Array<Int> = [\"a\", \"b\"]", true);
+        assert!(
+            errors[0]
+                .to_string()
+                .contains("expected Int[], found String[]"),
+            "{errors:?}"
+        );
+        code("let xs: Array<Int> = [1, \"b\"]", &["E0401"]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

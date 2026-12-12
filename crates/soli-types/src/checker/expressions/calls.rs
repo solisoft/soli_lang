@@ -9,35 +9,6 @@ use crate::type_repr::Type;
 
 use super::{TypeChecker, TypeResult};
 
-/// A flat literal whose entries have the same primitive type can be
-/// inferred without widening. Report its complete argument type and span.
-/// Mixed, nested and computed entries still need contextual checking.
-fn homogeneous_literal(expr: &Expr) -> bool {
-    fn same_scalar(first: &Expr, next: &Expr) -> bool {
-        matches!(
-            first.kind,
-            ExprKind::IntLiteral(_)
-                | ExprKind::FloatLiteral(_)
-                | ExprKind::StringLiteral(_)
-                | ExprKind::BoolLiteral(_)
-                | ExprKind::Symbol(_)
-                | ExprKind::DecimalLiteral(_)
-                | ExprKind::Null
-        ) && std::mem::discriminant(&first.kind) == std::mem::discriminant(&next.kind)
-    }
-    match &expr.kind {
-        ExprKind::Array(items) => items
-            .first()
-            .is_some_and(|first| items.iter().all(|item| same_scalar(first, item))),
-        ExprKind::Hash(pairs) => pairs.first().is_some_and(|(key, value)| {
-            pairs
-                .iter()
-                .all(|(k, v)| same_scalar(key, k) && same_scalar(value, v))
-        }),
-        _ => false,
-    }
-}
-
 impl TypeChecker {
     // VM binding fills positional slots first. Labels may skip defaulted
     // arguments, so arity alone cannot tell whether a call is complete.
@@ -364,11 +335,6 @@ impl TypeChecker {
                             let arg_type = match checked.get_mut(i).and_then(Option::take) {
                                 Some(ty) => ty,
                                 None => match params.get(slot(i)) {
-                                    Some(Type::Array(_) | Type::Hash { .. })
-                                        if homogeneous_literal(expr) =>
-                                    {
-                                        self.check_stored(expr)?
-                                    }
                                     Some(expected) => self.stored_as(expr, expected)?,
                                     None => self.check_stored(expr)?,
                                 },
