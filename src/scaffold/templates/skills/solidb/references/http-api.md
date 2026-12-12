@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- Truncate checks assigned primaries and replicas and counts each primary once. An unreachable owner or failed deletion returns an error. A partial failure can leave some shards empty. Pause writes, check all owners and retry.
+
 - VECTOR_SEARCH and the HTTP search endpoint query each primary, merge scores using the index metric and return the global top k candidates. A missing primary fails the search. Upgrade all peers before using filters.
 
 - When the shard key is another field, nodes route competing inserts for the same _key to one primary for arbitration. A duplicate returns HTTP 409. An unavailable shard prevents confirmation of absence. Audit old duplicates separately before deleting records.
