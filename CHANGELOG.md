@@ -11,6 +11,7 @@
 - **Negated nil guards.** Strict checking recognizes `!s.nil? && s.upcase == "A"` as guarded, including when a formatter produced the negation.
 - **Chained filters.** Reusing a bind name with a different value in `where` or `having` raises before a read or bulk write can target the wrong rows.
 - **Dependency quoting.** `soli add` escapes quotes and backslashes in dependency paths and Git sources and checks TOML syntax before replacing a valid manifest.
+- **Indexed assignments.** Compound assignments check the computed result against declared array and hash element types. Typed concatenations check both operands.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

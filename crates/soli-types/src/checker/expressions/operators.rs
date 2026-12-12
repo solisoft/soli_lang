@@ -17,6 +17,17 @@ impl TypeChecker {
         right: &Expr,
     ) -> TypeResult<Type> {
         let left_type = self.check_expr(left)?;
+        self.binary_result(span, left, left_type, operator, right)
+    }
+
+    pub(super) fn binary_result(
+        &mut self,
+        span: Span,
+        left: &Expr,
+        left_type: Type,
+        operator: &BinaryOp,
+        right: &Expr,
+    ) -> TypeResult<Type> {
         if let Type::Array(inner) = &left_type {
             if self.declared_collection(left) {
                 match operator {

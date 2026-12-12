@@ -527,6 +527,8 @@ Strict mode checks both results of a final `if` or `unless`. A missing branch yi
 
 A negated nil test reverses which branch is safe. For example, `!s.nil? && s.upcase == "A"` checks the value before calling `upcase`. With `||` instead, the call can run on nil and strict mode reports `E0406`.
 
+For an `Int[]`, `a[0] += "x"` would store a string and is rejected. Concatenating literal arrays into a typed slot checks every part. Untyped literals remain dynamic.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report

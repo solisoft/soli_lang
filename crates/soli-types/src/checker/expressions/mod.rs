@@ -51,6 +51,17 @@ impl TypeChecker {
     /// the element type to Any. Untyped literals keep their normal inference.
     pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
         match (&expr.without_parens().kind, expected) {
+            (
+                ExprKind::Binary {
+                    left,
+                    operator: BinaryOp::Add,
+                    right,
+                },
+                Type::Array(_),
+            ) => {
+                self.check_entry(left, expected)?;
+                self.check_entry(right, expected)?;
+            }
             (ExprKind::Array(items), Type::Array(inner)) => {
                 for item in items {
                     if let ExprKind::Spread(values) = &item.kind {
@@ -238,6 +249,31 @@ impl TypeChecker {
                 operator,
             } => {
                 let target_type = self.check_expr(target)?;
+                if matches!(target.without_parens().kind, ExprKind::Index { .. })
+                    && self.declared_collection(target)
+                {
+                    let op = match operator {
+                        CompoundOp::Add => BinaryOp::Add,
+                        CompoundOp::Subtract => BinaryOp::Subtract,
+                        CompoundOp::Multiply => BinaryOp::Multiply,
+                        CompoundOp::Divide => BinaryOp::Divide,
+                        CompoundOp::Modulo => BinaryOp::Modulo,
+                        CompoundOp::Or | CompoundOp::And | CompoundOp::Coalesce => {
+                            self.check_entry(value, &target_type)?;
+                            return Ok(target_type);
+                        }
+                    };
+                    let result =
+                        self.binary_result(expr.span, target, target_type.clone(), &op, value)?;
+                    if !result.is_assignable_to(&target_type) {
+                        return Err(crate::error::TypeError::mismatch(
+                            target_type.to_string(),
+                            result.to_string(),
+                            value.span,
+                        ));
+                    }
+                    return Ok(target_type);
+                }
                 if matches!(operator, CompoundOp::Add)
                     && matches!(target_type, Type::Array(_))
                     && self.declared_collection(target)

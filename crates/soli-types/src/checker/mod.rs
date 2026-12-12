@@ -679,6 +679,21 @@ mod contract_tests {
     }
 
     #[test]
+    fn compound_index_writes_and_typed_concatenations() {
+        code("let a: Int[] = [1]\na[0] += \"x\"", &["E0401"]);
+        code(
+            "let h: Hash<String, Int> = {\"a\": 1}\nlet b = h\nb[\"a\"] += \"x\"",
+            &["E0401"],
+        );
+        code("let a: Int[] = [1]\na[0] *= 1.5", &["E0401"]);
+        code("let a: Int[] = [1] + [2] + [3, \"x\"]", &["E0401"]);
+        code(
+            "let a: Int[] = [1] + [2]\na[0] += 2\nlet b = [1]\nb[0] += \"x\"",
+            &[],
+        );
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,
