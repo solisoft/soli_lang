@@ -1834,6 +1834,21 @@ pub fn run_check(
     level: Option<solilang::check::Level>,
     views: bool,
 ) {
+    if let Err(error) = write_check(paths, format, level, views, std::io::stdout()) {
+        if error.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("Cannot write check results: {error}");
+        }
+        process::exit(1);
+    }
+}
+
+fn write_check(
+    paths: &[String],
+    format: OutputFormat,
+    level: Option<solilang::check::Level>,
+    views: bool,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
     let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
@@ -1863,7 +1878,8 @@ pub fn run_check(
     unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
-            println!(
+            writeln!(
+                output,
                 "{}",
                 serde_json::json!({
                     "files_checked": 0,
@@ -1871,11 +1887,11 @@ pub fn run_check(
                     "warnings": 0,
                     "diagnostics": [],
                 })
-            );
-            return;
+            )?;
+            return Ok(());
         }
-        println!("No .sl files found.");
-        return;
+        writeln!(output, "No .sl files found.")?;
+        return Ok(());
     }
 
     // Project mode. A running server loads every auto-loaded directory into one
@@ -1942,11 +1958,12 @@ pub fn run_check(
                     report.errors.iter().map(|e| e.to_string()).collect()
                 };
                 for (line, diagnostic) in lines.iter().zip(&diagnostics) {
-                    println!("{}: {}", file.display(), line);
-                    print!(
+                    writeln!(output, "{}: {}", file.display(), line)?;
+                    write!(
+                        output,
                         "{}",
                         solilang::error::render::frame(diagnostic, &report.sources, render_options)
-                    );
+                    )?;
                 }
             }
         }
@@ -1959,19 +1976,21 @@ pub fn run_check(
             "warnings": total_warnings,
             "diagnostics": json_diagnostics,
         });
-        println!(
+        writeln!(
+            output,
             "{}",
             serde_json::to_string_pretty(&summary).unwrap_or_default()
-        );
+        )?;
         if total_errors > 0 {
             process::exit(1);
         }
-        return;
+        return Ok(());
     }
 
     if total_errors > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "{} error(s){} in {} of {} file(s)",
             total_errors,
             if total_warnings > 0 {
@@ -1981,20 +2000,22 @@ pub fn run_check(
             },
             files_with_errors,
             checked
-        );
+        )?;
         process::exit(1);
     }
 
     if total_warnings > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "No type errors, {} warning(s). Checked {} file(s).",
             total_warnings, checked
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    println!("No type errors. Checked {} file(s).", checked);
+    writeln!(output, "No type errors. Checked {} file(s).", checked)?;
+    Ok(())
 }
 
 use solilang::module::replace_project_file;

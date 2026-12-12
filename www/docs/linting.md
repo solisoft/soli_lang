@@ -599,6 +599,8 @@ When a source cannot be read as UTF-8, `soli check --format json` includes an `i
 
 Passing both a directory and an individual file under it produces one set of diagnostics. The first path encountered determines how that file is displayed.
 
+When piping text or JSON diagnostics to another process, read the complete output. If the reader closes early and a write fails, `soli check` returns 1.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the

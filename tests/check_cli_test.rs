@@ -491,3 +491,21 @@ fn overlapping_cli_targets_process_each_file_once() {
         }
     }
 }
+
+#[test]
+fn closed_check_output_is_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "sample.sl", "print(1)");
+    for format in ["text", "json"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_soli"));
+        command.current_dir(dir.path()).args(["check", "sample.sl"]);
+        if format == "json" {
+            command.args(["--format", "json"]);
+        }
+        let output = command.stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+    }
+}
