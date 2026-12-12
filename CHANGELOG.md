@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Component lookup.** Repeated block components reuse the resolved template path and class name. Class instances and props stay local to each render.
+
 - **Component rendering with metrics.** Eligible block components now render inside the page VM with metrics enabled. Each successful component still contributes its own template timing.
 
 - **Inspect request performance.** `soli perf` shows timings and repeated reads for the latest matching development request. Save a JSON report to compare query counts in CI.

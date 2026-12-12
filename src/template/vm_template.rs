@@ -761,18 +761,20 @@ pub(crate) fn component_frame(
     // SAFETY: as in `render_component_block`: set by `render_view` from a
     // `&TemplateCache` that outlives the render, read only on this thread.
     let cache = unsafe { &*rendering };
-    let path: std::borrow::Cow<str> = if name.contains('/') || name.contains('.') {
-        name.as_str().into()
+    // Bare names already have a cache keyed by the original spelling.
+    // Keep explicit paths on the block form's partial resolution rules.
+    let kind = if name.contains('/') || name.contains('.') {
+        crate::template::IncludeKind::Partial
     } else {
-        format!("components/{name}").into()
+        crate::template::IncludeKind::Component
     };
-    let entry = cache.include_entry(&path, crate::template::IncludeKind::Partial)?;
-    if !entry.is_component
-        || entry.markdown
-        || crate::interpreter::builtins::template::get_view_helper(
-            &crate::template::component_class_name(&entry.resolved_name),
-        )
-        .is_some_and(|helper| matches!(helper, Value::Class(_)))
+    let entry = cache.include_entry(name, kind)?;
+    let Some(class_name) = &entry.component_class else {
+        return Ok(None);
+    };
+    if entry.markdown
+        || crate::interpreter::builtins::template::get_view_helper(class_name)
+            .is_some_and(|helper| matches!(helper, Value::Class(_)))
     {
         return Ok(None);
     }

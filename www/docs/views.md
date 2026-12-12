@@ -1183,6 +1183,8 @@ Besides the keys you passed, `locals` holds the controller's inherited
 
 ## Components
 
+A bare component name such as `stat_card` resolves under `components/`. Soli caches the template lookup and the derived name `StatCardComponent` per worker. It still looks up the current class for each render. This lookup cache does not store rendered HTML.
+
 Soli ships a lightweight component system for reusable UI primitives. The `component()` helper gives you a dedicated convention that is clearer than scattering everything under `partials/`.
 
 While `partial()` is great for one-off extracted fragments, `component()` signals that you're rendering a designed, named building block (cards, rows, badges, empty states, stat blocks, etc.).

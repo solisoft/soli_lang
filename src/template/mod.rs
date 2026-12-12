@@ -100,11 +100,11 @@ type IncludeNames = HashMap<Box<str>, Rc<IncludeEntry>, ahash::RandomState>;
 
 /// What an include name resolves to, worked out once per thread.
 pub(crate) struct IncludeEntry {
-    /// The app/views-relative name: `components/card`, `posts/_row`.
-    pub(crate) resolved_name: String,
+    /// Only the derived name is stable. Look up the class on each render
+    /// so reloading helpers never leaves a class from the previous load.
+    pub(crate) component_class: Option<String>,
     pub(crate) path: Arc<PathBuf>,
     pub(crate) nodes: Arc<Vec<parser::TemplateNode>>,
-    pub(crate) is_component: bool,
     pub(crate) markdown: bool,
     /// The template reads its data hash whole ([`reads_its_data`]), so the
     /// controller's `@ivars` must be entries of it, not only names in scope.
@@ -573,7 +573,7 @@ impl TemplateCache {
         kind: IncludeKind,
     ) -> Result<String, String> {
         let entry = self.include_entry(name, kind)?;
-        let is_component = entry.is_component;
+        let is_component = entry.component_class.is_some();
         let (span_kind, marker) = if is_component {
             (crate::serve::span_log::SpanKind::Component, "component")
         } else {
@@ -605,8 +605,10 @@ impl TemplateCache {
         // A component with a class (`app/components/card_component.sl` defining
         // `CardComponent`) renders with an instance bound as `this`.
         let component_data;
-        let data = match is_component
-            .then(|| instantiate_component_class(&entry.resolved_name, data))
+        let data = match entry
+            .component_class
+            .as_deref()
+            .map(|class| instantiate_component_class(class, data))
             .transpose()?
             .flatten()
         {
@@ -769,10 +771,9 @@ impl TemplateCache {
         let entry = Rc::new(IncludeEntry {
             markdown: is_markdown_template(&path),
             reads_data: reads_its_data(&nodes),
-            resolved_name,
+            component_class: is_component.then(|| component_class_name(&resolved_name)),
             path,
             nodes,
-            is_component,
         });
         INCLUDES.with(|includes| {
             let mut includes = includes.borrow_mut();
@@ -1281,12 +1282,12 @@ pub(crate) fn component_class_name(resolved_name: &str) -> String {
 /// class and the template renders from the props alone, as it always did.
 ///
 /// The props hash is copied, not mutated: the caller may reuse it.
-fn instantiate_component_class(resolved_name: &str, data: &Value) -> Result<Option<Value>, String> {
+fn instantiate_component_class(class_name: &str, data: &Value) -> Result<Option<Value>, String> {
     use crate::interpreter::value::{HashKey, Instance};
 
-    let Some(Value::Class(class)) = crate::interpreter::builtins::template::get_view_helper(
-        &component_class_name(resolved_name),
-    ) else {
+    let Some(Value::Class(class)) =
+        crate::interpreter::builtins::template::get_view_helper(class_name)
+    else {
         return Ok(None);
     };
     let Value::Hash(props) = data else {
@@ -2652,6 +2653,27 @@ mod tests {
     }
 
     #[test]
+    fn cached_component_names_preserve_partial_resolution() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        fs::create_dir(root.join("components"))?;
+        fs::write(root.join("components/stat_card.html.slv"), "component")?;
+        fs::write(root.join("_stat_card.html.slv"), "partial")?;
+        let cache = TemplateCache::new(root);
+        let card = cache.include_entry("stat_card", IncludeKind::Component)?;
+        let repeated = cache.include_entry("stat_card", IncludeKind::Component)?;
+        assert!(Rc::ptr_eq(&card, &repeated));
+        assert_eq!(card.component_class.as_deref(), Some("StatCardComponent"));
+        let explicit = cache.include_entry("components/stat_card", IncludeKind::Partial)?;
+        assert_eq!(explicit.component_class, card.component_class);
+        let partial = cache.include_entry("stat_card", IncludeKind::Partial)?;
+        assert!(partial.component_class.is_none());
+        assert_ne!(partial.path, card.path);
+        Ok(())
+    }
+
+    #[test]
     fn component_class_names_follow_the_template_name() {
         assert_eq!(component_class_name("components/badge"), "BadgeComponent");
         assert_eq!(
@@ -2675,7 +2697,7 @@ mod tests {
             crate::interpreter::value::HashPairs::default(),
         )));
         assert!(matches!(
-            instantiate_component_class("components/no_such_thing", &data),
+            instantiate_component_class("NoSuchThingComponent", &data),
             Ok(None)
         ));
     }
