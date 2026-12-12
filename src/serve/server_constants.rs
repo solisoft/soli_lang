@@ -865,9 +865,11 @@ mod tests {
     #[test]
     fn etag_includes_subseconds() {
         let t = SystemTime::UNIX_EPOCH;
+        // 100 ns: the finest step a Windows SystemTime holds (1 ns rounds
+        // back to the epoch there).
         assert_ne!(
             generate_etag(t, 1),
-            generate_etag(t + Duration::from_nanos(1), 1)
+            generate_etag(t + Duration::from_nanos(100), 1)
         );
     }
 
