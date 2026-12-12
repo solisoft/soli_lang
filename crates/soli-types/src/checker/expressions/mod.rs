@@ -35,6 +35,13 @@ impl TypeChecker {
         }
     }
 
+    fn non_nil_shape(mut ty: &Type) -> &Type {
+        while let Type::Nullable(inner) = ty {
+            ty = inner;
+        }
+        ty
+    }
+
     fn check_entry(&mut self, item: &Expr, ty: &Type) -> TypeResult<()> {
         let actual = self.stored_as(item, ty)?;
         if !actual.is_assignable_to(ty) {
@@ -50,7 +57,9 @@ impl TypeChecker {
     /// Validate each literal entry before heterogeneous inference widens
     /// the element type to Any. Untyped literals keep their normal inference.
     pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
-        match (&expr.without_parens().kind, expected) {
+        // A nullable collection still constrains every entry of a non-nil literal.
+        let shape = Self::non_nil_shape(expected);
+        match (&expr.without_parens().kind, shape) {
             (
                 ExprKind::Binary {
                     left,
@@ -59,13 +68,13 @@ impl TypeChecker {
                 },
                 Type::Array(_),
             ) => {
-                self.check_entry(left, expected)?;
-                self.check_entry(right, expected)?;
+                self.check_entry(left, shape)?;
+                self.check_entry(right, shape)?;
             }
             (ExprKind::Array(items), Type::Array(inner)) => {
                 for item in items {
                     if let ExprKind::Spread(values) = &item.kind {
-                        self.check_entry(values, expected)?;
+                        self.check_entry(values, shape)?;
                     } else {
                         self.check_entry(item, inner)?;
                     }
@@ -102,7 +111,7 @@ impl TypeChecker {
                 });
             }
         }
-        Ok(expected.clone())
+        Ok(shape.clone())
     }
 
     /// Main expression type checker - dispatches to specialized checkers.

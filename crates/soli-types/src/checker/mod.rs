@@ -760,6 +760,21 @@ mod contract_tests {
     }
 
     #[test]
+    fn nullable_collection_entries_are_checked() {
+        code("let a: Int[]? = [1, \"bad\"]", &["E0401"]);
+        code(
+            "let h: Hash<String, Int>? = {\"a\": 1, \"b\": \"bad\"}",
+            &["E0401"],
+        );
+        code(
+            "let a: Int[]? = [1]\nif a\n a.push(\"bad\")\nend",
+            &["E0401"],
+        );
+        code("let a: Int[]? = nil\na = [1,2]", &[]);
+        code("let a: Int[]? = [1]\na = nil", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

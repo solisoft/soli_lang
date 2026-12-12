@@ -156,7 +156,9 @@ impl TypeChecker {
         match &expr.without_parens().kind {
             ExprKind::Variable(name) => {
                 self.env.has_contract(name)
-                    && matches!(self.env.get(name), Some(Type::Array(_) | Type::Hash { .. }))
+                    && self.env.get(name).is_some_and(|ty| {
+                        matches!(Self::non_nil_shape(&ty), Type::Array(_) | Type::Hash { .. })
+                    })
             }
             ExprKind::Index { object, .. } => self.declared_collection(object),
             ExprKind::Binary {
@@ -177,7 +179,12 @@ impl TypeChecker {
                 };
                 class
                     .and_then(|c| c.find_field_with_owner(name))
-                    .is_some_and(|(f, _)| matches!(f.ty, Type::Array(_) | Type::Hash { .. }))
+                    .is_some_and(|(f, _)| {
+                        matches!(
+                            Self::non_nil_shape(&f.ty),
+                            Type::Array(_) | Type::Hash { .. }
+                        )
+                    })
             }
             _ => false,
         }

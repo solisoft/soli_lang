@@ -539,6 +539,8 @@ An array inferred from `let a = [1]` allows `a[0] = "text"`. Use an explicit `In
 
 For `const A: Int[] = [1]`, the checker rejects a string in the initializer, in `A.push("x")` or in an indexed write. An unannotated constant bound to an existing typed collection preserves that contract.
 
+For `Int[]?`, the collection may be nil. Every item must still be an integer. To allow nil items use `Array<Int?>`.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report
