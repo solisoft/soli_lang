@@ -755,6 +755,8 @@ String filters share a bind map. Use distinct names such as `@min` and `@max` fo
 
 Relation filters share binds with the parent query. Use distinct names such as `@author` and `@editor` for different values, even when filtering different models.
 
+Chaining `join("books").join("notes", {...}).join("books", {...})` filters both books and notes. A later filter on books replaces the books clause in place. The same rule applies to `includes`.
+
 On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
