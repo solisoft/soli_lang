@@ -51,6 +51,7 @@
 - **Example paths.** The CI example check reads each Soli file as one path, including filenames containing spaces.
 - **Example check failures.** An empty corpus or an unavailable checker now fails the example gate.
 - **Arity probes.** The CI arity scan fails on an unavailable VM or abnormal probe exit instead of counting the call as checked.
+- **Incomplete expressions.** An unfinished call, array or grouping now reports the end of input instead of a misleading nesting error.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

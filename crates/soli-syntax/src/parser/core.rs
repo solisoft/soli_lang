@@ -166,16 +166,13 @@ impl Parser {
     // ===== Token manipulation =====
 
     pub(crate) fn advance(&mut self) -> Token {
-        if !self.is_at_end() {
+        // At EOF the cursor stays put. Return that token, not the last
+        // delimiter (which would start the same incomplete expression again).
+        let token = self.peek().clone();
+        if token.kind != TokenKind::Eof {
             self.current += 1;
         }
-        // `saturating_sub`, because `current` can still be 0 here: at EOF the
-        // cursor does not move, so a caller that reaches `advance()` while the
-        // stream is already at its Eof token computes `0 - 1`. That underflow
-        // panicked the parser on hostile input (found by the `parse_program`
-        // fuzz target). The scanner always emits a trailing Eof, so index 0 is
-        // always a real token to hand back.
-        self.tokens[self.current.saturating_sub(1)].clone()
+        token
     }
 
     pub(crate) fn peek(&self) -> &Token {
@@ -183,7 +180,7 @@ impl Parser {
     }
 
     pub(crate) fn previous(&self) -> &Token {
-        // Same underflow as `advance`: nothing precedes the first token.
+        // Nothing precedes the first token.
         &self.tokens[self.current.saturating_sub(1)]
     }
 

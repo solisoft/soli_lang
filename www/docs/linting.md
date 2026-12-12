@@ -587,6 +587,8 @@ The example check exits 1 on syntax errors and 2 when no file was checked or the
 
 The repository’s `bench/engine-parity/checkscan.sh` compares type checking with runtime arity. Exit 2 means the scan could not run correctly.
 
+When a file ends after an opening parenthesis or bracket, `soli check` reports the missing expression at EOF.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the
