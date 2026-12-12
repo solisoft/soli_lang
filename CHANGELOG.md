@@ -39,6 +39,7 @@
 - **Cobertura counts.** Each package reports its own line and branch rates. XML includes recorded branch totals and omits non-executable lines.
 - **HTML coverage links.** Each file has its own source page even when several directories contain the same filename.
 - **Coverage failure cleanup.** Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics.
+- **Fractional coverage thresholds.** The console keeps decimal minima and distinguishes a near miss from an exact match.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

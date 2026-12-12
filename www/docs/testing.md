@@ -584,6 +584,8 @@ Open `coverage/index.html` to navigate to a source file by path. Page numbers un
 
 If coverage falls below the requested minimum or the reporter cannot write a file, the runner cleans up its workers and exits with status 1. Failed runs retain test server logs.
 
+The comparison uses the unrounded percentage. For example, covering two of three lines falls short of `--coverage-min=66.7` even though the summary rounds the result to 66.7%.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

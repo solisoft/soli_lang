@@ -83,7 +83,7 @@ impl CoverageReporter {
             covered_lines,
             total_lines,
             if let Some(threshold) = self.config.threshold {
-                format!(", threshold: {:.0}%", threshold)
+                format!(", threshold: {threshold}%")
             } else {
                 String::new()
             },
@@ -170,9 +170,14 @@ impl CoverageReporter {
 
         if let Some(threshold) = self.config.threshold {
             if total_percent < threshold {
+                let rounded = format!("{total_percent:.1}");
+                let measured = if rounded.parse::<f64>().is_ok_and(|value| value >= threshold) {
+                    total_percent.to_string()
+                } else {
+                    rounded
+                };
                 output.push_str(&format!(
-                    "\n❌ Coverage {:.1}% is below threshold {:.0}%\n",
-                    total_percent, threshold
+                    "\n❌ Coverage {measured}% is below threshold {threshold}%\n"
                 ));
             }
         }
@@ -866,5 +871,20 @@ mod report_tests {
             assert!(source.contains(name));
         }
         Ok(())
+    }
+
+    #[test]
+    fn fractional_threshold_is_not_rounded_away() {
+        let mut config = CoverageConfig::new();
+        config.threshold = Some(66.7);
+        let mut coverage = AggregatedCoverage::new();
+        let mut file = FileCoverage::new("app/test.sl".into());
+        file.total_lines = 3;
+        file.covered_lines = 2;
+        coverage.file_coverages.insert(file.path.clone(), file);
+        let text = CoverageReporter::new(config).generate_console_report(&coverage);
+        assert!(text.contains("threshold: 66.7%"));
+        assert!(text.contains("below threshold 66.7%"));
+        assert!(!text.contains("66.7% is below"));
     }
 }
