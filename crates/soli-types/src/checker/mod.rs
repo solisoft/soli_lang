@@ -785,6 +785,15 @@ mod contract_tests {
     }
 
     #[test]
+    fn coalescing_checks_the_value_that_survives() {
+        code("let x: String? = \"bad\"\nlet a: Int = x ?? 1", &["E0401"]);
+        code("let a: Int[] = nil ?? [1, \"bad\"]", &["E0401"]);
+        code("let x: Int? = nil\nlet a: Int = x ?? 0", &[]);
+        code("let x: Int? = nil\nlet a: Int? = x ?? nil", &[]);
+        code("let a = \"ok\" ?? 1", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

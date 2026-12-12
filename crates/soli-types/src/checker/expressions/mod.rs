@@ -60,6 +60,18 @@ impl TypeChecker {
         // A nullable collection still constrains every entry of a non-nil literal.
         let shape = Self::non_nil_shape(expected);
         match (&expr.without_parens().kind, shape) {
+            (ExprKind::NullishCoalescing { left, right }, _)
+                if !matches!(
+                    shape,
+                    Type::Any | Type::Unknown | Type::Void | Type::Param(_)
+                ) =>
+            {
+                // Nil on the left selects the fallback. Every other value
+                // reaches the destination unchanged.
+                self.check_entry(left, &Type::Nullable(Box::new(shape.clone())))?;
+                self.check_entry(right, expected)?;
+                return Ok(expected.clone());
+            }
             (
                 ExprKind::If {
                     condition,
