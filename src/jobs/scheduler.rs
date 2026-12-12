@@ -192,7 +192,7 @@ pub fn tick() -> Result<usize, String> {
             "last_run_at": now,
             "next_run_at": following,
         });
-        let won = claim_slot(name, next_run_at, patch)?;
+        let won = claim_slot(name, next_run_at, &row, patch)?;
         if !won {
             continue;
         }
@@ -217,10 +217,25 @@ pub fn tick() -> Result<usize, String> {
     Ok(fired)
 }
 
+// The job payload comes from the poll snapshot. A fresh revision may
+// still have the same timestamp after a disable or a handler change.
+fn same_active_slot(
+    listed: &serde_json::Value,
+    current: &serde_json::Value,
+    expected: &str,
+) -> bool {
+    current.get("enabled").and_then(|v| v.as_bool()) != Some(false)
+        && current.get("next_run_at").and_then(|v| v.as_str()) == Some(expected)
+        && listed
+            .get("_rev")
+            .is_none_or(|rev| current.get("_rev") == Some(rev))
+}
+
 /// Compare-and-swap one cron row's schedule position.
 fn claim_slot(
     name: &str,
     expected_next_run_at: &str,
+    listed: &serde_json::Value,
     patch: serde_json::Value,
 ) -> Result<bool, String> {
     if db::is_sql() {
@@ -233,7 +248,7 @@ fn claim_slot(
     };
     // Re-check under the read we are about to CAS on: if the position already
     // moved, someone else fired this slot.
-    if current.get("next_run_at").and_then(|v| v.as_str()) != Some(expected_next_run_at) {
+    if !same_active_slot(listed, &current, expected_next_run_at) {
         return Ok(false);
     }
     let Some(rev) = current.get("_rev").and_then(|v| v.as_str()) else {
@@ -274,6 +289,19 @@ fn parse_iso(value: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_or_disabled_solidb_cron_is_not_claimed() {
+        let row = serde_json::json!({"next_run_at":"due", "_rev":"first", "enabled":true});
+        assert!(same_active_slot(&row, &row, "due"));
+        let mut current = row.clone();
+        current["enabled"] = false.into();
+        assert!(!same_active_slot(&row, &current, "due"));
+        current["enabled"] = true.into();
+        current["_rev"] = "changed".into();
+        assert!(!same_active_slot(&row, &current, "due"));
+        assert!(!same_active_slot(&row, &row, "next"));
+    }
 
     #[test]
     fn six_field_expressions_are_accepted() {

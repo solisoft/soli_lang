@@ -157,6 +157,8 @@ Cron.delete("nightly_report");
 
 An invalid expression is rejected by `Cron.schedule` / `Cron.update` with an error naming the expected shape — a schedule that could never fire is never stored.
 
+On SoliDB, disabling or editing a versioned schedule before the worker claims its slot invalidates the pending claim. Jobs already enqueued are unaffected.
+
 Two runs of one schedule never overlap: each fired job carries the [`concurrency_key`](#one-job-at-a-time-per-key) `cron:<name>`, so a run that outlasts the interval makes the next one wait instead of running beside it. A schedule declared, changed or re-enabled in another process (the web process, when `soli jobs` runs the jobs) is picked up at once over SoliDB's changefeed, else within 30 seconds.
 
 ### Convention (declarative)
