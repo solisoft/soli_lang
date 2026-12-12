@@ -145,6 +145,7 @@ not rewritten.
 | `GET /_api/database/{db}/collection` | | `{"collections":[{"name","count","type","stats":{…},"versioning","autoIndex"}]}` |
 | `GET /_api/database/{db}/collection/{name}/count` | | `{"count":3}` |
 | `GET /_api/database/{db}/collection/{name}/stats` | | `{"document_count", "disk_usage":{…}, "sharding":{…}, "cluster":{…}, …}` |
+| `PUT /_api/database/{db}/collection/{name}/properties` | `{"numShards":2}` | Verified post-3.7.0, enabling shards on a populated local collection returns 409. Copy into a new sharded collection instead. |
 | `PUT /_api/database/{db}/collection/{name}/truncate` | | `{"collection","database","deleted":1,"status":"truncated"}` |
 | `DELETE /_api/database/{db}/collection/{name}` | | `204` |
 
