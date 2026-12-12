@@ -1656,18 +1656,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
                 files_with_issues += 1;
                 total_issues += 1;
                 if format == OutputFormat::Json {
-                    json_findings.push(serde_json::json!({
-                        "severity": "error",
-                        "code": "io/error",
-                        "name": null,
-                        "message": format!("error reading file: {e}"),
-                        "file": file.display().to_string(),
-                        "line": 1,
-                        "column": 1,
-                        "hint": null,
-                        "secondary": [],
-                        "notes": [],
-                    }));
+                    json_findings.push(read_error_json(file, &e));
                 } else {
                     println!(
                         "{}:1:1 - [io/error] error reading file: {}",
@@ -1802,6 +1791,21 @@ pub enum OutputFormat {
     Json,
 }
 
+fn read_error_json(file: &Path, error: &dyn std::fmt::Display) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "error",
+        "code": "io/error",
+        "name": null,
+        "message": format!("error reading file: {error}"),
+        "file": file.display().to_string(),
+        "line": 1,
+        "column": 1,
+        "hint": null,
+        "secondary": [],
+        "notes": [],
+    })
+}
+
 /// A diagnostic as a JSON object, its `file` falling back to the file being
 /// checked when the diagnostic has no location of its own.
 fn diagnostic_json(
@@ -1896,7 +1900,13 @@ pub fn run_check(
         let report = match checked {
             Ok(report) => report,
             Err(e) => {
-                eprintln!("{}: error reading file: {}", file.display(), e);
+                files_with_errors += 1;
+                total_errors += 1;
+                if format == OutputFormat::Json {
+                    json_diagnostics.push(read_error_json(file, &e));
+                } else {
+                    eprintln!("{}: error reading file: {}", file.display(), e);
+                }
                 continue;
             }
         };

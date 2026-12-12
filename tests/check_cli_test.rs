@@ -443,3 +443,20 @@ fn help_does_not_advertise_the_removed_engine() {
     assert!(help.contains("Legacy flag, warns and uses the bytecode VM"));
     assert!(!help.contains("instead of the VM"));
 }
+
+#[test]
+fn unreadable_sources_fail_text_and_json_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("bad.sl"), [0xff]).unwrap();
+    write(root, "good.sl", "print(1)");
+    let (ok, text) = check_with(root, &["bad.sl"]);
+    assert!(!ok && text.contains("error reading file"), "{text}");
+    let (ok, text) = check_with(root, &["--format", "json", "bad.sl", "good.sl"]);
+    assert!(!ok, "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["files_checked"], 2);
+    assert_eq!(report["errors"], 1);
+    assert_eq!(report["diagnostics"][0]["code"], "io/error");
+    assert_eq!(report["diagnostics"][0]["file"], "bad.sl");
+}

@@ -55,6 +55,7 @@
 - **Local fallbacks.** A local variable shadowing a function no longer inherits its signature when assigned a ternary or nil fallback.
 - **Collection assignment diagnostics.** Declarations and assignments report the same complete collection types as calls for homogeneous literals.
 - **Named argument parity.** The VM parity suite checks valid instance calls and rejected labels separately from the runtime exceptions in the original fixture.
+- **Unreadable sources.** `soli check` reports unreadable files as errors and returns a failing status in both text and JSON modes.
 - **Disabled schedules.** SQLite, PostgreSQL and MySQL recheck whether a schedule is enabled when claiming an occurrence. Disabling it after polling but before the claim prevents enqueueing.
 - **Array operators.** Declared element types apply to `<<`, `+`, `+=` and spread entries such as `[...xs, "bad"]` in a typed array.
 - **Array arguments.** Typed array mutations require positional arguments. `push` expects one value and `insert` requires an index and at least one value.

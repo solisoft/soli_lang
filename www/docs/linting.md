@@ -595,6 +595,8 @@ When a file ends after an opening parenthesis or bracket, `soli check` reports t
 
 A known invalid argument label stops execution before a surrounding `try` runs. The parity suite uses `--no-type-check` to exercise the runtime error path separately.
 
+When a source cannot be read as UTF-8, `soli check --format json` includes an `io/error` diagnostic for that path. The checker continues with the remaining files and exits 1.
+
 ## Editor integration
 
 The VS Code / Cursor extension starts `soli lsp`: real-time linting (the
