@@ -694,6 +694,24 @@ mod contract_tests {
     }
 
     #[test]
+    fn inferred_nullable_bindings_and_combined_guards() {
+        code(
+            "def f() -> String?\n nil\nend\na = f()\nprint(a.upcase)",
+            &["E0406"],
+        );
+        code(
+            "def f() -> String?\n nil\nend\nlet a = f()\nlet b = a\nprint(b.upcase)",
+            &["E0406"],
+        );
+        code("def f(s: String?) -> String\n if s != nil && s.length > 0\n return s.upcase\n end\n \"\"\nend", &[]);
+        code(
+            "def f(s: String?) -> String\n if s != nil || true\n return s.upcase\n end\n \"\"\nend",
+            &["E0406"],
+        );
+        code("def f(s: String?) -> String\n return \"\" if s == nil || s.length == 0\n s.upcase\nend", &[]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

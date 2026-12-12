@@ -114,6 +114,15 @@ impl TypeChecker {
         Ok(self.check_expr_slot(expr)?.strip_nullable())
     }
 
+    pub(super) fn inferred_binding(&mut self, expr: &Expr) -> TypeResult<Type> {
+        let slot = self.check_expr_slot(expr)?;
+        if self.may_be_nil(expr, &slot) {
+            Ok(slot)
+        } else {
+            Ok(slot.strip_nullable())
+        }
+    }
+
     /// The type of a value about to be stored in a typed slot — an argument,
     /// an annotated `let`, a `return`: a `T?` read as `T`, as everywhere, but
     /// a union kept, so `let n: Int = int_or_string` is refused while reading

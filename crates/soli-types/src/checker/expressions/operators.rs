@@ -238,12 +238,13 @@ impl TypeChecker {
         and: bool,
     ) -> TypeResult<Type> {
         let left_type = self.check_expr(left)?;
-        let guard = super::super::statements::nil_guard(left)
-            .filter(|(_, when)| self.strict && *when == and)
-            .map(|(name, _)| (name.to_owned(), self.env.binding_depth(name)))
-            .filter(|key| self.non_nil.insert(key.clone()));
+        let guards: Vec<_> = super::super::statements::nil_guards(left, and)
+            .into_iter()
+            .map(|name| (name.to_owned(), self.env.binding_depth(name)))
+            .filter(|key| self.strict && self.non_nil.insert(key.clone()))
+            .collect();
         let result = self.check_expr(right);
-        if let Some(key) = guard {
+        for key in guards {
             self.non_nil.remove(&key);
         }
         let right_type = result?;

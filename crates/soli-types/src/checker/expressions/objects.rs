@@ -195,7 +195,7 @@ impl TypeChecker {
             if let Some(expected) = self.env.get(name).filter(|_| !self.env.is_widenable(name)) {
                 self.stored_as(value, &expected)?
             } else {
-                self.check_expr(value)?
+                self.inferred_binding(value)?
             }
         } else {
             self.check_expr(value)?
