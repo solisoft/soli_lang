@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Repeated reads.** The dev bar and agent request detail flag identical reads with matching binds and simple SoliDB scans with different limits.
+
 - **Model reads.** Consecutive documents from one collection now share the model lookup and field conversion rules within a query result. Each row still has its own change tracking.
 
 - **Production view timings.** `SOLI_LOG=timing` and `SOLI_SLOW_REQUEST_MS` keep per-template timings without inserting dev overlay comments into production HTML.

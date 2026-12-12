@@ -350,6 +350,7 @@ headers    # View HTTP headers</code></pre>
             </span>
             AQL Query Log
         </h2>
+        <p class="text-gray-400 mb-4">The DB panel numbers queries from 1. <code class="text-cyan-400">overlapping_reads</code> in the agent request detail lists these positions for matching <code class="text-cyan-400">SELECT</code> or <code class="text-cyan-400">FOR</code> reads with equal binds, or plain SoliDB collection scans with different numeric limits. A write or unrecognized statement ends the comparison. Review ordering, connections and freshness before reusing a result. The diagnostic never combines queries or changes the N+1 test gate.</p>
 
         <p class="text-gray-400 mb-6">
             When the server runs with <code class="text-cyan-400">--dev</code>, every query a request executes through the Model layer is captured into a per-request stack. The <code class="text-cyan-400">dev_queries()</code> builtin returns that stack, so you can render a debug bar showing every query, its bind variables, and how long it took.

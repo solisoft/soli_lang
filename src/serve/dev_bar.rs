@@ -427,7 +427,7 @@ fn render_bar(ctx: &DevBarContext) -> String {
         String::new()
     } else {
         let mut rows = String::new();
-        for q in &ctx.queries {
+        for (index, q) in ctx.queries.iter().enumerate() {
             let dur_us = (q.duration_ms * 1000.0).max(0.0) as u64;
             let dur = fmt_duration_us(dur_us);
             let text = embed_binds(&q.query, q.bind_vars.as_ref());
@@ -436,7 +436,7 @@ fn render_bar(ctx: &DevBarContext) -> String {
 <span class=\"__solidev_q_dur\" style=\"flex:0 0 auto;color:#b8e986;width:5rem;text-align:right;font-variant-numeric:tabular-nums;\">{}</span>\
 {}<div style=\"flex:1;\"><pre style=\"white-space:pre-wrap;word-break:break-all;margin:0;color:#e6e6e6;font-family:inherit;cursor:text;user-select:all;\">{}</pre>{}</div>\
 </li>",
-                html_escape(&dur),
+                format_args!("#{} {}", index + 1, html_escape(&dur)),
                 target_badge(ctx.db_role.is_some(), q.replica),
                 html_escape(&text),
                 tenant_bypass_note(q.tenant_bypass.as_deref()),
@@ -518,10 +518,27 @@ fn render_bar(ctx: &DevBarContext) -> String {
             )
         };
 
+        let mut overlaps = String::new();
+        for group in overlapping_reads(&ctx.queries).iter().take(6) {
+            let positions = group
+                .queries
+                .iter()
+                .take(8)
+                .map(|pos| format!("#{pos}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let reason = if group.different_limits {
+                "same collection, different limits"
+            } else {
+                "same statement and binds"
+            };
+            overlaps.push_str(&format!("<div style=\"color:#f0c674;margin-bottom:0.5rem\">Possible redundant reads ({reason}) {positions}. Reuse results only if ordering and freshness allow.</div>"));
+        }
         let plural = if q_count == 1 { "Y" } else { "IES" };
         format!(
             "<div id=\"__solidev_queries\" class=\"__solidev_panel\" style=\"display:none;border-top:1px solid #30363d;background:#08090b;max-height:40vh;overflow-y:auto;padding:0.5rem 0.75rem;\">\
 <div style=\"margin-bottom:0.5rem;font-size:10px;color:#8b949e;letter-spacing:0.08em;\">SOLIDB · {} QUER{} · {}{role}</div>\
+{overlaps}\
 {n1_block}\
 {ungrouped_block}\
 <ol style=\"list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:0.375rem;font-size:11px;\">{}</ol>\
@@ -1379,6 +1396,70 @@ fn is_write_query(aql: &str) -> bool {
     WRITE_KEYWORDS.iter().any(|kw| contains_word(aql, kw))
 }
 
+/// Only collapse a plain ORM collection scan for this diagnostic. Offsets,
+/// user expressions, filters, and nested limits retain the full statement.
+fn scan_collection(statement: &str) -> Option<&str> {
+    let (name, limit) = statement
+        .strip_prefix("FOR doc IN ")?
+        .strip_suffix(" RETURN doc")?
+        .split_once(" LIMIT ")?;
+    (!name.is_empty()
+        && name.bytes().all(is_word_byte)
+        && !limit.is_empty()
+        && limit.bytes().all(|b| b.is_ascii_digit()))
+    .then_some(name)
+}
+
+/// One-based query positions, never bind values. These are candidates for
+/// review only: the log cannot establish isolation, determinism or ordering.
+#[derive(serde::Serialize)]
+pub(crate) struct ReadGroup {
+    queries: Vec<usize>,
+    different_limits: bool,
+}
+
+pub(crate) fn overlapping_reads(queries: &[LoggedQuery]) -> Vec<ReadGroup> {
+    let mut groups: Vec<ReadGroup> = Vec::new();
+    let mut seen = std::collections::HashMap::new();
+    for (index, q) in queries.iter().enumerate() {
+        let statement = q.query.trim();
+        // A write or an unknown statement may invalidate earlier reads.
+        if !(statement.starts_with("FOR ") || statement.starts_with("SELECT "))
+            || is_write_query(statement)
+            || contains_word(statement, "DELETE")
+            || statement.contains(';')
+            || statement.contains("FOR UPDATE")
+        {
+            seen.clear();
+            continue;
+        }
+        let scan = scan_collection(statement);
+        let mut binds = q.bind_vars.iter().flatten().collect::<Vec<_>>();
+        binds.sort_unstable_by_key(|(name, _)| *name);
+        let key = (
+            scan.is_some(),
+            scan.unwrap_or(statement),
+            binds,
+            q.replica,
+            q.tenant_bypass.as_deref(),
+        );
+        let slot = seen.entry(key).or_insert_with(|| {
+            groups.push(ReadGroup {
+                queries: Vec::new(),
+                different_limits: false,
+            });
+            groups.len() - 1
+        });
+        let group = &mut groups[*slot];
+        if let Some(first) = group.queries.first() {
+            group.different_limits |= queries[*first - 1].query.trim() != statement;
+        }
+        group.queries.push(index + 1);
+    }
+    groups.retain(|group| group.queries.len() > 1);
+    groups
+}
+
 /// Distinct read templates that each ran exactly **once** and were **not**
 /// inside a `grouped(fn() { ... })` block — i.e. reads that each paid their own
 /// round-trip when one combined request might have served them all.
@@ -1704,6 +1785,28 @@ mod tests {
 
     fn read(collection: &str) -> String {
         format!("FOR doc IN {} RETURN doc", collection)
+    }
+
+    #[test]
+    fn overlap_checks_limits_binds_roles_and_writes() {
+        let mut context = ctx("GET", "/list");
+        let read = "FOR doc IN widgets LIMIT 12 RETURN doc";
+        let mut replica = q(read, 1.0);
+        replica.replica = true;
+        context.queries = vec![
+            q(read, 1.0),
+            replica,
+            q("FOR doc IN widgets LIMIT 40 RETURN doc", 1.0),
+            q("FOR doc IN widgets LIMIT 1, 2 RETURN doc", 1.0),
+            q("UPDATE doc IN widgets", 1.0),
+            q(read, 1.0),
+        ];
+        let groups = overlapping_reads(&context.queries);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].queries, [1, 3]);
+        assert!(groups[0].different_limits);
+        let html = render_for_inspect(&context);
+        assert!(html.contains("same collection, different limits") && html.contains("#1, #3"));
     }
 
     #[test]

@@ -265,6 +265,8 @@ dashboard is credential-free only from a loopback peer with a local `Host`.
 
 ## The query log
 
+The DB panel numbers queries from 1. `overlapping_reads` in the agent request detail lists these positions for matching `SELECT` or `FOR` reads with equal binds, or plain SoliDB collection scans with different numeric limits. A write or unrecognized statement ends the comparison. Review ordering, connections and freshness before reusing a result. The diagnostic never combines queries or changes the N+1 test gate.
+
 Under `--dev`, every query a request runs through the Model layer is captured
 into a per-request stack. `dev_queries()` returns it.
 

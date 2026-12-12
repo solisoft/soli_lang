@@ -15,7 +15,8 @@ use hyper::{Response, StatusCode};
 use serde_json::{json, Value};
 
 use super::dev_bar::{
-    detect_n_plus_one, detect_ungrouped_reads, DevBarContext, UNGROUPED_READ_THRESHOLD,
+    detect_n_plus_one, detect_ungrouped_reads, overlapping_reads, DevBarContext,
+    UNGROUPED_READ_THRESHOLD,
 };
 use super::{dev_errors, dev_store, error_tracker, full, ResponseBody};
 
@@ -106,6 +107,10 @@ pub(crate) fn request_detail(ctx: &DevBarContext) -> Value {
     obj.insert("kv".into(), Value::Array(kv));
     if !ctx.warnings.is_empty() {
         obj.insert("warnings".into(), json!(ctx.warnings));
+    }
+    let overlaps = overlapping_reads(&ctx.queries);
+    if !overlaps.is_empty() {
+        obj.insert("overlapping_reads".into(), json!(overlaps));
     }
     let n1 = detect_n_plus_one(&ctx.queries, 2);
     if !n1.is_empty() {
@@ -276,6 +281,22 @@ mod tests {
         assert!(detail.get("headers").is_none());
         assert!(detail.get("body").is_none());
         assert!(detail.get("cookies").is_none());
+    }
+
+    #[test]
+    fn overlap_requires_matching_binds_and_reports_positions_only() {
+        let sql = "SELECT * FROM orders WHERE id = $1";
+        let detail = request_detail(&ctx(vec![
+            query(sql, "a"),
+            query(sql, "b"),
+            query(sql, "a"),
+        ]));
+        assert_eq!(
+            detail["overlapping_reads"],
+            json!([{"queries":[1,3],"different_limits":false}])
+        );
+        let distinct = request_detail(&ctx(vec![query(sql, "a"), query(sql, "b")]));
+        assert!(distinct.get("overlapping_reads").is_none());
     }
 
     #[test]
