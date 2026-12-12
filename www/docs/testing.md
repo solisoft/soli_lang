@@ -578,6 +578,8 @@ Paths containing characters such as `&` and double quotes remain readable by XML
 
 Read XML files at `coverage/packages/package/classes/class`. Each class contains an empty method list and line hit counts.
 
+The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.
+
 Coverage is **on by default** — every `soli test` prints the console report.
 `--no-coverage` turns it off for a faster loop.
 

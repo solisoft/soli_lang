@@ -552,9 +552,22 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             }
         }
 
+        let rate = |covered: u64, total: u64| {
+            if total == 0 {
+                1.0
+            } else {
+                covered as f64 / total as f64
+            }
+        };
+        let (mut branches, mut covered_branches) = (0u64, 0u64);
         for (dir_path, files) in file_groups {
+            let (mut lines, mut covered, mut edges, mut taken) = (0u64, 0u64, 0u64, 0u64);
             let mut classes = String::new();
             for file_cov in files {
+                lines += u64::from(file_cov.total_lines);
+                covered += u64::from(file_cov.covered_lines);
+                edges += u64::from(file_cov.total_branches);
+                taken += u64::from(file_cov.covered_branches);
                 let file_name = file_cov
                     .path
                     .file_name()
@@ -572,6 +585,9 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                 ));
 
                 for (line_num, line_cov) in &file_cov.lines {
+                    if !line_cov.is_executable {
+                        continue;
+                    }
                     classes.push_str(&format!(
                         r#"            <line number="{}" hits="{}"/>
 "#,
@@ -582,6 +598,8 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                 classes.push_str("        </lines>\n    </class>\n");
             }
 
+            branches += edges;
+            covered_branches += taken;
             packages.push_str(&format!(
                 r#"  <package name="{}" line-rate="{:.3}" branch-rate="{:.3}" complexity="0">
     <classes>
@@ -590,15 +608,15 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
   </package>
 "#,
                 escape_html(&dir_path),
-                coverage.total_line_coverage_percent() / 100.0,
-                coverage.total_branch_coverage_percent() / 100.0,
+                rate(covered, lines),
+                rate(taken, edges),
                 classes
             ));
         }
 
         format!(
             r#"<?xml version="1.0" ?>
-<coverage version="5.5" timestamp="{}" lines-valid="{}" lines-covered="{}" line-rate="{:.3}" branches-covered="0" branches-valid="0" branch-rate="0" complexity="0">
+<coverage version="5.5" timestamp="{}" lines-valid="{}" lines-covered="{}" line-rate="{:.3}" branches-covered="{covered_branches}" branches-valid="{branches}" branch-rate="{:.3}" complexity="0">
   <packages>
 {}
   </packages>
@@ -607,6 +625,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             coverage.total_lines(),
             coverage.covered_lines(),
             coverage.total_line_coverage_percent() / 100.0,
+            rate(covered_branches, branches),
             packages
         )
     }
@@ -796,5 +815,32 @@ mod report_tests {
         assert!(compact.contains("><classes><classname="));
         assert!(compact.contains("><methods/><lines>"));
         assert!(compact.contains("</class></classes></package>"));
+    }
+
+    #[test]
+    fn xml_uses_local_rates_and_recorded_branch_totals() {
+        let mut coverage = AggregatedCoverage::new();
+        for (name, hits) in [("app/a.sl", 1), ("lib/b.sl", 0)] {
+            let mut file = FileCoverage::new(name.into());
+            file.total_lines = 1;
+            file.covered_lines = hits;
+            file.total_branches = 2;
+            file.covered_branches = hits;
+            file.lines.insert(
+                2,
+                LineCoverage {
+                    line_number: 2,
+                    hits: 0,
+                    is_executable: false,
+                    source_code: String::new(),
+                },
+            );
+            coverage.file_coverages.insert(file.path.clone(), file);
+        }
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        assert!(xml.contains(r#"branches-covered="1" branches-valid="4" branch-rate="0.250""#));
+        assert!(xml.contains(r#"package name="app" line-rate="1.000" branch-rate="0.500""#));
+        assert!(xml.contains(r#"package name="lib" line-rate="0.000" branch-rate="0.000""#));
+        assert!(!xml.contains(r#"line number="2""#));
     }
 }
