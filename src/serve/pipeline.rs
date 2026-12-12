@@ -738,18 +738,6 @@ pub(super) fn assemble(
                     let mut b304 = Response::builder()
                         .status(StatusCode::NOT_MODIFIED)
                         .header("Server", "soliMVC");
-                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
-                    // against and SHOULD include Cache-Control so the
-                    // browser knows the freshness semantics for the next
-                    // reuse.
-                    for (key, value) in &resp_data.headers {
-                        if key.eq_ignore_ascii_case("etag")
-                            || key.eq_ignore_ascii_case("cache-control")
-                            || key.eq_ignore_ascii_case("vary")
-                        {
-                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
-                        }
-                    }
                     // The `Vary` the 200 would have carried (see below).
                     let compressible = compression::settings().is_some_and(|s| {
                         compression::compressible(
@@ -759,6 +747,24 @@ pub(super) fn assemble(
                             s,
                         )
                     });
+                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
+                    // against and SHOULD include Cache-Control so the
+                    // browser knows the freshness semantics for the next
+                    // reuse.
+                    for (key, value) in &resp_data.headers {
+                        if compressible
+                            && accepts_gzip
+                            && key.eq_ignore_ascii_case("etag")
+                            && !value.starts_with("W/")
+                        {
+                            b304 = add_header_checked(b304, key, &format!("W/{value}"));
+                        } else if key.eq_ignore_ascii_case("etag")
+                            || key.eq_ignore_ascii_case("cache-control")
+                            || key.eq_ignore_ascii_case("vary")
+                        {
+                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
+                        }
+                    }
                     let varies = resp_data.headers.iter().any(|(k, v)| {
                         k.eq_ignore_ascii_case("vary") && compression::varies_on_encoding(v)
                     });
@@ -1225,6 +1231,32 @@ mod tests {
                     .map(|(_, v)| *v)
             );
             assert_eq!(header_of(&response, "vary"), None);
+        }
+    }
+
+    #[test]
+    fn revalidation_uses_the_selected_representations_etag() {
+        compression_on();
+        let body = "page".repeat(100);
+        for (gzip, stored, expected) in [
+            (true, "\"v1\"", "W/\"v1\""),
+            (false, "\"v1\"", "\"v1\""),
+            (true, "W/\"v1\"", "W/\"v1\""),
+        ] {
+            let response = assemble(
+                buffered(
+                    200,
+                    &[("Content-Type", "text/html"), ("ETag", stored)],
+                    &body,
+                ),
+                Some("W/\"v1\""),
+                false,
+                false,
+                false,
+                gzip,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(header_of(&response, "etag").as_deref(), Some(expected));
         }
     }
 

@@ -414,6 +414,8 @@ again is not deflated again. **Off by default.**
 
 Automatic ETag revalidation applies to buffered 200 responses for GET and HEAD outside development mode. Other methods and statuses keep the controller’s response.
 
+When revalidating a compressed response, a 304 carries the same weak ETag as the corresponding 200. A client requesting the original uncompressed representation keeps its original validator.
+
 What is compressed: a reply to a client whose `Accept-Encoding` takes gzip
 (q-values honoured, `*` included), with a body of at least
 `SOLI_COMPRESS_MIN_BYTES`, a text-like type (`text/*` except
