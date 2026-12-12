@@ -1081,6 +1081,8 @@ warning in the log. Nothing is repaired.
 
 ## Integrity checks after 3.7.0
 
+- When creating a collection from a dump, solidb-restore forwards the routing field, zone map and optional default. Provision the target zones first. Existing collections retain their configuration.
+
 - A batch with rejected rows returns an execution error with the inserted and failed counts. Check the rows already stored before retrying. The batch does not roll back successful shards.
 
 - solidb-restore requires the server to account for every document, blob chunk and columnar row. A missing or mismatched count or a blob header without a valid length fails the restore. Check the target before retrying because earlier batches can remain.
