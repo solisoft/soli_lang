@@ -1178,6 +1178,8 @@ On return from a `try` or `catch`, its `finally` runs once. If cleanup throws, t
 
 The return expression is evaluated before cleanup. A loop inside `finally` still binds each element of its own collection, including when the last expression of the try block returns implicitly.
 
+Inside `finally`, `break` and `next` target the loop enclosing the entire `try`. They override a pending return. Loop variables and catch parameters declared inside the protected block cannot shadow a variable used by cleanup.
+
 ```soli
 # Basic try/catch
 try

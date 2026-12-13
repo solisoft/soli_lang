@@ -12,7 +12,7 @@ class Contracts(unittest.TestCase):
         # Historical syntax in the parser corpus remains useful negative input.
         rejected = {"duration.sl": 'found: "as"', "solidb_bench.sl": 'found: "end"'}
         files = sorted(seeds.glob("*.sl"))
-        self.assertGreaterEqual(len(files), 43)
+        self.assertGreaterEqual(len(files), 44)
         with tempfile.TemporaryDirectory() as work:
             for seed in files:
                 with self.subTest(seed=seed.name):

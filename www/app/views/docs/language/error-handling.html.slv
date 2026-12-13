@@ -51,6 +51,7 @@ print(events)           # ["body", "second", "third", "first"]</code></pre>
 
         <p class="text-gray-300 mb-4">On return from a <code>try</code> or <code>catch</code>, its <code>finally</code> runs once. If cleanup throws, the exception supersedes the pending return and goes to the nearest enclosing handler. The same block cannot catch its own cleanup error.</p>
         <p class="text-gray-300 mb-4">The return expression is evaluated before cleanup. A loop inside <code>finally</code> still binds each element of its own collection, including when the last expression of the try block returns implicitly.</p>
+        <p class="text-gray-300 mb-4">Inside <code>finally</code>, <code>break</code> and <code>next</code> target the loop enclosing the entire <code>try</code>. They override a pending return. Loop variables and catch parameters declared inside the protected block cannot shadow a variable used by cleanup.</p>
         <section id="kw-try" class="scroll-mt-20 mb-6">
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <a href="#kw-try" class="group flex items-center gap-2 mb-3">

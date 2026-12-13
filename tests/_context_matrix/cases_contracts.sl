@@ -55,3 +55,18 @@ def contract_finally_locals # => [a, b, 7]
   events.push(work())
   events
 end
+
+def contract_cleanup_scope # => [1, 2]
+  seen = []
+  for code in [1, 2]
+    try
+      for code in [3, 4]
+        return 42
+      end
+    finally
+      seen.push(code)
+      next
+    end
+  end
+  seen
+end

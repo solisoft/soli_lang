@@ -644,6 +644,7 @@ impl Compiler {
         let try_begin = self.emit(Op::TryBegin(0, 0), line);
 
         self.try_stack.push(super::compiler::TryFrame {
+            locals_base: self.locals.len(),
             handlers: 1,
             finally: None,
         });
@@ -756,8 +757,7 @@ impl Compiler {
     /// exception raised in the try body; `throw_exception` pops it on the way
     /// to the catch clause, which leaves the outer one live for the duration of
     /// that clause — so a throw from inside `catch` reaches the pad too. The
-    /// `return` edge is handled by `emit_pending_finallys`, and `break`/`next`
-    /// are still refused, so they cannot skip a block.
+    /// `return`, `break` and `next` edges unwind each try they leave.
     fn compile_try(
         &mut self,
         try_block: &Stmt,
@@ -772,6 +772,7 @@ impl Compiler {
         let outer = self.emit(Op::TryBegin(0, 0), line);
 
         self.try_stack.push(super::compiler::TryFrame {
+            locals_base: self.locals.len(),
             handlers: 1,
             finally: Some(finally_body.clone()),
         });

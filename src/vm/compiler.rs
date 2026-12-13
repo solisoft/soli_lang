@@ -270,6 +270,9 @@ pub struct Compiler {
 /// why `break` inside a `try` was refused rather than compiled.
 #[derive(Debug, Clone)]
 pub struct TryFrame {
+    /// Locals visible at the lexical entry to the try, before any body
+    /// bindings, catch parameters or nested loop variables.
+    pub locals_base: usize,
     /// Handlers this `try` pushed and that are still live here. Two while the
     /// try body runs under a `finally` (the outer finally pad plus the inner
     /// catch), one otherwise; a catch clause runs with its own already popped.
@@ -1484,20 +1487,53 @@ impl Compiler {
     /// blocks. While a level's `finally` is emitted, only the levels outside it
     /// are active, so a `return` in there runs the outer ones and not itself.
     pub(super) fn unwind_trys_to(&mut self, base: usize, line: usize) -> CompileResult<()> {
-        let frames: Vec<TryFrame> = self.try_stack[base..].to_vec();
-        for (i, frame) in frames.iter().enumerate().rev() {
+        let mut frames = Vec::new();
+        let mut loops = Vec::new();
+        let mut result = Ok(());
+        while self.try_stack.len() > base {
+            let Some(frame) = self.try_stack.pop() else {
+                break;
+            };
             for _ in 0..frame.handlers {
                 self.emit(Op::PopHandler, line);
             }
-            if let Some(body) = frame.finally.clone() {
-                let outer = self.try_stack[..base + i].to_vec();
-                let saved = std::mem::replace(&mut self.try_stack, outer);
-                let result = self.compile_stmt(&body);
-                self.try_stack = saved;
-                result?;
+            if let Some(body) = &frame.finally {
+                // A return may originate several loops inside the try. Its
+                // finally can only break/continue a loop *outside* that try.
+                // Keep the real outer context so its jump patches survive.
+                while let Some(mut ctx) = self
+                    .loop_context
+                    .take_if(|ctx| ctx.try_base > self.try_stack.len())
+                {
+                    if ctx.has_iterator {
+                        self.emit(Op::PopIter, line);
+                    }
+                    self.loop_context = ctx.enclosing.take().map(|outer| *outer);
+                    loops.push(ctx);
+                }
+
+                // Keep the stack slots for teardown, but hide names that
+                // would otherwise shadow a binding in the enclosing scope.
+                let hidden: Vec<_> = self.locals[frame.locals_base..]
+                    .iter_mut()
+                    .map(|local| std::mem::take(&mut local.name))
+                    .collect();
+                result = self.compile_stmt(body);
+                for (local, name) in self.locals[frame.locals_base..].iter_mut().zip(hidden) {
+                    local.name = name;
+                }
+            }
+            frames.push(frame);
+            if result.is_err() {
+                break;
             }
         }
-        Ok(())
+        for mut ctx in loops.into_iter().rev() {
+            ctx.enclosing = self.loop_context.take().map(Box::new);
+            self.loop_context = Some(ctx);
+        }
+        self.try_stack.extend(frames.into_iter().rev());
+        result
     }
 
     /// Emit the teardown a `break` needs, then the jump out of the loop.
