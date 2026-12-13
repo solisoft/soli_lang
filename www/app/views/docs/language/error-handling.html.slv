@@ -18,6 +18,7 @@
 
     <section id="section-defer" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Deferred cleanup</h2>
+        <p class="text-gray-300 mb-4">For a batch of temporary files, declare <code class="text-cyan-400">paths = []</code> and register one <code class="text-cyan-400">defer do … end</code> in the rendering function before calling <code class="text-cyan-400">files.each</code>. Record each private path before writing. A defer inside the lambda runs as that invocation ends, too early for the renderer. In the outer cleanup loop catch and report each deletion error separately so later paths are tried and the original read error survives. An uncaught cleanup error replaces it. A process crash requires separate recovery.</p>
         <p class="text-gray-300 mb-4">Write <code class="text-cyan-400">defer file.close</code> immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.</p>
         <pre class="bg-gray-900 rounded-lg p-4 mb-4 overflow-x-auto"><code class="language-soli">def prepare(events)
   defer events.push("first")

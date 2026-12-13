@@ -244,3 +244,38 @@ describe("content_type_for") do
     end
   end
 end
+
+class PendingAvatarPurge < Model
+end
+
+describe("bulk attachment cleanup") do
+  test("a durable purge survives bulk deletion and an interrupted acknowledgement") do
+    requires_solidb()
+    config = model_uploader_config(AttachedUser, "avatar")
+    blob = store_attachment(config, {"filename": "test.png", "content_type": "image/png", "data": HELLO_BASE64})
+    try
+      owner = AttachedUser.create({"avatar_blob_id": blob})
+      # Ensure the outbox collection exists before entering the transaction.
+      seed = PendingAvatarPurge.create({"blob": "seed"})
+      seed.delete
+      AttachedUser.transaction do
+        PendingAvatarPurge.create({"blob": blob})
+        AttachedUser.where({"_key": owner._key}).delete_all()
+      end
+      assert_eq(AttachedUser.where({"_key": owner._key}).count, 0)
+      assert_eq(read_attachment(config, blob)["data"], HELLO_BASE64)
+      first = PendingAvatarPurge.find_by("blob", blob)
+      assert(delete_attachment(config, first.blob))
+      # Simulate a restart after deleting the bytes but before acknowledging.
+      retry_item = PendingAvatarPurge.find_by("blob", blob)
+      assert(delete_attachment(config, retry_item.blob))
+      retry_item.delete
+      assert_eq(PendingAvatarPurge.where({"blob": blob}).count, 0)
+      assert_raises("attachment not found") do
+        read_attachment(config, blob)
+      end
+    finally
+      delete_attachment(config, blob)
+    end
+  end
+end

@@ -444,3 +444,23 @@ describe("Model.transaction") do
     end
   end
 end
+
+describe("transactional rejection") do
+  test("a missing required attachment leaves neither a proof nor a changed status") do
+    requires_solidb()
+    account = TxAccount.create({"name": "pending"})
+    try
+      assert_raises("attachment required") do
+        TxAccount.transaction do
+          account.update({"name": "approved"})
+          TxAccount.create({"name": "proof"})
+          throw "attachment required"
+        end
+      end
+      assert_eq(TxAccount.find(account._key).name, "pending")
+      assert_eq(TxAccount.where({"name": "proof"}).count, 0)
+    finally
+      TxAccount.delete_all()
+    end
+  end
+end

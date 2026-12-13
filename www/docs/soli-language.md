@@ -1142,6 +1142,8 @@ end
 
 ### Deferred cleanup
 
+For a batch of temporary files, declare `paths = []` and register one `defer do … end` in the rendering function before calling `files.each`. Record each private path before writing. A defer inside the lambda runs as that invocation ends, too early for the renderer. In the outer cleanup loop catch and report each deletion error separately so later paths are tried and the original read error survives. An uncaught cleanup error replaces it. A process crash requires separate recovery.
+
 Write `defer file.close` immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.
 
 ```soli

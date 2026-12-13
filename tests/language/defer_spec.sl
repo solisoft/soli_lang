@@ -126,3 +126,38 @@ describe("defer") do
     assert_eq(events, ["created", "method"])
   end
 end
+
+# One cleanup stack for the entire render, outside the per-file lambda.
+def _stage_render(path, errors)
+  paths = []
+  defer do
+    for staged in paths
+      try
+        File.delete(staged)
+      catch error
+        errors.push(error)
+      end
+    end
+  end
+  paths.push("#{path}.absent")
+  [1, 2].each do |index|
+    if index == 2
+      throw "premature cleanup" unless file_exists(path)
+      throw "second read failed"
+    end
+    paths.push(path)
+    File.write(path, "temporary")
+  end
+end
+
+describe("defer across a batch") do
+  test("a handled cleanup error leaves the read error and later cleanup intact") do
+    path = "/tmp/soli-defer-#{Crypto.random_token(18)}"
+    errors = []
+    assert_raises("second read failed") do
+      _stage_render(path, errors)
+    end
+    assert_eq(errors.length, 1)
+    assert_not(file_exists(path))
+  end
+end

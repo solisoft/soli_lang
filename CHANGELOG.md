@@ -18,6 +18,12 @@
 
 - **Build identity.** Use `soli --version --verbose` to compare revisions, source hashes and build settings, including on Git-less builds. [Build identity](https://soli.solisoft.net/docs/getting-started/installation#build-identity).
 
+### Guides
+
+- **Bulk attachment removal.** The model guide explains how to resume cleanup when a worker stops after deleting a file but before acknowledging it. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+
+- **Temporary files.** The cleanup guide covers the second read failing in a batch and preserving that error if deletion fails too. [Deferred cleanup](https://soli.solisoft.net/docs/language/error-handling#section-defer).
+
 ### Views
 
 - **Attribute escaping.** In a quoted attribute, `<%= attr(value) %>` now escapes once. An apostrophe displays as an apostrophe instead of the literal text `&#x27;`. `soli lint` accepts this form. [Attribute values](https://soli.solisoft.net/docs/core-concepts/views#attr).
