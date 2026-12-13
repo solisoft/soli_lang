@@ -27,6 +27,10 @@ Not compared: Soli vs Rails on the same score. Rails’ [Agents on Rails](https:
 uses Writebook and a different grader. Different corpus, different
 language.
 
+## Application maintenance pilot
+
+The application maintenance pilot in `evals/business` is separate from the twelve historical tasks. Run `python3 -B evals/business/test_pilot.py` with Soli and Poppler’s `pdfdetach` on PATH. The four public controls check PDF attachment cleanup, reconciliation after a lost commit response, report date ranges and mail delivery counts. Each reference has a faulty variant with a specific observable failure. The scorer example uses synthetic data. These controls supply no agent scores to the public table.
+
 ## Corpus (Stage 1)
 
 Twelve one-capability tasks on a tiny MVC fixture (`evals/app`), not the

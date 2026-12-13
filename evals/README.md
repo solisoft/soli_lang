@@ -50,3 +50,8 @@ python3 scripts/evals/run.py --models claude,opencode,grok --out www/data/ai_eva
 Commit the JSON. Do **not** invent scores. Do **not** run this on every PR.
 
 See `www/docs/ai-evals.md`.
+
+## Application maintenance pilot
+
+The [agent roadmap and public controls](business/README.md) live separately
+from the twelve historical tasks. The pilot runs offline on synthetic fixtures.

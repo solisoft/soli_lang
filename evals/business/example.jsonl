@@ -1,0 +1,4 @@
+{"config":"demo","task":"pdf-cleanup","run":1,"status":"graded","first":false,"final":true,"human":false,"critical":false,"visible_ok":true,"hidden_ok":true,"tokens":100}
+{"config":"demo","task":"pdf-cleanup","run":2,"status":"graded","first":false,"final":false,"human":true,"critical":false,"visible_ok":true,"hidden_ok":false,"tokens":80}
+{"config":"demo","task":"pdf-cleanup","run":3,"status":"infra"}
+{"config":"demo","task":"pdf-cleanup","run":4,"status":"missing"}
