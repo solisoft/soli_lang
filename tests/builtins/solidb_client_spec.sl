@@ -199,10 +199,14 @@ describe("Solidb client against a server") do
       end
     end
 
-    test("solidb_connect pings the server") do
-      skip("solidb_connect sends no credentials and this SoliDB requires them") if getenv("SOLIDB_USERNAME").present?
-
-      assert_match(solidb_connect(solidb_host()), "^Connected")
+    test("solidb_connect pings without inheriting the ORM credentials") do
+      if getenv("SOLIDB_USERNAME").present?
+        assert_raises("401 Unauthorized") do
+          solidb_connect(solidb_host())
+        end
+      else
+        assert_match(solidb_connect(solidb_host()), "^Connected")
+      end
     end
   end
 

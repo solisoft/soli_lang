@@ -3233,6 +3233,7 @@ not text (encrypted values are base64).
 The encryption key comes from the `SOLI_ENCRYPTION_KEY` environment variable —
 set it to a long, high-entropy secret (e.g. `Crypto.random_hex(32)`) and keep
 it out of source control.
+If an encrypted string needs a key and none is configured, both `create` and `save` raise before writing. Handle this as a configuration failure. Do not retry with plaintext.
 
 > **Encrypted columns can't be queried by value.** AES-GCM uses a random nonce,
 > so the same plaintext encrypts to different ciphertext every time —

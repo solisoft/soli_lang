@@ -4,7 +4,7 @@
         <h1>Roadmap</h1>
         <p class="rm-lead">We’re pausing new features to make existing Soli applications more reliable. Our first priority is protecting data when an operation fails halfway through.</p>
         <nav class="rm-steps" aria-label="Stabilization phases">
-            <a href="#data"><b>01 · Active</b>Data integrity</a>
+            <a href="#data"><b>01 · Checked</b>Data integrity</a>
             <a href="#language"><b>02 · Next</b>Language</a>
             <a href="#framework"><b>03 · Planned</b>Recovery</a>
             <a href="#release-criteria"><b>04 · Planned</b>Release checks</a>
@@ -12,7 +12,7 @@
         <p>These are four planned weeks of work. We’ll release fixes when they pass the checks below. Urgent fixes can ship earlier.</p>
     </header>
     <h2 id="data">Protect data and run cleanup once</h2>
-    <p class="rm-status">Week 1 · In progress</p>
+    <p class="rm-status">Week 1 · Verified locally</p>
     <p>On SoliDB 3.8.0, validation failure and two write conflicts left no partial orders or notifications. After a successful commit followed by a simulated HTTP 504, two database restarts left one order and one delivery to an idempotent test recipient. External email providers may behave differently. <a href="/docs/database/models#transactions">Recovery guidance &rarr;</a></p>
     <aside><strong>Verified locally · Awaiting release</strong>
         <p>Returning from a <code>try</code> or <code>catch</code> could run a throwing <code>finally</code> more than once. Two regression tests now check that cleanup runs once and the error reaches the outer handler.</p>
@@ -20,6 +20,7 @@
         <a href="/docs/language/error-handling#section-try-catch">Read the error handling rules &rarr;</a>
     </aside>
     <p><strong>SoliKV</strong> &middot; All 12 checks that failed on 0.4.3 pass on 0.5.0. They now run in CI, including value and expiry checks after overwriting a key by rename and extending a string.</p>
+    <p><strong>Test coverage</strong> &middot; The standard suite now has 29 skips, down from 42. The SQLite migration test covers 14, a separate run without encryption keys or KV admin access covers six, and nine deliberately exercise the test runner’s skip and pending behavior.</p>
     <h2 id="language">Keep language behavior consistent</h2>
     <p class="rm-status">Week 2 · Next</p>
     <p>We’ll compare the same code in scripts, tests, views and server requests. We’ll focus on typed collections shared through aliases, hash keys and values, named arguments, <code>nil</code> and conditional returns.</p>

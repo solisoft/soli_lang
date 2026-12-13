@@ -14,6 +14,8 @@ Verified locally, awaiting release. A throwing `finally` used to run more than o
 
 Loop tests check that next and break run each finally once. A lambda runs its deferred cleanup after its own finally and before the caller sees a return value or a rethrown error.
 
+**Verified locally.** The standard suite now has 29 skips, down from 42. The SQLite migration test covers 14, a separate run without encryption keys or KV admin access covers six, and nine deliberately exercise the test runner’s skip and pending behavior.
+
 ## Week 2 · Keep language behavior consistent
 
 Compare scripts, tests, views and requests for typed aliases, hash keys and values, named arguments, nil and conditional returns. Formatting twice must preserve both source and explicit contracts. Pair rejected examples with valid counterparts.

@@ -198,8 +198,9 @@ jobs:
           set -o pipefail
           # The specs that run scripts look for soli on PATH.
           export PATH="$PWD/target/debug:$PATH"
-          cargo run --locked -- test --strict --max-pending 30 2>&1 | tee /tmp/specs.log
+          cargo run --locked -- test --strict --max-pending 29 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
+          bash scripts/ci/test_restricted_specs.sh target/debug/soli
 
       - name: Commit recovery across SoliDB restarts
         run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_transaction_recovery.py target/debug/soli
@@ -232,7 +233,7 @@ jobs:
         run: |
           set -o pipefail
           export PATH="$PWD/target/debug:$PATH"
-          cargo run --locked -- test --strict --no-coverage --engine vm --known-failures tests/vm-known-failures.txt 2>&1 | tee /tmp/specs-vm.log
+          cargo run --locked -- test --strict --max-pending 29 --no-coverage --engine vm --known-failures tests/vm-known-failures.txt 2>&1 | tee /tmp/specs-vm.log
           scripts/test_floor.sh specs-vm /tmp/specs-vm.log
 
       # The docs site's specs (www/tests): its controller, middleware, routes,

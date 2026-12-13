@@ -10,6 +10,8 @@
 
 ### Database
 
+- **Restricted configuration.** CI verifies that encrypted writes raise and leave no rows without a key, KV admin operations are denied by default and the anonymous SoliDB ping respects authentication. [Encrypted attributes](https://soli.solisoft.net/docs/database/models#encrypted-attributes).
+
 - **Commit recovery.** A dedicated CI job checks persisted orders, callbacks and idempotent notification delivery across two SoliDB restarts after a lost commit reply. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
 - **SoliKV regression coverage.** CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).

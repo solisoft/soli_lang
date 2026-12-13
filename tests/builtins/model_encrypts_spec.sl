@@ -32,18 +32,19 @@ describe("encrypts") do
       skip("SOLI_ENCRYPTION_KEY is set") if getenv("SOLI_ENCRYPTION_KEY").present?
     end
 
-    test("create reports the missing key and writes nothing") do
-      user = EncUser.create({"email": "a@x.co", "ssn": "123-45-6789"})
-
-      assert_eq(user._errors, ["no encryption key: pass one or set SOLI_ENCRYPTION_KEY"])
-      assert_null(user._key)
+    test("create raises before writing any plaintext") do
+      assert_raises("no encryption key: pass one or set SOLI_ENCRYPTION_KEY") do
+        EncUser.create({"email": "a@x.co", "ssn": "123-45-6789"})
+      end
       assert_eq(EncUser.count, 0)
     end
 
-    test("save returns false") do
+    test("save raises before writing any plaintext") do
       user = EncUser.new({"email": "b@x.co", "ssn": "111-11-1111"})
-
-      assert_eq(user.save, false)
+      assert_raises("no encryption key: pass one or set SOLI_ENCRYPTION_KEY") do
+        user.save
+      end
+      assert_null(user._key)
       assert_eq(EncUser.count, 0)
     end
   end

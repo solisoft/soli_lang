@@ -3,8 +3,8 @@
 #   scripts/test_floor.sh rust /tmp/rust-tests.log     # `cargo test` output
 #   scripts/test_floor.sh specs /tmp/specs.log         # `soli test` output
 set -euo pipefail
-kind=${1:?usage: test_floor.sh <rust|specs|specs-vm|www> <log>}
-log=${2:?usage: test_floor.sh <rust|specs|specs-vm|www> <log>}
+kind=${1:?usage: test_floor.sh <rust|specs|specs-vm|restricted|www> <log>}
+log=${2:?usage: test_floor.sh <rust|specs|specs-vm|restricted|www> <log>}
 here=$(cd "$(dirname "$0")/.." && pwd)
 floor=$(awk -v kind="$kind" '$1 == kind { print $2 }' "$here/tests/floors.txt")
 [[ -n $floor ]] || { echo "tests/floors.txt has no floor for $kind" >&2; exit 2; }
