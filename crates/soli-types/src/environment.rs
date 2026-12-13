@@ -35,7 +35,7 @@ fn static_base() -> &'static BaseTypeEnv {
         let mut env = TypeEnvironment {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
-            collection_aliases: vec![HashSet::new()],
+            collection_aliases: vec![HashMap::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
             interfaces: HashMap::new(),
@@ -172,6 +172,14 @@ fn runtime_overlay() -> &'static RuntimeOverlay {
     })
 }
 
+/// A saved array method needs its name as well as its function type:
+/// the element and index parameters depend on the call's arity.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum CollectionAlias {
+    Value,
+    Method(&'static str),
+}
+
 /// A type environment tracking types of variables and declarations.
 #[derive(Debug, Clone)]
 pub struct TypeEnvironment {
@@ -181,7 +189,7 @@ pub struct TypeEnvironment {
     annotated: Vec<HashSet<String>>,
     // Collection contracts follow aliases without turning the alias itself
     // into an annotated binding. Keep them scoped like the variable names.
-    collection_aliases: Vec<HashSet<String>>,
+    collection_aliases: Vec<HashMap<String, CollectionAlias>>,
     classes: HashMap<String, ClassType>,
     enums: HashMap<String, EnumType>,
     interfaces: HashMap<String, InterfaceType>,
@@ -195,7 +203,7 @@ impl TypeEnvironment {
         Self {
             scopes: vec![HashMap::new()],
             annotated: vec![HashSet::new()],
-            collection_aliases: vec![HashSet::new()],
+            collection_aliases: vec![HashMap::new()],
             classes: HashMap::new(),
             enums: HashMap::new(),
             interfaces: HashMap::new(),
@@ -3541,7 +3549,7 @@ impl TypeEnvironment {
     pub fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
         self.annotated.push(HashSet::new());
-        self.collection_aliases.push(HashSet::new());
+        self.collection_aliases.push(HashMap::new());
     }
 
     /// Exit the current scope.
@@ -3551,14 +3559,22 @@ impl TypeEnvironment {
         self.collection_aliases.pop();
     }
 
-    pub(crate) fn set_collection_alias(&mut self, name: &str, active: bool) {
+    pub(crate) fn collection_alias(&self, name: &str) -> Option<CollectionAlias> {
+        let i = self
+            .scopes
+            .iter()
+            .rposition(|scope| scope.contains_key(name))?;
+        self.collection_aliases[i].get(name).copied()
+    }
+
+    pub(crate) fn set_collection_alias(&mut self, name: &str, alias: Option<CollectionAlias>) {
         if let Some(i) = self
             .scopes
             .iter()
             .rposition(|scope| scope.contains_key(name))
         {
-            if active {
-                self.collection_aliases[i].insert(name.to_owned());
+            if let Some(alias) = alias {
+                self.collection_aliases[i].insert(name.to_owned(), alias);
             } else {
                 self.collection_aliases[i].remove(name);
             }
@@ -3577,7 +3593,11 @@ impl TypeEnvironment {
             .iter()
             .rposition(|scope| scope.contains_key(name))
             .is_some_and(|i| {
-                self.annotated[i].contains(name) || self.collection_aliases[i].contains(name)
+                self.annotated[i].contains(name)
+                    || matches!(
+                        self.collection_aliases[i].get(name),
+                        Some(CollectionAlias::Value)
+                    )
             })
     }
 

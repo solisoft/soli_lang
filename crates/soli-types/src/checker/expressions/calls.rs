@@ -161,7 +161,8 @@ impl TypeChecker {
         // expression decides — see `xml::xml_query_type`.
         let mut query_receiver = None;
         let mut block_item = None;
-        let callee_type = match &callee.kind {
+        let array_method = self.array_method(callee);
+        let mut callee_type = match &callee.kind {
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
                 if !arguments.is_empty()
                     && matches!(
@@ -182,41 +183,9 @@ impl TypeChecker {
                 member
             }
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
-                if self.declared_collection(object)
-                    && matches!(name.as_str(), "push" | "unshift" | "insert" | "concat") =>
+                if array_method.is_some() =>
             {
-                let (mut member, receiver) =
-                    self.check_member_callee_and_receiver(callee, object, name)?;
-                if let (Type::Array(inner), Type::Function { params, .. }) = (receiver, &mut member)
-                {
-                    let count = arguments.len();
-                    if (name == "push" && count != 1) || (name == "insert" && count < 2) {
-                        return Err(TypeError::WrongArity {
-                            expected: if name == "push" { 1 } else { 2 },
-                            got: count,
-                            span,
-                            declared: None,
-                        });
-                    }
-                    if let Some(Argument::Named(arg)) =
-                        arguments.iter().find(|a| matches!(a, Argument::Named(_)))
-                    {
-                        return Err(TypeError::NamedArgument {
-                            message: format!("Array.{name} expects positional arguments"),
-                            span: arg.span,
-                        });
-                    }
-                    let expected = if name == "concat" {
-                        Type::Array(inner)
-                    } else {
-                        *inner
-                    };
-                    *params = vec![expected; arguments.len()];
-                    if name == "insert" && !params.is_empty() {
-                        params[0] = Type::Int;
-                    }
-                }
-                member
+                self.check_member_callee_with_args(callee, object, name)?
             }
             ExprKind::Variable(name) => {
                 self.view_callee = true;
@@ -256,6 +225,46 @@ impl TypeChecker {
             }
             _ => self.check_expr(callee)?,
         };
+
+        // A saved method and a direct call share the same variadic
+        // signature. Preserve the nullable return of a safe call.
+        if let (
+            Some(name),
+            Type::Function {
+                params,
+                return_type,
+            },
+        ) = (array_method, &mut callee_type)
+        {
+            if let Type::Array(inner) = return_type.as_ref().clone().strip_nullable() {
+                let count = arguments.len();
+                if (name == "push" && count != 1) || (name == "insert" && count < 2) {
+                    return Err(TypeError::WrongArity {
+                        expected: if name == "push" { 1 } else { 2 },
+                        got: count,
+                        span,
+                        declared: None,
+                    });
+                }
+                if let Some(Argument::Named(arg)) =
+                    arguments.iter().find(|a| matches!(a, Argument::Named(_)))
+                {
+                    return Err(TypeError::NamedArgument {
+                        message: format!("Array.{name} expects positional arguments"),
+                        span: arg.span,
+                    });
+                }
+                let expected = if name == "concat" {
+                    Type::Array(inner)
+                } else {
+                    *inner
+                };
+                *params = vec![expected; arguments.len()];
+                if name == "insert" && !params.is_empty() {
+                    params[0] = Type::Int;
+                }
+            }
+        }
 
         let slots = self.named_slots(callee, &callee_type, arguments, span)?;
         let slot = |i: usize| slots.as_ref().map_or(i, |v| v[i]);

@@ -4,6 +4,8 @@
 
 ### Language
 
+- **Saved array methods.** The checker validates calls to saved push, insert, unshift and concat methods, including each extra argument. Typed collections keep their constraints through constants and saved method results. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
+
 - **Indexed loops.** Closures and deferred actions retain each iteration’s index. Reassigning it no longer changes the next index, and the iterable can use an outer variable with the same name. [For loops](https://soli.solisoft.net/docs/language/control-flow#kw-for).
 
 - **Nested collection checks.** The checker tracks typed rows through loops and array callbacks. It also checks bound push arguments and keeps nullable results on safe calls. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).

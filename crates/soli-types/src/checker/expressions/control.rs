@@ -54,7 +54,10 @@ impl TypeChecker {
                         && param.type_annotation.span.start == param.span.start
                     {
                         self.env.define(param.name.clone(), item.clone());
-                        self.env.set_collection_alias(&param.name, true);
+                        self.env.set_collection_alias(
+                            &param.name,
+                            Some(crate::environment::CollectionAlias::Value),
+                        );
                         return item;
                     }
                 }

@@ -301,6 +301,8 @@ let counts: Hash<String, Int> = {"a": 1}   # also Array<Int> for Int[]
 
 An explicitly typed array keeps its element contract through local aliases. The checker also checks keys and values when writing through an alias of a typed hash. An unannotated literal can still hold mixed values. In a typed array of arrays or hashes, an element passed to a for loop or to an inline each, each_with_index, map, filter or select block still references the original collection. Its writes must respect the declared types. Explicit Any parameters remain dynamic.
 
+A constant with a collection type or a constant alias of a typed collection keeps the same constraints. Saving push, concat, insert or unshift in a local variable preserves the checks on its arguments and on writes to its result.
+
 Array push returns the receiver. The same applies to a saved method and to a safe call when the receiver exists. A safe call on nil returns nil without evaluating its argument.
 
 ```soli

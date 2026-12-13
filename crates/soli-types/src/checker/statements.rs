@@ -193,7 +193,7 @@ impl TypeChecker {
                 } else {
                     let alias = initializer
                         .as_ref()
-                        .is_some_and(|init| self.declared_collection(init));
+                        .and_then(|init| self.collection_binding(init));
                     self.env.define(name.clone(), var_type);
                     self.env.set_collection_alias(name, alias);
                 }
@@ -225,7 +225,13 @@ impl TypeChecker {
                     None => init_type,
                 };
 
-                self.env.define(name.clone(), const_type);
+                if type_annotation.is_some() {
+                    self.env.define_annotated(name.clone(), const_type);
+                } else {
+                    let alias = self.collection_binding(initializer);
+                    self.env.define(name.clone(), const_type);
+                    self.env.set_collection_alias(name, alias);
+                }
                 Ok(())
             }
 
@@ -322,7 +328,10 @@ impl TypeChecker {
                     && self.declared_collection(iterable);
                 self.env.push_scope();
                 self.env.define(variable.clone(), elem_type);
-                self.env.set_collection_alias(variable, alias);
+                self.env.set_collection_alias(
+                    variable,
+                    alias.then_some(crate::environment::CollectionAlias::Value),
+                );
                 if let Some(idx_var) = index_variable {
                     self.env.define(idx_var.clone(), Type::Int);
                 }

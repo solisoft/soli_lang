@@ -59,6 +59,7 @@ matrix = [[1, 2], [3, 4], [5, 6]];</code></pre>
                         </svg>
                     </a>
                     <p class="text-gray-400 mb-3">An explicit element type also applies to writes through local aliases. For a typed array of arrays or hashes, the checker also checks writes to rows in a for loop or an inline each, each_with_index, map, filter or select callback. Unannotated literals and explicit Any parameters remain dynamic.</p>
+                    <p class="text-gray-400 mb-3">A constant with a collection type or a constant alias of a typed collection keeps the same constraints. Saving push, concat, insert or unshift in a local variable preserves the checks on its arguments and on writes to its result.</p>
 <pre data-filename="Example"><code class="language-soli text-sm"># Typed arrays
 let scores: Int[] = [95, 87, 92, 88, 90]
 let names: String[] = ["Alice", "Bob", "Charlie"]

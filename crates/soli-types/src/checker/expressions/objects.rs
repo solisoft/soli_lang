@@ -2,6 +2,7 @@
 
 use crate::ast::expr::Argument;
 use crate::ast::*;
+use crate::environment::CollectionAlias;
 use crate::error::TypeError;
 use crate::span::Span;
 use crate::type_repr::Type;
@@ -157,6 +158,35 @@ impl TypeChecker {
         Ok(Type::Null)
     }
 
+    pub(crate) fn array_method(&self, expr: &Expr) -> Option<&'static str> {
+        match &expr.without_parens().kind {
+            ExprKind::Variable(name) => match self.env.collection_alias(name) {
+                Some(CollectionAlias::Method(method)) => Some(method),
+                _ => None,
+            },
+            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
+                if self.declared_collection(object) =>
+            {
+                match name.as_str() {
+                    "push" => Some("push"),
+                    "unshift" => Some("unshift"),
+                    "insert" => Some("insert"),
+                    "concat" => Some("concat"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn collection_binding(&self, expr: &Expr) -> Option<CollectionAlias> {
+        if self.declared_collection(expr) {
+            Some(CollectionAlias::Value)
+        } else {
+            self.array_method(expr).map(CollectionAlias::Method)
+        }
+    }
+
     pub(crate) fn declared_collection(&self, expr: &Expr) -> bool {
         match &expr.without_parens().kind {
             ExprKind::Variable(name) => {
@@ -172,10 +202,7 @@ impl TypeChecker {
                 operator: BinaryOp::Shovel,
                 ..
             } => self.declared_collection(left),
-            ExprKind::Call { callee, .. } => {
-                matches!(&callee.kind, ExprKind::Member{object,name} | ExprKind::SafeMember{object,name}
-                if matches!(name.as_str(), "push" | "insert" | "concat" | "unshift") && self.declared_collection(object))
-            }
+            ExprKind::Call { callee, .. } => self.array_method(callee).is_some(),
             ExprKind::Member { object, name } => {
                 let class = match &object.kind {
                     ExprKind::This => self.env.current_class_type(),
@@ -259,7 +286,7 @@ impl TypeChecker {
                     Type::Null => Type::Any,
                     ref other => other.clone(),
                 };
-                let alias = self.declared_collection(value);
+                let alias = self.collection_binding(value);
                 self.env.define(name.clone(), defined_type);
                 self.env.set_collection_alias(name, alias);
                 self.note_constructed_class(name, Some(value));
@@ -267,9 +294,15 @@ impl TypeChecker {
             }
             self.note_constructed_class(name, Some(value));
             if self.env.is_widenable(name) {
-                let alias = self.declared_collection(value);
+                let alias = self.collection_binding(value);
+                // Replacing a typed method with a dynamic one also replaces
+                // its parameter types, even when both functions are assignable.
+                let was_method = matches!(
+                    self.env.collection_alias(name),
+                    Some(CollectionAlias::Method(_))
+                );
                 self.env.set_collection_alias(name, alias);
-                if alias {
+                if alias.is_some() || was_method {
                     self.env.widen(name, value_type.clone());
                 }
             }
