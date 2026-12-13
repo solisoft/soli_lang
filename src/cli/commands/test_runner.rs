@@ -1664,6 +1664,7 @@ pub fn run_test(
         failed,
         passed + failed
     );
+    let mut verified_coverage = None;
     let tests_run = live.tests_run();
     let pending = if live.tests_pending > 0 {
         format!(", {} pending", live.tests_pending)
@@ -1850,6 +1851,7 @@ pub fn run_test(
             if app_coverage.file_coverages.is_empty() && coverage.total_lines() == 0 {
                 println!("\nCoverage: N/A (no source files found in app/, config/, lib/)");
             } else {
+                verified_coverage = Some(app_coverage.total_line_coverage_percent());
                 let config = CoverageConfig {
                     enabled: true,
                     output_dir: PathBuf::from("coverage"),
@@ -1956,6 +1958,18 @@ pub fn run_test(
             } else if let Err(error) = fs::remove_file(&log) {
                 eprintln!("⚠ could not remove {log}: {error}");
             }
+        }
+    }
+    // The parent verifier reads counters directly, never a spec's printed output.
+    if std::env::var("SOLI_VERIFY_RUN").as_deref() == Ok("1") {
+        let summary = serde_json::json!({"tests":tests_run,"pending":live.tests_pending,
+            "assertions":total_assertions_val,"empty":empty_tests,"failed":failed,
+            "browser_skipped":browser_specs_skipped,"db_errors":database_errors.len(),"coverage":verified_coverage});
+        if std::fs::File::create_new(".soli-verify-summary")
+            .and_then(|file| serde_json::to_writer(file, &summary).map_err(std::io::Error::other))
+            .is_err()
+        {
+            solilang::debug::session::exit(2);
         }
     }
     if gate_failed {

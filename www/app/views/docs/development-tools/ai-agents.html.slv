@@ -29,7 +29,7 @@
                 <tr><td class="px-6 py-4 font-mono text-amber-300">tests/CLAUDE.md</td><td class="px-6 py-4 text-gray-400">BDD DSL, controller HTTP client, coverage gate</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">db/migrations/CLAUDE.md</td><td class="px-6 py-4 text-gray-400">Migration naming and <code>up</code>/<code>down</code> requirements</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/settings.json</td><td class="px-6 py-4 text-gray-400">Permissions allowlist for safe <code>soli</code> subcommands</td></tr>
-                <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/commands/soli-verify.md</td><td class="px-6 py-4 text-gray-400"><code>/soli-verify</code> — lint + test + coverage</td></tr>
+                <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/commands/soli-verify.md</td><td class="px-6 py-4 text-gray-400"><code>/soli-verify</code> — format check, lint, types, assertions and coverage</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/commands/soli-test.md</td><td class="px-6 py-4 text-gray-400"><code>/soli-test [path]</code> — one spec or full suite</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/commands/soli-resource.md</td><td class="px-6 py-4 text-gray-400"><code>/soli-resource &lt;name&gt;</code> — full RESTful resource</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">.claude/skills/solidb/</td><td class="px-6 py-4 text-gray-400">The <code>solidb</code> skill — SDBQL, the SoliDB HTTP API, index and search behaviour and the ORM &rarr; SDBQL mapping, each claim observed on a running server with its version. Claude Code loads it when the task is a query or a call to the database</td></tr>
@@ -39,22 +39,17 @@
 
     <p class="text-gray-400 mb-12">The per-directory <code>CLAUDE.md</code> files are picked up automatically by Claude Code as the agent works in that directory; you don't need to import them. Other agents read the root <code>CLAUDE.md</code> (and <code>AGENTS.md</code> as a fallback).</p>
 
-    <h2 class="text-2xl font-bold text-white mb-6">The verification loop</h2>
-    <p class="text-gray-400 mb-6">Every agent working in a Soli project should run, before reporting a task complete:</p>
-
-    <div class="mb-8 rounded-xl bg-[#171412]/50 border border-white/10 overflow-hidden">
-        <div class="flex items-center justify-between px-4 py-3 bg-white/5 border-b border-white/10">
-            <span class="text-sm font-mono text-gray-400">Terminal</span>
-        </div>
-        <div>
-            <pre class="text-sm font-mono text-gray-300 px-4 py-4"><span class="text-green-400">$</span> soli lint &lt;files-you-changed&gt;
-<span class="text-green-400">$</span> soli test tests/&lt;the-relevant-spec&gt;.sl
-<span class="text-green-400">$</span> soli test --coverage --coverage-min 90
-<span class="text-green-400">$</span> soli serve . --dev   <span class="text-gray-500"># if a UI/route changed, hit it in a browser</span></pre>
-        </div>
-    </div>
-
-    <p class="text-gray-400 mb-12">The <code>/soli-verify</code> slash command bundles <code>soli lint</code> + <code>soli test --coverage --coverage-min 90</code>. If any step fails, the rule is to fix the root cause — never weaken assertions, lower the coverage gate, or skip hooks.</p>
+    <h2 id="verification" class="text-2xl font-bold text-white mb-6">The verification loop</h2>
+    <p class="text-gray-300 mb-6">Run <code class="text-cyan-400">soli verify --changed --json</code> at the trusted project root. Add <code class="text-cyan-400">--base main</code> to include committed work since the merge base. Git scope lists staged and unstaged changes, relevant untracked files, deletions and rename paths. An unchanged tree returns <code class="text-cyan-400">unchanged</code> with no checks. Run <code class="text-cyan-400">soli verify --json</code> for independent full CI.</p>
+    <p class="text-gray-300 mb-6">Every nonempty change runs the full project. Formatting uses <code class="text-cyan-400">fmt --check</code>. The next steps run lint, type checking with views and strict tests with required assertions. The generated <code class="text-cyan-400">/soli-verify</code> also sets <code class="text-cyan-400">--coverage-min 90</code>. A higher [test] coverage_min in soli.toml takes precedence. Apply formatting separately and check changed pages in a browser.</p>
+    <p class="text-gray-300 mb-6">Each run uses a temporary copy and a private SoliDB on loopback. Install <code class="text-cyan-400">solidb</code> on PATH or set <code class="text-cyan-400">SOLI_TEST_SOLIDB</code> to its binary. The verifier omits hidden files, including project env files, build output, storage, vendor and log directories. It creates a fresh test configuration and clears inherited application credentials. Only run trusted tests. A disposable copy does not restrict process or network access. Set up any additional services separately.</p>
+    <p class="text-gray-300 mb-6">Schema 1 returns the binary identity, scope, selection, changes, step outcomes, counts, elapsed milliseconds and diagnostics. Exit 0 means verified or unchanged, 1 means a code failure and 2 means incomplete. An absent base, unavailable database, missing report, pending tests or empty suite cannot pass. Inspect every step even on exit 2. Raw test logs and source lines are omitted. Use <code class="text-cyan-400">--baseline previous.json</code> to label existing diagnostics by code, file and enclosing symbol. Matching never turns a failed check green.</p>
+    <h2 id="agent-context" class="text-2xl font-bold text-white mb-6">Context and diagnostic help</h2>
+    <p class="text-gray-300 mb-6">Run <code class="text-cyan-400">soli context Invoice --budget 2000 --json</code> or pass a project-relative source file. The budget limits compact JSON bytes, from 256 to 1000000. Soli rebuilds the graph in memory, extracts literal routes without executing routing code, and adds inferred references, examples and refusal tests. Inspect <code class="text-cyan-400">evidence</code> and <code class="text-cyan-400">omitted</code>. Dynamic routes and calls can be missing. Definitions include signatures and source coordinates.</p>
+    <p class="text-gray-300 mb-6">Use <code class="text-cyan-400">soli explain E0401 --file app/models/invoice.sl --json</code> to locate matching diagnostics. Locations include one-based line and column, byte ranges and related labels when the checker supplies them. Omit the file for general help. No automatic edits are applied.</p>
+    <h2 id="agent-doctor" class="text-2xl font-bold text-white mb-6">Advisory review</h2>
+    <p class="text-gray-300 mb-6">Run <code class="text-cyan-400">soli doctor --ai --json</code> to look for deliveries counted after a rescued error, bulk deletions on uploader models and temporary files with questionable cleanup. These source patterns are advisory. Review the confidence, reason, remedy and suggested test in each finding. Dynamic aliases, multiline expressions and unrelated cleanup in the same function can affect the results.</p>
+    <p class="text-gray-300 mb-6">The local MCP server exposes <code class="text-cyan-400">context</code>, <code class="text-cyan-400">doctor</code>, <code class="text-cyan-400">explain</code> and <code class="text-cyan-400">verify</code> alongside the running-server tools. Verification runs project code and requires <code class="text-cyan-400">confirm: true</code>. Use <code class="text-cyan-400">changed: true</code> to opt into Git scope.</p>
 
     <h2 id="soli-agent" class="text-2xl font-bold text-white mb-6">Seeing the running server (<code>soli agent</code>)</h2>
     <p class="text-gray-400 mb-6">The guides above tell an agent how to write Soli; they cannot tell it what the app just did. <code>soli agent</code> can: it is a local MCP server that attaches the agent to the running <code>soli serve --dev</code>, so it reads the recent requests with their queries and N+1 alerts, the open error groups, replays a request after a fix, and runs the one spec it touched.</p>
@@ -85,7 +80,7 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-white/5">
-                <tr><td class="px-6 py-4 font-mono text-amber-300">/soli-verify</td><td class="px-6 py-4 text-gray-400">Full pre-merge check (lint + test with coverage gate)</td></tr>
+                <tr><td class="px-6 py-4 font-mono text-amber-300">/soli-verify</td><td class="px-6 py-4 text-gray-400">Full pre-merge check (format check, lint, types and tests with coverage gate)</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">/soli-test [path|all]</td><td class="px-6 py-4 text-gray-400">One spec for fast feedback, or the full suite with coverage</td></tr>
                 <tr><td class="px-6 py-4 font-mono text-amber-300">/soli-resource &lt;singular&gt;</td><td class="px-6 py-4 text-gray-400">Scaffolds model + migration + controller + views + route + spec</td></tr>
             </tbody>

@@ -17,7 +17,7 @@ Every fresh `soli new myapp` project includes:
 | `tests/CLAUDE.md` | BDD DSL, controller HTTP client, coverage gate |
 | `db/migrations/CLAUDE.md` | Migration naming and `up`/`down` requirements |
 | `.claude/settings.json` | Permissions allowlist for safe `soli` subcommands |
-| `.claude/commands/soli-verify.md` | `/soli-verify` slash command — lint + test + coverage |
+| `.claude/commands/soli-verify.md` | `/soli-verify` slash command — format check, lint, types, assertions and coverage |
 | `.claude/commands/soli-test.md` | `/soli-test [path]` — run one spec or full suite |
 | `.claude/commands/soli-resource.md` | `/soli-resource <name>` — scaffold a full RESTful resource |
 | `.claude/skills/solidb/` | The `solidb` skill: SDBQL, the SoliDB HTTP API, index and search behaviour and the ORM → SDBQL mapping, each claim observed on a running server with the version noted. Loaded by Claude Code when the task is a query or a call to the database |
@@ -26,16 +26,25 @@ The per-directory `CLAUDE.md` files are picked up automatically by Claude Code a
 
 ## The verification loop
 
-Every agent working in a Soli project should run, before reporting a task complete:
+Run `soli verify --changed --json` at the trusted project root. Add `--base main` to include committed work since the merge base. Git scope lists staged and unstaged changes, relevant untracked files, deletions and rename paths. An unchanged tree returns `unchanged` with no checks. Run `soli verify --json` for independent full CI.
 
-```bash
-soli lint <files-you-changed>           # naming, smells, undefined-locals
-soli test tests/<the-relevant-spec>.sl  # narrow, fast feedback
-soli test --coverage --coverage-min 90  # full sweep before handing off
-soli serve . --dev                      # if a UI/route changed, hit it in a browser
-```
+Every nonempty change runs the full project. Formatting uses `fmt --check`. The next steps run lint, type checking with views and strict tests with required assertions. The generated `/soli-verify` also sets `--coverage-min 90`. A higher [test] coverage_min in soli.toml takes precedence. Apply formatting separately and check changed pages in a browser.
 
-The `/soli-verify` slash command bundles `soli lint` + `soli test --coverage --coverage-min 90`. If any step fails, the rule is to fix the root cause — never weaken assertions, lower the coverage gate, or skip hooks.
+Each run uses a temporary copy and a private SoliDB on loopback. Install `solidb` on PATH or set `SOLI_TEST_SOLIDB` to its binary. The verifier omits hidden files, including project env files, build output, storage, vendor and log directories. It creates a fresh test configuration and clears inherited application credentials. Only run trusted tests. A disposable copy does not restrict process or network access. Set up any additional services separately.
+
+Schema 1 returns the binary identity, scope, selection, changes, step outcomes, counts, elapsed milliseconds and diagnostics. Exit 0 means verified or unchanged, 1 means a code failure and 2 means incomplete. An absent base, unavailable database, missing report, pending tests or empty suite cannot pass. Inspect every step even on exit 2. Raw test logs and source lines are omitted. Use `--baseline previous.json` to label existing diagnostics by code, file and enclosing symbol. Matching never turns a failed check green.
+
+## Context and diagnostic help
+
+Run `soli context Invoice --budget 2000 --json` or pass a project-relative source file. The budget limits compact JSON bytes, from 256 to 1000000. Soli rebuilds the graph in memory, extracts literal routes without executing routing code, and adds inferred references, examples and refusal tests. Inspect `evidence` and `omitted`. Dynamic routes and calls can be missing. Definitions include signatures and source coordinates.
+
+Use `soli explain E0401 --file app/models/invoice.sl --json` to locate matching diagnostics. Locations include one-based line and column, byte ranges and related labels when the checker supplies them. Omit the file for general help. No automatic edits are applied.
+
+## Advisory review
+
+Run `soli doctor --ai --json` to look for deliveries counted after a rescued error, bulk deletions on uploader models and temporary files with questionable cleanup. These source patterns are advisory. Review the confidence, reason, remedy and suggested test in each finding. Dynamic aliases, multiline expressions and unrelated cleanup in the same function can affect the results.
+
+The local MCP server exposes `context`, `doctor`, `explain` and `verify` alongside the running-server tools. Verification runs project code and requires `confirm: true`. Use `changed: true` to opt into Git scope.
 
 ## Seeing the running server (`soli agent`)
 
@@ -62,7 +71,7 @@ safeguards and the discovery file are described in
 
 | Command | What it does |
 |---|---|
-| `/soli-verify` | Runs the full pre-merge check (lint + test with coverage gate) |
+| `/soli-verify` | Runs the full pre-merge check (format check, lint, types and tests with coverage gate) |
 | `/soli-test [path\|all]` | Runs one spec for fast feedback or the full suite with coverage |
 | `/soli-resource <singular>` | Scaffolds model + migration + controller + views + route + spec |
 
@@ -110,7 +119,7 @@ soli update docs            # refresh this project's agent guides + docs/
 
 If the project was created before agent scaffolding existed, `soli update docs`
 is enough — it creates any missing host directories and writes the full kit.
-Then run `/soli-verify` (or `soli lint` + `soli test`) to confirm nothing
+Then run `/soli-verify` to confirm nothing
 regresses.
 
 ## Customizing

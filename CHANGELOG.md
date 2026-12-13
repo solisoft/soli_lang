@@ -12,6 +12,12 @@
 
 ### CLI
 
+- **Advisory review.** `soli doctor --ai` flags likely mail, attachment and temporary file mistakes. All four commands are also MCP tools. [Advisory review](https://soli.solisoft.net/docs/development-tools/ai-agents#agent-doctor).
+
+- **Local context.** `soli context` returns project evidence within a byte budget. `soli explain --json` can locate errors in a file. [Context and diagnostic help](https://soli.solisoft.net/docs/development-tools/ai-agents#agent-context).
+
+- **Project verification.** `soli verify --changed --json` checks a disposable copy and distinguishes incomplete checks from code failures. [Verification](https://soli.solisoft.net/docs/development-tools/ai-agents#verification).
+
 - **Mixed array literals.** A dynamic column after a label no longer inherits the label’s string type when a template indexes it. [Array inference](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations).
 
 - **Component helpers.** `soli check` recognizes helper calls in component methods and still checks their arity. [Type checking](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations).

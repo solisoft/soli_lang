@@ -913,6 +913,10 @@ pub fn print_usage() {
     eprintln!(
         "  update [name]      Update a dependency (soli update = self-update to latest release; soli update 3.2.0 = that release)"
     );
+    eprintln!("  verify [--changed] [--base REV] [--baseline FILE] [--coverage-min N] [--json]");
+    eprintln!("  context SYMBOL [--budget BYTES] [--json]    Local project evidence");
+    eprintln!("  doctor --ai [--json]                        Advisory review");
+    eprintln!("  explain CODE --json                         Structured diagnostic help");
     eprintln!("  --version --verbose  Show build revision, source digest and compiler settings");
     eprintln!("  which                Show which soli version runs here, and why");
     eprintln!(

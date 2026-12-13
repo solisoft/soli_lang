@@ -1,4 +1,5 @@
 pub mod args;
+mod assist;
 mod commands;
 mod macho;
 mod perf;
@@ -18,6 +19,7 @@ pub fn run() {
     // never returns. Strictly after `boot_if_standalone`: a standalone artifact
     // *is* the app and must never be redirected by a manifest in its directory.
     toolchain::reexec_if_pinned();
+    assist::dispatch();
 
     let options = parse_args();
 

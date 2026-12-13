@@ -1,15 +1,17 @@
 ---
-description: Run the full pre-merge verification loop (fmt + lint + test + coverage)
+description: Check formatting, lint, types, assertions and coverage without rewriting sources
 ---
 
-Run, in order, and report any failure with the exact failing file:line:
+Run `soli verify --json --coverage-min 90` from the trusted project root.
+For feedback on a Git worktree use `soli verify --changed --json --coverage-min 90`.
+An unchanged worktree skips the suite. Run the full command before handoff.
 
-1. `soli fmt`
-2. `soli lint`
-3. `soli test --coverage --coverage-min 90.0`
+Report failed and incomplete steps separately. Exit 2 means verification is
+incomplete, even if a different step found an error. Read the file, line and
+code in diagnostics and use `soli explain CODE --file PATH --json` for context.
+Run a failing spec separately for details. Keep test credentials isolated.
 
-`fmt` goes first: it rewrites layout in place, so running it after lint would mean re-linting anyway. Report which files it reformatted — that's part of the diff you're handing off.
-
-If lint fails: fix the root cause — don't suppress with comments or weaken rules. If coverage drops below 90%: write the missing test, don't lower the threshold.
-
-Coverage does not prove the refusals are tested: a happy path runs the line of a validation or permission guard without ever taking it. For each behavior you changed, check that a spec covers what must be refused (invalid input, an unknown id, a user who may not act, the error raised) and asserts what it left behind — and report any behavior that only has a happy-path spec.
+Use `soli fmt <files>` separately when editing. Preserve assertions, coverage
+thresholds and hooks. For each changed behavior check a refusal and read back
+persisted state. Flag missing refusal coverage. For changed routes and pages,
+also check the rendered UI.

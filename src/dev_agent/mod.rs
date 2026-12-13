@@ -240,6 +240,7 @@ impl Agent {
             }
             "graph" => self.graph(args),
             "graph_note" => self.graph_note(args),
+            "verify" | "doctor" | "explain" | "context" => self.assist(name, args),
             "test" => self.test(args),
             "repl" => self.repl(args),
             _ => return None,
@@ -396,6 +397,66 @@ impl Agent {
         }
     }
 
+    fn assist(&self, name: &str, args: &Value) -> ToolOutcome {
+        let Some(exe) = &self.soli_exe else {
+            return ToolOutcome::err("missing Soli binary");
+        };
+        let mut cmd = Command::new(exe);
+        cmd.arg(name)
+            .arg("--json")
+            .current_dir(&self.app_root)
+            .env("SOLI_NO_PIN", "1")
+            .stdin(Stdio::null());
+        match name {
+            "verify" => {
+                if args["confirm"] != true {
+                    return ToolOutcome::err(
+                        "verify executes the project suite and requires confirm: true",
+                    );
+                }
+                if args["changed"] == true {
+                    cmd.arg("--changed");
+                }
+            }
+            "doctor" => {
+                cmd.arg("--ai");
+            }
+            "explain" | "context" => {
+                let Some(term) = str_arg(args, if name == "context" { "symbol" } else { "code" })
+                    .filter(|s| !s.starts_with('-') && s.len() <= 256)
+                else {
+                    return ToolOutcome::err("missing symbol or code");
+                };
+                cmd.arg(term);
+                if name == "context" {
+                    cmd.arg("--budget").arg(
+                        args["budget"]
+                            .as_u64()
+                            .unwrap_or(2000)
+                            .clamp(256, 64000)
+                            .to_string(),
+                    );
+                } else if let Some(file) = str_arg(args, "file") {
+                    cmd.arg("--file").arg(file);
+                }
+            }
+            _ => return ToolOutcome::err("unknown command"),
+        }
+        let Ok(run) = run_with_timeout(cmd, self.test_timeout) else {
+            return ToolOutcome::err("tool unavailable");
+        };
+        if run.timed_out {
+            return ToolOutcome::err("tool timed out");
+        }
+        match serde_json::from_str::<Value>(&run.output) {
+            Ok(value) if value["schema"] == 1 => ToolOutcome {
+                value,
+                is_error: !run.success,
+            },
+            _ => ToolOutcome::err("incomplete tool response"),
+        }
+    }
+
     fn test(&self, args: &Value) -> ToolOutcome {
         let Some(path) = str_arg(args, "path").filter(|p| !p.trim().is_empty()) else {
             return ToolOutcome::err(
@@ -531,6 +592,10 @@ pub fn tool_definitions() -> Value {
                 "required": ["text", "on"]
             }
         },
+        {"name":"verify","description":"Run trusted project tests in a disposable copy. Explicit confirmation required.","inputSchema":{"type":"object","properties":{"confirm":{"type":"boolean"},"changed":{"type":"boolean"}},"required":["confirm"]}},
+        {"name":"context","description":"Find local definitions and callers within a byte budget.","inputSchema":{"type":"object","properties":{"symbol":{"type":"string"},"budget":{"type":"integer"}},"required":["symbol"]}},
+        {"name":"doctor","description":"Review likely application mistakes without editing files.","inputSchema":{"type":"object","properties":{}}},
+        {"name":"explain","description":"Explain a diagnostic with optional local source locations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"file":{"type":"string"}},"required":["code"]}},
         {
             "name": "test",
             "description": "Run `soli test <path>` for one spec file or directory (never the whole suite), with a 120 s timeout. Returns failures only, truncated to 20 failures and 8 KB.",

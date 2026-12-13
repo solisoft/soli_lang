@@ -21,7 +21,7 @@ it when you work there. The full reference is in `docs/` (refreshed by
    POSTs to a URL; it does not prove the form on the page submits.
 
 A failing step is fixed at its cause: no weakened assertion, lowered coverage
-bar or skipped hook. `/soli-verify` runs steps 1–3. `soli fmt` skips
+bar or skipped hook. `/soli-verify` checks formatting without edits, then lint, types, assertions and coverage. `soli fmt` skips
 `.html.slv` templates: indent those by hand.
 
 **Specs prove refusals too**: next to each success, the invalid input, the user

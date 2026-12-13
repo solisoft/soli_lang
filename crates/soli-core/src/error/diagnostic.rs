@@ -192,6 +192,8 @@ impl Diagnostic {
             "line": location.as_ref().map(|l| l["line"].clone()),
             "column": location.as_ref().map(|l| l["column"].clone()),
             "hint": self.hint,
+            "range": self.primary.as_ref().map(|label| serde_json::json!({"start_byte":label.span.start,"end_byte":label.span.end})),
+            "related": self.secondary.iter().map(|label| serde_json::json!({"file":sources.display_name(label.file.as_deref()),"line":label.span.line,"column":label.span.column,"start_byte":label.span.start,"end_byte":label.span.end})).collect::<Vec<_>>(),
             "secondary": secondary,
             "notes": self.notes,
         })
