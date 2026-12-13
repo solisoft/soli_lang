@@ -205,6 +205,9 @@ jobs:
       - name: Commit recovery across SoliDB restarts
         run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_transaction_recovery.py target/debug/soli
 
+      - name: Recover sessions and rendered pages after service failures
+        run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_served_recovery.py target/debug/soli
+
       - name: Checker, formatter and offline grading controls
         run: |
           export PATH="$PWD/target/debug:/tmp/solidb:$PATH"

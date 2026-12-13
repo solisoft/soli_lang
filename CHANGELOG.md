@@ -14,6 +14,8 @@
 
 ### Database
 
+- **Service recovery.** A live HTTP test now checks the saved session and rendered records before, during and after a storage failure. Project verification also rejects empty tests alongside passing tests. [Session storage](https://soli.solisoft.net/docs/builtins/session#section-storage).
+
 - **Restricted configuration.** CI verifies that encrypted writes raise and leave no rows without a key, KV admin operations are denied by default and the anonymous SoliDB ping respects authentication. [Encrypted attributes](https://soli.solisoft.net/docs/database/models#encrypted-attributes).
 
 - **Commit recovery.** A dedicated CI job checks persisted orders, callbacks and idempotent notification delivery across two SoliDB restarts after a lost commit reply. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).

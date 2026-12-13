@@ -65,3 +65,23 @@ Run `python3 -B scripts/evals/test_contracts.py` with the candidate on PATH.
 It compares strict diagnostics before and after formatting, checks explicit
 Any and repeats formatting over the parser seeds. Two old examples use
 obsolete syntax. The formatter must reject them without modifying the files.
+
+## Recovery checks
+
+- Run `python3 -B scripts/test_served_recovery.py /absolute/path/to/soli` with
+  SoliDB 3.8.0 on PATH. The script starts one worker and a private database.
+  An unwritable session path must produce a 5xx. Restoring the original
+  directory must recover the first value, and the next update must stick.
+  During a database outage both rendering and insertion must fail. After
+  restart the first row remains, the refused write is absent and a fresh
+  write adds exactly one row.
+- The tenant attachment spec rolls back a purge, then retries it. Two manual
+  mutations in isolated copies failed on the expected assertions. Switching
+  the deletion to tenant B left tenant A present. Omitting disk deletion
+  left the supposedly purged attachment readable.
+- The SQLite job test in `served_faults_test.rs` terminates a worker during a
+  job and requires two attempts and a final done state. Two entries in its
+  execution log demonstrate why consumers need an idempotency key.
+- The project verification test pairs a real passing assertion with a comment,
+  printed assertion count or skipped test. The first two must fail with exit 1.
+  A skip must report incomplete verification with exit 2. Source stays intact.

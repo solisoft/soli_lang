@@ -10,6 +10,8 @@ SoliLang provides built-in session management with cookie-based session IDs and 
 
 Sessions are automatically available in your controllers. The session cookie is set on all responses.
 
+When a disk session cannot be saved, the response is a server error. Restore access to the original session directory and read the last saved value before retrying. Check any separate database writes before replaying a request.
+
 ## Basic Operations
 
 ### Reading Session Data

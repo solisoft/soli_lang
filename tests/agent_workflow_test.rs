@@ -126,6 +126,22 @@ fn verification_requires_a_real_test_report() -> Test {
         "describe(\"math\") do\n  test(\"bad\") do\n    assert_eq(1, 2)\n  end\nend\n",
     )?;
     run(root, &["verify"], 1)?;
+    // A passing sibling must never lend its assertions to an empty test.
+    for (body, exit, count) in [
+        ("# assert_eq(1, 1)", 1, "empty"),
+        ("print(\"99 assertions\")", 1, "empty"),
+        ("skip(\"offline\")", 2, "pending"),
+    ] {
+        let source = format!(
+            "describe(\"recovery\") do\n  test(\"control\") do\n    assert(true)\n  end\n\n  test(\"second\") do\n    {body}\n  end\nend\n"
+        );
+        fs::write(&spec, &source)?;
+        let report = run(root, &["verify"], exit)?;
+        let step = &report["steps"][3];
+        assert_eq!(step["counts"]["assertions"], 1, "{report}");
+        assert_eq!(step["counts"][count], 1, "{report}");
+        assert_eq!(fs::read_to_string(&spec)?, source);
+    }
     Ok(())
 }
 

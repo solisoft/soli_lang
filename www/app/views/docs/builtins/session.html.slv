@@ -28,6 +28,7 @@
             </span>
             Storage Backends
         </h2>
+        <p class="text-gray-400 mb-4">When a disk session cannot be saved, the response is a server error. Restore access to the original session directory and read the last saved value before retrying. Check any separate database writes before replaying a request.</p>
 
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-6">
             <p class="text-gray-400 mb-4">Soli supports multiple session storage backends. Configure via code, environment variables, or config files.</p>
