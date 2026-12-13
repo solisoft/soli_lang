@@ -653,7 +653,6 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
         </p>
       </div>
       <div class="changelog-head-actions">
-        <a href="/docs/getting-started/roadmap" class="btn btn-ghost">Roadmap &rarr;</a>
         <a href="/docs/getting-started/changelog" class="btn btn-secondary">Full changelog &rarr;</a>
         <a href="/docs/getting-started/upgrading" class="btn btn-ghost">Upgrading to 3.0 &rarr;</a>
       </div>

@@ -8,7 +8,7 @@
 
 - **Language consistency.** The same typed aliases, dynamic literals, named arguments, nil guards and closure captures now run across scripts, specs, templates and HTTP handlers. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
 
-- **Cleanup order.** Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).
+- **Cleanup order.** Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).
 
 - **Cleanup on return.** A throwing `finally` now runs once when leaving a `try` or `catch` by return. Only an enclosing handler can catch its error. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).
 
@@ -20,7 +20,7 @@
 
 - **Commit recovery.** A dedicated CI job checks persisted orders, callbacks and idempotent notification delivery across two SoliDB restarts after a lost commit reply. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
-- **SoliKV regression coverage.** CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).
+- **SoliKV regression coverage.** CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. [KV commands](https://soli.solisoft.net/docs/builtins/kv#def-rename).
 
 - **SoliDB 3.8 compatibility.** The ORM sends only the isolation level in a transaction begin request. The database is already in the URL. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
@@ -45,8 +45,6 @@
 - **Build identity.** Use `soli --version --verbose` to compare revisions, source hashes and build settings, including on Git-less builds. [Build identity](https://soli.solisoft.net/docs/getting-started/installation#build-identity).
 
 ### Guides
-
-- **Public roadmap.** Follow the 3.5.x stabilization work, see what is under test and check the [release criteria](https://soli.solisoft.net/docs/getting-started/roadmap#release-criteria).
 
 - **Application maintenance checks.** The offline grader now covers twelve tasks, including interrupted purges and revoked invitations. It rejects empty and comment-only submissions. Compare generated code, test outputs and MCP responses side by side for Claude Code, Codex, Gemini Neon and Grok. The page renders all four order functions even without JavaScript. Compare PDF cleanup with and without explicit defer guidance. [Interactive pilot report](https://soli.solisoft.net/ai/pilot) · [Agent evaluation](https://soli.solisoft.net/docs/development-tools/ai-evals#maintenance-pilot).
 

@@ -5,11 +5,11 @@
         <p class="rm-lead">We’re pausing new features to make existing Soli applications more reliable. Our first priority is protecting data when an operation fails halfway through.</p>
         <nav class="rm-steps" aria-label="Stabilization phases">
             <a href="#data"><b>01 · Checked</b>Data integrity</a>
-            <a href="#language"><b>02 · Next</b>Language</a>
-            <a href="#framework"><b>03 · Planned</b>Recovery</a>
-            <a href="#release-criteria"><b>04 · Planned</b>Release checks</a>
+            <a href="#language"><b>02 · Checked</b>Language</a>
+            <a href="#framework"><b>03 · Checked</b>Recovery</a>
+            <a href="#release-criteria"><b>04 · Review</b>Release checks</a>
         </nav>
-        <p>These are four planned weeks of work. We’ll release fixes when they pass the checks below. Urgent fixes can ship earlier.</p>
+        <p>This archive records the stabilization checks. We’ll release fixes when they pass the checks below. Urgent fixes can ship earlier.</p>
     </header>
     <h2 id="data">Protect data and run cleanup once</h2>
     <p class="rm-status">Week 1 · Verified locally</p>
@@ -22,15 +22,15 @@
     <p><strong>SoliKV</strong> &middot; All 12 checks that failed on 0.4.3 pass on 0.5.0. They now run in CI, including value and expiry checks after overwriting a key by rename and extending a string.</p>
     <p><strong>Test coverage</strong> &middot; The standard suite now has 29 skips, down from 42. The SQLite migration test covers 14, a separate run without encryption keys or KV admin access covers six, and nine deliberately exercise the test runner’s skip and pending behavior.</p>
     <h2 id="language">Keep language behavior consistent</h2>
-    <p class="rm-status">Week 2 · Next</p>
-    <p>We’ll compare the same code in scripts, tests, views and server requests. We’ll focus on typed collections shared through aliases, hash keys and values, named arguments, <code>nil</code> and conditional returns.</p>
-    <p><strong>Ready when</strong> &middot; The same inputs produce the documented result in each supported context. Formatting twice leaves the source unchanged and preserves explicit type annotations. Each rejected example has a valid counterpart that still passes.</p>
+    <p class="rm-status">Week 2 · Verified locally</p>
+    <p>The context matrix checks 628 cases in scripts, specs, templates and HTTP handlers. It covers shared typed collections, dynamic literals, named arguments, nil guards, conditional returns and loop captures.</p>
+    <p>A loop inside finally could read a pending return value instead of a file ID. The compiler now keeps them separate. We also check that formatting twice preserves explicit types and leaves rejected input untouched.</p>
     <h2 id="framework">Recover from interrupted work</h2>
-    <p class="rm-status">Week 3 · Planned</p>
-    <p>We’ll interrupt background jobs, refuse file writes and take dependencies offline. Tests will check sessions, tenant isolation, temporary attachments and queued work after recovery.</p>
-    <p><strong>Ready when</strong> &middot; Each critical scenario checks the error the caller sees, the data left behind and the result of retrying. Deliberately breaking the recovery logic must make the test fail.</p>
+    <p class="rm-status">Week 3 · Verified locally</p>
+    <p>One web worker recovered its saved session after a disk failure and rendered the original rows after a database restart. Failed writes returned server errors. Retrying added one row.</p>
+    <p>The attachment tests caught two intentional mistakes, deleting the wrong tenant’s record and leaving a file behind. A killed job ran twice before completion. Use a stable operation ID to deduplicate its effects.</p>
     <h2 id="release-criteria">Release criteria</h2>
-    <p class="rm-status">Week 4 · Planned</p>
+    <p class="rm-status">Week 4 · Release review</p>
     <p>Our next patch target is <strong>3.5.1</strong>. A confirmed risk of data loss, cross-tenant access or repeated irreversible work blocks release. So does a crash, hang or silent wrong result on a common path.</p>
     <ul>
         <li>Reproduce each fixed bug on the previous build and pass the same test on the candidate.</li>

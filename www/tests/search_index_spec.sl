@@ -44,10 +44,10 @@ describe("Docs search index") do
     end
   end
 
-  test("has an entry for every docs page a route renders") do
+  test("indexes all routed docs except the archived roadmap") do
     indexed = indexed_page_paths
     missing = routed_docs_view_paths.filter { |path| !indexed.includes?(path) }
-    assert_eq(missing, [])
+    assert_eq(missing, ["/docs/getting-started/roadmap"])
   end
 
   test("finds the Cloudflare Workers page under cloudflare, D1 and R2") do

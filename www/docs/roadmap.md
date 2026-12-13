@@ -1,8 +1,8 @@
 # Soli 3.5.x roadmap
 
-Updated 13 December 2026. [Current public roadmap](https://soli.solisoft.net/roadmap) · [Changelog](https://soli.solisoft.net/docs/getting-started/changelog)
+Updated 13 December 2026. [Changelog](https://soli.solisoft.net/docs/getting-started/changelog)
 
-New features are on hold while we stabilize existing applications. These four weeks describe planned work. Release timing depends on the checks below. Urgent fixes can ship earlier.
+New features are on hold while we stabilize existing applications. This archive records the stabilization checks. Release timing depends on the checks below. Urgent fixes can ship earlier.
 
 ## Week 1 · Protect data and run cleanup once
 
@@ -18,11 +18,15 @@ Loop tests check that next and break run each finally once. A lambda runs its de
 
 ## Week 2 · Keep language behavior consistent
 
-Compare scripts, tests, views and requests for typed aliases, hash keys and values, named arguments, nil and conditional returns. Formatting twice must preserve both source and explicit contracts. Pair rejected examples with valid counterparts.
+The context matrix checks 628 cases in scripts, specs, templates and HTTP handlers. It covers shared typed collections, dynamic literals, named arguments, nil guards, conditional returns and loop captures.
+
+A loop inside finally could read a pending return value instead of a file ID. The compiler now keeps them separate. We also check that formatting twice preserves explicit types and leaves rejected input untouched.
 
 ## Week 3 · Recover from interrupted work
 
-Interrupt jobs, refuse writes and disconnect services. Verify isolation, sessions, attachments and queues. Check the caller's error, persisted state and retry result. A broken recovery path must fail its test.
+One web worker recovered its saved session after a disk failure and rendered the original rows after a database restart. Failed writes returned server errors. Retrying added one row.
+
+The attachment tests caught two intentional mistakes, deleting the wrong tenant’s record and leaving a file behind. A killed job ran twice before completion. Use a stable operation ID to deduplicate its effects.
 
 ## Week 4 · Release criteria
 

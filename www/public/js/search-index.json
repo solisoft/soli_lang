@@ -17730,15 +17730,6 @@
       ]
     },
     {
-      "title": "Soli roadmap",
-      "type": "page",
-      "category": "Getting Started",
-      "path": "/docs/getting-started/roadmap",
-      "signature": "",
-      "description": "Soli 3.5.x stabilization priorities, current fixes and release criteria.",
-      "keywords": ["roadmap", "stability", "reliability", "stabilization", "3.5.1", "release criteria"]
-    },
-    {
       "title": "Changelog",
       "type": "page",
       "category": "Getting Started",
