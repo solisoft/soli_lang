@@ -7,7 +7,7 @@
             <a href="#data"><b>01 · Checked</b>Data integrity</a>
             <a href="#language"><b>02 · Checked</b>Language</a>
             <a href="#framework"><b>03 · Checked</b>Recovery</a>
-            <a href="#release-criteria"><b>04 · Review</b>Release checks</a>
+            <a href="#release-criteria"><b>04 · Checked</b>Release checks</a>
         </nav>
         <p>This archive records the stabilization checks. We’ll release fixes when they pass the checks below. Urgent fixes can ship earlier.</p>
     </header>
@@ -30,14 +30,17 @@
     <p>One web worker recovered its saved session after a disk failure and rendered the original rows after a database restart. Failed writes returned server errors. Retrying added one row.</p>
     <p>The attachment tests caught two intentional mistakes, deleting the wrong tenant’s record and leaving a file behind. A killed job ran twice before completion. Use a stable operation ID to deduplicate its effects.</p>
     <h2 id="release-criteria">Release criteria</h2>
-    <p class="rm-status">Week 4 · Release review</p>
-    <p>Our next patch target is <strong>3.5.1</strong>. A confirmed risk of data loss, cross-tenant access or repeated irreversible work blocks release. So does a crash, hang or silent wrong result on a common path.</p>
-    <ul>
-        <li>Reproduce each fixed bug on the previous build and pass the same test on the candidate.</li>
-        <li>Run the full suites twice from clean environments and account for every new skipped test.</li>
-        <li>Measure request latency at the 95th percentile, memory after warm-up and open resources under the same load. Investigate any regression above 10% that repeats across three runs.</li>
-        <li>Rehearse rollback and document remaining limitations before resuming feature work.</li>
-    </ul>
+    <p class="rm-status">Week 4 · Local rehearsal</p>
+    <p>We compared two local release builds at 200 requests per second, alternating three runs per build. All 18,000 requests succeeded. Each switch preserved the same records, including rows written by the previous process.</p>
+    <aside><strong>Median p95 latency · earlier build → candidate</strong>
+        <ul>
+            <li>JSON &middot; 0.279 → 0.299 ms</li>
+            <li>Rendered view &middot; 0.414 → 0.369 ms</li>
+            <li>100 database rows &middot; 0.963 → 0.976 ms</li>
+        </ul>
+        <p>Open descriptors stayed at 13. Median memory after load fell from 46,236 to 45,716 KiB. JSON latency varied across runs. No slowdown above 10% repeated in all three pairs.</p>
+    </aside>
+    <p>These short, local checks cover a single worker. They cannot establish production capacity or rule out slow leaks. Publishing the next patch remains a separate decision.</p>
     <footer>
         <h2 id="report">Found a regression?</h2>
         <p>Include the output of <code>soli --version --verbose</code>, the smallest example that reproduces the problem and the expected and actual results. Remove secrets and customer data before posting.</p>

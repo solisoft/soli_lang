@@ -85,3 +85,100 @@ obsolete syntax. The formatter must reject them without modifying the files.
 - The project verification test pairs a real passing assertion with a comment,
   printed assertion count or skipped test. The first two must fail with exit 1.
   A skip must report incomplete verification with exit 2. Source stays intact.
+
+## Release rehearsal
+
+Run `python3 -B scripts/stability_load.py /path/to/previous/soli /path/to/candidate/soli`
+on Linux with oha and SoliDB on PATH. Use comparable builds and a quiet host.
+This creates a temporary copy of the bench/load app, starts a loopback database
+and alternates the binaries three times. It keeps one worker, four client
+connections and a target of 200 requests per second. Each process warms up
+with 200 requests per route before measuring 800 per route. All responses must
+be HTTP 200. RSS (KiB) and open file descriptors come from /proc after warm-up
+and again after load. The output lists both binaries and service versions.
+The p95 values are milliseconds. Compare medians and investigate any regression
+above 10% that repeats across the three pairs.
+
+### Rollback procedure
+
+1. Keep the previous binary and its build identity. Check schema compatibility,
+   take a recoverable storage snapshot and record the pending job and outbox IDs.
+   This patch requires no application schema migration.
+2. Drain requests and pause job consumers. Reconcile any uncertain commits by
+   operation ID before retrying. Keep SoliDB and SoliKV at the tested versions.
+3. Switch one instance to the prior executable with the same configuration.
+   Check its version, read back previously written rows, perform one controlled
+   write and check the new row from a fresh process. Stop if state differs.
+4. Resume traffic gradually. Restart consumers only after checking outstanding
+   work and idempotency keys. Monitor errors, p95, RSS and descriptors. Avoid
+   running cleanup loops affected by the previous compiler defect.
+
+The rehearsal starts with 100 records. Each process reads and compares every
+stored record including its ID, then adds a row after the measurement. The next
+process must see that row. This exercises rollback and forward deployment on
+disposable data. It does not roll back a schema change or restore a production
+snapshot.
+
+### Local results on 13 December 2026
+
+Both binaries reported Soli 3.5.0, a clean tree, release optimization level 3,
+debug off, x86_64-unknown-linux-gnu and the same feature list. Both used the
+rbuild release profile with thin LTO and 16 codegen units. This is a relative
+comparison, separate from the distribution build with profile-guided optimization.
+
+| Binary | Commit | Source SHA-256 |
+| --- | --- | --- |
+| Earlier local build | bc48bb3f | `1a115be5750cd879f4772494748e918214204467e5188a9ef3c83f78194205a4` |
+| Candidate | d9156359 | `40dd02e502f2c4ce189bf0c3a95cf670c378465c87dfe22a616aaaf3c6fbcfd2` |
+
+The earlier build ran a throwing finally three times on return from try and
+twice on return from catch. It collected [17, 17] for the loop in
+`fuzz/seeds/parse_program/finally_locals.sl`. The candidate ran cleanup once
+on each path and collected [one, two] while returning 17. The attachment
+scenario failed on the pre-fix build 3f5741a8 and passed after the fix.
+
+The load run used oha 1.17.0 and SoliDB 3.8.0 (171ef96a). All 18,000 load
+requests, including warm-up, returned 200. Two switches from candidate to
+previous and three switches from previous to candidate preserved all records.
+
+| Measurement | Previous runs | Candidate runs | Median change |
+| --- | --- | --- | ---: |
+| JSON p95 in ms | 0.279 / 0.369 / 0.260 | 0.314 / 0.285 / 0.299 | +7.2% |
+| View p95 in ms | 0.414 / 0.445 / 0.405 | 0.369 / 0.398 / 0.361 | −10.9% |
+| 100 rows p95 in ms | 1.067 / 0.961 / 0.963 | 1.103 / 0.976 / 0.936 | +1.3% |
+| Warm RSS in KiB | 46460 / 46112 / 45996 | 45484 / 45596 / 45568 | −1.2% |
+| End RSS in KiB | 46672 / 46236 / 45980 | 45776 / 45716 / 45640 | −1.1% |
+| Open descriptors, warm and end | 13 / 13 / 13 | 13 / 13 / 13 | 0% |
+
+A preliminary comparison against 3f5741a8 showed a 10.1% increase in median
+database p95. Reversing the order gave 1.005 ms versus 1.018 ms for the
+earlier build. The increase did not repeat on the corrected candidate.
+JSON varied across pairs. The candidate was slower by more than 10% in two
+pairs and faster in one. A separate run with identical Rust source gave
+0.305 versus 0.298 ms. No measured regression exceeded 10% in all three pairs.
+Short runs cannot rule out slow leaks or predict production saturation.
+
+### Decision and limits
+
+No confirmed P0 or P1 remains open in the scenarios above. This closes the
+local stabilization cycle. Release approval and lifting the feature freeze
+remain separate decisions.
+
+- Two post-fix rbuild workspace runs used the CI profile and a disposable
+  SoliDB. Each passed 6,676 Rust tests with the same nine explicit ignores.
+  The second build came from a clean checkout. Build caches were reused.
+  These runs do not establish coverage of every optional external service.
+- Two fresh Soli test environments each passed 5,318 strict tests and
+  5,318 explicit VM tests with 9,650 assertions per invocation and the same
+  29 skips. Both use the VM. The restricted profile passed 137 tests.
+  Both runs checked disk recovery and the HTTP commit proxy against real
+  SoliDB 3.8.0 processes. SoliKV was 0.5.0.
+- The parser corpus had 43 inputs including the reduced cleanup case.
+  No saved crash artifact was present. This was corpus replay, not an
+  extended fuzz campaign. All 12 offline grading tests passed.
+- The site passed twice with 104 tests after the final documentation and
+  mobile CSS edits. The archived URL remains accessible. The home page,
+  documentation navigation, search and changelog no longer link to it.
+- Recheck the packaged build before deployment. The measured candidate
+  precedes the final site assets, results documentation and load script.
+  The runtime source has not changed since that build.

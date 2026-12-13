@@ -30,11 +30,14 @@ The attachment tests caught two intentional mistakes, deleting the wrong tenantâ
 
 ## Week 4 Â· Release criteria
 
-The next patch target is 3.5.1. Data loss, cross-tenant access, repeated irreversible work, common crashes, hangs and silent wrong results block release.
+We alternated three runs per binary at 200 requests per second. The earlier build (bc48bb3f) and candidate (d9156359) served 18,000 successful requests. Switching between them preserved all rows, including writes from the preceding process.
 
-- Reproduce each fixed bug on the previous build and pass the same test on the candidate.
-- Run the full suites twice from clean environments and account for every new skipped test.
-- Check p95 request latency, memory after warm-up and open resources under fixed load. Investigate regressions above 10% across three runs.
-- Rehearse rollback and document remaining limitations before resuming feature work.
+| Median p95 in milliseconds | Earlier | Candidate |
+| --- | ---: | ---: |
+| JSON | 0.279 | 0.299 |
+| Rendered view | 0.414 | 0.369 |
+| 100 database rows | 0.963 | 0.976 |
+
+Open descriptors stayed at 13. Median RSS after load fell from 46,236 to 45,716 KiB. No slowdown above 10% repeated in all three pairs. This short, single-worker rehearsal cannot establish production capacity or rule out slow leaks. Publishing the next patch remains a separate decision.
 
 [Report a regression](https://github.com/solisoft/soli_lang/issues) with the output of `soli --version --verbose`, a minimal example, the expected result and the observed behavior. Remove secrets and customer data.
