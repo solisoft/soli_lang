@@ -56,6 +56,8 @@
 
 ### Views
 
+- **Mobile LiveView demo.** The home page now wraps long paths and stacks counter details on small screens so the demo fits the viewport. [LiveView](https://soli.solisoft.net/docs/core-concepts/liveview#dom-morphing).
+
 - **Attribute escaping.** In a quoted attribute, `<%= attr(value) %>` now escapes once. An apostrophe displays as an apostrophe instead of the literal text `&#x27;`. `soli lint` accepts this form. [Attribute values](https://soli.solisoft.net/docs/core-concepts/views#attr).
 
 ## [3.5.0] - 2026-12-12

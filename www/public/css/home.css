@@ -820,6 +820,8 @@ p code, li code {
   gap: 22px;
   align-items: start;
 }
+.live-grid > * { min-width: 0; }
+.live-grid .code-filename, .live-grid .live-stage { overflow-wrap: anywhere; }
 .live-stage {
   padding: 28px 24px;
   min-height: 290px;
@@ -847,6 +849,10 @@ p code, li code {
   color: #fdba74;
 }
 .live-mini span { font-size: 0.78rem; color: var(--text-muted); }
+@media (max-width: 420px) {
+  .live-metrics { grid-template-columns: 1fr; }
+  .live-mini { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+}
 
 /* Scoped styling for the LiveView counter partial (/live/socket/counter) */
 #live-counter-container .text-center { text-align: center; }

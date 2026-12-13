@@ -57,6 +57,7 @@
         </ul>
         <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Mobile LiveView demo.</strong> The home page now wraps long paths and stacks counter details on small screens so the demo fits the viewport. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/liveview#dom-morphing">LiveView</a>.</li>
             <li><strong class="text-white">Attribute escaping.</strong> In a quoted attribute, <code class="text-cyan-400">&lt;%= attr(value) %&gt;</code> now escapes once. An apostrophe displays as an apostrophe instead of the literal text <code class="text-cyan-400">&amp;#x27;</code>. <code class="text-cyan-400">soli lint</code> accepts this form. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#attr">Attribute values</a>.</li>
         </ul>
     </section>
