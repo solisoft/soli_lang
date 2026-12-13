@@ -9,6 +9,7 @@
 # Root path
 get("/", "home#index")
 get("/ai", "home#ai")
+get("/ai/pilot", "home#pilot")
 get("/playground", "playground#index")
 
 # Public routes

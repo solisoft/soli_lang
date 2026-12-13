@@ -45,6 +45,18 @@ class HomeController extends Controller
         }, {"layout": "layouts/landing"})
     end
 
+    # GET /ai/pilot
+    def pilot
+        render("home/pilot", {
+            "title": "The Soli agent pilot",
+            "meta": {
+                "title": "Did the agent use the tool? — Soli agent pilot",
+                "description": "Explore 24 Soli trials with Claude Code, Codex, Gemini Neon and Grok.",
+                "path": "/ai/pilot"
+            }
+        }, {"layout": "layouts/landing"})
+    end
+
     # GET /health
     def health
         render_json({

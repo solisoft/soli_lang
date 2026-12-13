@@ -5,4 +5,4 @@
 rust 6676
 specs 5297
 specs-vm 5280
-www 100
+www 102

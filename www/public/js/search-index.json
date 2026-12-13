@@ -18931,6 +18931,7 @@
       "description": "How we grade models on real Soli work. The table lives on /ai. Numbers only come from www/data/ai_evals.json.",
       "keywords": [
         "what is compared",
+        "agent pilot", "Gemini Neon", "Grok", "Claude Code", "Codex", "MCP",
         "corpus",
         "grading",
         "cost",
