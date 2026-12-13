@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Views
+
+- **Shared view bytecode.** Workers reuse compiled views and layouts while keeping helpers and request values local. [View engine](https://soli.solisoft.net/docs/core-concepts/views#view-engine).
+
+- **Bounded view cache.** Each worker keeps at most 500 compiled views and component variants. Evicted templates no longer leave an unbounded history of parsed trees behind. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
+
 ## [3.5.1] - 2026-12-13
 
 ### Language

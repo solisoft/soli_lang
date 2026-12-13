@@ -268,7 +268,7 @@ its next query, which is the fresh-connect cost the ping avoids elsewhere.
 ### Keeping memory low
 
 `soli serve` runs a pool of worker **threads** in one process, and each worker
-holds its own interpreter: its classes, environments, compiled bytecode and the
+holds its own interpreter: its classes, environments, action bytecode and the
 full builtin surface (`Rc`-based values can't be shared across threads). So
 baseline RSS scales with the worker count, and — for apps with lots of code or
 large in-memory data (e.g. i18n locale tables) — with the size of that app.
@@ -279,6 +279,13 @@ lambdas each worker builds run that one copy of their body. Each worker used to
 copy every body out of it, and that copy was most of what a worker cost: on a
 180-file app (1.4 MB of `.sl`), a worker went from 16.4 MiB to 7.5 MiB, and the
 process at 8 workers from 175 MiB to 97 MiB.
+
+Workers share the bytecode and parameter metadata for each cached view and
+layout. Each worker still binds its own helpers and request data. Components
+that resolve members on an instance compile against the local class. The
+worker keeps up to 500 compiled entries, including component variants. A
+less recently used entry can be evicted and loaded again on demand. This
+limit counts entries, so large templates still cost more than small ones.
 
 Within a worker the builtin surface is built **once** and shared as the
 enclosing scope of the interpreter's globals, the template engine's environment

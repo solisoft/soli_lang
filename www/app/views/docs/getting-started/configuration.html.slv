@@ -253,10 +253,13 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
 
         <h3 id="keeping-memory-low" class="text-xl font-bold text-white mt-8 mb-4 scroll-mt-24">Keeping memory low</h3>
         <p class="text-gray-400 mb-4">
-            <code>soli serve</code> runs a pool of worker <strong class="text-white">threads</strong> in one process, and each worker holds its own interpreter: its classes, environments, compiled bytecode and the full builtin surface (<code>Rc</code>-based values can&rsquo;t be shared across threads). So baseline RSS scales with the worker count and &mdash; for apps with lots of code or large in-memory data such as i18n locale tables &mdash; with the size of that app.
+            <code>soli serve</code> runs a pool of worker <strong class="text-white">threads</strong> in one process, and each worker holds its own interpreter: its classes, environments, action bytecode and the full builtin surface (<code>Rc</code>-based values can&rsquo;t be shared across threads). So baseline RSS scales with the worker count and &mdash; for apps with lots of code or large in-memory data such as i18n locale tables &mdash; with the size of that app.
         </p>
         <p class="text-gray-400 mb-4">
             The parsed code itself is not per worker. Every application file is parsed once, into a cache the whole process shares, and the functions, methods and lambdas each worker builds run that one copy of their body. Each worker used to copy every body out of it, and that copy was most of what a worker cost: on a 180-file app (1.4&nbsp;MB of <code>.sl</code>), a worker went from 16.4&nbsp;MiB to 7.5&nbsp;MiB, and the process at 8 workers from 175&nbsp;MiB to 97&nbsp;MiB.
+        </p>
+        <p class="text-gray-400 mb-4">
+            Workers share the bytecode and parameter metadata for each cached view and layout. Each worker still binds its own helpers and request data. Components that resolve members on an instance compile against the local class. The worker keeps up to 500 compiled entries, including component variants. A less recently used entry can be evicted and loaded again on demand. This limit counts entries, so large templates still cost more than small ones.
         </p>
         <p class="text-gray-400 mb-4">
             Within a worker the builtin surface is built <strong class="text-white">once</strong> and shared as the enclosing scope of the interpreter&rsquo;s globals, the template engine&rsquo;s environment and the view helpers&rsquo; closure; those three used to be separate full registries. Don&rsquo;t expect that to show up in your RSS &mdash; a registry turns out to be a few hundred KB, so removing two of them per thread sits below the noise of an ordinary measurement. The levers below are what actually move the number.

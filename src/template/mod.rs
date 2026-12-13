@@ -37,6 +37,9 @@ use vm_template::ViewRender;
 #[derive(Debug, Clone)]
 struct CachedTemplate {
     nodes: Arc<Vec<parser::TemplateNode>>,
+    // The same source can be used as a page or a layout. Only pages
+    // export their assignments to a layout.
+    plans: Arc<[vm_template::PlanSlot; 2]>,
 }
 
 /// Reject template names that could escape the views directory or contain
@@ -225,6 +228,8 @@ pub struct TemplateCache {
     views_dir: PathBuf,
     /// This cache's key in the per-thread include cache ([`INCLUDES`]).
     id: u64,
+    /// A parse started before a hot reload must not refill the new cache.
+    generation: std::sync::atomic::AtomicU64,
     /// Cached parsed templates (PathBuf -> nodes).
     cache: RwLock<HashMap<PathBuf, CachedTemplate, ahash::RandomState>>,
     /// Cached path resolutions (template_name -> resolved_path).
@@ -288,6 +293,7 @@ impl TemplateCache {
         Self {
             views_dir: views_dir.into(),
             id: NEXT_CACHE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            generation: std::sync::atomic::AtomicU64::new(0),
             // ahash: every render and include looks a path or a name up here,
             // and the default SipHash of a path was ~5% of a page of components.
             cache: RwLock::new(HashMap::default()),
@@ -1093,6 +1099,7 @@ impl TemplateCache {
         }
 
         // Cache miss - load and parse template
+        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
         let path_str = path.to_string_lossy().to_string();
         let source = vfs_read_to_string(&path_str)
             .map_err(|e| format!("Failed to read template '{}': {}", path.display(), e))?;
@@ -1107,8 +1114,24 @@ impl TemplateCache {
         let nodes =
             Arc::new(parse_template(&source).map_err(|e| format!("{} in {}", e, path.display()))?);
 
-        // Update cache (with eviction if cache is too large)
+        Ok(self.remember_parsed(path, nodes, generation))
+    }
+
+    fn remember_parsed(
+        &self,
+        path: &Path,
+        nodes: Arc<Vec<parser::TemplateNode>>,
+        generation: u64,
+    ) -> Arc<Vec<parser::TemplateNode>> {
         if let Ok(mut cache) = self.cache.write() {
+            if generation != self.generation.load(std::sync::atomic::Ordering::Acquire) {
+                return nodes;
+            }
+            // Another worker may have finished parsing the same file while
+            // we were reading it. Keep a single identity and compilation.
+            if let Some(entry) = cache.get(path) {
+                return entry.nodes.clone();
+            }
             if cache.len() >= TEMPLATE_CACHE_MAX_SIZE {
                 cache.clear();
             }
@@ -1116,17 +1139,20 @@ impl TemplateCache {
                 path.to_path_buf(),
                 CachedTemplate {
                     nodes: nodes.clone(),
+                    plans: Arc::default(),
                 },
             );
         }
 
-        Ok(nodes)
+        nodes
     }
 
     /// Clear the template cache (useful for hot reload).
     pub fn clear(&self) {
         INCLUDE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         if let Ok(mut c) = self.cache.write() {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
             c.clear();
         }
         if let Ok(mut c) = self.path_cache.write() {

@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::ast::expr::{Argument, Expr, ExprKind};
-use crate::ast::stmt::{FunctionDecl, Parameter, Program, Stmt, StmtKind};
+use crate::ast::stmt::{Body, FunctionDecl, Parameter, Program, Stmt, StmtKind};
 use crate::ast::types::{TypeAnnotation, TypeKind};
 use crate::error::RuntimeError;
 use crate::interpreter::environment::inherited_field;
@@ -40,6 +40,16 @@ use crate::vm::{Compiler, Vm, VmClosure};
 /// A template compiled to a VM function.
 pub struct VmTemplate {
     closure: Value,
+    plan: Arc<TemplatePlan>,
+}
+
+pub(super) type PlanSlot = std::sync::OnceLock<Result<Arc<TemplatePlan>, String>>;
+
+/// Bytecode and binding metadata only. Every worker creates its own
+/// closure, and supplies its own globals and request values at render time.
+#[derive(Debug)]
+pub(super) struct TemplatePlan {
+    proto: Arc<FunctionProto>,
     params: Vec<String>,
     /// For each of `params`, whether the template reads it as a free
     /// variable (not merely assigned locally). Outside a view's lenient scope,
@@ -106,6 +116,21 @@ impl VmTemplate {
         export: bool,
         this_members: Option<Rc<HashSet<String>>>,
     ) -> Result<Self, String> {
+        Self::build_plan(nodes, export, this_members).map(Self::from_plan)
+    }
+
+    fn from_plan(plan: Arc<TemplatePlan>) -> Self {
+        Self {
+            closure: Value::VmClosure(Rc::new(VmClosure::new(plan.proto.clone(), Vec::new()))),
+            plan,
+        }
+    }
+
+    fn build_plan(
+        nodes: &[TemplateNode],
+        export: bool,
+        this_members: Option<Rc<HashSet<String>>>,
+    ) -> Result<Arc<TemplatePlan>, String> {
         let mut assigned = std::collections::BTreeSet::new();
         let mut all_assigned = std::collections::BTreeSet::new();
         let mut saves = 0u32;
@@ -132,6 +157,8 @@ impl VmTemplate {
                 Span::default(),
             ))));
         }
+        // Both compiler passes own the same immutable statements.
+        let body = Body::from(body);
         // First pass: learn the free names, which the compiler resolves as
         // globals. The second compiles them as parameters, all but the
         // bare-call builtins.
@@ -170,20 +197,20 @@ impl VmTemplate {
             .iter()
             .chain(&bare_calls)
             .any(|name| name == "defined" || name == "const_get");
-        Ok(Self {
-            closure: Value::VmClosure(Rc::new(VmClosure::new(proto, Vec::new()))),
+        Ok(Arc::new(TemplatePlan {
+            proto,
             params,
             free_reads,
             ivar_only,
             bare_calls,
             asks_scope,
             exports,
-        })
+        }))
     }
 
     /// The free names the template reads, in parameter order.
     pub fn params(&self) -> &[String] {
-        &self.params
+        &self.plan.params
     }
 
     /// Render with `data` on `vm`, a name the data lacks resolving in `vm`'s
@@ -239,13 +266,18 @@ impl VmTemplate {
         names: &ahash::AHashMap<String, Value>,
         globals: &ahash::AHashMap<String, Value>,
     ) -> Option<&str> {
-        self.bare_calls.iter().map(String::as_str).find(|&name| {
-            data_binds(data, name)
-                || inherited
-                    .is_some_and(|controller| inherited_field(&controller.borrow(), name).is_some())
-                || !is_builtin(bound(names, name).as_ref(), name)
-                || !is_builtin(bound(globals, name).as_ref(), name)
-        })
+        self.plan
+            .bare_calls
+            .iter()
+            .map(String::as_str)
+            .find(|&name| {
+                data_binds(data, name)
+                    || inherited.is_some_and(|controller| {
+                        inherited_field(&controller.borrow(), name).is_some()
+                    })
+                    || !is_builtin(bound(names, name).as_ref(), name)
+                    || !is_builtin(bound(globals, name).as_ref(), name)
+            })
     }
 
     /// The template's arguments: each free name's value in `assigned` (what a
@@ -274,12 +306,13 @@ impl VmTemplate {
             _ => None,
         };
         let controller = inherited.map(|controller| controller.borrow());
-        let mut args = Vec::with_capacity(self.params.len());
+        let mut args = Vec::with_capacity(self.plan.params.len());
         for ((name, &free), &ivar_only) in self
+            .plan
             .params
             .iter()
-            .zip(&self.free_reads)
-            .zip(&self.ivar_only)
+            .zip(&self.plan.free_reads)
+            .zip(&self.plan.ivar_only)
         {
             let name = name.as_str();
             // A component's instance is the data's `this`.
@@ -350,7 +383,7 @@ impl VmTemplate {
         }
         match vm.call_value_direct(self.closure.clone(), &args, Span::default()) {
             Ok(result) => {
-                let assigned = match (self.exports, result) {
+                let assigned = match (self.plan.exports, result) {
                     (true, Value::Hash(map)) => map
                         .borrow()
                         .iter()
@@ -430,7 +463,7 @@ fn ivar_only_reads(body: &[Stmt], params: &[String]) -> Vec<bool> {
 }
 
 fn compile_function(
-    body: &[Stmt],
+    body: &Body,
     params: &[String],
     seen: Option<Rc<RefCell<HashSet<String>>>>,
     free_names: Option<Rc<HashSet<String>>>,
@@ -451,7 +484,7 @@ fn compile_function(
             })
             .collect(),
         return_type: None,
-        body: body.to_vec().into(),
+        body: body.clone(),
         span,
     };
     let program = Program::new(vec![Stmt::new(StmtKind::function(decl), span, None)]);
@@ -781,7 +814,7 @@ pub(crate) fn component_frame(
     let Ok(compiled) = compiled_view(&entry.nodes, false, &entry.path, cache) else {
         return Ok(None);
     };
-    if compiled.asks_scope {
+    if compiled.plan.asks_scope {
         return Ok(None);
     }
     let mut map = HashPairs::default();
@@ -968,21 +1001,17 @@ thread_local! {
     /// The worker VM's globals, set by serve at boot and on reload.
     static WORKER_GLOBALS: RefCell<Option<ahash::AHashMap<String, Value>>> =
         const { RefCell::new(None) };
-    /// Views compiled on this thread, keyed by their parsed nodes (the `Arc`
-    /// is kept in the entry so its address cannot be reused) and whether they
-    /// are compiled as a layout. An error remembers one the VM cannot
-    /// compile.
+    /// Per-worker closures keyed by node address, layout mode and component
+    /// class. A weak pointer reserves the node address without retaining the
+    /// parsed tree after an eviction or reload.
     #[allow(clippy::type_complexity)]
-    /// Keyed by the nodes', and for a component's view with its instance the
-    /// class's, address; the entry holds both, so neither address is reused
-    /// by another template or class while it is cached.
-    static COMPILED: RefCell<ahash::AHashMap<(usize, bool, usize), (CompiledFor, Result<Rc<VmTemplate>, String>)>> =
-        RefCell::new(ahash::AHashMap::new());
+    static COMPILED: RefCell<lru::LruCache<(usize, bool, usize), (CompiledFor, Result<Rc<VmTemplate>, String>), ahash::RandomState>> =
+        RefCell::new(lru::LruCache::unbounded_with_hasher(ahash::RandomState::new()));
 }
 
 /// What a [`COMPILED`] entry was compiled from.
 type CompiledFor = (
-    Arc<Vec<TemplateNode>>,
+    std::sync::Weak<Vec<TemplateNode>>,
     Option<Rc<crate::interpreter::value::Class>>,
 );
 
@@ -1106,12 +1135,28 @@ fn compiled_view_for(
         if let Some((_, compiled)) = compiled_views.get(&key) {
             return compiled.clone();
         }
-        let compiled = match (layout, this) {
-            (true, _) => VmTemplate::compile_layout(nodes),
-            (false, Some(instance)) => {
-                VmTemplate::compile_with_this(nodes, Rc::new(instance_members(instance)))
+        let compiled = if let Some(instance) = this.filter(|_| !layout) {
+            // Member lookup depends on the worker's component class.
+            VmTemplate::compile_with_this(nodes, Rc::new(instance_members(instance)))
+        } else if crate::debug::is_debuggee() {
+            // A debug thread emits local-variable metadata for its own VM.
+            VmTemplate::compile_exporting(nodes, !layout, None)
+        } else {
+            // Only take the shared lock on a worker miss. Release it before
+            // compiling and never install old bytecode on a reloaded path.
+            let plans = cache.cache.read().ok().and_then(|entries| {
+                entries
+                    .get(path)
+                    .filter(|entry| Arc::ptr_eq(&entry.nodes, nodes))
+                    .map(|entry| entry.plans.clone())
+            });
+            match plans {
+                Some(slots) => slots[usize::from(layout)]
+                    .get_or_init(|| VmTemplate::build_plan(nodes, !layout, None))
+                    .clone()
+                    .map(VmTemplate::from_plan),
+                None => VmTemplate::compile_exporting(nodes, !layout, None),
             }
-            (false, None) => VmTemplate::compile_for_serve(nodes),
         };
         let compiled = compiled.map(Rc::new).map_err(|reason| {
             format!(
@@ -1120,7 +1165,12 @@ fn compiled_view_for(
                 view_name(path, cache)
             )
         });
-        compiled_views.insert(key, ((nodes.clone(), this_class), compiled.clone()));
+        // The parsed cache can evict a view without notifying this worker.
+        // Grow on demand instead of reserving 500 entries on every thread.
+        if compiled_views.len() >= super::TEMPLATE_CACHE_MAX_SIZE {
+            compiled_views.pop_lru();
+        }
+        compiled_views.put(key, ((Arc::downgrade(nodes), this_class), compiled.clone()));
         compiled
     })
 }
@@ -1157,6 +1207,7 @@ fn render_on_vm(
     // A bare builtin call (`clock`) the bytecode makes, where this render's
     // data, the controller or a helper binds the name to something else.
     let rebound = compiled
+        .plan
         .bare_calls
         .iter()
         .map(String::as_str)
@@ -1393,6 +1444,83 @@ pub(crate) mod tests {
     use crate::template::parser::parse_template;
 
     use crate::interpreter::value::{HashKey, HashPairs};
+
+    #[test]
+    fn workers_share_the_program_but_bind_their_own_data() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("card.html.slv");
+        std::fs::write(&path, "Hello <%= person %>")?;
+        let cache = crate::template::TemplateCache::new(dir.path());
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| -> Result<(), String> {
+            let render = |name: &'static str| -> Result<Arc<TemplatePlan>, String> {
+                start.wait();
+                let nodes = cache.get_or_load_template(&path)?;
+                let view = compiled_view(&nodes, false, &path, &cache)?;
+                let data = hash(vec![("person", Value::String(name.into()))]);
+                let result = view
+                    .render(&mut Vm::new(), &data)
+                    .map_err(|e| e.to_string())?;
+                assert_eq!(result.html, format!("Hello {name}"));
+                Ok(view.plan.clone())
+            };
+            let workers =
+                ["Ada", "Sam", "Noa", "Kim"].map(|name| scope.spawn(move || render(name)));
+            let mut plans = Vec::new();
+            for worker in workers {
+                plans.push(worker.join().map_err(|_| "worker panicked")??);
+            }
+            assert!(plans.iter().all(|plan| Arc::ptr_eq(&plans[0], plan)));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    #[test]
+    fn layout_mode_and_reloaded_nodes_have_separate_plans() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("page.html.slv");
+        let cache = crate::template::TemplateCache::new(dir.path());
+        std::fs::write(&path, "old")?;
+        let generation = cache.generation.load(std::sync::atomic::Ordering::Acquire);
+        let old = cache.get_or_load_template(&path)?;
+        let view = compiled_view(&old, false, &path, &cache)?;
+        let layout = compiled_view(&old, true, &path, &cache)?;
+        assert!(!Arc::ptr_eq(&view.plan, &layout.plan));
+        cache.clear();
+        std::fs::write(&path, "new")?;
+        // Simulate a slow parser finishing after the clear.
+        cache.remember_parsed(&path, old.clone(), generation);
+        let current = cache.get_or_load_template(&path)?;
+        reset_thread();
+        // An in-flight render may still hold the previous node list.
+        let stale = compiled_view(&old, false, &path, &cache)?;
+        let fresh = compiled_view(&current, false, &path, &cache)?;
+        assert_eq!(stale.render(&mut Vm::new(), &hash(vec![]))?.html, "old");
+        assert_eq!(fresh.render(&mut Vm::new(), &hash(vec![]))?.html, "new");
+        Ok(())
+    }
+
+    #[test]
+    fn worker_cache_releases_evicted_views_and_does_not_pin_nodes() -> Result<(), String> {
+        reset_thread();
+        let cache = crate::template::TemplateCache::new("views");
+        let path = std::path::Path::new("views/item.html.slv");
+        let first = Arc::new(parse_template("first").map_err(|e| e.to_string())?);
+        let nodes = Arc::downgrade(&first);
+        let view = Rc::downgrade(&compiled_view(&first, false, path, &cache)?);
+        drop(first);
+        assert!(nodes.upgrade().is_none());
+        assert!(view.upgrade().is_some());
+        for _ in 0..crate::template::TEMPLATE_CACHE_MAX_SIZE {
+            compiled_view(&Arc::new(Vec::new()), false, path, &cache)?;
+        }
+        assert!(view.upgrade().is_none());
+        reset_thread();
+        Ok(())
+    }
 
     /// What the tree-walker rendered for `source` with `data`
     /// ([`crate::test_oracle`]).

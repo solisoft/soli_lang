@@ -1536,7 +1536,7 @@ Access in template:
 
 ## Which Engine Renders a View
 
-In production a view is compiled once per worker to bytecode and rendered on the VM, the engine that runs actions. Its text and its `<%= %>` / `<%- %>` output are written straight into the page, so a list page spends less time in its template. What it renders is the same; nothing in the view changes.
+In production, workers share the bytecode of each cached view and layout. Each worker renders with its own data and helpers on the same VM engine that runs actions. Components that depend on a local class compile separately on each worker. Its text and its `<%= %>` / `<%- %>` output are written straight into the page, so a list page spends less time in its template. What it renders is the same; nothing in the view changes.
 
 A view compiles when it is made of text, output, `if` / `elsif` / `else`, `unless`, `for` loops (including `xs.each do |x|`), `<% %>` code, component blocks (named slots included), `content_for`, `form_with` / `fields_for` blocks and `<%= render "partial" %>` (with or without a context). `partial(...)`, `component(...)` and every other helper are ordinary calls and compile too, as are `<%- render %>` and `render(...)`. `yield` in a partial or component (its `content` slot, or a named slot) compiles too. A layout compiles too. The partials and components a view renders are compiled the same way, as is one rendered on its own (a controller's `render_partial`).
 

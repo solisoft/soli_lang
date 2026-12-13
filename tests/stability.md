@@ -182,3 +182,28 @@ remain separate decisions.
 - Recheck the packaged build before deployment. The measured candidate
   precedes the final site assets, results documentation and load script.
   The runtime source has not changed since that build.
+
+## Worker memory and template eviction
+
+On Linux with SoliDB 3.8.0 on PATH, run
+`python3 -B scripts/bench_view_workers.py /path/to/old/soli /path/to/new/soli`.
+Use the same build profile for both. The script starts a disposable database
+and production servers with job and WebSocket workers disabled. Each process
+serves one warm-up request. The script checks the view and user in each
+response and compares a digest of all response bodies across runs.
+
+These medians compare three runs per binary against bf8817e8, using rbuild's
+release profile. Memory is the server's anonymous proportional resident memory
+from Linux smaps_rollup after the final pass. CPU is user plus system time
+for the server process across all passes.
+
+| Workload | Previous memory | Shared plans | Previous CPU | Shared plans |
+| --- | ---: | ---: | ---: | ---: |
+| 4 workers, 80 views, 5 passes | 27.82 MiB | 19.97 MiB | 0.33 s | 0.28 s |
+| 1 worker, 510 views, 4 passes | 38.61 MiB | 15.90 MiB | 0.43 s | 0.44 s |
+
+The first case exercises concurrent compilation. The second repeatedly exceeds
+the 500-entry parsed cache. The old worker retained every generation of compiled
+views. The new limit counts entries, so the byte cost still varies by template.
+CPU time is short and includes compilation. These figures do not predict
+steady-state throughput on an application that repeatedly serves one page.
