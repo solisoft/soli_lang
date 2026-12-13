@@ -16,6 +16,7 @@
     <p>A lost reply can leave an application unsure whether a write succeeded. We’re testing what survives a restart and whether a retry creates a second order or sends a second notification.</p>
     <aside><strong>Verified locally · Awaiting release</strong>
         <p>Returning from a <code>try</code> or <code>catch</code> could run a throwing <code>finally</code> more than once. Two regression tests now check that cleanup runs once and the error reaches the outer handler.</p>
+        <p>Loop tests check that next and break run each finally once. A lambda runs its deferred cleanup after its own finally and before the caller sees a return value or a rethrown error.</p>
         <a href="/docs/language/error-handling#section-try-catch">Read the error handling rules &rarr;</a>
     </aside>
     <p><strong>SoliKV</strong> &middot; All 12 checks that failed on 0.4.3 pass on 0.5.0. They now run in CI, including value and expiry checks after overwriting a key by rename and extending a string.</p>

@@ -230,3 +230,81 @@ describe("return through a throwing finally") do
     ])
   end
 end
+
+def _loop_cleanup(events, from_catch)
+  defer events.push("function")
+  for i in 1 .. 3
+    try
+      throw "body" if from_catch
+      next if i == 1
+      break
+    catch error
+      events.push(error)
+      next if i == 1
+      break
+    finally
+      events.push(i)
+    end
+  end
+  events.push("outside")
+end
+
+describe("cleanup order across scopes") do
+  test("next and break leave each try once") do
+    events = []
+    _loop_cleanup(events, false)
+    assert_eq(events, [
+      1,
+      2,
+      "outside",
+      "function"
+    ])
+  end
+
+  test("next and break leave each catch once") do
+    events = []
+    _loop_cleanup(events, true)
+    assert_eq(events, [
+      "body",
+      1,
+      "body",
+      2,
+      "outside",
+      "function"
+    ])
+  end
+
+  test("lambda cleans up before its caller handles a rethrow or observes a return") do
+    events = []
+    work = fn(fail) {
+      defer events.push("lambda")
+      try
+        throw "read" if fail
+        return "ok"
+      catch error
+        events.push(error)
+        throw "rethrow"
+      finally
+        events.push("finally")
+      end
+    }
+    events.push(work(false))
+    try
+      work(true)
+    catch error
+      events.push(error)
+    finally
+      events.push("outer")
+    end
+    assert_eq(events, [
+      "finally",
+      "lambda",
+      "ok",
+      "read",
+      "finally",
+      "lambda",
+      "rethrow",
+      "outer"
+    ])
+  end
+end

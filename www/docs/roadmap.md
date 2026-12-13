@@ -12,6 +12,8 @@ All 12 SoliKV checks that failed on 0.4.3 pass on 0.5.0 and now run in CI. They 
 
 Verified locally, awaiting release. A throwing `finally` used to run more than once when returning from a `try` or `catch`. Two regression tests check that it runs once and the error reaches the outer handler.
 
+Loop tests check that next and break run each finally once. A lambda runs its deferred cleanup after its own finally and before the caller sees a return value or a rethrown error.
+
 ## Week 2 · Keep language behavior consistent
 
 Compare scripts, tests, views and requests for typed aliases, hash keys and values, named arguments, nil and conditional returns. Formatting twice must preserve both source and explicit contracts. Pair rejected examples with valid counterparts.
