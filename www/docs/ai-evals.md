@@ -31,6 +31,8 @@ language.
 
 The application maintenance pilot in `evals/business` is separate from the twelve historical tasks. Run `python3 -B evals/business/test_pilot.py` with Soli and Poppler’s `pdfdetach` on PATH. The twelve public controls cover file cleanup, commit reconciliation, imports, permissions, refusal state, type contracts and compatibility. Use grade.py --self-test in the same folder to check valid, empty and comment-only submissions. Execute only trusted files in an isolated environment. Each reference has a faulty variant with a specific observable failure. The scorer example uses synthetic data. These controls supply no agent scores to the public table.
 
+The optional live pilot compares Claude Code, Codex, Gemini Neon via agy and Grok on three synthetic tasks with and without a Soli MCP tool. Run evals/business/agents.py with --help for options. The default dry run spends no quota. With --live, check the successful tool call count before comparing outcomes. A correct submission alone cannot demonstrate tool use.
+
 ## Corpus (Stage 1)
 
 Twelve one-capability tasks on a tiny MVC fixture (`evals/app`), not the

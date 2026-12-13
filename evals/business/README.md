@@ -98,3 +98,43 @@ failures, false successes and tokens per success. Use `score.py --runs 5 trials.
 tasks for every configuration present. A configuration with no rows at all
 must be identified separately.
 Treat targets as hypotheses. No agent performance has been measured here.
+
+## Paired CLI smoke tests
+
+Use Linux with Bubblewrap, a merged /usr layout and a Soli binary that includes
+the AI commands. Set SOLI to its absolute path. Install and log in to the CLIs
+you select. Grok needs a user config discoverable by grok inspect. Its adapter
+mounts a temporary config over that file only for the child process. The CLI
+continues to use its own login. No account files are copied.
+
+```bash
+python3 -B evals/business/test_agents.py
+python3 -B evals/business/agents.py --soli "$SOLI" --output results.jsonl
+# Optional real calls, charged against the selected account or subscription
+python3 -B evals/business/agents.py --soli "$SOLI" --output mail.jsonl --agent agy --task mail-result --live
+```
+
+Without filters the plan contains 24 attempts. Each of claude, codex, agy
+and grok gets mail-result, commit-uncertain and report-period once per arm.
+Repeat --agent or --task to select a subset. Use --arm plain or --arm mcp to
+repeat a single arm into a new output file. Keep retries separate. CLI defaults
+and aliases can change between runs. Record the client versions separately.
+
+The CLI receives a synthetic fixture and a function contract in a temporary
+directory. Each MCP arm requests one call to doctor (mail) or context (other
+tasks). A stdio bridge filters the tool list and dispatches only that read-only
+tool to the real Soli binary. No development HTTP server is needed. Clients
+have their usual network access. The generated function runs separately in
+Bubblewrap without network or home access. Reference and mutant controls run
+before charging any trials. Use a disposable machine for untrusted workloads.
+
+The JSONL records elapsed client seconds, tool calls, the first answer's
+functional grade and token totals where available. A missing call invalidates
+the MCP comparison even if the answer passes. Do not equate null usage with
+zero. These are public, single-response probes. They do not measure autonomous
+repair, verify the implementation strategy or establish a ranking. They have
+their own raw log format, separate from the human-reviewed score.py matrix.
+
+Exit 2 marks an incomplete collection, including a tool count other than the
+one requested. Inspect passed separately. Grok 1.0.106 can list a tool yet
+require interactive approval during a headless call. Such rows stay unconfirmed.
