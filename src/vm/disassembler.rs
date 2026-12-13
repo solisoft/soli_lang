@@ -293,6 +293,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
             let text = constant_string(chunk, *idx);
             out.push_str(&format!("TEMPLATE_WRITE_CONST {:>5} ({:?})", idx, text));
         }
+        Op::TemplateAttrCall => out.push_str("TEMPLATE_ATTR_CALL"),
         Op::TemplateWrite(escaped) => out.push_str(if *escaped {
             "TEMPLATE_WRITE"
         } else {

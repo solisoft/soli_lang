@@ -372,6 +372,9 @@ pub enum Op {
     /// statement the op stands alone, and where the call is used as a value
     /// the compiler pushes its Null after it.
     TemplateWrite(bool),
+    /// Call attr(x) directly under an escaped write. Leave the escaping to
+    /// TemplateWrite(true) for the builtin, call a shadowing function normally.
+    TemplateAttrCall,
     /// Write a string constant to `Vm::template_out` as is (a template's
     /// literal text), pushing nothing: no `Value` is built for the text.
     TemplateWriteConst(u16),

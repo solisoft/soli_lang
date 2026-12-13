@@ -554,14 +554,14 @@ pub fn extract_lintable_code(source: &str) -> Result<String, String> {
 
 /// Escaped-output expressions whose entire value is a redundant escape-helper
 /// call. `<%= %>` already HTML-escapes its output, so `<%= h(x) %>`,
-/// `<%= html_escape(x) %>` and `<%= attr(x) %>` escape twice — the page shows
+/// `<%= html_escape(x) %>` escape twice — the page shows
 /// literal `&#x27;` / `&amp;` wherever the value contains a special character.
 /// Returns `(template_line, helper_name)` pairs for `lint_file` to report.
 pub fn redundant_escape_helpers(source: &str) -> Result<Vec<(usize, &'static str)>, String> {
     // `html_escape` before `h`: both start with `h`, and the paren check after
     // the prefix keeps `h` from matching `html_escape(...)` — this order just
     // reports the accurate helper name on the first try.
-    const HELPERS: [&str; 3] = ["html_escape", "h", "attr"];
+    const HELPERS: [&str; 2] = ["html_escape", "h"];
 
     let tokens = tokenize(source)?;
     let mut found = Vec::new();

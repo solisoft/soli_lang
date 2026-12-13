@@ -265,27 +265,9 @@ pub fn js_escape(s: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
-/// Escape for use in an HTML attribute value context.
-/// Escapes quotes and angle brackets.
+/// Quoted HTML attributes and escaped template output encode the same five characters.
 pub fn attr_escape(s: &str) -> Cow<'_, str> {
-    if !s
-        .bytes()
-        .any(|b| matches!(b, b'"' | b'\'' | b'<' | b'>' | b'&'))
-    {
-        return Cow::Borrowed(s);
-    }
-    let mut result: Vec<u8> = Vec::with_capacity(s.len() + 8);
-    for &b in s.as_bytes() {
-        match b {
-            b'"' => result.extend_from_slice(b"&quot;"),
-            b'\'' => result.extend_from_slice(b"&#x27;"),
-            b'<' => result.extend_from_slice(b"&lt;"),
-            b'>' => result.extend_from_slice(b"&gt;"),
-            b'&' => result.extend_from_slice(b"&amp;"),
-            _ => result.push(b),
-        }
-    }
-    Cow::Owned(unsafe { String::from_utf8_unchecked(result) })
+    html_escape(s)
 }
 
 /// Escape for use in a URL query parameter context.
@@ -771,6 +753,53 @@ mod tests {
         let mut out = String::new();
         write_value_to_output(&datetime, true, &mut out);
         assert_eq!(out, "2023-11-14 22:13:20");
+    }
+
+    #[test]
+    fn attr_output_escapes_once_in_views_and_loops() -> Result<(), String> {
+        let data = make_hash(vec![(
+            "value",
+            Value::String(r#"é &amp; "O'Brien" <x>"#.into()),
+        )]);
+        let encoded = "é &amp;amp; &quot;O&#x27;Brien&quot; &lt;x&gt;";
+        for src in [
+            "<%= attr(value) %>",
+            "<%= (attr(value)) %>",
+            "<%- attr(value) %>",
+            "<%= value %>",
+            "<% for i in [1] %><%= attr(value) %><% end %>",
+        ] {
+            let view = format!(r#"<input value="{src}">"#);
+            assert_eq!(
+                render_nodes(&parse_template(&view)?, &data, None)?,
+                format!(r#"<input value="{encoded}">"#),
+                "{src}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn attr_output_keeps_shadowed_calls_and_compositions_escaped() -> Result<(), String> {
+        let data = make_hash(vec![("value", Value::String("<x>".into()))]);
+        for (src, expected) in [
+            (
+                r#"<% let attr = fn(x) { x + "&" } %><%= attr(value) %>"#,
+                "&lt;x&gt;&amp;",
+            ),
+            ("<%= attr(value) + value %>", "&amp;lt;x&amp;gt;&lt;x&gt;"),
+            (
+                "<% escaped = attr(value) %><%= escaped %>",
+                "&amp;lt;x&amp;gt;",
+            ),
+        ] {
+            assert_eq!(
+                render_nodes(&parse_template(src)?, &data, None)?,
+                expected,
+                "{src}"
+            );
+        }
+        Ok(())
     }
 
     #[test]

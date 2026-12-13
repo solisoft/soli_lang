@@ -6223,6 +6223,16 @@ impl Vm {
                         self.template_out.push_str(text);
                     }
                 }
+                Op::TemplateAttrCall => {
+                    use crate::interpreter::builtins::template::{attr_text, is_attr_helper};
+                    if is_attr_helper(self.peek(1)) {
+                        let input = self.pop();
+                        self.pop();
+                        self.push(Value::String(attr_text(&input)));
+                    } else {
+                        self.call_value(1, self.current_span())?;
+                    }
+                }
                 Op::TemplateWrite(escaped) => {
                     let mut value = self.stack.pop().unwrap();
                     // A function written bare (`<%= current_user %>`) is

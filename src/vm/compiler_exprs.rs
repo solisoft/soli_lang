@@ -722,6 +722,19 @@ impl Compiler {
             return Ok(());
         }
         self.compile_expr(arg)?;
+        // Specialize only the final call, after ordinary binding resolution.
+        // A larger expression may append arbitrary, unescaped user data.
+        if escaped {
+            if let ExprKind::Call { callee, arguments } = &arg.without_parens().kind {
+                if matches!(&callee.kind, ExprKind::Variable(name) if name == "attr")
+                    && matches!(arguments.as_slice(), [Argument::Positional(_)])
+                {
+                    if let Some(op @ Op::Call(1)) = self.proto.chunk.code.last_mut() {
+                        *op = Op::TemplateAttrCall;
+                    }
+                }
+            }
+        }
         self.emit(Op::TemplateWrite(escaped), line);
         Ok(())
     }

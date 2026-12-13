@@ -132,7 +132,7 @@ None of these shows in the code you write.
 | An `@sdbql{}` block returns an `"Error: …"` **string** on a bad query; an unknown function matches nothing | Prove every query in a spec with `.all` |
 | `permit` drops a nested container declared `true` | Spell the shape: `{"days": [{"hour": true}]}` |
 | A repeated field without `[]` (`name="tags"`) sends one value | `name="tags[]"` |
-| `<%= attr(x) %>` escapes twice | `<%= x %>`; keep `attr()` for `<%- %>` |
+| `<%= attr(x) + suffix %>` escapes the combined string again | Use `<%= x + suffix %>` or `<%= attr(x + suffix) %>` inside quotes |
 | A `<form>` directly in a `<tr>` is hoisted out by the browser and never submits — specs still pass | Cards, not table rows, for editable lists |
 | `halt`, `forbidden()` and a `find` miss **raise**: a surrounding `rescue` swallows them and the request goes on | Keep them outside `rescue` |
 | `HTTP.*_json` raise on non-2xx | `HTTP.request`, then read `response["status"]` |

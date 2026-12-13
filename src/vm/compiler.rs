@@ -1744,7 +1744,7 @@ fn stack_effect(op: Op) -> i32 {
         Print(n) => 1 - n as i32,
         Import(_) => 0,
         JsonParse | JsonStringify => 0,
-        TemplateWrite(_) => -1,
+        TemplateWrite(_) | TemplateAttrCall => -1,
         TemplateWriteConst(_) => 0,
         TemplateIter => 0,
         TemplateCaptureStart | TemplateCaptureEnd => 1,

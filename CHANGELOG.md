@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Views
+
+- **Attribute escaping.** In a quoted attribute, `<%= attr(value) %>` now escapes once. An apostrophe displays as an apostrophe instead of the literal text `&#x27;`. `soli lint` accepts this form. [Attribute values](https://soli.solisoft.net/docs/core-concepts/views#attr).
+
 ## [3.5.0] - 2026-12-12
 
 Soli 3.5.0 adds deferred cleanup and request profiling, speeds up component rendering and reuses model metadata when loading lists.

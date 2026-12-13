@@ -495,7 +495,7 @@ fn slv_unclosed_tag_is_a_template_error() {
 
 #[test]
 fn slv_flags_escape_helper_inside_escaped_output() {
-    // `<%= %>` already HTML-escapes; wrapping the value in h()/attr()/
+    // `<%= %>` already HTML-escapes; wrapping the value in h()/
     // html_escape() escapes twice and the page shows literal `&#x27;`.
     let src = "<p><%= h(user.name) %></p>\n<a title=\"<%= attr(post.title) %>\">x</a>\n<span><%= html_escape(bio) %></span>\n";
     let diags =
@@ -506,13 +506,12 @@ fn slv_flags_escape_helper_inside_escaped_output() {
         .collect();
     assert_eq!(
         hits.len(),
-        3,
-        "expected 3 redundant-escape hits: {:?}",
+        2,
+        "expected 2 redundant-escape hits: {:?}",
         diags
     );
     assert_eq!(hits[0].span.line, 1);
-    assert_eq!(hits[1].span.line, 2);
-    assert_eq!(hits[2].span.line, 3);
+    assert_eq!(hits[1].span.line, 3);
 }
 
 #[test]

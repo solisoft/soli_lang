@@ -142,16 +142,14 @@ tag escapes already, and applying `h()` there double-escapes (`<b>` renders as
 
 #### attr(string)
 
-Escapes a string for interpolation inside an HTML attribute value. Encodes
-`"`, `'`, `<`, `>`, and `&`. Like `h()`, this is for attribute values inside
-HTML you build **in code** and emit via `<%- %>`. In a template, `<%= %>`
-already encodes all five characters, so a double-quoted attribute needs no
-helper — `<%= attr(x) %>` double-escapes.
+Use `<%= value %>` or `<%= attr(value) %>` inside a quoted HTML attribute. Both encode quotes, angle brackets and ampersands once. For example, `A & B` becomes `A &amp; B` in the HTML and displays as `A & B`.
+
+Only a direct call to the built-in `attr` gets this treatment. A stored result, a concatenation such as `attr(x) + suffix`, or a custom helper named `attr` still receives normal output escaping. Build the complete value first with `<%= attr(x + suffix) %>`. For compatibility with Soli 3.5.0 and earlier, use `<%= value %>`.
 
 ```erb
-<a title="<%= post.title %>">Read</a>            <!-- correct -->
-<%- "<input value=\"" + attr(v) + "\">" %>       <!-- correct: code-built -->
-<input value="<%= attr(form_value) %>">          <!-- WRONG: double escape -->
+<a title="<%= post.title %>">Read</a>
+<input value="<%= attr(form_value) %>">
+<%- "<input value=\"" + attr(v) + "\">" %>  <!-- code-built markup -->
 ```
 
 #### j(string)

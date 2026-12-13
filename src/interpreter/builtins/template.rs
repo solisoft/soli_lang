@@ -2808,6 +2808,26 @@ fn status_arg(func: &str, status: Option<&Value>) -> Result<u16, String> {
     }
 }
 
+thread_local! {
+    // Share the helper within the worker so the VM can identify the actual
+    // builtin even when the template binds another function named attr.
+    static ATTR_HELPER: NativeFunction = NativeFunction::new("attr", Some(1), |args| {
+        let s = attr_text(&args[0]);
+        Ok(Value::String(crate::template::renderer::attr_escape(&s).into_owned().into()))
+    });
+}
+
+pub(crate) fn is_attr_helper(value: &Value) -> bool {
+    matches!(value, Value::NativeFunction(f) if ATTR_HELPER.with(|attr| std::ptr::eq(&**attr, &**f)))
+}
+
+pub(crate) fn attr_text(value: &Value) -> SoliStr {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string().into(),
+    }
+}
+
 /// Register template-related builtin functions.
 pub fn register_template_builtins(env: &mut Environment) {
     // dev_mode?() — is this process `soli serve --dev`?
@@ -3159,20 +3179,9 @@ pub fn register_template_builtins(env: &mut Environment) {
         })),
     );
 
-    // attr(string) - Attribute escape for embedding in HTML attribute values
     env.define(
         "attr".to_string(),
-        Value::NativeFunction(NativeFunction::new("attr", Some(1), |args| {
-            let s = match &args[0] {
-                Value::String(s) => s.clone(),
-                other => format!("{}", other).into(),
-            };
-            Ok(Value::String(
-                crate::template::renderer::attr_escape(&s)
-                    .into_owned()
-                    .into(),
-            ))
-        })),
+        Value::NativeFunction(ATTR_HELPER.with(Clone::clone)),
     );
 
     // url(string) - URL escape for embedding in query parameters

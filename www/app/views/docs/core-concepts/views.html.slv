@@ -400,12 +400,14 @@
     </div>
 
     <h3 class="text-xl font-semibold text-white mb-4">HTML Functions</h3>
+    <h4 id="attr" class="text-lg font-semibold text-white mb-3 scroll-mt-24">Attribute values</h4>
+    <p class="text-gray-400 mb-4">Use <code class="text-cyan-400">&lt;%= value %&gt;</code> or <code class="text-cyan-400">&lt;%= attr(value) %&gt;</code> inside a quoted HTML attribute. Both encode quotes, angle brackets and ampersands once. For example, <code class="text-cyan-400">A &amp; B</code> becomes <code class="text-cyan-400">A &amp;amp; B</code> in the HTML and displays as <code class="text-cyan-400">A &amp; B</code>.</p>
+    <p class="text-gray-400 mb-4">Only a direct call to the built-in <code class="text-cyan-400">attr</code> gets this treatment. A stored result, a concatenation such as <code class="text-cyan-400">attr(x) + suffix</code>, or a custom helper named <code class="text-cyan-400">attr</code> still receives normal output escaping. Build the complete value first with <code class="text-cyan-400">&lt;%= attr(x + suffix) %&gt;</code>. For compatibility with Soli 3.5.0 and earlier, use <code class="text-cyan-400">&lt;%= value %&gt;</code>.</p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
         <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">HTML helpers</label>
         <div class="p-4 overflow-x-auto">
 <pre><code class="language-erb text-sm">&lt;!-- HTML escaping for element bodies (prevent XSS) --&gt
-&lt;%= html_escape(user_input) %&gt
-&lt;%= h(user_input) %&gt;  &lt;!-- shorthand --&gt
+&lt;%= user_input %&gt;
 
 &lt;!-- Attribute-value escaping (use inside HTML attributes) --&gt
 &lt;a title="&lt;%= attr(post.title) %&gt;"&gt;Read&lt;/a&gt
