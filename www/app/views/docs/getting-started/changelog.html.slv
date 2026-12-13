@@ -46,6 +46,7 @@
         </ul>
         <h3 id="unreleased-cli" class="text-xl font-semibold text-white mb-4 scroll-mt-24">CLI</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Parallel browser specs.</strong> Each browser reports its own DevTools port. Concurrent test runs can no longer claim the same port between selection and launch. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-running">Running browser specs</a>.</li>
             <li><strong class="text-white">Advisory review.</strong> <code class="text-cyan-400">soli doctor --ai</code> flags likely mail, attachment and temporary file mistakes. All four commands are also MCP tools. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#agent-doctor">Advisory review</a>.</li>
             <li><strong class="text-white">Local context.</strong> <code class="text-cyan-400">soli context</code> returns project evidence within a byte budget. <code class="text-cyan-400">soli explain --json</code> can locate errors in a file. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#agent-context">Context and diagnostic help</a>.</li>
             <li><strong class="text-white">Project verification.</strong> <code class="text-cyan-400">soli verify --changed --json</code> checks a disposable copy and distinguishes incomplete checks from code failures. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#verification">Verification</a>.</li>

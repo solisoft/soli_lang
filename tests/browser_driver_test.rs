@@ -277,3 +277,37 @@ fn a_native_dialog_is_dismissed_instead_of_wedging_the_driver() {
         .expect("the page must still answer after the dialog is gone");
     assert_eq!(sum.as_i64(), Some(4));
 }
+
+#[test]
+fn parallel_sessions_own_distinct_pages() {
+    if solilang::platform::browser::find_chrome().is_none() {
+        solilang::platform::test_skip::skip("chrome", "no Chrome or Chromium on this machine");
+        return;
+    }
+    // Linux ties each child to the thread that launched it. Rendezvous
+    // after navigation so both sessions are live when we check the titles.
+    let (ready, wait) = std::sync::mpsc::sync_channel(0);
+    std::thread::scope(move |scope| {
+        scope.spawn(move || {
+            let mut second = Browser::launch(false).expect("second browser");
+            second
+                .navigate("data:text/html,<title>second</title>")
+                .expect("second page");
+            ready.send(()).expect("first browser still running");
+            assert_eq!(
+                second.evaluate("document.title").unwrap().as_str(),
+                Some("second")
+            );
+        });
+        let mut first = Browser::launch(false).expect("first browser");
+        first
+            .navigate("data:text/html,<title>first</title>")
+            .expect("first page");
+        wait.recv_timeout(Duration::from_secs(60))
+            .expect("second browser ready");
+        assert_eq!(
+            first.evaluate("document.title").unwrap().as_str(),
+            Some("first")
+        );
+    });
+}

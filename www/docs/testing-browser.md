@@ -23,6 +23,8 @@ Chromium-family browser on the machine.
 
 ## Running browser specs
 
+Each browser session starts with a separate profile. Chromium allocates a DevTools port when it opens the socket and reports it to the test runner. Parallel sessions need no manual port configuration.
+
 Browser specs are opt-in, because they need a browser and cost seconds rather
 than milliseconds:
 

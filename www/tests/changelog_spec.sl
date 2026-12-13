@@ -25,13 +25,21 @@ describe("Unreleased changelog") do
     end
     entries = section.split("<li>")
     assert(entries.length > 1)
+    pages = {}
     entries.slice(1, entries.length).each do |entry|
       links = entry.split("</li>")[0].split("href=\"/docs/")
       assert(links.length > 1)
       links.slice(1, links.length).each do |link|
         target = link.split("\"")[0].split("#")
         assert_eq(target.length, 2)
-        view = File.read("app/views/docs/#{target[0]}.html.slv")
+        # Public routes and template paths can differ, e.g. /docs/testing-browser.
+        path = "/docs/#{target[0]}"
+        if pages[path] == nil
+          response = get(path)
+          assert_eq(res_status(response), 200)
+          pages[path] = res_body(response)
+        end
+        view = pages[path]
         assert_eq(view.split("id=\"#{target[1]}\"").length, 2)
       end
     end

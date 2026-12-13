@@ -15,7 +15,6 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
-use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -33,8 +32,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Grace period for a polite shutdown before the hard kill.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
-/// Spawn attempts per binary. The reserved port can be taken between probe and
-/// bind, and that race is the whole reason for retrying at all.
+/// Spawn attempts per binary. Startup can fail transiently under load.
 const SPAWN_ATTEMPTS: usize = 5;
 /// How long one binary may soak up before the next candidate gets a turn.
 ///
@@ -85,7 +83,7 @@ const MAX_PAGE_ERRORS: usize = 50;
 /// plausibly do better.
 struct LaunchError {
     message: String,
-    /// The port race is real, so most failures are worth another attempt. A
+    /// Transient startup failures are worth another attempt. A
     /// binary that cannot be executed at all is not: retrying it just delays the
     /// candidate that would have worked.
     retryable: bool,
@@ -110,9 +108,8 @@ impl LaunchError {
 impl Browser {
     /// Launch a browser and attach to its first real page.
     ///
-    /// Tries every browser on the machine, retrying each: the port is reserved by
-    /// binding and releasing, so another process can take it before the browser
-    /// binds. Moving on to the next candidate matters as much as the retry —
+    /// Tries each installed browser. Moving on to the next candidate matters
+    /// as much as the retry —
     /// a browser can be installed and still be unable to run here (a snap whose
     /// launcher refuses a session without D-Bus exits before Chromium starts),
     /// and retrying that five times only buries the browser that would have
@@ -154,7 +151,6 @@ impl Browser {
     }
 
     fn try_launch_once(binary: &Path, headed: bool) -> Result<Browser, LaunchError> {
-        let port = pick_loopback_port().map_err(LaunchError::retryable)?;
         let profile_dir = new_profile_dir().map_err(LaunchError::permanent)?;
 
         let mut command = Command::new(binary);
@@ -165,7 +161,9 @@ impl Browser {
             command.arg("--mute-audio");
         }
         command
-            .arg(format!("--remote-debugging-port={}", port))
+            // Chromium owns the socket from allocation onward. Probing and
+            // releasing a port here let parallel workers attach to one page.
+            .arg("--remote-debugging-port=0")
             // Without a dedicated profile a browser the user already has open
             // adopts the launch, and the debugging port is silently ignored —
             // the failure looks like "the endpoint never appeared".
@@ -200,7 +198,7 @@ impl Browser {
         };
         let stderr = child.stderr.take().map(drain_stderr);
 
-        let target = match wait_for_page_target(&mut child, port) {
+        let target = match wait_for_page_target(&mut child, &profile_dir, stderr.as_ref()) {
             Ok(target) => target,
             Err(e) => return Err(abandon(&mut child, &profile_dir, stderr.as_ref(), e)),
         };
@@ -750,14 +748,21 @@ fn shorten(line: &str) -> String {
     format!("{}…", kept)
 }
 
-/// Reserve a free loopback port by binding and immediately releasing it.
-fn pick_loopback_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
-        .map_err(|e| format!("cannot reserve a loopback port: {}", e))?;
-    listener
-        .local_addr()
-        .map(|addr| addr.port())
-        .map_err(|e| format!("cannot read the reserved port: {}", e))
+/// Chromium writes the bound port and browser path in its own profile.
+/// Wait for both lines so a partial port cannot select another process.
+fn profile_port(profile: &Path) -> Option<u16> {
+    let file = std::fs::read_to_string(profile.join("DevToolsActivePort")).ok()?;
+    let (port, path) = file.split_once('\n')?;
+    path.starts_with("/devtools/browser/").then_some(())?;
+    port.trim().parse().ok().filter(|p| *p != 0)
+}
+
+/// A confined browser may see a private /tmp. Its own stderr also reports
+/// the endpoint, even when its profile is invisible to the test process.
+fn announced_port(line: &str) -> Option<u16> {
+    let endpoint = line.strip_prefix("DevTools listening on ws://127.0.0.1:")?;
+    let (port, _) = endpoint.split_once("/devtools/browser/")?;
+    port.parse().ok().filter(|p| *p != 0)
 }
 
 /// Create a private profile directory for one browser session.
@@ -786,20 +791,32 @@ fn new_profile_dir() -> Result<PathBuf, String> {
 /// Checks the child first on every pass: a browser that died on startup should
 /// report that, not spend the whole timeout waiting for an endpoint that is
 /// never coming.
-fn wait_for_page_target(child: &mut Child, port: u16) -> Result<String, String> {
+fn wait_for_page_target(
+    child: &mut Child,
+    profile: &Path,
+    stderr: Option<&Arc<Mutex<VecDeque<String>>>>,
+) -> Result<String, String> {
+    let mut port = None;
     let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if let Ok(Some(status)) = child.try_wait() {
             return Err(format!("the browser exited during startup ({})", status));
         }
-        if let Some(url) = fetch_page_target(port) {
+        port = port.or_else(|| profile_port(profile)).or_else(|| {
+            recent_stderr(stderr?)
+                .iter()
+                .find_map(|line| announced_port(line))
+        });
+        if let Some(url) = port.and_then(fetch_page_target) {
             return Ok(url);
         }
         if Instant::now() >= deadline {
-            return Err(format!(
-                "the browser's DevTools endpoint never came up on port {}",
-                port
-            ));
+            return Err(match port {
+                Some(port) => {
+                    format!("the browser's DevTools endpoint never came up on port {port}")
+                }
+                None => "the browser never reported its DevTools port".to_string(),
+            });
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -823,7 +840,10 @@ fn fetch_page_target(port: u16) -> Option<String> {
             return None;
         }
         let url = target.get("url").and_then(|v| v.as_str()).unwrap_or("");
-        if url.starts_with("chrome-extension://") || url.starts_with("devtools://") {
+        if url.is_empty()
+            || url.starts_with("chrome-extension://")
+            || url.starts_with("devtools://")
+        {
             return None;
         }
         Some(target.get("webSocketDebuggerUrl")?.as_str()?.to_string())
@@ -973,9 +993,38 @@ mod tests {
     }
 
     #[test]
-    fn a_reserved_port_is_usable() {
-        let port = pick_loopback_port().expect("loopback must be bindable");
-        assert!(port > 0);
+    fn discovery_waits_for_the_profile_to_report_a_complete_port() {
+        let dir = new_profile_dir().expect("temporary profile");
+        let file = dir.join("DevToolsActivePort");
+        assert_eq!(profile_port(&dir), None);
+        for partial in [
+            "12",
+            "1234\n",
+            "0\n/devtools/browser/id",
+            "99999\n/devtools/browser/id",
+        ] {
+            std::fs::write(&file, partial).expect("write port");
+            assert_eq!(profile_port(&dir), None);
+        }
+        std::fs::write(file, "43210\r\n/devtools/browser/id").expect("write port");
+        assert_eq!(profile_port(&dir), Some(43210));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_loopback_browser_announcement_supplies_a_fallback_port() {
+        assert_eq!(
+            announced_port("DevTools listening on ws://127.0.0.1:41234/devtools/browser/id"),
+            Some(41234)
+        );
+        assert_eq!(
+            announced_port("DevTools listening on ws://example.com:41234/devtools/browser/id"),
+            None
+        );
+        assert_eq!(
+            announced_port("DevTools listening on ws://127.0.0.1:41234/devtools/page/id"),
+            None
+        );
     }
 
     /// A stand-in for a browser that dies on startup with something to say —

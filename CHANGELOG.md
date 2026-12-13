@@ -42,6 +42,8 @@
 
 ### CLI
 
+- **Parallel browser specs.** Each browser reports its own DevTools port. Concurrent test runs can no longer claim the same port between selection and launch. [Running browser specs](https://soli.solisoft.net/docs/testing-browser#section-running).
+
 - **Advisory review.** `soli doctor --ai` flags likely mail, attachment and temporary file mistakes. All four commands are also MCP tools. [Advisory review](https://soli.solisoft.net/docs/development-tools/ai-agents#agent-doctor).
 
 - **Local context.** `soli context` returns project evidence within a byte budget. `soli explain --json` can locate errors in a file. [Context and diagnostic help](https://soli.solisoft.net/docs/development-tools/ai-agents#agent-context).
