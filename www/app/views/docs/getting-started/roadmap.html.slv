@@ -1,0 +1,45 @@
+<div class="soli-roadmap">
+    <header>
+        <div class="rm-meta"><span>Soli 3.5.x</span><time datetime="2026-12-13">Updated 13 December 2026</time></div>
+        <h1>Roadmap</h1>
+        <p class="rm-lead">We’re pausing new features to make existing Soli applications more reliable. Our first priority is protecting data when an operation fails halfway through.</p>
+        <nav class="rm-steps" aria-label="Stabilization phases">
+            <a href="#data"><b>01 · Active</b>Data integrity</a>
+            <a href="#language"><b>02 · Next</b>Language</a>
+            <a href="#framework"><b>03 · Planned</b>Recovery</a>
+            <a href="#release-criteria"><b>04 · Planned</b>Release checks</a>
+        </nav>
+        <p>These are four planned weeks of work. We’ll release fixes when they pass the checks below. Urgent fixes can ship earlier.</p>
+    </header>
+    <h2 id="data">Protect data and run cleanup once</h2>
+    <p class="rm-status">Week 1 · In progress</p>
+    <p>A lost reply can leave an application unsure whether a write succeeded. We’re testing what survives a restart and whether a retry creates a second order or sends a second notification.</p>
+    <aside><strong>Verified locally · Awaiting release</strong>
+        <p>Returning from a <code>try</code> or <code>catch</code> could run a throwing <code>finally</code> more than once. Two regression tests now check that cleanup runs once and the error reaches the outer handler.</p>
+        <a href="/docs/language/error-handling#section-try-catch">Read the error handling rules &rarr;</a>
+    </aside>
+    <p><strong>Next checks</strong> &middot; Reconcile uncertain commits, check that rejected writes leave no partial data, and verify key contents and expiry after a rename. We’ll also separate intentional skips from tests waiting on a service fix.</p>
+    <h2 id="language">Keep language behavior consistent</h2>
+    <p class="rm-status">Week 2 · Next</p>
+    <p>We’ll compare the same code in scripts, tests, views and server requests. We’ll focus on typed collections shared through aliases, hash keys and values, named arguments, <code>nil</code> and conditional returns.</p>
+    <p><strong>Ready when</strong> &middot; The same inputs produce the documented result in each supported context. Formatting twice leaves the source unchanged and preserves explicit type annotations. Each rejected example has a valid counterpart that still passes.</p>
+    <h2 id="framework">Recover from interrupted work</h2>
+    <p class="rm-status">Week 3 · Planned</p>
+    <p>We’ll interrupt background jobs, refuse file writes and take dependencies offline. Tests will check sessions, tenant isolation, temporary attachments and queued work after recovery.</p>
+    <p><strong>Ready when</strong> &middot; Each critical scenario checks the error the caller sees, the data left behind and the result of retrying. Deliberately breaking the recovery logic must make the test fail.</p>
+    <h2 id="release-criteria">Release criteria</h2>
+    <p class="rm-status">Week 4 · Planned</p>
+    <p>Our next patch target is <strong>3.5.1</strong>. A confirmed risk of data loss, cross-tenant access or repeated irreversible work blocks release. So does a crash, hang or silent wrong result on a common path.</p>
+    <ul>
+        <li>Reproduce each fixed bug on the previous build and pass the same test on the candidate.</li>
+        <li>Run the full suites twice from clean environments and account for every new skipped test.</li>
+        <li>Measure request latency at the 95th percentile, memory after warm-up and open resources under the same load. Investigate any regression above 10% that repeats across three runs.</li>
+        <li>Rehearse rollback and document remaining limitations before resuming feature work.</li>
+    </ul>
+    <footer>
+        <h2 id="report">Found a regression?</h2>
+        <p>Include the output of <code>soli --version --verbose</code>, the smallest example that reproduces the problem and the expected and actual results. Remove secrets and customer data before posting.</p>
+        <a href="https://github.com/solisoft/soli_lang/issues">Report an issue &rarr;</a>
+        <a href="/docs/getting-started/changelog">See the changelog &rarr;</a>
+    </footer>
+</div>

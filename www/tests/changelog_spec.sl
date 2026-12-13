@@ -37,3 +37,15 @@ describe("Unreleased changelog") do
     end
   end
 end
+
+describe("Public roadmap") do
+  test("renders all four milestones and points readers to the changelog") do
+    response = get("/docs/getting-started/roadmap")
+    assert_eq(res_status(response), 200)
+    body = res_body(response)
+    for name in ["data", "language", "framework", "release-criteria"]
+      assert(body.includes?("id=\"#{name}\""))
+    end
+    assert(body.includes?("/docs/getting-started/changelog"))
+  end
+end

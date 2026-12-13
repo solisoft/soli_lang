@@ -29,6 +29,8 @@ get("/docs/getting-started/configuration", "docs#getting_started_configuration")
 get("/docs/getting-started/upgrading", "docs#getting_started_upgrading")
 get("/docs/getting-started/comparison", "docs#getting_started_comparison")
 get("/docs/getting-started/benchmarks", "docs#getting_started_benchmarks")
+get("/roadmap", "docs#redirect_roadmap")
+get("/docs/getting-started/roadmap", "docs#getting_started_roadmap")
 get("/docs/getting-started/changelog", "docs#getting_started_changelog")
 
 # Core Concepts

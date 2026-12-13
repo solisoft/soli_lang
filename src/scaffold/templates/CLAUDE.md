@@ -93,7 +93,7 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 `docs/linting.md`, `docs/live-reload.md`, `docs/static-server.md`, `docs/editor-integration.md`,
 `docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code),
 `docs/native-bridge.md`, `docs/desktop.md`, `docs/auto-update.md`, `docs/encoding.md`, `docs/base64.md`,
-`docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
+`docs/roadmap.md`, `docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
 `docs/testing.md`, `docs/testing-guide.md`, `docs/testing-e2e.md`, `docs/testing-assertions.md`,
 `docs/testing-browser.md`, `docs/testing-acceptance.md` (feature/scenario/step, `--reporter`),
 `docs/testing-quick-reference.md`; subfolders

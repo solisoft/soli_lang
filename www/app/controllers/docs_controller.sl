@@ -82,6 +82,14 @@ def getting_started_benchmarks
   render_docs("docs/getting-started/benchmarks", "Benchmarks", "getting_started", "benchmarks")
 end
 
+def redirect_roadmap
+  redirect("/docs/getting-started/roadmap")
+end
+
+def getting_started_roadmap
+  render_docs("docs/getting-started/roadmap", "Roadmap", "getting_started", "roadmap")
+end
+
 # GET /docs/getting-started/changelog — a page of releases at a time (?page=2, …)
 def getting_started_changelog
   # The page number goes into the render data: the response cache keys on it.

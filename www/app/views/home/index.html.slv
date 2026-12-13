@@ -646,13 +646,14 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
   <div class="container">
     <div class="changelog-head-row">
       <div class="section-head" style="margin-bottom: 0;">
-        <span class="eyebrow">Shipping Fast &middot; Changelog</span>
+        <span class="eyebrow">Release notes &middot; Changelog</span>
         <h2>What just landed in Soli.</h2>
         <p class="section-desc">
           Every release ships with specs, docs, and verified binaries. Track what&rsquo;s cooking on <code>main</code> or browse recent tagged releases.
         </p>
       </div>
       <div class="changelog-head-actions">
+        <a href="/docs/getting-started/roadmap" class="btn btn-ghost">Roadmap &rarr;</a>
         <a href="/docs/getting-started/changelog" class="btn btn-secondary">Full changelog &rarr;</a>
         <a href="/docs/getting-started/upgrading" class="btn btn-ghost">Upgrading to 3.0 &rarr;</a>
       </div>

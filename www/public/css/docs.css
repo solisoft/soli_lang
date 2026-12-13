@@ -815,3 +815,22 @@ html:not([data-theme="light"]) .prose-docs :not(pre) > code.text-cyan-400 {
     padding: 0.35rem 0.5rem;
 }
 .mermaid-lightbox-close:hover { color: #fafafa; }
+
+/* Public release roadmap */
+.soli-roadmap { max-width: 850px; color: var(--ink-soft); line-height: 1.75; }
+.soli-roadmap h1 { margin: 18px 0; color: var(--ink); font-size: clamp(42px, 6vw, 72px); font-weight: 800; line-height: 1.05; letter-spacing: -.055em; }
+.soli-roadmap .rm-lead { font-size: clamp(17px, 2vw, 21px); line-height: 1.55; }
+.rm-meta, .soli-roadmap .rm-status, .rm-steps b { font: 600 12px/1.6 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: .06em; }
+.rm-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+.rm-meta span, .soli-roadmap .rm-status, .soli-roadmap a { color: var(--sun-text); }
+.soli-roadmap a:hover { text-decoration: underline; }
+.soli-roadmap .rm-steps { margin: 32px 0 18px; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 8px; }
+.soli-roadmap .rm-steps a { display: grid; gap: 6px; padding: 14px; border-radius: 12px; color: var(--ink); font-size: 15px; font-weight: 600; background: var(--paper-raised); border: 1px solid var(--line); }
+.soli-roadmap .rm-steps a:first-child, .soli-roadmap .rm-steps a:hover { border-color: var(--sun); background: var(--sun-soft); }
+.rm-steps b { color: var(--ink-soft); }
+.soli-roadmap h2 { color: var(--ink); margin: 40px 0 10px; padding-top: 32px; border-top: 1px solid var(--line); font-size: clamp(24px, 3vw, 32px); line-height: 1.15; font-weight: 750; letter-spacing: -.03em; scroll-margin-top: 74px; }
+.soli-roadmap p, .soli-roadmap li { margin: 12px 0; }
+.soli-roadmap strong { color: var(--ink); }
+.soli-roadmap aside { margin: 24px 0; padding: 20px; background: var(--paper-sunk); border-left: 3px solid var(--emerald); border-radius: 0 12px 12px 0; }
+.soli-roadmap ul { padding-left: 22px; list-style: disc; }
+.soli-roadmap footer a { display: inline-block; margin-right: 22px; }
