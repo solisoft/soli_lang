@@ -47,6 +47,7 @@ error.
 | `REGEX_EXTRACT("INV-2024-0042", "INV-(\\d+)-(\\d+)", 2)`, `REGEX_EXTRACT("ana@example.org", "@(?P<domain>.+)$", "domain")`, `REGEX_EXTRACT("abc", "\\d+")` | `"0042"`, `"example.org"`, `null` (after 3.1.2, card #1134: group 0 by default = whole match; a group the pattern lacks → `500 "REGEX_EXTRACT: the pattern has no group 2 (it has 1)"`) |
 | `SLUGIFY("Hello World!")`, `UNACCENT("Hélène")` | `"hello-world"`, `"Helene"` |
 | `LEVENSHTEIN("kitten", "sitting")` | `3` |
+| `SIMILARITY("猫", "狗")`, `NGRAM_MATCH("猫", "狗")`, `SIMILARITY("éé", "ÉÉ")` | `0`, `false`, `1`. Short normalized strings contribute one whole gram each (verified on post-3.8.0 dev). |
 | `JSON_PARSE("{\"a\":1}")`, `JSON_STRINGIFY({a:1})` | `{a:1}`, `"{\"a\":1}"` |
 | `MD5("a")`, `SHA256("a")` | hex digests |
 | `BASE64_ENCODE("hi")`, `BASE64_DECODE("aGk=")` | `"aGk="`, `"hi"` |
