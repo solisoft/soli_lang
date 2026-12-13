@@ -13,7 +13,7 @@
     </header>
     <h2 id="data">Protect data and run cleanup once</h2>
     <p class="rm-status">Week 1 · In progress</p>
-    <p>A lost reply can leave an application unsure whether a write succeeded. We’re testing what survives a restart and whether a retry creates a second order or sends a second notification.</p>
+    <p>On SoliDB 3.8.0, validation failure and two write conflicts left no partial orders or notifications. After a successful commit followed by a simulated HTTP 504, two database restarts left one order and one delivery to an idempotent test recipient. External email providers may behave differently. <a href="/docs/database/models#transactions">Recovery guidance &rarr;</a></p>
     <aside><strong>Verified locally · Awaiting release</strong>
         <p>Returning from a <code>try</code> or <code>catch</code> could run a throwing <code>finally</code> more than once. Two regression tests now check that cleanup runs once and the error reaches the outer handler.</p>
         <p>Loop tests check that next and break run each finally once. A lambda runs its deferred cleanup after its own finally and before the caller sees a return value or a rethrown error.</p>

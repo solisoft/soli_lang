@@ -69,17 +69,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: Start SoliDB
-        run: |
-          curl -fsSL -o /tmp/solidb.tgz https://github.com/solisoft/solidb/releases/download/v2.14.0/solidb-linux-amd64.tar.gz
-          mkdir -p /tmp/solidb && tar -xzf /tmp/solidb.tgz -C /tmp/solidb
-          SOLIDB_ADMIN_PASSWORD=admin JWT_SECRET=ci-only-jwt-secret-for-the-test-server \
-            nohup /tmp/solidb/solidb --host 127.0.0.1 --port 16745 --data-dir /tmp/solidb/data > /tmp/solidb/server.log 2>&1 &
-          for i in $(seq 1 60); do
-            curl -sf -o /dev/null http://127.0.0.1:16745/_api/health && exit 0
-            sleep 1
-          done
-          cat /tmp/solidb/server.log
-          exit 1
+        run: scripts/ci/start_solidb.sh
       - name: Build
         run: cargo build --release
       - name: The form builder's mutants

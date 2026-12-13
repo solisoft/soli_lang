@@ -6,7 +6,7 @@ New features are on hold while we stabilize existing applications. These four we
 
 ## Week 1 · Protect data and run cleanup once
 
-In progress. Verify that a lost reply after commit cannot create duplicate orders or notifications. Check persisted state after rejection, conflict and restart. Check key contents and expiry after rename. Separate intentional skips from tests waiting on a service fix.
+On SoliDB 3.8.0, validation failure and two write conflicts left no partial orders or notifications. After a successful commit followed by a simulated HTTP 504, two database restarts left one order and one delivery to an idempotent test recipient. External email providers may behave differently.
 
 All 12 SoliKV checks that failed on 0.4.3 pass on 0.5.0 and now run in CI. They include preserving values and expiry on rename and append.
 

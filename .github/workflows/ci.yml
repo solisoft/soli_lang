@@ -125,9 +125,7 @@ jobs:
       # SoliDB for tests/solidb_driver_test.rs, which checks the native driver
       # (`solidb-driver`, on by default) end to end: rows decoded straight into
       # Soli values must equal the JSON path's — and for the `.sl` specs below.
-      # The current release, not an old pin: the specs assert the server's
-      # answers (an aggregate over an empty match, a duplicate `_key`), and
-      # 1.1.0 answered both differently from the 2.x every app runs on.
+      # SoliDB 3.8 rejects conflicts on both absent and existing keys.
       # Port 16745, not 6745 or the spec runner's 6799, so nothing that probes
       # those ports starts talking to it.
       - name: Start SoliDB (native driver test and specs)
@@ -202,6 +200,9 @@ jobs:
           export PATH="$PWD/target/debug:$PATH"
           cargo run --locked -- test --strict --max-pending 30 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
+
+      - name: Commit recovery across SoliDB restarts
+        run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_transaction_recovery.py target/debug/soli
 
       - name: Checker, formatter and offline grading controls
         run: |

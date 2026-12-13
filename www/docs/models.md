@@ -3681,11 +3681,13 @@ action.
 
 Bulk `delete_all` skips callbacks and uploader cleanup. For lifecycle callbacks, call `record.delete` on each record in bounded batches. Storage deletion cannot roll back with a database write. For recoverable bulk removal of exclusively owned blobs, persist one purge request per blob (tenant, storage, collection and ID) in the same transaction as the scoped deletion. Use an existing queue collection. After commit, a worker calls `delete_attachment(config, id)` for disk storage and removes the request only on success. Disk deletion tolerates an already absent ID. Retry errors, verify ownership and check other storage adapters separately.
 
-Use `Account.transaction("serializable") do … end` to choose isolation for the outer block. SoliDB defaults to `read_committed`. With `repeatable_read` or `serializable`, a concurrent change after a key read can cause a conflict at commit, even if the key was absent and another writer inserted it. This requires server support. An inner block joins its parent and cannot specify isolation. Without a block, a string is an SDBQL statement.
+Use `Account.transaction("serializable") do … end` to choose isolation for the outer block. SoliDB defaults to `read_committed`. With `repeatable_read` or `serializable`, a concurrent change after a key read can cause a conflict at commit, even if the key was absent and another writer inserted it. Check your server version before relying on conflict detection. SoliDB 3.8.0 rejected both conflicts in our tests. On 2.14.0 both transactions committed, even at the stronger isolation levels. An inner block joins its parent and cannot specify isolation. Without a block, a string is an SDBQL statement.
 
 A block returns its value after commit and rolls back if it throws. A failed commit may already have written data. On `COMMIT_OUTCOME_UNKNOWN`, reconcile the operation using its business identifier before retrying. Do not assume rollback or run success callbacks. A confirmed conflict is a rejection.
 
 Both the ORM and Rust HTTP client select the database in the URL. The begin request body contains only the isolation level, as required by SoliDB 3.8. Pass the level to `begin_transaction` and check `SoliDBError::is_commit_outcome_unknown()` on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.
+
+Write a notification record in the same transaction as the order. After a lost reply, look up the order by its unique operation ID before trying again. A worker can retry a pending notification with that same ID. The recipient must deduplicate it if delivery succeeds before the worker records the acknowledgement. An in-memory after_commit callback alone cannot recover after a restart.
 
 
 Execute multiple operations atomically within a database transaction:

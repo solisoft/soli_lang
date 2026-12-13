@@ -8,8 +8,8 @@
 # and a `SOLIDB_HOST` URL meant for its clients would become its listen address.
 set -euo pipefail
 port=${1:-16745}
-version=v2.14.0
-sha256=ae53a619867e94f50ca2186d7886eb4e6aab2196412248a32df01348eb8b38a1
+version=v3.8.0
+sha256=18982a67319f4a9675a04710e19b5be96670673ed89c85a375d420c9c40c7ba9
 
 curl -fsSL -o /tmp/solidb.tgz "https://github.com/solisoft/solidb/releases/download/$version/solidb-linux-amd64.tar.gz"
 echo "$sha256  /tmp/solidb.tgz" | sha256sum -c -
