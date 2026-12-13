@@ -1,4 +1,4 @@
-//! The context matrix: every case of `tests/_context_matrix/cases.sl` run in
+//! The context matrix: every case of `tests/_context_matrix/cases*.sl` run in
 //! each place Soli code can live, and compared with the value written next to
 //! it.
 //!
@@ -69,7 +69,7 @@ fn corpus() -> TestResult<Vec<Case>> {
             return Err(format!("two cases are named `{}`", case.name).into());
         }
     }
-    if cases.len() < 50 {
+    if cases.len() < 627 {
         return Err(format!("only {} cases read from the corpus", cases.len()).into());
     }
     Ok(cases)

@@ -23,6 +23,7 @@
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.5.0, transaction blocks support explicit isolation, uncertain commits are reported and HTML attributes preserve quotes and ampersands. The CLI identifies builds, verifies changes in a temporary project and supplies context to coding agents.</p>
         <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="list-disc pl-6 text-gray-300 space-y-3 mb-8">
+            <li><strong class="text-white">Language consistency.</strong> The same typed aliases, dynamic literals, named arguments, nil guards and closure captures now run across scripts, specs, templates and HTTP handlers. <a class="text-cyan-400 hover:underline" href="/docs/language/arrays#type-annotation">Typed arrays</a>.</li>
             <li><strong class="text-white">Cleanup order.</strong> Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/roadmap#data">Week 1</a>.</li>
             <li><strong class="text-white">Cleanup on return.</strong> A throwing <code>finally</code> now runs once when leaving a <code>try</code> or <code>catch</code> by return. Only an enclosing handler can catch its error. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-try-catch">Error handling</a>.</li>
         </ul>

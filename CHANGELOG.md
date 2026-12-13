@@ -4,6 +4,8 @@
 
 ### Language
 
+- **Language consistency.** The same typed aliases, dynamic literals, named arguments, nil guards and closure captures now run across scripts, specs, templates and HTTP handlers. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
+
 - **Cleanup order.** Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).
 
 - **Cleanup on return.** A throwing `finally` now runs once when leaving a `try` or `catch` by return. Only an enclosing handler can catch its error. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).

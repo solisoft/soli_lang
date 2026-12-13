@@ -299,6 +299,8 @@ let names: Box<String> = Box.new("Ada")
 let counts: Hash<String, Int> = {"a": 1}   # also Array<Int> for Int[]
 ```
 
+An explicitly typed array keeps its element contract through local aliases. The checker also checks keys and values when writing through an alias of a typed hash. An unannotated literal can still hold mixed values.
+
 Type parameters are erased at run time: both engines run a generic class as
 any other, and `-> T` admits any value. `soli check` binds them — from a
 constructor's arguments (`Box.new(41)` is a `Box<Int>`), from a call's

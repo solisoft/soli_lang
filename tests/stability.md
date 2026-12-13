@@ -52,3 +52,16 @@ The Rust workspace also reported nine explicit ignores in the CI profile.
 - `without_a_display_the_error_says_so` needs a Linux build with eui-desktop.
 - Five documentation snippets (request_local, TenantCell, TenantValue, trace,
   vapid) remain ignored until supplied with standalone buildable examples.
+
+## Language contracts
+
+The context matrix now has a floor of 627 cases. The six cases in
+`tests/_context_matrix/cases_contracts.sl` exercise typed and dynamic
+collections, reordered arguments, nil guards and per-iteration capture.
+The harness checks script functions and methods, specs, templates, partials,
+controllers, components and services with normal and development servers.
+
+Run `python3 -B scripts/evals/test_contracts.py` with the candidate on PATH.
+It compares strict diagnostics before and after formatting, checks explicit
+Any and repeats formatting over the parser seeds. Two old examples use
+obsolete syntax. The formatter must reject them without modifying the files.

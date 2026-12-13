@@ -7,11 +7,48 @@ import unittest
 
 
 class Contracts(unittest.TestCase):
+    def test_parser_seeds_format_twice_or_reject_without_rewriting(self):
+        seeds = Path(__file__).resolve().parents[2] / "fuzz/seeds/parse_program"
+        # Historical syntax in the parser corpus remains useful negative input.
+        rejected = {"duration.sl": 'found: "as"', "solidb_bench.sl": 'found: "end"'}
+        files = sorted(seeds.glob("*.sl"))
+        self.assertGreaterEqual(len(files), 42)
+        with tempfile.TemporaryDirectory() as work:
+            for seed in files:
+                with self.subTest(seed=seed.name):
+                    path = Path(work) / seed.name
+                    path.write_bytes(seed.read_bytes())
+                    for run in range(2):
+                        before = path.read_bytes()
+                        result = subprocess.run(
+                            ["soli", "fmt", path.name], cwd=work, text=True,
+                            capture_output=True, timeout=15,
+                        )
+                        self.assertEqual(result.returncode, int(seed.name in rejected))
+                        if seed.name in rejected:
+                            self.assertIn(rejected[seed.name], result.stderr + result.stdout)
+                        if run or seed.name in rejected:
+                            self.assertEqual(path.read_bytes(), before)
+
     def test_strict_before_and_after_formatting(self):
         cost = 'def cost(n: Int) -> String\n  "ok"\nend\n'
         arr = "let xs: Array<Int> = [1,2]\n"
         table = 'let h: Hash<String, Int> = {"a": 1}\n'
+        named = 'def f(x: Int, y: String) -> Int\n x\nend\n'
         cases = [
+            (named + 'print(f(y: "yes", x: 1))', None, None),
+            (named + 'print(f(y: 1, x: 1))', "E0401", 4),
+            (arr + 'let ys = xs\nlet zs = ys\nzs.push("bad")', "E0401", 4),
+            (arr + 'let ys = xs\nlet zs = ys\nzs.push(3)', None, None),
+            (arr + 'let ys = xs\nys[0] = "bad"', "E0401", 3),
+            (arr + 'let ys = xs\nys[0] = 3', None, None),
+            (table + 'let alias = h\nalias["b"] = "bad"', "E0401", 3),
+            (table + 'let alias = h\nalias[1] = 2', "E0401", 3),
+            (table + 'let alias = h\nalias["b"] = 2', None, None),
+            ('let xs = [1,2]\nxs.push("dynamic")', None, None),
+            ('def f(b: Bool) -> Int\n return 1 if b\nend', "E0401", 2),
+            ('def f(b: Bool) -> Int\n return 1 if b\n return 2\nend', None, None),
+            ('def f(s: String?) -> String\n s ?? "fallback"\nend', None, None),
             (cost + 'print(cost(n: "x"))', "E0401", 4),
             (cost + "print(cost(nn: 5))", "E0405", 4),
             (cost + "print(cost(n: 5))", None, None),
@@ -46,6 +83,8 @@ class Contracts(unittest.TestCase):
                     before = self.check(work, code, line)
                     subprocess.run(["soli", "fmt", path.name], cwd=work, check=True, capture_output=True)
                     formatted = path.read_text()
+                    if "n: Any" in source:
+                        self.assertIn("n: Any", formatted)
                     self.assertEqual(self.check(work, code, None), before)
                     subprocess.run(["soli", "fmt", path.name], cwd=work, check=True, capture_output=True)
                     self.assertEqual(path.read_text(), formatted)

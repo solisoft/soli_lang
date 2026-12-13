@@ -1,0 +1,42 @@
+# The same values must survive compilation as methods, helpers and lambdas.
+def contract_array_alias # => [1, 2, 3]
+  let values: Array<Int> = [1]
+  first = values
+  second = first
+  second.push(2)
+  first.push(3)
+  values
+end
+
+def contract_hash_alias # => 7
+  let counts: Hash<String, Int> = {"a": 1}
+  other = counts
+  other["b"] = 6
+  counts["a"] + counts["b"]
+end
+
+def contract_dynamic_literal # => ok
+  values = [1]
+  values.push("ok")
+  values[1]
+end
+
+def contract_named_defaults # => loop:42
+  let ports: Hash<String, Int> = {"local": 42}
+  MxOpts.new.configure(port: ports["local"], host: "loop")
+end
+
+def contract_optional_return # => fallback
+  let input: String? = nil
+  return "fallback" if input.nil?
+  input.upcase
+end
+
+def contract_loop_capture # => [1, 3]
+  callbacks = []
+  for i in 1...4
+    next if i == 2
+    callbacks.push(fn() { i })
+  end
+  callbacks.map { |callback| callback() }
+end
