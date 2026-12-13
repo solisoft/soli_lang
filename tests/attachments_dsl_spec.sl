@@ -279,3 +279,61 @@ describe("bulk attachment cleanup") do
     end
   end
 end
+
+class ScopedAvatar < Model
+  tenant_owned("customer_id")
+  has_one_attached("avatar")
+end
+
+describe("tenant attachment recovery") do
+  test("rollback preserves both tenants and retry purges only the selected tenant") do
+    requires_solidb()
+    config = model_uploader_config(ScopedAvatar, "avatar")
+    upload = {"filename": "same.png", "content_type": "image/png", "data": HELLO_BASE64}
+    blobs = []
+    try
+      for tenant in ["a", "b"]
+        blob = store_attachment(config, upload)
+        blobs.push(blob)
+        ScopedAvatar.create({"customer_id": tenant, "avatar_blob_id": blob})
+      end
+      assert_ne(blobs[0], blobs[1])
+      PendingAvatarPurge.create({"blob": "seed"}).delete
+      assert_raises("write refused") do
+        ScopedAvatar.transaction do
+          PendingAvatarPurge.create({"blob": blobs[0]})
+          ScopedAvatar.where({"customer_id": "a"}).delete_all()
+          throw "write refused"
+        end
+      end
+      assert_eq(PendingAvatarPurge.where({"blob": blobs[0]}).count, 0)
+      assert_eq(ScopedAvatar.where({"customer_id": "a"}).count, 1)
+      assert_eq(ScopedAvatar.where({"customer_id": "b"}).count, 1)
+      assert_eq(read_attachment(config, blobs[0])["data"], HELLO_BASE64)
+      ScopedAvatar.transaction do
+        PendingAvatarPurge.create({"blob": blobs[0]})
+        ScopedAvatar.where({"customer_id": "a"}).delete_all()
+      end
+      item = PendingAvatarPurge.find_by("blob", blobs[0])
+      assert(delete_attachment(config, item.blob))
+      item.delete
+      assert_eq(PendingAvatarPurge.where({"blob": blobs[0]}).count, 0)
+      assert_eq(ScopedAvatar.where({"customer_id": "a"}).count, 0)
+      assert_raises("attachment not found") do
+        read_attachment(config, blobs[0])
+      end
+      remaining = ScopedAvatar.where({"customer_id": "b"}).all()
+      assert_eq(remaining.length, 1)
+      assert_eq(remaining[0].avatar_blob_id, blobs[1])
+      assert_eq(read_attachment(config, blobs[1])["data"], HELLO_BASE64)
+    finally
+      for stored_id in blobs
+        delete_attachment(config, stored_id)
+        PendingAvatarPurge.where({"blob": stored_id}).delete_all()
+      end
+      for tenant in ["a", "b"]
+        ScopedAvatar.where({"customer_id": tenant}).delete_all()
+      end
+    end
+  end
+end

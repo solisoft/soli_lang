@@ -4,6 +4,8 @@
 
 ### Language
 
+- **Local variables in finally.** A cleanup loop could read the pending return value instead of the current file ID. Explicit and implicit returns now preserve the loop variable and the result. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).
+
 - **Language consistency.** The same typed aliases, dynamic literals, named arguments, nil guards and closure captures now run across scripts, specs, templates and HTTP handlers. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
 
 - **Cleanup order.** Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).

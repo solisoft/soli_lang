@@ -308,3 +308,45 @@ describe("cleanup order across scopes") do
     ])
   end
 end
+
+def _cleanup_slots(events, mode)
+  defer events.push("deferred")
+  try
+    throw "failure" if mode == "throw"
+    return 17 if mode == "return"
+
+    23
+  finally
+    for id in ["one", "two"]
+      let copy = id
+      events.push("#{id}:#{copy}")
+    end
+  end
+end
+
+describe("finally locals and pending results") do
+  test("explicit and implicit results stay below loop bindings") do
+    for mode in ["return", "implicit"]
+      events = []
+      result = _cleanup_slots(events, mode)
+      assert_eq(result, mode == "return" ? 17 : 23)
+      assert_eq(events, [
+        "one:one",
+        "two:two",
+        "deferred"
+      ])
+    end
+  end
+
+  test("a pending exception stays below loop bindings") do
+    events = []
+    assert_raises("failure") do
+      _cleanup_slots(events, "throw")
+    end
+    assert_eq(events, [
+      "one:one",
+      "two:two",
+      "deferred"
+    ])
+  end
+end

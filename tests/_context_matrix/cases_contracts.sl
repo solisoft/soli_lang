@@ -40,3 +40,18 @@ def contract_loop_capture # => [1, 3]
   end
   callbacks.map { |callback| callback() }
 end
+
+def contract_finally_locals # => [a, b, 7]
+  events = []
+  work = fn() {
+    try
+      return 7
+    finally
+      for id in ["a", "b"]
+        events.push(id)
+      end
+    end
+  }
+  events.push(work())
+  events
+end

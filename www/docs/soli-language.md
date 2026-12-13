@@ -1176,6 +1176,8 @@ Soli provides `try`/`catch`/`finally` for exception handling, using `end`-delimi
 
 On return from a `try` or `catch`, its `finally` runs once. If cleanup throws, the exception supersedes the pending return and goes to the nearest enclosing handler. The same block cannot catch its own cleanup error.
 
+The return expression is evaluated before cleanup. A loop inside `finally` still binds each element of its own collection, including when the last expression of the try block returns implicitly.
+
 ```soli
 # Basic try/catch
 try

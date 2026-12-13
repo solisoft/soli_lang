@@ -69,7 +69,7 @@ fn corpus() -> TestResult<Vec<Case>> {
             return Err(format!("two cases are named `{}`", case.name).into());
         }
     }
-    if cases.len() < 627 {
+    if cases.len() < 628 {
         return Err(format!("only {} cases read from the corpus", cases.len()).into());
     }
     Ok(cases)

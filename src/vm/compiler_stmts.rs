@@ -183,7 +183,7 @@ impl Compiler {
                 // stack-neutral (a block scopes and pops its own locals), so
                 // `Op::Return` still pops the right value. Ruby's order too:
                 // the value is computed first, then `ensure` runs.
-                self.emit_pending_finallys(line)?;
+                self.emit_return_finallys(line)?;
                 self.emit(Op::Return, line);
             }
             StmtKind::Defer { action, .. } => {
@@ -604,6 +604,20 @@ impl Compiler {
         Ok(true)
     }
 
+    /// The evaluated return value occupies the next local slot while an
+    /// inlined finally runs. Reserve it just as the rethrow path reserves
+    /// the pending exception. BlockBreak has no value and skips this step.
+    pub(crate) fn emit_return_finallys(&mut self, line: usize) -> CompileResult<()> {
+        if self.try_stack.is_empty() {
+            return self.emit_pending_finallys(line);
+        }
+        self.add_local(String::new(), false);
+        let result = self.emit_pending_finallys(line);
+        // Only forget the anonymous slot. Op::Return consumes its value.
+        self.locals.pop();
+        result
+    }
+
     /// Emit every enclosing `finally`, innermost first.
     ///
     /// While emitting block *i*, only the blocks outside it stay pending, so a
@@ -995,7 +1009,7 @@ impl Compiler {
                     None => self.compile_expr(expr)?,
                 }
                 if self.defer_slot.is_some() {
-                    self.emit_pending_finallys(line)?;
+                    self.emit_return_finallys(line)?;
                 }
                 self.emit(Op::Return, line);
             }

@@ -1412,7 +1412,7 @@ impl Compiler {
         self.emit_default_return_value(line);
         // The `finally` of every `try` it leaves runs first, as for a
         // `return`: through 3.3.0 a `next` in a block's `try` skipped it.
-        if self.emit_pending_finallys(line).is_err() {
+        if self.emit_return_finallys(line).is_err() {
             return false;
         }
         self.emit(Op::Return, line);
@@ -1454,7 +1454,7 @@ impl Compiler {
             return true;
         }
         self.emit_default_return_value(line);
-        if self.emit_pending_finallys(line).is_err() {
+        if self.emit_return_finallys(line).is_err() {
             return false;
         }
         self.emit(Op::Return, line);
