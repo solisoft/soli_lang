@@ -4,6 +4,8 @@
 
 ### Database
 
+- **SoliDB 3.8 compatibility.** The ORM sends only the isolation level in a transaction begin request. The database is already in the URL. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+
 - **Block isolation.** Use `Account.transaction("serializable") do` or `"repeatable_read"` to detect conflicting key changes on SoliDB. The default remains `read_committed`. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
 - **Uncertain commits.** A timeout or gateway failure can follow a local write. Soli reports `COMMIT_OUTCOME_UNKNOWN` and avoids replaying the handler. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).

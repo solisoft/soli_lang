@@ -3685,7 +3685,7 @@ Use `Account.transaction("serializable") do … end` to choose isolation for the
 
 A block returns its value after commit and rolls back if it throws. A failed commit may already have written data. On `COMMIT_OUTCOME_UNKNOWN`, reconcile the operation using its business identifier before retrying. Do not assume rollback or run success callbacks. A confirmed conflict is a rejection.
 
-The Rust HTTP client uses the selected database for begin, commit and rollback. Pass the level to `begin_transaction` and check `SoliDBError::is_commit_outcome_unknown()` on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.
+Both the ORM and Rust HTTP client select the database in the URL. The begin request body contains only the isolation level, as required by SoliDB 3.8. Pass the level to `begin_transaction` and check `SoliDBError::is_commit_outcome_unknown()` on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.
 
 
 Execute multiple operations atomically within a database transaction:

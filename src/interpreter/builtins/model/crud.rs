@@ -459,7 +459,6 @@ pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String
     let url = db_url(&format!("/_api/database/{}/transaction/begin", database));
 
     let body = serde_json::json!({
-        "database": database,
         "isolationLevel": isolation_level.unwrap_or("read_committed")
     });
 
