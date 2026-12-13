@@ -109,6 +109,8 @@ nothing = null;           # Null
 
 ### Type Annotations
 
+In a component method under `app/components`, `soli check` resolves functions from `app/helpers` and checks their arguments. Controllers do not inherit those helpers. In a row such as `["Label", charts["data"]]`, a dynamic second value keeps the element type dynamic. A first string alone cannot establish that every column is text.
+
 You can explicitly specify types for better documentation and type safety.
 
 ```soli

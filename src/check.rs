@@ -356,13 +356,19 @@ pub fn check_source(
             .collect();
         ambient.extend(additions);
     }
-    // A spec reaches the view helpers too: a helper spec calls them.
+    // Component methods execute with the renderer's helper functions.
+    // Keep ordinary application files (especially controllers) isolated.
+    let component =
+        file.is_some_and(|path| path.ancestors().any(|a| a.ends_with("app/components")));
+    let spec = file.is_some_and(crate::is_test_path);
     let with_helpers: Vec<crate::ast::Stmt>;
-    let declarations = if file.is_some_and(crate::is_test_path) {
+    let declarations = if spec || component {
         with_helpers = project
             .declarations
             .iter()
-            .chain(&project.view_declarations)
+            .chain(project.view_declarations.iter().filter(|stmt| {
+                spec || matches!(stmt.kind, crate::ast::stmt::StmtKind::Function(_))
+            }))
             .cloned()
             .collect();
         &with_helpers

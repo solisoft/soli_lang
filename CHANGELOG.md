@@ -12,6 +12,10 @@
 
 ### CLI
 
+- **Mixed array literals.** A dynamic column after a label no longer inherits the label’s string type when a template indexes it. [Array inference](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations).
+
+- **Component helpers.** `soli check` recognizes helper calls in component methods and still checks their arity. [Type checking](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations).
+
 - **Build identity.** Use `soli --version --verbose` to compare revisions, source hashes and build settings, including on Git-less builds. [Build identity](https://soli.solisoft.net/docs/getting-started/installation#build-identity).
 
 ### Views

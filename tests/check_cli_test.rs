@@ -431,3 +431,38 @@ fn a_route_helper_is_known_in_an_application() {
     let (ok, text) = check(dir.path(), "app");
     assert!(ok, "{text}");
 }
+
+#[test]
+fn component_methods_see_helper_signatures_without_leaking_to_controllers() {
+    let dir = app_with_view("");
+    let path = "app/components/nested/price_component.sl";
+    let class = "class PriceComponent\n  def label\n    money(42)\n  end\nend\n";
+    write(dir.path(), path, class);
+    let (ok, text) = check(dir.path(), path);
+    assert!(ok, "{text}");
+    write(dir.path(), path, &class.replace("42", "42, 0"));
+    let (ok, text) = check(dir.path(), path);
+    assert!(!ok && !text.contains("Undefined variable"), "{text}");
+    let controller = "app/controllers/price_controller.sl";
+    write(
+        dir.path(),
+        controller,
+        &class.replace("PriceComponent", "PriceController"),
+    );
+    let (ok, text) = check(dir.path(), controller);
+    assert!(!ok && text.contains("Undefined variable 'money'"), "{text}");
+}
+
+#[test]
+fn mixed_view_rows_do_not_inherit_the_first_columns_type() {
+    let dir = app_with_view(
+        r#"<% rows = [["title", charts["first"]], ["next", charts["second"]]] %>
+<% rows.push(["last", charts["third"]]) %>
+<% for row in rows %><%= row[1]["empty"] %><% end %>"#,
+    );
+    let (ok, text) = check(dir.path(), ".");
+    assert!(ok, "{text}");
+    let dir = app_with_view(r#"<% labels = ["title", "next"] %><%= labels[0]["empty"] %>"#);
+    let (ok, text) = check(dir.path(), ".");
+    assert!(!ok && text.contains("expected Int"), "{text}");
+}

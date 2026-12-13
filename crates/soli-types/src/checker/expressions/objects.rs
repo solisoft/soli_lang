@@ -18,6 +18,11 @@ impl TypeChecker {
         let mut result_type = self.check_expr(&elements[0])?;
         for elem in elements.iter().skip(1) {
             let elem_type = self.check_expr(elem)?;
+            // Assignability accepts a dynamic value for every target. It
+            // cannot prove that [label, dynamic_row] contains only strings.
+            if matches!(elem_type, Type::Any | Type::Unknown) {
+                result_type = Type::Any;
+            }
             // Widen to Any if types are inconsistent instead of erroring
             if !elem_type.is_assignable_to(&result_type)
                 && !result_type.is_assignable_to(&elem_type)
