@@ -495,20 +495,14 @@ impl Compiler {
         // for x in iter { body } or for x, i in iter { body }
         self.begin_scope();
 
-        // The index variable is a counter maintained by the compiler: `ForIter`
-        // only yields the element value, never an index. Declare it *before* the
-        // loop (so it persists across iterations) initialized to 0, and bump it
-        // at the end of each iteration.
-        let index_slot = if let Some(idx_var) = index_variable {
+        // Keep the counter private. The iterable can refer to an outer
+        // variable with the same name as the per-iteration index.
+        let index_slot = index_variable.map(|_| {
             self.emit_constant(Constant::Int(0), line);
-            self.add_local(idx_var.to_string(), false);
-            Some(
-                self.resolve_local(idx_var)
-                    .expect("index local just declared"),
-            )
-        } else {
-            None
-        };
+            let slot = self.locals.len() as u16;
+            self.add_local(String::new(), false);
+            slot
+        });
 
         let is_range = self.compile_iterable(iterable, line)?;
 
@@ -523,7 +517,11 @@ impl Compiler {
 
         // Bind the loop variable to the freshly-yielded element value.
         self.add_local(variable.to_string(), false);
-        // `next` unwinds to here — the loop variable stays, because the
+        if let (Some(slot), Some(name)) = (index_slot, index_variable) {
+            self.emit(Op::GetLocal(slot), line);
+            self.add_local(name.to_owned(), false);
+        }
+        // `next` unwinds to here — both bindings stay, because the
         // end-of-body teardown below is exactly what `next` jumps to.
         self.set_continue_target();
 
@@ -533,8 +531,10 @@ impl Compiler {
         // bumped, the same as finishing the body normally.
         self.patch_continues();
 
-        // Pop the loop variable (closing its upvalue if a body closure captured
-        // it, so closures from different iterations don't share a binding).
+        // Closures keep this iteration's bindings even after `next`.
+        if index_slot.is_some() {
+            self.emit_pop_or_close_top(line);
+        }
         self.emit_pop_or_close_top(line);
 
         // Bump the index counter for the next iteration: idx = idx + 1.
@@ -551,7 +551,7 @@ impl Compiler {
 
         self.end_loop();
 
-        // Pop the index counter (closing its upvalue if it was captured).
+        // Pop the private index counter.
         if index_slot.is_some() {
             self.emit_pop_or_close_top(line);
         }

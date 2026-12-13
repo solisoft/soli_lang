@@ -79,3 +79,11 @@ def contract_push_result # => [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]
   bound = add(4)
   [direct, safe, bound]
 end
+
+def contract_captured_indices # => [[one, 0], [two, 1], [three, 2]]
+  calls = []
+  for value, idx in ["one", "two", "three"]
+    calls.push(fn() { [value, idx] })
+  end
+  calls.map { |f| f() }
+end

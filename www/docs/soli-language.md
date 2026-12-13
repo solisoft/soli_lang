@@ -961,6 +961,8 @@ the method. To return from a loop, write `for`: `soli lint` reports
 
 ### For Loops
 
+The loop evaluates the iterable before binding the element and its zero-based index. Each iteration has its own pair of variables. A closure or deferred action keeps that pair. Assigning to the index changes only the current iteration.
+
 ```soli
 # Iterate over array
 let fruits = ["apple", "banana", "cherry"];

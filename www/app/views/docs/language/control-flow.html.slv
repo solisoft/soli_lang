@@ -281,6 +281,7 @@ end
                     </svg>
                 </a>
                 <p class="text-gray-400 mb-3">Iterates over collections, ranges or strings. A string yields one character at a time, each a one-character <code class="text-cyan-400">String</code> &mdash; a character, not a byte, so <code class="text-cyan-400">"é"</code> and <code class="text-cyan-400">"😀"</code> are single steps.</p>
+                <p class="text-gray-400 mb-3">The loop evaluates the iterable before binding the element and its zero-based index. Each iteration has its own pair of variables. A closure or deferred action keeps that pair. Assigning to the index changes only the current iteration.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm"># Iterate over array
 fruits = ["apple", "banana", "cherry"]
 for fruit in fruits

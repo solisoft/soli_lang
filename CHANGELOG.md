@@ -4,6 +4,8 @@
 
 ### Language
 
+- **Indexed loops.** Closures and deferred actions retain each iteration’s index. Reassigning it no longer changes the next index, and the iterable can use an outer variable with the same name. [For loops](https://soli.solisoft.net/docs/language/control-flow#kw-for).
+
 - **Nested collection checks.** The checker tracks typed rows through loops and array callbacks. It also checks bound push arguments and keeps nullable results on safe calls. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
 
 - **Array push results.** Safe calls and bound push methods now return the same array as a direct call. A nil receiver still short-circuits. [Array methods](https://soli.solisoft.net/docs/language/arrays#array-push-pop).

@@ -55,9 +55,9 @@ The Rust workspace also reported nine explicit ignores in the CI profile.
 
 ## Language contracts
 
-The context matrix now has a floor of 630 cases. The nine cases in
+The context matrix now has a floor of 631 cases. The ten cases in
 `tests/_context_matrix/cases_contracts.sl` exercise typed and dynamic
-collections, reordered arguments, nil guards, per-iteration capture, cleanup locals and push results.
+collections, reordered arguments, nil guards, per-iteration capture of values and indices, cleanup locals and push results.
 The harness checks script functions and methods, specs, templates, partials,
 controllers, components and services with normal and development servers.
 
