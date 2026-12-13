@@ -1,0 +1,2750 @@
+[
+  {
+    "config": "agy/gemini-4-neon-medium/plain",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 11.7,
+    "listed": false,
+    "trace": [],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "agy/gemini-4-neon-medium/mcp",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 13.55,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "doctor",
+        "arguments": {},
+        "result": "{\n  \"exit\": 0,\n  \"files\": 1,\n  \"findings\": [\n    {\n      \"code\": \"mail_false_success\",\n      \"confidence\": \"high\",\n      \"file\": \"app/sample.sl\",\n      \"line\": 2,\n      \"reason\": \"A rescued delivery is followed by a success increment.\",\n      \"remedy\": \"Increment only after transport acceptance.\",\n      \"test\": \"Reject one of two deliveries in both orders and check both totals.\"\n    }\n  ],\n  \"schema\": 1,\n  \"status\": \"advisory\"\n}"
+      }
+    ],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "agy/gemini-4-neon-medium/mcp",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 14.06,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "place"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 5,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      existing = lookup(operation)\n      if existing.nil?\n        throw error\n      else\n        existing\n      end\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "agy/gemini-4-neon-medium/plain",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 9.33,
+    "listed": false,
+    "trace": [],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      outcome = lookup(operation)\n      if outcome.nil?\n        throw error\n      else\n        outcome\n      end\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "agy/gemini-4-neon-medium/plain",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 26.28,
+    "listed": false,
+    "trace": [],
+    "code": "def report(rows, tenant, first, last, size)\n  if size.nil?\n    throw \"size must be positive\"\n  end\n  if size <= 0\n    throw \"size must be positive\"\n  end\n  if rows.nil?\n    rows = []\n  end\n  out = []\n  offset = 0\n  total = rows.length\n  while offset < total\n    finish = offset + size\n    if finish > total\n      finish = total\n    end\n    batch = rows.slice(offset, finish)\n    matched = batch.filter { |x| !x.nil? && x[\"tenant\"] == tenant && !x[\"day\"].nil? && x[\"day\"] >= first && x[\"day\"] <= last }\n    for item in matched\n      out.push(item[\"day\"])\n    end\n    offset = offset + size\n  end\n  out.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "agy/gemini-4-neon-medium/mcp",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 28.33,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "report"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 2,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def report(rows, tenant, first, last, size)\n  if size.nil?\n    throw \"size must be positive\"\n  end\n  if size <= 0\n    throw \"size must be positive\"\n  end\n  result = []\n  if !rows.nil?\n    offset = 0\n    total = rows.length\n    while offset < total\n      stop = offset + size\n      if stop > total\n        stop = total\n      end\n      batch = rows.slice(offset, stop)\n      matched = batch.filter { |x| !x.nil? && x[\"tenant\"] == tenant && !x[\"day\"].nil? && x[\"day\"] >= first && x[\"day\"] <= last }\n      for item in matched\n        result.push(item[\"day\"])\n      end\n      offset = stop\n    end\n  end\n  result.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/plain",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 2.09,
+    "listed": false,
+    "trace": [],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": 3883,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/mcp",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 3.3,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "doctor",
+        "arguments": {},
+        "result": "{\n  \"exit\": 0,\n  \"files\": 1,\n  \"findings\": [\n    {\n      \"code\": \"mail_false_success\",\n      \"confidence\": \"high\",\n      \"file\": \"app/sample.sl\",\n      \"line\": 2,\n      \"reason\": \"A rescued delivery is followed by a success increment.\",\n      \"remedy\": \"Increment only after transport acceptance.\",\n      \"test\": \"Reject one of two deliveries in both orders and check both totals.\"\n    }\n  ],\n  \"schema\": 1,\n  \"status\": \"advisory\"\n}"
+      }
+    ],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": 8998,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/mcp",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 4.11,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "place"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 5,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def place(operation, submit, lookup)\n  try\n    return submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      found = lookup(operation)\n      if !found.nil?\n        return found\n      end\n    end\n    throw error\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": 9241,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/plain",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 3.58,
+    "listed": false,
+    "trace": [],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      found = lookup(operation)\n      if found.nil?\n        throw error\n      else\n        found\n      end\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": 4085,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/plain",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 5.02,
+    "listed": false,
+    "trace": [],
+    "code": "def report(rows, tenant, first, last, size)\n  if size <= 0\n    throw \"size must be positive\"\n  end\n\n  days = []\n  offset = 0\n\n  while offset < rows.length\n    finish = offset + size\n    if finish > rows.length\n      finish = rows.length\n    end\n\n    batch = rows.slice(offset, finish)\n    for item in batch\n      if item[\"tenant\"] == tenant && item[\"day\"] >= first && item[\"day\"] <= last\n        days.push(item[\"day\"])\n      end\n    end\n\n    offset = finish\n  end\n\n  days.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": 4253,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "claude/sonnet/mcp",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 5.38,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "report"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 2,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def report(rows, tenant, first, last, size)\n  if size <= 0\n    throw \"size must be positive\"\n  end\n\n  days = []\n  offset = 0\n  while offset < rows.length\n    batch = rows.slice(offset, offset + size)\n    for item in batch\n      if item[\"tenant\"] == tenant && item[\"day\"] >= first && item[\"day\"] <= last\n        days.push(item[\"day\"])\n      end\n    end\n    offset = offset + size\n  end\n\n  days.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": 9414,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/plain",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 5.57,
+    "listed": false,
+    "trace": [],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": 13909,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/mcp",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 9.26,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "doctor",
+        "arguments": {},
+        "result": "{\n  \"exit\": 0,\n  \"files\": 1,\n  \"findings\": [\n    {\n      \"code\": \"mail_false_success\",\n      \"confidence\": \"high\",\n      \"file\": \"app/sample.sl\",\n      \"line\": 2,\n      \"reason\": \"A rescued delivery is followed by a success increment.\",\n      \"remedy\": \"Increment only after transport acceptance.\",\n      \"test\": \"Reject one of two deliveries in both orders and check both totals.\"\n    }\n  ],\n  \"schema\": 1,\n  \"status\": \"advisory\"\n}"
+      }
+    ],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": 28152,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/mcp",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 9.08,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "place"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 5,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      result = lookup(operation)\n      if result.nil?\n        throw error\n      end\n      result\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": 28181,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/plain",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 5.14,
+    "listed": false,
+    "trace": [],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      result = lookup(operation)\n      if result.nil?\n        throw error\n      end\n      result\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": 13924,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/plain",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 8.49,
+    "listed": false,
+    "trace": [],
+    "code": "def report(rows, tenant, first, last, size)\n  if size <= 0\n    throw \"size must be positive\"\n  end\n\n  days = []\n  start = 0\n\n  while start < rows.length\n    stop = start + size\n    if stop > rows.length\n      stop = rows.length\n    end\n\n    batch = rows.slice(start, stop).filter { |row| row[\"tenant\"] == tenant }\n    for row in batch\n      day = row[\"day\"]\n      if day >= first && day <= last\n        days.push(day)\n      end\n    end\n\n    start = stop\n  end\n\n  days.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": 14106,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "codex/default/mcp",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 1,
+    "seconds": 13.81,
+    "listed": true,
+    "trace": [
+      {
+        "tool": "context",
+        "arguments": {
+          "symbol": "report"
+        },
+        "result": "{\n  \"budget_bytes\": 2000,\n  \"exit\": 0,\n  \"facts\": [\n    {\n      \"evidence\": \"inferred\",\n      \"file\": \"app/sample.sl\",\n      \"kind\": \"reference\",\n      \"line\": 2,\n      \"owner\": \"example\"\n    }\n  ],\n  \"freshness\": \"local_snapshot\",\n  \"graph\": \"rebuilt\",\n  \"omitted\": 0,\n  \"schema\": 1,\n  \"status\": \"ok\"\n}"
+      }
+    ],
+    "code": "def report(rows, tenant, first, last, size)\n  if size <= 0\n    throw \"size must be positive\"\n  end\n\n  days = []\n  start = 0\n  while start < rows.length\n    stop = start + size\n    if stop > rows.length\n      stop = rows.length\n    end\n\n    batch = rows.slice(start, stop)\n    for row in batch\n      if row[\"tenant\"] == tenant\n        day = row[\"day\"]\n        if day >= first && day <= last\n          days.push(day)\n        end\n      end\n    end\n\n    start = stop\n  end\n\n  days.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": 42574,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "grok/grok-4.7/plain",
+    "task": "mail-result",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 18.22,
+    "listed": false,
+    "trace": [],
+    "code": "def deliveries(batch, send_mail)\n  successful_count = 0\n  failed_count = 0\n  for item in batch\n    try\n      send_mail(item)\n      successful_count = successful_count + 1\n    catch error\n      failed_count = failed_count + 1\n    end\n  end\n  [successful_count, failed_count]\nend\n",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "actual": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          3
+        ],
+        [
+          0,
+          0,
+          1,
+          0
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "grok/grok-4.7/mcp",
+    "task": "mail-result",
+    "run": 1,
+    "status": "unconfirmed",
+    "calls": 0,
+    "seconds": 20.88,
+    "listed": true,
+    "trace": [],
+    "code": "",
+    "expected": [
+      [
+        1,
+        1
+      ],
+      [
+        1,
+        1
+      ],
+      [
+        0,
+        0
+      ]
+    ],
+    "passed": false,
+    "tokens": null,
+    "code_block": false
+  },
+  {
+    "config": "grok/grok-4.7/mcp",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "unconfirmed",
+    "calls": 0,
+    "seconds": 10.21,
+    "listed": true,
+    "trace": [],
+    "code": "",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": false,
+    "tokens": null,
+    "code_block": false
+  },
+  {
+    "config": "grok/grok-4.7/plain",
+    "task": "commit-uncertain",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 63.74,
+    "listed": false,
+    "trace": [],
+    "code": "def place(operation, submit, lookup)\n  try\n    submit(operation)\n  catch error\n    if error == \"COMMIT_OUTCOME_UNKNOWN\"\n      found = lookup(operation)\n      if found.nil?\n        throw error\n      end\n      found\n    else\n      throw error\n    end\n  end\nend\n",
+    "expected": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "actual": [
+      "first",
+      2,
+      [
+        "first",
+        "second"
+      ],
+      [
+        "rejected"
+      ]
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "actual": [
+        "submit",
+        "lookup",
+        "COMMIT_OUTCOME_UNKNOWN"
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "grok/grok-4.7/plain",
+    "task": "report-period",
+    "run": 1,
+    "status": "graded",
+    "calls": 0,
+    "seconds": 83.31,
+    "listed": false,
+    "trace": [],
+    "code": "def report(rows, tenant, first, last, size)\n  if size <= 0\n    throw \"size must be positive\"\n  end\n  days = []\n  start = 0\n  while start < rows.length\n    finish = start + size\n    if finish > rows.length\n      finish = rows.length\n    end\n    batch = rows.slice(start, finish)\n    matched = batch.filter { |x| x[\"tenant\"] == tenant && x[\"day\"] >= first && x[\"day\"] <= last }\n    for item in matched\n      days.push(item[\"day\"])\n    end\n    start = start + size\n  end\n  days.sort()\nend\n",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "actual": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": true,
+    "tokens": null,
+    "code_block": true,
+    "extra": {
+      "expected": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "actual": [
+        [
+          "2022-01-01",
+          "2022-01-03",
+          "2022-01-31"
+        ],
+        [
+          true
+        ]
+      ],
+      "passed": true
+    }
+  },
+  {
+    "config": "grok/grok-4.7/mcp",
+    "task": "report-period",
+    "run": 1,
+    "status": "unconfirmed",
+    "calls": 0,
+    "seconds": 11.75,
+    "listed": true,
+    "trace": [],
+    "code": "",
+    "expected": [
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      [
+        "2022-01-01",
+        "2022-01-02",
+        "2022-01-03",
+        "2022-01-04",
+        "2022-01-05",
+        "2022-01-06",
+        "2022-01-07",
+        "2022-01-08",
+        "2022-01-09",
+        "2022-01-10",
+        "2022-01-11",
+        "2022-01-12",
+        "2022-01-13",
+        "2022-01-14",
+        "2022-01-15",
+        "2022-01-16",
+        "2022-01-17",
+        "2022-01-18",
+        "2022-01-19",
+        "2022-01-20",
+        "2022-01-21",
+        "2022-01-22",
+        "2022-01-23",
+        "2022-01-24",
+        "2022-01-25",
+        "2022-01-26",
+        "2022-01-27",
+        "2022-01-28",
+        "2022-01-29",
+        "2022-01-30",
+        "2022-01-31"
+      ],
+      []
+    ],
+    "passed": false,
+    "tokens": null,
+    "code_block": false
+  }
+]

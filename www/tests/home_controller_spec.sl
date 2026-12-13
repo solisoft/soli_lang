@@ -24,8 +24,29 @@ describe("Agent pilot") do
   test("serves the report with a link to the public observations") do
     response = get("/ai/pilot")
     assert_eq(res_status(response), 200)
+    assert(res_body(response).includes?("data/agent-solutions.json"))
     assert(res_body(response).includes?("data/agent-pilot.json"))
-    assert(res_body(response).includes?("Confirmed tool calls"))
+    assert(res_body(response).includes?("Confirmed MCP calls"))
+  end
+
+  test("reports the second series separately with code, outputs and tool traces") do
+    rows = JSON.parse(File.read("public/data/agent-solutions.json"))
+    assert_eq(rows.length, 24)
+    submitted = rows.filter { |row| row["code"].present? }
+    confirmed = rows.filter { |row| row["calls"] > 0 }
+    assert_eq(submitted.length, 21)
+    assert_eq(confirmed.length, 9)
+    for row in rows
+      assert_eq(row["trace"].length, row["calls"])
+      if row["code"].present?
+        assert(row["passed"])
+        assert_eq(row["actual"], row["expected"])
+        assert_eq(row["extra"]["actual"], row["extra"]["expected"])
+      else
+        assert(!row["passed"])
+        assert_eq(row["config"], "grok/grok-4.7/mcp")
+      end
+    end
   end
 
   test("keeps the first 24 attempts separate from follow-ups") do

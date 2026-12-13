@@ -50,7 +50,7 @@ class HomeController extends Controller
         render("home/pilot", {
             "title": "The Soli agent pilot",
             "meta": {
-                "title": "Did the agent use the tool? — Soli agent pilot",
+                "title": "Four agents, three bugs — Compare generated Soli code",
                 "description": "Explore 24 Soli trials with Claude Code, Codex, Gemini Neon and Grok.",
                 "path": "/ai/pilot"
             }

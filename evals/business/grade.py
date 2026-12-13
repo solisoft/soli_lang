@@ -23,13 +23,14 @@ TASKS = {
 }
 
 
-def run(task, submission=None):
+def run(task, submission=None, capture=None):
     case = Pilot("test_" + TASKS[task])
     case.submission = submission
+    case.capture = capture
     getattr(case, case._testMethodName)()
 
 
-def grade(task, source):
+def grade(task, source, capture=None):
     # Recheck the harness before assigning a failure to a submission. In
     # particular a missing PDF tool must never count as a killed mutant.
     try:
@@ -37,7 +38,7 @@ def grade(task, source):
     except (AssertionError, ValueError, OSError, subprocess.SubprocessError):
         return 2
     try:
-        run(task, source)
+        run(task, source, capture)
     except (AssertionError, ValueError, subprocess.CalledProcessError, FileNotFoundError):
         return 1
     except (OSError, subprocess.TimeoutExpired):

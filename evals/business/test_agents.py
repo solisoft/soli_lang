@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 import agents
+from check_samples import EXTRA, grade, probe, reference
 
 
 class AgentTests(unittest.TestCase):
@@ -17,6 +18,19 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(agents.extract("Intro\n" + block), "def f()\nend\n")
         for text in ["done", "def fake()", block * 2, "```python\npass\n```"]:
             self.assertEqual(agents.extract(text), "")
+
+    def test_capture_is_the_graded_output(self):
+        for task in agents.TASKS:
+            with self.subTest(task=task):
+                result = {}
+                self.assertEqual(grade(task, reference(task), result), 0)
+                self.assertEqual(result["expected"], result["actual"])
+                self.assertEqual(probe(task, reference(task)), EXTRA[task][1])
+        result = {}
+        wrong = "def deliveries(batch, send_mail)\n  [0, 0]\nend"
+        self.assertEqual(grade("mail-result", wrong, result), 1)
+        self.assertEqual(result["actual"], [[0, 0]] * 3)
+        self.assertNotEqual(result["actual"], result["expected"])
 
     def test_plan(self):
         cmd = [sys.executable, agents.__file__, "--soli", sys.executable, "--output", "unused"]
@@ -51,6 +65,9 @@ class AgentTests(unittest.TestCase):
                 data = json.loads(answer["result"]["content"][0]["text"])
                 self.assertTrue(data["findings" if tool == "doctor" else "facts"])
                 self.assertEqual(marker.read_text(), tool + "\n")
+                trace = json.loads((root / "calls.trace").read_text())
+                self.assertEqual(trace["arguments"], args)
+                self.assertEqual(json.loads(trace["result"]), data)
 
 
 if __name__ == "__main__":

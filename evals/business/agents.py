@@ -73,6 +73,9 @@ def bridge(binary, root, tool, marker):
                 if method == "tools/call" and not data.get("isError") and data.get("content"):
                     with open(marker, "a") as out:
                         print(tool, file=out)
+                    with open(marker + ".trace", "a") as out:
+                        print(json.dumps({"tool": tool, "arguments": req["params"].get("arguments", {}),
+                                          "result": data["content"][0]["text"]}), file=out)
                 print(json.dumps(result), flush=True)
         finally:
             proc.terminate()
@@ -205,7 +208,7 @@ def extract(text):
     return blocks[0] if len(blocks) == 1 else ""
 
 
-def trial(agent, task, enabled, binary, model, timeout):
+def trial(agent, task, enabled, binary, model, timeout, capture=False):
     from grade import grade
     tool, _, _, fixture = TASKS[task]
     row = dict(config=f"{agent}/{model or 'default'}/{'mcp' if enabled else 'plain'}",
@@ -228,18 +231,26 @@ def trial(agent, task, enabled, binary, model, timeout):
         except subprocess.TimeoutExpired:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
-            return dict(row, reason="timeout")
+            out = ""
+            row["reason"] = "timeout"
         row["seconds"] = round(time.monotonic() - start, 2)
         row["calls"] = len(marker.read_text().splitlines()) if marker.exists() else 0
         row["listed"] = (root / "calls.listed").exists()
+        if capture:
+            trace = root / "calls.trace"
+            row["trace"] = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
         if proc.returncode:
-            return dict(row, reason="client", exit=proc.returncode)
+            return dict(row, reason=row.get("reason", "client"), exit=proc.returncode)
         try:
             source, tokens = json.loads(out)
         except ValueError:
             return dict(row, reason="invalid client response")
         code = extract(source)
-        exit_code = grade(task, code)
+        if capture:
+            row["code"] = code
+            if "permission required:" in source and "headless run" in source:
+                row["permission_required"] = True
+        exit_code = grade(task, code, row if capture else None)
         if exit_code == 2:
             return dict(row, reason="grader")
         return dict(row, status="graded" if row["calls"] == int(enabled) else "unconfirmed",
@@ -254,6 +265,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--soli", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=120)
+    parser.add_argument("--capture", action="store_true", help="save submitted code, probe and tool results to the local JSONL")
     parser.add_argument("--arm", choices=["mcp", "plain"])
     args = parser.parse_args()
     binary = str(args.soli.resolve(strict=True))
@@ -274,9 +286,9 @@ def main():
             run(task)
         incomplete = False
         for agent, task, enabled in matrix:
-            row = trial(agent, task, enabled, binary, MODELS[agent], args.timeout)
+            row = trial(agent, task, enabled, binary, MODELS[agent], args.timeout, args.capture)
             print(json.dumps(row), file=log, flush=True)
-            print(row, flush=True)
+            print({k: v for k, v in row.items() if k not in ("trace", "code", "actual", "expected")}, flush=True)
             incomplete |= row["status"] != "graded"
         if incomplete:
             sys.exit(2)

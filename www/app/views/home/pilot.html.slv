@@ -2,104 +2,95 @@
 <article class="pilot lp-wrap">
     <header class="pilot-intro">
         <div>
-            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Field notes &nbsp; 01</p>
-            <h1>Did the agent<br>use the <em>tool?</em></h1>
-            <p class="lp-lead">Four coding agents tackled the same three bugs, once on their own and once with a Soli tool. We checked the code and recorded what each agent actually called.</p>
-            <a class="lp-btn lp-btn-solid" href="#trials">Explore the trials &darr;</a>
+            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Code review &nbsp; 02</p>
+            <h1>Four agents.<br>Same <em>bugs.</em></h1>
+            <p class="lp-lead">Can an agent recover a lost order receipt without submitting the order twice? Compare the actual Soli functions, their test results and what changed when we gave each agent a tool.</p>
+            <a class="lp-btn lp-btn-solid" href="#compare">Compare the code &darr;</a>
         </div>
         <div class="pilot-screen">
-            <div class="pilot-bar"><span><i></i> RUN LOG &nbsp; / &nbsp; 01</span><time datetime="2026-12-13">13 DEC 2026</time></div>
+            <div class="pilot-bar"><span><i></i> CAPTURED RUN &nbsp; / &nbsp; 02</span><time datetime="2026-12-13">13 DEC 2026</time></div>
             <div class="pilot-metric">
-                <p>Solutions that passed</p><strong>22<span> / 24</span></strong>
-                <div class="pilot-strip" aria-hidden="true"><b style="width:91.6667%"></b></div>
+                <p>Attempts that passed the exercise</p><strong>21<span> / 24</span></strong>
+                <div class="pilot-strip" aria-hidden="true"><b style="width:87.5%"></b></div>
             </div>
             <div class="pilot-metric">
-                <p>Confirmed tool calls</p><strong>6<span> / 12 requested</span></strong>
-                <div class="pilot-strip half" aria-hidden="true"><b style="width:50%"></b></div>
+                <p>Confirmed MCP calls</p><strong>9<span> / 12 requested</span></strong>
+                <div class="pilot-strip half" aria-hidden="true"><b style="width:75%"></b></div>
             </div>
-            <p class="pilot-caption">Four solutions passed even though the requested tool never returned a successful result.</p>
+            <p class="pilot-caption">All 21 submitted functions passed both checks. Grok returned no usable code in its three MCP trials.</p>
         </div>
     </header>
 
-    <section id="trials">
-        <p class="pilot-label">01 &nbsp; / &nbsp; First attempts</p>
+    <section id="compare">
+        <p class="pilot-label">01 &nbsp; / &nbsp; The submissions</p>
         <div class="pilot-heading">
-            <h2>Follow the evidence</h2>
-            <div class="pilot-switch" role="group" aria-label="Filter by task" hidden>
-                <button aria-pressed="true" data-task="">All tasks</button>
-                <button aria-pressed="false" data-task="mail-result">Mail</button>
-                <button aria-pressed="false" data-task="commit-uncertain">Commit</button>
-                <button aria-pressed="false" data-task="report-period">Report</button>
+            <h2>Read the solutions</h2>
+            <div class="pilot-switch" role="group" aria-label="Choose an exercise" hidden>
+                <button aria-pressed="true" data-task="commit-uncertain">Lost receipt</button>
+                <button aria-pressed="false" data-task="mail-result">Failed mail</button>
+                <button aria-pressed="false" data-task="report-period">Monthly report</button>
             </div>
         </div>
-        <p class="lp-lead">The first two columns count correct answers. The last counts successful calls through the Model Context Protocol (MCP), which connects a coding agent to Soli.</p>
-        <div class="pilot-board">
-            <table aria-label="Initial trials by agent">
-                <thead><tr><th>Agent</th><th>Without MCP</th><th>MCP requested</th><th>Call confirmed</th></tr></thead>
-                <tbody>
-                    <tr data-agent="claude"><th scope="row">Claude Code<small>Sonnet</small></th><td>3 / 3</td><td>3 / 3</td><td>3 / 3</td></tr>
-                    <tr data-agent="codex"><th scope="row">Codex<small>CLI default</small></th><td>3 / 3</td><td>3 / 3</td><td data-complete="false">0 / 3</td></tr>
-                    <tr data-agent="agy"><th scope="row">Antigravity<small>Gemini 4 Neon · Medium</small></th><td>3 / 3</td><td>3 / 3</td><td>3 / 3</td></tr>
-                    <tr data-agent="grok"><th scope="row">Grok Build<small>Grok 4.7</small></th><td>3 / 3</td><td data-complete="false">1 / 3</td><td data-complete="false">0 / 3</td></tr>
-                </tbody>
-            </table>
-            <p id="pilot-detail" aria-live="polite">Each agent had six attempts. A missing call leaves the MCP comparison incomplete.</p>
+        <p id="question" class="lp-lead">A store accepts an order, but the reply gets lost. Look up the original order by its operation key. Never submit it again. A definite refusal must still reach the caller.</p>
+        <div id="explorer" hidden>
+            <div id="outcome" aria-live="polite"></div>
+            <p class="pilot-hint">Choose two agents, or select the same agent on both sides to compare time and token use with and without MCP.</p>
+            <div class="pilot-cards"></div>
+            <p id="difference" aria-live="polite"></p>
         </div>
-        <div class="pilot-foot"><span>13 December 2026 · Soli 3.5.0 · bc48bb3f</span>
-            <a class="lp-link" id="pilot-data" href="<%= public_path("data/agent-pilot.json") %>" download>Download the trial data &darr;</a>
+        <p id="fallback">The downloadable record includes the submitted functions, grader outputs and successful tool responses.</p>
+        <div class="pilot-foot"><span>Soli 3.5.0 · bc48bb3f · CLI time includes startup</span>
+            <a class="lp-link" id="pilot-data" href="<%= public_path("data/agent-solutions.json") %>" download>Download the solutions and traces &darr;</a>
         </div>
     </section>
 
-    <section class="pilot-example">
-        <div>
-            <p class="pilot-label">02 &nbsp; / &nbsp; A closer look</p>
-            <h2>When a failed email counts as sent</h2>
-            <p>The delivery throws an error. The application absorbs it, then adds one to the success counter anyway.</p>
-            <p><code>soli doctor --ai</code> flags that pattern. The grader runs the proposed function with a refusal before a success, then in reverse order, then with an empty batch.</p>
-            <p>The first two batches must each return <code>[1, 1]</code>. The empty batch must return <code>[0, 0]</code>.</p>
+    <section id="trials">
+        <p class="pilot-label">02 &nbsp; / &nbsp; Across all three exercises</p>
+        <h2>Where did the agents struggle?</h2>
+        <p class="lp-lead">Each agent had three attempts without tools and three with a request to use Soli through the Model Context Protocol (MCP). A successful tool call and a passing function count separately.</p>
+        <div class="pilot-board">
+            <table aria-label="Results by agent">
+                <thead><tr><th>Agent</th><th>Passed unaided</th><th>Passed with MCP requested</th><th>Calls confirmed</th></tr></thead>
+                <tbody>
+                    <tr><th scope="row">Claude Code<small>Sonnet</small></th><td>3 / 3</td><td>3 / 3</td><td>3 / 3</td></tr>
+                    <tr><th scope="row">Codex<small>CLI default</small></th><td>3 / 3</td><td>3 / 3</td><td>3 / 3</td></tr>
+                    <tr><th scope="row">Antigravity<small>Gemini 4 Neon · Medium</small></th><td>3 / 3</td><td>3 / 3</td><td>3 / 3</td></tr>
+                    <tr><th scope="row">Grok Build<small>Grok 4.7</small></th><td>3 / 3</td><td data-complete="false">No code</td><td data-complete="false">0 / 3</td></tr>
+                </tbody>
+            </table>
         </div>
-        <div class="pilot-screen">
-            <div class="pilot-bar">app/sample.sl <span>INPUT</span></div>
-            <pre><code><span>def</span> notify(order)
-  order.deliver_now() <mark>rescue nil</mark>
-  sent = sent + 1
-<span>end</span></code></pre>
-            <div class="pilot-diagnostic">
-                <strong>↑ &nbsp; mail_false_success</strong>
-                <p>Line 2 · Increment only after transport acceptance.</p>
-            </div>
+        <div class="pilot-findings">
+            <div><h3>Claude Code</h3><p>For the lost receipt, the tool-assisted answer uses early returns and a single rethrow. It removes one nested branch, but the client reported 9,241 tokens versus 4,085 unaided. Both versions passed.</p></div>
+            <div><h3>Codex</h3><p>The two order functions are identical. Asking for context took 9.08 seconds versus 5.14 unaided. On the report, Codex dropped a separate filter step but nested two conditions inside the loop.</p></div>
+            <div><h3>Gemini Neon</h3><p>Neon sent the same mail function both times. Its unaided report checks for missing rows and dates, then builds a filtered array per page. The exercise only required valid rows, so those extra checks have no measured benefit here.</p></div>
+            <div><h3>Grok Build</h3><p>Grok passed unaided. Its CLI discovered the tool list but recorded no successful calls. The requested-tool attempts yielded no usable function, so they tell us about this integration and leave code quality open.</p></div>
         </div>
     </section>
 
     <section class="pilot-pair">
         <div>
-            <p class="pilot-label">03 &nbsp; / &nbsp; Method</p>
-            <h2>What did we check?</h2>
-            <p>Each CLI got a synthetic example and a function contract in a temporary directory. In the MCP arm we asked for one read-only tool. A separate grader ran the answer without network access.</p>
-            <p>We also ran a deliberately broken solution for each task to check that the grader caught the intended mistake.</p>
+            <p class="pilot-label">03 &nbsp; / &nbsp; How to read the results</p>
+            <h2>Did MCP help?</h2>
+            <p>We saw no increase in passing solutions. The synthetic tasks were small and the prompts already supplied the contract and syntax. A single run per condition cannot establish which model is faster or better.</p>
+            <p>The real question for larger apps is whether access to project context helps agents find a missing requirement. This exercise supplied most of that context up front.</p>
         </div>
         <div>
-            <details open><summary>Commit with a lost reply</summary>
-                <p>The order exists, but the client never received confirmation. The grader checks for a single order and notification on replay, a second independent order and a definite rejection. The agent could ask <code>context</code> where the app calls <code>place</code>.</p>
+            <details open><summary>What did the tools return?</summary>
+                <p><code>doctor</code> flagged a success counter after a rescued mail error. For the other tasks, <code>context</code> identified a caller in the sample app. Expand the tool response under a solution to read exactly what the agent received.</p>
             </details>
-            <details><summary>Report across multiple pages</summary>
-                <p>The agent could look up the caller of <code>report</code>. The grader checks all 31 days of January for one tenant at page sizes 1, 7 and 100. It also checks an empty period. Limiting the input before filtering loses the requested month.</p>
+            <details><summary>How were the solutions tested?</summary>
+                <p>Each CLI got a fresh directory, a synthetic example and a request for one Soli code block. We ran that block in isolation without network access, compared the output with an expected value and replayed the saved code. The additional edge cases are scored separately.</p>
+                <p>Token counts come from the individual clients. Counting conventions differ. Neon and Grok supplied no comparable total. Times include tool calls and can vary with service load.</p>
             </details>
-            <details><summary>What happened on the retries?</summary>
-                <p>After the bridge marked tools read-only, Codex made four confirmed calls. The commit and report solutions passed. The first mail answer failed grading and a second passed after we changed how the client joins message fragments.</p>
-                <p>Grok could list the tool. A headless run still required permission. One follow-up returned no solution and another stopped before grading. These six attempts are separate in the download.</p>
+            <details><summary>Why did the first pilot show 22 passes?</summary>
+                <p>The first pilot recorded 22 passes and six successful tool calls. It kept the scores only. We ran a second series to capture code with the updated adapters. All code and grades above belong to that second series.</p>
+                <a class="lp-link" href="<%= public_path("data/agent-pilot.json") %>" download>First pilot and follow-ups &darr;</a>
             </details>
         </div>
     </section>
-
-    <section class="pilot-end">
-        <p class="pilot-label">04 &nbsp; / &nbsp; Interpretation</p>
-        <h2>Can we say MCP improved the code?</h2>
-        <p>These tasks were small enough for all four agents to solve unaided. With one attempt per condition, changes to the adapters during the pilot and incomplete tool access, we cannot estimate a performance gain or rank the models.</p>
-        <p>To reproduce the plan, run this from a Soli checkout on Linux. It lists the number of trials without contacting a model. Adding <code>--live</code> uses your CLI accounts and quota.</p>
-        <pre><code>python3 -B evals/business/agents.py --soli "$(command -v soli)" --output pilot.jsonl</code></pre>
+    <footer class="pilot-foot">
         <a class="lp-link" href="/docs/development-tools/ai-agents#verification">Connect your agent &rarr;</a>
         <a class="lp-link" href="/docs/development-tools/ai-evals#maintenance-pilot">Explore all twelve controls &rarr;</a>
-    </section>
+    </footer>
 </article>
 <script defer src="<%= public_path("js/pilot.js") %>"></script>

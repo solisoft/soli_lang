@@ -28,7 +28,7 @@
 
 ### Guides
 
-- **Application maintenance checks.** The offline grader now covers twelve tasks, including interrupted purges and revoked invitations. It rejects empty and comment-only submissions. An optional three-task pilot records successful MCP calls separately from the grade for Claude Code, Codex, Gemini Neon and Grok. [Interactive pilot report](https://soli.solisoft.net/ai/pilot) · [Agent evaluation](https://soli.solisoft.net/docs/development-tools/ai-evals#maintenance-pilot).
+- **Application maintenance checks.** The offline grader now covers twelve tasks, including interrupted purges and revoked invitations. It rejects empty and comment-only submissions. Compare generated code, test outputs and MCP responses side by side for Claude Code, Codex, Gemini Neon and Grok. [Interactive pilot report](https://soli.solisoft.net/ai/pilot) · [Agent evaluation](https://soli.solisoft.net/docs/development-tools/ai-evals#maintenance-pilot).
 
 - **Scoped temporary directories.** `with_tempdir() do |dir| … end` cleans up native file batches after a return or an exception and preserves the original error. [Temporary files](https://soli.solisoft.net/docs/language/error-handling#section-defer).
 

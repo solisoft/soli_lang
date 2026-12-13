@@ -11,7 +11,7 @@
             </p>
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 8px;">
                 <a href="/docs/development-tools/ai-agents" class="lp-btn lp-btn-solid">Agent setup</a>
-                <a href="/ai/pilot" class="lp-btn lp-btn-line">Explore the four-agent pilot &rarr;</a>
+                <a href="/ai/pilot" class="lp-btn lp-btn-line">Compare four agents’ code &rarr;</a>
                 <a href="/docs/builtins/ai" class="lp-btn lp-btn-line">LLM &amp; embeddings</a>
             </div>
         </div>

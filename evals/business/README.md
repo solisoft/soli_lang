@@ -138,3 +138,19 @@ their own raw log format, separate from the human-reviewed score.py matrix.
 Exit 2 marks an incomplete collection, including a tool count other than the
 one requested. Inspect passed separately. Grok 1.0.106 can list a tool yet
 require interactive approval during a headless call. Such rows stay unconfirmed.
+
+### Recording solutions
+
+Add `--capture` to save the extracted Soli block, expected and actual output,
+and successful MCP responses. An empty block means the grader received no
+usable submission. Inspect the records for private content before sharing.
+Replay a full captured matrix locally without another model call with
+
+```bash
+python3 -B evals/business/check_samples.py --soli "$SOLI" --output checked.json trials.jsonl
+```
+
+The replay checks grades and outputs, then exercises three additional cases.
+A batch with repeated failures checks call order, a missing receipt checks
+error propagation, and an unsorted report checks ordering and invalid page
+size. These checks are recorded independently of the original grade.

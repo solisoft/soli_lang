@@ -29,6 +29,7 @@ def execute(source, probe, tmp):
 
 class Pilot(unittest.TestCase):
     submission = None
+    capture = None
 
     def cases(self, reference_case, mutant_case):
         if self.submission is not None:
@@ -40,7 +41,12 @@ class Pilot(unittest.TestCase):
         self.assertEqual(source.count(before), 1)
         with tempfile.TemporaryDirectory() as tmp:
             for candidate, outcome in self.cases((source, expected), (source.replace(before, after), wrong)):
-                self.assertEqual(json.loads(execute(candidate, probe, tmp)), outcome)
+                if self.capture is not None:
+                    self.capture["expected"] = outcome
+                actual = json.loads(execute(candidate, probe, tmp))
+                if self.capture is not None:
+                    self.capture["actual"] = actual
+                self.assertEqual(actual, outcome)
 
     def test_pdf(self):
         source = reference("pdf-cleanup")

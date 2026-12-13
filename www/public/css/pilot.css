@@ -1,7 +1,7 @@
 .pilot { --accent: #ff9854; --pass: #61dfbd; --mono: 'JetBrains Mono', monospace; }
 html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 .pilot section, .pilot-intro { padding: clamp(44px,6vw,80px) 0; border-bottom: 1px solid var(--line); scroll-margin-top: 55px; }
-.pilot-intro, .pilot-example, .pilot-pair { display: grid; align-items: center; grid-template-columns: 1.1fr 1fr; gap: clamp(36px,7vw,100px); }
+.pilot-intro, .pilot-pair { display: grid; align-items: center; grid-template-columns: 1.1fr 1fr; gap: clamp(36px,7vw,100px); }
 .pilot p { margin: 0; }
 .pilot h1, .pilot h2 { font-weight: 800; line-height: 1.03; letter-spacing: -.055em; text-wrap: balance; }
 .pilot h1 { font-size: clamp(54px,6.1vw,84px); margin: 26px 0; }
@@ -30,28 +30,21 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 .pilot table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .pilot th, .pilot td { text-align: center; padding: 20px 10px; border-bottom: 1px solid var(--line); }
 .pilot th:first-child { text-align: left; width: 31%; padding-left: 26px; }
-.pilot thead, #pilot-detail { background: var(--paper-sunk); font-size: 14px; color: var(--ink-soft); }
+.pilot thead { background: var(--paper-sunk); font-size: 14px; color: var(--ink-soft); }
 .pilot th small { display: block; color: var(--ink-soft); margin-top: 5px; font: 12px var(--mono); }
 .pilot td { font: 600 16px var(--mono); }
 .pilot td::before { content: ''; display: inline-block; margin-right: 10px; height: 9px; width: 9px; border-radius: 50%; background: var(--pass); }
 .pilot td[data-complete=false]::before { background: var(--accent); }
-#pilot-detail { padding: 18px 26px; line-height: 1.65; }
 .pilot-foot { margin-top: 14px; color: var(--ink-soft); font-size: 13px; }
-.pilot :is(.pilot-example,.pilot-pair,.pilot-end) p:not(.pilot-label) { color: var(--ink-soft); line-height: 1.75; max-width: 75ch; margin-top: 18px; }
+.pilot .pilot-pair p:not(.pilot-label) { color: var(--ink-soft); line-height: 1.75; max-width: 75ch; margin-top: 18px; }
 .pilot pre { font-size: clamp(12px,1.3vw,16px); overflow-x: auto; line-height: 1.95; padding: 28px; margin: 0; }
 .pilot pre span { color: #bbacff; }
-.pilot mark { background: #493022; color: #ffc294; }
-.pilot-diagnostic { background: #ff8c3510; padding: 20px 28px; color: #ffad76; font: 14px var(--mono); }
-.pilot .pilot-screen .pilot-diagnostic p { color: #e4d8d0; margin-top: 8px; }
 .pilot details { padding: 22px 0; border-top: 1px solid var(--line); }
 .pilot summary { cursor: pointer; font-weight: 600; list-style: none; }
 .pilot summary::after { content: '+'; color: var(--accent); float: right; }
 .pilot details[open] summary::after { content: '−'; }
-.pilot .pilot-end { border: 0; }
-.pilot-end pre { background: #151519; border-radius: 12px; color: #99efd4; margin: 24px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pilot-end .lp-link { margin: 0 28px 12px 0; }
 @media (max-width: 840px) {
-    .pilot-intro, .pilot-example, .pilot-pair { grid-template-columns: minmax(0,1fr); }
+    .pilot-intro, .pilot-pair { grid-template-columns: minmax(0,1fr); }
     .pilot h1 { font-size: clamp(42px,10.6vw,68px); }
 }
 @media (max-width: 620px) {
@@ -65,3 +58,37 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
     .pilot-bar { padding: 15px; font-size: 11px; }
     .pilot thead th { font-size: 11px; overflow-wrap: anywhere; }
 }
+.pilot footer { padding: 18px 0 42px; }
+.pilot #trials h2 { margin-bottom: 20px; }
+.pilot-findings, .pilot-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.pilot-findings { gap: 32px 48px; margin-top: 40px; }
+.pilot-findings h3 { font-weight: 700; font-size: 19px; margin-bottom: 8px; }
+.pilot-findings p, #difference, #fallback { color: var(--ink-soft); line-height: 1.65; }
+#outcome { display: grid; gap: 6px; border-left: 3px solid var(--pass); padding: 14px 18px; background: var(--paper-sunk); margin: 24px 0; font-size: 15px; color: var(--ink-soft); }
+#outcome strong, .pilot .ok { color: var(--pass); }
+.pilot .problem { color: var(--accent); }
+.solution-card { border-radius: 16px; overflow: hidden; background: var(--paper-raised); border: 1px solid var(--line); }
+.solution-controls, .submission-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.solution-controls { padding: 16px 18px 0; }
+.solution-controls select { flex: 1; min-width: 130px; cursor: pointer; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--paper-sunk); font: 600 14px/1.5 Inter, sans-serif; padding: 10px 6px; }
+.solution-controls select:focus-visible { outline: 2px solid var(--accent); }
+.submission-meta { padding: 16px 20px; color: var(--ink-soft); font: 12px var(--mono); }
+.submission-meta strong { margin-right: auto; }
+.pilot pre.solution, .pilot .absent { padding: 20px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; color: #e4e6ed; background: #101015; min-height: 330px; }
+.pilot pre.solution code { font: inherit; background: none; padding: 0; color: inherit; }
+.pilot .absent { color: #ffd2a5; font: 14px/1.75 var(--mono); }
+.pilot .literal { color: #9ee8d7; }
+.evidence { padding: 6px 20px; line-height: 1.6; font-size: 14px; }
+.evidence p { margin: 10px 0; }
+.evidence .trace-note { color: var(--ink-soft); }
+.evidence details { padding: 14px 0; }
+.evidence pre { padding: 12px; margin-top: 12px; max-height: 310px; font-size: 12px; line-height: 1.55; background: var(--paper-sunk); white-space: pre-wrap; overflow-wrap: anywhere; }
+#difference { margin: 18px 0; font-weight: 600; }
+@media (max-width: 840px) {
+    .pilot-findings, .pilot-cards { grid-template-columns: minmax(0, 1fr); }
+    .pilot pre.solution, .pilot .absent { min-height: 0; padding: 16px 12px; font-size: 12px; }
+    .solution-controls { padding: 12px 10px 0; gap: 6px; }
+    .solution-controls select { min-width: 120px; font-size: 12px; }
+    .submission-meta { padding: 12px; gap: 6px; }
+}
+.pilot .pilot-hint { color: var(--ink-soft); margin: 0 0 16px; font-size: 14px; line-height: 1.65; }
