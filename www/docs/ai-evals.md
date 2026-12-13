@@ -29,7 +29,7 @@ language.
 
 ## Application maintenance pilot
 
-The application maintenance pilot in `evals/business` is separate from the twelve historical tasks. Run `python3 -B evals/business/test_pilot.py` with Soli and Poppler’s `pdfdetach` on PATH. The four public controls check PDF attachment cleanup, reconciliation after a lost commit response, report date ranges and mail delivery counts. Each reference has a faulty variant with a specific observable failure. The scorer example uses synthetic data. These controls supply no agent scores to the public table.
+The application maintenance pilot in `evals/business` is separate from the twelve historical tasks. Run `python3 -B evals/business/test_pilot.py` with Soli and Poppler’s `pdfdetach` on PATH. The twelve public controls cover file cleanup, commit reconciliation, imports, permissions, refusal state, type contracts and compatibility. Use grade.py --self-test in the same folder to check valid, empty and comment-only submissions. Execute only trusted files in an isolated environment. Each reference has a faulty variant with a specific observable failure. The scorer example uses synthetic data. These controls supply no agent scores to the public table.
 
 ## Corpus (Stage 1)
 

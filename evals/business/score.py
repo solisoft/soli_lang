@@ -1,10 +1,14 @@
 """Offline pilot metrics. No agent, network or credentials required."""
+import argparse
 import json
 import sys
 from pathlib import Path
 from collections import defaultdict
 
-def summarize(rows):
+def summarize(rows, runs=None):
+    tasks = {item["id"] for item in json.loads(Path(__file__).with_name("tasks.json").read_text())}
+    if runs is not None and not 1 <= runs <= 10000:
+        raise ValueError("invalid run count")
     groups = defaultdict(list)
     seen = set()
     for row in rows:
@@ -12,6 +16,8 @@ def summarize(rows):
         if not all(isinstance(s, str) and s.strip() for s in key[:2]):
             raise ValueError(key)
         if type(key[2]) is not int or key[2] < 1 or key in seen:
+            raise ValueError(key)
+        if key[1] not in tasks or (runs is not None and key[2] > runs):
             raise ValueError(key)
         seen.add(key)
         if row["status"] not in ("infra", "missing", "graded"):
@@ -28,7 +34,18 @@ def summarize(rows):
         groups[key[0]].append(row)
     if not groups:
         raise ValueError("empty input")
-    return {name: metrics(r) for name, r in groups.items()}
+    result = {}
+    for name, trials in groups.items():
+        if runs is not None:
+            trials.extend({"task": task, "run": trial, "status": "missing"}
+                          for task in sorted(tasks) for trial in range(1, runs + 1)
+                          if (name, task, trial) not in seen)
+        result[name] = metrics(trials)
+        result[name]["by_task"] = {
+            task: metrics([r for r in trials if r["task"] == task])
+            for task in sorted({r["task"] for r in trials})
+        }
+    return result
 
 def metrics(rows):
     valid = [r for r in rows if r["status"] == "graded"]
@@ -55,6 +72,9 @@ def self_test():
     assert len({t["id"] for t in tasks}) == len(tasks) == 12
     assert all(t[k].strip() for t in tasks for k in ("prompt","fixture","oracle","mutant"))
     rows = read(base / "example.jsonl")
+    planned = summarize(rows, runs=5)["demo"]
+    assert planned["missing"] == 57
+    assert planned["by_task"]["report-period"]["missing"] == 5
     m = summarize(rows)["demo"]
     assert m["tokens_per_success"] == 180 and m["final_rate"] == .5
     assert m["missing"] == m["infra"] == 1
@@ -70,9 +90,19 @@ def self_test():
     print("OK: 12 task specifications and synthetic scoring controls")
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("score.py --self-test | trials.jsonl")
-    if sys.argv[1] == "--self-test":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--runs", type=int, help="expected trials per task and observed configuration")
+    parser.add_argument("trials", type=Path, nargs="?")
+    args = parser.parse_args()
+    if args.self_test:
+        if not __debug__:
+            sys.exit("self-test requires assertions")
         self_test()
+    elif args.trials:
+        try:
+            print(json.dumps(summarize(read(args.trials), args.runs), indent=2))
+        except (ValueError, KeyError, TypeError, OSError):
+            parser.error("invalid or unreadable trial matrix")
     else:
-        print(json.dumps(summarize(read(Path(sys.argv[1]))), indent=2))
+        parser.error("provide a JSONL file or --self-test")

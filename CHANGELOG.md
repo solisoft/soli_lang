@@ -28,9 +28,9 @@
 
 ### Guides
 
-- **Scoped temporary directories.** `with_tempdir() do |dir| … end` cleans up native file batches after a return or an exception and preserves the original error. [Temporary files](https://soli.solisoft.net/docs/language/error-handling#section-defer).
+- **Application maintenance checks.** The offline grader now covers twelve tasks, including interrupted purges and revoked invitations. It rejects empty and comment-only submissions. [Agent evaluation](https://soli.solisoft.net/docs/development-tools/ai-evals#maintenance-pilot).
 
-- **Agent evaluation pilot.** Four offline controls exercise cleanup, lost commit responses, date ranges and delivery counts without changing historical scores. [Pilot methodology](https://soli.solisoft.net/docs/development-tools/ai-evals#maintenance-pilot).
+- **Scoped temporary directories.** `with_tempdir() do |dir| … end` cleans up native file batches after a return or an exception and preserves the original error. [Temporary files](https://soli.solisoft.net/docs/language/error-handling#section-defer).
 
 - **Bulk attachment removal.** The model guide explains how to resume cleanup when a worker stops after deleting a file but before acknowledging it. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
