@@ -1851,16 +1851,22 @@ impl Vm {
             _ => unreachable!(),
         };
         let block = self.stack.pop().expect("transaction block");
-        let _receiver = self.stack.pop().expect("transaction receiver");
+        let isolation = match &self.stack[receiver_idx+1..] {
+            [] => None,
+            [Value::String(level)] if matches!(level.as_str(),"read_committed"|"repeatable_read"|"serializable") => Some(level.clone()),
+            _ => return Err(RuntimeError::General {message:"transaction: expected one isolation level (read_committed, repeatable_read or serializable)".into(), span}),
+        };
+        self.stack.truncate(receiver_idx);
         let result = crate::interpreter::builtins::model::crud::with_model_transaction(
             &class_name,
+            isolation.as_ref().map(|s| s.as_str()),
             || self.invoke_callable(block.clone(), &[], span),
             |e| RuntimeError::General {
                 message: format!("transaction: failed to begin: {}", e),
                 span,
             },
             |e| RuntimeError::General {
-                message: format!("transaction: commit failed: {}", e),
+                message: format!("transaction: {}", e),
                 span,
             },
             |e| e,
@@ -3165,8 +3171,8 @@ impl Vm {
                     return Ok(());
                 }
                 if name == "transaction"
-                    && argc == 1
-                    && Self::is_callable_block(&self.stack[receiver_idx + 1])
+                    && argc >= 1
+                    && Self::is_callable_block(&self.stack[receiver_idx + argc])
                 {
                     let span = self.current_span();
                     return self.call_model_transaction_block(receiver_idx, span);

@@ -3679,6 +3679,13 @@ action.
 
 ## Transactions
 
+Use `Account.transaction("serializable") do … end` to choose isolation for the outer block. SoliDB defaults to `read_committed`. With `repeatable_read` or `serializable`, a concurrent change after a key read can cause a conflict at commit, even if the key was absent and another writer inserted it. This requires server support. An inner block joins its parent and cannot specify isolation. Without a block, a string is an SDBQL statement.
+
+A block returns its value after commit and rolls back if it throws. A failed commit may already have written data. On `COMMIT_OUTCOME_UNKNOWN`, reconcile the operation using its business identifier before retrying. Do not assume rollback or run success callbacks. A confirmed conflict is a rejection.
+
+The Rust HTTP client uses the selected database for begin, commit and rollback. Pass the level to `begin_transaction` and check `SoliDBError::is_commit_outcome_unknown()` on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.
+
+
 Execute multiple operations atomically within a database transaction:
 
 ### Using a Block (Recommended)

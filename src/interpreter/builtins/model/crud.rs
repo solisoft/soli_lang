@@ -352,6 +352,7 @@ pub(crate) fn without_durable_mark<T>(run: impl FnOnce() -> T) -> T {
 /// (`events::take_after_commit`): they may be closures of its engine.
 pub fn with_model_transaction<T, E>(
     class_name: &str,
+    isolation: Option<&str>,
     run: impl FnOnce() -> Result<T, E>,
     on_begin: impl FnOnce(String) -> E,
     on_commit: impl FnOnce(String) -> E,
@@ -361,9 +362,14 @@ pub fn with_model_transaction<T, E>(
     // transaction runs — this one, or one it joins.
     let _root = TransactionRootGuard::enter(class_name);
     if has_active_tx() {
+        if isolation.is_some() {
+            return Err(on_begin(
+                "cannot set isolation inside an active transaction".into(),
+            ));
+        }
         return run();
     }
-    super::registry::run_on_model_connection(class_name, || begin_transaction(None))
+    super::registry::run_on_model_connection(class_name, || begin_transaction(isolation))
         .map_err(on_begin)?;
     match run() {
         Ok(value) => match commit_transaction() {
@@ -492,6 +498,7 @@ pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String
             .get("tx_id")
             .or_else(|| json.get("id"))
             .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
             .ok_or_else(|| format!("No transaction id in response: {json}"))?
             .to_string();
 
@@ -539,16 +546,15 @@ fn commit_transaction_inner() -> Result<(), String> {
     // the tokio future). On any error the tx state is left for the block-form
     // runner's defensive `clear_current_tx`.
     let affected: Vec<String> = run_db_future(async move {
-        let client = crate::interpreter::builtins::http_class::db_http_client();
-        let response = send_with_db_auth_retry(|| client.request(reqwest::Method::POST, &url))
-            .await
-            .map_err(|e| format!("HTTP error: {}", e))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = crate::interpreter::builtins::http_class::read_capped_text_async(response)
-                .await
-                .unwrap_or_default();
-            return Err(format!("Commit transaction failed: {} - {}", status, body));
+        let client = crate::solidb_http::commit_client().map_err(|e| e.to_string())?;
+        let response =
+            send_with_db_auth_retry(|| client.request(reqwest::Method::POST, &url)).await;
+        if let Err(error) = crate::solidb_http::check_commit(&tx_id, response).await {
+            if error.is_commit_outcome_unknown() {
+                // A fallback engine must never replay a possibly committed handler.
+                DURABLE_COMMIT.with(|c| c.set(true));
+            }
+            return Err(error.to_string());
         }
 
         let affected = CURRENT_TX.with(|tx| {

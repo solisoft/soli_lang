@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 fn deserialize_msgpack(bytes: &[u8]) -> Result<Value, SoliDBError> {
-    rmp_serde::from_slice(bytes).map_err(|e| SoliDBError {
+    rmp_serde::from_slice(bytes).map_err(|e| SoliDBError::Request {
         message: format!("MessagePack deserialization error: {}", e),
     })
 }
@@ -41,13 +41,96 @@ pub struct SoliDBClient {
 }
 
 #[derive(Debug)]
-pub struct SoliDBError {
-    message: String,
+#[non_exhaustive]
+pub enum SoliDBError {
+    Request { message: String },
+    CommitUnknown { tx_id: String, detail: String },
+}
+
+impl SoliDBError {
+    pub fn is_commit_outcome_unknown(&self) -> bool {
+        matches!(self, Self::CommitUnknown { .. })
+    }
+}
+
+/// Never follow a redirect or automatically resend a commit on a new connection.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn commit_client() -> Result<reqwest::Client, SoliDBError> {
+    thread_local! {
+        static CLIENT: std::cell::OnceCell<reqwest::Client> = const { std::cell::OnceCell::new() };
+    }
+    CLIENT.with(|slot| {
+        if let Some(client) = slot.get() {
+            return Ok(client.clone());
+        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build()?;
+        Ok(slot.get_or_init(|| client).clone())
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn commit_client() -> Result<reqwest::Client, SoliDBError> {
+    Ok(crate::hooks::db_http_client())
+}
+
+/// A gateway or transport failure can arrive after the write became durable.
+pub async fn check_commit(
+    tx_id: &str,
+    result: Result<reqwest::Response, reqwest::Error>,
+) -> Result<(), SoliDBError> {
+    let unknown = |detail| SoliDBError::CommitUnknown {
+        tx_id: tx_id.to_owned(),
+        detail,
+    };
+    let response = result.map_err(|e| unknown(e.to_string()))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let mut bytes = Vec::new();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut response = response;
+        while let Ok(Some(chunk)) = response.chunk().await {
+            if bytes.len() + chunk.len() > 16384 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    if response.content_length().is_some_and(|len| len <= 16384) {
+        bytes.extend_from_slice(&response.bytes().await.unwrap_or_default());
+    }
+    let body = String::from_utf8_lossy(&bytes);
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let rejected = match json["commitOutcome"].as_str() {
+        Some(outcome) => {
+            outcome == "rejected" && json["localCommitted"] == false && json["id"] == tx_id
+        }
+        None => status.is_client_error() && status.as_u16() != 408,
+    };
+    if !rejected {
+        return Err(unknown(format!("{status} - {body}")));
+    }
+    Err(SoliDBError::Request {
+        message: format!("Commit transaction failed: {status} - {body}"),
+    })
 }
 
 impl std::fmt::Display for SoliDBError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.message)
+        match self {
+            Self::Request { message } => f.write_str(message),
+            Self::CommitUnknown { tx_id, detail } => write!(
+                f,
+                "COMMIT_OUTCOME_UNKNOWN {tx_id}: {detail}. Check durable state before retrying"
+            ),
+        }
     }
 }
 
@@ -55,7 +138,7 @@ impl std::error::Error for SoliDBError {}
 
 impl From<reqwest::Error> for SoliDBError {
     fn from(e: reqwest::Error) -> Self {
-        SoliDBError {
+        SoliDBError::Request {
             message: format!("HTTP error: {}", e),
         }
     }
@@ -80,7 +163,7 @@ impl From<reqwest::Error> for SoliDBError {
 /// refused outright — none is a valid collection, key or name.
 fn seg(value: &str) -> Result<String, SoliDBError> {
     if value.is_empty() || value == "." || value == ".." {
-        return Err(SoliDBError {
+        return Err(SoliDBError::Request {
             message: format!(
                 "invalid path segment {:?}: empty, \".\" and \"..\" are not valid names or keys",
                 value
@@ -143,9 +226,11 @@ impl SoliDBClient {
     }
 
     fn get_db(&self) -> Result<&str, SoliDBError> {
-        self.database.as_deref().ok_or_else(|| SoliDBError {
-            message: "No database specified".to_string(),
-        })
+        self.database
+            .as_deref()
+            .ok_or_else(|| SoliDBError::Request {
+                message: "No database specified".to_string(),
+            })
     }
 
     /// Attach the configured credentials to an outbound request.
@@ -198,7 +283,7 @@ impl SoliDBClient {
         }
 
         if let Some(b) = body {
-            let json_bytes = serde_json::to_vec(b).map_err(|e| SoliDBError {
+            let json_bytes = serde_json::to_vec(b).map_err(|e| SoliDBError::Request {
                 message: format!("Failed to serialize request body: {}", e),
             })?;
             request = request
@@ -213,7 +298,7 @@ impl SoliDBClient {
         // Holding a response body stream outside a tokio context causes
         // "there is no reactor running" panics with reqwest 0.12.
         block_on(async move {
-            let response = request.send().await.map_err(|e| SoliDBError {
+            let response = request.send().await.map_err(|e| SoliDBError::Request {
                 message: format!("HTTP request failed: {}", e),
             })?;
 
@@ -224,7 +309,7 @@ impl SoliDBClient {
                     .text()
                     .await
                     .unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(SoliDBError {
+                return Err(SoliDBError::Request {
                     message: format!("HTTP {} {}: {}", status, path_owned, error_text),
                 });
             }
@@ -236,7 +321,7 @@ impl SoliDBClient {
                 .unwrap_or("")
                 .to_string();
 
-            let bytes = response.bytes().await.map_err(|e| SoliDBError {
+            let bytes = response.bytes().await.map_err(|e| SoliDBError::Request {
                 message: format!("Failed to read response: {}", e),
             })?;
 
@@ -249,7 +334,7 @@ impl SoliDBClient {
                 if status == reqwest::StatusCode::NO_CONTENT {
                     return Ok(Value::Null);
                 }
-                return Err(SoliDBError {
+                return Err(SoliDBError::Request {
                     message: format!("Empty response for HTTP {} {}", method_clone, path_owned),
                 });
             }
@@ -259,7 +344,7 @@ impl SoliDBClient {
             } else {
                 // JSON fallback — use serde_json to parse into serde_json::Value
                 // (needed because SoliDB client returns serde_json::Value, not our Value)
-                serde_json::from_slice(&bytes).map_err(|e| SoliDBError {
+                serde_json::from_slice(&bytes).map_err(|e| SoliDBError::Request {
                     message: format!(
                         "Failed to parse response: {} - Body: {}",
                         e,
@@ -493,7 +578,7 @@ impl SoliDBClient {
         match self.request(reqwest::Method::GET, &path, None) {
             Ok(response) => Ok(Some(response)),
             // The document, not the collection: that one stays an error.
-            Err(e) if e.message.contains("DocumentNotFound") => Ok(None),
+            Err(e) if e.to_string().contains("DocumentNotFound") => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -543,7 +628,7 @@ impl SoliDBClient {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_')
         {
-            return Err(SoliDBError {
+            return Err(SoliDBError::Request {
                 message: format!("invalid collection name {collection:?}"),
             });
         }
@@ -623,17 +708,13 @@ impl SoliDBClient {
     }
 
     pub fn begin_transaction(&self, isolation_level: Option<&str>) -> Result<String, SoliDBError> {
-        let db = self.get_db()?;
-        let mut payload = serde_json::json!({
-            "database": db
-        });
-        if let Some(il) = isolation_level {
-            payload["isolation_level"] = serde_json::json!(il);
-        }
-        let response: Value = self.request(
+        let db = seg(self.get_db()?)?;
+        let response = self.request(
             reqwest::Method::POST,
-            "/_api/transaction/begin",
-            Some(&payload),
+            &format!("/_api/database/{db}/transaction/begin"),
+            Some(
+                &serde_json::json!({"isolationLevel":isolation_level.unwrap_or("read_committed")}),
+            ),
         )?;
         // See the note in `model::crud::begin_transaction`: the server calls
         // this field `id`, not `tx_id`.
@@ -641,26 +722,41 @@ impl SoliDBClient {
             .get("tx_id")
             .or_else(|| response.get("id"))
             .and_then(|t| t.as_str())
+            .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
-            .ok_or_else(|| SoliDBError {
+            .ok_or_else(|| SoliDBError::Request {
                 message: format!("No transaction id in response: {response}"),
             })
     }
 
     pub fn commit_transaction(&self, tx_id: &str) -> Result<(), SoliDBError> {
-        self.request(
-            reqwest::Method::POST,
-            "/_api/transaction/commit",
-            Some(&serde_json::json!({"tx_id": tx_id})),
-        )?;
-        Ok(())
+        let url = format!(
+            "{}/_api/database/{}/transaction/{}/commit",
+            self.base_url,
+            seg(self.get_db()?)?,
+            seg(tx_id)?
+        );
+        let mut request = self.apply_auth(commit_client()?.post(url));
+        if let Some(timeout) = crate::hooks::current_db_timeout() {
+            request = request.timeout(timeout);
+        }
+        let tx_id = tx_id.to_owned();
+        let result = block_on(async move { check_commit(&tx_id, request.send().await).await });
+        if !matches!(result, Err(SoliDBError::Request { .. })) {
+            crate::hooks::mark_durable_write();
+        }
+        result
     }
 
     pub fn rollback_transaction(&self, tx_id: &str) -> Result<(), SoliDBError> {
         self.request(
             reqwest::Method::POST,
-            "/_api/transaction/rollback",
-            Some(&serde_json::json!({"tx_id": tx_id})),
+            &format!(
+                "/_api/database/{}/transaction/{}/rollback",
+                seg(self.get_db()?)?,
+                seg(tx_id)?
+            ),
+            None,
         )?;
         Ok(())
     }
@@ -980,7 +1076,7 @@ impl SoliDBClient {
             let part = reqwest::multipart::Part::bytes(data_owned)
                 .file_name(filename)
                 .mime_str(&content_type)
-                .map_err(|e| SoliDBError {
+                .map_err(|e| SoliDBError::Request {
                     message: format!("Invalid content type: {}", e),
                 })?;
             let form = reqwest::multipart::Form::new().part("file", part);
@@ -995,7 +1091,7 @@ impl SoliDBClient {
             }
             request = request.header("Accept", "application/json");
 
-            let response = request.send().await.map_err(|e| SoliDBError {
+            let response = request.send().await.map_err(|e| SoliDBError::Request {
                 message: format!("HTTP request failed: {}", e),
             })?;
 
@@ -1005,19 +1101,19 @@ impl SoliDBClient {
                     .text()
                     .await
                     .unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(SoliDBError {
+                return Err(SoliDBError::Request {
                     message: format!("HTTP {} {}: {}", status, url, error_text),
                 });
             }
 
-            let doc: Value = response.json().await.map_err(|e| SoliDBError {
+            let doc: Value = response.json().await.map_err(|e| SoliDBError::Request {
                 message: format!("Failed to parse upload response: {}", e),
             })?;
 
             doc.get("_key")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string())
-                .ok_or_else(|| SoliDBError {
+                .ok_or_else(|| SoliDBError::Request {
                     message: "Blob upload response missing _key".to_string(),
                 })
         })
@@ -1049,7 +1145,7 @@ impl SoliDBClient {
                 request = request.basic_auth(u, Some(p));
             }
 
-            let response = request.send().await.map_err(|e| SoliDBError {
+            let response = request.send().await.map_err(|e| SoliDBError::Request {
                 message: format!("HTTP request failed: {}", e),
             })?;
 
@@ -1059,12 +1155,12 @@ impl SoliDBClient {
                     .text()
                     .await
                     .unwrap_or_else(|_| "Unknown error".to_string());
-                return Err(SoliDBError {
+                return Err(SoliDBError::Request {
                     message: format!("HTTP {} {}: {}", status, url, error_text),
                 });
             }
 
-            let bytes = response.bytes().await.map_err(|e| SoliDBError {
+            let bytes = response.bytes().await.map_err(|e| SoliDBError::Request {
                 message: format!("Failed to read blob bytes: {}", e),
             })?;
             Ok(bytes.to_vec())

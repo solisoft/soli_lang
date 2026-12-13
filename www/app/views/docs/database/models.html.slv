@@ -25,6 +25,11 @@
             equivalent named rather than silently dropping the raw half. See
             <a href="/docs/database/multi-database" class="text-amber-400 hover:underline">Multiple Databases</a>.</p>
     </div>
+    <h2 id="transactions" class="text-2xl font-bold text-white mb-6">Transactions</h2>
+    <p class="text-gray-300 mb-4">Use <code class="text-cyan-400">Account.transaction("serializable") do … end</code> to choose isolation for the outer block. SoliDB defaults to <code class="text-cyan-400">read_committed</code>. With <code class="text-cyan-400">repeatable_read</code> or <code class="text-cyan-400">serializable</code>, a concurrent change after a key read can cause a conflict at commit, even if the key was absent and another writer inserted it. This requires server support. An inner block joins its parent and cannot specify isolation. Without a block, a string is an SDBQL statement.</p>
+    <p class="text-gray-300 mb-4">A block returns its value after commit and rolls back if it throws. A failed commit may already have written data. On <code class="text-cyan-400">COMMIT_OUTCOME_UNKNOWN</code>, reconcile the operation using its business identifier before retrying. Do not assume rollback or run success callbacks. A confirmed conflict is a rejection.</p>
+    <p class="text-gray-300 mb-4">The Rust HTTP client uses the selected database for begin, commit and rollback. Pass the level to <code class="text-cyan-400">begin_transaction</code> and check <code class="text-cyan-400">SoliDBError::is_commit_outcome_unknown()</code> on commit errors. A server may explicitly confirm rejection. A lost response or an unexplained HTTP 504 leaves the outcome unknown.</p>
+
     <h2 class="text-2xl font-bold text-white mb-6">A save writes what changed</h2>
     <p class="text-gray-400 mb-8">
         <code>save</code> / <code>update</code> on a record that was loaded write the fields it changed since

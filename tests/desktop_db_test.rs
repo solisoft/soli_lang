@@ -154,3 +154,93 @@ fn orphan_helper_holds_a_database_open() {
     std::thread::sleep(Duration::from_secs(60));
     drop(handle);
 }
+
+#[test]
+fn transaction_routes_on_private_server() -> Result<(), Box<dyn std::error::Error>> {
+    let Some(binary) = find_solidb() else {
+        solilang::platform::test_skip::skip(
+            "solidb-binary",
+            "none found (SOLI_TEST_SOLIDB names one)",
+        );
+        return Ok(());
+    };
+    solilang::install_runtime_hooks();
+    let root = tempfile::tempdir()?;
+    let mut handle = db::start(&DbOptions::new(
+        binary,
+        root.path().join("db"),
+        root.path().join("state"),
+    ))?;
+    let mut client = solilang::solidb_http::SoliDBClient::connect(&handle.host_url())?
+        .with_basic_auth(&handle.credentials.username, &handle.credentials.password);
+    client.create_database("transactions")?;
+    client.set_database("transactions");
+    for level in [None, Some("repeatable_read"), Some("serializable")] {
+        client.commit_transaction(&client.begin_transaction(level)?)?;
+        client.rollback_transaction(&client.begin_transaction(level)?)?;
+    }
+    assert!(client.begin_transaction(Some("invalid")).is_err());
+    handle.shutdown(Duration::from_secs(3));
+    Ok(())
+}
+
+#[test]
+fn transaction_commit_classifies_failure_without_replay() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::io::{BufRead, BufReader, Write};
+    solilang::install_runtime_hooks();
+    for (status, body, unknown) in [
+        (409, "conflict", false),
+        (504, "timeout", true),
+        (
+            503,
+            r#"{"id":"tx:7","commitOutcome":"rejected","localCommitted":false}"#,
+            false,
+        ),
+        (
+            409,
+            r#"{"id":"tx:7","commitOutcome":"unknown","localCommitted":true}"#,
+            true,
+        ),
+        (0, "", true),
+    ] {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let peer = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = listener.accept()?;
+            let mut reader = BufReader::new(&socket);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            assert_eq!(
+                line,
+                "POST /_api/database/demo/transaction/tx%3A7/commit HTTP/1.1\r\n"
+            );
+            while !line.trim().is_empty() {
+                line.clear();
+                reader.read_line(&mut line)?;
+            }
+            if status == 0 {
+                std::thread::sleep(Duration::from_millis(300));
+            } else {
+                write!(socket,"HTTP/1.1 {status} Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len())?;
+            }
+            listener.set_nonblocking(true)?;
+            assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+            Ok(())
+        });
+        let mut client = solilang::solidb_http::SoliDBClient::connect(&format!("http://{addr}"))?;
+        client.set_database("demo");
+        let _timeout = solilang::interpreter::builtins::model::crud::scoped_db_timeout(Some(0.15));
+        let error = client
+            .commit_transaction("tx:7")
+            .err()
+            .ok_or("commit unexpectedly succeeded")?;
+        peer.join().map_err(|_| "mock failed")??;
+        assert_eq!(error.is_commit_outcome_unknown(), unknown, "{error}");
+        assert_eq!(
+            error.to_string().contains("COMMIT_OUTCOME_UNKNOWN"),
+            unknown
+        );
+    }
+    Ok(())
+}

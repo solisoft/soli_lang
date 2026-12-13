@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Database
+
+- **Block isolation.** Use `Account.transaction("serializable") do` or `"repeatable_read"` to detect conflicting key changes on SoliDB. The default remains `read_committed`. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+
+- **Uncertain commits.** A timeout or gateway failure can follow a local write. Soli reports `COMMIT_OUTCOME_UNKNOWN` and avoids replaying the handler. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+
+- **SoliDB HTTP transactions.** The Rust client now begins, commits and rolls back on the selected database and sends the requested isolation level. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+
 ### Views
 
 - **Attribute escaping.** In a quoted attribute, `<%= attr(value) %>` now escapes once. An apostrophe displays as an apostrophe instead of the literal text `&#x27;`. `soli lint` accepts this form. [Attribute values](https://soli.solisoft.net/docs/core-concepts/views#attr).

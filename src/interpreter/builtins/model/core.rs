@@ -112,7 +112,7 @@ type TransactionOp = fn(&str, &[Value]) -> Result<Value, String>;
 fn commit_transaction_handle() -> Result<Value, String> {
     if let Err(e) = super::crud::commit_transaction() {
         super::crud::clear_current_tx();
-        return Err(format!("transaction: commit failed: {e}"));
+        return Err(format!("transaction: {e}"));
     }
     crate::interpreter::events::after_outermost_commit().map_err(|e| e.to_string())?;
     Ok(Value::Bool(true))

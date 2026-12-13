@@ -93,6 +93,64 @@ describe("Model.transaction") do
   end
 
   describe("block form") do
+    test("detects an external change after a present or missing key read at stronger isolation") do
+      other = Solidb(getenv("SOLIDB_HOST") || "http://localhost:6745", db_name())
+      username = getenv("SOLIDB_USERNAME")
+      other.auth(username, getenv("SOLIDB_PASSWORD")) if username.present?
+      for level in ["repeatable_read", "serializable"]
+        for mode in ["missing", "existing"]
+          key = "#{level}_#{mode}"
+          other.insert("tx_accounts", key, {"name": "old"}) if mode == "existing"
+          assert_raises("409") do
+            TxAccount.transaction(level) do
+              if mode == "existing"
+                assert_eq(TxAccount.find(key).name, "old")
+                other.update("tx_accounts", key, {"name": "changed"})
+              else
+                missing = TxAccount.find(key) rescue nil
+                assert_eq(missing, nil)
+                other.insert("tx_accounts", key, {"name": "inserted"})
+              end
+              TxAccount.create({"name": "marker"})
+            end
+          end
+          assert(!account_names().includes?("marker"))
+        end
+      end
+    end
+
+    test("defaults to read_committed and accepts it explicitly") do
+      other = Solidb(getenv("SOLIDB_HOST") || "http://localhost:6745", db_name())
+      username = getenv("SOLIDB_USERNAME")
+      other.auth(username, getenv("SOLIDB_PASSWORD")) if username.present?
+      TxAccount.transaction do
+        missing = TxAccount.find("initially_absent") rescue nil
+        assert_eq(missing, nil)
+        other.insert("tx_accounts", "initially_absent", {"name": "external"})
+        TxAccount.create({"name": "marker"})
+      end
+      result = TxAccount.transaction("read_committed") do
+        TxAccount.find("initially_absent").name
+      end
+      assert_eq(result, "external")
+      assert(account_names().includes?("marker"))
+    end
+
+    test("rejects invalid and nested isolation before running the block") do
+      assert_raises("isolation level") do
+        TxAccount.transaction("typo") do
+          throw "unexpected block"
+        end
+      end
+      assert_raises("cannot set isolation") do
+        TxAccount.transaction do
+          TxAccount.transaction("serializable") do
+            throw "unexpected block"
+          end
+        end
+      end
+    end
+
     test("commits every write when the block completes normally") do
       TxAccount.transaction do
         TxAccount.create({"name": "alice", "balance": 100})
