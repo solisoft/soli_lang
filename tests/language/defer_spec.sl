@@ -161,3 +161,30 @@ describe("defer across a batch") do
     assert_not(file_exists(path))
   end
 end
+
+describe("with_tempdir") do
+  test("keeps a private directory alive until the outer block returns") do
+    path = with_tempdir() do |dir|
+      File.write("#{dir}/piece", "first")
+      with_tempdir() do |nested|
+        assert_ne(dir, nested)
+        assert_eq(File.read("#{dir}/piece"), "first")
+      end
+      dir
+    end
+    assert_not(file_exists(path))
+  end
+
+  test("cleans up before propagating a failed second read") do
+    paths = []
+    assert_raises("second read failed") do
+      with_tempdir() do |dir|
+        paths.push("#{dir}/piece")
+        File.write(paths[0], "first")
+        throw "second read failed"
+      end
+    end
+    assert_eq(paths.length, 1)
+    assert_not(file_exists(paths[0]))
+  end
+end

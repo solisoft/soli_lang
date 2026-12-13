@@ -1142,6 +1142,8 @@ end
 
 ### Deferred cleanup
 
+For native file batches use `with_tempdir() do |dir| … end`. The block receives a private directory under the filesystem jail when active, or in system temporary storage otherwise. Finish rendering and return the output bytes inside the block. The directory and its contents disappear before the result reaches the caller. A cleanup failure raises on success. If the block already threw, the original error survives and cleanup failure goes to stderr. A crash or forced process termination can still leave files.
+
 For a batch of temporary files, declare `paths = []` and register one `defer do … end` in the rendering function before calling `files.each`. Record each private path before writing. A defer inside the lambda runs as that invocation ends, too early for the renderer. In the outer cleanup loop catch and report each deletion error separately so later paths are tried and the original read error survives. An uncaught cleanup error replaces it. A process crash requires separate recovery.
 
 Write `defer file.close` immediately after acquiring a resource. Soli registers the action when execution reaches that statement. It evaluates the whole call, including its arguments, at function exit. Captured variables can change in the meantime.

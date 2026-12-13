@@ -1362,6 +1362,14 @@ impl Vm {
 
         match native.vm_special {
             NativeSpecial::Grouped => return self.call_grouped_block(args, span),
+            NativeSpecial::WithTempdir => {
+                let result =
+                    crate::interpreter::builtins::file::with_tempdir(args, span, |block, path| {
+                        self.invoke_callable(block, &[path], span)
+                    })?;
+                self.push(result);
+                return Ok(());
+            }
             NativeSpecial::WithTransaction => return self.call_with_transaction_block(args, span),
             NativeSpecial::AfterCommit => return self.call_after_commit_block(args, span),
             NativeSpecial::WithTenant => return self.call_with_tenant_block(args, span),
@@ -4975,6 +4983,7 @@ result = [a, out, b, len("xyz")]
     fn intercepted_natives_are_tagged_once_and_still_intercepted() {
         for (name, tag) in [
             ("grouped", NativeSpecial::Grouped),
+            ("with_tempdir", NativeSpecial::WithTempdir),
             ("with_transaction", NativeSpecial::WithTransaction),
             ("after_commit", NativeSpecial::AfterCommit),
             ("with_tenant", NativeSpecial::WithTenant),

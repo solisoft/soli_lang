@@ -351,7 +351,65 @@ where
 }
 
 /// Register all file I/O built-in functions.
+/// Keep the guard outside the callback so both engines clean up on every exit.
+pub(crate) fn with_tempdir(
+    mut args: Vec<Value>,
+    span: crate::span::Span,
+    invoke: impl FnOnce(Value, Value) -> Result<Value, crate::error::RuntimeError>,
+) -> Result<Value, crate::error::RuntimeError> {
+    use crate::error::RuntimeError;
+    let Some(block @ (Value::Function(_) | Value::NativeFunction(_) | Value::VmClosure(_))) =
+        args.pop()
+    else {
+        return Err(RuntimeError::new("with_tempdir expects a block", span));
+    };
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (block, invoke);
+        Err(RuntimeError::new(
+            "with_tempdir requires a native filesystem",
+            span,
+        ))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix(".soli-temp-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            builder.permissions(fs::Permissions::from_mode(0o700));
+        }
+        let dir = match current_jail() {
+            Some(root) => builder.tempdir_in(root),
+            None => builder.tempdir(),
+        }
+        .map_err(|e| RuntimeError::new(format!("with_tempdir: create failed: {e}"), span))?;
+        let path = dir
+            .path()
+            .to_str()
+            .ok_or_else(|| RuntimeError::new("with_tempdir requires a UTF-8 path", span))?;
+        let result = invoke(block, Value::String(path.to_owned().into()));
+        if let Err(error) = dir.close() {
+            if result.is_ok() {
+                return Err(RuntimeError::new(
+                    format!("with_tempdir: cleanup failed: {error}"),
+                    span,
+                ));
+            }
+            eprintln!("with_tempdir: cleanup also failed: {error}");
+        }
+        result
+    }
+}
+
 pub fn register_file_builtins(env: &mut Environment) {
+    env.define(
+        "with_tempdir".to_owned(),
+        Value::NativeFunction(NativeFunction::new("with_tempdir", Some(1), |_| {
+            Err("with_tempdir expects a block".into())
+        })),
+    );
     define_standalone_file_builtins(env, JAILED);
     register_file_class(env, "File", JAILED);
     register_file_class(env, "Trusted", TRUSTED);

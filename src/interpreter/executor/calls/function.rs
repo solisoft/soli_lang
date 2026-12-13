@@ -1199,6 +1199,13 @@ impl Interpreter {
                         return Err(RuntimeError::wrong_arity(arity, arguments.len(), span));
                     }
                 }
+                if native.vm_special == crate::interpreter::value::NativeSpecial::WithTempdir {
+                    return crate::interpreter::builtins::file::with_tempdir(
+                        arguments,
+                        span,
+                        |block, path| self.call_value(block, vec![path], span),
+                    );
+                }
                 // `node.add("x", fn(c) { … })` / `Xml.build("r", &blk)`.
                 if crate::interpreter::builtins::xml::block::takes_block(&native.name) {
                     return self.call_xml_block_native(&native, arguments, span);

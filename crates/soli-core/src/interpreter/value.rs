@@ -1872,6 +1872,7 @@ pub struct NativeFunctionInner {
 pub enum NativeSpecial {
     None,
     Grouped,
+    WithTempdir,
     WithTransaction,
     AfterCommit,
     WithTenant,
@@ -1912,6 +1913,7 @@ impl NativeSpecial {
     pub fn of(name: &str) -> Self {
         match name {
             "grouped" => Self::Grouped,
+            "with_tempdir" => Self::WithTempdir,
             "with_transaction" => Self::WithTransaction,
             "after_commit" => Self::AfterCommit,
             "with_tenant" => Self::WithTenant,

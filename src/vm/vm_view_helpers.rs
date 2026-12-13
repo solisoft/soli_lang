@@ -36,6 +36,7 @@ const INTERCEPTED_CALLS: &[&str] = &[
     "respond_to",
     "render_json",
     "grouped",
+    "with_tempdir",
     "with_transaction",
     "after_commit",
     "with_tenant",

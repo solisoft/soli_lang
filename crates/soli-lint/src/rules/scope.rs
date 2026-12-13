@@ -87,6 +87,7 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "after_each",
     "before_all",
     "after_all",
+    "with_tempdir",
     "with_transaction",
     "assert_raises",
     "requires_solidb",
