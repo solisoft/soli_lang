@@ -1172,6 +1172,8 @@ Soli evaluates the return value first, then runs the actions in reverse registra
 
 Soli provides `try`/`catch`/`finally` for exception handling, using `end`-delimited blocks (just like `if`, `while`, and `for`). Ruby-style aliases are supported: `begin` for `try`, `rescue` for `catch`, and `ensure` for `finally`. The aliases are interchangeable with the canonical keywords; `soli fmt` normalizes them to `try`/`catch`/`finally`.
 
+On return from a `try` or `catch`, its `finally` runs once. If cleanup throws, the exception supersedes the pending return and goes to the nearest enclosing handler. The same block cannot catch its own cleanup error.
+
 ```soli
 # Basic try/catch
 try

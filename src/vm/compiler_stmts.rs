@@ -609,25 +609,13 @@ impl Compiler {
     /// While emitting block *i*, only the blocks outside it stay pending, so a
     /// `return` inside a `finally` runs the outer ones and not itself.
     pub(crate) fn emit_pending_finallys(&mut self, line: usize) -> CompileResult<()> {
+        // A finally can throw before Op::Return truncates the handler stack.
+        // Leave each try before running its cleanup, just like break/next.
+        self.unwind_trys_to(0, line)?;
         if let Some(slot) = self.defer_slot {
-            // A cleanup error must escape the returning function, not enter a
-            // catch surrounding the return or restart the function's handler.
-            self.unwind_trys_to(0, line)?;
+            // Remove the function-wide handler before the first deferred call.
             self.emit(Op::PopHandler, line);
             self.emit_deferred_actions(slot, line);
-            return Ok(());
-        }
-        // `Op::Return` truncates the handler stack by frame depth, so unlike
-        // `break` this only has to run the blocks, not pop handlers.
-        let frames = self.try_stack.clone();
-        for (i, frame) in frames.iter().enumerate().rev() {
-            if let Some(body) = frame.finally.clone() {
-                let outer = self.try_stack[..i].to_vec();
-                let saved = std::mem::replace(&mut self.try_stack, outer);
-                let result = self.compile_stmt(&body);
-                self.try_stack = saved;
-                result?;
-            }
         }
         Ok(())
     }

@@ -188,3 +188,45 @@ describe("with_tempdir") do
     assert_not(file_exists(paths[0]))
   end
 end
+
+def _return_through_finally(events, from_catch)
+  try
+    try
+      throw "body" if from_catch
+      return 1
+    catch error
+      events.push(error)
+      return 2
+    finally
+      events.push("cleanup")
+      throw "cleanup failed"
+    end
+  catch error
+    events.push(error)
+  finally
+    events.push("outer")
+  end
+end
+
+describe("return through a throwing finally") do
+  test("bypasses its own catch and runs once") do
+    events = []
+    _return_through_finally(events, false)
+    assert_eq(events, [
+      "cleanup",
+      "cleanup failed",
+      "outer"
+    ])
+  end
+
+  test("leaves the catch handler before cleanup") do
+    events = []
+    _return_through_finally(events, true)
+    assert_eq(events, [
+      "body",
+      "cleanup",
+      "cleanup failed",
+      "outer"
+    ])
+  end
+end

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Language
+
+- **Cleanup on return.** A throwing `finally` now runs once when leaving a `try` or `catch` by return. Only an enclosing handler can catch its error. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).
+
 ### Database
 
 - **SoliDB 3.8 compatibility.** The ORM sends only the isolation level in a transaction begin request. The database is already in the URL. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
