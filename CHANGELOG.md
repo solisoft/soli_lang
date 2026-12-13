@@ -10,7 +10,7 @@
 
 ### Database
 
-- **Commit recovery.** CI now checks persisted orders, callbacks and idempotent notification delivery across two SoliDB restarts after a lost commit reply. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
+- **Commit recovery.** A dedicated CI job checks persisted orders, callbacks and idempotent notification delivery across two SoliDB restarts after a lost commit reply. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
 - **SoliKV regression coverage.** CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).
 

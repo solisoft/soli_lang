@@ -14,7 +14,7 @@ import threading
 import time
 
 HOST = "127.0.0.1"
-FIXTURE = Path(__file__).resolve().parents[1] / "tests/fixtures/transaction_recovery.sl"
+FIXTURE = Path(__file__).resolve().parent / "fixtures/transaction_recovery.sl"
 
 
 class Gateway(BaseHTTPRequestHandler):
@@ -85,7 +85,7 @@ def run(soli, work, gateway):
         gateway.commits = []
         gateway.lose_reply = phase == "write"
         with database(work, password, gateway.db_port):
-            result = subprocess.run([soli, FIXTURE], cwd=work, env=dict(env, PHASE=phase),
+            result = subprocess.run([soli, FIXTURE], cwd=work, env=dict(env, SOLI_TEST_RECOVERY_PHASE=phase),
                                     timeout=45, text=True, stdout=subprocess.PIPE, check=True)
             commits = gateway.commits
             print(phase, result.stdout.strip(), commits)

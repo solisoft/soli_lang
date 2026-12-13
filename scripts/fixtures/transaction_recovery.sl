@@ -1,4 +1,8 @@
 # Used only by scripts/test_transaction_recovery.py with an empty database.
+unless ["write", "recover", "ack"].contains(getenv("SOLI_TEST_RECOVERY_PHASE"))
+  throw "run via scripts/test_transaction_recovery.py"
+end
+
 class RecoveryOrder < Model
   validates("number", {"presence": true})
 end
@@ -26,7 +30,7 @@ def verify_state
   throw "unexpected callbacks" unless File.read("callbacks") == "control"
 end
 
-if getenv("PHASE") == "write"
+if getenv("SOLI_TEST_RECOVERY_PHASE") == "write"
   RecoveryOrder.create({"number": "seed"})
   RecoveryNotice.create({"number": "seed"})
   RecoveryKey.create({"value": "seed"})
@@ -86,7 +90,7 @@ else
     File.write(id, "received")
     File.append("deliveries", id)
   end
-  if getenv("PHASE") == "ack"
+  if getenv("SOLI_TEST_RECOVERY_PHASE") == "ack"
     notice = RecoveryNotice.all()[0]
     notice.acked = true
     throw "acknowledgement failed" unless notice.save
