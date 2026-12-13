@@ -10,6 +10,10 @@
 
 - **SoliDB HTTP transactions.** The Rust client now begins, commits and rolls back on the selected database and sends the requested isolation level. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
+### CLI
+
+- **Build identity.** Use `soli --version --verbose` to compare revisions, source hashes and build settings, including on Git-less builds. [Build identity](https://soli.solisoft.net/docs/getting-started/installation#build-identity).
+
 ### Views
 
 - **Attribute escaping.** In a quoted attribute, `<%= attr(value) %>` now escapes once. An apostrophe displays as an apostrophe instead of the literal text `&#x27;`. `soli lint` accepts this form. [Attribute values](https://soli.solisoft.net/docs/core-concepts/views#attr).

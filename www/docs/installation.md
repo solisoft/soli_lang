@@ -257,6 +257,12 @@ you prefer the official `--watch` incremental mode, install the CLI yourself at
 cargo build --profile dist --locked
 ```
 
+## Build identity
+
+Run `soli --version --verbose` when two binaries with the same version behave differently. Compare the commit, tracked tree state, source SHA-256, Cargo profile, optimization, debug setting, target and features. Plain `soli --version` keeps its single line.
+
+Before a Git-less build, run `bash scripts/stamp-build.sh > /path/to/copy/.soli-build-info` in the checkout for each new copy, or set `SOLI_BUILD_COMMIT` and `SOLI_BUILD_DIRTY` (true or false) for Cargo. Without provenance, the revision and tree show `unknown`. The digest still covers workspace Rust sources, manifests and lockfile. It does not identify embedded assets or the binary itself.
+
 ## Verifying Installation
 
 Create a test file:

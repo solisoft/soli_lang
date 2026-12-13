@@ -913,6 +913,7 @@ pub fn print_usage() {
     eprintln!(
         "  update [name]      Update a dependency (soli update = self-update to latest release; soli update 3.2.0 = that release)"
     );
+    eprintln!("  --version --verbose  Show build revision, source digest and compiler settings");
     eprintln!("  which                Show which soli version runs here, and why");
     eprintln!(
         "  update docs [folder]  Rewrite agent guides + docs/ from this soli binary's templates"
@@ -4038,6 +4039,22 @@ pub fn parse_args() -> Options {
             }
             "--version" | "-v" => {
                 println!("Soli {}", VERSION);
+                if args.get(i + 1).is_some_and(|s| s == "--verbose") {
+                    println!(
+                        "commit: {}\ntree: {}\nsource-sha256: {}",
+                        env!("SOLI_REVISION"),
+                        env!("SOLI_TREE"),
+                        env!("SOLI_SOURCE_SHA256")
+                    );
+                    println!(
+                        "profile: {} (opt-level {}, debug {})\ntarget: {}\nfeatures: {}",
+                        env!("SOLI_PROFILE"),
+                        env!("SOLI_OPT_LEVEL"),
+                        env!("SOLI_DEBUG"),
+                        env!("SOLI_TARGET"),
+                        env!("SOLI_FEATURES")
+                    );
+                }
                 process::exit(0);
             }
             "-e" => {
