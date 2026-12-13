@@ -133,14 +133,7 @@ jobs:
       - name: Start SoliDB (native driver test and specs)
         run: scripts/ci/start_solidb.sh
 
-      # SoliKV for the KV and Cache specs: the real server, not a stand-in.
-      # Redis backed them until a SoliKV binary was published, and the
-      # stand-in hid exactly what its own caveat warned about — SoliKV 0.4.3
-      # answers SINTER/SUNION/SDIFF/SMOVE differently and lacks RPOPLPUSH and
-      # SMISMEMBER, which Redis passed; it also has no TOUCH, loses the value on
-      # RENAME and drops a key's TTL on APPEND. Those specs are `pending` with the
-      # reason, so the day SoliKV catches up they say so. On 6380, the
-      # client's default, which the job env already names.
+      # SoliKV 0.5.0 covers rename, TTL and collection operations on the real server.
       - name: Start SoliKV (KV and Cache specs)
         run: scripts/ci/start_solikv.sh
 
@@ -207,7 +200,7 @@ jobs:
           set -o pipefail
           # The specs that run scripts look for soli on PATH.
           export PATH="$PWD/target/debug:$PATH"
-          cargo run --locked -- test --strict --max-pending 42 2>&1 | tee /tmp/specs.log
+          cargo run --locked -- test --strict --max-pending 30 2>&1 | tee /tmp/specs.log
           scripts/test_floor.sh specs /tmp/specs.log
 
       - name: Checker, formatter and offline grading controls

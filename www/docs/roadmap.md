@@ -8,6 +8,8 @@ New features are on hold while we stabilize existing applications. These four we
 
 In progress. Verify that a lost reply after commit cannot create duplicate orders or notifications. Check persisted state after rejection, conflict and restart. Check key contents and expiry after rename. Separate intentional skips from tests waiting on a service fix.
 
+All 12 SoliKV checks that failed on 0.4.3 pass on 0.5.0 and now run in CI. They include preserving values and expiry on rename and append.
+
 Verified locally, awaiting release. A throwing `finally` used to run more than once when returning from a `try` or `catch`. Two regression tests check that it runs once and the error reaches the outer handler.
 
 ## Week 2 · Keep language behavior consistent

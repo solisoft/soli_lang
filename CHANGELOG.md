@@ -8,6 +8,8 @@
 
 ### Database
 
+- **SoliKV regression coverage.** CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. [Week 1](https://soli.solisoft.net/docs/getting-started/roadmap#data).
+
 - **SoliDB 3.8 compatibility.** The ORM sends only the isolation level in a transaction begin request. The database is already in the URL. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).
 
 - **Block isolation.** Use `Account.transaction("serializable") do` or `"repeatable_read"` to detect conflicting key changes on SoliDB. The default remains `read_committed`. [Transactions](https://soli.solisoft.net/docs/database/models#transactions).

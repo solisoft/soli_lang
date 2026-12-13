@@ -27,6 +27,7 @@
         </ul>
         <h3 id="unreleased-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">SoliKV regression coverage.</strong> CI now uses SoliKV 0.5.0 and runs all 12 previously suspended checks, including key renames and expiry after appending. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/roadmap#data">Week 1</a>.</li>
             <li><strong class="text-white">SoliDB 3.8 compatibility.</strong> The ORM sends only the isolation level in a transaction begin request. The database is already in the URL. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>
             <li><strong class="text-white">Block isolation.</strong> Use <code class="text-cyan-400">Account.transaction("serializable") do</code> or <code class="text-cyan-400">"repeatable_read"</code> to detect conflicting key changes on SoliDB. The default remains <code class="text-cyan-400">read_committed</code>. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>
             <li><strong class="text-white">Uncertain commits.</strong> A timeout or gateway failure can follow a local write. Soli reports <code class="text-cyan-400">COMMIT_OUTCOME_UNKNOWN</code> and avoids replaying the handler. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>

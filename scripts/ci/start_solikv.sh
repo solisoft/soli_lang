@@ -2,8 +2,8 @@
 # Start the SoliKV the KV and Cache specs need, on 127.0.0.1:6380 (the client's
 # default), and wait until it answers.
 set -euo pipefail
-version=v0.4.3
-sha256=80f366c26c007458b83d116f50b39ddd44a5b368960e82dbf44abbfb97837870
+version=v0.5.0
+sha256=034fdc057818dd21ae8c016b43209663bc5875712db645a50f1170222d7a2728
 
 curl -fsSL -o /tmp/solikv.tgz "https://github.com/solisoft/kv/releases/download/$version/solikv-linux-amd64.tar.gz"
 echo "$sha256  /tmp/solikv.tgz" | sha256sum -c -

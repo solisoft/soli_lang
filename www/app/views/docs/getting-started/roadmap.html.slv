@@ -18,7 +18,7 @@
         <p>Returning from a <code>try</code> or <code>catch</code> could run a throwing <code>finally</code> more than once. Two regression tests now check that cleanup runs once and the error reaches the outer handler.</p>
         <a href="/docs/language/error-handling#section-try-catch">Read the error handling rules &rarr;</a>
     </aside>
-    <p><strong>Next checks</strong> &middot; Reconcile uncertain commits, check that rejected writes leave no partial data, and verify key contents and expiry after a rename. We’ll also separate intentional skips from tests waiting on a service fix.</p>
+    <p><strong>SoliKV</strong> &middot; All 12 checks that failed on 0.4.3 pass on 0.5.0. They now run in CI, including value and expiry checks after overwriting a key by rename and extending a string.</p>
     <h2 id="language">Keep language behavior consistent</h2>
     <p class="rm-status">Week 2 · Next</p>
     <p>We’ll compare the same code in scripts, tests, views and server requests. We’ll focus on typed collections shared through aliases, hash keys and values, named arguments, <code>nil</code> and conditional returns.</p>

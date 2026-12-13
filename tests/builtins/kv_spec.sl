@@ -220,17 +220,18 @@ describe("KV") do
     end
 
     test("rename moves the value to the new key") do
-      pending("SoliKV 0.4.3 RENAME answers OK and loses the value — the client sends the right command")
       source = kv_key("rename:src")
       dest = kv_key("rename:dst")
-      KV.set(source, "moved")
+      KV.set(dest, "old")
+      KV.set(source, "moved", 100)
       KV.rename(source, dest)
       assert_eq(KV.get(dest), "moved")
+      assert_gt(KV.ttl(dest), 90)
+      assert(KV.ttl(dest) <= 100)
       assert_not(KV.exists(source))
     end
 
     test("touch counts the keys that exist") do
-      pending("SoliKV 0.4.3 has no TOUCH — the client sends the right command")
       first = kv_key("touch:a")
       second = kv_key("touch:b")
       KV.set(first, "1")
@@ -363,7 +364,6 @@ describe("KV") do
     end
 
     test("rpoplpush moves the last element of source onto dest") do
-      pending("SoliKV 0.4.3 has no RPOPLPUSH — the client sends the right command")
       source = kv_key("rpl:src")
       dest = kv_key("rpl:dst")
       KV.rpush(source, "a", "b", "c")
@@ -441,7 +441,6 @@ describe("KV") do
     end
 
     test("sinter returns members present in all sets") do
-      pending("SoliKV 0.4.3 SINTER only reads the first key — the client sends the right command")
       first = kv_key("sinter:a")
       second = kv_key("sinter:b")
       KV.sadd(first, "1", "2", "3")
@@ -450,7 +449,6 @@ describe("KV") do
     end
 
     test("sunion returns members from all sets") do
-      pending("SoliKV 0.4.3 SUNION only reads the first key — the client sends the right command")
       first = kv_key("sunion:a")
       second = kv_key("sunion:b")
       KV.sadd(first, "1", "2")
@@ -459,7 +457,6 @@ describe("KV") do
     end
 
     test("sdiff returns members in the first set only") do
-      pending("SoliKV 0.4.3 SDIFF only reads the first key — the client sends the right command")
       first = kv_key("sdiff:a")
       second = kv_key("sdiff:b")
       KV.sadd(first, "1", "2", "3")
@@ -468,14 +465,12 @@ describe("KV") do
     end
 
     test("smismember reports membership per member") do
-      pending("SoliKV 0.4.3 has no SMISMEMBER — the client sends the right command")
       key = kv_key("smismember")
       KV.sadd(key, "a", "b")
       assert_eq(KV.smismember(key, "a", "nope", "b"), [true, false, true])
     end
 
     test("smove moves a member between sets") do
-      pending("SoliKV 0.4.3 SMOVE does not add to the destination — the client sends the right command")
       source = kv_key("smove:src")
       dest = kv_key("smove:dst")
       KV.sadd(source, "a", "b")
