@@ -20,8 +20,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.5.0, transaction blocks support explicit isolation, uncertain commits are reported and HTML attributes preserve quotes and ampersands. The CLI identifies builds, verifies changes in a temporary project and supplies context to coding agents.</p>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.5.1.</p>
+    </section>
+
+    <section id="v3-5-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.5.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-13</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Soli 3.5.1 fixes cleanup in nested loops, preserves captured indices and checks typed collections more consistently. Transaction blocks support explicit isolation and report uncertain commits. The CLI can identify a build, verify changes in a temporary project and supply context to coding agents.</p>
+        <h3 id="v3-5-1-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="list-disc pl-6 text-gray-300 space-y-3 mb-8">
             <li><strong class="text-white">Saved array methods.</strong> The checker validates calls to saved push, insert, unshift and concat methods, including each extra argument. Typed collections keep their constraints through constants and saved method results. <a class="text-cyan-400 hover:underline" href="/docs/language/arrays#type-annotation">Typed arrays</a>.</li>
             <li><strong class="text-white">Indexed loops.</strong> Closures and deferred actions retain each iteration’s index. Reassigning it no longer changes the next index, and the iterable can use an outer variable with the same name. <a class="text-cyan-400 hover:underline" href="/docs/language/control-flow#kw-for">For loops</a>.</li>
@@ -33,7 +38,7 @@
             <li><strong class="text-white">Cleanup order.</strong> Regression tests now check loop exits from try and catch blocks and lambda cleanup on return and rethrow. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-try-catch">Error handling</a>.</li>
             <li><strong class="text-white">Cleanup on return.</strong> A throwing <code>finally</code> now runs once when leaving a <code>try</code> or <code>catch</code> by return. Only an enclosing handler can catch its error. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-try-catch">Error handling</a>.</li>
         </ul>
-        <h3 id="unreleased-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
+        <h3 id="v3-5-1-database" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Database</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Service recovery.</strong> A live HTTP test now checks the saved session and rendered records before, during and after a storage failure. Project verification also rejects empty tests alongside passing tests. <a class="text-cyan-400 hover:underline" href="/docs/builtins/session#section-storage">Session storage</a>.</li>
             <li><strong class="text-white">Restricted configuration.</strong> CI verifies that encrypted writes raise and leave no rows without a key, KV admin operations are denied by default and the anonymous SoliDB ping respects authentication. <a class="text-cyan-400 hover:underline" href="/docs/database/models#encrypted-attributes">Encrypted attributes</a>.</li>
@@ -44,7 +49,7 @@
             <li><strong class="text-white">Uncertain commits.</strong> A timeout or gateway failure can follow a local write. Soli reports <code class="text-cyan-400">COMMIT_OUTCOME_UNKNOWN</code> and avoids replaying the handler. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>
             <li><strong class="text-white">SoliDB HTTP transactions.</strong> The Rust client now begins, commits and rolls back on the selected database and sends the requested isolation level. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>
         </ul>
-        <h3 id="unreleased-cli" class="text-xl font-semibold text-white mb-4 scroll-mt-24">CLI</h3>
+        <h3 id="v3-5-1-cli" class="text-xl font-semibold text-white mb-4 scroll-mt-24">CLI</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Parallel browser specs.</strong> Each browser reports its own DevTools port. Concurrent test runs can no longer claim the same port between selection and launch. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-running">Running browser specs</a>.</li>
             <li><strong class="text-white">Advisory review.</strong> <code class="text-cyan-400">soli doctor --ai</code> flags likely mail, attachment and temporary file mistakes. All four commands are also MCP tools. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#agent-doctor">Advisory review</a>.</li>
@@ -54,14 +59,14 @@
             <li><strong class="text-white">Component helpers.</strong> <code class="text-cyan-400">soli check</code> recognizes helper calls in component methods and still checks their arity. <a class="text-cyan-400 hover:underline" href="/docs/language/variables-types#section-type-annotations">Type checking</a>.</li>
             <li><strong class="text-white">Build identity.</strong> Use <code class="text-cyan-400">soli --version --verbose</code> to compare revisions, source hashes and build settings, including on Git-less builds. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/installation#build-identity">Build identity</a>.</li>
         </ul>
-        <h3 id="unreleased-guides" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Guides</h3>
+        <h3 id="v3-5-1-guides" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Guides</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Application maintenance checks.</strong> The offline grader now covers twelve tasks, including interrupted purges and revoked invitations. It rejects empty and comment-only submissions. Compare generated code, test outputs and MCP responses side by side for Claude Code, Codex, Gemini Neon and Grok. The page renders all four order functions even without JavaScript. Compare PDF cleanup with and without explicit defer guidance. <a class="text-cyan-400 hover:underline" href="/ai/pilot">Interactive pilot report</a> · <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-evals#maintenance-pilot">Agent evaluation</a>.</li>
             <li><strong class="text-white">Scoped temporary directories.</strong> <code class="text-cyan-400">with_tempdir() do |dir| … end</code> cleans up native file batches after a return or an exception and preserves the original error. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-defer">Temporary files</a>.</li>
             <li><strong class="text-white">Bulk attachment removal.</strong> The model guide explains how to resume cleanup when a worker stops after deleting a file but before acknowledging it. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions</a>.</li>
             <li><strong class="text-white">Temporary files.</strong> The cleanup guide covers the second read failing in a batch and preserving that error if deletion fails too. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-defer">Deferred cleanup</a>.</li>
         </ul>
-        <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
+        <h3 id="v3-5-1-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Mobile LiveView demo.</strong> The home page now wraps long paths and stacks counter details on small screens so the demo fits the viewport. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/liveview#dom-morphing">LiveView</a>.</li>
             <li><strong class="text-white">Attribute escaping.</strong> In a quoted attribute, <code class="text-cyan-400">&lt;%= attr(value) %&gt;</code> now escapes once. An apostrophe displays as an apostrophe instead of the literal text <code class="text-cyan-400">&amp;#x27;</code>. <code class="text-cyan-400">soli lint</code> accepts this form. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#attr">Attribute values</a>.</li>

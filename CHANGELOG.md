@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.5.1] - 2026-12-13
+
 ### Language
 
 - **Saved array methods.** The checker validates calls to saved push, insert, unshift and concat methods, including each extra argument. Typed collections keep their constraints through constants and saved method results. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
