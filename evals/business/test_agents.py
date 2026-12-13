@@ -34,6 +34,7 @@ class AgentTests(unittest.TestCase):
 
     def test_plan(self):
         cmd = [sys.executable, agents.__file__, "--soli", sys.executable, "--output", "unused"]
+        self.assertIn("16 trials", subprocess.check_output(cmd + ["--duel"], text=True))
         self.assertIn("24 trials", subprocess.check_output(cmd, text=True))
         self.assertIn("1 trials", subprocess.check_output(
             cmd + ["--agent", "grok", "--arm", "plain", "--task", "mail-result"], text=True))

@@ -26,7 +26,17 @@ describe("Agent pilot") do
     assert_eq(res_status(response), 200)
     assert(res_body(response).includes?("data/agent-solutions.json"))
     assert(res_body(response).includes?("data/agent-pilot.json"))
-    assert(res_body(response).includes?("Confirmed MCP calls"))
+    assert(res_body(response).includes?("data/agent-duel.json"))
+    duel = JSON.parse(File.read("public/data/agent-duel.json"))
+    assert_eq(duel.length, 18)
+    followups = duel.filter { |row| row["config"].ends_with?("/defer") }
+    assert_eq(followups.length, 2)
+    for row in duel
+      assert(row["passed"])
+      assert(row["extra"]["passed"])
+      assert_eq(row["trace"].length, row["calls"])
+      assert(row["code"].includes?("defer do")) if row["config"].ends_with?("/defer")
+    end
   end
 
   test("reports the second series separately with code, outputs and tool traces") do

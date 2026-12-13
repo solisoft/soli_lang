@@ -16,8 +16,8 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 .pilot-metric { padding: 24px 28px 0; font-size: 15px; }
 .pilot-metric strong { display: block; font-size: 44px; line-height: 1.4; letter-spacing: -.045em; }
 .pilot-metric strong span { color: #bdbbc4; font: 14px var(--mono); letter-spacing: normal; }
-.pilot-strip { height: 24px; margin-top: 5px; background: #37373f; mask-image: repeating-linear-gradient(to right,#000 0 calc(100% / 24 - 3px),transparent calc(100% / 24 - 3px) calc(100% / 24)); }
-.pilot-strip.half { mask-image: repeating-linear-gradient(to right,#000 0 calc(100% / 12 - 3px),transparent calc(100% / 12 - 3px) calc(100% / 12)); }
+.pilot-strip { height: 24px; margin-top: 5px; background: #37373f; mask-image: repeating-linear-gradient(to right,#000 0 calc(100% / 8 - 3px),transparent calc(100% / 8 - 3px) calc(100% / 8)); }
+
 .pilot-strip b { display: block; height: 100%; background: #61dfbd; }
 .pilot-strip.half b { background: #ff9854; }
 .pilot-caption { color: #c3c1cd; font-size: 14px; padding: 24px 28px; line-height: 1.6; }
@@ -70,7 +70,7 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 .solution-card { border-radius: 16px; overflow: hidden; background: var(--paper-raised); border: 1px solid var(--line); }
 .solution-controls, .submission-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .solution-controls { padding: 16px 18px 0; }
-.solution-controls select { flex: 1; min-width: 130px; cursor: pointer; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--paper-sunk); font: 600 14px/1.5 Inter, sans-serif; padding: 10px 6px; }
+.solution-controls select, #series { flex: 1; min-width: 130px; cursor: pointer; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--paper-sunk); font: 600 14px/1.5 Inter, sans-serif; padding: 10px 6px; }
 .solution-controls select:focus-visible { outline: 2px solid var(--accent); }
 .submission-meta { padding: 16px 20px; color: var(--ink-soft); font: 12px var(--mono); }
 .submission-meta strong { margin-right: auto; }
@@ -92,3 +92,6 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
     .submission-meta { padding: 12px; gap: 6px; }
 }
 .pilot .pilot-hint { color: var(--ink-soft); margin: 0 0 16px; font-size: 14px; line-height: 1.65; }
+
+#series { flex: none; max-width: 100%; }
+.pilot-switch:not([hidden]) { display: flex; flex-wrap: wrap; }

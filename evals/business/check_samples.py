@@ -6,11 +6,27 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from agents import MODELS, TASKS, sandbox
+from agents import BASE_TASKS, DUEL, MODELS, TASKS, sandbox
 from grade import grade
 from test_pilot import execute, reference
 
 EXTRA = {
+    "pdf-cleanup": ("""
+dir = getenv("PILOT_DIR") + "/files"
+errors = []
+try
+  render_batch(dir, fn(name) {
+    if name == "two.txt"
+      File.delete(dir + "/one.txt")
+      throw "second read"
+    end
+    "first"
+  })
+catch error
+  errors.push(error)
+end
+print(JSON.stringify(errors))
+""", ["second read"]),
     "mail-result": ("""
 seen = []
 send = fn(item) {
@@ -56,16 +72,27 @@ print(JSON.stringify([days, refused]))
 
 def probe(task, source):
     with tempfile.TemporaryDirectory() as tmp:
-        return json.loads(execute(source, EXTRA[task][0], tmp))
+        if task == "pdf-cleanup":
+            (Path(tmp) / "files").mkdir()
+            (Path(tmp) / "font").mkdir()
+        output = execute(source, EXTRA[task][0], tmp)
+        # Cleanup may report a failed deletion before the final observation.
+        if task == "pdf-cleanup" and output:
+            output = output.splitlines()[-1]
+        return json.loads(output)
 
 
-def verify(rows):
-    missing = {(agent, task, arm) for agent in MODELS for task in TASKS for arm in ("plain", "mcp")}
-    for task in EXTRA:
+def verify(rows, duel=False):
+    agents = DUEL if duel else MODELS
+    tasks = TASKS if duel else BASE_TASKS
+    missing = {(agent, task, arm) for agent in agents for task in tasks for arm in ("plain", "mcp")}
+    for task in tasks:
         if probe(task, reference(task)) != EXTRA[task][1]:
             raise ValueError(f"invalid probe for {task}")
     for row in rows:
-        agent, _, arm = row["config"].split("/")
+        agent, model, arm = row["config"].split("/")
+        if duel and model != DUEL[agent]:
+            raise ValueError("unexpected duel model")
         task = row["task"]
         missing.remove((agent, task, arm))
         if len(row["trace"]) != row["calls"] or any(
@@ -92,6 +119,7 @@ def verify(rows):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--duel", action="store_true")
     parser.add_argument("--soli", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("logs", nargs="+", type=Path)
@@ -101,7 +129,7 @@ if __name__ == "__main__":
         wrapper = Path(tmp) / "isolated"
         sandbox(wrapper, str(args.soli.resolve(strict=True)))
         os.environ["SOLI"] = str(wrapper)
-        verify(rows)
+        verify(rows, args.duel)
     with args.output.open("x") as output:
         json.dump(rows, output, indent=2)
         output.write("\n")

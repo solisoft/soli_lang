@@ -2,22 +2,22 @@
 <article class="pilot lp-wrap">
     <header class="pilot-intro">
         <div>
-            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Code review &nbsp; 02</p>
-            <h1>Four agents.<br>Same <em>bugs.</em></h1>
-            <p class="lp-lead">Can an agent recover a lost order receipt without submitting the order twice? Compare the actual Soli functions, their test results and what changed when we gave each agent a tool.</p>
+            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Code review &nbsp; 03</p>
+            <h1>Opus 5.5 vs.<br><em>GPT-6.3 Astra</em></h1>
+            <p class="lp-lead">Both models passed all four exercises with and without MCP. Neither chose <code>defer</code> for the PDF cleanup. Both used it correctly when asked.</p>
             <a class="lp-btn lp-btn-solid" href="#compare">Compare the code &darr;</a>
         </div>
         <div class="pilot-screen">
-            <div class="pilot-bar"><span><i></i> CAPTURED RUN &nbsp; / &nbsp; 02</span><time datetime="2026-12-13">13 DEC 2026</time></div>
+            <div class="pilot-bar"><span><i></i> MODEL DUEL &nbsp; / &nbsp; 03</span><time datetime="2026-12-13">13 DEC 2026</time></div>
             <div class="pilot-metric">
-                <p>Attempts that passed the exercise</p><strong>21<span> / 24</span></strong>
-                <div class="pilot-strip" aria-hidden="true"><b style="width:87.5%"></b></div>
+                <p>Claude Code · Opus 5.5</p><strong>8<span> / 8 passed · 4 MCP calls</span></strong>
+                <div class="pilot-strip" aria-hidden="true"><b style="width:100%"></b></div>
             </div>
             <div class="pilot-metric">
-                <p>Confirmed MCP calls</p><strong>9<span> / 12 requested</span></strong>
-                <div class="pilot-strip half" aria-hidden="true"><b style="width:75%"></b></div>
+                <p>Codex · GPT-6.3 Astra</p><strong>8<span> / 8 passed · 4 MCP calls</span></strong>
+                <div class="pilot-strip" aria-hidden="true"><b style="width:100%"></b></div>
             </div>
-            <p class="pilot-caption">All 21 submitted functions passed both checks. Grok returned no usable code in its three MCP trials.</p>
+            <p class="pilot-caption">One trial per condition. The two follow-ups asking for defer are shown separately.</p>
         </div>
     </header>
 
@@ -25,8 +25,10 @@
         <p class="pilot-label">01 &nbsp; / &nbsp; The submissions</p>
         <div class="pilot-heading">
             <h2>Read the solutions</h2>
+            <select id="series" aria-label="Comparison series" hidden><option value="duel">Opus 5.5 vs. GPT-6.3 Astra</option><option value="pilot">Previous four-agent pilot</option></select>
             <div class="pilot-switch" role="group" aria-label="Choose an exercise" hidden>
-                <button aria-pressed="true" data-task="commit-uncertain">Lost receipt</button>
+                <button aria-pressed="true" data-task="pdf-cleanup">PDF cleanup</button>
+                <button aria-pressed="false" data-task="commit-uncertain">Lost receipt</button>
                 <button aria-pressed="false" data-task="mail-result">Failed mail</button>
                 <button aria-pressed="false" data-task="report-period">Monthly report</button>
             </div>
@@ -40,13 +42,25 @@
         </div>
         <p id="fallback">The downloadable record includes the submitted functions, grader outputs and successful tool responses.</p>
         <div class="pilot-foot"><span>Soli 3.5.0 · bc48bb3f · CLI time includes startup</span>
-            <a class="lp-link" id="pilot-data" href="<%= public_path("data/agent-solutions.json") %>" download>Download the solutions and traces &darr;</a>
+            <a class="lp-link" id="duel-data" href="<%= public_path("data/agent-duel.json") %>" download>Download the duel &darr;</a>
+            <a class="lp-link" id="pilot-data" href="<%= public_path("data/agent-solutions.json") %>" download>Download the previous pilot &darr;</a>
         </div>
     </section>
 
+    <section class="pilot-pair">
+        <div>
+            <p class="pilot-label">02 &nbsp; / &nbsp; PDF cleanup</p>
+            <h2>What did defer change?</h2>
+            <p>Both models first stored the result or error, deleted the files, then returned or rethrew. With <a class="lp-link" href="/docs/language/error-handling#section-defer">defer</a>, they registered cleanup once before the loop. The PDF call became the last expression.</p>
+        </div>
+        <div>
+            <p><strong>The trade-off.</strong> Both explicit versions ignore individual deletion errors. This keeps the original read error intact but can hide a cleanup failure. In production, report each failed removal.</p>
+            <p><strong>The MCP signal.</strong> Doctor flagged the lifetime of a staged file. It recommended handling each deletion separately without naming a language construct.</p>
+        </div>
+    </section>
     <section id="trials">
-        <p class="pilot-label">02 &nbsp; / &nbsp; Across all three exercises</p>
-        <h2>Where did the agents struggle?</h2>
+        <p class="pilot-label">03 &nbsp; / &nbsp; Previous pilot · three exercises</p>
+        <h2>Earlier four-agent results</h2>
         <p class="lp-lead">Each agent had three attempts without tools and three with a request to use Soli through the Model Context Protocol (MCP). A successful tool call and a passing function count separately.</p>
         <div class="pilot-board">
             <table aria-label="Results by agent">
@@ -69,7 +83,7 @@
 
     <section class="pilot-pair">
         <div>
-            <p class="pilot-label">03 &nbsp; / &nbsp; How to read the results</p>
+            <p class="pilot-label">04 &nbsp; / &nbsp; How to read the results</p>
             <h2>Did MCP help?</h2>
             <p>We saw no increase in passing solutions. The synthetic tasks were small and the prompts already supplied the contract and syntax. A single run per condition cannot establish which model is faster or better.</p>
             <p>The real question for larger apps is whether access to project context helps agents find a missing requirement. This exercise supplied most of that context up front.</p>
@@ -83,7 +97,7 @@
                 <p>Token counts come from the individual clients. Counting conventions differ. Neon and Grok supplied no comparable total. Times include tool calls and can vary with service load.</p>
             </details>
             <details><summary>Why did the first pilot show 22 passes?</summary>
-                <p>The first pilot recorded 22 passes and six successful tool calls. It kept the scores only. We ran a second series to capture code with the updated adapters. All code and grades above belong to that second series.</p>
+                <p>The first pilot recorded 22 passes and six successful tool calls. It kept the scores only. We ran a second series to capture code with the updated adapters. The third series pins Opus 5.5 and GPT-6.3 Astra and adds the PDF exercise. The four-agent table refers only to the second series.</p>
                 <a class="lp-link" href="<%= public_path("data/agent-pilot.json") %>" download>First pilot and follow-ups &darr;</a>
             </details>
         </div>

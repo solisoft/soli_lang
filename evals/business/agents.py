@@ -28,7 +28,21 @@ TASKS = {
         "size, reject nonpositive sizes. No global limit. Array.slice(start, end) excludes end.",
         'def example(rows)\n  report(rows, "a", "2022-01-01", "2022-01-31", 7)\nend'),
 }
+BASE_TASKS = tuple(TASKS)
+TASKS["pdf-cleanup"] = (
+    "doctor", "render_batch(dir, read_piece)",
+    'In the supplied empty directory, stage one.txt then two.txt via File.write(path, read_piece(name)). '
+    'Return the base64 result of PDF.render(JSON.stringify(template), "{}", {"attachments": files}). '
+    'Use template = {"fonts":["titillium"],"content":[{"type":"paragraph","value":"Report"}]} '
+    'and files containing {"path":path,"name":name,"mime":"text/plain"} for each. '
+    'Clean all staged files with File.delete(path) on success and any failure, including a failed '
+    'second read. Preserve the original error and continue cleanup if a deletion throws.',
+    'def stage(temp_path, payload)\n  File.write(temp_path, payload)\nend',
+)
 MODELS = {"agy": "gemini-4-neon-medium", "claude": "sonnet", "codex": None, "grok": "grok-4.7"}
+
+
+DUEL = {"claude": "claude-opus-5-5", "codex": "gpt-6.3-astra"}
 
 
 def prompt(task, enabled):
@@ -165,6 +179,8 @@ def invoke(agent, server, model, message):
         data = json.loads(subprocess.check_output(cmd, input=message, text=True))
         if data.get("is_error"):
             raise RuntimeError("Claude error")
+        if model == DUEL["claude"] and model not in data.get("modelUsage", {}):
+            raise RuntimeError("unconfirmed Claude model")
         usage = data.get("usage", {})
         tokens = sum(usage.get(k, 0) for k in ("input_tokens", "output_tokens",
                      "cache_creation_input_tokens", "cache_read_input_tokens")) if usage else None
@@ -189,16 +205,21 @@ def invoke(agent, server, model, message):
 
 
 def sandbox(path, binary):
-    # Only the interpreter, its runtime libraries and the one probe are mounted.
+    # Only PDF probes get a writable disposable workspace for attachments.
     import shlex
     path.write_text("""#!/bin/sh
 ulimit -t 10
 ulimit -v 2097152
 ulimit -f 2048
+script=$1
+set --
+if [ -d "$PILOT_DIR/files" ] && [ -d "$PILOT_DIR/font" ]; then
+  set -- --bind "$PILOT_DIR" /work --chdir /work --setenv PILOT_DIR /work
+fi
 exec bwrap --die-with-parent --unshare-all --new-session --clearenv \
  --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib /lib64 \
  --dev /dev --proc /proc --tmpfs /tmp --chdir /tmp \
- --ro-bind """ + shlex.quote(binary) + """ /soli --ro-bind "$1" /probe.sl /soli /probe.sl
+ --ro-bind """ + shlex.quote(binary) + """ /soli --ro-bind "$script" /probe.sl "$@" /soli /probe.sl
 """)
     path.chmod(0o700)
 
@@ -260,6 +281,7 @@ def trial(agent, task, enabled, binary, model, timeout, capture=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="use real account quotas")
+    parser.add_argument("--duel", action="store_true", help="pin Opus 5.5 and GPT-6.3-Astra")
     parser.add_argument("--agent", choices=MODELS, action="append")
     parser.add_argument("--task", choices=TASKS, action="append")
     parser.add_argument("--output", type=Path, required=True)
@@ -269,8 +291,12 @@ def main():
     parser.add_argument("--arm", choices=["mcp", "plain"])
     args = parser.parse_args()
     binary = str(args.soli.resolve(strict=True))
-    matrix = [(agent, task, mcp) for i, task in enumerate(TASKS) if not args.task or task in args.task
-              for agent in (args.agent or MODELS) for mcp in (bool(i % 2), not i % 2)
+    models = DUEL if args.duel else MODELS
+    if args.agent and not set(args.agent) <= models.keys():
+        parser.error("the duel only includes claude and codex")
+    tasks = args.task or (tuple(TASKS) if args.duel else BASE_TASKS)
+    matrix = [(agent, task, mcp) for i, task in enumerate(TASKS) if task in tasks
+              for agent in (args.agent or models) for mcp in (bool(i % 2), not i % 2)
               if not args.arm or mcp == (args.arm == "mcp")]
     if args.timeout <= 0 or len(matrix) != len(set(matrix)):
         parser.error("use a positive timeout and unique agent and task selections")
@@ -282,11 +308,11 @@ def main():
         wrapper = Path(tmp) / "isolated"
         sandbox(wrapper, binary)
         os.environ["SOLI"] = str(wrapper)
-        for task in args.task or TASKS:
+        for task in tasks:
             run(task)
         incomplete = False
         for agent, task, enabled in matrix:
-            row = trial(agent, task, enabled, binary, MODELS[agent], args.timeout, args.capture)
+            row = trial(agent, task, enabled, binary, models[agent], args.timeout, args.capture)
             print(json.dumps(row), file=log, flush=True)
             print({k: v for k, v in row.items() if k not in ("trace", "code", "actual", "expected")}, flush=True)
             incomplete |= row["status"] != "graded"

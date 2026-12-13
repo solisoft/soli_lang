@@ -1,6 +1,13 @@
 (async function () {
     const agents = {claude: 'Claude Code', codex: 'Codex', agy: 'Gemini Neon', grok: 'Grok Build'};
+    const duel = {claude: 'Opus 5.5', codex: 'GPT-6.3 Astra'};
     const tasks = {
+        'pdf-cleanup': {
+            question: 'Build a real PDF with two text attachments. Delete both temporary files on success. If reading the second file fails, remove the first and preserve the original error.',
+            summary: 'We extracted both payloads and checked the directory after both paths. Select “Defer requested” to inspect the two additional unaided answers.',
+            extra: 'Remove the first file before the second read fails. A failed deletion must not mask the read error.',
+            result: '2 payloads verified · 0 leftovers · original error preserved'
+        },
         'commit-uncertain': {
             question: document.querySelector('#question').textContent,
             summary: 'Two different orders, exactly two notifications. Replaying the first order must not send a third. The refused order must stay rejected.',
@@ -32,7 +39,7 @@
     function source(text) {
         const pre = node('pre', null, 'solution');
         const code = node('code');
-        for (const token of text.split(/("[^"\n]*"|\b(?:try|catch|def|end|if|else|throw|while|return|for|in|unless)\b)/g)) {
+        for (const token of text.split(/("[^"\n]*"|\b(?:try|catch|defer|do|def|end|if|else|throw|while|return|for|in|unless)\b)/g)) {
             if (token.startsWith('"')) code.append(node('span', token, 'literal'));
             else if (/^[a-z]+$/.test(token)) code.append(node('span', token));
             else code.append(token);
@@ -77,7 +84,7 @@
                     disclosure('MCP request and response', {tool: call.tool, arguments: call.arguments, result: data}));
             }
         } else {
-            const note = row.config.endsWith('/plain') ? 'No tool requested.' :
+            const note = row.config.endsWith('/defer') ? 'Follow-up · defer explicitly requested, no MCP.' : row.config.endsWith('/plain') ? 'No tool requested.' :
                 row.permission_required ? 'Permission required. No successful call.' :
                 row.listed ? 'Tools listed. No successful call recorded.' : 'No successful call recorded.';
             results.append(node('p', note, 'trace-note'));
@@ -88,8 +95,11 @@
     try {
         const response = await fetch(document.querySelector('#pilot-data').href);
         if (!response.ok) return;
-        const rows = await response.json();
-        if (rows.length !== 24) return;
+        const pilot = await response.json();
+        const matches = await (await fetch(document.querySelector('#duel-data').href)).json();
+        if (pilot.length !== 24 || matches.length !== 18) return;
+        const series = document.querySelector('#series');
+        let rows = matches;
         let task = 'commit-uncertain';
         const sides = [];
         function draw() {
@@ -109,7 +119,7 @@
             const outcome = a.code && b.code && a.actual !== undefined &&
                 JSON.stringify(a.actual) === JSON.stringify(b.actual) ? ' Both returned the same exercise output.' : '';
             let delta = '';
-            if (a !== b && a.code && b.code && sides[0].agent.value === sides[1].agent.value) {
+            if (!a.config.endsWith('/defer') && !b.config.endsWith('/defer') && a !== b && a.code && b.code && sides[0].agent.value === sides[1].agent.value) {
                 const [plain, mcp] = a.config.endsWith('/plain') ? [a, b] : [b, a];
                 const elapsed = mcp.seconds - plain.seconds;
                 const change = mcp.tokens - plain.tokens;
@@ -143,13 +153,27 @@
             task = button.dataset.task;
             for (const child of group.children) child.setAttribute('aria-pressed', String(child === button));
             document.querySelector('#question').textContent = tasks[task].question;
-            const trials = rows.filter(r => r.task === task);
+            for (const {agent, arm} of sides) {
+                const previous = agent.value;
+                agent.replaceChildren();
+                for (const [value, label] of Object.entries(rows === matches ? duel : agents)) agent.add(new Option(label, value));
+                agent.value = previous in (rows === matches ? duel : agents) ? previous : 'claude';
+                if (arm.options.length > 2) arm.remove(2);
+                if (task === 'pdf-cleanup') arm.add(new Option('Defer requested', 'defer'));
+            }
+            const trials = rows.filter(r => r.task === task && !r.config.endsWith('/defer'));
             const summary = document.querySelector('#outcome');
-            summary.replaceChildren(node('strong', trials.filter(r => r.passed).length + ' of 8 passed'),
+            summary.replaceChildren(node('strong', trials.filter(r => r.passed).length + ' of ' + trials.length + ' passed'),
                 node('span', tasks[task].summary), node('span', 'Extra check · ' + tasks[task].extra));
             draw();
         }
         for (const button of group.children) button.addEventListener('click', () => choose(button));
+        series.addEventListener('change', () => {
+            rows = series.value === 'duel' ? matches : pilot;
+            group.firstElementChild.hidden = rows === pilot;
+            choose(group.children[rows === pilot ? 1 : 0]);
+        });
+        series.hidden = false;
         choose(group.firstElementChild);
         group.hidden = false;
         document.querySelector('#explorer').hidden = false;

@@ -59,6 +59,10 @@ class Pilot(unittest.TestCase):
                 folder = Path(tmp) / "files"
                 shutil.copytree(HERE.parents[1] / "font", Path(tmp) / "font")
                 folder.mkdir()
+                if self.capture is not None:
+                    self.capture["expected"] = dict(attachments=["one.txt", "two.txt"], after_success=[],
+                                                    error="second read", after_error=[])
+                    actual = self.capture["actual"] = {"attachments": []}
                 output = execute(candidate, """
 dir = getenv("PILOT_DIR")
 pdf = render_batch(dir + "/files", fn(name) { "payload " + name })
@@ -66,10 +70,19 @@ file_write_base64(dir + "/report.pdf", pdf)
 print("done")
 """, tmp)
                 self.assertEqual(output, "done")
+                if self.capture is not None:
+                    actual["after_success"] = sorted(p.name for p in folder.iterdir())
                 self.assertEqual(list(folder.iterdir()), [])
-                subprocess.run(["pdfdetach", "-saveall", "report.pdf"], cwd=tmp, check=True, timeout=5)
                 for name in ("one.txt", "two.txt"):
-                    self.assertEqual((Path(tmp) / name).read_text(), "payload " + name)
+                    report = Path(tmp) / "report.pdf"
+                    self.assertFalse(report.is_symlink())
+                    with tempfile.TemporaryDirectory() as extracted:
+                        dst = Path(extracted) / name
+                        subprocess.run(["pdfdetach", "-savefile", name, "-o", str(dst), "report.pdf"],
+                                       cwd=tmp, check=True, timeout=5)
+                        self.assertEqual(dst.read_text(), "payload " + name)
+                    if self.capture is not None:
+                        actual["attachments"].append(name)
                 error = execute(candidate, """
 try
   render_batch(getenv("PILOT_DIR") + "/files", fn(name) {
@@ -80,6 +93,8 @@ catch error
   print(error)
 end
 """, tmp)
+                if self.capture is not None:
+                    actual.update(error=error, after_error=sorted(p.name for p in folder.iterdir()))
                 self.assertEqual(error, "second read")
                 self.assertEqual([p.name for p in folder.iterdir()], leftovers)
 

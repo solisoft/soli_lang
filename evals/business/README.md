@@ -154,3 +154,11 @@ The replay checks grades and outputs, then exercises three additional cases.
 A batch with repeated failures checks call order, a missing receipt checks
 error propagation, and an unsorted report checks ordering and invalid page
 size. These checks are recorded independently of the original grade.
+
+Use `--duel` with both agents.py and check_samples.py for the pinned
+`claude-opus-5-5` and `gpt-6.3-astra` series. This runs 16 trials on four
+tasks including pdf-cleanup. The PDF probe mounts only its disposable staging
+directory as writable project data. It requires Poppler and a PDF-enabled
+binary. The two separate follow-ups used the same plain PDF prompt with
+“Use one function-scoped defer do ... end block for cleanup.” appended to
+the task specification. They are labelled /defer in the public data.
