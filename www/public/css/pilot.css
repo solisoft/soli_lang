@@ -13,13 +13,7 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 .pilot-bar, .pilot-heading, .pilot-foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .pilot-bar { padding: 18px 26px; border-bottom: 1px solid #ffffff1f; font: 12px var(--mono); color: #c3c0c6; }
 .pilot-bar i { display: inline-block; height: 8px; width: 8px; background: #fa9145; border-radius: 50%; box-shadow: 0 0 14px #f97316; }
-.pilot-metric { padding: 24px 28px 0; font-size: 15px; }
-.pilot-metric strong { display: block; font-size: 44px; line-height: 1.4; letter-spacing: -.045em; }
-.pilot-metric strong span { color: #bdbbc4; font: 14px var(--mono); letter-spacing: normal; }
-.pilot-strip { height: 24px; margin-top: 5px; background: #37373f; mask-image: repeating-linear-gradient(to right,#000 0 calc(100% / 8 - 3px),transparent calc(100% / 8 - 3px) calc(100% / 8)); }
 
-.pilot-strip b { display: block; height: 100%; background: #61dfbd; }
-.pilot-strip.half b { background: #ff9854; }
 .pilot-caption { color: #c3c1cd; font-size: 14px; padding: 24px 28px; line-height: 1.6; }
 .pilot-heading { align-items: flex-end; margin-bottom: 20px; }
 .pilot-switch { padding: 4px; background: var(--paper-sunk); border: 1px solid var(--line); border-radius: 12px; }
@@ -95,3 +89,17 @@ html[data-theme=light] .pilot { --accent: #b84108; --pass: #08755b; }
 
 #series { flex: none; max-width: 100%; }
 .pilot-switch:not([hidden]) { display: flex; flex-wrap: wrap; }
+.lineup { margin: 0 26px; }
+.lineup div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 18px 0; border-bottom: 1px solid #ffffff20; }
+.lineup dt { font-weight: 700; }
+.lineup dd { font: 13px var(--mono); color: #ffbb88; margin: 0; }
+.solution-card .origin { display: block; margin: 14px 20px 0; color: var(--ink-soft); }
+
+.pilot .pilot-intro { padding: clamp(24px, 3vw, 42px) 0; }
+.pilot .pilot-intro h1 { font-size: clamp(40px, 4.6vw, 64px); margin: 14px 0; }
+.pilot #compare { padding-top: 32px; }
+.pilot #fallback .pilot-hint { margin-top: 18px; }
+.pilot #fallback .submission-meta strong { color: var(--ink); }
+@media (max-width: 840px) {
+    .pilot-intro .pilot-screen { display: none; }
+}

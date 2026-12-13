@@ -2,22 +2,20 @@
 <article class="pilot lp-wrap">
     <header class="pilot-intro">
         <div>
-            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Code review &nbsp; 03</p>
-            <h1>Opus 5.5 vs.<br><em>GPT-6.3 Astra</em></h1>
-            <p class="lp-lead">Both models passed all four exercises with and without MCP. Neither chose <code>defer</code> for the PDF cleanup. Both used it correctly when asked.</p>
-            <a class="lp-btn lp-btn-solid" href="#compare">Compare the code &darr;</a>
+            <p class="pilot-label"><a href="/ai">Soli for AI</a> &nbsp; / &nbsp; Code review</p>
+            <h1>Four agents.<br><em>Four tasks.</em></h1>
+            <p class="lp-lead">Read the actual Soli code from Claude Code, Codex, Gemini Neon and Grok. Compare their outputs, how they handle errors and what they do with a tool.</p>
+            <a class="lp-btn lp-btn-solid" href="#compare">See all four solutions &darr;</a>
         </div>
         <div class="pilot-screen">
-            <div class="pilot-bar"><span><i></i> MODEL DUEL &nbsp; / &nbsp; 03</span><time datetime="2026-12-13">13 DEC 2026</time></div>
-            <div class="pilot-metric">
-                <p>Claude Code · Opus 5.5</p><strong>8<span> / 8 passed · 4 MCP calls</span></strong>
-                <div class="pilot-strip" aria-hidden="true"><b style="width:100%"></b></div>
-            </div>
-            <div class="pilot-metric">
-                <p>Codex · GPT-6.3 Astra</p><strong>8<span> / 8 passed · 4 MCP calls</span></strong>
-                <div class="pilot-strip" aria-hidden="true"><b style="width:100%"></b></div>
-            </div>
-            <p class="pilot-caption">One trial per condition. The two follow-ups asking for defer are shown separately.</p>
+            <div class="pilot-bar"><span><i></i> MODEL LINEUP</span><time datetime="2026-12-13">13 DEC 2026</time></div>
+            <dl class="lineup">
+                <div><dt>Claude Code</dt><dd>Opus 5.5</dd></div>
+                <div><dt>Codex</dt><dd>GPT-6.3 Astra</dd></div>
+                <div><dt>Antigravity</dt><dd>Gemini 4 Neon Medium</dd></div>
+                <div><dt>Grok Build</dt><dd>Grok 4.7</dd></div>
+            </dl>
+            <p class="pilot-caption">One trial per model and condition. Follow-ups that explicitly asked for defer are shown separately.</p>
         </div>
     </header>
 
@@ -25,10 +23,10 @@
         <p class="pilot-label">01 &nbsp; / &nbsp; The submissions</p>
         <div class="pilot-heading">
             <h2>Read the solutions</h2>
-            <select id="series" aria-label="Comparison series" hidden><option value="duel">Opus 5.5 vs. GPT-6.3 Astra</option><option value="pilot">Previous four-agent pilot</option></select>
+            <select id="series" aria-label="Comparison series" hidden><option value="all">All four · latest results</option><option value="pilot">Previous four-agent pilot</option></select>
             <div class="pilot-switch" role="group" aria-label="Choose an exercise" hidden>
-                <button aria-pressed="true" data-task="pdf-cleanup">PDF cleanup</button>
-                <button aria-pressed="false" data-task="commit-uncertain">Lost receipt</button>
+                <button aria-pressed="true" data-task="commit-uncertain">Lost receipt</button>
+                <button aria-pressed="false" data-task="pdf-cleanup">PDF cleanup</button>
                 <button aria-pressed="false" data-task="mail-result">Failed mail</button>
                 <button aria-pressed="false" data-task="report-period">Monthly report</button>
             </div>
@@ -36,13 +34,24 @@
         <p id="question" class="lp-lead">A store accepts an order, but the reply gets lost. Look up the original order by its operation key. Never submit it again. A definite refusal must still reach the caller.</p>
         <div id="explorer" hidden>
             <div id="outcome" aria-live="polite"></div>
-            <p class="pilot-hint">Choose two agents, or select the same agent on both sides to compare time and token use with and without MCP.</p>
+            <p class="pilot-hint">Start with all four unaided answers. Change each card independently or use the first two cards to compare the same agent with and without MCP.</p>
             <div class="pilot-cards"></div>
             <p id="difference" aria-live="polite"></p>
         </div>
-        <p id="fallback">The downloadable record includes the submitted functions, grader outputs and successful tool responses.</p>
+        <div id="fallback">
+            <p class="pilot-hint">Lost receipt · Four unaided solutions. All returned the expected order, notifications and rejection.</p>
+            <div class="pilot-cards">
+                <% for sample in samples %>
+                <div class="solution-card">
+                    <div class="submission-meta"><strong><%= sample["agent"] %></strong>Passed</div>
+                    <pre class="solution"><code><%= sample["code"] %></code></pre>
+                </div>
+                <% end %>
+            </div>
+        </div>
         <div class="pilot-foot"><span>Soli 3.5.0 · bc48bb3f · CLI time includes startup</span>
-            <a class="lp-link" id="duel-data" href="<%= public_path("data/agent-duel.json") %>" download>Download the duel &darr;</a>
+            <a class="lp-link" id="more-data" href="<%= public_path("data/agent-pdf.json") %>" download>Neon &amp; Grok PDF trials &darr;</a>
+            <a class="lp-link" id="duel-data" href="<%= public_path("data/agent-duel.json") %>" download>Opus &amp; Astra trials &darr;</a>
             <a class="lp-link" id="pilot-data" href="<%= public_path("data/agent-solutions.json") %>" download>Download the previous pilot &darr;</a>
         </div>
     </section>
@@ -51,10 +60,12 @@
         <div>
             <p class="pilot-label">02 &nbsp; / &nbsp; PDF cleanup</p>
             <h2>What did defer change?</h2>
-            <p>Both models first stored the result or error, deleted the files, then returned or rethrew. With <a class="lp-link" href="/docs/language/error-handling#section-defer">defer</a>, they registered cleanup once before the loop. The PDF call became the last expression.</p>
+            <p>Opus and Astra first stored the result or error, deleted the files, then returned or rethrew. With <a class="lp-link" href="/docs/language/error-handling#section-defer">defer</a>, they registered cleanup once before the loop. The PDF call became the last expression.</p>
         </div>
         <div>
-            <p><strong>The trade-off.</strong> Both explicit versions ignore individual deletion errors. This keeps the original read error intact but can hide a cleanup failure. In production, report each failed removal.</p>
+            <p><strong>The trade-off.</strong> The explicit Opus and Astra versions ignore individual deletion errors. This keeps the original read error intact but can hide a cleanup failure. In production, report each failed removal.</p>
+            <p><strong>Gemini Neon.</strong> Its explicit solution adds a path to the cleanup list after writing. A partial write that throws could leave a file behind. Our second-read test does not simulate that failure.</p>
+            <p><strong>Grok.</strong> Its explicit solution remembers the first deletion error, continues cleanup and raises that error only if the main operation succeeded. This costs more code but makes a failed cleanup visible.</p>
             <p><strong>The MCP signal.</strong> Doctor flagged the lifetime of a staged file. It recommended handling each deletion separately without naming a language construct.</p>
         </div>
     </section>
@@ -97,7 +108,7 @@
                 <p>Token counts come from the individual clients. Counting conventions differ. Neon and Grok supplied no comparable total. Times include tool calls and can vary with service load.</p>
             </details>
             <details><summary>Why did the first pilot show 22 passes?</summary>
-                <p>The first pilot recorded 22 passes and six successful tool calls. It kept the scores only. We ran a second series to capture code with the updated adapters. The third series pins Opus 5.5 and GPT-6.3 Astra and adds the PDF exercise. The four-agent table refers only to the second series.</p>
+                <p>The first pilot recorded 22 passes and six successful tool calls. It kept the scores only. We ran a second series to capture code with the updated adapters. The third series pins Opus 5.5 and GPT-6.3 Astra and adds the PDF exercise. The default comparison combines those pinned trials with the second series for Neon and Grok and their separate PDF trials. The earlier table refers only to the second series. Grok’s first unaided PDF attempt timed out after 120 seconds. We show the retry separately and keep the timeout in the score.</p>
                 <a class="lp-link" href="<%= public_path("data/agent-pilot.json") %>" download>First pilot and follow-ups &darr;</a>
             </details>
         </div>

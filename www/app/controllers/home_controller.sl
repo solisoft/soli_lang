@@ -47,11 +47,29 @@ class HomeController extends Controller
 
     # GET /ai/pilot
     def pilot
+        folder = "public/data"
+        folder = "www/public/data" unless File.exists(folder + "/agent-duel.json")
+        duel = JSON.parse(File.read(folder + "/agent-duel.json"))
+        pilot_rows = JSON.parse(File.read(folder + "/agent-solutions.json"))
+        samples = []
+        for entry in [
+            [duel, "claude/claude-opus-5-5/plain", "Claude Code · Opus 5.5"],
+            [duel, "codex/gpt-6.3-astra/plain", "Codex · GPT-6.3 Astra"],
+            [pilot_rows, "agy/gemini-4-neon-medium/plain", "Gemini 4 Neon Medium"],
+            [pilot_rows, "grok/grok-4.7/plain", "Grok Build · 4.7"]
+        ]
+            for row in entry[0]
+                if row["task"] == "commit-uncertain" && row["config"] == entry[1]
+                    samples.push({"agent": entry[2], "code": row["code"]})
+                end
+            end
+        end
         render("home/pilot", {
+            "samples": samples,
             "title": "The Soli agent pilot",
             "meta": {
-                "title": "Opus 5.5 vs. GPT-6.3 Astra — Compare generated Soli code",
-                "description": "Explore 24 Soli trials with Claude Code, Codex, Gemini Neon and Grok.",
+                "title": "Opus, Astra, Gemini Neon and Grok — Compare generated Soli code",
+                "description": "Explore four Soli exercises with Claude Code, Codex, Gemini Neon and Grok.",
                 "path": "/ai/pilot"
             }
         }, {"layout": "layouts/landing"})

@@ -1,10 +1,10 @@
 (async function () {
     const agents = {claude: 'Claude Code', codex: 'Codex', agy: 'Gemini Neon', grok: 'Grok Build'};
-    const duel = {claude: 'Opus 5.5', codex: 'GPT-6.3 Astra'};
+    const latest = {claude: 'Claude · Opus 5.5', codex: 'Codex · GPT-6.3 Astra', agy: 'Gemini 4 Neon', grok: 'Grok 4.7'};
     const tasks = {
         'pdf-cleanup': {
             question: 'Build a real PDF with two text attachments. Delete both temporary files on success. If reading the second file fails, remove the first and preserve the original error.',
-            summary: 'We extracted both payloads and checked the directory after both paths. Select “Defer requested” to inspect the two additional unaided answers.',
+            summary: 'We extracted both payloads and checked the directory after both paths. Grok’s first unaided run timed out at 120 s. Its retry and all “Defer requested” follow-ups are excluded from this score.',
             extra: 'Remove the first file before the second read fails. A failed deletion must not mask the read error.',
             result: '2 payloads verified · 0 leftovers · original error preserved'
         },
@@ -28,7 +28,7 @@
         }
     };
     const group = document.querySelector('.pilot-switch');
-    const cards = document.querySelector('.pilot-cards');
+    const cards = document.querySelector('#explorer .pilot-cards');
     const fallback = document.querySelector('#fallback');
     const node = (tag, text, cls) => {
         const el = document.createElement(tag);
@@ -54,7 +54,7 @@
     }
     function output(row) {
         const box = node('div', null, 'submission');
-        const label = !row.code ? 'No submission' : row.passed ? 'Passed' : 'Failed';
+        const label = row.reason === 'timeout' ? 'Timed out' : !row.code ? 'No submission' : row.passed ? 'Passed' : 'Failed';
         const meta = node('div', null, 'submission-meta');
         meta.append(node('strong', label, row.passed ? 'ok' : 'problem'),
                     node('span', row.seconds + ' s'),
@@ -84,7 +84,7 @@
                     disclosure('MCP request and response', {tool: call.tool, arguments: call.arguments, result: data}));
             }
         } else {
-            const note = row.config.endsWith('/defer') ? 'Follow-up · defer explicitly requested, no MCP.' : row.config.endsWith('/plain') ? 'No tool requested.' :
+            const note = row.reason === 'timeout' ? 'Unaided trial · no tool requested.' : row.config.endsWith('/defer') ? 'Follow-up · defer explicitly requested, no MCP.' : row.config.endsWith('/plain') ? 'No tool requested.' :
                 row.permission_required ? 'Permission required. No successful call.' :
                 row.listed ? 'Tools listed. No successful call recorded.' : 'No successful call recorded.';
             results.append(node('p', note, 'trace-note'));
@@ -96,17 +96,23 @@
         const response = await fetch(document.querySelector('#pilot-data').href);
         if (!response.ok) return;
         const pilot = await response.json();
-        const matches = await (await fetch(document.querySelector('#duel-data').href)).json();
-        if (pilot.length !== 24 || matches.length !== 18) return;
+        const duel = await (await fetch(document.querySelector('#duel-data').href)).json();
+        const pdf = await (await fetch(document.querySelector('#more-data').href)).json();
+        if (pilot.length !== 24 || duel.length !== 18 || pdf.length !== 7) return;
+        const matches = [...duel, ...pdf, ...pilot.filter(r => /^(agy|grok)\//.test(r.config))];
         const series = document.querySelector('#series');
         let rows = matches;
         let task = 'commit-uncertain';
         const sides = [];
         function draw() {
             const selected = sides.map(({agent, arm, content}) => {
+                const hasTimeout = task === 'pdf-cleanup' && agent.value === 'grok';
+                if (hasTimeout && arm.options.length === 3) arm.add(new Option('First timeout', 'timeout'));
+                if (!hasTimeout && arm.options.length === 4) arm.remove(3);
                 const row = rows.find(r => r.task === task && r.config.startsWith(agent.value + '/') &&
                     r.config.endsWith('/' + arm.value));
-                content.replaceChildren(output(row));
+                const origin = row.retry ? 'Grok PDF retry · first attempt timed out at 120 s' : duel.includes(row) ? 'Opus & Astra series' : pdf.includes(row) ? 'Neon & Grok PDF series' : 'Four-agent pilot';
+                content.replaceChildren(node('small', origin, 'origin'), output(row));
                 return row;
             });
             const [a, b] = selected;
@@ -128,7 +134,7 @@
                 delta = ' The MCP trial took ' + Math.abs(elapsed).toFixed(2) + ' s ' +
                     (elapsed < 0 ? 'less' : 'longer') + usage + '.';
             }
-            document.querySelector('#difference').textContent = note + outcome + delta;
+            document.querySelector('#difference').textContent = 'First two cards · ' + note + outcome + delta;
         }
         function menu(entries, initial, title) {
             const select = node('select');
@@ -138,11 +144,12 @@
             select.addEventListener('change', draw);
             return select;
         }
-        for (const side of ['Left', 'Right']) {
+        for (const [index, initial] of Object.keys(latest).entries()) {
+            const side = 'Card ' + (index + 1);
             const card = node('div', null, 'solution-card');
             const controls = node('div', null, 'solution-controls');
-            const agent = menu(agents, side === 'Left' ? 'claude' : 'codex', side + ' agent');
-            const arm = menu({plain: 'Unaided', mcp: 'MCP requested'}, 'mcp', side + ' mode');
+            const agent = menu(latest, initial, side + ' agent');
+            const arm = menu({plain: 'Unaided', mcp: 'MCP requested'}, 'plain', side + ' mode');
             const content = node('div');
             controls.append(agent, arm);
             card.append(controls, content);
@@ -156,29 +163,32 @@
             for (const {agent, arm} of sides) {
                 const previous = agent.value;
                 agent.replaceChildren();
-                for (const [value, label] of Object.entries(rows === matches ? duel : agents)) agent.add(new Option(label, value));
-                agent.value = previous in (rows === matches ? duel : agents) ? previous : 'claude';
-                if (arm.options.length > 2) arm.remove(2);
+                for (const [value, label] of Object.entries(rows === matches ? latest : agents)) agent.add(new Option(label, value));
+                agent.value = previous in (rows === matches ? latest : agents) ? previous : 'claude';
+                while (arm.options.length > 2) arm.remove(2);
                 if (task === 'pdf-cleanup') arm.add(new Option('Defer requested', 'defer'));
             }
-            const trials = rows.filter(r => r.task === task && !r.config.endsWith('/defer'));
+            const trials = rows.filter(r => r.task === task && !r.config.endsWith('/defer') && !r.retry);
             const summary = document.querySelector('#outcome');
-            summary.replaceChildren(node('strong', trials.filter(r => r.passed).length + ' of ' + trials.length + ' passed'),
+            const missing = trials.filter(r => !r.code).length;
+            const score = trials.filter(r => r.passed).length + ' of ' + trials.length + ' passed' +
+                (missing ? ' · ' + missing + ' without code' : '');
+            summary.replaceChildren(node('strong', score),
                 node('span', tasks[task].summary), node('span', 'Extra check · ' + tasks[task].extra));
             draw();
         }
         for (const button of group.children) button.addEventListener('click', () => choose(button));
         series.addEventListener('change', () => {
-            rows = series.value === 'duel' ? matches : pilot;
-            group.firstElementChild.hidden = rows === pilot;
-            choose(group.children[rows === pilot ? 1 : 0]);
+            rows = series.value === 'all' ? matches : pilot;
+            group.querySelector('[data-task="pdf-cleanup"]').hidden = rows === pilot;
+            choose(group.firstElementChild);
         });
         series.hidden = false;
         choose(group.firstElementChild);
         group.hidden = false;
         document.querySelector('#explorer').hidden = false;
-        fallback.hidden = true;
+        fallback.remove();
     } catch {
-        fallback.textContent = 'The comparison could not load. Download the recorded solutions below.';
+        // Keep the four server-rendered solutions visible if an asset is unavailable.
     }
 })();
