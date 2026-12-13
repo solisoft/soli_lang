@@ -895,7 +895,7 @@ or earlier: the routes answer 404.
 | `POST …/transaction/{tx_id}/document/{coll}` | document | staged doc |
 | `GET` / `PUT` / `DELETE …/transaction/{tx_id}/document/{coll}/{key}` | | sees the transaction's own writes |
 | `POST …/transaction/{tx_id}/query` | `{"query", "bind_vars"}` (`bindVars` too after 2.9.0) | `{"message":"1 operation(s) staged in transaction. Commit to apply changes.","mutationCount":1,"result":[…]}`; a read-only query: `{"result":[…]}` |
-| `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed"}` |
+| `POST …/transaction/{tx_id}/commit` | | `{"id","status":"committed","commitOutcome":"confirmed","localCommitted":true}` |
 | `POST …/transaction/{tx_id}/rollback` | | `{"id","status":"aborted"}` |
 
 - Verified post-3.7.0 on shared keyspaces, dropping and recreating a
@@ -926,6 +926,13 @@ or earlier: the routes answer 404.
   collection the transaction wrote to is scanned, not read by index, until
   the commit. `FULLTEXT`, vector/geo searches, graph traversals and `AS OF`
   still read committed data.
+- Tested on 3.8 development after 3.7.0. Begin accepts isolationLevel,
+  isolation_level or isolation. Send only one. Omit for read_committed.
+  Invalid or unknown options fail. On commit, rejected means this attempt
+  was refused. Treat unknown, a lost reply and an unclassified error as
+  uncertain. A majority timeout (504) can follow local commit. Reconcile
+  a stable operation key on the elected writer before any replay.
+  Record the build with `solidb --version`.
 - **Isolation levels** (`isolationLevel`: `read_committed` default,
   `repeatable_read`, `serializable`, `read_uncommitted`). Through 2.9.3 the
   level only decides whether the commit is fsynced. After 2.9.3,

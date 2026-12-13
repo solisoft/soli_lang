@@ -732,3 +732,10 @@ Errors: `{"code": 400, "error": "…", "type": "ParseError"}` (syntax),
 - 3.8 planner: for LATEST BY d.device ORDER BY d.ts DESC with a single d.tenant == @tenant filter (string or boolean), index [tenant, device, ts] can supply the winning keys. Simple SEMI/ANTI equality joins can hash composite keys. A lone COLLECT AGGREGATE n = COUNT() can count from the index. Add d._key ASC after an ascending indexed sort for stable pagination.
 - 3.8 development: with IS_ARRAY(d.tags) and a compatible multikey index, CONTAINS_ALL probes candidate keys from a short list and CONTAINS_ANY deduplicates keys before loading documents.
 - 3.8 development: a plain ascending SORT on a complete single-field persistent or hash index can count entries for FULL_COUNT() and skip an offset before fetching the page. A cursor avoids scanning skipped entries. Filters and partitioned windows use other plans.
+
+### Optional string counts (tested on 3.8 development after 3.7.0)
+
+With SOLIDB_COUNT_FIELDS=events.tenant, a warm count such as
+`FOR d IN events FILTER d.tenant == @t COLLECT WITH COUNT INTO n RETURN n`
+uses a local tally for string values. A populated collection needs a first
+scan after restart. Concurrent writes can invalidate the tally.
