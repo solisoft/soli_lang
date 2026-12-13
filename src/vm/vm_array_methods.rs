@@ -264,7 +264,8 @@ impl Vm {
                     return Err(RuntimeError::wrong_arity(1, args.len(), span));
                 }
                 arr.borrow_mut().push(args[0].clone());
-                Ok(Value::Null)
+                // Safe calls and bound methods must match Op::PushMethod.
+                Ok(Value::Array(arr.clone()))
             }
             "pop" => {
                 if !args.is_empty() {

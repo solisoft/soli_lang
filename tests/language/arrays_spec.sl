@@ -157,6 +157,19 @@ describe("Array indexing") do
 end
 
 describe("Core array methods") do
+  test("safe and bound push return the original array") do
+    values = [1]
+    add = values.push
+    first = values&.push(2)
+    second = add(3)
+    values.push(4)
+    assert_eq(first, values)
+    assert_eq(second, values)
+    assert_eq(values.length, 4)
+    missing = nil
+    assert_null(missing&.push(5))
+  end
+
   test("push appends and returns the array; pop removes the last") do
     stack = [1, 2]
     assert_eq(stack.push(3), [1, 2, 3])

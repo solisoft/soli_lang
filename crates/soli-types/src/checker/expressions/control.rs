@@ -41,6 +41,7 @@ impl TypeChecker {
         body: &[Stmt],
         params: &[Parameter],
         return_type: &Option<Box<TypeAnnotation>>,
+        mut first_item: Option<Type>,
     ) -> TypeResult<Type> {
         self.env.push_scope();
 
@@ -48,6 +49,15 @@ impl TypeChecker {
             .iter()
             .map(|param| {
                 let t = self.resolve_type(&param.type_annotation);
+                if let Some(item) = first_item.take() {
+                    if matches!(t, Type::Any)
+                        && param.type_annotation.span.start == param.span.start
+                    {
+                        self.env.define(param.name.clone(), item.clone());
+                        self.env.set_collection_alias(&param.name, true);
+                        return item;
+                    }
+                }
                 self.env.define_annotated(param.name.clone(), t.clone());
                 t
             })

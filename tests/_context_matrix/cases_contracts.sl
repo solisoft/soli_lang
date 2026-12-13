@@ -70,3 +70,12 @@ def contract_cleanup_scope # => [1, 2]
   end
   seen
 end
+
+def contract_push_result # => [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]]
+  let xs: Array<Int> = [1]
+  add = xs.push
+  direct = xs.push(2)
+  safe = xs&.push(3)
+  bound = add(4)
+  [direct, safe, bound]
+end

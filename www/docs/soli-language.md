@@ -299,7 +299,17 @@ let names: Box<String> = Box.new("Ada")
 let counts: Hash<String, Int> = {"a": 1}   # also Array<Int> for Int[]
 ```
 
-An explicitly typed array keeps its element contract through local aliases. The checker also checks keys and values when writing through an alias of a typed hash. An unannotated literal can still hold mixed values.
+An explicitly typed array keeps its element contract through local aliases. The checker also checks keys and values when writing through an alias of a typed hash. An unannotated literal can still hold mixed values. In a typed array of arrays or hashes, an element passed to a for loop or to an inline each, each_with_index, map, filter or select block still references the original collection. Its writes must respect the declared types. Explicit Any parameters remain dynamic.
+
+Array push returns the receiver. The same applies to a saved method and to a safe call when the receiver exists. A safe call on nil returns nil without evaluating its argument.
+
+```soli
+let items: Array<Int> = [1]
+add = items.push
+add(2)
+items&.push(3)  # [1, 2, 3]
+```
+
 
 Type parameters are erased at run time: both engines run a generic class as
 any other, and `-> T` admits any value. `soli check` binds them — from a

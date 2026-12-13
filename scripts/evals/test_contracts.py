@@ -35,7 +35,28 @@ class Contracts(unittest.TestCase):
         arr = "let xs: Array<Int> = [1,2]\n"
         table = 'let h: Hash<String, Int> = {"a": 1}\n'
         named = 'def f(x: Int, y: String) -> Int\n x\nend\n'
+        grid = 'let grid: Array<Array<Int>> = [[1]]\n'
+        rows = 'let rows: Array<Hash<String, Int>> = [{"a": 1}]\n'
+        maybe = 'def f(xs: Array<Int>?) -> Void\n'
         cases = [
+            (arr + 'let add = xs.push\nadd("bad")', "E0401", 3),
+            (arr + 'let add = xs.push\nlet r: Array<Int> = add(2)', None, None),
+            ('let ys = [1]\nys.push("new").push(2)', None, None),
+            (maybe + ' xs&.push("bad")\nend', "E0401", 2),
+            (maybe + ' xs&.push(2)\nend', None, None),
+            (maybe + ' return if xs.nil?\n xs.push("bad")\nend', "E0401", 3),
+            (maybe + ' return if xs.nil?\n xs.push(2)\nend', None, None),
+            ('def f(xs: Array<Int>?) -> Array<Int>\n xs&.push(2)\nend', "E0406", 2),
+            ('def f(xs: Array<Int>?) -> Array<Int>?\n xs&.push(2)\nend', None, None),
+            (grid + 'for row in grid\n row.push("bad")\nend', "E0401", 3),
+            (grid + 'for row in grid\n row.push(2)\nend', None, None),
+            (grid + 'grid.each { |row| row.push("bad") }', "E0401", 2),
+            (grid + 'grid.each { |row| row.push(2) }', None, None),
+            (grid + 'grid.each(fn(row: Any) { row.push("dynamic") })', None, None),
+            ('let grid = [[1]]\ngrid.each { |row| row.push("dynamic") }', None, None),
+            (rows + 'rows.each { |row| row[1] = 3 }', "E0401", 2),
+            (rows + 'rows.each { |row| row["x"] = "bad" }', "E0401", 2),
+            (rows + 'rows.each { |row| row["x"] = 3 }', None, None),
             (named + 'print(f(y: "yes", x: 1))', None, None),
             (named + 'print(f(y: 1, x: 1))', "E0401", 4),
             (arr + 'let ys = xs\nlet zs = ys\nzs.push("bad")', "E0401", 4),

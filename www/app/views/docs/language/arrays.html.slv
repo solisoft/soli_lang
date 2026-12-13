@@ -58,7 +58,7 @@ matrix = [[1, 2], [3, 4], [5, 6]];</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">An explicit element type also applies to writes through local aliases. Without an annotation, a literal can still hold mixed values.</p>
+                    <p class="text-gray-400 mb-3">An explicit element type also applies to writes through local aliases. For a typed array of arrays or hashes, the checker also checks writes to rows in a for loop or an inline each, each_with_index, map, filter or select callback. Unannotated literals and explicit Any parameters remain dynamic.</p>
 <pre data-filename="Example"><code class="language-soli text-sm"># Typed arrays
 let scores: Int[] = [95, 87, 92, 88, 90]
 let names: String[] = ["Alice", "Bob", "Charlie"]
@@ -1284,7 +1284,7 @@ arr.size    # 3</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Adds an element to the end or removes and returns the last element.</p>
+                    <p class="text-gray-400 mb-3"><code>push</code> appends and returns the same array, including through a saved method or a safe call. A safe call on nil returns nil without evaluating the argument. <code>pop</code> removes and returns the last element.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">arr = []
 arr.push(1)  # [1]
 arr.push(2)  # [1, 2]

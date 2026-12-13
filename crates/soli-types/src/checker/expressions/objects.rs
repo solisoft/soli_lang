@@ -161,7 +161,10 @@ impl TypeChecker {
         match &expr.without_parens().kind {
             ExprKind::Variable(name) => {
                 self.env.has_contract(name)
-                    && matches!(self.env.get(name), Some(Type::Array(_) | Type::Hash { .. }))
+                    && matches!(
+                        self.env.get(name).map(Type::strip_nullable),
+                        Some(Type::Array(_) | Type::Hash { .. })
+                    )
             }
             ExprKind::Index { object, .. } => self.declared_collection(object),
             ExprKind::Binary {
@@ -169,8 +172,10 @@ impl TypeChecker {
                 operator: BinaryOp::Shovel,
                 ..
             } => self.declared_collection(left),
-            ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Member{object,name}
-                if matches!(name.as_str(), "push" | "insert" | "concat" | "unshift") && self.declared_collection(object)),
+            ExprKind::Call { callee, .. } => {
+                matches!(&callee.kind, ExprKind::Member{object,name} | ExprKind::SafeMember{object,name}
+                if matches!(name.as_str(), "push" | "insert" | "concat" | "unshift") && self.declared_collection(object))
+            }
             ExprKind::Member { object, name } => {
                 let class = match &object.kind {
                     ExprKind::This => self.env.current_class_type(),

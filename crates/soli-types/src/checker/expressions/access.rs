@@ -300,6 +300,19 @@ impl TypeChecker {
                     }),
                 }
             }
+            // A bound push keeps the declared element type even when it
+            // escapes into a local function. Untyped literals stay dynamic.
+            Type::Array(inner) if name == "push" => {
+                let item = if self.declared_collection(object) {
+                    *inner
+                } else {
+                    Type::Any
+                };
+                Ok(Type::Function {
+                    params: vec![item.clone()],
+                    return_type: Box::new(Type::Array(Box::new(item))),
+                })
+            }
             Type::Array(inner_type) => self
                 .check_array_method(&inner_type, name, span)
                 .map(|ty| builtin_member_type(ty, "array", name, called_with_args)),
@@ -540,10 +553,6 @@ impl TypeChecker {
             "get" => Ok(Type::Function {
                 params: vec![Type::Any],
                 return_type: Box::new(Type::Any),
-            }),
-            "push" => Ok(Type::Function {
-                params: vec![Type::Any],
-                return_type: Box::new(Type::Null),
             }),
             // variadic - accepts one or more arrays to append in place
             "concat" => Ok(Type::Function {

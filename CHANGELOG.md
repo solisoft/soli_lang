@@ -4,6 +4,10 @@
 
 ### Language
 
+- **Nested collection checks.** The checker tracks typed rows through loops and array callbacks. It also checks bound push arguments and keeps nullable results on safe calls. [Typed arrays](https://soli.solisoft.net/docs/language/arrays#type-annotation).
+
+- **Array push results.** Safe calls and bound push methods now return the same array as a direct call. A nil receiver still short-circuits. [Array methods](https://soli.solisoft.net/docs/language/arrays#array-push-pop).
+
 - **Nested cleanup scope.** A return from an inner loop could crash compilation when finally used break or next. Cleanup now targets its enclosing loop and sees the outer bindings, including inside closures. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).
 
 - **Local variables in finally.** A cleanup loop could read the pending return value instead of the current file ID. Explicit and implicit returns now preserve the loop variable and the result. [Error handling](https://soli.solisoft.net/docs/language/error-handling#section-try-catch).

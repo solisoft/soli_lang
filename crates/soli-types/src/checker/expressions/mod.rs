@@ -211,7 +211,7 @@ impl TypeChecker {
                 params,
                 return_type,
                 body,
-            } => self.check_lambda_expr(body, params, return_type),
+            } => self.check_lambda_expr(body, params, return_type, None),
             ExprKind::Throw(inner) => self.check_throw_expr(inner),
             // `expr rescue fallback` yields either side, so its type is the
             // two widened together — as the branches of a ternary are. Typing

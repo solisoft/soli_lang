@@ -318,8 +318,11 @@ impl TypeChecker {
                     }
                 };
 
+                let alias = matches!(elem_type, Type::Array(_) | Type::Hash { .. })
+                    && self.declared_collection(iterable);
                 self.env.push_scope();
                 self.env.define(variable.clone(), elem_type);
+                self.env.set_collection_alias(variable, alias);
                 if let Some(idx_var) = index_variable {
                     self.env.define(idx_var.clone(), Type::Int);
                 }

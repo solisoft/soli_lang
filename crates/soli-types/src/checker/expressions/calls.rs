@@ -160,20 +160,34 @@ impl TypeChecker {
         // The receiver of an XML query (`doc.find("…")`), whose answer the
         // expression decides — see `xml::xml_query_type`.
         let mut query_receiver = None;
+        let mut block_item = None;
         let callee_type = match &callee.kind {
+            ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
+                if !arguments.is_empty()
+                    && matches!(
+                        name.as_str(),
+                        "each" | "each_with_index" | "map" | "filter" | "select"
+                    )
+                    && self.declared_collection(object) =>
+            {
+                let (member, receiver) =
+                    self.check_member_callee_and_receiver(callee, object, name)?;
+                // A nested collection passed to a block aliases the actual
+                // element. Keep its contract without constraining literals.
+                if let Type::Array(inner) = receiver {
+                    if matches!(*inner, Type::Array(_) | Type::Hash { .. }) {
+                        block_item = Some(*inner);
+                    }
+                }
+                member
+            }
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name }
                 if self.declared_collection(object)
                     && matches!(name.as_str(), "push" | "unshift" | "insert" | "concat") =>
             {
                 let (mut member, receiver) =
                     self.check_member_callee_and_receiver(callee, object, name)?;
-                if let (
-                    Type::Array(inner),
-                    Type::Function {
-                        params,
-                        return_type,
-                    },
-                ) = (receiver, &mut member)
+                if let (Type::Array(inner), Type::Function { params, .. }) = (receiver, &mut member)
                 {
                     let count = arguments.len();
                     if (name == "push" && count != 1) || (name == "insert" && count < 2) {
@@ -192,7 +206,6 @@ impl TypeChecker {
                             span: arg.span,
                         });
                     }
-                    **return_type = Type::Array(inner.clone());
                     let expected = if name == "concat" {
                         Type::Array(inner)
                     } else {
@@ -336,6 +349,21 @@ impl TypeChecker {
                 }
 
                 for (i, arg) in arguments.iter().enumerate() {
+                    if i == 0 {
+                        if let (Some(item), Argument::Block(expr) | Argument::Positional(expr)) =
+                            (block_item.take(), arg)
+                        {
+                            if let ExprKind::Lambda {
+                                body,
+                                params,
+                                return_type,
+                            } = &expr.kind
+                            {
+                                self.check_lambda_expr(body, params, return_type, Some(item))?;
+                                continue;
+                            }
+                        }
+                    }
                     match arg {
                         Argument::Named(n) if slots.is_none() => {
                             self.check_expr(&n.value)?;
