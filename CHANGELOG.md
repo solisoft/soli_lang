@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Language
+
+- **Fewer temporary allocations.** The VM now passes up to two arguments to built-in methods such as count and slice without allocating a temporary argument list. [Profiling allocations](https://soli.solisoft.net/docs/development-tools/debugging#profiling).
+
 ### Views
 
 - **Shared view bytecode.** Workers reuse compiled views and layouts while keeping helpers and request values local. [View engine](https://soli.solisoft.net/docs/core-concepts/views#view-engine).

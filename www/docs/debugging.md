@@ -465,6 +465,8 @@ function that builds and drops a large string each call ranks high even though
 it holds nothing. `<main>`'s own bytes include loading the program (parsing,
 the builtins). `--profile-hz` does not apply.
 
+To compare two versions, run `soli import.sl --profile=alloc` with the same input and compare `self KB` for the function that runs the loop. For example, the VM passes arguments to `xs.count(8)` and `xs.slice(1, 4)` without building a temporary argument list. The slice still allocates its result. Fewer allocated bytes can reduce CPU time while resident memory stays flat.
+
 With no `--profile`, the hooks cost one relaxed atomic load per call and per
 statement, plus one per allocation, and `soli serve` never turns them on.
 

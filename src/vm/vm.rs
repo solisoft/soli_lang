@@ -1035,6 +1035,40 @@ impl Vm {
         Ok(())
     }
 
+    /// Calls that may re-enter the VM need arguments independent of the
+    /// operand stack. Move them out before dispatch so a callback can grow
+    /// the stack. Keep the common arities local and preserve source order.
+    fn call_builtin_from_stack(&mut self, argc: usize, name: &str) -> Result<(), RuntimeError> {
+        let span = self.current_span();
+        let one;
+        let two;
+        let many;
+        let args: &[Value] = match argc {
+            0 => &[],
+            1 => {
+                one = self.pop();
+                std::slice::from_ref(&one)
+            }
+            2 => {
+                let (a, b) = self.pop2();
+                two = [a, b];
+                &two
+            }
+            _ => {
+                many = self.stack.split_off(self.stack.len() - argc);
+                &many
+            }
+        };
+        let result = match self.pop() {
+            Value::Array(arr) => self.vm_call_array_method(&arr, name, args, span),
+            // Both opcodes already tried hash_method_on_stack.
+            Value::Hash(hash) => self.vm_call_hash_method_past_borrowed(&hash, name, args, span),
+            receiver => self.vm_call_primitive_method(&receiver, name, args, span),
+        }?;
+        self.stack.push(result);
+        Ok(())
+    }
+
     /// Answer a borrowed-tier hash method (`slice`, `merge`, `dig`, …)
     /// straight off the operand stack: the receiver and arguments stay where
     /// they are, so neither the `Rc` nor the arguments are copied. `None`
@@ -3192,16 +3226,7 @@ impl Vm {
                             {
                                 continue;
                             }
-                            let arr = match &self.stack[receiver_idx] {
-                                Value::Array(a) => a.clone(),
-                                _ => unreachable!(),
-                            };
-                            let args: Vec<Value> =
-                                self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                            let span = self.current_span();
-                            self.stack.truncate(receiver_idx);
-                            let result = self.vm_call_array_method(&arr, name, &args, span)?;
-                            self.stack.push(result);
+                            self.call_builtin_from_stack(argc, name)?;
                         }
                         Value::Hash(_) => {
                             // An iterator method with a compiled callback runs
@@ -3220,18 +3245,7 @@ impl Vm {
                                 self.stack.truncate(receiver_idx);
                                 self.stack.push(result);
                             } else {
-                                let hash = match &self.stack[receiver_idx] {
-                                    Value::Hash(h) => h.clone(),
-                                    _ => unreachable!(),
-                                };
-                                let args: Vec<Value> =
-                                    self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                                let span = self.current_span();
-                                self.stack.truncate(receiver_idx);
-                                // `hash_method_on_stack` just tried the borrowed tier.
-                                let result = self
-                                    .vm_call_hash_method_past_borrowed(&hash, name, &args, span)?;
-                                self.stack.push(result);
+                                self.call_builtin_from_stack(argc, name)?;
                             }
                         }
                         Value::Int(_)
@@ -3250,14 +3264,7 @@ impl Vm {
                             {
                                 continue;
                             }
-                            let receiver = self.stack[receiver_idx].clone();
-                            let args: Vec<Value> =
-                                self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                            let span = self.current_span();
-                            self.stack.truncate(receiver_idx);
-                            let result =
-                                self.vm_call_primitive_method(&receiver, name, &args, span)?;
-                            self.stack.push(result);
+                            self.call_builtin_from_stack(argc, name)?;
                         }
                         _ => {
                             self.call_method_slow_path(receiver_idx, argc, name)?;
@@ -3415,16 +3422,7 @@ impl Vm {
                             {
                                 continue;
                             }
-                            let arr = match &self.stack[receiver_idx] {
-                                Value::Array(a) => a.clone(),
-                                _ => unreachable!(),
-                            };
-                            let args: Vec<Value> =
-                                self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                            let span = self.current_span();
-                            self.stack.truncate(receiver_idx);
-                            let result = self.vm_call_array_method(&arr, name, &args, span)?;
-                            self.stack.push(result);
+                            self.call_builtin_from_stack(argc, name)?;
                         }
                         Value::Hash(_) => {
                             if let Some(result) =
@@ -3435,18 +3433,7 @@ impl Vm {
                                 self.stack.push(result);
                                 continue;
                             }
-                            let hash = match &self.stack[receiver_idx] {
-                                Value::Hash(h) => h.clone(),
-                                _ => unreachable!(),
-                            };
-                            let args: Vec<Value> =
-                                self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                            let span = self.current_span();
-                            self.stack.truncate(receiver_idx);
-                            // `hash_method_on_stack` just tried the borrowed tier.
-                            let result =
-                                self.vm_call_hash_method_past_borrowed(&hash, name, &args, span)?;
-                            self.stack.push(result);
+                            self.call_builtin_from_stack(argc, name)?;
                         }
                         Value::Int(_)
                         | Value::Float(_)
@@ -3454,14 +3441,7 @@ impl Vm {
                         | Value::Null
                         | Value::Decimal(_)
                         | Value::DateTime(_, _) => {
-                            let receiver = self.stack[receiver_idx].clone();
-                            let args: Vec<Value> =
-                                self.stack[receiver_idx + 1..receiver_idx + 1 + argc].to_vec();
-                            let span = self.current_span();
-                            self.stack.truncate(receiver_idx);
-                            let result =
-                                self.vm_call_primitive_method(&receiver, name, &args, span)?;
-                            self.stack.push(result);
+                            self.call_builtin_from_stack(argc, name)?;
                         }
                         _ => {
                             // Class instances, closures: fall back to property dispatch

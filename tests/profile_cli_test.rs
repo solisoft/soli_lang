@@ -195,3 +195,42 @@ fn an_allocation_profile_names_the_allocating_function() {
         );
     }
 }
+
+#[test]
+fn vm_count_does_not_allocate_an_argument_vector_per_call() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("count.sl"),
+        r#"def run(n)
+  xs = [4, 8, 15, 16]
+  sum = 0
+  for i in 0...n
+    sum += xs.count(8)
+  end
+  sum
+end
+print(run(20000))
+"#,
+    )
+    .unwrap();
+    let (ok, stdout, stderr) = soli(
+        dir.path(),
+        &[
+            "--vm",
+            "count.sl",
+            "--profile=alloc",
+            "--profile-out",
+            "count.folded",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout.trim(), "20000");
+    let folded = std::fs::read_to_string(dir.path().join("count.folded")).unwrap();
+    let bytes: u64 = folded
+        .lines()
+        .filter(|line| line.contains("run (count.sl:1)"))
+        .map(|line| line.rsplit_once(' ').unwrap().1.parse::<u64>().unwrap())
+        .sum();
+    // Allow ample setup overhead. A Vec<Value> per call used ~480 KB here.
+    assert!((1..65536).contains(&bytes), "{folded}");
+}

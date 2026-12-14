@@ -611,6 +611,7 @@ Profile written to soli-profile.folded</code></pre>
         </p>
 
         <h3 class="text-xl font-semibold text-white mb-4">Reading a profile</h3>
+        <p class="text-gray-400 mb-6">To compare two versions, run <code>soli import.sl --profile=alloc</code> with the same input and compare <code>self KB</code> for the function that runs the loop. For example, the VM passes arguments to <code>xs.count(8)</code> and <code>xs.slice(1, 4)</code> without building a temporary argument list. The slice still allocates its result. Fewer allocated bytes can reduce CPU time while resident memory stays flat.</p>
         <ul class="list-disc pl-6 mb-6 space-y-2 text-gray-400">
             <li><strong class="text-white">Wall time.</strong> A sampler thread ticks <code>--profile-hz</code> times a second; the VM charges the ticks to the Soli stack it is in at its next function entry or exit, or loop check. A script waiting on the database or the network shows that wait, charged to the function that made the call.</li>
             <li><strong class="text-white">Safepoint bias.</strong> Time lands where the engine next checks, not at the instant the tick fired, so a very short function can absorb the time of the native call just before it returns. Totals are right; single-line precision is not the point.</li>

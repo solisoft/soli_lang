@@ -304,6 +304,14 @@ describe("index_of") do
 end
 
 describe("slice") do
+  test("nested calls preserve argument order and shared array references") do
+    items = [1, 4]
+    shared = items
+    copy = items.insert(1, 2, 3).slice(shared.count(1), shared.count(4) + 2)
+    assert_eq(copy, [2, 3])
+    assert_eq(shared, [1, 4])
+  end
+
   test("with a start and an end (exclusive)") do
     assert_eq([1, 2, 3, 4, 5].slice(1, 3), [2, 3])
   end
