@@ -25,6 +25,8 @@ struct Architecture {
 #[serde(default, deny_unknown_fields)]
 struct Quality {
     min_duplicate_statements: usize,
+    min_duplicate_body_statements: Option<usize>,
+    mirrored_functions: Vec<[String; 2]>,
     max_complexity: usize,
     browser_path: String,
     browsers: Vec<String>,
@@ -33,6 +35,8 @@ impl Default for Quality {
     fn default() -> Self {
         Self {
             min_duplicate_statements: 6,
+            min_duplicate_body_statements: None,
+            mirrored_functions: Vec::new(),
             max_complexity: 15,
             browser_path: "tests/browser".into(),
             browsers: vec!["chromium".into()],
@@ -62,14 +66,30 @@ pub fn dispatch() {
     if !selected {
         return;
     }
-    if flags.len() > 1
+    let threshold = match flags.as_slice() {
+        [_, option, count]
+            if first == "--duplicates"
+                && matches!(
+                    option.as_str(),
+                    "--min-statements" | "--min-body-statements"
+                ) =>
+        {
+            let Ok(n) = count.parse::<std::num::NonZeroUsize>() else {
+                eprintln!("{option} requires a positive integer");
+                std::process::exit(64)
+            };
+            Some((option.as_str(), n.get()))
+        }
+        _ => None,
+    };
+    if (flags.len() > 1 && threshold.is_none())
         || (cmd == "quality" && !matches!(first, "" | "--ci" | "--baseline"))
         || (cmd == "bench" && !matches!(first, "--check" | "--baseline"))
     {
-        eprintln!("Usage: soli quality [--ci|--baseline], soli bench --check|--baseline, soli graph --domains, soli lint --architecture|--cycles|--duplicates|--complexity");
+        eprintln!("Usage: soli quality [--ci|--baseline], soli bench --check|--baseline, soli graph --domains, soli lint --architecture|--cycles|--duplicates|--complexity, soli lint --duplicates [--min-body-statements N | --min-statements N]");
         std::process::exit(if first == "--help" { 0 } else { 64 })
     }
-    match run(&cmd, first) {
+    match run(&cmd, first, threshold) {
         Ok(()) => std::process::exit(0),
         Err(e) => {
             eprintln!("{cmd}: {e}");
@@ -78,8 +98,8 @@ pub fn dispatch() {
     }
 }
 
-fn run(cmd: &str, flag: &str) -> Result<()> {
-    let config: Config = match fs::read_to_string("soli.toml") {
+fn run(cmd: &str, flag: &str, threshold: Option<(&str, usize)>) -> Result<()> {
+    let mut config: Config = match fs::read_to_string("soli.toml") {
         Ok(text) => toml::from_str(&text)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
         Err(e) => return Err(e.into()),
@@ -94,6 +114,15 @@ fn run(cmd: &str, flag: &str) -> Result<()> {
         );
     }
     let all = cmd == "quality";
+    if let Some((option, n)) = threshold {
+        if option == "--min-statements" {
+            config.quality.min_duplicate_statements = n;
+        }
+        config.quality.min_duplicate_body_statements = Some(n);
+    }
+    if config.quality.min_duplicate_body_statements == Some(0) {
+        return Err("min_duplicate_body_statements must be positive".into());
+    }
     if config.quality.min_duplicate_statements == 0 {
         return Err("min_duplicate_statements must be positive".into());
     }
@@ -103,7 +132,7 @@ fn run(cmd: &str, flag: &str) -> Result<()> {
     } else {
         "src"
     };
-    let mut audit = analysis::Audit::default();
+    let mut audit = analysis::Audit::new(&config.quality)?;
     let mut files = vec![];
     for path in solilang::check::source_files(Path::new(dir)) {
         if solilang::app_layout::is_slice_spec(&path) {
@@ -143,6 +172,7 @@ fn run(cmd: &str, flag: &str) -> Result<()> {
         issues.extend(analysis::cycles(graph));
     }
     if all || flag == "--duplicates" {
+        issues.extend(audit.mirror_issues(&config.quality));
         issues.extend(audit.duplicates)
     }
     if all || flag == "--complexity" {

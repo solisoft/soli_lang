@@ -548,6 +548,7 @@ impl Vm {
                 {
                     return None;
                 }
+                (Some(value @ (Value::Array(_) | Value::Hash(_))), _) => instance.copy_field(value),
                 (Some(value), _) => clone_scalar_fast(value),
             }
         };
@@ -4226,7 +4227,7 @@ impl Vm {
                                         .filter(|_| {
                                             Self::field_hit_is_raw(&inst_ref, name.as_ref())
                                         })
-                                        .cloned()
+                                        .map(|value| inst_ref.copy_field(value))
                                 }
                                 _ => None,
                             }
@@ -4309,7 +4310,7 @@ impl Vm {
                                     if !field_needs_model_resolution(inst, name)
                                         && !crate::interpreter::builtins::mock::stubs_active() =>
                                 {
-                                    inst.borrow().fields.get(name.as_ref()).cloned()
+                                    inst.borrow().get(name.as_ref())
                                 }
                                 _ => None,
                             }
@@ -4621,6 +4622,21 @@ impl Vm {
                     let class = self.stack.last().unwrap().clone();
                     if let Value::Class(ref cls) = class {
                         use crate::interpreter::builtins::model::attributes;
+                        if name == super::vm_domain::CONTRACT_FIELD {
+                            let Value::String(raw) = value else {
+                                return Err(RuntimeError::new(
+                                    "invalid contract metadata",
+                                    self.current_span(),
+                                ));
+                            };
+                            let fields = serde_json::from_str(&raw).map_err(|e| {
+                                RuntimeError::new(e.to_string(), self.current_span())
+                            })?;
+                            let mut init = cls.field_init.borrow_mut();
+                            Rc::make_mut(init.get_or_insert_with(Default::default)).contract =
+                                Some(Rc::new(fields));
+                            continue;
+                        }
                         if name == attributes::ATTRIBUTE_TYPES_FIELD {
                             attributes::register_declared(cls, &value);
                             continue;
@@ -5950,7 +5966,7 @@ impl Vm {
                                     .fields
                                     .get(name.as_ref())
                                     .filter(|_| Self::field_hit_is_raw(&inst_ref, name.as_ref()))
-                                    .cloned();
+                                    .map(|value| inst_ref.copy_field(value));
                                 (hit, None)
                             }
                             // `row.title` on a hash: the key, unless a user

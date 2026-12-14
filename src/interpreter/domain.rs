@@ -412,7 +412,7 @@ pub fn value_fields(instance: &Instance) -> Vec<(String, Value)> {
     let mut out: Vec<(String, Value)> = Vec::new();
     for name in instance.class.all_declared_fields() {
         if let Some(value) = instance.fields.get(name.as_str()) {
-            out.push((name, value.clone()));
+            out.push((name, instance.copy_field(value)));
         }
     }
     let mut rest: Vec<(String, Value)> = instance
@@ -559,7 +559,7 @@ pub fn resolve_in_namespace(
 
 /// The class `name` nested in `class`: the tree-walker keeps it in
 /// `nested_classes`, the VM in a static field of that name.
-fn nested_class(class: &Class, name: &str) -> Option<Rc<Class>> {
+pub(crate) fn nested_class(class: &Class, name: &str) -> Option<Rc<Class>> {
     if let Some(nested) = class.nested_classes.borrow().get(name) {
         return Some(nested.clone());
     }

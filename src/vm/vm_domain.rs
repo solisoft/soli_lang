@@ -11,6 +11,7 @@ use crate::interpreter::value::{Class, HashKey, Instance, SoliStr, Value};
 use crate::span::Span;
 
 use super::vm::Vm;
+pub(crate) const CONTRACT_FIELD: &str = "\0soli_contract";
 
 #[cfg(test)]
 thread_local! {
@@ -97,6 +98,7 @@ impl Vm {
                 None => bind_to_fields(&instance, positional, named, span)?,
             }
             domain::fill_declared_fields(&instance);
+            self.prepare_contract(class, &instance, &class.name, 0, span)?;
         }
         self.run_invariants(class, &instance, span)?;
         self.push(instance_val);

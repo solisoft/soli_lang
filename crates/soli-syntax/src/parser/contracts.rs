@@ -25,7 +25,6 @@ impl Parser {
         }
         let mut fields = Vec::new();
         let mut names = std::collections::HashSet::new();
-        let mut checks = String::new();
         let mut required = Vec::new();
         let mut properties = Vec::new();
         while !self.match_token(&TokenKind::End) {
@@ -43,47 +42,11 @@ impl Parser {
                     field.span,
                 ));
             };
-            let (base, nullable) = match &ty.kind {
-                TypeKind::Nullable(inner) => (&inner.kind, true),
-                kind => (kind, false),
-            };
-            let (json, guard) = match base {
-                TypeKind::Named(n) if n == "String" => {
-                    ("string", format!(r#"type(@{id}) == "string""#))
-                }
-                TypeKind::Named(n) if n == "Bool" => {
-                    ("boolean", format!(r#"type(@{id}) == "bool""#))
-                }
-                TypeKind::Named(n) if n == "Int" => ("integer", format!(r#"type(@{id}) == "int""#)),
-                TypeKind::Named(n) if n == "Float" => (
-                    "number",
-                    format!(r#"type(@{id}) == "float" || type(@{id}) == "int""#),
-                ),
-                _ => {
-                    return Err(ParserError::general(
-                        "struct fields support String, Bool, Int, Float and their nullable forms",
-                        ty.span,
-                    ))
-                }
-            };
             let key = format!(r#""{id}""#);
-            if !nullable && field.initializer.is_none() {
+            if !matches!(ty.kind, TypeKind::Nullable(_)) && field.initializer.is_none() {
                 required.push(key.clone());
             }
-            let kind = if nullable {
-                format!(r#"["{json}","null"]"#)
-            } else {
-                format!(r#""{json}""#)
-            };
-            properties.push(format!(r#"{key}: {{"type":{kind}}}"#));
-            let allow_null = if nullable {
-                format!("@{id} == null || ")
-            } else {
-                String::new()
-            };
-            checks.push_str(&format!(
-                "invariant(\"{id} must be {ty}\") {{ {allow_null}{guard} }}\n"
-            ));
+            properties.push(format!("{key}: {}", field_schema(ty, false)?));
             fields.push(field);
         }
         let span = start.merge(&self.previous_span());
@@ -91,7 +54,6 @@ impl Parser {
         let required = required.join(",");
         let source = format!(
             r#"class {name} < ValueObject
-{checks}
 static def from_json(payload: String) -> {name}
   data = JSON.parse(payload)
   if type(data) != "hash"
@@ -123,6 +85,79 @@ end"#
     }
 }
 
+// References keep recursive contracts finite. Only plain type identifiers
+// may enter the generated schema method.
+fn field_schema(ty: &TypeAnnotation, nullable: bool) -> ParseResult<String> {
+    let schema = |kind: &str, extra: String| {
+        let tag = if nullable {
+            format!(r#"["{kind}","null"]"#)
+        } else {
+            format!(r#""{kind}""#)
+        };
+        format!(r#"{{"type":{tag}{extra}}}"#)
+    };
+    match &ty.kind {
+        TypeKind::Nullable(inner) => field_schema(inner, true),
+        TypeKind::Array(inner) => Ok(schema(
+            "array",
+            format!(r#","items":{}"#, field_schema(inner, false)?),
+        )),
+        TypeKind::Hash {
+            key_type,
+            value_type,
+        } => {
+            if !matches!(&key_type.kind,TypeKind::Named(n) if n=="String") {
+                return Err(ParserError::general(
+                    "struct Hash keys must be String",
+                    key_type.span,
+                ));
+            }
+            Ok(schema(
+                "object",
+                format!(
+                    r#","additionalProperties":{}"#,
+                    field_schema(value_type, false)?
+                ),
+            ))
+        }
+        TypeKind::Named(name) => {
+            let kind = match name.as_str() {
+                "String" => "string",
+                "Bool" => "boolean",
+                "Int" => "integer",
+                "Float" => "number",
+                "Array" => "array",
+                "Hash" => "object",
+                n if n != "Decimal"
+                    && n != "Null"
+                    && n.split("::").all(|part| {
+                        part.starts_with(char::is_uppercase)
+                            && part.chars().all(|c| c == '_' || c.is_alphanumeric())
+                    }) =>
+                {
+                    let reference = format!(r##"{{"$ref":"#/components/schemas/{n}"}}"##);
+                    return Ok(if nullable {
+                        format!(r#"{{"anyOf":[{reference},{{"type":"null"}}]}}"#)
+                    } else {
+                        reference
+                    });
+                }
+                _ => {
+                    return Err(ParserError::general(
+                        "unsupported struct field type",
+                        ty.span,
+                    ))
+                }
+            };
+            Ok(schema(kind, String::new()))
+        }
+        _ => Err(ParserError::general(
+            "unsupported struct field type",
+            ty.span,
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,7 +167,7 @@ mod tests {
         let tokens = Scanner::new(src).scan_tokens()?;
         let program = Parser::new(tokens).parse()?;
         assert!(
-            matches!(&program.statements[0].kind,StmtKind::Class(c) if c.is_struct && c.fields.len()==3 && c.invariants.len()==3)
+            matches!(&program.statements[0].kind,StmtKind::Class(c) if c.is_struct && c.fields.len()==3)
         );
         Ok(())
     }

@@ -86,4 +86,30 @@ describe("Project quality CLI") do
     assert_eq(complexity.exit_code, 1)
     assert_contains(complexity.stderr, "choose: complexity")
   end
+
+  test("finds small functions without changing the project's threshold") do
+    folder = System.run_sync(["mktemp", "-d"]).stdout.trim
+    assert(folder.present?)
+    defer do
+      System.run_sync([
+        "rm",
+        "-rf",
+        folder
+      ])
+    end
+    System.run_sync(["mkdir", "#{folder}/src"])
+    first = "def fee(x)\n let a = x + 1\n a = a * 2\n a = a + 1\n return a\nend\n"
+    second = "def tax(y)\n let b = y + 1\n b = b * 2\n b = b + 1\n return b\nend\n"
+    barf("#{folder}/src/fees.sl", first + second)
+    scan = System.run_sync([
+      "sh",
+      "-c",
+      "cd \"$1\" && exec \"$SOLI_TEST_EXE\" lint --duplicates --min-statements 4",
+      "quality-spec",
+      folder
+    ])
+    assert_eq(scan.exit_code, 1)
+    assert_contains(scan.stderr, "tax: duplicate body")
+    assert_eq(_quality_cli(folder, "lint", "--duplicates").exit_code, 0)
+  end
 end

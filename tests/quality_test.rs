@@ -146,3 +146,125 @@ fn shared_blocks_are_found_inside_distinct_functions() {
     fs::write(root.join("src/blocks.sl"),"def first(x)\n print(x)\n print(x+1)\n return 0\nend\ndef second(y)\n print(y)\n print(y+1)\n return 2\nend").unwrap();
     assert!(run(root, &["lint", "--duplicates"], false).contains("duplicate block"));
 }
+
+#[test]
+fn short_bodies_do_not_lower_the_block_threshold() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/math.sl"),
+        r#"
+def first(x)
+  let a = x + 1
+  return a
+end
+def second(y)
+  let b = y + 1
+  return b
+end
+def third(x)
+  print("third")
+  let a = x + 1
+  return a
+end
+"#,
+    )
+    .unwrap();
+    run(root, &["lint", "--duplicates"], true);
+    let args = ["lint", "--duplicates", "--min-body-statements", "2"];
+    let result = run(root, &args, false);
+    assert!(
+        result.contains("second: duplicate body") && !result.contains("duplicate block"),
+        "{result}"
+    );
+    assert!(run(
+        root,
+        &["lint", "--duplicates", "--min-statements", "2"],
+        false
+    )
+    .contains("duplicate block"));
+    run(root, &["lint", "--duplicates"], true);
+    fs::write(
+        root.join("soli.toml"),
+        "[quality]\nmin_duplicate_body_statements=2",
+    )
+    .unwrap();
+    assert_eq!(result, run(root, &["lint", "--duplicates"], false));
+    run(
+        root,
+        &["lint", "--duplicates", "--min-body-statements", "0"],
+        false,
+    );
+}
+
+#[test]
+fn only_the_declared_mirror_is_exempt_and_both_must_stay_in_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    let path = root.join("src/text.sl");
+    let pair="def fold(text)\n let s = text.downcase()\n return s\nend\ndef highlight(raw)\n let t = raw.downcase()\n return t\nend\n";
+    fs::write(&path, pair).unwrap();
+    fs::write(
+        root.join("soli.toml"),
+        "[quality]\nmirrored_functions=[['src/text.sl#fold','src/text.sl#highlight']]",
+    )
+    .unwrap();
+    let args = ["lint", "--duplicates", "--min-body-statements", "2"];
+    run(root, &args, true);
+    fs::write(
+        &path,
+        format!("{pair}def third(raw)\n let t = raw.downcase()\n return t\nend"),
+    )
+    .unwrap();
+    let report = run(root, &args, false);
+    assert!(
+        report.contains("third: duplicate body") && !report.contains("highlight:"),
+        "{report}"
+    );
+    fs::write(&path, pair.replace("raw.downcase", "raw.upcase")).unwrap();
+    assert!(run(root, &["lint", "--duplicates"], false).contains("mirrored functions differ"));
+    fs::write(&path, pair.replace("highlight", "renamed")).unwrap();
+    assert!(run(root, &["lint", "--duplicates"], false).contains("mirrored function not found"));
+}
+
+#[test]
+fn loop_names_are_local_to_their_bodies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("src/loop.sl"),
+        r#"
+def first(rows)
+  for iban in rows
+    print(iban)
+  end
+  return iban
+end
+def second(items)
+  for secret in items
+    print(secret)
+  end
+  return iban
+end
+def different(items)
+  for secret in items
+    print(secret)
+  end
+  return secret
+end
+"#,
+    )
+    .unwrap();
+    let report = run(
+        root,
+        &["lint", "--duplicates", "--min-body-statements", "2"],
+        false,
+    );
+    assert!(
+        report.contains("second: duplicate body") && !report.contains("different:"),
+        "{report}"
+    );
+}

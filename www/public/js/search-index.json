@@ -4282,11 +4282,14 @@
       "category": "Language",
       "path": "/docs/development-tools/linting#service-contracts",
       "signature": "struct CreateOrder",
-      "description": "Declare immutable typed fields, validate JSON with CreateOrder.from_json(payload) and export an OpenAPI 3.1 schema with CreateOrder.schema().",
+      "description": "Declare immutable fields with nested structs, Array<T> and Hash<String, T>, validate JSON with CreateOrder.from_json(payload) and export an OpenAPI 3.1 schema with CreateOrder.schema().",
       "keywords": [
         "struct",
         "structs",
         "service contracts",
+        "nested structs",
+        "Array",
+        "Hash",
         "DTO",
         "from_json",
         "schema",
@@ -13353,10 +13356,13 @@
       "type": "page",
       "category": "Development Tools",
       "path": "/docs/development-tools/linting#domain-checks",
-      "signature": "soli lint --duplicates",
+      "signature": "soli lint --duplicates [--min-statements N | --min-body-statements N]",
       "description": "Find duplicated code even when local variables have different names.",
       "keywords": [
         "soli lint --duplicates",
+        "mirrored_functions",
+        "min_duplicate_body_statements",
+        "min_duplicate_statements",
         "duplicates",
         "duplication"
       ]

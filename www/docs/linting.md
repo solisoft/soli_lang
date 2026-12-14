@@ -606,22 +606,36 @@ Use `soli quality --ci` to also run browser tests and any configured HTTP budget
 ### Service contracts
 
 ```soli
-struct CreateOrder
-  customer_id: String
-  amount: Float
-  currency: String = "EUR"
-  notes: String?
+struct OrderLine
+  quantity: Int
+  tags: String[] = []
 end
 
-order = CreateOrder.from_json('{"customer_id":"C1","amount":42}')
+struct CreateOrder
+  customer_id: String
+  primary: OrderLine
+  lines: Array<OrderLine>
+  extras: Hash<String, OrderLine>?
+end
+
+order = CreateOrder.from_json('{"customer_id":"C1","primary":{"quantity":2},"lines":[]}')
+print(order.primary.quantity)
 print(JSON.stringify(order))
 print(JSON.stringify(CreateOrder.schema()))
 ```
 
-A struct is a frozen value object. Construction checks every field, including
-defaults, and rejects unknown fields. Use String, Bool, Int and Float. Float
-also accepts integers. A trailing `?` permits null and omission.
-`schema()` returns an object schema suitable for OpenAPI 3.1.
+A struct is a frozen value object. Use String, Bool, Int, Float or another struct.
+Float also accepts integers. A trailing `?` permits null and omission.
+`new`, `from_json` and `with` accept nested objects, apply defaults and reject
+unknown fields. Errors identify the failing field, such as `CreateOrder.lines[1].quantity`.
+
+Use `Array<T>` or `T[]` for lists and `Hash<String, T>` for maps. Bare `Array`
+and `Hash` accept JSON values. Collections are copied on input and read.
+Validation stops at 32 levels to guard against cycles.
+
+`schema()` returns an OpenAPI 3.1 schema. Register each referenced struct under
+`components.schemas`, for example `OrderLine.schema()` under `OrderLine`.
+
 Run `soli quality --baseline` to write `soli-contracts.json`. Review and commit
 this file. Subsequent quality checks flag removals and any change to field names,
 types or required status, including optional additions to an existing contract.
@@ -655,6 +669,41 @@ browsers = ["chromium"]
   tree, keeping literals and member names. The default minimum is six statements.
 - `soli lint --complexity` starts each function or method at one and adds one
   for each if, unless, case, while, for and try. The default limit is 15.
+
+### Auditing smaller duplicates
+
+For an occasional audit, try four statements. The override applies only to
+this invocation. The default for normal checks and CI remains six.
+
+```bash
+soli lint --duplicates --min-statements 4
+soli lint --duplicates --min-body-statements 2
+```
+
+The first command sets both thresholds. The second looks for short whole
+functions while keeping the configured threshold for consecutive blocks.
+Counts for whole bodies include nested statements. Block length counts
+consecutive statements at the top level of the function. Review matches
+before extracting shared logic. Identical initial values can serve different purposes.
+
+For persistent settings, use `soli.toml`. When a helper and a model must
+implement the same logic in separate namespaces, declare the exact pair.
+
+```toml
+[quality]
+min_duplicate_statements = 6
+min_duplicate_body_statements = 4
+mirrored_functions = [
+  ["app/helpers/text.sl#fold", "app/models/text.sl#Text.fold"]
+]
+```
+
+Omit `min_duplicate_body_statements` to inherit the block threshold.
+Use a project-relative path, a hash sign and the function name or qualified
+method name. Both definitions must exist and match in parameter count and
+normalized body, even below the threshold. A change to one copy fails
+`soli lint --duplicates` and `soli quality`. A third copy remains subject to
+ordinary duplicate checks.
 
 ### Browser tests in CI
 

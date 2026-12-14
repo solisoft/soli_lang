@@ -20,16 +20,26 @@
         <h2 class="text-2xl font-bold text-white mb-4">Project quality checks</h2>
         <p class="text-gray-300 mb-4">Run <code>soli quality</code> from the project root to check types, contracts, domain dependencies and code in <code>app/</code> or, when absent, <code>src/</code>. A violation exits with status 1.</p>
         <h3 id="service-contracts" class="text-xl text-white mb-3 scroll-mt-20">Service contracts</h3>
-<pre><code class="language-soli">struct CreateOrder
-  customer_id: String
-  amount: Float
-  currency: String = "EUR"
-  notes: String?
+<pre><code class="language-soli">struct OrderLine
+  quantity: Int
+  tags: String[] = []
 end
-order = CreateOrder.from_json('{"customer_id":"C1","amount":42}')
+
+struct CreateOrder
+  customer_id: String
+  primary: OrderLine
+  lines: Array&lt;OrderLine&gt;
+  extras: Hash&lt;String, OrderLine&gt;?
+end
+
+order = CreateOrder.from_json('{"customer_id":"C1","primary":{"quantity":2},"lines":[]}')
+print(order.primary.quantity)
 print(JSON.stringify(order))
 print(JSON.stringify(CreateOrder.schema()))</code></pre>
-        <p class="text-gray-300 my-4">These frozen value objects check String, Bool, Int and Float fields and reject unknown keys. Float accepts integers. Add <code>?</code> to allow null or omission. The schema works with OpenAPI 3.1. Run <code>soli quality --baseline</code> and commit <code>soli-contracts.json</code> to flag removed contracts and changes to field names, types or required status.</p>
+        <p class="text-gray-300 my-4">A struct is a frozen value object. Use String, Bool, Int, Float or another struct. Float also accepts integers. A trailing <code>?</code> permits null and omission. <code>new</code>, <code>from_json</code> and <code>with</code> accept nested objects, apply defaults and reject unknown fields. Errors identify the failing field, such as <code>CreateOrder.lines[1].quantity</code>.</p>
+        <p class="text-gray-300 my-4">Use <code>Array&lt;T&gt;</code> or <code>T[]</code> for lists and <code>Hash&lt;String, T&gt;</code> for maps. Bare <code>Array</code> and <code>Hash</code> accept JSON values. Collections are copied on input and read. Validation stops at 32 levels to guard against cycles.</p>
+        <p class="text-gray-300 my-4"><code>schema()</code> returns an OpenAPI 3.1 schema. Register each referenced struct under <code>components.schemas</code>, for example <code>OrderLine.schema()</code> under <code>OrderLine</code>.</p>
+        <p class="text-gray-300 my-4">Run <code>soli quality --baseline</code> and commit <code>soli-contracts.json</code> to flag removed contracts and changes to field names, types or required status.</p>
         <h3 id="domain-checks" class="text-xl text-white mb-3 scroll-mt-20">Domain and code checks</h3>
 <pre><code class="language-toml">[contexts]
 Orders = ["Billing:events"]
@@ -46,6 +56,18 @@ browser_path = "tests/browser"
 browsers = ["chromium"]</code></pre>
         <p class="text-gray-300 my-4">Strict mode requires every top-level module in the context map. Inspect qualified references and strings naming known classes with <code>soli graph --domains</code>. Run <code>soli lint --architecture</code> to enforce the map and <code>soli lint --cycles</code> to check cycles independently.</p>
         <p class="text-gray-300 mb-4"><code>soli lint --duplicates</code> compares function and method bodies and consecutive statements after normalizing local names. <code>soli lint --complexity</code> counts one plus each if, unless, case, while, for and try.</p>
+        <h3 id="duplicate-audits" class="text-xl text-white mb-3 scroll-mt-20">Auditing smaller duplicates</h3>
+        <p class="text-gray-300 mb-4">For an occasional audit, try four statements. This leaves the default of six in place for CI. To find short functions without lowering the threshold for consecutive blocks, use the second command.</p>
+<pre><code class="language-bash">soli lint --duplicates --min-statements 4
+soli lint --duplicates --min-body-statements 2</code></pre>
+        <p class="text-gray-300 my-4">Whole bodies count nested statements. Blocks count consecutive statements at the top level of a function. Review each match before sharing code. To keep different thresholds or declare an intentional pair, edit <code>soli.toml</code>.</p>
+<pre><code class="language-toml">[quality]
+min_duplicate_statements = 6
+min_duplicate_body_statements = 4
+mirrored_functions = [
+  ["app/helpers/text.sl#fold", "app/models/text.sl#Text.fold"]
+]</code></pre>
+        <p class="text-gray-300 my-4">The body threshold inherits the block threshold when omitted. Each mirror names a project-relative file and function or qualified method. Both must exist and match in parameter count and normalized body, even below the threshold. A missing or divergent copy fails duplicate and quality checks. Further copies are checked as usual.</p>
         <h3 id="browser-ci" class="text-xl text-white mb-3 scroll-mt-20">Browser tests in CI</h3>
         <p class="text-gray-300 mb-4">Configure <code>.env.test</code> and a test database. <code>soli quality --ci</code> also runs the configured <a class="text-cyan-400" href="/docs/testing-browser">browser specs</a> with strict mode, zero pending tests, required assertions and an HTML report. Missing specs fail the job. Run unit tests separately.</p>
         <h3 id="http-budgets" class="text-xl text-white mb-3 scroll-mt-20">HTTP budgets</h3>

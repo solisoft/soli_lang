@@ -424,7 +424,7 @@ impl Vm {
                         return crate::interpreter::builtins::model::batch::force(&cell)
                             .map_err(|e| RuntimeError::General { message: e, span });
                     }
-                    return Ok(val.clone());
+                    return Ok(inst_ref.copy_field(val));
                 }
                 // Check native methods — bind to the instance so the wrapper
                 // prepends the receiver (e.g. `DateTime.year` reads `args[0]`

@@ -229,7 +229,22 @@ impl Compiler {
             self.emit(Op::LeaveClassBody, line);
         }
 
-        self.compile_attribute_types(decl, line)?;
+        if decl.is_struct {
+            // Like model attributes, pass the field metadata through a reserved
+            // static field. Decode it once when the VM defines the class.
+            let fields: Vec<_> = decl
+                .fields
+                .iter()
+                .filter_map(|f| Some((&f.name, f.type_annotation.as_ref()?)))
+                .collect();
+            let raw = serde_json::to_string(&fields)
+                .map_err(|e| crate::error::CompileError::new(e.to_string(), decl.span))?;
+            self.emit_constant(Constant::String(raw.into()), line);
+            let key = self.add_string_constant(super::vm_domain::CONTRACT_FIELD);
+            self.emit(Op::StaticField(key), line);
+        } else {
+            self.compile_attribute_types(decl, line)?;
+        }
         if decl.superclass.is_some() {
             self.emit(Op::EndModelBody, line);
         }

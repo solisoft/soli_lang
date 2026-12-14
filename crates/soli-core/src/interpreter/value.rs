@@ -2059,6 +2059,8 @@ pub const VM_CONSTRUCTOR: &str = "<new>";
 /// [`Class::fields`] for one the tree-walker defined.
 #[derive(Debug, Clone, Default)]
 pub struct FieldInit {
+    /// Only structs carry a contract. Shared by all instances of the class.
+    pub contract: Option<Rc<Vec<(String, TypeAnnotation)>>>,
     /// Every declared instance field, in declaration order, with the value it
     /// starts with: its literal default (`count: Int = 0`, `tags: Array =
     /// []`), else `nil`. That covers a field without a default, and one whose
@@ -3652,7 +3654,24 @@ impl Instance {
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
-        self.fields.get(name).cloned()
+        self.fields.get(name).map(|value| self.copy_field(value))
+    }
+
+    /// Reading a mutable collection must not expose a frozen struct's storage.
+    #[inline]
+    pub fn copy_field(&self, value: &Value) -> Value {
+        if matches!(value, Value::Array(_) | Value::Hash(_))
+            && self
+                .class
+                .field_init
+                .borrow()
+                .as_ref()
+                .is_some_and(|init| init.contract.is_some())
+        {
+            fresh_copy(value)
+        } else {
+            value.clone()
+        }
     }
 
     pub fn set(&mut self, name: impl Into<SoliStr>, value: Value) {
@@ -3662,7 +3681,7 @@ impl Instance {
     pub fn get_method(&self, name: &str) -> Option<Value> {
         // Check instance fields first
         if let Some(value) = self.fields.get(name) {
-            return Some(value.clone());
+            return Some(self.copy_field(value));
         }
         // Then check class native methods, unless Soli overrides them
         if let Some(native) = self.class.find_native_method_unshadowed(name) {

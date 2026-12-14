@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [3.7.1] - 2026-12-14
+
+### Project quality
+
+- **Nested structs.** Validate nested objects, arrays and string-keyed maps. Errors include the field path and the OpenAPI schema references nested types. [Service contracts](https://soli.solisoft.net/docs/development-tools/linting#service-contracts).
+
+- **Duplicate audits.** Try soli lint --duplicates --min-statements 4 for one run or use --min-body-statements to focus on whole functions. The comparison also recognizes renamed loop variables. [Duplicate audits](https://soli.solisoft.net/docs/development-tools/linting#duplicate-audits).
+
+- **Intentional copies.** Declare a pair in mirrored_functions to flag missing or divergent copies while keeping other duplicates visible. [Duplicate audits](https://soli.solisoft.net/docs/development-tools/linting#duplicate-audits).
+
 ## [3.7.0] - 2026-12-14
 
 ### Project quality

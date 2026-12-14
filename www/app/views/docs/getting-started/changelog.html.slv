@@ -20,7 +20,18 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.0.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.1.</p>
+    </section>
+
+    <section id="v3-7-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.7.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-14</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Validate nested service contracts, audit smaller duplicates and check that intentional copies stay in sync.</p>
+        <h3 id="v3-7-1-quality" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Project quality</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Nested structs.</strong> Validate nested objects, arrays and string-keyed maps. Errors include the field path and the OpenAPI schema references nested types. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#service-contracts">Service contracts</a>.</li>
+            <li><strong class="text-white">Duplicate audits.</strong> Try soli lint --duplicates --min-statements 4 for one run or use --min-body-statements to focus on whole functions. The comparison also recognizes renamed loop variables. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#duplicate-audits">Duplicate audits</a>.</li>
+            <li><strong class="text-white">Intentional copies.</strong> Declare a pair in mirrored_functions to flag missing or divergent copies while keeping other duplicates visible. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#duplicate-audits">Duplicate audits</a>.</li>
+        </ul>
     </section>
 
     <section id="v3-7-0" class="mb-16 scroll-mt-24">
