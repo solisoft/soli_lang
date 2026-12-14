@@ -1,11 +1,12 @@
 """Measure request retention across distinct controller actions (Linux, SoliDB)."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import os
 from pathlib import Path
 import secrets
 from statistics import median
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -14,21 +15,22 @@ from stability_load import port
 from test_transaction_recovery import HOST, database
 
 
-def fixture(app, expression):
+def fixture(app, expression, concurrent):
     for folder in ("config", "app/controllers", "app/views", "public"):
         (app / folder).mkdir(parents=True)
     # A single looping action would replace the same cache entry on every POST.
     routes = ['get("/small", "pages#small")']
     methods = ['  def small\n    render_text("ok")\n  end']
-    for i in range(40):
+    wait = "    sleep(0.20)\n" if concurrent else ""
+    for i in range(1 if concurrent else 40):
         routes.append(f'post("/read{i}", "pages#read{i}")')
-        methods.append(f'  def read{i}\n    render_text(str({expression}.length() + {i}))\n  end')
+        methods.append(f'  def read{i}\n{wait}    render_text(str({expression}.length() + {i}))\n  end')
     (app / "config/routes.sl").write_text("\n".join(routes) + "\n")
     (app / "app/controllers/pages_controller.sl").write_text(
         "class PagesController extends Controller\n" + "\n".join(methods) + "\nend\n")
 
 
-def run(binary, app, env, json_body):
+def run(binary, app, env, json_body, concurrent, bursts):
     address = port()
 
     def visit(i=None, size=0):
@@ -66,20 +68,28 @@ def run(binary, app, env, json_body):
                     time.sleep(.05)
             else:
                 raise TimeoutError("Soli did not start")
+            if concurrent:
+                # The first wait promotes this route to coroutine dispatch.
+                visit(0, 128)
             samples = []
-            for size in (128, 1024 * 1024):
-                for i in range(40):
-                    visit(i, size)
+            for size in [128] + [1024 * 1024] * bursts:
+                if concurrent:
+                    # Each response must see its own payload after resuming.
+                    with ThreadPoolExecutor(20) as pool:
+                        list(pool.map(visit, [0] * 20, range(size, size + 20)))
+                else:
+                    for i in range(40):
+                        visit(i, size)
                 for _ in range(10):
                     visit()
                 time.sleep(.25)
                 samples.append(measure(server.pid)[0])
-            return samples
+            return samples[0], samples[-1]
         finally:
             server.terminate()
 
 
-def main(old, new):
+def main(old, new, concurrent, bursts):
     with tempfile.TemporaryDirectory() as tmp:
         password, db_port = secrets.token_hex(24), port()
         env = dict(PATH=os.environ["PATH"], HOME=tmp, APP_ENV="production", SOLI_HOST=HOST,
@@ -87,18 +97,34 @@ def main(old, new):
                    SOLI_JOB_WORKERS="0", SOLI_WS_WORKERS="0", SOLIDB_DATABASE="default",
                    SOLIDB_HOST=f"http://{HOST}:{db_port}", SOLIDB_USERNAME="admin",
                    SOLIDB_PASSWORD=password)
+        if "MIMALLOC_PURGE_DELAY" in os.environ:
+            env["MIMALLOC_PURGE_DELAY"] = os.environ["MIMALLOC_PURGE_DELAY"]
+            print("MIMALLOC_PURGE_DELAY", env["MIMALLOC_PURGE_DELAY"])
+        if concurrent:
+            # All twenty local clients share a single source address.
+            env.update(SOLI_MAX_INFLIGHT_BODY_BYTES=str(128 << 20),
+                       SOLI_BODY_BUDGET_PER_IP_BYTES=str(64 << 20))
         with database(Path(tmp), password, db_port):
             for name, expression in [("text", 'req["body"]'), ("json", 'params["blob"]')]:
                 app = Path(tmp) / name
-                fixture(app, expression)
+                fixture(app, expression, concurrent)
                 samples = {"old": [], "new": []}
                 for label in ("old", "new", "new", "old", "old", "new"):
                     binary = old if label == "old" else new
-                    samples[label].append(run(binary, app, env, name == "json"))
+                    samples[label].append(run(binary, app, env, name == "json", concurrent, bursts))
                 for label, rows in samples.items():
                     warm, end = map(median, zip(*rows))
                     print(name, label, f"median Pss_Anon {warm:.2f} -> {end:.2f} MiB", rows)
 
 
 if __name__ == "__main__":
-    main(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("old", type=Path)
+    parser.add_argument("new", type=Path)
+    parser.add_argument("--concurrent", action="store_true",
+                        help="send 20 overlapping requests to one waiting action")
+    parser.add_argument("--bursts", type=int, default=1, help="number of large upload passes")
+    args = parser.parse_args()
+    if args.bursts < 1:
+        parser.error("--bursts must be positive")
+    main(args.old.resolve(), args.new.resolve(), args.concurrent, args.bursts)

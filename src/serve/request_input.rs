@@ -146,9 +146,7 @@ pub(super) fn build(
         .define_or_update("params", middleware_params.clone());
     crate::interpreter::taint::mark_request_value(&middleware_params);
     if let Some(vm_ref) = vm.as_mut() {
-        vm_ref
-            .globals
-            .insert("params".to_string(), middleware_params);
+        vm_ref.globals.define_or_update("params", middleware_params);
     }
     interpreter
         .global_env()
@@ -156,7 +154,7 @@ pub(super) fn build(
         .define_or_update("cookies", cookies_value.clone());
     crate::interpreter::taint::mark_request_value(&cookies_value);
     if let Some(vm_ref) = vm.as_mut() {
-        vm_ref.globals.insert("cookies".to_string(), cookies_value);
+        vm_ref.globals.define_or_update("cookies", cookies_value);
     }
 
     Input {

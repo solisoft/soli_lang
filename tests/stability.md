@@ -231,3 +231,17 @@ profile, comparing commit 7c01121b with the request cache fix.
 Warm values were about 5.7 MiB. The allocator can keep freed pages resident,
 so these figures vary. The Rust regression test in `src/vm/global_cache.rs`
 checks reference lifetime directly for req, params and cookies.
+
+### Concurrent uploads
+
+Add `--concurrent --bursts 4` to the request memory command. One action
+sleeps for 200 ms before reading the payload. A warm-up request allows the
+scheduler to move that action to a coroutine. Each burst sends 20 requests
+with distinct payload lengths so the check catches mixed-up request data
+after a suspension. The disposable server allows 64 MiB from the loopback
+client and 128 MiB overall for this run. Production settings are unchanged.
+
+For a separate comparison, prefix the command with `MIMALLOC_PURGE_DELAY=0`.
+This passes the same setting to both child servers. It helps distinguish
+live request data from freed pages that the allocator may reuse. Compare
+runs under the same allocator settings and check CPU cost separately.

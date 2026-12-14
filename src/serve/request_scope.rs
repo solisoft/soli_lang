@@ -106,6 +106,37 @@ pub(super) fn forget_unfinished_request() {
     model::batch::discard_stale();
 }
 
+pub(super) const GLOBAL_NAMES: [&str; 3] = ["req", "params", "cookies"];
+
+/// A worker keeps its interpreter and each coroutine VM between requests.
+/// Leave the slots reusable without pinning one upload per idle VM. Suspended
+/// requests have their own saved bindings and restore them before resuming.
+pub(super) fn release_bindings(
+    interpreter: &crate::interpreter::Interpreter,
+    vm: Option<&mut crate::vm::Vm>,
+) {
+    use crate::interpreter::builtins::template;
+
+    {
+        let mut env = interpreter.global_env().borrow_mut();
+        for name in GLOBAL_NAMES {
+            env.clear_local_value(name);
+        }
+    }
+    if let Some(vm) = vm {
+        let globals = vm.globals.as_map_mut();
+        for name in GLOBAL_NAMES {
+            if let Some(slot) = globals.get_mut(name) {
+                *slot = crate::interpreter::Value::Null;
+            }
+        }
+    }
+    template::clear_current_request();
+    template::clear_current_headers();
+    template::clear_helper_request_context();
+    crate::interpreter::taint::clear_request_values();
+}
+
 /// What a request begins by forgetting.
 ///
 /// The per-request logs — queries, HTTP calls, KV commands, phases,
@@ -238,6 +269,43 @@ mod tests {
     use crate::interpreter::builtins::model::batch;
     use crate::interpreter::builtins::{current_action_name, server, set_current_action, template};
     use crate::interpreter::value::Value;
+
+    #[test]
+    fn idle_worker_and_pooled_vm_release_request_values_before_the_next_request() {
+        let interpreter = crate::interpreter::Interpreter::new();
+        let mut vm = crate::vm::Vm::new();
+        vm.globals.define_or_update("app_setting", Value::Int(42));
+        let hash = std::rc::Rc::new(std::cell::RefCell::new(HashPairs::default()));
+        let weak = std::rc::Rc::downgrade(&hash);
+        let request = Value::Hash(hash);
+        for name in GLOBAL_NAMES {
+            interpreter
+                .global_env()
+                .borrow_mut()
+                .define_or_update(name, request.clone());
+            vm.globals.define_or_update(name, request.clone());
+        }
+        template::set_current_request(request.clone());
+        template::set_current_headers(request.clone());
+        crate::interpreter::taint::mark_request_value(&request);
+        drop(request);
+
+        release_bindings(&interpreter, Some(&mut vm));
+
+        assert!(weak.upgrade().is_none());
+        for name in GLOBAL_NAMES {
+            assert_eq!(
+                interpreter.global_env().borrow().get(name),
+                Some(Value::Null)
+            );
+            assert_eq!(vm.globals.get(name), Some(&Value::Null));
+        }
+        assert_eq!(vm.globals.get("app_setting"), Some(&Value::Int(42)));
+        let epoch = vm.globals.epoch();
+        vm.globals.define_or_update("req", Value::Int(1));
+        assert_ne!(vm.globals.epoch(), epoch);
+        assert_eq!(vm.globals.get("req"), Some(&Value::Int(1)));
+    }
 
     /// What a request that rendered JSON and then raised left behind used to
     /// be served to the next visitor on the worker.

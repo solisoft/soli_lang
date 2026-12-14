@@ -4869,6 +4869,18 @@ where
 fn dispatch_http_request(
     interpreter: &mut Interpreter,
     vm: &mut Option<crate::vm::Vm>,
+    data: RequestData,
+    dev_mode: bool,
+) {
+    respond_to_http_request(interpreter, vm, data, dev_mode);
+    // A streaming block can still read request globals after headers are sent.
+    // Wait for it to finish, including on the blob and caught-error paths.
+    request_scope::release_bindings(interpreter, vm.as_mut());
+}
+
+fn respond_to_http_request(
+    interpreter: &mut Interpreter,
+    vm: &mut Option<crate::vm::Vm>,
     mut data: RequestData,
     dev_mode: bool,
 ) {
@@ -5016,7 +5028,7 @@ fn call_handler(
             if let Some(vm_ref) = vm.as_deref_mut() {
                 vm_ref
                     .globals
-                    .insert("params".to_string(), params_value.clone());
+                    .define_or_update("params", params_value.clone());
             }
             interpreter
                 .global_env()
@@ -5026,7 +5038,7 @@ fn call_handler(
             if let Some(vm_ref) = vm.as_deref_mut() {
                 vm_ref
                     .globals
-                    .insert("cookies".to_string(), cookies_value.clone());
+                    .define_or_update("cookies", cookies_value.clone());
             }
         }
         (Some(params_value), Some(cookies_value))
@@ -5044,9 +5056,7 @@ fn call_handler(
     // `{"ne": null}` and drop the predicate.
     crate::interpreter::taint::mark_request_value(&request_hash);
     if let Some(vm_ref) = vm.as_deref_mut() {
-        vm_ref
-            .globals
-            .insert("req".to_string(), request_hash.clone());
+        vm_ref.globals.define_or_update("req", request_hash.clone());
     }
 
     // Rebind request-scoped names on the view helpers' closure env so user

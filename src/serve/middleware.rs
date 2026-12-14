@@ -774,7 +774,7 @@ fn call_on_vm(
             .global_env()
             .borrow_mut()
             .define_or_update("req", request_hash.clone());
-        vm.globals.insert("req".to_string(), request_hash.clone());
+        vm.globals.define_or_update("req", request_hash.clone());
         vm.call_value_direct(handler.clone(), &[], span)
     };
     vm.reset();

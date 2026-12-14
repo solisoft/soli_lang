@@ -125,6 +125,17 @@ impl GlobalsTable {
         self.map.entry(key)
     }
 
+    /// Reuse an existing key on a worker while still invalidating cached reads.
+    #[inline]
+    pub(crate) fn define_or_update(&mut self, key: &str, value: Value) {
+        self.bump_epoch();
+        if let Some(slot) = self.map.get_mut(key) {
+            *slot = value;
+        } else {
+            self.map.insert(key.to_owned(), value);
+        }
+    }
+
     #[inline]
     pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
         self.bump_epoch();

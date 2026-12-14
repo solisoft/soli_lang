@@ -8,6 +8,8 @@
 
 ### Server
 
+- **Idle workers.** After a burst of concurrent uploads, pooled VMs release request data as each action or streaming block finishes. Workers reuse the global variable names on the next request. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
+
 - **Request memory.** The VM no longer holds on to old request bodies through cached reads of req, params or cookies on infrequently used routes. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
 
 ### Views

@@ -344,6 +344,14 @@ impl Environment {
         }
     }
 
+    /// Release an existing local value without adding a binding or changing
+    /// the enclosing scope. The next request can reuse the name and slot.
+    pub fn clear_local_value(&mut self, name: &str) {
+        if let Some(value) = self.values.get_mut(name) {
+            *value = Value::Null;
+        }
+    }
+
     /// Define a constant in the current scope.
     pub fn define_const(&mut self, name: String, value: Value) {
         self.consts.insert(name, value);

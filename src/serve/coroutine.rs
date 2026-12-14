@@ -175,9 +175,6 @@ impl Wake for WakeFlag {
 /// The request globals as they are now, to write back on resume.
 struct Globals(Vec<(Rc<RefCell<Environment>>, &'static str, Value)>);
 
-const GLOBAL_NAMES: [&str; 3] = ["req", "params", "cookies"];
-const HELPER_NAMES: [&str; 5] = ["req", "params", "session", "cookies", "headers"];
-
 impl Globals {
     fn save() -> Self {
         let mut saved = Vec::new();
@@ -189,10 +186,13 @@ impl Globals {
             }
         };
         if let Some(env) = GLOBAL_ENV.with(|g| g.borrow().clone()) {
-            keep(env, &GLOBAL_NAMES);
+            keep(env, &super::request_scope::GLOBAL_NAMES);
         }
         if let Some(env) = crate::interpreter::builtins::template::helper_env() {
-            keep(env, &HELPER_NAMES);
+            keep(
+                env,
+                &crate::interpreter::builtins::template::HELPER_REQUEST_NAMES,
+            );
         }
         Globals(saved)
     }
