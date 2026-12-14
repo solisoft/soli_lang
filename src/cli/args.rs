@@ -1045,6 +1045,10 @@ pub fn print_usage() {
     eprintln!("  --show-uncovered     List every uncovered line and unreached route in the console report");
     eprintln!("  --no-coverage        Skip coverage collection");
     eprintln!("  --browser            Run browser specs in a real headless Chrome");
+    eprintln!("  --codegen=URL        Record a browser journey and print a Soli spec");
+    eprintln!("  --browser=ENGINE     chromium (native), playwright (Chromium), firefox or webkit");
+    eprintln!("  --trace, --video     Save Playwright traces or videos under tmp/test-results");
+    eprintln!("  --update-snapshots   Write visual baselines in tests/snapshots");
     eprintln!("  --headed             Show the browser window (implies --browser)");
     eprintln!("  --help, -h      Show this help message");
     eprintln!();
@@ -3227,6 +3231,8 @@ pub fn parse_args() -> Options {
                 let mut show_uncovered = false;
                 let mut fail_on_n1 = false;
                 let mut browser = false;
+                let mut browser_options =
+                    solilang::interpreter::builtins::browser::BrowserOptions::default();
                 let mut headed = false;
                 let mut filter: Option<String> = None;
                 let mut fail_fast = false;
@@ -3427,6 +3433,40 @@ pub fn parse_args() -> Options {
                                 }
                                 only.push(args[i].clone());
                             }
+                            flag if flag.starts_with("--codegen=") => {
+                                let chrome =
+                                    solilang::platform::browser::find_chrome().unwrap_or_default();
+                                let script=concat!(include_str!("../interpreter/builtins/browser/codegen.cjs"),
+                                    "\nmain().catch(e=>{ console.error(e.message); process.exitCode=1 })");
+                                let result = std::process::Command::new("node")
+                                    .args(["-e", script, "--", &flag["--codegen=".len()..]])
+                                    .arg(chrome)
+                                    .status();
+                                match result {
+                                    Ok(status) => process::exit(status.code().unwrap_or(1)),
+                                    Err(error) => {
+                                        eprintln!("Recording needs Node and Playwright: {error}");
+                                        process::exit(1);
+                                    }
+                                }
+                            }
+                            flag if flag.starts_with("--browser=") => {
+                                browser = true;
+                                browser_options.engine =
+                                    Some(flag["--browser=".len()..].to_string());
+                            }
+                            "--trace" => {
+                                browser = true;
+                                browser_options.trace = true;
+                            }
+                            "--video" => {
+                                browser = true;
+                                browser_options.video = true;
+                            }
+                            "--update-snapshots" => {
+                                browser = true;
+                                browser_options.update_snapshots = true;
+                            }
                             "--browser" => {
                                 browser = true;
                             }
@@ -3459,6 +3499,14 @@ pub fn parse_args() -> Options {
                         paths.push(args[i].clone());
                     }
                     i += 1;
+                }
+                if browser {
+                    if let Err(e) =
+                        solilang::interpreter::builtins::browser::configure(browser_options)
+                    {
+                        eprintln!("{e}");
+                        process::exit(64);
+                    }
                 }
                 options.command = Command::Test {
                     paths,

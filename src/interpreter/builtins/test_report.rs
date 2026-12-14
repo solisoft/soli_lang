@@ -70,6 +70,7 @@ pub struct TestRecord {
     pub steps: Vec<StepResult>,
     /// What the test observed of the edge cases it covers.
     pub observed: Vec<super::test_edges::Observation>,
+    pub failure_png: Option<Vec<u8>>,
     /// The outermost suite is a `feature`: the report lists its edge cases.
     pub feature: bool,
     /// Order of the test in its file, for a report in the order it was written.
@@ -745,6 +746,11 @@ src=\"data:image/png;base64,{}\">",
                 }
                 _ => {}
             }
+            if !step_failed {
+                if let Some(png) = &record.failure_png {
+                    out.push_str(&format!(r#"<img class="shot" alt="Browser at failure" src="data:image/png;base64,{}">"#,base64(png)));
+                }
+            }
             out.push_str("</details>\n");
         }
         if let Some(rows) = feature.edge_cases() {
@@ -772,6 +778,7 @@ observed: the answers they received, the errors they caught.</p>\n<table class=\
         }
         out.push_str("</section>\n");
     }
+    out.push_str(include_str!("test_report_controls.html"));
     out.push_str("</main>\n</body>\n</html>\n");
     out
 }
@@ -1129,6 +1136,7 @@ pub fn records_from_json(text: &str) -> Vec<TestRecord> {
                         depth: step["depth"].as_u64().unwrap_or(0) as usize,
                     })
                     .collect(),
+                failure_png: None,
                 observed: test["edges"]
                     .as_array()
                     .into_iter()

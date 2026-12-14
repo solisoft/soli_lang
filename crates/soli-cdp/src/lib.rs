@@ -13,6 +13,7 @@
 //! Every socket read is bounded by a timeout: a hung browser must fail a test,
 //! not wedge the worker that was driving it.
 
+mod context;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -55,6 +56,12 @@ pub struct Browser {
     socket: WebSocket<MaybeTlsStream<std::net::TcpStream>>,
     profile_dir: PathBuf,
     next_id: u64,
+    context: Option<String>,
+    frame: Option<(String, Json)>,
+    worlds: std::collections::HashMap<String, u64>,
+    session: Option<String>,
+    tabs: Vec<String>,
+    mocks: std::collections::BTreeMap<String, Json>,
     /// Uncaught page exceptions and `console.error` calls, in arrival order.
     /// Accumulated as a side effect of every command, since the protocol
     /// interleaves events with responses.
@@ -213,20 +220,16 @@ impl Browser {
             socket,
             profile_dir,
             next_id: 0,
+            context: None,
+            frame: None,
+            worlds: Default::default(),
+            session: None,
+            tabs: Vec::new(),
+            mocks: Default::default(),
             page_errors: Vec::new(),
         };
 
-        // Page events drive navigation waits; Runtime events are what make
-        // `assert_no_page_errors` possible at all.
-        browser
-            .send("Page.enable", json!({}))
-            .map_err(LaunchError::retryable)?;
-        browser
-            .send("Runtime.enable", json!({}))
-            .map_err(LaunchError::retryable)?;
-        browser
-            .send("Network.enable", json!({}))
-            .map_err(LaunchError::retryable)?;
+        browser.fresh_context().map_err(LaunchError::retryable)?;
         Ok(browser)
     }
 
@@ -237,7 +240,11 @@ impl Browser {
     pub fn send(&mut self, method: &str, params: Json) -> Result<Json, String> {
         self.next_id += 1;
         let id = self.next_id;
-        let payload = json!({ "id": id, "method": method, "params": params }).to_string();
+        let mut command = json!({ "id": id, "method": method, "params": params });
+        if !method.starts_with("Target.") {
+            command["sessionId"] = json!(self.session);
+        }
+        let payload = command.to_string();
 
         self.socket
             .send(Message::Text(payload))
@@ -278,6 +285,16 @@ impl Browser {
                 Err(_) => continue,
             };
 
+            if parsed.get("method").is_some() {
+                if parsed["sessionId"].as_str() != self.session.as_deref() {
+                    continue;
+                }
+                if parsed["method"] == "Fetch.requestPaused" {
+                    self.answer_request(&parsed["params"])?;
+                    continue;
+                }
+            }
+
             // UNE BOITE NATIVE EST RENVOYEE TOUT DE SUITE. Elle bloque le
             // rendu : la commande en cours n'aurait jamais de reponse, ni
             // aucune des suivantes. On la ferme ici, dans la boucle qui lit,
@@ -310,14 +327,11 @@ impl Browser {
     /// Promises are awaited, so a caller can hand over an `async` expression and
     /// get the settled value.
     pub fn evaluate(&mut self, expression: &str) -> Result<Json, String> {
-        let result = self.send(
-            "Runtime.evaluate",
-            json!({
-                "expression": expression,
-                "returnByValue": true,
-                "awaitPromise": true,
-            }),
-        )?;
+        let mut params = json!({"expression":expression,"returnByValue":true,"awaitPromise":true});
+        if let Some((id, _)) = &self.frame {
+            params["contextId"] = json!(self.worlds.get(id).ok_or("frame detached")?);
+        }
+        let result = self.send("Runtime.evaluate", params)?;
 
         if let Some(details) = result.get("exceptionDetails") {
             let text = details
@@ -342,6 +356,7 @@ impl Browser {
     /// load event can fire before an instant-nav or LiveView client has booted,
     /// and a test that races the framework it is testing is worthless.
     pub fn navigate(&mut self, url: &str) -> Result<(), String> {
+        self.frame = None;
         let result = self.send("Page.navigate", json!({ "url": url }))?;
         if let Some(error) = result.get("errorText").and_then(|v| v.as_str()) {
             return Err(format!("cannot open {}: {}", url, error));
@@ -380,6 +395,7 @@ impl Browser {
     /// is to exercise the same path a user takes, including whether the element
     /// is actually hittable at that position.
     pub fn click_at(&mut self, x: f64, y: f64) -> Result<(), String> {
+        let (x, y) = self.screen_point(x, y)?;
         for (kind, buttons) in [("mousePressed", 1), ("mouseReleased", 0)] {
             self.send(
                 "Input.dispatchMouseEvent",
@@ -565,6 +581,7 @@ impl Browser {
         self.next_id += 1;
         let payload = json!({
             "id": self.next_id,
+            "sessionId":self.session,
             "method": "Page.handleJavaScriptDialog",
             "params": { "accept": DIALOG_ACCEPT }
         })
@@ -586,6 +603,26 @@ impl Browser {
         let params = message.get("params");
 
         let text = match method {
+            "Runtime.executionContextCreated" => {
+                let ctx = &message["params"]["context"];
+                let aux = &ctx["auxData"];
+                if aux["isDefault"] == true {
+                    if let (Some(frame), Some(id)) = (aux["frameId"].as_str(), ctx["id"].as_u64()) {
+                        self.worlds.insert(frame.to_owned(), id);
+                    }
+                }
+                return;
+            }
+            "Runtime.executionContextsCleared" => {
+                self.worlds.clear();
+                return;
+            }
+            "Runtime.executionContextDestroyed" => {
+                if let Some(id) = message["params"]["executionContextId"].as_u64() {
+                    self.worlds.retain(|_, v| *v != id);
+                }
+                return;
+            }
             "Runtime.exceptionThrown" => params
                 .and_then(|p| p.get("exceptionDetails"))
                 .and_then(|d| {
@@ -807,7 +844,7 @@ fn wait_for_page_target(
                 .iter()
                 .find_map(|line| announced_port(line))
         });
-        if let Some(url) = port.and_then(fetch_page_target) {
+        if let Some(url) = port.and_then(context::endpoint) {
             return Ok(url);
         }
         if Instant::now() >= deadline {
@@ -820,38 +857,6 @@ fn wait_for_page_target(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-}
-
-/// Ask the endpoint for a driveable page.
-///
-/// Skips extension background pages and DevTools' own targets: a fresh profile
-/// still lists component-extension pages, and attaching to one of those means
-/// every later command runs against the wrong document.
-#[cfg(not(target_arch = "wasm32"))]
-fn fetch_page_target(port: u16) -> Option<String> {
-    let response = ureq::get(&format!("http://127.0.0.1:{}/json/list", port))
-        .timeout(Duration::from_secs(2))
-        .call()
-        .ok()?;
-    let targets: Json = response.into_json().ok()?;
-
-    targets.as_array()?.iter().find_map(|target| {
-        if target.get("type")?.as_str()? != "page" {
-            return None;
-        }
-        let url = target.get("url").and_then(|v| v.as_str()).unwrap_or("");
-        if url.is_empty()
-            || url.starts_with("chrome-extension://")
-            || url.starts_with("devtools://")
-        {
-            return None;
-        }
-        Some(target.get("webSocketDebuggerUrl")?.as_str()?.to_string())
-    })
-}
-#[cfg(target_arch = "wasm32")]
-fn fetch_page_target(_port: u16) -> Option<String> {
-    None
 }
 
 /// Un dépassement du délai de lecture, sous les deux noms que les plateformes

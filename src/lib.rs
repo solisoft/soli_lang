@@ -2081,6 +2081,7 @@ fn report_test(
         message: message.map(str::to_string),
         millis: started.elapsed().as_secs_f64() * 1000.0,
         steps,
+        failure_png: interpreter::builtins::browser::artifacts::take_failure(),
         observed: interpreter::builtins::test_edges::take(),
         feature: trail.feature,
         index: REPORT_INDEX.with(|index| {
@@ -2106,6 +2107,7 @@ fn report_suite_failure(runner: &SpecRunner, trail: &ReportTrail, what: &str, me
         message: Some(message.to_string()),
         millis: 0.0,
         steps: Vec::new(),
+        failure_png: None,
         observed: Vec::new(),
         feature: trail.feature,
         index: REPORT_INDEX.with(|index| {
@@ -2288,13 +2290,10 @@ fn execute_test_suites_in(
                 continue;
             }
             crate::interpreter::builtins::datetime::helpers::unfreeze_datetime();
-            // The browser outlives a single test on purpose — relaunching one
-            // per test would dominate the runtime — so the errors it collected
-            // must be cleared, or the first failing page fails every test after
-            // it. Setting the suite's viewport first means the reset restores
-            // that rather than whatever the previous test resized to.
+            // The driver launches the first tab lazily, after the suite has
+            // supplied the viewport, and disposes its context after teardown.
             crate::interpreter::builtins::browser::set_active_viewport(suite.viewport);
-            crate::interpreter::builtins::browser::reset_browser_state();
+            crate::interpreter::builtins::browser::reset_browser_state(&test.name);
 
             let assertions_before = assertions::assertion_count();
             let started = std::time::Instant::now();
@@ -2334,6 +2333,9 @@ fn execute_test_suites_in(
                 }
             }
 
+            if let Some(message) = &failure {
+                crate::interpreter::builtins::browser::artifacts::capture_failure(message);
+            }
             // A stub set by the test or `before_each` is scoped to the test.
             crate::interpreter::builtins::mock::restore_stubs(suite_stubs.clone());
 
@@ -2360,6 +2362,7 @@ with commit or rollback"
             }
 
             if let Some(reason) = not_run {
+                let _ = crate::interpreter::builtins::browser::finish_browser_test();
                 test_progress::record_not_run(&reason, 1);
                 report_test(
                     runner,
@@ -2392,6 +2395,12 @@ skip(\"why\") / pending(\"why\")"
                             .to_string(),
                     );
                 }
+            }
+            if let Some(message) = &failure {
+                crate::interpreter::builtins::browser::artifacts::capture_failure(message);
+            }
+            if let Err(e) = crate::interpreter::builtins::browser::finish_browser_test() {
+                failure.get_or_insert(e);
             }
             if test_progress::has_known_failures() {
                 let description = format!("{} {}", suite_path, test.name);

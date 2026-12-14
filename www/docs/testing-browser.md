@@ -17,7 +17,7 @@ describe("checkout", fn() {
 })
 ```
 
-No Node, no npm, no Playwright, no browser download. Soli speaks the Chrome
+By default, Soli speaks the Chrome
 DevTools protocol from the binary itself — the only requirement is a
 Chromium-family browser on the machine.
 
@@ -224,11 +224,9 @@ assert_page_path("/posts/1")
 assert_no_page_errors()          # no uncaught exceptions or console.error
 ```
 
-**Positive assertions wait.** `assert_text("Saved")` polls until the text
-appears or the timeout expires, so a spec does not have to guess how long a
-round trip takes. Negative assertions (`assert_no_text`, `assert_no_selector`)
-check immediately — waiting for something to *stay* absent would only slow
-every passing test down.
+Positive assertions wait for a match. Negative assertions return immediately
+if the match is absent and retry while it is present. Use `{"timeout": 0}`
+for a single check. Absence at one instant cannot rule out a later update.
 
 Override the wait per call:
 
@@ -328,24 +326,106 @@ later `get()` and to `signed_in()`.
 
 ## What resets between tests
 
-Each test starts with a clean page-error list, empty `sessionStorage` and
-`localStorage`, no virtual authenticator, and the viewport its suite
-declared. Without that, a panel one
-test collapsed — or a resize one test performed — would carry into the rest of
-the suite and results would depend on test order.
+Each worker reuses its browser process. Each test opens a fresh browser
+context on its first browser action. At teardown Soli closes its tabs,
+discards storage, mocks and virtual authenticators, and clears the HTTP
+cookie jar used by that browser test. **Move shared sign-in to `before_each`**
+if a suite previously relied on cookies surviving between tests. Request-only
+tests keep their existing cookie policy.
 
-Cookies are **not** cleared automatically, matching the existing convention for
-request specs: sign out explicitly when a test needs a guest.
+## Roles, tabs and frames
 
 ```soli
-before_each(fn() {
-  logout()
-})
+visit("/form")
+fill_in(by_role("textbox", "Full name"), "Ada")
+click(by_role("button", "Save"), {"timeout": 5})
+
+new_tab()
+visit("/help")
+assert_eq(tab_count(), 2)
+switch_tab(0)
+switch_frame("#editor")
+click_button("Apply")
+main_frame()
 ```
 
-The browser itself is reused for the whole worker rather than relaunched per
-test, which is why the reset exists at all — and why a suite of thirty browser
-specs takes seconds rather than a minute.
+`by_role(role, name)` works with the selector helpers. The name is optional.
+Use a unique match. The resolver supports explicit roles, common HTML roles,
+labels, `aria-label`, `aria-labelledby` and visible text. It covers a subset of
+the accessible name algorithm. Actions wait for a visible, enabled, stable
+target whose center can receive pointer events. A field must be writable.
+
+Tab indexes start at zero. New tabs share cookies within the test.
+`switch_frame` selects a direct child by CSS. Use `--browser=playwright` for
+a frame in a separate renderer process. Return with `main_frame()`.
+
+## HTTP mocks
+
+```soli
+mock_response("/api/payment", {"status": 422, "json": {"error": "Declined"}})
+visit("/cart")
+click_button("Pay")
+assert_text("Declined")
+```
+
+Register the mock before the browser request. Relative URLs use the test
+server. Matching uses the exact URL including query, for any HTTP method.
+For text or HTML pass `body` and optionally `content_type` instead of `json`.
+The default status is 200. Native Chromium intercepts on the active tab.
+These mocks do not change HTTP helpers or requests made by the server.
+
+## Screenshots and reports
+
+`assert_screenshot("cart")` compares the current viewport with
+`tests/snapshots/<engine>/cart.png` under the working directory. Pick a
+unique name per scenario and viewport using letters, digits, underscores
+or hyphens. Wait for data, fonts and animations to settle first.
+
+```bash
+soli test tests/browser/cart_spec.sl --update-snapshots
+soli test tests/browser --browser --reporter=html
+```
+
+Inspect changes to baselines before committing. A normal run fails on
+missing baselines, size changes or any different RGBA pixel. The test
+writes expected and actual PNGs for mismatches and a highlighted diff
+when dimensions match. Browser failures automatically save a screenshot
+and error JSON in `tmp/test-results/`. The standalone HTML report under
+`tmp/test-report/` includes failure screenshots, search and status filters.
+
+## Optional Playwright backend
+
+The default `--browser` runs directly against local Chromium. For Firefox,
+WebKit, traces, video or recording, install Node and Playwright in the
+directory from which you run Soli.
+
+```bash
+npm install --save-dev playwright
+npx playwright install --with-deps chromium firefox webkit
+soli test tests/browser --browser=firefox
+soli test tests/browser --browser=webkit
+soli test tests/browser --browser=playwright --trace --video
+npx playwright show-trace path/to/trace.zip
+```
+
+`--trace` or `--video` selects Playwright automatically. Chromium uses a
+local browser when available. Each recorded test gets its own directory in
+`tmp/test-results/`, with a trace ZIP and/or WebM files. Declare touch and
+scale on the suite before the first action. Firefox lacks mobile viewport
+emulation. Virtual authenticators require Chromium.
+
+To generate a starting spec, run a local application and record a journey.
+
+```bash
+soli test --codegen=http://127.0.0.1:5011/form > tests/browser/form_spec.sl
+```
+
+Close the tab to print the spec. The recorder tracks main-page clicks
+and field changes on the starting origin. It emits a relative visit,
+checks the final path and checks for page errors. Replace placeholders
+for passwords and add assertions for the intended outcome. Use test data
+and review the generated file, screenshots, traces and videos for private
+content before sharing.
 
 ## In CI
 
@@ -366,7 +446,7 @@ Browser specs parallelise like any other: each test worker gets its own server
 The spec called `visit()` without the flag. Either add it, or move the spec out
 of a `browser/` directory if it does not need one.
 
-**A click fails with "found nothing matching".** The helper waited the full
+**A click times out.** The helper waited the full
 timeout and never saw the element. Check it is actually rendered (`page_html()`)
 and not hidden — a zero-size element has no position to click.
 

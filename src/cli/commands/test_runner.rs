@@ -3326,6 +3326,9 @@ pub fn is_browser_spec(path: &Path) -> bool {
 
 /// Check a browser is installed, with a message that says what to do if not.
 fn check_browser_available() -> Result<(), String> {
+    if solilang::interpreter::builtins::browser::uses_playwright() {
+        return Ok(());
+    }
     if solilang::platform::browser::find_chrome().is_some() {
         return Ok(());
     }

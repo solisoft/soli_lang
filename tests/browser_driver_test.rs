@@ -311,3 +311,79 @@ fn parallel_sessions_own_distinct_pages() {
         );
     });
 }
+
+#[test]
+fn visual_baselines_and_failure_artifacts_survive_teardown(
+) -> Result<(), Box<dyn std::error::Error>> {
+    if solilang::platform::browser::find_chrome().is_none() {
+        solilang::platform::test_skip::skip("chrome", "no Chrome or Chromium on this machine");
+        return Ok(());
+    }
+    use std::{fs, process::Command};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    for dir in ["app/controllers", "config", "tests/browser", "public"] {
+        fs::create_dir_all(root.join(dir))?;
+    }
+    fs::write(
+        root.join(".env.test"),
+        "SOLIDB_HOST=http://127.0.0.1:1\nSOLIDB_DATABASE=default\n",
+    )?;
+    fs::write(root.join("config/routes.sl"), "")?;
+    let spec = root.join("tests/browser/visual_spec.sl");
+    let source = r#"describe("Visual") do
+  after_each() do
+    evaluate("document.body.style.background='green'")
+  end
+  test("background") do
+    visit("/screen.html")
+    evaluate("document.body.style.background='red'")
+    assert_screenshot("background")
+  end
+end
+"#;
+    fs::write(
+        root.join("public/screen.html"),
+        "<!doctype html><body></body>",
+    )?;
+    fs::write(&spec, source)?;
+    let run = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_soli"))
+            .current_dir(root)
+            .env("SOLI_HOST", "127.0.0.1")
+            .env("SOLIDB_HOST", "http://127.0.0.1:1")
+            .args([
+                "test",
+                "tests/browser",
+                "--browser",
+                "--no-coverage",
+                "--jobs",
+                "1",
+            ])
+            .args(flags)
+            .output()
+    };
+    let created = run(&["--update-snapshots"])?;
+    assert!(created.status.success(), "{created:?}");
+    let baseline = root.join("tests/snapshots/chromium/background.png");
+    let expected = fs::read(&baseline)?;
+    let same = run(&[])?;
+    assert!(same.status.success(), "{same:?}");
+    fs::write(spec, source.replace("'red'", "'blue'"))?;
+    let changed = run(&["--reporter=html"])?;
+    assert!(!changed.status.success(), "{changed:?}");
+    assert_eq!(fs::read(baseline)?, expected);
+    let output = fs::read_dir(root.join("tmp/test-results"))?
+        .next()
+        .ok_or("missing failure artifacts")??
+        .path();
+    assert!(output.join("diff.png").exists());
+    assert!(fs::read_to_string(output.join("error.json"))?.contains("pixels differ"));
+    // The failed test saw blue. after_each changed it to green.
+    let shot = image::open(output.join("failure.png"))?.into_rgb8();
+    assert_eq!(shot.get_pixel(10, 10).0, [0, 0, 255]);
+    let html = fs::read_to_string(root.join("tmp/test-report/index.html"))?;
+    assert!(html.contains("data:image/png;base64,"));
+    assert!(html.contains("Expand all"));
+    Ok(())
+}

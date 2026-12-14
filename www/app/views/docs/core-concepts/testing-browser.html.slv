@@ -4,7 +4,7 @@
             <span class="bg-gradient-to-r from-teal-400 via-cyan-400 to-emerald-400 bg-clip-text text-transparent">Browser Testing</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Drive a real headless Chrome from your specs &mdash; no Node, no npm, no Playwright.
+            Drive Chromium directly or use the optional Playwright backend for Firefox and WebKit.
         </p>
     </div>
 
@@ -217,7 +217,7 @@ assert_no_page_errors()          # no uncaught exception or console.error</code>
         </div>
     </div>
 
-    <p class="text-gray-400 mb-4"><strong class="text-white">Positive assertions wait.</strong> <code class="text-cyan-400">assert_text("Saved")</code> polls until the text appears or the timeout expires, so a spec never has to guess how long a round trip takes. Negative assertions check immediately &mdash; waiting for something to <em>stay</em> absent would only slow every passing test down.</p>
+    <p class="text-gray-400 mb-4">Assertions wait for a match or its disappearance. Negative assertions return immediately when the element or text is absent. Use <code class="text-cyan-400">{"timeout": 0}</code> to check once.</p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
         <div class="p-4 overflow-x-auto">
@@ -302,11 +302,30 @@ test("the dashboard greets the user", fn() {
 
     <h2 id="section-isolation" class="text-2xl font-bold text-white mb-6 scroll-mt-24">What resets between tests</h2>
 
-    <p class="text-gray-400 mb-4">Each test starts with a clean page-error list, empty <code class="text-cyan-400">sessionStorage</code> and <code class="text-cyan-400">localStorage</code>, no virtual authenticator, and the viewport its suite declared. Without that, a panel one test collapsed &mdash; or a resize one test performed &mdash; would carry into the rest of the suite and results would depend on test order.</p>
+    <p class="text-gray-400 mb-6">Each worker reuses one browser process. Each test gets a fresh context. Soli clears browser storage, tabs, mocks and the shared HTTP cookie jar after a browser test. Put sign-in in <code>before_each</code>.</p>
 
-    <p class="text-gray-400 mb-4">Cookies are <strong class="text-white">not</strong> cleared automatically, matching the existing convention for request specs &mdash; sign out explicitly when a test needs a guest.</p>
-
-    <p class="text-gray-400 mb-12">The browser is reused for the whole worker rather than relaunched per test, which is why the reset exists at all &mdash; and why a suite of thirty browser specs takes seconds rather than a minute.</p>
+    <h2 id="section-actions" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Roles, tabs, frames and mocks</h2>
+    <p class="text-gray-400 mb-4">Actions wait for visible, stable, enabled targets that can receive input. Use a unique explicit or common HTML role with an optional accessible name. Mock an exact HTTP URL including its query before the request.</p>
+    <pre class="p-4 overflow-x-auto mb-6"><code class="language-soli text-sm">mock_response("/api/payment", {"status": 422, "json": {"error": "Declined"}})
+visit("/cart")
+click(by_role("button", "Pay"))
+assert_text("Declined")
+new_tab()
+visit("/help")
+switch_tab(0)
+switch_frame("#editor")
+click_button("Apply")
+main_frame()</code></pre>
+    <h2 id="section-artifacts" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Visual checks and recordings</h2>
+    <p class="text-gray-400 mb-4">Use <code>assert_screenshot("cart")</code> and create the reference with <code>--update-snapshots</code>. Review the PNG in <code>tests/snapshots/</code>. Subsequent runs compare every pixel. Failures save screenshots under <code>tmp/test-results/</code>. Add <code>--reporter=html</code> for a searchable report.</p>
+    <p class="text-gray-400 mb-4">The following options use Node and Playwright. Use test data and check recordings for private information. Close the recording tab to print a starter spec.</p>
+    <pre class="p-4 overflow-x-auto mb-6"><code class="language-bash text-sm">npm install --save-dev playwright
+npx playwright install --with-deps chromium firefox webkit
+soli test tests/browser --browser=firefox
+soli test tests/browser --browser=webkit
+soli test tests/browser --trace --video
+npx playwright show-trace path/to/trace.zip
+soli test --codegen=http://127.0.0.1:5011/form</code></pre>
 
     <h2 id="section-ci" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In CI</h2>
 
@@ -327,7 +346,7 @@ test("the dashboard greets the user", fn() {
     <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-12">
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed">
             <li><strong class="text-white">&ldquo;Browser helpers need a browser&rdquo;</strong> &mdash; the spec called <code class="text-cyan-400">visit()</code> without <code class="text-cyan-400">--browser</code>. Either add the flag, or move the spec out of a <code class="text-cyan-400">browser/</code> directory if it does not need one.</li>
-            <li><strong class="text-white">A click reports &ldquo;found nothing matching&rdquo;</strong> &mdash; the helper waited the full timeout and never saw the element. Check it is actually rendered (<code class="text-cyan-400">page_html()</code>) and not hidden; a zero-size element has no position to click.</li>
+            <li><strong class="text-white">A click times out</strong> &mdash; the helper waited the full timeout and never saw the element. Check it is actually rendered (<code class="text-cyan-400">page_html()</code>) and not hidden; a zero-size element has no position to click.</li>
             <li><strong class="text-white">Flaky-looking failures</strong> &mdash; almost always a missing wait around <code class="text-cyan-400">evaluate</code>. Assertions wait; raw <code class="text-cyan-400">evaluate</code> does not.</li>
             <li><strong class="text-white">Unexpected page errors</strong> &mdash; <code class="text-cyan-400">page_errors()</code> shows what was captured. <code class="text-cyan-400">assert_no_page_errors()</code> covers uncaught exceptions and <code class="text-cyan-400">console.error</code>, not warnings.</li>
         </ul>

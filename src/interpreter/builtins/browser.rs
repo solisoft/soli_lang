@@ -15,12 +15,16 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::cdp::Browser;
+pub(crate) mod artifacts;
+mod driver;
+mod helpers;
 use crate::interpreter::builtins::assertions::increment_assertion_count;
 use crate::interpreter::builtins::request_helpers::{current_cookies, set_cookie_inner};
 use crate::interpreter::builtins::test_server::get_test_server_port;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{NativeFunction, Value};
+use driver::Browser;
+pub use driver::{configure, uses_playwright, BrowserOptions};
 
 /// Whether browser specs may run. Armed by `soli test --browser`.
 static BROWSER_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -137,12 +141,9 @@ const PRESETS: &[(&str, Viewport)] = &[
 ];
 
 thread_local! {
-    /// This worker's browser. `None` until the first helper needs it.
+    /// The process lives between tests. Only an active context may be captured.
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static BROWSER: RefCell<Option<Browser>> = const { RefCell::new(None) };
-
-    /// Virtual authenticators this worker's current test added; removed by
-    /// `reset_browser_state` so a passkey never leaks into the next test.
-    static VIRTUAL_AUTHENTICATORS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 
     /// The viewport this worker's tests start in — the enclosing suite's
     /// declaration, or the default. Per-thread because a worker runs one spec
@@ -317,61 +318,45 @@ pub fn browser_tests_enabled() -> bool {
 /// eventually do this anyway, but "eventually" means "when the thread ends",
 /// and a suite should not accumulate one browser per file.
 pub fn close_browser() {
+    let _ = finish_browser_test();
     BROWSER.with(|cell| {
         *cell.borrow_mut() = None;
     });
 }
 
-/// Return the browser to a clean slate between tests.
-///
-/// The browser deliberately outlives a single test — relaunching one per test
-/// would dominate the runtime — so anything it accumulated has to be cleared
-/// explicitly, or tests stop being independent. Two things accumulate:
-///
-/// - Page errors, which would otherwise fail every test after the one that
-///   caused them.
-/// - `sessionStorage` and `localStorage`, which survive navigation by design.
-///   A test that hides a panel would leave it hidden for the rest of the suite,
-///   making results depend on test order.
-/// - The viewport, which a test may change mid-run and which must not be left
-///   to decide how the next test's layout renders.
-///
-/// Cookies are left alone: they are shared with the HTTP jar, where the
-/// established convention is that specs manage sign-in themselves (`logout()`
-/// in a `before_each`). Clearing them here would silently break that.
-///
-/// Costs nothing when the thread has no browser, which is every worker in a
-/// suite that has no browser specs.
-pub fn reset_browser_state() {
-    let viewport = active_viewport();
+/// Contexts are lazy: HTTP-only tests never start a renderer.
+pub fn reset_browser_state(name: &str) {
+    if ACTIVE.get() {
+        let _ = finish_browser_test();
+    }
+    if browser_tests_enabled() {
+        artifacts::begin(name);
+    }
+}
+
+pub(crate) fn finish_browser_test() -> Result<(), String> {
+    if !ACTIVE.replace(false) {
+        return Ok(());
+    }
+    super::request_helpers::clear_cookies_inner();
     BROWSER.with(|cell| {
-        if let Some(browser) = cell.borrow_mut().as_mut() {
-            browser.clear_page_errors();
-            let _ = browser.set_viewport(
-                viewport.width,
-                viewport.height,
-                viewport.scale,
-                viewport.mobile,
-            );
-            for id in VIRTUAL_AUTHENTICATORS.with(|ids| std::mem::take(&mut *ids.borrow_mut())) {
-                let _ = browser.send(
-                    "WebAuthn.removeVirtualAuthenticator",
-                    serde_json::json!({ "authenticatorId": id }),
-                );
+        let mut slot = cell.borrow_mut();
+        if let Some(browser) = slot.as_mut() {
+            if let Err(e) = browser.end() {
+                *slot = None;
+                return Err(format!("closing browser context: {e}"));
             }
-            // Fails harmlessly before the first navigation, when there is no
-            // document to have storage on.
-            let _ = browser.evaluate(
-                "(function () { try { sessionStorage.clear(); localStorage.clear(); } \
-                 catch (e) {} return true; })()",
-            );
         }
-    });
+        Ok(())
+    })
 }
 
 /// A PNG of the page this thread's browser shows, when it has one: for the
 /// report of a step that failed. Never launches a browser.
 pub fn screenshot_if_open() -> Option<Vec<u8>> {
+    if !ACTIVE.get() {
+        return None;
+    }
     BROWSER.with(|cell| {
         let mut slot = cell.borrow_mut();
         // ignored: a page that cannot be captured leaves the report without a picture
@@ -398,22 +383,18 @@ fn with_browser<T>(body: impl FnOnce(&mut Browser) -> Result<T, String>) -> Resu
 
     BROWSER.with(|cell| {
         let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            let mut browser = Browser::launch(HEADED.load(Ordering::SeqCst))?;
-            // Before anything can navigate: a page rendered at the browser's
-            // own default size and then resized is not the same page as one
-            // rendered at the declared size, and responsive layouts are
-            // precisely where the difference shows.
-            let viewport = active_viewport();
-            browser.set_viewport(
-                viewport.width,
-                viewport.height,
-                viewport.scale,
-                viewport.mobile,
-            )?;
-            *slot = Some(browser);
+        if !ACTIVE.get() {
+            if let Some(browser) = slot.as_mut() {
+                if let Err(e) = browser.start(true) {
+                    *slot = None;
+                    return Err(e);
+                }
+            } else {
+                *slot = Some(Browser::launch()?);
+            }
+            ACTIVE.set(true);
         }
-        let browser = slot.as_mut().expect("just launched");
+        let browser = slot.as_mut().ok_or("browser session closed")?;
         body(browser)
     })
 }
@@ -453,63 +434,40 @@ fn pull_cookies(browser: &mut Browser, origin: &str) -> Result<(), String> {
 /// Specs should not have to know whether a field is addressed by CSS, by its
 /// label, or by its name — Capybara set that expectation and it is the right
 /// one. Order matters: CSS first so an explicit selector is never second-guessed.
-const FIND_JS: &str = r#"function (s) {
-  var el = null;
-  try { el = document.querySelector(s); } catch (e) { el = null; }
-  if (el) return el;
-  var labels = Array.prototype.slice.call(document.querySelectorAll('label'));
-  for (var i = 0; i < labels.length; i++) {
-    if (labels[i].textContent.trim() === s) {
-      var forId = labels[i].getAttribute('for');
-      if (forId) {
-        var target = document.getElementById(forId);
-        if (target) return target;
-      }
-      var nested = labels[i].querySelector('input, textarea, select');
-      if (nested) return nested;
+const FIND_JS: &str = include_str!("browser/find.js");
+
+/// Check the hit target and its geometry across animation frames. Return
+/// the coordinates from that very check, without a second selector lookup.
+fn ready(
+    browser: &mut Browser,
+    selector: &str,
+    action: &str,
+    timeout: Duration,
+) -> Result<(f64, f64), String> {
+    let expr = format!(
+        "({})(({}),{}, {})",
+        include_str!("browser/ready.js"),
+        FIND_JS,
+        json!(selector),
+        json!(action)
+    );
+    let start = std::time::Instant::now();
+    loop {
+        let why = match browser.evaluate(&expr) {
+            Ok(v) => {
+                if let (Some(x), Some(y)) = (v[0].as_f64(), v[1].as_f64()) {
+                    return Ok((x, y));
+                }
+                v.as_str().unwrap_or("not ready").to_owned()
+            }
+            Err(e) if e.contains("Ambiguous role") => return Err(e),
+            Err(e) => e,
+        };
+        if start.elapsed() >= timeout {
+            return Err(format!("{action}({selector:?}) timed out: {why}"));
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
-  }
-  var fields = Array.prototype.slice.call(
-    document.querySelectorAll('input, textarea, select, button')
-  );
-  for (var j = 0; j < fields.length; j++) {
-    if (fields[j].name === s || fields[j].placeholder === s) return fields[j];
-  }
-  return null;
-}"#;
-
-/// A JavaScript function that resolves clickable text to an element.
-const FIND_CLICKABLE_JS: &str = r#"function (s) {
-  var el = null;
-  try { el = document.querySelector(s); } catch (e) { el = null; }
-  if (el) return el;
-  var candidates = Array.prototype.slice.call(
-    document.querySelectorAll('a, button, input[type=submit], input[type=button], [role=button]')
-  );
-  for (var i = 0; i < candidates.length; i++) {
-    var node = candidates[i];
-    var label = (node.value || node.textContent || '').trim();
-    if (label === s) return node;
-  }
-  for (var j = 0; j < candidates.length; j++) {
-    var alt = candidates[j];
-    var altLabel = (alt.value || alt.textContent || '').trim();
-    if (altLabel.indexOf(s) !== -1) return alt;
-  }
-  return null;
-}"#;
-
-/// Build an expression yielding the centre point of `selector`, or null.
-fn center_expr(finder: &str, selector: &str) -> String {
-    format!(
-        "(function () {{ var el = ({})({}); if (!el) return null; \
-         el.scrollIntoView({{block: 'center', inline: 'center'}}); \
-         var r = el.getBoundingClientRect(); \
-         if (r.width === 0 && r.height === 0) return null; \
-         return [r.left + r.width / 2, r.top + r.height / 2]; }})()",
-        finder,
-        json!(selector)
-    )
 }
 
 /// Build an expression that is true when `selector` matches something.
@@ -573,7 +531,7 @@ fn wait_timeout(args: &[Value]) -> Duration {
                     Value::Float(f) => *f,
                     _ => continue,
                 };
-                if seconds > 0.0 {
+                if seconds.is_finite() && seconds >= 0.0 {
                     return Duration::from_millis((seconds * 1000.0) as u64);
                 }
             }
@@ -583,6 +541,7 @@ fn wait_timeout(args: &[Value]) -> Duration {
 }
 
 pub fn register_browser_helpers(env: &mut Environment) {
+    helpers::register(env);
     // --- navigation -------------------------------------------------------
 
     env.define(
@@ -640,12 +599,7 @@ pub fn register_browser_helpers(env: &mut Environment) {
             // test, or it would take effect for exactly one test.
             ACTIVE_VIEWPORT.with(|cell| cell.set(viewport));
             with_browser(|browser| {
-                browser.set_viewport(
-                    viewport.width,
-                    viewport.height,
-                    viewport.scale,
-                    viewport.mobile,
-                )?;
+                browser.viewport(viewport)?;
                 Ok(Value::Null)
             })
         })),
@@ -708,44 +662,26 @@ pub fn register_browser_helpers(env: &mut Environment) {
 
     // --- interaction ------------------------------------------------------
 
-    env.define(
-        "click".to_string(),
-        Value::NativeFunction(NativeFunction::new("click", None, |args| {
-            let selector = string_arg(args, 0, "click")?;
-            let origin = base_url()?;
-            with_browser(|browser| {
-                click_selector(browser, FIND_CLICKABLE_JS, &selector, "click")?;
-                pull_cookies(browser, &origin)?;
-                Ok(Value::Null)
-            })
-        })),
-    );
-
-    env.define(
-        "click_link".to_string(),
-        Value::NativeFunction(NativeFunction::new("click_link", None, |args| {
-            let selector = string_arg(args, 0, "click_link")?;
-            let origin = base_url()?;
-            with_browser(|browser| {
-                click_selector(browser, FIND_CLICKABLE_JS, &selector, "click_link")?;
-                pull_cookies(browser, &origin)?;
-                Ok(Value::Null)
-            })
-        })),
-    );
-
-    env.define(
-        "click_button".to_string(),
-        Value::NativeFunction(NativeFunction::new("click_button", None, |args| {
-            let selector = string_arg(args, 0, "click_button")?;
-            let origin = base_url()?;
-            with_browser(|browser| {
-                click_selector(browser, FIND_CLICKABLE_JS, &selector, "click_button")?;
-                pull_cookies(browser, &origin)?;
-                Ok(Value::Null)
-            })
-        })),
-    );
+    for name in ["click", "click_link", "click_button", "choose"] {
+        env.define(
+            name.to_string(),
+            Value::NativeFunction(NativeFunction::new(name, None, move |args| {
+                let selector = string_arg(args, 0, name)?;
+                let origin = base_url()?;
+                with_browser(|browser| {
+                    let (x, y) = ready(
+                        browser,
+                        &selector,
+                        if name == "choose" { "choose" } else { "click" },
+                        wait_timeout(args),
+                    )?;
+                    browser.click_at(x, y)?;
+                    pull_cookies(browser, &origin)?;
+                    Ok(Value::Null)
+                })
+            })),
+        );
+    }
 
     env.define(
         "fill_in".to_string(),
@@ -764,6 +700,7 @@ pub fn register_browser_helpers(env: &mut Environment) {
                 }
             };
             with_browser(|browser| {
+                ready(browser, &selector, "fill", wait_timeout(args))?;
                 // Focus and clear through the DOM, then type through the input
                 // pipeline: clearing by keystroke would need a key per existing
                 // character, while typing by assignment skips the events that
@@ -797,12 +734,13 @@ pub fn register_browser_helpers(env: &mut Environment) {
             let selector = string_arg(args, 0, "select_option")?;
             let option = string_arg(args, 1, "select_option")?;
             with_browser(|browser| {
-                let ok = browser.evaluate(&format!(
-                    "(function () {{ var el = ({})({}); if (!el) return false; \
+                ready(browser, &selector, "select", wait_timeout(args))?;
+                let select = format!(
+                    "(function () {{ var el = ({})({}); if (!el || !el.options) return false; \
                      var wanted = {}; var found = false; \
                      for (var i = 0; i < el.options.length; i++) {{ \
                        var opt = el.options[i]; \
-                       if (opt.value === wanted || opt.textContent.trim() === wanted) {{ \
+                       if (!opt.matches(':disabled') && (opt.value === wanted || opt.textContent.trim() === wanted)) {{ \
                          el.selectedIndex = i; found = true; break; }} }} \
                      if (!found) return false; \
                      el.dispatchEvent(new Event('input', {{bubbles: true}})); \
@@ -811,8 +749,8 @@ pub fn register_browser_helpers(env: &mut Environment) {
                     FIND_JS,
                     json!(selector),
                     json!(option)
-                ))?;
-                if ok.as_bool() != Some(true) {
+                );
+                if browser.wait_until(&select,wait_timeout(args)).is_err() {
                     return Err(format!(
                         "select_option() found no option {:?} in {:?}",
                         option, selector
@@ -829,32 +767,22 @@ pub fn register_browser_helpers(env: &mut Environment) {
             Value::NativeFunction(NativeFunction::new(name, None, move |args| {
                 let selector = string_arg(args, 0, name)?;
                 with_browser(|browser| {
-                    let ok = browser.evaluate(&format!(
-                        "(function () {{ var el = ({})({}); if (!el) return false; \
-                         if (el.checked !== {}) el.click(); return true; }})()",
+                    let (x, y) = ready(browser, &selector, name, wait_timeout(args))?;
+                    let checked = format!(
+                        "({})({})?.checked === {}",
                         FIND_JS,
                         json!(selector),
                         should_check
-                    ))?;
-                    if ok.as_bool() != Some(true) {
-                        return Err(format!("{}() found no box matching {:?}", name, selector));
+                    );
+                    if browser.evaluate(&checked)? != true {
+                        browser.click_at(x, y)?;
+                        browser.wait_until(&checked, wait_timeout(args))?;
                     }
                     Ok(Value::Null)
                 })
             })),
         );
     }
-
-    env.define(
-        "choose".to_string(),
-        Value::NativeFunction(NativeFunction::new("choose", None, |args| {
-            let selector = string_arg(args, 0, "choose")?;
-            with_browser(|browser| {
-                click_selector(browser, FIND_JS, &selector, "choose")?;
-                Ok(Value::Null)
-            })
-        })),
-    );
 
     env.define(
         "press".to_string(),
@@ -949,8 +877,13 @@ pub fn register_browser_helpers(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("assert_no_text", None, |args| {
             let unexpected = string_arg(args, 0, "assert_no_text")?;
             with_browser(|browser| {
-                let present = browser.evaluate(&text_expr(&unexpected))?;
-                if present.as_bool() == Some(true) {
+                if browser
+                    .wait_until(
+                        &format!("!({})", text_expr(&unexpected)),
+                        wait_timeout(args),
+                    )
+                    .is_err()
+                {
                     return Err(format!(
                         "expected the page not to show {:?}, but it does",
                         unexpected
@@ -982,8 +915,13 @@ pub fn register_browser_helpers(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("assert_no_selector", None, |args| {
             let selector = string_arg(args, 0, "assert_no_selector")?;
             with_browser(|browser| {
-                let present = browser.evaluate(&exists_expr(&selector))?;
-                if present.as_bool() == Some(true) {
+                if browser
+                    .wait_until(
+                        &format!("!({})", exists_expr(&selector)),
+                        wait_timeout(args),
+                    )
+                    .is_err()
+                {
                     return Err(format!("expected {:?} not to be on the page", selector));
                 }
                 increment_assertion_count();
@@ -1025,8 +963,7 @@ pub fn register_browser_helpers(env: &mut Environment) {
                 with_browser(|browser| {
                     // Events arrive asynchronously, so an error thrown by the
                     // action just performed may still be in flight.
-                    browser.pump_events();
-                    let errors = browser.page_errors();
+                    let errors = browser.errors()?;
                     if errors.is_empty() {
                         increment_assertion_count();
                         return Ok(Value::Int(1));
@@ -1049,9 +986,8 @@ pub fn register_browser_helpers(env: &mut Environment) {
         "page_errors".to_string(),
         Value::NativeFunction(NativeFunction::new("page_errors", Some(0), |_args| {
             with_browser(|browser| {
-                browser.pump_events();
                 let errors: Vec<Value> = browser
-                    .page_errors()
+                    .errors()?
                     .iter()
                     .map(|e| Value::String(e.clone().into()))
                     .collect();
@@ -1081,7 +1017,6 @@ pub fn register_browser_helpers(env: &mut Environment) {
                     .as_str()
                     .ok_or("virtual_authenticator(): the browser returned no authenticator id")?
                     .to_string();
-                VIRTUAL_AUTHENTICATORS.with(|ids| ids.borrow_mut().push(id.clone()));
                 Ok(Value::String(id.into()))
             })
         })),
@@ -1121,7 +1056,6 @@ pub fn register_browser_helpers(env: &mut Environment) {
                         "WebAuthn.removeVirtualAuthenticator",
                         serde_json::json!({ "authenticatorId": id }),
                     )?;
-                    VIRTUAL_AUTHENTICATORS.with(|ids| ids.borrow_mut().retain(|kept| *kept != id));
                     Ok(Value::Null)
                 })
             },
@@ -1253,36 +1187,6 @@ fn parse_chord(chord: &str) -> (String, u32) {
     }
     let key = if key.is_empty() { "+" } else { key };
     (key.to_string(), modifiers)
-}
-
-/// Find an element, scroll it into view and click its centre.
-fn click_selector(
-    browser: &mut Browser,
-    finder: &str,
-    selector: &str,
-    helper: &str,
-) -> Result<(), String> {
-    // Wait first: the element may be about to appear, and failing on the very
-    // first look would make every spec pad itself with sleeps.
-    let expression = center_expr(finder, selector);
-    browser
-        .wait_until(&format!("{} !== null", expression), DEFAULT_WAIT)
-        .map_err(|_| format!("{}() found nothing matching {:?}", helper, selector))?;
-
-    let point = browser.evaluate(&expression)?;
-    let coordinates = point
-        .as_array()
-        .ok_or_else(|| format!("{}() could not locate {:?} on screen", helper, selector))?;
-    let x = coordinates
-        .first()
-        .and_then(|v| v.as_f64())
-        .ok_or_else(|| format!("{}() got no position for {:?}", helper, selector))?;
-    let y = coordinates
-        .get(1)
-        .and_then(|v| v.as_f64())
-        .ok_or_else(|| format!("{}() got no position for {:?}", helper, selector))?;
-
-    browser.click_at(x, y)
 }
 
 #[cfg(test)]

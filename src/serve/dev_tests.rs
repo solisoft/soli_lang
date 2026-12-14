@@ -316,6 +316,7 @@ fn record_of(
                 depth: 0,
             })
             .collect(),
+        failure_png: None,
         observed: Vec::new(),
         feature: group.is_feature,
         index: 0,

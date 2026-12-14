@@ -1,0 +1,33 @@
+<script>
+{
+  const main = document.querySelector('main')
+  const controls = document.createElement('form')
+  controls.innerHTML = '<label>Search <input type="search"></label> <label>Status <select><option value="">All</option><option value="failed">Failed</option><option value="passed">Passed</option><option value="not-run">Not run</option></select></label> <button type="button">Expand all</button> <output aria-live="polite"></output>'
+  main.prepend(controls)
+  controls.onsubmit = event => event.preventDefault()
+  const filter = () => {
+    const query = controls.querySelector('input').value.trim().toLowerCase()
+    const status = controls.querySelector('select').value
+    let visible = 0
+    for (const section of main.querySelectorAll('section.feature')) {
+      const title = section.querySelector('h2').textContent.toLowerCase()
+      const before = visible
+      for (const row of section.querySelectorAll('details.scenario')) {
+        row.hidden = (status && !row.classList.contains(status)) ||
+          !(title.includes(query) || row.textContent.toLowerCase().includes(query))
+        if (!row.hidden) visible++
+      }
+      section.hidden = before === visible
+    }
+    controls.querySelector('output').textContent = visible + ' matching'
+  }
+  controls.oninput = filter
+  const toggle = controls.querySelector('button')
+  toggle.onclick = () => {
+    const expand = toggle.textContent === 'Expand all'
+    main.querySelectorAll('details.scenario:not([hidden])').forEach(row => row.open = expand)
+    toggle.textContent = expand ? 'Collapse all' : 'Expand all'
+  }
+  filter()
+}
+</script>

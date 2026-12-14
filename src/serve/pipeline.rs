@@ -416,6 +416,7 @@ pub(super) fn body_into_string(bytes: impl AsRef<[u8]>) -> SoliStr {
     let body = bytes.as_ref();
     match std::str::from_utf8(body) {
         Ok(text) => text.into(),
+        // ignored: invalid UTF-8 is replaced in the fallback below.
         Err(_) => String::from_utf8_lossy(body).into(),
     }
 }
