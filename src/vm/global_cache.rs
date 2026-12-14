@@ -242,6 +242,12 @@ impl GlobalCache {
         code: impl FnOnce() -> Arc<FunctionProto>,
     ) -> Option<Value> {
         let value = clone_value_fast(globals.get(name)?);
+        // An epoch change prevents stale reads but leaves the old value alive
+        // until this bytecode site (or a collision) runs again. A rarely used
+        // route could therefore keep an entire POST body alive on each worker.
+        if matches!(name, "req" | "params" | "cookies") {
+            return Some(value);
+        }
         let slots = self
             .slots
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
@@ -263,6 +269,26 @@ mod tests {
         let mut proto = FunctionProto::new("test".into());
         proto.chunk.emit(Op::GetGlobal(0), 1);
         Arc::new(proto)
+    }
+
+    #[test]
+    fn replacing_request_globals_releases_them_even_if_the_route_never_runs_again() {
+        let proto = dummy_proto();
+        let site = proto.chunk.code.as_ptr();
+        let mut globals = GlobalsTable::new();
+        let mut cache = GlobalCache::default();
+        for name in ["req", "params", "cookies"] {
+            let Value::Hash(hash) = crate::interpreter::value::empty_hash() else {
+                unreachable!()
+            };
+            let old = std::rc::Rc::downgrade(&hash);
+            globals.insert(name.into(), Value::Hash(hash));
+            let read = cache.lookup(site, &globals, name, || proto.clone());
+            assert!(matches!(read, Some(Value::Hash(_))));
+            drop(read);
+            globals.insert(name.into(), Value::Null);
+            assert!(old.upgrade().is_none(), "{name} retained by global cache");
+        }
     }
 
     #[test]

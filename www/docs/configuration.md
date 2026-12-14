@@ -287,6 +287,8 @@ worker keeps up to 500 compiled entries, including component variants. A
 less recently used entry can be evicted and loaded again on demand. This
 limit counts entries, so large templates still cost more than small ones.
 
+The VM skips its global lookup cache for `req`, `params` and `cookies`. This lets a worker release a previous request’s body when it replaces those globals, even if the same route never runs again. Application code can still keep the body alive by storing it in a long-lived object. When checking memory use, send large requests to several different actions, then switch to a small response and compare resident memory after the same number of requests.
+
 Within a worker the builtin surface is built **once** and shared as the
 enclosing scope of the interpreter's globals, the template engine's environment
 and the view helpers' closure; those three used to be separate full registries.

@@ -207,3 +207,27 @@ the 500-entry parsed cache. The old worker retained every generation of compiled
 views. The new limit counts entries, so the byte cost still varies by template.
 CPU time is short and includes compilation. These figures do not predict
 steady-state throughput on an application that repeatedly serves one page.
+
+## Request lifetime across routes
+
+On Linux with SoliDB 3.8.0 on PATH, run
+`python3 -B scripts/bench_request_memory.py /path/to/old/soli /path/to/new/soli`.
+Use the same build profile for both. The script starts a disposable database
+and production servers with one HTTP worker and no job or WebSocket workers.
+It warms 40 distinct actions with 128-byte fields, repeats with 1 MiB fields,
+then samples anonymous proportional resident memory after ten small GETs.
+Every POST must return the field length plus the action index.
+
+The VM caches global reads by bytecode location. Hitting just one action
+repeatedly would replace the same cache entry and hide retention elsewhere.
+These medians cover three processes per binary, built with rbuild's release
+profile, comparing commit 7c01121b with the request cache fix.
+
+| Action reads | Before, MiB | After, MiB |
+| --- | ---: | ---: |
+| `req["body"]` (text) | 53.95 | 30.93 |
+| `params["blob"]` (JSON) | 60.21 | 34.81 |
+
+Warm values were about 5.7 MiB. The allocator can keep freed pages resident,
+so these figures vary. The Rust regression test in `src/vm/global_cache.rs`
+checks reference lifetime directly for req, params and cookies.

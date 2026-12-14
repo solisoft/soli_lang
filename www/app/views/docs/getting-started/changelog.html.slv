@@ -20,10 +20,14 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.5.1, the VM allocates less during method calls and workers share compiled templates with a limit on retained views.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.5.1, the VM allocates less during method calls and releases old request data sooner. Workers share compiled templates and limit how many views they retain.</p>
         <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Fewer temporary allocations.</strong> The VM now passes up to two arguments to built-in methods such as count and slice without allocating a temporary argument list. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#profiling">Profiling allocations</a>.</li>
+        </ul>
+        <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Request memory.</strong> The VM no longer holds on to old request bodies through cached reads of req, params or cookies on infrequently used routes. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
         </ul>
         <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">

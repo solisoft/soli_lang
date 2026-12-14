@@ -6,6 +6,10 @@
 
 - **Fewer temporary allocations.** The VM now passes up to two arguments to built-in methods such as count and slice without allocating a temporary argument list. [Profiling allocations](https://soli.solisoft.net/docs/development-tools/debugging#profiling).
 
+### Server
+
+- **Request memory.** The VM no longer holds on to old request bodies through cached reads of req, params or cookies on infrequently used routes. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
+
 ### Views
 
 - **Shared view bytecode.** Workers reuse compiled views and layouts while keeping helpers and request values local. [View engine](https://soli.solisoft.net/docs/core-concepts/views#view-engine).
