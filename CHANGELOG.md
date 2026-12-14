@@ -8,6 +8,8 @@
 
 ### Server
 
+- **Streaming responses.** The server now runs stream and sse blocks compiled by the VM with access to captured locals and request data. An action that raises before streaming keeps its error response. [Streaming and SSE](https://soli.solisoft.net/docs/core-concepts/streaming#section-overview).
+
 - **Large uploads.** After a large upload, a worker that has been idle for 200 ms asks the allocator to return unused pages to the OS. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
 
 - **Idle workers.** After a burst of concurrent uploads, pooled VMs release request data as each action or streaming block finishes. Workers reuse the global variable names on the next request. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).

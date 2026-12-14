@@ -4952,7 +4952,11 @@ fn respond_to_http_request(
         return;
     }
 
-    match crate::interpreter::builtins::streaming::take_pending_stream() {
+    // A handler may have raised or middleware replaced the response after
+    // the stream was scheduled. Do not mask that response with a 200.
+    match crate::interpreter::builtins::streaming::take_pending_stream()
+        .filter(|spec| resp_data.status == spec.status && resp_data.body.is_empty())
+    {
         Some(spec) => {
             let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
             let resp = WorkerResponse::Stream {
@@ -4969,8 +4973,9 @@ fn respond_to_http_request(
                 let _ = data.response_tx.send(resp);
                 let engine_mark = interpreter.engine_mark();
                 let streamed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    crate::interpreter::builtins::streaming::run_stream_block(
+                    crate::interpreter::builtins::streaming::run_stream_block_with_vm(
                         interpreter,
+                        vm.as_mut(),
                         &spec,
                         id,
                     );

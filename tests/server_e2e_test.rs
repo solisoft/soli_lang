@@ -3640,3 +3640,76 @@ end"#,
     }
     Ok(())
 }
+
+#[test]
+fn vm_stream_blocks_keep_their_request_until_the_last_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = &[
+        (
+            "config/routes.sl",
+            r#"get("/ping", "feed#ping")
+get("/raw", "feed#raw")
+get("/events", "feed#events")
+get("/fail", "feed#fail")
+"#,
+        ),
+        (
+            "app/controllers/feed_controller.sl",
+            r#"class FeedController < Controller
+  def ping
+    render_text("pong")
+  end
+
+  def raw
+    prefix = "row-"
+    stream(req, "text/plain") do |out|
+      for i in 0...80
+        out.write(prefix + params["label"])
+      end
+      out.write(req["path"])
+    end
+  end
+
+  def events
+    sse(req) do |out|
+      out.emit(params["label"], "notice")
+      out.emit("done")
+    end
+  end
+
+  def fail
+    stream(req, "text/plain") do |out|
+      out.write("discarded")
+    end
+    throw "action failed"
+  end
+end
+"#,
+        ),
+    ];
+    let server = serve_app_with_args(dir.path(), files, &[], &[]);
+    let read = |path: &str, mime: &str| {
+        let response = ureq::get(&server.url(path))
+            .timeout(Duration::from_secs(10))
+            .call()
+            .expect("stream response");
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.content_type(), mime);
+        body_string(response)
+    };
+    // More writes than the channel's capacity exercise draining while the
+    // block is still running. Reuse the same worker across both formats.
+    assert_eq!(
+        read("/raw?label=a", "text/plain"),
+        "row-a".repeat(80) + "/raw"
+    );
+    assert_eq!(status_of(&server, "/fail", None), 500);
+    assert_eq!(
+        read("/events?label=b", "text/event-stream"),
+        "event: notice\ndata: b\n\ndata: done\n\n"
+    );
+    assert_eq!(
+        read("/raw?label=c", "text/plain"),
+        "row-c".repeat(80) + "/raw"
+    );
+}

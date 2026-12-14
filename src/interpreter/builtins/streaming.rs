@@ -309,7 +309,7 @@ fn out_write(args: &[Value]) -> Result<Value, String> {
 fn take_block(args: &[Value]) -> Option<Value> {
     args.iter()
         .rev()
-        .find(|v| matches!(v, Value::Function(_)))
+        .find(|v| matches!(v, Value::Function(_) | Value::VmClosure(_)))
         .cloned()
 }
 
@@ -441,16 +441,36 @@ pub fn run_stream_block(
     spec: &StreamSpec,
     id: usize,
 ) {
+    run_stream_block_with_vm(interpreter, None, spec, id);
+}
+
+pub(crate) fn run_stream_block_with_vm(
+    interpreter: &mut crate::interpreter::Interpreter,
+    vm: Option<&mut crate::vm::Vm>,
+    spec: &StreamSpec,
+    id: usize,
+) {
     // A stream block holds its worker by design, and writes with
     // `blocking_send`: it does not suspend (`serve::coroutine`).
     #[cfg(not(target_arch = "wasm32"))]
     let _no_yield = crate::serve::coroutine::NoYield::enter();
-    let func = match &spec.block {
-        Value::Function(f) => f.clone(),
+    let out = out_instance(id, spec.sse);
+    let result = match &spec.block {
+        // Use the worker's VM so the closure sees the request globals as
+        // well as its closed-over locals after the action frame has returned.
+        Value::VmClosure(_) => {
+            let run = |vm: &mut crate::vm::Vm| {
+                vm.call_value_direct_one(spec.block.clone(), out, Default::default())
+            };
+            match vm {
+                Some(vm) => run(vm),
+                None => interpreter.on_vm(run),
+            }
+        }
+        Value::Function(func) => interpreter.call_function(func, vec![out]),
         _ => return,
     };
-    let out = out_instance(id, spec.sse);
-    if let Err(e) = interpreter.call_function(&func, vec![out]) {
+    if let Err(e) = result {
         eprintln!("[stream] block error: {e}");
     }
 }

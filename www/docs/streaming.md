@@ -8,6 +8,8 @@ the connection open and sends each chunk over `Transfer-Encoding: chunked` as th
 `out.emit(...)` / `out.write(...)`. That suits AI token streaming, progress reporting, live
 dashboards, and CSV or JSON exports too large to hold in memory.
 
+Return the stream as the last expression of the action. The block runs after the action returns, with its captured locals and the current request’s `req`, `params` and `cookies`. Write one row or event at a time to keep memory use low. If the action raises before the stream starts, the client receives the error response. Once the server sends headers, a block error can only end the stream.
+
 ## Server-Sent Events
 
 `sse(req) do |out| … end` sends `text/event-stream`. Call `out.emit(data, event?)` once per

@@ -257,3 +257,35 @@ peak memory during uploads or steady-state memory under continuous load.
 | --- | ---: | ---: |
 | `req["body"]` (text) | 95.14 | 31.51 |
 | `params["blob"]` (JSON) | 124.59 | 30.72 |
+
+## Streaming a large response
+
+The regression test `vm_stream_blocks_keep_their_request_until_the_last_chunk`
+runs on one HTTP worker, writes more chunks than fit in the response channel,
+checks the error path, then reads SSE and another raw response on that worker.
+
+For a separate memory comparison, serve these two actions on the same build,
+starting a fresh process for each sample. Both responses must have the same
+SHA-256 digest and contain exactly 16 MiB.
+
+```soli
+def raw
+  chunk = "a" * 8192
+  stream(req, "text/plain") do |out|
+    for i in 0...2048
+      out.write(chunk)
+    end
+  end
+end
+
+def full
+  render_text("a" * 16777216)
+end
+```
+
+With a loopback client waiting 150 ms after the response headers before
+reading the body, server Pss_Anon at the end of that wait was 5.93 MiB for
+`raw` and 37.27 MiB for `full` (median of three processes each, Linux,
+one worker, release build). This compares two ways of writing an action
+during a slow read. It does not measure peak RSS. The streaming block holds
+a worker until it finishes.

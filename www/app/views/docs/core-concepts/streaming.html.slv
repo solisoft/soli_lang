@@ -22,6 +22,7 @@
             <p class="text-gray-300">
                 A controller returns <code class="text-amber-400">sse(req)</code> or <code class="text-amber-400">stream(req, content_type)</code> with a block. The server holds the connection open and sends each chunk over <code class="text-cyan-400">Transfer-Encoding: chunked</code> as the block calls <code class="text-cyan-400">out.emit(...)</code> / <code class="text-cyan-400">out.write(...)</code> &mdash; ideal for AI token streaming, progress, live dashboards, and large CSV/JSON exports.
             </p>
+            <p class="text-gray-300 mt-3">Return the stream as the last expression of the action. The block runs after the action returns, with its captured locals and the current request’s <code>req</code>, <code>params</code> and <code>cookies</code>. Write one row or event at a time to keep memory use low. If the action raises before the stream starts, the client receives the error response. Once the server sends headers, a block error can only end the stream.</p>
         </div>
     </section>
 
