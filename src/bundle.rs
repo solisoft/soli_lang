@@ -498,7 +498,7 @@ impl BundleBuilder {
 pub const AST_BLOB_MAGIC: &[u8; 5] = b"SLAST";
 /// Bump on ANY change to the AST types: rmp of derived enums is not stable
 /// across variant/field reordering, so a mismatch must be a hard error.
-pub const AST_FORMAT_VERSION: u8 = 4; // 2: ClassDecl.invariants; 3: ClassDecl.is_private; 4: ClassDecl.nested_interfaces, is_interface
+pub const AST_FORMAT_VERSION: u8 = 5; // ClassDecl.is_struct in the serialized class layout
 
 /// True when the bytes are a serialized-AST blob rather than source text.
 pub fn is_ast_blob(data: &[u8]) -> bool {
@@ -983,7 +983,7 @@ mod tests {
     #[test]
     fn program_round_trips_through_slast_blob() {
         let program = parse_source(
-            "class Greeter\n  def hello(name)\n    \"hi \" + name\n  end\nend\n\
+            "struct Greeting\n  text: String\nend\nclass Greeter\n  def hello(name)\n    \"hi \" + name\n  end\nend\n\
              def index(req)\n  render(\"home/index\", {\"n\": 42})\nend\n",
         )
         .unwrap();

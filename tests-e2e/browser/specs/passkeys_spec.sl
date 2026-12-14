@@ -37,6 +37,7 @@ describe("passkeys with a virtual authenticator") do
     wait_for_text("registered")
     click_button("Sign in (tampered)")
     wait_for_text("refused: WebAuthn.verify_authentication(): signature is invalid")
+    assert_text("refused: WebAuthn.verify_authentication(): signature is invalid")
   end
 
   # (A USB key without user verification is refused by Chrome itself here:
@@ -47,6 +48,7 @@ describe("passkeys with a virtual authenticator") do
     virtual_authenticator({"user_verification": false})
     click_button("Register")
     wait_for_text("registered alg -7 none uv false")
+    assert_text("registered alg -7 none uv false")
   end
 
   test("each test starts without the previous test's authenticator") do

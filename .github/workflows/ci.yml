@@ -581,12 +581,12 @@ jobs:
       # only exists under `--dev`, so its spec gets a dev server of its own
       # and the rest keep their VM coverage.
       - name: Run browser specs
-        run: cargo run --locked -- test tests-e2e/browser/specs --browser --no-coverage
+        run: cargo run --locked -- test tests-e2e/browser/specs --browser --no-coverage --strict --max-pending 0 --require-assertions
 
       - name: Run dev-mode browser specs
         env:
           SOLI_TEST_SERVER_DEV: "1"
-        run: cargo run --locked -- test tests-e2e/browser/dev-specs --browser --no-coverage
+        run: cargo run --locked -- test tests-e2e/browser/dev-specs --browser --no-coverage --strict --max-pending 0 --require-assertions
 
   # Validate that the tagged + PDF/A output is genuinely conformant, using the
   # veraPDF reference validator. Guards the "accessible + archival" claim: the

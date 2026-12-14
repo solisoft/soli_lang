@@ -595,3 +595,107 @@ require('lspconfig').soli.setup({
 - [`editor-integration.md`](editor-integration.md) — full editor setup
 - [`formatting.md`](formatting.md) — `soli fmt`
 - Rendered page: `/docs/development-tools/linting`
+
+## Quality checks for a project
+
+Run `soli quality` at the project root. It checks types without views, service
+contracts, domain dependencies, duplicate code and complexity in `app/`
+(or `src/` when there is no `app/`). It exits with status 1 on a violation.
+Use `soli quality --ci` to also run browser tests and any configured HTTP budget.
+
+### Service contracts
+
+```soli
+struct CreateOrder
+  customer_id: String
+  amount: Float
+  currency: String = "EUR"
+  notes: String?
+end
+
+order = CreateOrder.from_json('{"customer_id":"C1","amount":42}')
+print(JSON.stringify(order))
+print(JSON.stringify(CreateOrder.schema()))
+```
+
+A struct is a frozen value object. Construction checks every field, including
+defaults, and rejects unknown fields. Use String, Bool, Int and Float. Float
+also accepts integers. A trailing `?` permits null and omission.
+`schema()` returns an object schema suitable for OpenAPI 3.1.
+Run `soli quality --baseline` to write `soli-contracts.json`. Review and commit
+this file. Subsequent quality checks flag removals and any change to field names,
+types or required status, including optional additions to an existing contract.
+New contracts are allowed. Default values themselves are outside the comparison.
+
+### Domain and code checks
+
+```toml
+[contexts]
+Orders = ["Billing:events"]
+Billing = []
+
+[architecture]
+strict = true
+allow_cycles = false
+
+[quality]
+min_duplicate_statements = 6
+max_complexity = 15
+browser_path = "tests/browser"
+browsers = ["chromium"]
+```
+
+- `soli lint --architecture` enforces the context map. Strict mode requires
+  an entry for each top-level module. Outside modules the map does not apply.
+- `soli graph --domains` prints JSON edges from qualified names and strings
+  naming known classes. `soli lint --cycles` checks these edges even when
+  `allow_cycles` disables the cycle check in quality and architecture runs.
+- `soli lint --duplicates` compares whole function and method bodies and runs of
+  consecutive statements. It normalizes local and parameter names in the syntax
+  tree, keeping literals and member names. The default minimum is six statements.
+- `soli lint --complexity` starts each function or method at one and adds one
+  for each if, unless, case, while, for and try. The default limit is 15.
+
+### Browser tests in CI
+
+Prepare the project's test database and `.env.test` as for `soli test`.
+The CI command requires a nonempty browser directory containing `*_spec.sl`.
+For each configured browser it runs the equivalent of
+
+```bash
+soli test tests/browser --browser=chromium --strict --max-pending 0 --require-assertions --no-coverage --reporter=html
+```
+
+Missing tests, pending tests, failures and tests without assertions fail the job.
+Playwright, Firefox and WebKit use the optional [browser backend](/docs/testing-browser).
+Run ordinary unit tests separately.
+
+### HTTP budgets
+
+Start a dedicated local server on a fixed dataset. Set limits from repeated
+measurements on the same runner. These values are examples for one endpoint.
+
+```toml
+[performance]
+url = "http://127.0.0.1:5011/orders"
+samples = 3000
+max_p95_ms = 150
+max_p99_ms = 400
+max_rss_mb = 256
+max_cpu_percent = 80
+max_regression_percent = 10
+# max_queries = 15
+```
+
+`soli bench --baseline` writes `soli-bench.json`. Use `soli bench --check`
+or `soli quality --ci` to enforce limits. Only the relative p95 and p99 limits
+need a baseline, with the same URL and sample count. One warm-up GET precedes
+1–10000 sequential GETs (default 100). Timings include the response body.
+The probe accepts HTTP on IPv4 loopback, refuses redirects and fails on non-2xx
+responses. Query limits require the test server's `x-soli-test-query-count`
+header on every response.
+
+For RSS or CPU limits, export `SOLI_BENCH_PID` with the Linux server PID.
+RSS is the largest sample taken after a request, in MiB. CPU is the process
+average over the run, with 100% representing one full core. Increase the sample
+count if the run spans fewer than ten scheduler ticks. Child processes are excluded.

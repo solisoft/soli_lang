@@ -14,7 +14,7 @@ impl Parser {
     }
 
     fn statement_inner(&mut self) -> ParseResult<Stmt> {
-        if self.check(&TokenKind::Class) || self.check(&TokenKind::Module) {
+        if self.at_struct() || self.check(&TokenKind::Class) || self.check(&TokenKind::Module) {
             self.class_declaration()
         } else if self.check(&TokenKind::Fn) {
             self.function_declaration()

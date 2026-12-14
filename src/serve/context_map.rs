@@ -57,7 +57,9 @@ fn read_map(root: &Path) -> Option<Result<ContextMap, String>> {
         Ok(value) => value,
         Err(e) => return Some(Err(format!("soli.toml does not parse: {e}"))),
     };
-    let table = parsed.get("contexts")?.as_table()?;
+    let Some(table) = parsed.get("contexts")?.as_table() else {
+        return Some(Err("[contexts] must be a table".into()));
+    };
     let mut map = HashMap::new();
     for (context, uses) in table {
         let Some(list) = uses.as_array() else {
@@ -211,8 +213,41 @@ fn find_in_files(
     files: &[(PathBuf, Program, bool)],
     config: &Path,
 ) -> Vec<Crossing> {
+    inspect(Some(map), files, config, false).violations
+}
+
+#[derive(Default)]
+pub struct Architecture {
+    pub dependencies: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    pub violations: Vec<Crossing>,
+}
+
+/// Include undeclared contexts in the graph even when the map is partial.
+pub fn analyze(
+    root: &Path,
+    files: &[(PathBuf, Program, bool)],
+    strict: bool,
+) -> Result<Architecture, String> {
+    let map = read_map(root).transpose()?;
+    Ok(inspect(
+        map.as_ref(),
+        files,
+        &root.join("soli.toml"),
+        strict,
+    ))
+}
+
+fn inspect(
+    map: Option<&ContextMap>,
+    files: &[(PathBuf, Program, bool)],
+    config: &Path,
+    strict: bool,
+) -> Architecture {
+    let empty = ContextMap::new();
+    let map = map.unwrap_or(&empty);
+    let mut result = Architecture::default();
+    let found = &mut result.violations;
     let classes = collect_classes(files);
-    let mut found = Vec::new();
 
     let mut names: Vec<&String> = map.keys().collect();
     names.sort();
@@ -234,6 +269,10 @@ fn find_in_files(
 
     for (path, program, _) in files {
         for stmt in &program.statements {
+            let stmt = match &stmt.kind {
+                StmtKind::Export(inner) => inner.as_ref(),
+                _ => stmt,
+            };
             let StmtKind::Class(decl) = &stmt.kind else {
                 continue;
             };
@@ -241,9 +280,14 @@ fn find_in_files(
                 continue;
             }
             let context = decl.name.as_str();
-            let Some(allowed) = map.get(context) else {
-                continue;
-            };
+            let edges = result.dependencies.entry(context.to_owned()).or_default();
+            if strict && !map.contains_key(context) {
+                found.push(Crossing {
+                    file: path.clone(),
+                    line: stmt.span.line,
+                    message: format!("missing [contexts] entry for {context}"),
+                });
+            }
             let mut uses: Vec<(u32, String)> = Vec::new();
             crate::ast::walk::walk_stmt(stmt, &mut |_| {}, &mut |expr| {
                 match &expr.kind {
@@ -280,6 +324,10 @@ fn find_in_files(
                 if longer_on_line {
                     continue;
                 }
+                edges.insert(other.to_owned());
+                let Some(allowed) = map.get(context) else {
+                    continue;
+                };
                 let verdict = match allowed.get(other) {
                     Some(Allowed::Everything) => None,
                     Some(Allowed::EventsOnly) if classes.is_event(used) => None,
@@ -303,7 +351,7 @@ fn find_in_files(
             }
         }
     }
-    found
+    result
 }
 
 #[cfg(test)]

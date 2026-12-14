@@ -348,6 +348,9 @@ pub struct ClassDecl {
     /// `true` when parsed as `module Name … end` (mixin + namespace).
     #[serde(default)]
     pub is_module: bool,
+    /// A field-only contract lowered to a frozen ValueObject.
+    #[serde(default)]
+    pub is_struct: bool,
     /// `abstract class Shape … end`: `Shape.new` raises; a subclass is
     /// instantiated instead.
     #[serde(default)]
@@ -657,6 +660,7 @@ impl EnumDecl {
             class_statements: Vec::new(),
             nested_classes: Vec::new(),
             is_module: false,
+            is_struct: false,
             is_abstract: false,
             abstract_methods: Vec::new(),
             interface_type_args: Vec::new(),
@@ -693,6 +697,7 @@ impl InterfaceDecl {
             class_statements: Vec::new(),
             nested_classes: Vec::new(),
             is_module: false,
+            is_struct: false,
             is_abstract: false,
             abstract_methods: Vec::new(),
             interface_type_args: Vec::new(),

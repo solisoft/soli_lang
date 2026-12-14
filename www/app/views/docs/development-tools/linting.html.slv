@@ -16,6 +16,51 @@
         </p>
     </div>
 
+    <section id="project-quality" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4">Project quality checks</h2>
+        <p class="text-gray-300 mb-4">Run <code>soli quality</code> from the project root to check types, contracts, domain dependencies and code in <code>app/</code> or, when absent, <code>src/</code>. A violation exits with status 1.</p>
+        <h3 id="service-contracts" class="text-xl text-white mb-3 scroll-mt-20">Service contracts</h3>
+<pre><code class="language-soli">struct CreateOrder
+  customer_id: String
+  amount: Float
+  currency: String = "EUR"
+  notes: String?
+end
+order = CreateOrder.from_json('{"customer_id":"C1","amount":42}')
+print(JSON.stringify(order))
+print(JSON.stringify(CreateOrder.schema()))</code></pre>
+        <p class="text-gray-300 my-4">These frozen value objects check String, Bool, Int and Float fields and reject unknown keys. Float accepts integers. Add <code>?</code> to allow null or omission. The schema works with OpenAPI 3.1. Run <code>soli quality --baseline</code> and commit <code>soli-contracts.json</code> to flag removed contracts and changes to field names, types or required status.</p>
+        <h3 id="domain-checks" class="text-xl text-white mb-3 scroll-mt-20">Domain and code checks</h3>
+<pre><code class="language-toml">[contexts]
+Orders = ["Billing:events"]
+Billing = []
+
+[architecture]
+strict = true
+allow_cycles = false
+
+[quality]
+min_duplicate_statements = 6
+max_complexity = 15
+browser_path = "tests/browser"
+browsers = ["chromium"]</code></pre>
+        <p class="text-gray-300 my-4">Strict mode requires every top-level module in the context map. Inspect qualified references and strings naming known classes with <code>soli graph --domains</code>. Run <code>soli lint --architecture</code> to enforce the map and <code>soli lint --cycles</code> to check cycles independently.</p>
+        <p class="text-gray-300 mb-4"><code>soli lint --duplicates</code> compares function and method bodies and consecutive statements after normalizing local names. <code>soli lint --complexity</code> counts one plus each if, unless, case, while, for and try.</p>
+        <h3 id="browser-ci" class="text-xl text-white mb-3 scroll-mt-20">Browser tests in CI</h3>
+        <p class="text-gray-300 mb-4">Configure <code>.env.test</code> and a test database. <code>soli quality --ci</code> also runs the configured <a class="text-cyan-400" href="/docs/testing-browser">browser specs</a> with strict mode, zero pending tests, required assertions and an HTML report. Missing specs fail the job. Run unit tests separately.</p>
+        <h3 id="http-budgets" class="text-xl text-white mb-3 scroll-mt-20">HTTP budgets</h3>
+<pre><code class="language-toml">[performance]
+url = "http://127.0.0.1:5011/orders"
+samples = 3000
+max_p95_ms = 150
+max_p99_ms = 400
+max_rss_mb = 256
+max_cpu_percent = 80
+max_regression_percent = 10</code></pre>
+        <p class="text-gray-300 my-4">Start a local HTTP server on IPv4 loopback. For CPU and RSS limits, export its Linux PID as <code>SOLI_BENCH_PID</code>. The probe measures one process, samples RSS in MiB after each request and counts one core as 100%. For a query limit, <code>max_queries</code> requires the test server query count header.</p>
+        <p class="text-gray-300 mb-4">Calibrate limits on your runner. Save a reference with <code>soli bench --baseline</code> for relative p95 and p99 checks at the same URL and sample count. <code>soli bench --check</code> and <code>soli quality --ci</code> send one warm-up GET then sequential requests and enforce configured limits. Redirects and non-2xx responses fail.</p>
+    </section>
+
     <!-- Usage -->
     <section id="section-usage" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4 flex items-center gap-3">

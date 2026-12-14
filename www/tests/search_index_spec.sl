@@ -50,6 +50,26 @@ describe("Docs search index") do
     assert_eq(missing, ["/docs/getting-started/roadmap"])
   end
 
+  test("links struct and the project checks to their documentation sections") do
+    page = "/docs/development-tools/linting"
+    response = get(page)
+    assert_eq(res_status(response), 200)
+    body = res_body(response)
+    sections = {
+      "service-contracts": ["struct", "from_json", "DTO"],
+      "project-quality": ["soli quality"],
+      "browser-ci": ["soli quality --ci"],
+      "http-budgets": ["soli bench"],
+      "domain-checks": ["soli graph --domains", "soli lint --architecture", "soli lint --cycles", "soli lint --duplicates", "soli lint --complexity"]
+    }
+    sections.each do |anchor, terms|
+      assert(body.includes?("id=\"#{anchor}\""))
+      terms.each do |term|
+        assert(paths_for_keyword(term).includes?("#{page}##{anchor}"))
+      end
+    end
+  end
+
   test("finds the Cloudflare Workers page under cloudflare, D1 and R2") do
     assert(paths_for_keyword("cloudflare").includes?("/docs/development-tools/edge"))
     assert(paths_for_keyword("D1").includes?("/docs/development-tools/edge#d1"))

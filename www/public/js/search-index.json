@@ -4277,6 +4277,25 @@
       ]
     },
     {
+      "title": "struct",
+      "type": "guide",
+      "category": "Language",
+      "path": "/docs/development-tools/linting#service-contracts",
+      "signature": "struct CreateOrder",
+      "description": "Declare immutable typed fields, validate JSON with CreateOrder.from_json(payload) and export an OpenAPI 3.1 schema with CreateOrder.schema().",
+      "keywords": [
+        "struct",
+        "structs",
+        "service contracts",
+        "DTO",
+        "from_json",
+        "schema",
+        "typed fields",
+        "immutable",
+        "OpenAPI"
+      ]
+    },
+    {
       "title": "ValueObject",
       "type": "class",
       "category": "Language",
@@ -13244,6 +13263,115 @@
         "named routes",
         "route lister",
         "cli"
+      ]
+    },
+    {
+      "title": "soli quality",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#project-quality",
+      "signature": "soli quality [--ci | --baseline]",
+      "description": "Check contracts, dependencies and code quality. Save contract shapes with --baseline.",
+      "keywords": [
+        "soli quality",
+        "quality checks",
+        "soli-contracts.json"
+      ]
+    },
+    {
+      "title": "soli quality --ci",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#browser-ci",
+      "signature": "soli quality --ci",
+      "description": "Require browser tests with assertions and zero pending cases, then enforce configured HTTP budgets.",
+      "keywords": [
+        "soli quality --ci",
+        "browser tests",
+        "CI",
+        "quality gate"
+      ]
+    },
+    {
+      "title": "soli bench",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#http-budgets",
+      "signature": "soli bench --baseline | --check",
+      "description": "Measure HTTP latency and enforce performance budgets for CPU, RSS and database queries.",
+      "keywords": [
+        "soli bench",
+        "performance",
+        "benchmark",
+        "p95",
+        "p99",
+        "memory"
+      ]
+    },
+    {
+      "title": "soli graph --domains",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#domain-checks",
+      "signature": "soli graph --domains",
+      "description": "Print the dependency graph between domains as JSON.",
+      "keywords": [
+        "soli graph --domains",
+        "domain graph",
+        "contexts"
+      ]
+    },
+    {
+      "title": "soli lint --architecture",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#domain-checks",
+      "signature": "soli lint --architecture",
+      "description": "Enforce dependencies between bounded contexts.",
+      "keywords": [
+        "soli lint --architecture",
+        "architecture",
+        "contexts",
+        "domain boundaries"
+      ]
+    },
+    {
+      "title": "soli lint --cycles",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#domain-checks",
+      "signature": "soli lint --cycles",
+      "description": "Detect circular dependencies between domains.",
+      "keywords": [
+        "soli lint --cycles",
+        "cycles",
+        "circular dependencies"
+      ]
+    },
+    {
+      "title": "soli lint --duplicates",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#domain-checks",
+      "signature": "soli lint --duplicates",
+      "description": "Find duplicated code even when local variables have different names.",
+      "keywords": [
+        "soli lint --duplicates",
+        "duplicates",
+        "duplication"
+      ]
+    },
+    {
+      "title": "soli lint --complexity",
+      "type": "page",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/linting#domain-checks",
+      "signature": "soli lint --complexity",
+      "description": "Check branch counts in functions and methods.",
+      "keywords": [
+        "soli lint --complexity",
+        "complexity",
+        "max_complexity"
       ]
     },
     {

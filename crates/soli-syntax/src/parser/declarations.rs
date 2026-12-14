@@ -14,7 +14,8 @@ impl Parser {
             self.export_declaration()
         } else if self.check(&TokenKind::Fn) {
             self.function_declaration()
-        } else if self.check(&TokenKind::Class)
+        } else if self.at_struct()
+            || self.check(&TokenKind::Class)
             || self.check(&TokenKind::Module)
             || self.at_abstract_before(&TokenKind::Class)
         {
@@ -134,7 +135,8 @@ impl Parser {
         // Parse the declaration being exported
         let inner = if self.check(&TokenKind::Fn) {
             self.function_declaration()?
-        } else if self.check(&TokenKind::Class)
+        } else if self.at_struct()
+            || self.check(&TokenKind::Class)
             || self.check(&TokenKind::Module)
             || self.at_abstract_before(&TokenKind::Class)
         {
@@ -225,6 +227,9 @@ impl Parser {
 
     fn class_declaration_body(&mut self) -> ParseResult<Stmt> {
         let start_span = self.current_span();
+        if self.at_struct() {
+            return self.contract_declaration();
+        }
         let is_module = if self.match_token(&TokenKind::Module) {
             true
         } else {
@@ -295,6 +300,7 @@ impl Parser {
                     class_statements: Vec::new(),
                     nested_classes: Vec::new(),
                     is_module,
+                    is_struct: false,
                     is_abstract: false,
                     abstract_methods: Vec::new(),
                     interface_type_args: Vec::new(),
@@ -399,7 +405,8 @@ impl Parser {
                 if let StmtKind::Interface(decl) = interface.kind {
                     nested_interfaces.push(*decl);
                 }
-            } else if self.check(&TokenKind::Class)
+            } else if self.at_struct()
+                || self.check(&TokenKind::Class)
                 || self.check(&TokenKind::Module)
                 || self.at_abstract_before(&TokenKind::Class)
             {
@@ -453,6 +460,7 @@ impl Parser {
                 class_statements,
                 nested_classes,
                 is_module,
+                is_struct: false,
                 is_abstract: false,
                 abstract_methods,
                 interface_type_args,
@@ -1128,7 +1136,7 @@ impl Parser {
         })
     }
 
-    fn parse_field(
+    pub(super) fn parse_field(
         &mut self,
         visibility: Visibility,
         is_static: bool,

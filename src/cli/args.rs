@@ -866,6 +866,10 @@ pub fn print_usage() {
     eprintln!("       soli worker [folder] [--workers N]");
     eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
+    eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
+    eprintln!(
+        "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"
+    );
     eprintln!("       soli check [--level off|loose|standard|strict] [--no-views] [paths...]");
     eprintln!("       soli lsp");
     eprintln!("  soli build <folder> [-o <file>] [--encrypt] [--protect] [--standalone] [--target PLATFORM]");

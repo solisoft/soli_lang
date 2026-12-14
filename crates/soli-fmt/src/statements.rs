@@ -913,14 +913,16 @@ impl Printer<'_> {
         if decl.is_abstract {
             self.write("abstract ");
         }
-        if decl.is_module {
+        if decl.is_struct {
+            self.write("struct ");
+        } else if decl.is_module {
             self.write("module ");
         } else {
             self.write("class ");
         }
         self.write(&decl.name);
         self.write(&type_params(&decl.type_params));
-        if let Some(sup) = &decl.superclass {
+        if let Some(sup) = decl.superclass.as_ref().filter(|_| !decl.is_struct) {
             self.write(" < ");
             self.write(sup);
         }
@@ -944,6 +946,10 @@ impl Printer<'_> {
             for field in &decl.fields {
                 p.flush_comments_before(field.span.line_usize());
                 p.print_field_decl(field);
+            }
+            if decl.is_struct {
+                p.flush_comments_before(super::printer::source_end_line(p.source, decl.span));
+                return;
             }
             if !decl.fields.is_empty() && (!decl.methods.is_empty() || decl.constructor.is_some()) {
                 p.blank_line();

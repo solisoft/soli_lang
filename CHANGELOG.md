@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-14
+
+### Project quality
+
+- **Service contracts.** Declare a frozen struct with typed fields, validate input with from_json and export a schema for OpenAPI 3.1. Rebuild protected bundles with the new AST format (v5). [Service contracts](https://soli.solisoft.net/docs/development-tools/linting#service-contracts).
+
+- **Domain boundaries.** Use strict context maps to require explicit dependencies. Inspect references with soli graph --domains and detect cycles with soli lint --cycles. [Domain checks](https://soli.solisoft.net/docs/development-tools/linting#domain-checks).
+
+- **Code duplication.** Find repeated statements despite local variable renames with soli lint --duplicates and check branch counts with soli lint --complexity. [Code checks](https://soli.solisoft.net/docs/development-tools/linting#domain-checks).
+
+- **Browser tests.** Run soli quality --ci to enforce type and architecture checks and require browser tests with assertions and no pending cases. [Browser CI](https://soli.solisoft.net/docs/development-tools/linting#browser-ci).
+
+- **Performance budgets.** Compare local HTTP latency against a baseline with soli bench --check and set limits for CPU, RSS and database queries. [HTTP budgets](https://soli.solisoft.net/docs/development-tools/linting#http-budgets).
+
 ## [3.6.0] - 2026-12-14
 
 ### Testing

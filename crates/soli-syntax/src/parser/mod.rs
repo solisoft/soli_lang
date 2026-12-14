@@ -1,6 +1,7 @@
 //! Parser module for Solilang.
 
 mod class_constants;
+mod contracts;
 mod core;
 mod declarations;
 pub mod expressions;

@@ -88,6 +88,7 @@ end
 - Built-in error tracking and slow-query pages at `/__soli/*` in production
 - `soli test` (specs, E2E requests, browser tests, coverage), `soli lint`, `soli fmt`,
   `soli check`, and a language server (`soli lsp`)
+- [Project quality checks](www/docs/linting.md#quality-checks-for-a-project) with `soli quality --ci` for typed contracts, domain dependencies, code duplication, browser tests and HTTP budgets
 - Scaffolds, `soli routes`, a REPL, and a project-local pinned interpreter version
 
 ### Deploy

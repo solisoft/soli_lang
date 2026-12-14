@@ -20,7 +20,20 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.6.0.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.0.</p>
+    </section>
+
+    <section id="v3-7-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.7.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-14</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Check typed service contracts, domain dependencies and duplicated code locally. In CI you can also require browser tests and enforce performance limits.</p>
+        <h3 id="v3-7-0-quality" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Project quality</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Service contracts.</strong> Declare a frozen struct with typed fields, validate input with from_json and export a schema for OpenAPI 3.1. Rebuild protected bundles with the new AST format (v5). <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#service-contracts">Service contracts</a>.</li>
+            <li><strong class="text-white">Domain boundaries.</strong> Use strict context maps to require explicit dependencies. Inspect references with soli graph --domains and detect cycles with soli lint --cycles. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#domain-checks">Domain checks</a>.</li>
+            <li><strong class="text-white">Code duplication.</strong> Find repeated statements despite local variable renames with soli lint --duplicates and check branch counts with soli lint --complexity. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#domain-checks">Code checks</a>.</li>
+            <li><strong class="text-white">Browser tests.</strong> Run soli quality --ci to enforce type and architecture checks and require browser tests with assertions and no pending cases. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#browser-ci">Browser CI</a>.</li>
+            <li><strong class="text-white">Performance budgets.</strong> Compare local HTTP latency against a baseline with soli bench --check and set limits for CPU, RSS and database queries. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#http-budgets">HTTP budgets</a>.</li>
+        </ul>
     </section>
 
     <section id="v3-6-0" class="mb-16 scroll-mt-24">
