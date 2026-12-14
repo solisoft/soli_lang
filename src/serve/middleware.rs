@@ -1144,7 +1144,7 @@ end
             path: "/probe".to_string(),
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
-            body: String::new(),
+            body: Default::default(),
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,

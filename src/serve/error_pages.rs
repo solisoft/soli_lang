@@ -1022,7 +1022,7 @@ pub(super) fn redacted_request_snapshot(
     let body = if redact_body {
         serde_json::Value::String("[REDACTED]".to_string())
     } else {
-        serde_json::Value::String(request_data.body.clone())
+        serde_json::Value::String(request_data.body.to_string())
     };
     serde_json::json!({
         "method": request_data.method.as_ref(),
@@ -1532,7 +1532,7 @@ mod tests {
             path: "/login".to_string(),
             query,
             headers,
-            body: "password=hunter2&user=alice".to_string(),
+            body: "password=hunter2&user=alice".into(),
             multipart_form: None,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),
@@ -1633,7 +1633,7 @@ mod tests {
             path: "/x".to_string(),
             query: Vec::new(),
             headers,
-            body: r#"{"k":"v\\""}"#.to_string(),
+            body: r#"{"k":"v\\""}"#.into(),
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,

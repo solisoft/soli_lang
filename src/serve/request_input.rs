@@ -128,7 +128,7 @@ pub(super) fn build(
         query,
         headers,
         cookies_value.clone(),
-        &data.body,
+        data.body.clone(),
         parsed_body,
         &data.peer_ip,
     );

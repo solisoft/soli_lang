@@ -1317,10 +1317,11 @@ pub fn build_request_hash_with_parsed(
     query: Vec<(String, String)>,
     headers: HashPairs,
     cookies: Value,
-    body: &str,
+    body: impl Into<SoliStr>,
     parsed: ParsedBody,
     peer_ip: &str,
 ) -> (Value, Option<Value>) {
+    let body = body.into();
     // Build sub-hashes only when non-empty (avoids Rc allocation for empty maps)
     let params_value = if params.is_empty() {
         None
@@ -1392,7 +1393,7 @@ pub fn build_request_hash_with_parsed(
             map.insert(keys.headers.clone(), v);
         }
         if !body.is_empty() {
-            map.insert(keys.body.clone(), Value::String(body.into()));
+            map.insert(keys.body.clone(), Value::String(body));
         }
         if let Some(json) = parsed.json {
             map.insert(keys.json.clone(), json);
@@ -2350,6 +2351,29 @@ mod nested_param_tests {
     fn type_conflict_last_wins() {
         let v = nested("a=1&a%5Bb%5D=2");
         assert_eq!(as_str(&get(&get(&v, "a"), "b")), "2");
+    }
+
+    #[test]
+    fn request_hash_shares_the_large_body_with_the_worker_until_mutation() {
+        let body = SoliStr::from("é".repeat(4096));
+        let (req, _) = build_request_hash_with_parsed(
+            "POST",
+            "/upload",
+            HashMap::new(),
+            vec![],
+            HashPairs::default(),
+            crate::interpreter::value::empty_hash(),
+            body.clone(),
+            ParsedBody::default(),
+            "",
+        );
+        let Value::String(mut text) = get(&req, "body") else {
+            panic!("missing body")
+        };
+        assert_eq!(text.as_ptr(), body.as_ptr());
+        text.push('!');
+        assert_eq!(body.len(), 8192);
+        assert_eq!(get(&req, "body"), Value::String(body));
     }
 
     #[test]

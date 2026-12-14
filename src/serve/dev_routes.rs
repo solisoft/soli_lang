@@ -525,11 +525,11 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
 
     let (response_tx, response_rx) = oneshot::channel();
     let request_data = RequestData {
-        method: Cow::Owned(raw.method.clone()),
-        path: raw.path.clone(),
-        query: raw.query.clone(),
-        headers: raw.headers.clone(),
-        body: raw.body.clone(),
+        method: Cow::Owned(raw.method),
+        path: raw.path,
+        query: raw.query,
+        headers: raw.headers,
+        body: raw.body.into(),
         // Dev-tool replay of a stashed request: the body is already resident
         // in the dev store, so it claims no new budget.
         body_reservation: None,
@@ -537,7 +537,7 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
         // carries the raw body but no pre-parsed fields/files.
         multipart_form: None,
         multipart_files: None,
-        peer_ip: raw.peer_ip.clone(),
+        peer_ip: raw.peer_ip,
         enqueued_at: prod_log::channels().any().then(std::time::Instant::now),
         replay: true,
         file_template: None,

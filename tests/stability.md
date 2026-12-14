@@ -258,6 +258,30 @@ peak memory during uploads or steady-state memory under continuous load.
 | `req["body"]` (text) | 95.14 | 31.51 |
 | `params["blob"]` (JSON) | 124.59 | 30.72 |
 
+### Memory during upload processing
+
+Use `--concurrent --bursts 2` to compare b30f900f with the shared request
+body implementation. The script samples the server's anonymous PSS 100 ms
+after submitting each burst of 20 POSTs, while the actions wait for 200 ms.
+It checks that no response has finished at sampling time. This measures
+overlap and can miss the peak. The idle sample follows ten small GETs and
+a 250 ms wait after the last burst.
+
+| Payload | During, before | During, after | Idle, before | Idle, after |
+| --- | ---: | ---: | ---: | ---: |
+| Text | 69.51 MiB | 54.08 MiB | 26.34 MiB | 28.75 MiB |
+| JSON | 90.96 MiB | 71.72 MiB | 25.24 MiB | 28.41 MiB |
+
+These are medians across three processes per binary on Linux with the
+default allocator settings and rbuild release builds. The HTTP server and
+the action share a single copy of the decoded request text. The parsed
+JSON still has its own storage. Idle memory increased in this run.
+
+With `--bursts 6`, in-flight medians changed from 75.75 to 59.95 MiB for
+text and from 95.72 to 75.99 MiB for JSON. Idle medians changed from 33.23
+to 34.21 MiB and from 34.12 to 32.96 MiB respectively. The repeatable
+saving was during overlapping uploads.
+
 ## Streaming a large response
 
 The regression test `vm_stream_blocks_keep_their_request_until_the_last_chunk`

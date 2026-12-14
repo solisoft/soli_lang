@@ -469,7 +469,7 @@ pub(crate) struct RequestData {
     /// async side; the worker converts to Soli `HashPairs` exactly once when
     /// it builds `req["headers"]`.
     pub(crate) headers: hyper::header::HeaderMap,
-    pub(crate) body: String,
+    pub(crate) body: crate::interpreter::value::SoliStr,
     /// Slice of the aggregate in-flight body budget, held for as long as this
     /// request owns its buffered body. Dropping `RequestData` returns it, on
     /// every path including a worker panic.
@@ -6117,7 +6117,7 @@ fn handle_request(
             path: data.path.clone(),
             query: data.query.clone(),
             headers: data.headers.clone(),
-            body: data.body.clone(),
+            body: data.body.to_string(),
             peer_ip: data.peer_ip.clone(),
         })
     } else {
@@ -7247,7 +7247,7 @@ end
             path: "/posts".to_string(),
             query: Vec::new(),
             headers: make_headers(headers),
-            body: body.to_string(),
+            body: body.into(),
             multipart_form,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),

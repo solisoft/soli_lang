@@ -262,6 +262,9 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
             Workers share the bytecode and parameter metadata for each cached view and layout. Each worker still binds its own helpers and request data. Components that resolve members on an instance compile against the local class. The worker keeps up to 500 compiled entries, including component variants. A less recently used entry can be evicted and loaded again on demand. This limit counts entries, so large templates still cost more than small ones.
         </p>
         <p class="text-gray-400 mb-4">
+            For text and JSON requests, the HTTP server and <code>req["body"]</code> share the decoded text until a copy is modified. The parsed JSON in <code>req["json"]</code> still takes additional memory. When sizing a worker, measure memory while uploads overlap as well as after they finish.
+        </p>
+        <p class="text-gray-400 mb-4">
             Workers clear <code>req</code>, <code>params</code> and <code>cookies</code> after the response or streaming block finishes. Suspended actions keep their own bindings. The VM skips its global lookup cache for these names, so even a rarely used route can release its last request body. Storing that body in a long-lived application object still keeps it alive.
         </p>
         <p class="text-gray-400 mb-4">

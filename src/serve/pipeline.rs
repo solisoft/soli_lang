@@ -21,6 +21,8 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use tokio::sync::oneshot;
 
+use crate::interpreter::value::SoliStr;
+
 use super::compression;
 use super::file_upload::parse_multipart_body;
 use super::{
@@ -52,7 +54,7 @@ pub(super) struct Intake {
     pub method: Cow<'static, str>,
     pub query: Vec<(String, String)>,
     pub headers: hyper::header::HeaderMap,
-    pub body: String,
+    pub body: SoliStr,
     pub body_reservation: Option<crate::interpreter::builtins::body_limit::BodyReservation>,
     pub multipart_form: Option<Vec<(String, String)>>,
     pub multipart_files: Option<Vec<UploadedFile>>,
@@ -154,7 +156,7 @@ pub(super) async fn intake(
         }
     }
     let (body, multipart_form, multipart_files) = if method == "GET" || method == "HEAD" {
-        (String::new(), None, None)
+        (SoliStr::new(), None, None)
     } else {
         // Bounded in time as well as size: a cap on how much can arrive says
         // nothing about how long it may take, so a trickled body held a
@@ -258,12 +260,12 @@ pub(super) async fn intake(
                 // `#[allow(dead_code)]`), so every upload carried a second
                 // full copy of itself across the worker queue.
                 let (form_fields, files) = parse_multipart_body(body_bytes, ct).await;
-                (String::new(), Some(form_fields), Some(files))
+                (SoliStr::new(), Some(form_fields), Some(files))
             } else if ct.split(';').next().is_some_and(|t| {
                 t.trim()
                     .eq_ignore_ascii_case("application/offset+octet-stream")
             }) {
-                // A tus `PATCH` chunk is raw bytes. `body` is a UTF-8 `String`
+                // A tus `PATCH` chunk is raw bytes. `body` is UTF-8 text
                 // and would mangle them, so the bytes ride as one file part,
                 // which is how binary bodies already travel.
                 let chunk = crate::serve::UploadedFile {
@@ -272,7 +274,7 @@ pub(super) async fn intake(
                     content_type: ct.to_string(),
                     data: body_bytes,
                 };
-                (String::new(), None, Some(vec![chunk]))
+                (SoliStr::new(), None, Some(vec![chunk]))
             } else {
                 (body_into_string(body_bytes), None, None)
             }
@@ -380,10 +382,6 @@ enum BodyReadError {
     Transport,
 }
 
-/// The request body as a `String`. Valid UTF-8 — nearly every body — takes
-/// the bytes over without a second pass through `from_utf8_lossy`'s copy
-/// (`Vec::from(Bytes)` reuses the allocation when the buffer is uniquely
-/// owned); invalid input is still replaced lossily, as before.
 #[derive(Debug, PartialEq)]
 enum InflateError {
     TooLarge,
@@ -412,9 +410,14 @@ fn inflate_gzip(compressed: &[u8], limit: usize) -> Result<Bytes, InflateError> 
     Ok(Bytes::from(out))
 }
 
-fn body_into_string(body: Bytes) -> String {
-    String::from_utf8(Vec::from(body))
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+/// Decode straight into the string shared with the VM. Keep the fast UTF-8
+/// validator on the common path and only repair invalid input.
+pub(super) fn body_into_string(bytes: impl AsRef<[u8]>) -> SoliStr {
+    let body = bytes.as_ref();
+    match std::str::from_utf8(body) {
+        Ok(text) => text.into(),
+        Err(_) => String::from_utf8_lossy(body).into(),
+    }
 }
 
 /// Buffer a request body, charging the in-flight budget for the bytes as they
@@ -965,7 +968,7 @@ mod enqueue_tests {
             path: "/queued".to_string(),
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
-            body: String::new(),
+            body: SoliStr::new(),
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,
@@ -1087,6 +1090,15 @@ mod forwarded_client_ip_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_body_preserves_utf8_and_replaces_invalid_sequences() {
+        assert_eq!(body_into_string(Bytes::new()).as_str(), "");
+        assert_eq!(
+            body_into_string(Bytes::from_static(b"\xc3\xa9\xff!")).as_str(),
+            "é�!"
+        );
+    }
     use http_body_util::BodyExt;
 
     fn buffered(status: u16, headers: &[(&str, &str)], body: &str) -> WorkerResponse {

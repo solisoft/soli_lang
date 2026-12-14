@@ -245,14 +245,13 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
     let (body, multipart_form, multipart_files) = match content_type.as_deref() {
         Some(ct) if ct.starts_with("multipart/form-data") => {
             let (fields, files) = parse_multipart(request.body, ct);
-            (String::new(), Some(fields), Some(files))
+            (
+                crate::interpreter::value::SoliStr::new(),
+                Some(fields),
+                Some(files),
+            )
         }
-        _ => (
-            String::from_utf8(request.body)
-                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
-            None,
-            None,
-        ),
+        _ => (pipeline::body_into_string(request.body), None, None),
     };
     // `_method=PATCH` in a form, as under `soli serve`.
     let method = apply_form_method_override(

@@ -72,11 +72,20 @@ def run(binary, app, env, json_body, concurrent, bursts):
                 # The first wait promotes this route to coroutine dispatch.
                 visit(0, 128)
             samples = []
+            in_flight = []
             for size in [128] + [1024 * 1024] * bursts:
                 if concurrent:
                     # Each response must see its own payload after resuming.
                     with ThreadPoolExecutor(20) as pool:
-                        list(pool.map(visit, [0] * 20, range(size, size + 20)))
+                        jobs = [pool.submit(visit, 0, size + i) for i in range(20)]
+                        if size > 128:
+                            # Sample halfway through the action's 200 ms wait.
+                            time.sleep(.1)
+                            in_flight.append(measure(server.pid)[0])
+                            if any(job.done() for job in jobs):
+                                raise RuntimeError("request finished before memory sample")
+                        for job in jobs:
+                            job.result()
                 else:
                     for i in range(40):
                         visit(i, size)
@@ -84,6 +93,8 @@ def run(binary, app, env, json_body, concurrent, bursts):
                     visit()
                 time.sleep(.25)
                 samples.append(measure(server.pid)[0])
+            if concurrent:
+                return samples[0], median(in_flight), samples[-1]
             return samples[0], samples[-1]
         finally:
             server.terminate()
@@ -113,8 +124,9 @@ def main(old, new, concurrent, bursts):
                     binary = old if label == "old" else new
                     samples[label].append(run(binary, app, env, name == "json", concurrent, bursts))
                 for label, rows in samples.items():
-                    warm, end = map(median, zip(*rows))
-                    print(name, label, f"median Pss_Anon {warm:.2f} -> {end:.2f} MiB", rows)
+                    phases = ("warm", "in-flight", "idle") if concurrent else ("warm", "idle")
+                    values = " -> ".join(f"{key} {median(col):.2f}" for key, col in zip(phases, zip(*rows)))
+                    print(name, label, f"median Pss_Anon {values} MiB", rows, flush=True)
 
 
 if __name__ == "__main__":

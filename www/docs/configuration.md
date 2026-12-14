@@ -287,6 +287,8 @@ worker keeps up to 500 compiled entries, including component variants. A
 less recently used entry can be evicted and loaded again on demand. This
 limit counts entries, so large templates still cost more than small ones.
 
+For text and JSON requests, the HTTP server and `req["body"]` share the decoded text until a copy is modified. The parsed JSON in `req["json"]` still takes additional memory. When sizing a worker, measure memory while uploads overlap as well as after they finish.
+
 Workers clear `req`, `params` and `cookies` after the response or streaming block finishes. Suspended actions keep their own bindings. The VM skips its global lookup cache for these names, so even a rarely used route can release its last request body. Storing that body in a long-lived application object still keeps it alive.
 
 After a request with a decoded body or buffer reservation of at least 1 MiB, the worker waits for all its actions to finish. Once idle for 200 ms, it asks the allocator to return unused pages to the OS. This happens once per burst. Compare memory after the same idle interval on each run. Some pages may remain resident.
