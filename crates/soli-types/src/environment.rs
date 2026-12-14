@@ -777,6 +777,14 @@ impl TypeEnvironment {
         // options hash, and an Any param switches off the arity check.
         for (name, returns) in [
             ("visit", Type::Void),
+            ("by_role", Type::String),
+            ("mock_response", Type::Void),
+            ("assert_screenshot", Type::Int),
+            ("tab_count", Type::Int),
+            ("new_tab", Type::Void),
+            ("switch_tab", Type::Void),
+            ("switch_frame", Type::Void),
+            ("main_frame", Type::Void),
             ("click", Type::Void),
             ("click_link", Type::Void),
             ("click_button", Type::Void),

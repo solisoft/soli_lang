@@ -352,6 +352,11 @@ end
             .current_dir(root)
             .env("SOLI_HOST", "127.0.0.1")
             .env("SOLIDB_HOST", "http://127.0.0.1:1")
+            // This child serves a static page. Never reset a caller-provided database.
+            .env_remove("SOLI_TEST_SOLIDB_HOST")
+            .env_remove("SOLI_REQUIRE_DB")
+            .env_remove("SOLI_REQUIRE_SOLIDB")
+            .env("SOLI_REQUIRE", "chrome")
             .args([
                 "test",
                 "tests/browser",

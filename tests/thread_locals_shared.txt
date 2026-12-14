@@ -54,7 +54,9 @@ src/interpreter/builtins/assertions.rs ASSERTION_FAILED
 src/interpreter/builtins/assertions.rs OPEN_BEFORE_BLOCK
 src/interpreter/builtins/browser.rs BROWSER
 src/interpreter/builtins/browser.rs ACTIVE_VIEWPORT
-src/interpreter/builtins/browser.rs VIRTUAL_AUTHENTICATORS
+src/interpreter/builtins/browser.rs ACTIVE
+src/interpreter/builtins/browser/artifacts.rs DIR
+src/interpreter/builtins/browser/artifacts.rs SHOT
 src/interpreter/builtins/factories.rs FACTORY_REGISTRY
 src/interpreter/builtins/jobs.rs CALLS
 src/interpreter/builtins/mock.rs MOCK_CLASS
