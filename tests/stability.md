@@ -282,6 +282,28 @@ text and from 95.72 to 75.99 MiB for JSON. Idle medians changed from 33.23
 to 34.21 MiB and from 34.12 to 32.96 MiB respectively. The repeatable
 saving was during overlapping uploads.
 
+### Multipart uploads
+
+Run `python3 -B scripts/bench_request_memory.py OLD NEW --multipart --concurrent --bursts 8`.
+Each payload splits roughly 1 MiB equally between a text field and a binary
+file. After resuming, the controller returns the sum of the field length and
+raw file size. The script measures server CPU time during the large POST
+bursts, excluding warm-up, follow-up GETs and the idle wait.
+
+These are medians across three processes per binary on Linux, using
+`rbuild lang` release builds of 51fd5251 and the multipart changes.
+The worker now consumes the parsed parts and writes Base64 into the VM
+string in chunks. Memory is anonymous PSS in MiB.
+
+| Allocator | In flight, before → after | Idle, before → after | CPU ms/upload, before → after |
+| --- | ---: | ---: | ---: |
+| Default | 86.67 → 68.83 | 37.65 → 40.38 | 2.875 → 2.500 |
+| `MIMALLOC_PURGE_DELAY=0` | 73.11 → 54.14 | 32.32 → 34.00 | 4.750 → 4.438 |
+
+Both runs showed lower memory while requests overlapped. Idle medians
+increased, with overlapping ranges across processes. The in-flight sample
+is taken 100 ms into each burst and does not measure peak RSS.
+
 ## Streaming a large response
 
 The regression test `vm_stream_blocks_keep_their_request_until_the_last_chunk`

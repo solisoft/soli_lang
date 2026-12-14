@@ -71,8 +71,10 @@ pub(super) fn build(
         parse_request_body(
             &data.body,
             content_type,
-            data.multipart_form.as_deref(),
-            data.multipart_files.as_ref(),
+            // CSRF and method override have already read the fields. Release
+            // raw parts during conversion, before the controller can suspend.
+            data.multipart_form.take(),
+            data.multipart_files.take(),
         )
     };
 

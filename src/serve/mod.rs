@@ -6035,25 +6035,17 @@ fn to_pascal_case_controller(controller_key: &str) -> String {
 fn parse_request_body(
     body: &str,
     content_type: Option<&str>,
-    multipart_form: Option<&[(String, String)]>,
-    multipart_files: Option<&Vec<UploadedFile>>,
+    multipart_form: Option<Vec<(String, String)>>,
+    multipart_files: Option<Vec<UploadedFile>>,
 ) -> ParsedBody {
     let mut parsed = ParsedBody::default();
 
-    // Handle multipart data if available (parsed in async context). Bracket
-    // keys nest exactly like urlencoded bodies.
-    if let Some(form_fields) = multipart_form {
-        if !form_fields.is_empty() {
-            let form_map =
-                crate::interpreter::builtins::server::nest_query_pairs(form_fields.to_vec());
-            parsed.form = Some(Value::Hash(Rc::new(RefCell::new(form_map))));
-        }
+    if let Some(fields) = multipart_form.filter(|fields| !fields.is_empty()) {
+        let form_map = crate::interpreter::builtins::server::nest_query_pairs(fields);
+        parsed.form = Some(Value::Hash(Rc::new(RefCell::new(form_map))));
     }
-
-    if let Some(files) = multipart_files {
-        if !files.is_empty() {
-            parsed.files = Some(uploaded_files_to_value(files));
-        }
+    if let Some(files) = multipart_files.filter(|files| !files.is_empty()) {
+        parsed.files = Some(uploaded_files_to_value(files));
     }
 
     // If we already have multipart data, skip other parsing

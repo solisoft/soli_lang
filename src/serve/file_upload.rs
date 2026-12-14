@@ -1,11 +1,12 @@
 //! Multipart form handling and file upload utilities
 
+use std::fmt::Write;
 use std::sync::OnceLock;
 
-use base64::{engine::general_purpose, Engine as _};
+use base64::{display::Base64Display, engine::general_purpose};
 use bytes::Bytes;
 
-use crate::interpreter::value::{HashKey, HashPairs, Value};
+use crate::interpreter::value::{HashKey, HashPairs, SoliStr, Value};
 use crate::serve::UploadedFile;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -95,7 +96,7 @@ pub async fn parse_multipart_body(
                     break;
                 }
                 files.push(UploadedFile {
-                    name: name.clone(),
+                    name,
                     filename: fname,
                     content_type,
                     // `field.bytes()` already handed us `Bytes`; `to_vec()`
@@ -104,13 +105,27 @@ pub async fn parse_multipart_body(
                 });
             } else {
                 // This is a regular form field
-                let value = String::from_utf8_lossy(&data).to_string();
+                let value = String::from_utf8_lossy(&data).into_owned();
                 form_fields.push((name, value));
             }
         }
     }
 
     (form_fields, files)
+}
+
+// Stream encoded chunks into the final VM string. Encoding into a String
+// first would briefly keep two full Base64 buffers alongside the raw file.
+fn encode_file(data: &[u8]) -> SoliStr {
+    let len = base64::encoded_len(data.len(), true).expect("bounded upload size");
+    let mut encoded = SoliStr::with_capacity(len);
+    write!(
+        encoded,
+        "{}",
+        Base64Display::new(data, &general_purpose::STANDARD)
+    )
+    .expect("writing to a SoliStr cannot fail");
+    encoded
 }
 
 /// Convert uploaded files to Soli Value array.
@@ -122,22 +137,19 @@ pub async fn parse_multipart_body(
 /// base64 string is ~1.33× the raw bytes (UTF-8 safe, 4-bytes-per-3-bytes)
 /// and is the form `Image.from_buffer` and `solidb_store_blob` already
 /// expect, so most callers don't need to re-encode.
-pub fn uploaded_files_to_value(files: &[UploadedFile]) -> Value {
+pub fn uploaded_files_to_value(files: Vec<UploadedFile>) -> Value {
     let file_values: Vec<Value> = files
-        .iter()
+        .into_iter()
         .map(|f| {
-            let mut file_map: HashPairs = HashPairs::default();
-            file_map.insert(
-                HashKey::String("name".into()),
-                Value::String(f.name.clone().into()),
-            );
+            let mut file_map = HashPairs::with_capacity(5);
+            file_map.insert(HashKey::String("name".into()), Value::String(f.name.into()));
             file_map.insert(
                 HashKey::String("filename".into()),
-                Value::String(f.filename.clone().into()),
+                Value::String(f.filename.into()),
             );
             file_map.insert(
                 HashKey::String("content_type".into()),
-                Value::String(f.content_type.clone().into()),
+                Value::String(f.content_type.into()),
             );
             file_map.insert(
                 HashKey::String("size".into()),
@@ -145,7 +157,7 @@ pub fn uploaded_files_to_value(files: &[UploadedFile]) -> Value {
             );
             file_map.insert(
                 HashKey::String("data".into()),
-                Value::String(general_purpose::STANDARD.encode(&f.data).into()),
+                Value::String(encode_file(&f.data)),
             );
             Value::Hash(Rc::new(RefCell::new(file_map)))
         })
@@ -156,6 +168,18 @@ pub fn uploaded_files_to_value(files: &[UploadedFile]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
+
+    #[test]
+    fn streamed_base64_matches_standard_across_chunks_and_padding() {
+        let data: Vec<u8> = (0..=255).cycle().take(65538).collect();
+        for len in [0, 1, 2, 3, 767, 768, 769, 65536, 65537, 65538] {
+            assert_eq!(
+                encode_file(&data[..len]).as_str(),
+                general_purpose::STANDARD.encode(&data[..len])
+            );
+        }
+    }
 
     fn file(data: &[u8]) -> UploadedFile {
         UploadedFile {
@@ -172,7 +196,7 @@ mod tests {
     fn uploaded_data_is_base64_string() {
         // Use bytes that aren't valid UTF-8 to also confirm the result
         // is a String (only possible because we base64 the bytes first).
-        let v = uploaded_files_to_value(&[file(&[0xff, 0xfe, 0x00, 0x42, 0x00])]);
+        let v = uploaded_files_to_value(vec![file(&[0xff, 0xfe, 0x00, 0x42, 0x00])]);
         let arr = match v {
             Value::Array(a) => a,
             other => panic!("expected array, got {other:?}"),

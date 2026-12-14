@@ -24,13 +24,13 @@ def fixture(app, expression, concurrent):
     wait = "    sleep(0.20)\n" if concurrent else ""
     for i in range(1 if concurrent else 40):
         routes.append(f'post("/read{i}", "pages#read{i}")')
-        methods.append(f'  def read{i}\n{wait}    render_text(str({expression}.length() + {i}))\n  end')
+        methods.append(f'  def read{i}\n{wait}    render_text(str({expression} + {i}))\n  end')
     (app / "config/routes.sl").write_text("\n".join(routes) + "\n")
     (app / "app/controllers/pages_controller.sl").write_text(
         "class PagesController extends Controller\n" + "\n".join(methods) + "\nend\n")
 
 
-def run(binary, app, env, json_body, concurrent, bursts):
+def run(binary, app, env, kind, concurrent, bursts):
     address = port()
 
     def visit(i=None, size=0):
@@ -41,9 +41,18 @@ def run(binary, app, env, json_body, concurrent, bursts):
                 expected = b"ok"
             else:
                 body = b"x" * size
-                if json_body:
+                mime = "text/plain"
+                if kind == "multipart":
+                    mime = "multipart/form-data; boundary=soli-test"
+                    cut = size // 2
+                    body = (b'--soli-test\r\nContent-Disposition: form-data; name="note"\r\n\r\n'
+                            + body[:cut] + b'\r\n--soli-test\r\n'
+                            b'Content-Disposition: form-data; name="file"; filename="x.bin"\r\n'
+                            b'Content-Type: application/octet-stream\r\n\r\n'
+                            + body[cut:] + b'\r\n--soli-test--\r\n')
+                elif kind == "json":
+                    mime = "application/json"
                     body = b'{"blob":"' + body + b'"}'
-                mime = "application/json" if json_body else "text/plain"
                 conn.request("POST", f"/read{i}", body, {"Content-Type": mime})
                 expected = str(size + i).encode()
             response = conn.getresponse()
@@ -73,7 +82,9 @@ def run(binary, app, env, json_body, concurrent, bursts):
                 visit(0, 128)
             samples = []
             in_flight = []
+            cpu_seconds = 0
             for size in [128] + [1024 * 1024] * bursts:
+                start_cpu = measure(server.pid)[1]
                 if concurrent:
                     # Each response must see its own payload after resuming.
                     with ThreadPoolExecutor(20) as pool:
@@ -89,18 +100,21 @@ def run(binary, app, env, json_body, concurrent, bursts):
                 else:
                     for i in range(40):
                         visit(i, size)
+                if size > 128:
+                    cpu_seconds += measure(server.pid)[1] - start_cpu
                 for _ in range(10):
                     visit()
                 time.sleep(.25)
                 samples.append(measure(server.pid)[0])
+            cpu_ms = cpu_seconds * 1000 / (bursts * (20 if concurrent else 40))
             if concurrent:
-                return samples[0], median(in_flight), samples[-1]
-            return samples[0], samples[-1]
+                return samples[0], median(in_flight), samples[-1], cpu_ms
+            return samples[0], samples[-1], cpu_ms
         finally:
             server.terminate()
 
 
-def main(old, new, concurrent, bursts):
+def main(old, new, concurrent, bursts, multipart):
     with tempfile.TemporaryDirectory() as tmp:
         password, db_port = secrets.token_hex(24), port()
         env = dict(PATH=os.environ["PATH"], HOME=tmp, APP_ENV="production", SOLI_HOST=HOST,
@@ -116,17 +130,22 @@ def main(old, new, concurrent, bursts):
             env.update(SOLI_MAX_INFLIGHT_BODY_BYTES=str(128 << 20),
                        SOLI_BODY_BUDGET_PER_IP_BYTES=str(64 << 20))
         with database(Path(tmp), password, db_port):
-            for name, expression in [("text", 'req["body"]'), ("json", 'params["blob"]')]:
+            cases = [("text", 'req["body"].length()'), ("json", 'params["blob"].length()')]
+            if multipart:
+                cases = [("multipart", 'params["note"].length() + req["files"][0]["size"]')]
+            for name, expression in cases:
                 app = Path(tmp) / name
                 fixture(app, expression, concurrent)
                 samples = {"old": [], "new": []}
                 for label in ("old", "new", "new", "old", "old", "new"):
                     binary = old if label == "old" else new
-                    samples[label].append(run(binary, app, env, name == "json", concurrent, bursts))
+                    samples[label].append(run(binary, app, env, name, concurrent, bursts))
                 for label, rows in samples.items():
                     phases = ("warm", "in-flight", "idle") if concurrent else ("warm", "idle")
                     values = " -> ".join(f"{key} {median(col):.2f}" for key, col in zip(phases, zip(*rows)))
-                    print(name, label, f"median Pss_Anon {values} MiB", rows, flush=True)
+                    cpu = median(row[-1] for row in rows)
+                    print(name, label, f"median Pss_Anon {values} MiB, CPU {cpu:.3f} ms/upload",
+                          rows, flush=True)
 
 
 if __name__ == "__main__":
@@ -135,8 +154,10 @@ if __name__ == "__main__":
     parser.add_argument("new", type=Path)
     parser.add_argument("--concurrent", action="store_true",
                         help="send 20 overlapping requests to one waiting action")
+    parser.add_argument("--multipart", action="store_true",
+                        help="test a form field and file sharing the payload equally")
     parser.add_argument("--bursts", type=int, default=1, help="number of large upload passes")
     args = parser.parse_args()
     if args.bursts < 1:
         parser.error("--bursts must be positive")
-    main(args.old.resolve(), args.new.resolve(), args.concurrent, args.bursts)
+    main(args.old.resolve(), args.new.resolve(), args.concurrent, args.bursts, args.multipart)
