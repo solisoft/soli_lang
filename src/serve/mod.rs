@@ -474,10 +474,8 @@ pub(crate) struct RequestData {
     /// request owns its buffered body. Dropping `RequestData` returns it, on
     /// every path including a worker panic.
     ///
-    /// Never read: it exists for its `Drop`. Unlike the `body_bytes` field this
-    /// replaced — which was also never read and genuinely did nothing — removing
-    /// this one would leak the budget on every request.
-    #[allow(dead_code)]
+    /// Also used to notice large multipart uploads after parsing moved
+    /// their data out of the raw body.
     pub(crate) body_reservation: Option<crate::interpreter::builtins::body_limit::BodyReservation>,
     /// Pre-parsed form fields from multipart
     pub(crate) multipart_form: Option<Vec<(String, String)>>,
@@ -505,6 +503,20 @@ pub(crate) struct RequestData {
     /// instead of matching a route — there is no route table to match against.
     pub(crate) file_template: Option<String>,
     pub(crate) response_tx: oneshot::Sender<WorkerResponse>,
+}
+
+impl RequestData {
+    fn has_large_body(&self) -> bool {
+        let reserved = self
+            .body_reservation
+            .as_ref()
+            .map_or(0, |budget| budget.bytes());
+        Self::large_body_size(self.body.len(), reserved)
+    }
+
+    fn large_body_size(decoded: usize, reserved: usize) -> bool {
+        decoded.max(reserved) >= 1024 * 1024
+    }
 }
 
 /// A response that must not have the dev live-reload script spliced into it.
@@ -2071,6 +2083,10 @@ fn worker_loop(
     // for its first request allocates nothing, and would keep those pages.
     crate::platform::release_freed_memory();
 
+    // One idle wake-up per burst. Collect on the thread that allocated
+    // the request values, after the last suspended handler has finished.
+    let mut large_body_seen = false;
+
     // Realtime workers drain these; HTTP-only workers leave them `None` so the
     // `if let Some(..)` guards below skip WS/LiveView entirely, and the `select`
     // never offers them an event channel.
@@ -2353,6 +2369,7 @@ fn worker_loop(
                     Ok(data) => {
                         // A slot just freed: wake a request waiting for one.
                         pipeline::queue_slot_freed();
+                        large_body_seen |= data.has_large_body();
                         match scheduler.as_mut() {
                             Some(scheduler) => {
                                 scheduler.start(interpreter, &mut vm, data, dev_mode)
@@ -2391,13 +2408,17 @@ fn worker_loop(
             let lv_idx = lv_event_rx_inner.as_ref().map(|rx| sel.recv(rx));
             let pinned_idx = pinned_lv_rx_inner.as_ref().map(|rx| sel.recv(rx));
 
-            let result = if dev_mode {
-                // Dev mode: use timeout so we periodically check hot reload versions
+            let trim_on_idle = large_body_seen && ready_idx.is_none();
+            let result = if dev_mode || trim_on_idle {
+                // Dev mode also uses the timeout to check hot reload versions.
                 sel.select_timeout(Duration::from_millis(200))
             } else {
-                // Production: block indefinitely - no hot reload to check
                 Ok(sel.select())
             };
+            if trim_on_idle && result.is_err() {
+                crate::platform::release_freed_memory();
+                large_body_seen = false;
+            }
 
             if let Ok(oper) = result {
                 let idx = oper.index();
@@ -2422,6 +2443,7 @@ fn worker_loop(
                                 crate::template::response_cache::clear_cache();
                             }
                         }
+                        large_body_seen |= data.has_large_body();
                         match scheduler.as_mut() {
                             Some(scheduler) => {
                                 scheduler.start(interpreter, &mut vm, data, dev_mode)
@@ -7229,6 +7251,15 @@ end
             file_template: None,
             response_tx: tx,
         }
+    }
+
+    #[test]
+    fn large_body_threshold_uses_the_decoded_size_or_multipart_reservation() {
+        const MIB: usize = 1024 * 1024;
+        assert!(!RequestData::large_body_size(0, 0));
+        assert!(!RequestData::large_body_size(MIB - 1, MIB - 1));
+        assert!(RequestData::large_body_size(MIB, 1024));
+        assert!(RequestData::large_body_size(0, MIB));
     }
 
     #[test]

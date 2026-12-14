@@ -245,3 +245,15 @@ For a separate comparison, prefix the command with `MIMALLOC_PURGE_DELAY=0`.
 This passes the same setting to both child servers. It helps distinguish
 live request data from freed pages that the allocator may reuse. Compare
 runs under the same allocator settings and check CPU cost separately.
+
+Comparing ab65d7b1 with both the binding cleanup and the idle worker trim
+on Linux (rbuild release, SoliDB 3.8.0, default allocator settings),
+`--concurrent --bursts 4` gave these median anonymous PSS values across
+three processes per build. Each measurement follows ten small GETs and
+250 ms of idle time. These numbers describe memory after a burst, not
+peak memory during uploads or steady-state memory under continuous load.
+
+| Action reads | Before, MiB | After, MiB |
+| --- | ---: | ---: |
+| `req["body"]` (text) | 95.14 | 31.51 |
+| `params["blob"]` (JSON) | 124.59 | 30.72 |
