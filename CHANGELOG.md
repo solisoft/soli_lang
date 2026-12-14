@@ -2,11 +2,25 @@
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-14
+
+### Testing
+
+- **Browser isolation.** Each test starts with fresh cookies and storage. Move shared sign-in to `before_each`. [Test isolation](https://soli.solisoft.net/docs/testing-browser#section-isolation).
+
+- **Browser actions.** Actions wait for elements to become actionable. Use `by_role` to find controls, switch tabs and frames, or mock HTTP responses. [Browser helpers](https://soli.solisoft.net/docs/testing-browser#section-actions).
+
+- **Visual checks.** Compare screenshots against baselines and inspect failure screenshots in searchable HTML reports. [Visual checks](https://soli.solisoft.net/docs/testing-browser#section-artifacts).
+
+- **Playwright support.** Run tests with `--browser=firefox` or `--browser=webkit` through the optional Playwright backend. Capture traces and video with `--trace` and `--video`, or record a test with `--codegen=URL`. [Recordings](https://soli.solisoft.net/docs/testing-browser#section-artifacts).
+
 ### Language
 
 - **Fewer temporary allocations.** The VM now passes up to two arguments to built-in methods such as count and slice without allocating a temporary argument list. [Profiling allocations](https://soli.solisoft.net/docs/development-tools/debugging#profiling).
 
 ### Server
+
+- **Multipart uploads.** Workers release part buffers during conversion and encode files directly into VM strings to reduce peak memory use. [Worker memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low).
 
 - **Streaming responses.** The server now runs stream and sse blocks compiled by the VM with access to captured locals and request data. An action that raises before streaming keeps its error response. [Streaming and SSE](https://soli.solisoft.net/docs/core-concepts/streaming#section-overview).
 

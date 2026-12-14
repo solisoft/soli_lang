@@ -20,20 +20,33 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Since v3.5.1, the VM allocates less during method calls and releases old request data sooner. Workers share compiled templates and limit how many views they retain. Streaming and SSE blocks now run on the request VM.</p>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.6.0.</p>
+    </section>
+
+    <section id="v3-6-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.6.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-14</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Browser tests now run in isolated contexts and support Firefox and WebKit through Playwright. Workers share compiled templates, use less memory during uploads and release request data sooner.</p>
+        <h3 id="v3-6-0-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Browser isolation.</strong> Each test starts with fresh cookies and storage. Move shared sign-in to <code>before_each</code>. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-isolation">Test isolation</a>.</li>
+            <li><strong class="text-white">Browser actions.</strong> Actions wait for elements to become actionable. Use <code>by_role</code> to find controls, switch tabs and frames, or mock HTTP responses. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-actions">Browser helpers</a>.</li>
+            <li><strong class="text-white">Visual checks.</strong> Compare screenshots against baselines and inspect failure screenshots in searchable HTML reports. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-artifacts">Visual checks</a>.</li>
+            <li><strong class="text-white">Playwright support.</strong> Run tests with <code>--browser=firefox</code> or <code>--browser=webkit</code> through the optional Playwright backend. Capture traces and video with <code>--trace</code> and <code>--video</code>, or record a test with <code>--codegen=URL</code>. <a class="text-cyan-400 hover:underline" href="/docs/testing-browser#section-artifacts">Recordings</a>.</li>
+        </ul>
+        <h3 id="v3-6-0-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Fewer temporary allocations.</strong> The VM now passes up to two arguments to built-in methods such as count and slice without allocating a temporary argument list. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#profiling">Profiling allocations</a>.</li>
         </ul>
-        <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
+        <h3 id="v3-6-0-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Multipart uploads.</strong> Workers release part buffers during conversion and encode files directly into VM strings to reduce peak memory use. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
             <li><strong class="text-white">Streaming responses.</strong> The server now runs stream and sse blocks compiled by the VM with access to captured locals and request data. An action that raises before streaming keeps its error response. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/streaming#section-overview">Streaming and SSE</a>.</li>
             <li><strong class="text-white">Request bodies.</strong> Overlapping text and JSON uploads use less memory because the server and controller share the decoded body. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
             <li><strong class="text-white">Large uploads.</strong> After a large upload, a worker that has been idle for 200 ms asks the allocator to return unused pages to the OS. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
             <li><strong class="text-white">Idle workers.</strong> After a burst of concurrent uploads, pooled VMs release request data as each action or streaming block finishes. Workers reuse the global variable names on the next request. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
             <li><strong class="text-white">Request memory.</strong> The VM no longer holds on to old request bodies through cached reads of req, params or cookies on infrequently used routes. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
         </ul>
-        <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
+        <h3 id="v3-6-0-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Shared view bytecode.</strong> Workers reuse compiled views and layouts while keeping helpers and request values local. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#view-engine">View engine</a>.</li>
             <li><strong class="text-white">Bounded view cache.</strong> Each worker keeps at most 500 compiled views and component variants. Evicted templates no longer leave an unbounded history of parsed trees behind. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Worker memory</a>.</li>
