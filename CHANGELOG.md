@@ -12,7 +12,7 @@
 
 - **Visual checks.** Compare screenshots against baselines and inspect failure screenshots in searchable HTML reports. [Visual checks](https://soli.solisoft.net/docs/testing-browser#section-artifacts).
 
-- **Playwright support.** Run tests with `--browser=firefox` or `--browser=webkit` through the optional Playwright backend. Capture traces and video with `--trace` and `--video`, or record a test with `--codegen=URL`. [Recordings](https://soli.solisoft.net/docs/testing-browser#section-artifacts).
+- **Playwright support.** Run tests with `--browser=firefox` or `--browser=webkit` through the optional Playwright backend. Expected HTTP responses such as 422 no longer count as JavaScript errors. Capture traces and video with `--trace` and `--video`, or record a test with `--codegen=URL`. [Recordings](https://soli.solisoft.net/docs/testing-browser#section-artifacts).
 
 ### Language
 

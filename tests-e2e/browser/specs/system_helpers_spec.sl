@@ -82,6 +82,15 @@ describe("Browser interactions") do
     assert_eq(evaluate("fetch('/about?other=1').then(r => r.status)"), 200)
   end
 
+  test("separates form validation responses from JavaScript errors") do
+    mock_response("/validate", {"status": 422, "json": {"error": "Name is required"}})
+    visit("/form")
+    assert_eq(evaluate("fetch('/validate', {method:'POST'}).then(r => r.status)"), 422)
+    assert_no_page_errors()
+    evaluate("console.error('Failed to load resource: application diagnostic')")
+    assert_contains(str(page_errors()), "application diagnostic")
+  end
+
   test("does not keep the previous mock") do
     visit("/about")
     assert_text("somewhere to go")

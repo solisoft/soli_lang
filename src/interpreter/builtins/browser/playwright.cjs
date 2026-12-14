@@ -9,7 +9,11 @@ const note = message => {
 }
 function watch(p) {
   p.on('pageerror', e => note(e.message))
-  p.on('console', m => { if (m.type() === 'error') note(m.text()) })
+  p.on('console', m => {
+    // Browser network diagnostics (including HTTP 422) have no JS arguments.
+    // Keep console.error calls even when their text looks like a network error.
+    if (m.type() === 'error' && m.args().length > 0) note(m.text())
+  })
   p.on('dialog', d => {
     note('Dismissed ' + d.type() + ': ' + d.message())
     d.dismiss().catch(() => {})
