@@ -64,6 +64,7 @@ assert_no_ungrouped_reads
 assert_not
 assert_not_null
 assert_null
+assert_openapi_response
 assert_query_count
 assert_raises
 assign
@@ -133,6 +134,7 @@ assert_not
 assert_not_null
 assert_no_ungrouped_reads
 assert_null
+assert_openapi_response
 assert_query_count
 assign
 assigns

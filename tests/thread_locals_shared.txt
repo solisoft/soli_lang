@@ -98,6 +98,9 @@ src/vm/vm_classes.rs CLASS_MEMBER_HANDOFFS
 src/vm/vm_classes.rs THIS_SCANS
 src/vm/vm_domain.rs NESTED_RUNS
 
+# Contract metadata loaded at worker boot and replaced on model reload.
+src/serve/openapi/contracts.rs SCHEMAS
+
 # Boot-time flags
 src/serve/app_loader.rs LOAD_STATS
 crates/soli-metrics/src/span_log.rs ENABLED
