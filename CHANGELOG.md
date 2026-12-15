@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.7.3] - 2026-12-15
+
 ### Security
 
 - **Published key sets.** Verify an identity token from Apple, Google or any OpenID provider against its JWK Set with JWT.verify's jwks option: the token's kid picks the RSA, P-256 or Ed25519 key. [JWT.verify](https://soli.solisoft.net/docs/builtins/jwt#def-jwt-verify).
