@@ -12,7 +12,7 @@
             <span class="bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">OpenAPI &amp; API Reference</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Soli describes your app as an <a href="https://spec.openapis.org/oas/v3.0.3" class="text-amber-400 hover:text-amber-300">OpenAPI 3</a>
+            Soli describes your app as an <a href="https://spec.openapis.org/oas/v3.1.0" class="text-amber-400 hover:text-amber-300">OpenAPI 3</a>
             document, built from its routes, and serves a browsable API reference over it.
             Add a route and it is in the spec; add a doc comment above the action and it is described &mdash; parameters, request body, responses.
         </p>
@@ -27,7 +27,7 @@
                 </tr>
             </thead>
             <tbody class="text-gray-300">
-                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code>GET /openapi.json</code></td><td class="py-2">The OpenAPI 3.0.3 document, generated from the route table</td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4"><code>GET /openapi.json</code></td><td class="py-2">The OpenAPI 3.1.0 document, generated from the route table</td></tr>
                 <tr class="border-b border-white/5"><td class="py-2 pr-4"><code>GET /openapi</code></td><td class="py-2">A <a href="https://scalar.com" class="text-amber-400 hover:text-amber-300">Scalar</a> API reference over that document</td></tr>
                 <tr class="border-b border-white/5"><td class="py-2 pr-4"><code>GET /openapi/&lt;name&gt;.json</code>, <code>GET /openapi/&lt;name&gt;</code></td><td class="py-2">One <a href="#section-documents" class="text-amber-400 hover:text-amber-300">document</a> the routes declare, and its reference</td></tr>
             </tbody>
@@ -161,7 +161,7 @@ openapi("v1", {"servers": [{"url": "https://api.example.com", "description": "Pr
         <p class="text-gray-400 mb-4">A scaffolded <code>posts</code> resource gives, for <code>/posts/{id}</code>:</p>
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-4">
             <pre data-filename="GET /openapi.json"><code class="language-json text-sm">{
-  "openapi": "3.0.3",
+  "openapi": "3.1.0",
   "info": { "title": "Soli API", "version": "1.0.0" },
   "paths": {
     "/posts/{id}": {
@@ -180,10 +180,53 @@ openapi("v1", {"servers": [{"url": "https://api.example.com", "description": "Pr
   }
 }</code></pre>
         </div>
-        <p class="text-gray-400">The document is valid OpenAPI 3.0.3 (<code>redocly lint</code> with the <code>minimal</code> ruleset passes). Stricter rulesets flag what the generator does not describe &mdash; no <code>servers</code>, no <code>security</code>, no 4xx responses.</p>
+
     </section>
 
     <!-- Documenting an action -->
+    <section id="struct-contracts" class="scroll-mt-20 mb-12">
+        <h2 class="text-2xl font-bold text-white mb-4">Struct contracts</h2>
+        <p class="text-gray-400 mb-4">Use the name of a top-level struct loaded from <code>app/models</code> in <code>@body</code> or <code>@response</code>. Use <code>Array&lt;Customer&gt;</code> or <code>Customer[]</code> for lists. Each document includes only the referenced schemas and their dependencies under <code>components.schemas</code>. A nullable struct uses <code>anyOf</code>. Required fields, typed maps and arrays follow <code>Customer.schema()</code>.</p>
+        <pre class="mb-4"><code class="language-soli text-sm"># app/models/customer.sl
+struct Address
+  # @description City of residence
+  # @example "Lyon"
+  city: String
+end
+
+struct Customer
+  name: String
+  address: Address?
+  contacts: Array&lt;Address&gt; = []
+end
+
+# app/controllers/customers_controller.sl
+class CustomersController &lt; Controller
+  # @body Customer
+  # @response 201 Customer
+  # @response 422 Validation failed
+  def create
+    # Validate the request and return a customer.
+  end
+
+  # @response 200 Array&lt;Customer&gt;
+  def index
+    render_json([])
+  end
+end</code></pre>
+        <p class="text-gray-400 mb-4">Put <code># @description</code> and <code># @example</code> directly above a field. Examples must be JSON. Source comments are unavailable in protected model bundles, which retain the field types. Documentation tags describe the action. Call <code>Customer.from_json</code> in the action to validate incoming data.</p>
+        <p class="text-gray-400 mb-4">Run <code>soli lint .</code> at the project root to find unknown contract names. Write multiword prose for descriptions to distinguish them from type names. Standard HTTP status descriptions such as <code>Created</code> remain valid. After reviewing the contracts, run <code>soli quality --baseline</code> and commit <code>soli-contracts.json</code>. Subsequent quality runs check both fields and the types attached to each documented action and status.</p>
+        <p class="text-gray-400 mb-4">With the server running in development mode, save a document and generate a TypeScript fetch client. For CI, commit a reviewed snapshot as <code>baseline.json</code> and compare it with a fresh export.</p>
+        <pre class="mb-4"><code class="language-bash text-sm">curl -fsS localhost:5099/openapi.json &gt; current.json
+soli openapi --typescript current.json &gt; client.ts
+soli openapi --check baseline.json current.json</code></pre>
+        <p class="text-gray-400 mb-4">The client exports <code>Schemas</code> and <code>SoliClient</code>. Call <code>new SoliClient(baseUrl).get_customers_index()</code> for the index route. Methods use the operation ID and accept an object with <code>path</code>, <code>query</code>, <code>header</code> and <code>body</code> when declared. Non-success responses throw the HTTP Response. The client targets JSON endpoints.</p>
+        <p class="text-gray-400 mb-4">The comparison exits with an error for removed operations or responses, changed operation IDs, parameters, request or response shapes and changes to existing component schemas. It permits new operations and ignores documentation edits. This is a conservative check for Soli documents. Even an optional field added to an existing struct requires review.</p>
+        <p class="text-gray-400 mb-4">In a request spec, pass a parsed document, the HTTP method, the OpenAPI path template (for example <code>/customers/{id}</code>) and the HTTP response. The assertion checks the status and JSON body using the schema subset generated by Soli. It fails if the selected response has no JSON schema.</p>
+        <pre class="mb-4"><code class="language-soli text-sm">spec = JSON.parse(File.read("current.json"))
+assert_openapi_response(spec, "GET", "/customers", get("/customers"))</code></pre>
+    </section>
+
     <section id="section-documenting" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Documenting an action</h2>
         <p class="text-gray-400 mb-4">Write a comment block directly above the action. It becomes the operation&rsquo;s documentation <strong class="text-white">when it contains at least one <code>@tag</code> line</strong> &mdash; an ordinary comment (<code># GET /posts &mdash; lists them</code>) stays out of the spec.</p>
@@ -315,7 +358,7 @@ git diff --exit-code openapi.json</code></pre>
         <h2 class="text-2xl font-bold text-white mb-4">Limits</h2>
         <ul class="list-disc pl-6 space-y-2 text-gray-400">
             <li>The spec knows what the doc comments and <code>permit()</code> say, nothing more: an undocumented action has path parameters, a <code>controller#action</code> summary and a generic <code>200</code>.</li>
-            <li>Schemas are inferred from examples and whitelists, so they give types, not constraints &mdash; no <code>required</code> fields inside a body, formats, enums or lengths.</li>
+            <li>Example and whitelist inference supplies types. Use structs for required fields and closed objects.</li>
             <li>Path parameters without a <code>@param</code> line are <code>string</code>s.</li>
             <li>Without documents, HTML routes (<code>/posts/new</code>, <code>/posts/{id}/edit</code>) are listed alongside JSON ones &mdash; declare your APIs as <a href="#section-documents" class="text-amber-400 hover:text-amber-300">documents</a>, or hide single actions with <code>@hidden</code>.</li>
         </ul>

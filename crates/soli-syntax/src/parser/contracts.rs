@@ -25,8 +25,6 @@ impl Parser {
         }
         let mut fields = Vec::new();
         let mut names = std::collections::HashSet::new();
-        let mut required = Vec::new();
-        let mut properties = Vec::new();
         while !self.match_token(&TokenKind::End) {
             let field = self.parse_field(Visibility::Public, false, false)?;
             let id = &field.name;
@@ -36,22 +34,10 @@ impl Parser {
                     field.span,
                 ));
             }
-            let Some(ty) = &field.type_annotation else {
-                return Err(ParserError::general(
-                    "struct fields require a type",
-                    field.span,
-                ));
-            };
-            let key = format!(r#""{id}""#);
-            if !matches!(ty.kind, TypeKind::Nullable(_)) && field.initializer.is_none() {
-                required.push(key.clone());
-            }
-            properties.push(format!("{key}: {}", field_schema(ty, false)?));
             fields.push(field);
         }
         let span = start.merge(&self.previous_span());
-        let properties = properties.join(",");
-        let required = required.join(",");
+        let schema = contract_schema(&fields)?;
         let source = format!(
             r#"class {name} < ValueObject
 static def from_json(payload: String) -> {name}
@@ -62,7 +48,7 @@ static def from_json(payload: String) -> {name}
   return {name}.new(data)
 end
 static def schema()
-  return {{"type":"object","additionalProperties":false,"properties":{{{properties}}},"required":[{required}]}}
+  return {schema}
 end
 end"#
         );
@@ -83,6 +69,32 @@ end"#
         }
         Ok(stmt)
     }
+}
+
+/// JSON shared by the generated schema method and the HTTP documentation.
+/// Never evaluate application initializers to discover the shape.
+pub fn contract_schema(fields: &[FieldDecl]) -> ParseResult<String> {
+    let mut required = Vec::new();
+    let mut properties = Vec::new();
+    for field in fields {
+        let id = &field.name;
+        let Some(ty) = &field.type_annotation else {
+            return Err(ParserError::general(
+                "struct fields require a type",
+                field.span,
+            ));
+        };
+        let key = format!(r#""{id}""#);
+        if !matches!(ty.kind, TypeKind::Nullable(_)) && field.initializer.is_none() {
+            required.push(key.clone());
+        }
+        properties.push(format!("{key}: {}", field_schema(ty, false)?));
+    }
+    let properties = properties.join(",");
+    let required = required.join(",");
+    Ok(format!(
+        r#"{{"type":"object","additionalProperties":false,"properties":{{{properties}}},"required":[{required}]}}"#
+    ))
 }
 
 // References keep recursive contracts finite. Only plain type identifiers

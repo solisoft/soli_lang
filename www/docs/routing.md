@@ -341,7 +341,7 @@ objects, one per route — stable input for scripts and coding agents.
 
 ## OpenAPI (`SOLI_OPENAPI`)
 
-The server exposes an [OpenAPI 3](https://spec.openapis.org/oas/v3.0.3) spec generated from your routes, plus a [Scalar](https://scalar.com) API-reference UI over it. Under `--dev` they are on with nothing to configure; in production set `SOLI_OPENAPI=1`:
+The server exposes an [OpenAPI 3](https://spec.openapis.org/oas/v3.1.0) spec generated from your routes, plus a [Scalar](https://scalar.com) API-reference UI over it. Under `--dev` they are on with nothing to configure; in production set `SOLI_OPENAPI=1`:
 
 ```bash
 soli serve . --dev                   # on by default; the dev bar's tools panel links it

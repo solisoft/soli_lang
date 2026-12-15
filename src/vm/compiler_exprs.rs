@@ -107,6 +107,18 @@ impl Compiler {
                 self.compile_expr(inner)?;
             }
             ExprKind::Call { callee, arguments } => {
+                // Only statement_as_value gives the lambda and its single
+                // try statement identical spans. A user lambda owns its returns.
+                if let ExprKind::Lambda { params, body, .. } = &callee.kind {
+                    if arguments.is_empty()
+                        && params.is_empty()
+                        && body.len() == 1
+                        && callee.span == body[0].span
+                        && matches!(body[0].kind, StmtKind::Try { .. })
+                    {
+                        return self.compile_try_value(&body[0], line);
+                    }
+                }
                 self.compile_call(callee, arguments, line)?;
             }
             ExprKind::Pipeline { left, right } => {

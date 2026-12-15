@@ -495,7 +495,7 @@ fn permit_hash_schema(expr: &soli_syntax::ast::Expr) -> Option<serde_json::Value
 pub fn schema_from_example(value: &serde_json::Value) -> serde_json::Value {
     use serde_json::{json, Map, Value};
     match value {
-        Value::Null => json!({ "nullable": true }),
+        Value::Null => json!({ "type": "null" }),
         Value::Bool(_) => json!({ "type": "boolean" }),
         Value::Number(n) if n.is_i64() || n.is_u64() => json!({ "type": "integer" }),
         Value::Number(_) => json!({ "type": "number" }),

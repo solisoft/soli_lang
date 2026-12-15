@@ -332,6 +332,31 @@ pub fn register_assertions(env: &mut Environment) {
     );
 
     env.define(
+        "assert_openapi_response".to_string(),
+        Value::NativeFunction(NativeFunction::new(
+            "assert_openapi_response",
+            Some(4),
+            |args| {
+                use crate::interpreter::value::value_to_json;
+                let [spec, Value::String(method), Value::String(path), response] = args else {
+                    return Err(
+                        "expected assert_openapi_response(spec, method, path, response)".into(),
+                    );
+                };
+                let spec = value_to_json(spec)?;
+                let response = value_to_json(response)?;
+                let status = response["status"]
+                    .as_u64()
+                    .ok_or("missing response status")?;
+                let body = response.get("body").ok_or("missing response body")?;
+                crate::serve::openapi::validation::response(&spec, method, path, status, body)
+                    .map_err(assertion_failure)?;
+                pass()
+            },
+        )),
+    );
+
+    env.define(
         "assert_json".to_string(),
         Value::NativeFunction(NativeFunction::new("assert_json", None, |args| {
             let message = split_message("assert_json", args, 1)?;

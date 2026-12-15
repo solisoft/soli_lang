@@ -127,9 +127,12 @@ catch e
   8080
 end</code></pre>
         <p class="text-gray-400 mt-4">
-            The assigned form runs the <code class="text-amber-400">try</code> as a block called on the spot: it reads
-            and assigns the enclosing locals, and a <code class="text-amber-400">return</code> inside it leaves that
-            block, not the enclosing method. For a single expression, the postfix form is shorter:
+            An assigned <code>try</code> reads and writes the enclosing locals. In the example above,
+            <code>8080</code> supplies the value assigned to <code>port</code>. Inside a method,
+            <code>return 8080</code> exits the method after cleanup and skips the assignment.
+            The same rule applies in the <code>try</code> body, <code>catch</code> and <code>finally</code>.
+            An explicit lambda keeps its own return boundary.
+            For a single expression, the postfix form is shorter:
             <code class="text-amber-400">port = config_value("port").to_i rescue 8080</code>.
         </p>
     </section>

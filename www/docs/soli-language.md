@@ -1252,9 +1252,13 @@ catch e
 end
 ```
 
-The assigned form runs the `try` as a block called on the spot: it reads and
-assigns the enclosing locals, and a `return` inside it leaves that block, not
-the enclosing method. For a single expression, the postfix form is shorter:
+An assigned `try` reads and writes the enclosing locals. In the example above,
+`8080` supplies the value assigned to `port`. Inside a method, writing
+`return 8080` instead exits the method after cleanup and skips the assignment.
+The same rule applies in the `try` body, `catch` and `finally`. An explicit
+lambda keeps its own return boundary.
+
+For a single expression, the postfix form is shorter:
 `port = config_value("port").to_i rescue 8080`.
 
 ### What `finally` guarantees

@@ -1182,6 +1182,7 @@ pub(crate) fn load_on_vm(
         vm.globals.insert(name.clone(), value.clone());
     }
     crate::interpreter::executor::debugger::unobserved(|| vm.execute(&module.main))?;
+    super::openapi::contracts::register(program, path);
     let mut env = interpreter.environment.borrow_mut();
     let mut classes = Vec::new();
     for (name, value) in vm.globals.as_map() {
@@ -1614,6 +1615,7 @@ pub(crate) fn load_models_and_siblings(
     models_dir: &Path,
     verb: &str,
 ) {
+    super::openapi::contracts::clear();
     // Models first: classes defined in the environment for everything below.
     if let Err(e) = load_models(interpreter, models_dir) {
         eprintln!("Worker {}: Error {} models: {}", worker_id, verb, e);

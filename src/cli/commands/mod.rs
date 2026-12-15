@@ -1530,6 +1530,16 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
     // Names two files declare: the one loaded last replaces the other. A
     // project-wide question, so asked once per application directory given.
     for target in targets.iter().filter(|t| t.join("app").is_dir()) {
+        for (file, line, name) in super::openapi::References::in_app(target).unknown() {
+            files_with_issues += 1;
+            total_issues += 1;
+            let message = format!("unknown struct {name}");
+            if format == OutputFormat::Json {
+                json_findings.push(serde_json::json!({"severity":"warning","code":"docs/openapi","name":null,"message":message,"file":file.display().to_string(),"line":line,"column":1,"hint":null,"secondary":[],"notes":[]}));
+            } else {
+                println!("{}:{line}:1 - [docs/openapi] {message}", file.display());
+            }
+        }
         let found = solilang::serve::global_names::find_in_app(target);
         if !found.is_empty() {
             files_with_issues += found.len();

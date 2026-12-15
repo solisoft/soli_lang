@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [3.7.2] - 2026-12-15
+
+### OpenAPI
+
+- **OpenAPI 3.1.** Use struct names with @body and @response to publish nested schemas. Add field descriptions and JSON examples in source comments. [Struct contracts](https://soli.solisoft.net/docs/development-tools/openapi#struct-contracts).
+
+- **Contract checks.** Find unknown types with soli lint . and track action contracts with soli quality. Compare saved API documents with soli openapi --check. [Struct contracts](https://soli.solisoft.net/docs/development-tools/openapi#struct-contracts).
+
+- **Response assertions.** Check HTTP status and JSON fields in request specs with assert_openapi_response. [Struct contracts](https://soli.solisoft.net/docs/development-tools/openapi#struct-contracts).
+
+- **TypeScript clients.** Generate a typed fetch client from a Soli document with soli openapi --typescript. [Struct contracts](https://soli.solisoft.net/docs/development-tools/openapi#struct-contracts).
+
+### Error handling
+
+- **Return in try expressions.** An explicit return in an assigned try or catch now exits the enclosing function after cleanup. To assign a fallback and continue, leave the fallback as the last expression without return. [Try as a value](https://soli.solisoft.net/docs/language/error-handling#section-try-value).
+
 ## [3.7.1] - 2026-12-14
 
 ### Project quality

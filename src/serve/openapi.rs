@@ -21,6 +21,8 @@
 //! documents, and `/openapi` offers them in one reference. A document with
 //! `"public": true` is served even where the endpoints are off.
 
+pub mod contracts;
+pub mod validation;
 use std::sync::OnceLock;
 
 use crate::interpreter::builtins::controller::api_docs::{
@@ -201,6 +203,7 @@ fn build_spec(
     const HTTP_METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
 
     let mut paths: Map<String, Value> = Map::new();
+    let mut operation_ids = std::collections::HashSet::new();
     for route in routes {
         if route.path_pattern.starts_with("/_") {
             continue; // framework/internal (also covers /__*)
@@ -214,7 +217,17 @@ fn build_spec(
         if doc.as_ref().is_some_and(|d| d.hidden) {
             continue;
         }
-        let op = build_operation(&method, &route.handler_name, &params, doc.as_ref());
+        let mut op = build_operation(&method, &route.handler_name, &params, doc.as_ref());
+        // Several paths can use the same action. Clients still need distinct methods.
+        if let Some(id) = op["operationId"].as_str() {
+            let mut candidate = id.to_owned();
+            let mut suffix = 2;
+            while !operation_ids.insert(candidate.clone()) {
+                candidate = format!("{id}_{suffix}");
+                suffix += 1;
+            }
+            op.insert("operationId".into(), json!(candidate));
+        }
 
         let entry = paths.entry(opath).or_insert_with(|| json!({}));
         if let Value::Object(m) = entry {
@@ -226,11 +239,13 @@ fn build_spec(
     if let Some(description) = description {
         info["description"] = json!(description);
     }
-    json!({
-        "openapi": "3.0.3",
+    let mut spec = json!({
+        "openapi": "3.1.0",
         "info": info,
         "paths": Value::Object(paths),
-    })
+    });
+    contracts::attach(&mut spec);
+    spec
 }
 
 /// The doc comments of the action behind `handler` (`posts#show`,
@@ -365,7 +380,9 @@ fn request_body(handler: &str, doc: &ActionDoc) -> Option<serde_json::Value> {
             out["content"]["application/json"] =
                 json!({ "schema": schema_from_example(&example), "example": example });
         }
-        if let Some(description) = &body.description {
+        if let Some(schema) = contracts::payload(body) {
+            out["content"]["application/json"]["schema"] = schema;
+        } else if let Some(description) = &body.description {
             out["description"] = json!(description);
         }
         return Some(out);
@@ -387,6 +404,9 @@ fn response(code: &str, payload: &DocPayload) -> serde_json::Value {
         .unwrap_or("Response");
     let mut out =
         json!({ "description": payload.description.clone().unwrap_or_else(|| reason.to_string()) });
+    if let Some(schema) = contracts::payload(payload) {
+        return json!({"description":reason,"content":{"application/json":{"schema":schema}}});
+    }
     if let Some(example) = parse_json(payload.example.as_deref()) {
         out["content"] = json!({
             "application/json": { "schema": schema_from_example(&example), "example": example }

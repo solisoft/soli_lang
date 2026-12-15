@@ -3898,6 +3898,23 @@ impl Vm {
                         self.stack.push(Value::VmClosure(closure));
                     }
                 }
+                Op::ReturnFromTry(locals) => {
+                    let result = self.pop();
+                    self.leave_frame();
+                    // The caller's Jump skips its return path on normal completion.
+                    // A partially evaluated expression (e.g. another argument)
+                    // must not shift the slots used by an enclosing finally.
+                    let Some(caller) = self.frames.last_mut() else {
+                        return Ok(result);
+                    };
+                    debug_assert!(matches!(
+                        caller.closure.proto.chunk.code.get(caller.ip),
+                        Some(Op::Jump(_))
+                    ));
+                    caller.ip += 1;
+                    self.stack.truncate(caller.stack_base + locals as usize);
+                    self.stack.push(result);
+                }
                 Op::Return => {
                     let result = self.pop();
                     if self.check_return_types {
@@ -10666,6 +10683,28 @@ let x = Mailer.welcome()
         let src = "log = []\ndef f\n  try\n    1\n  finally\n    log.push(\"f\")\n  end\nend\nval = [f(), log.length]\n";
         let val = compile_and_get_global(src, "val");
         assert_eq!(val.to_string(), "[1, 1]");
+    }
+
+    #[test]
+    fn test_vm_try_expression_explicit_return_leaves_the_method() {
+        let src = r#"
+class Reader
+  def read(fail)
+    x = try
+      if fail
+        throw "bad"
+      end
+      10
+    catch err
+      return 0
+    end
+    return x + 1
+  end
+end
+reader = Reader.new()
+val = [reader.read(true), reader.read(false)]
+"#;
+        assert_eq!(compile_and_get_global(src, "val").to_string(), "[0, 11]");
     }
 
     /// `x = try … end`: `try` used as a value.

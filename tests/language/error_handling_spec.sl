@@ -812,3 +812,133 @@ describe("try as a value") do
     assert_eq(count, 2)
   end
 end
+
+def _assigned_try_return(mode, events)
+  defer events.push("defer")
+  try
+    value = try
+      if mode == "fail"
+        throw "boom"
+      end
+      if mode == "early"
+        return 12
+      end
+      42
+    catch err
+      return "caught #{err}"
+    finally
+      events.push("inner")
+    end
+    events.push("continued")
+    return value
+  finally
+    events.push("outer")
+  end
+end
+
+def _nested_try_return(events)
+  try
+    values = [1, try
+      nested = try
+        throw "bad"
+      catch
+        return 7
+      end
+      nested + 1
+    end]
+    return values
+  finally
+    let marker = "done"
+    events.push(marker)
+  end
+end
+
+def _assigned_try_bare_return()
+  value = try
+    throw "bad"
+  catch
+    return
+  end
+  return "unreachable"
+end
+
+describe("explicit return in a try expression") do
+  test("catch returns from the method through finally and defer") do
+    events = []
+    assert_eq(_assigned_try_return("fail", events), "caught boom")
+    assert_eq(events, ["inner", "outer", "defer"])
+  end
+
+  test("try returns early while a normal value continues") do
+    events = []
+    assert_eq(_assigned_try_return("early", events), 12)
+    assert_eq(events, ["inner", "outer", "defer"])
+    events = []
+    assert_eq(_assigned_try_return("normal", events), 42)
+    assert_eq(events, ["inner", "continued", "outer", "defer"])
+  end
+
+  test("nested try expressions discard partial values before cleanup") do
+    events = []
+    assert_eq(_nested_try_return(events), 7)
+    assert_eq(events, ["done"])
+    assert_eq(_assigned_try_bare_return(), null)
+  end
+
+  test("a real lambda keeps its own return boundary") do
+    f = fn() {
+      try
+        throw "boom"
+      catch err
+        return 5
+      end
+    }
+    value = try
+      f()
+    catch err
+      0
+    end
+    assert_eq(value + 1, 6)
+  end
+end
+
+def _try_in_argument(log)
+  try
+    log.push(try
+      throw "stop"
+    catch err
+      return err
+    end)
+  finally
+    let final_message = "cleanup"
+    log.push(final_message)
+  end
+  return "continued"
+end
+
+def _try_with_cleanup(log)
+  value = try
+    defer log.push("deferred")
+    throw "failure"
+  catch
+    return 1
+  finally
+    log.push("finally")
+    return 2
+  end
+  return value + 1
+end
+
+describe("try expression cleanup") do
+  test("return cancels the enclosing call and preserves cleanup locals") do
+    log = []
+    assert_eq(_try_in_argument(log), "stop")
+    assert_eq(log, ["cleanup"])
+  end
+
+  test("return from finally supersedes a catch return and runs defer once") do
+    log = []
+    assert_eq(_try_with_cleanup(log), 2)
+    assert_eq(log, ["finally", "deferred"])
+  end
+end

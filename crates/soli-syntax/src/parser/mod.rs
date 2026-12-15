@@ -13,3 +13,5 @@ mod types;
 mod tests;
 
 pub use self::core::Parser;
+
+pub use contracts::contract_schema;

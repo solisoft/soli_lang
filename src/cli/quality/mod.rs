@@ -133,6 +133,7 @@ fn run(cmd: &str, flag: &str, threshold: Option<(&str, usize)>) -> Result<()> {
         "src"
     };
     let mut audit = analysis::Audit::new(&config.quality)?;
+    let mut references = super::openapi::References::default();
     let mut files = vec![];
     for path in solilang::check::source_files(Path::new(dir)) {
         if solilang::app_layout::is_slice_spec(&path) {
@@ -147,6 +148,9 @@ fn run(cmd: &str, flag: &str, threshold: Option<(&str, usize)>) -> Result<()> {
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if all || matches!(flag, "--duplicates" | "--complexity") {
             audit.file(&path, &program, &config.quality)?;
+        }
+        if all {
+            references.file(&path, &source, &program);
         }
         files.push((path, program, false));
     }
@@ -185,6 +189,18 @@ fn run(cmd: &str, flag: &str, threshold: Option<(&str, usize)>) -> Result<()> {
             audit.contracts.len(),
             audit.functions
         );
+        let unknown = references.unknown();
+        if !unknown.is_empty() {
+            return Err(unknown
+                .iter()
+                .map(|(path, line, name)| {
+                    format!("{}:{line}: unknown struct {name}", path.display())
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                .into());
+        }
+        audit.contracts.extend(references.bindings());
         child(&["check", dir, "--no-views"])?;
         if flag == "--baseline" {
             fs::write(

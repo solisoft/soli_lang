@@ -351,3 +351,97 @@ fn port_not_given_before() -> u16 {
         }
     }
 }
+
+#[test]
+fn contracts_follow_references_only_in_the_selected_document() {
+    let dir = tempfile::tempdir().unwrap();
+    write_app(dir.path(), ROUTES);
+    std::fs::write(
+        dir.path().join("app/models/contracts.sl"),
+        r#"
+struct Author
+  # @description Display name
+  # @example "Ada"
+  name: String
+  manager: Author?
+end
+struct PostInput
+  authors: Array<Author>
+end
+struct PrivateStats
+  total: Int
+end
+"#,
+    )
+    .unwrap();
+    for (file, tag) in [
+        (
+            "posts",
+            "# @body PostInput\n  # @response 200 Array<Author>",
+        ),
+        ("stats", "# @response 200 PrivateStats"),
+    ] {
+        let path = dir
+            .path()
+            .join(format!("app/controllers/{file}_controller.sl"));
+        let src = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("def index", &format!("{tag}\n  def index"));
+        std::fs::write(path, src).unwrap();
+    }
+    let routes = ROUTES.replace("get(\"/posts\",", "post(\"/posts\",");
+    std::fs::write(dir.path().join("config/routes.sl"), routes).unwrap();
+    let server = Server::start(dir.path(), Some("1"));
+    let v = server.json("/openapi/v1.json");
+    assert_eq!(v["openapi"], "3.1.0");
+    let op = &v["paths"]["/api/v1/posts"]["post"];
+    assert_eq!(
+        op["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/PostInput",
+        "{v}"
+    );
+    assert_eq!(
+        op["responses"]["200"]["content"]["application/json"]["schema"]["items"]["$ref"],
+        "#/components/schemas/Author"
+    );
+    let schemas = &v["components"]["schemas"];
+    assert!(schemas.get("PrivateStats").is_none());
+    assert_eq!(
+        schemas["Author"]["properties"]["name"]["description"],
+        "Display name"
+    );
+    assert_eq!(
+        schemas["Author"]["properties"]["name"]["examples"][0],
+        "Ada"
+    );
+    assert_eq!(
+        schemas["PostInput"]["properties"]["authors"]["items"]["$ref"],
+        "#/components/schemas/Author"
+    );
+    assert_eq!(
+        server.json("/openapi.json")["components"]["schemas"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn response_assertions_reject_an_invalid_nested_value_or_status() {
+    use serde_json::json;
+    use solilang::serve::openapi::validation::response;
+    let schema = json!({"type":"object","properties":{"qty":{"type":"integer"}},"required":["qty"],"additionalProperties":false});
+    let spec = json!({"paths":{"/lines":{"get":{"responses":{"200":{"content":{"application/json":{"schema":{"type":"array","items":{"$ref":"#/components/schemas/Line"}}}}}}}}},"components":{"schemas":{"Line":schema}}});
+    for bad in [
+        json!([{"qty":"1"}]),
+        json!([{}]),
+        json!([{"qty":1,"extra":false}]),
+    ] {
+        assert!(response(&spec, "GET", "/lines", 200, &bad)
+            .unwrap_err()
+            .contains("response[0]."));
+    }
+    assert!(response(&spec, "get", "/lines", 404, &json!([])).is_err());
+    assert!(response(&spec, "get", "/lines", 200, &json!("not JSON")).is_err());
+}

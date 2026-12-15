@@ -131,6 +131,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
             ));
         }
         Op::Return => out.push_str("RETURN"),
+        Op::ReturnFromTry(n) => out.push_str(&format!("RETURN_FROM_TRY {n}")),
         Op::BlockBreak => out.push_str("BLOCK_BREAK"),
         Op::ThisOutsideClass => out.push_str("THIS_OUTSIDE_CLASS"),
         Op::Array(n) => out.push_str(&format!("ARRAY        {:>5}", n)),

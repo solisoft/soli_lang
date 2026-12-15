@@ -2,6 +2,7 @@ pub mod args;
 mod assist;
 mod commands;
 mod macho;
+mod openapi;
 mod perf;
 mod quality;
 mod standalone;
@@ -21,6 +22,7 @@ pub fn run() {
     // *is* the app and must never be redirected by a manifest in its directory.
     toolchain::reexec_if_pinned();
     assist::dispatch();
+    openapi::dispatch();
     quality::dispatch();
 
     let options = parse_args();

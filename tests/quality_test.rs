@@ -268,3 +268,25 @@ end
         "{report}"
     );
 }
+
+#[test]
+fn action_contracts_are_checked_by_lint_and_baseline() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("app/controllers")).unwrap();
+    fs::create_dir_all(root.join("app/models")).unwrap();
+    fs::write(
+        root.join("app/models/dto.sl"),
+        "struct OrderInput\n  amount: Float\nend\nstruct NewInput\n  amount: Float\nend\n",
+    )
+    .unwrap();
+    let file = root.join("app/controllers/orders_controller.sl");
+    let source="class OrdersController\n  # @body OrderInput\n  # @response 201 Array<OrderInput>\n  def create()\n    true\n  end\nend\n";
+    fs::write(&file, source).unwrap();
+    run(root, &["quality", "--baseline"], true);
+    fs::write(&file, source.replace("@body OrderInput", "@body NewInput")).unwrap();
+    assert!(run(root, &["quality"], false).contains("contract changed"));
+    fs::write(&file, source.replace("OrderInput", "UnknownInput")).unwrap();
+    assert!(run(root, &["lint", "."], false).contains("[docs/openapi] unknown struct UnknownInput"));
+    assert!(run(root, &["quality"], false).contains("unknown struct UnknownInput"));
+}

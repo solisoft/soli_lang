@@ -183,8 +183,7 @@ impl Compiler {
                 // stack-neutral (a block scopes and pops its own locals), so
                 // `Op::Return` still pops the right value. Ruby's order too:
                 // the value is computed first, then `ensure` runs.
-                self.emit_return_finallys(line)?;
-                self.emit(Op::Return, line);
+                self.emit_explicit_return(line)?;
             }
             StmtKind::Defer { action, .. } => {
                 let Some(slot) = self.defer_slot else {
@@ -634,6 +633,37 @@ impl Compiler {
         Ok(())
     }
 
+    pub(super) fn emit_explicit_return(&mut self, line: usize) -> CompileResult<()> {
+        self.emit_return_finallys(line)?;
+        if let Some(outer) = self.enclosing.as_ref().filter(|_| self.expr_wrapper) {
+            self.emit(Op::ReturnFromTry(outer.locals.len() as u16), line);
+        } else {
+            self.emit(Op::Return, line);
+        }
+        Ok(())
+    }
+
+    /// The parser represents a try expression by a synthetic lambda. Keep
+    /// that clean frame for locals, but store normal branch values separately
+    /// so only a source-level return unwinds through its caller.
+    pub(super) fn compile_try_value(&mut self, stmt: &Stmt, line: usize) -> CompileResult<()> {
+        let mut body = stmt.clone();
+        let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
+            crate::ast::ExprKind::Variable("next".into()),
+            stmt.span,
+        ));
+        set_tail_value(&mut body, keep_next, Some(TRY_RESULT));
+        self.wrap_in_lambda(line, |inner| {
+            inner.begin_scope();
+            inner.emit(Op::Null, line);
+            let slot = inner.locals.len() as u16;
+            inner.add_local(TRY_RESULT.into(), false);
+            inner.compile_function_body(std::slice::from_ref(&body), None)?;
+            inner.emit(Op::GetLocal(slot), line);
+            Ok(())
+        })
+    }
+
     /// `try`/`catch` with no `finally` — the original straight-line layout.
     fn compile_try_catch(
         &mut self,
@@ -683,9 +713,8 @@ impl Compiler {
                 }
 
                 self.begin_scope();
-                if let Some(ref var_name) = clause.var_name {
-                    self.add_local(var_name.clone(), false);
-                }
+                // Even a bare catch receives the exception on the stack.
+                self.add_local(clause.var_name.clone().unwrap_or_default(), false);
                 self.compile_stmt(&clause.body)?;
                 self.end_scope(line);
 
@@ -900,7 +929,10 @@ impl Compiler {
         for stmt in init {
             self.compile_stmt(stmt)?;
         }
-        if self.function_type == FunctionType::Constructor
+        // A try expression stores its branch result in TRY_RESULT. Only
+        // explicit returns may leave the enclosing function.
+        if self.expr_wrapper
+            || self.function_type == FunctionType::Constructor
             || crate::interpreter::value::returns_void(return_type)
         {
             self.compile_stmt(last)?;
@@ -1131,7 +1163,7 @@ fn case_range_bounds(
 /// `next` is not shadowed), a tail `next` stays a statement.
 fn tail_as_return(stmt: &Stmt, keep_next: bool) -> Stmt {
     let mut stmt = stmt.clone();
-    set_tail_return(&mut stmt, keep_next);
+    set_tail_value(&mut stmt, keep_next, None);
     stmt
 }
 
@@ -1148,16 +1180,25 @@ fn is_bare_next(expr: &crate::ast::Expr) -> bool {
     }
 }
 
-fn set_tail_return(stmt: &mut Stmt, keep_next: bool) {
+const TRY_RESULT: &str = "\0try_result";
+
+fn set_tail_value(stmt: &mut Stmt, keep_next: bool, result: Option<&str>) {
+    use crate::ast::{Expr, ExprKind};
     match &mut stmt.kind {
         StmtKind::Expression(expr) if keep_next && is_bare_next(expr) => {}
         StmtKind::Expression(expr) => {
-            let expr = expr.clone();
-            stmt.kind = StmtKind::Return(Some(expr));
+            if let Some(name) = result {
+                expr.kind = ExprKind::Assign {
+                    target: Box::new(Expr::new(ExprKind::Variable(name.into()), expr.span)),
+                    value: Box::new(expr.clone()),
+                };
+            } else {
+                stmt.kind = StmtKind::Return(Some(expr.clone()));
+            }
         }
         StmtKind::Block(stmts) => {
             if let Some(last) = stmts.last_mut() {
-                set_tail_return(last, keep_next);
+                set_tail_value(last, keep_next, result);
             }
         }
         StmtKind::If {
@@ -1170,19 +1211,19 @@ fn set_tail_return(stmt: &mut Stmt, keep_next: bool) {
             else_branch,
             ..
         } => {
-            set_tail_return(then_branch, keep_next);
+            set_tail_value(then_branch, keep_next, result);
             if let Some(other) = else_branch {
-                set_tail_return(other, keep_next);
+                set_tail_value(other, keep_next, result);
             }
         }
         StmtKind::Case {
             whens, else_branch, ..
         } => {
             for when in whens {
-                set_tail_return(&mut when.body, keep_next);
+                set_tail_value(&mut when.body, keep_next, result);
             }
             if let Some(other) = else_branch {
-                set_tail_return(other, keep_next);
+                set_tail_value(other, keep_next, result);
             }
         }
         StmtKind::Try {
@@ -1190,9 +1231,9 @@ fn set_tail_return(stmt: &mut Stmt, keep_next: bool) {
             catch_clauses,
             ..
         } => {
-            set_tail_return(try_block, keep_next);
+            set_tail_value(try_block, keep_next, result);
             for clause in catch_clauses {
-                set_tail_return(&mut clause.body, keep_next);
+                set_tail_value(&mut clause.body, keep_next, result);
             }
         }
         _ => {}

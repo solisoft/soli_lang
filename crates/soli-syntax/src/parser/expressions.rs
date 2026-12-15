@@ -545,8 +545,8 @@ impl Parser {
 
     /// `try … catch … end` where a value is expected (`x = try … end`): the
     /// statement, run as the body of a lambda called on the spot, which
-    /// returns the value of the branch that ran. A `return` inside it leaves
-    /// that lambda, not the enclosing method.
+    /// returns the value of the branch that ran. The compiler recognizes
+    /// the shared span and forwards explicit returns to the enclosing function.
     fn try_expression(&mut self) -> ParseResult<Expr> {
         let stmt = self.try_statement()?;
         Ok(Self::statement_as_value(stmt))

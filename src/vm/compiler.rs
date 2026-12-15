@@ -1322,9 +1322,25 @@ impl Compiler {
         body(self)?;
         self.emit(Op::Return, line);
         let proto = self.finish_function(line);
+        let returns = proto
+            .chunk
+            .code
+            .iter()
+            .any(|op| matches!(op, Op::ReturnFromTry(_)));
         let idx = self.add_constant(Constant::Function(Arc::new(proto)));
         self.emit(Op::Closure(idx), line);
         self.emit(Op::Call(0), line);
+        if returns {
+            let height = self.stack_height;
+            let normal = self.emit_jump(Op::Jump(0), line);
+            if self.function_type == FunctionType::Constructor {
+                self.emit(Op::Pop, line);
+                self.emit_default_return_value(line);
+            }
+            self.emit_explicit_return(line)?;
+            self.patch_jump(normal);
+            self.stack_height = height;
+        }
         Ok(())
     }
 
@@ -1737,7 +1753,7 @@ fn stack_effect(op: Op) -> i32 {
         // [receiver, args…] collapse to the result, as for CallMethod.
         CallMethodNamed(_, argc, _) => -(argc as i32),
         Closure(_) => 1,
-        Return => 0,
+        Return | ReturnFromTry(_) => 0,
         // In place of `Null; Return`.
         BlockBreak => 1,
         ThisOutsideClass => 1,

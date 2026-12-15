@@ -20,7 +20,23 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.1.</p>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.2.</p>
+    </section>
+
+    <section id="v3-7-2" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.7.2 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-15</span></h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">Generate OpenAPI 3.1 schemas and TypeScript clients from structs, check HTTP contracts and use explicit returns in try expressions.</p>
+        <h3 id="v3-7-2-openapi" class="text-xl font-semibold text-white mb-4 scroll-mt-24">OpenAPI</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">OpenAPI 3.1.</strong> Use struct names with @body and @response to publish nested schemas. Add field descriptions and JSON examples in source comments. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#struct-contracts">Struct contracts</a>.</li>
+            <li><strong class="text-white">Contract checks.</strong> Find unknown types with soli lint . and track action contracts with soli quality. Compare saved API documents with soli openapi --check. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#struct-contracts">Struct contracts</a>.</li>
+            <li><strong class="text-white">Response assertions.</strong> Check HTTP status and JSON fields in request specs with assert_openapi_response. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#struct-contracts">Struct contracts</a>.</li>
+            <li><strong class="text-white">TypeScript clients.</strong> Generate a typed fetch client from a Soli document with soli openapi --typescript. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#struct-contracts">Struct contracts</a>.</li>
+        </ul>
+        <h3 id="v3-7-2-errors" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Error handling</h3>
+        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Return in try expressions.</strong> An explicit return in an assigned try or catch now exits the enclosing function after cleanup. To assign a fallback and continue, leave the fallback as the last expression without return. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#section-try-value">Try as a value</a>.</li>
+        </ul>
     </section>
 
     <section id="v3-7-1" class="mb-16 scroll-mt-24">

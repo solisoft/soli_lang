@@ -867,6 +867,7 @@ pub fn print_usage() {
     eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
+    eprintln!("       soli openapi --typescript SPEC.json | --check BASE.json CURRENT.json");
     eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
     eprintln!(
         "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"

@@ -118,6 +118,9 @@ pub enum Op {
     Closure(u16),
     /// Return from a function.
     Return,
+    /// Explicit return through a compiler-generated expression frame. Drop
+    /// caller temporaries above its live locals and enter its cleanup path.
+    ReturnFromTry(u16),
     /// An Int on top of the stack becomes that number as a Float: emitted
     /// before each `Return` of a function declared `-> Float` (#1353).
     WidenIntToFloat,

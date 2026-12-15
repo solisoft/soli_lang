@@ -19256,12 +19256,21 @@
       ]
     },
     {
+      "title": "OpenAPI struct contracts",
+      "type": "guide",
+      "category": "Development Tools",
+      "path": "/docs/development-tools/openapi#struct-contracts",
+      "signature": "soli openapi --typescript | --check",
+      "description": "Use @body and @response with nested structs, validate JSON responses in tests and generate a typed fetch client.",
+      "keywords": ["struct", "OpenAPI 3.1", "assert_openapi_response", "TypeScript", "components.schemas", "@example", "@description", "CI"]
+    },
+    {
       "title": "OpenAPI / Swagger spec",
       "type": "feature",
       "category": "Routing",
       "path": "/docs/development-tools/openapi",
       "signature": "GET /openapi.json \u00b7 GET /openapi",
-      "description": "An OpenAPI 3 spec generated from your routes at /openapi.json, and a browsable Scalar API reference (a Swagger UI alternative) at /openapi. On under --dev; opt in with SOLI_OPENAPI=1 in production.",
+      "description": "An OpenAPI 3.1 spec generated from your routes at /openapi.json, and a browsable Scalar API reference (a Swagger UI alternative) at /openapi. On under --dev; opt in with SOLI_OPENAPI=1 in production.",
       "keywords": [
         "openapi",
         "swagger",
@@ -19299,7 +19308,7 @@
       "category": "Development Tools",
       "path": "/docs/development-tools/openapi",
       "signature": "GET /openapi.json \u00b7 GET /openapi",
-      "description": "Guide to the OpenAPI 3 spec Soli generates from your routes and the Scalar reference over it: turning it on, documenting actions with doc comments (@param, @query, @body, @response), permit() body inference, TypeScript types, API clients, production exposure and limits.",
+      "description": "Guide to the OpenAPI 3.1 spec Soli generates from your routes and the Scalar reference over it: turning it on, documenting actions with doc comments (@param, @query, @body, @response), permit() body inference, TypeScript types, API clients, production exposure and limits.",
       "keywords": [
         "openapi",
         "swagger",
