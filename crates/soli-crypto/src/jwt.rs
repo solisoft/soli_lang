@@ -137,7 +137,8 @@ fn is_base64_der_key(text: &str) -> bool {
 const MAX_LEEWAY: i64 = 365 * 86_400;
 
 /// The options `jwt_verify` reads.
-const VERIFY_OPTIONS: &str = "algorithm, key, audience, issuer, subject, authorized_party, leeway";
+const VERIFY_OPTIONS: &str =
+    "algorithm, key, jwks, audience, issuer, subject, authorized_party, leeway";
 
 /// The error for an option `jwt_verify` does not know. jwt_sign's claim
 /// names are the likely slip, and each has a verifier counterpart.
@@ -153,6 +154,120 @@ fn unknown_verify_option(name: &str) -> String {
         "jwt_verify() unknown option `{}`{}; valid options: {}",
         name, hint, VERIFY_OPTIONS
     )
+}
+
+/// The keys of a `jwks` option: a JWK Set as published (`{"keys": [...]}`)
+/// or the bare array. Each key must be an object; an empty set is refused,
+/// since nothing could ever verify against it.
+fn jwks_keys(jwks: JsonValue) -> Result<Vec<JsonValue>, String> {
+    let keys = match jwks {
+        JsonValue::Object(mut set) => match set.remove("keys") {
+            Some(JsonValue::Array(keys)) => keys,
+            _ => {
+                return Err(
+                    "jwt_verify() option `jwks` must be a JWK Set ({\"keys\": [...]}) or an \
+                     Array of JWKs"
+                        .to_string(),
+                )
+            }
+        },
+        JsonValue::Array(keys) => keys,
+        _ => {
+            return Err(
+                "jwt_verify() option `jwks` must be a JWK Set ({\"keys\": [...]}) or an Array \
+                 of JWKs"
+                    .to_string(),
+            )
+        }
+    };
+    if keys.is_empty() {
+        return Err("jwt_verify() option `jwks` holds no key".to_string());
+    }
+    if keys.iter().any(|key| !key.is_object()) {
+        return Err("jwt_verify() option `jwks`: every key must be a Hash (a JWK)".to_string());
+    }
+    Ok(keys)
+}
+
+fn jwk_text<'a>(jwk: &'a JsonValue, name: &str) -> Option<&'a str> {
+    jwk.get(name).and_then(JsonValue::as_str)
+}
+
+/// The key of `keys` that signed this token, as a DecodingKey for `alg`.
+///
+/// The token's `kid` picks the key; a token without one is accepted only
+/// when the set holds a single key. The key's type must be the one `alg`
+/// needs (RSA, EC P-256, OKP Ed25519): a symmetric `oct` key is never used,
+/// which would reopen the algorithm-confusion attack SEC-091 closed. A key
+/// that declares `use` other than `sig`, or an `alg` other than the one
+/// verified, is refused too. Every refusal here is a verification failure
+/// (an unknown `kid` is what a rotated key looks like), not a raise.
+fn jwks_decoding_key(
+    keys: &[JsonValue],
+    kid: Option<&str>,
+    alg: Algorithm,
+) -> Result<DecodingKey, String> {
+    let jwk = match kid {
+        Some(kid) => keys
+            .iter()
+            .find(|key| jwk_text(key, "kid") == Some(kid))
+            .ok_or_else(|| format!("no key in `jwks` has kid {:?}", kid))?,
+        None if keys.len() == 1 => &keys[0],
+        None => {
+            return Err(format!(
+                "the token has no `kid` and `jwks` holds {} keys",
+                keys.len()
+            ))
+        }
+    };
+    if let Some(key_use) = jwk_text(jwk, "use") {
+        if key_use != "sig" {
+            return Err(format!(
+                "the `jwks` key is for {:?}, not for signatures",
+                key_use
+            ));
+        }
+    }
+    let alg_name = match alg {
+        Algorithm::RS256 => "RS256",
+        Algorithm::ES256 => "ES256",
+        Algorithm::EdDSA => "EdDSA",
+        other => return Err(format!("`jwks` cannot verify a {:?} token", other)),
+    };
+    if let Some(key_alg) = jwk_text(jwk, "alg") {
+        if key_alg != alg_name {
+            return Err(format!(
+                "the `jwks` key is for {}, the token is {}",
+                key_alg, alg_name
+            ));
+        }
+    }
+    let kty = jwk_text(jwk, "kty").unwrap_or("");
+    let crv = jwk_text(jwk, "crv").unwrap_or("");
+    let part =
+        |name: &str| jwk_text(jwk, name).ok_or_else(|| format!("the `jwks` key has no `{}`", name));
+    let key = match (alg, kty) {
+        (Algorithm::RS256, "RSA") => DecodingKey::from_rsa_components(part("n")?, part("e")?),
+        (Algorithm::ES256, "EC") if crv == "P-256" => {
+            DecodingKey::from_ec_components(part("x")?, part("y")?)
+        }
+        (Algorithm::EdDSA, "OKP") if crv == "Ed25519" => {
+            DecodingKey::from_ed_components(part("x")?)
+        }
+        _ => {
+            return Err(format!(
+                "the `jwks` key (kty {:?}{}) cannot verify a {} token",
+                kty,
+                if crv.is_empty() {
+                    String::new()
+                } else {
+                    format!(", crv {:?}", crv)
+                },
+                alg_name
+            ))
+        }
+    };
+    key.map_err(|e| format!("the `jwks` key is unreadable: {}", e))
 }
 
 /// Refuse a token issued further in the future than the clock leeway: a
@@ -456,6 +571,7 @@ pub fn register_jwt_builtins(env: &mut Environment) {
             // RSA public key could sign an HS256 token using the public key
             // bytes as an HMAC secret and have it verified.
             let mut pem_key: Option<String> = None;
+            let mut jwks: Option<Vec<JsonValue>> = None;
             let mut expected_algorithm: Option<Algorithm> = None;
             let mut expected_audience: Option<Vec<String>> = None;
             let mut expected_issuer: Option<Vec<String>> = None;
@@ -489,6 +605,7 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                         };
                         match key.as_str() {
                             "key" => pem_key = Some(string_option(v)?),
+                            "jwks" => jwks = Some(jwks_keys(value_to_json(v)?)?),
                             "audience" => {
                                 expected_audience =
                                     Some(string_list_option(v, "jwt_verify", "audience")?);
@@ -550,6 +667,12 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                 }
             }
 
+            if pem_key.is_some() && jwks.is_some() {
+                return Err(
+                    "jwt_verify(): pass the public key as `key` or as `jwks`, not both".to_string(),
+                );
+            }
+
             // SEC-091: decide the allowed algorithm set up-front, never from
             // the token header.
             // - explicit `algorithm` option → only that algorithm.
@@ -559,10 +682,22 @@ pub fn register_jwt_builtins(env: &mut Environment) {
             //   key", attacker switched to HS256 against the same bytes.
             // - 2-arg form, no PEM, no explicit alg → HMAC only (back-compat
             //   for the common `jwt_verify(token, secret)` callers).
-            let allowed_algorithms: Vec<Algorithm> = match (expected_algorithm, &pem_key) {
+            // A `jwks` counts as a public key: asymmetric algorithms only, even
+            // when an HMAC `algorithm` is named.
+            let has_public_key = pem_key.is_some() || jwks.is_some();
+            let allowed_algorithms: Vec<Algorithm> = match (expected_algorithm, has_public_key) {
+                (Some(alg), true)
+                    if !matches!(alg, Algorithm::RS256 | Algorithm::ES256 | Algorithm::EdDSA)
+                        && jwks.is_some() =>
+                {
+                    return Err(format!(
+                        "jwt_verify(): `jwks` holds public keys, it cannot verify {:?}",
+                        alg
+                    ))
+                }
                 (Some(alg), _) => vec![alg],
-                (None, Some(_)) => vec![Algorithm::RS256, Algorithm::ES256, Algorithm::EdDSA],
-                (None, None) => {
+                (None, true) => vec![Algorithm::RS256, Algorithm::ES256, Algorithm::EdDSA],
+                (None, false) => {
                     vec![Algorithm::HS256, Algorithm::HS384, Algorithm::HS512]
                 }
             };
@@ -661,11 +796,18 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                 validation.leeway = secs;
             }
 
-            // Try to decode and verify the token.
-            let decoding_key = build_decoding_key(&token_alg, &secret, pem_key.as_deref())?;
+            // Try to decode and verify the token. A `jwks` key is chosen by the
+            // token's `kid`; a key it cannot supply fails the verification
+            // like a bad signature does.
+            let decoding_key = match &jwks {
+                Some(keys) => jwks_decoding_key(keys, token_header.kid.as_deref(), token_alg),
+                None => Ok(build_decoding_key(&token_alg, &secret, pem_key.as_deref())?),
+            };
             let leeway_secs = validation.leeway;
-            let decoded = decode::<Claims>(&token, &decoding_key, &validation)
-                .map_err(|e| e.to_string())
+            let decoded = decoding_key
+                .and_then(|decoding_key| {
+                    decode::<Claims>(&token, &decoding_key, &validation).map_err(|e| e.to_string())
+                })
                 .and_then(|token_data| {
                     check_issued_at(token_data.claims.iat, leeway_secs)?;
                     if let Some(party) = &expected_authorized_party {
@@ -1605,7 +1747,7 @@ mod tests {
             assert!(
                 err.contains(&format!("unknown option `{name}`"))
                     && err.contains(&format!("did you mean `{hint}`"))
-                    && err.contains("valid options: algorithm, key, audience"),
+                    && err.contains("valid options: algorithm, key, jwks, audience"),
                 "{err}"
             );
         }

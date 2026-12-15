@@ -305,3 +305,234 @@ fn a_der_key_is_one_sequence_that_fits() {
         assert!(!is_base64_der_key(&base64(&bytes)), "{why}");
     }
 }
+
+// --- `jwks`: verifying with a published key set (Apple, Google…) ----------
+
+const JWKS: &str = include_str!("../../../tests/fixtures/jwt/jwks.json");
+
+fn jwks_value(json: &str) -> Result<Value, String> {
+    let parsed: JsonValue = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    json_to_value(parsed)
+}
+
+/// (algorithm, kid of its public half in JWKS)
+const KIDS: [(&str, &str); 3] = [("RS256", "rsa-1"), ("ES256", "ec-1"), ("EdDSA", "ed-1")];
+
+fn signed_with_kid(algorithm: &str, kid: &str) -> Result<String, String> {
+    let (_, private, _) = KEYS
+        .iter()
+        .find(|(alg, _, _)| *alg == algorithm)
+        .ok_or("no key")?;
+    sign(
+        &[("sub", text("someone"))],
+        "",
+        &[
+            ("algorithm", text(algorithm)),
+            ("key", text(private)),
+            ("kid", text(kid)),
+        ],
+    )
+}
+
+#[test]
+fn a_jwks_verifies_each_algorithm_by_the_kid_of_the_token() -> Outcome {
+    for (algorithm, kid) in KIDS {
+        let token = signed_with_kid(algorithm, kid)?;
+        // The published set, then the bare array of keys.
+        for set in [jwks_value(JWKS)?, {
+            let parsed: JsonValue = serde_json::from_str(JWKS).map_err(|e| e.to_string())?;
+            json_to_value(parsed["keys"].clone())?
+        }] {
+            let sub = claim(&token, "", &[("jwks", set.clone())], "sub")?;
+            assert_eq!(sub.to_string(), "someone", "{algorithm}");
+            let pinned = claim(
+                &token,
+                "",
+                &[("jwks", set), ("algorithm", text(algorithm))],
+                "sub",
+            )?;
+            assert_eq!(pinned.to_string(), "someone", "{algorithm} pinned");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_jwks_refuses_an_unknown_kid_a_foreign_key_type_and_a_forged_signature() -> Outcome {
+    let set = jwks_value(JWKS)?;
+    let unknown = signed_with_kid("ES256", "rotated-away")?;
+    let refusal = claim(&unknown, "", &[("jwks", set.clone())], "sub").unwrap_err();
+    assert!(refusal.contains("no key in `jwks` has kid"), "{refusal}");
+
+    // An ES256 token naming the RSA key: the key cannot verify that algorithm.
+    let mismatched = signed_with_kid("ES256", "rsa-1")?;
+    let refusal = claim(&mismatched, "", &[("jwks", set.clone())], "sub").unwrap_err();
+    assert!(refusal.contains("RS256"), "{refusal}");
+
+    // Signed by the RSA key but labelled as the EC one.
+    let (_, rsa_private, _) = KEYS[0];
+    let relabelled = sign(
+        &[("sub", text("someone"))],
+        "",
+        &[
+            ("algorithm", text("RS256")),
+            ("key", text(rsa_private)),
+            ("kid", text("ec-1")),
+        ],
+    )?;
+    assert!(claim(&relabelled, "", &[("jwks", set.clone())], "sub").is_err());
+
+    let token = signed_with_kid("ES256", "ec-1")?;
+    let mut parts: Vec<String> = token.split('.').map(String::from).collect();
+    let signature = parts.pop().ok_or("no signature")?;
+    let flipped = if signature.starts_with('A') { "B" } else { "A" };
+    parts.push(format!("{flipped}{}", &signature[1..]));
+    assert!(claim(&parts.join("."), "", &[("jwks", set)], "sub").is_err());
+    Ok(())
+}
+
+#[test]
+fn a_token_without_kid_needs_a_set_of_one_key() -> Outcome {
+    let (_, private, _) = KEYS[1];
+    let token = sign(
+        &[("sub", text("someone"))],
+        "",
+        &[("algorithm", text("ES256")), ("key", text(private))],
+    )?;
+    let refusal = claim(&token, "", &[("jwks", jwks_value(JWKS)?)], "sub").unwrap_err();
+    assert!(refusal.contains("no `kid`"), "{refusal}");
+
+    let parsed: JsonValue = serde_json::from_str(JWKS).map_err(|e| e.to_string())?;
+    let only_ec = json_to_value(serde_json::json!([parsed["keys"][1].clone()]))?;
+    assert_eq!(
+        claim(&token, "", &[("jwks", only_ec)], "sub")?.to_string(),
+        "someone"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_jwks_never_lends_a_symmetric_key() -> Outcome {
+    // An `oct` JWK holding the HMAC secret: an HS256 token signed with it
+    // must not verify, whether or not the caller names HS256.
+    let secret_b64 = {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        use base64::Engine as _;
+        URL_SAFE_NO_PAD.encode(SECRET)
+    };
+    let oct = jwks_value(
+        &serde_json::json!({"keys": [{"kty": "oct", "kid": "hs", "k": secret_b64}]}).to_string(),
+    )?;
+    let hmac = sign(&[("sub", text("someone"))], SECRET, &[("kid", text("hs"))])?;
+    assert!(claim(&hmac, "", &[("jwks", oct.clone())], "sub").is_err());
+    let raised = call(
+        "jwt_verify",
+        &[
+            text(&hmac),
+            text(""),
+            hash(&[("jwks", oct.clone()), ("algorithm", text("HS256"))]),
+        ],
+    )
+    .unwrap_err();
+    assert!(raised.contains("cannot verify"), "{raised}");
+
+    // An RS256 token pointing at the oct key is refused too.
+    let (_, rsa_private, _) = KEYS[0];
+    let rs = sign(
+        &[("sub", text("someone"))],
+        "",
+        &[
+            ("algorithm", text("RS256")),
+            ("key", text(rsa_private)),
+            ("kid", text("hs")),
+        ],
+    )?;
+    let refusal = claim(&rs, "", &[("jwks", oct)], "sub").unwrap_err();
+    assert!(refusal.contains("kty \"oct\""), "{refusal}");
+    Ok(())
+}
+
+#[test]
+fn a_jwks_key_for_encryption_or_another_algorithm_is_refused() -> Outcome {
+    let parsed: JsonValue = serde_json::from_str(JWKS).map_err(|e| e.to_string())?;
+    let mut enc = parsed["keys"][1].clone();
+    enc["use"] = JsonValue::String("enc".into());
+    let token = signed_with_kid("ES256", "ec-1")?;
+    let refusal = claim(
+        &token,
+        "",
+        &[("jwks", json_to_value(serde_json::json!([enc]))?)],
+        "sub",
+    )
+    .unwrap_err();
+    assert!(refusal.contains("not for signatures"), "{refusal}");
+
+    let mut other_alg = parsed["keys"][1].clone();
+    other_alg["alg"] = JsonValue::String("ES384".into());
+    let refusal = claim(
+        &token,
+        "",
+        &[("jwks", json_to_value(serde_json::json!([other_alg]))?)],
+        "sub",
+    )
+    .unwrap_err();
+    assert!(refusal.contains("ES384"), "{refusal}");
+    Ok(())
+}
+
+#[test]
+fn a_jwks_keeps_the_audience_and_issuer_checks() -> Outcome {
+    let (_, private, _) = KEYS[1];
+    let token = sign(
+        &[("sub", text("someone"))],
+        "",
+        &[
+            ("algorithm", text("ES256")),
+            ("key", text(private)),
+            ("kid", text("ec-1")),
+            ("aud", text("com.example.app")),
+            ("iss", text("https://appleid.apple.com")),
+        ],
+    )?;
+    let set = jwks_value(JWKS)?;
+    let ok = claim(
+        &token,
+        "",
+        &[
+            ("jwks", set.clone()),
+            ("audience", text("com.example.app")),
+            ("issuer", text("https://appleid.apple.com")),
+        ],
+        "sub",
+    )?;
+    assert_eq!(ok.to_string(), "someone");
+    assert!(claim(
+        &token,
+        "",
+        &[("jwks", set.clone()), ("audience", text("other"))],
+        "sub"
+    )
+    .is_err());
+    assert!(claim(
+        &token,
+        "",
+        &[("jwks", set), ("issuer", text("https://evil"))],
+        "sub"
+    )
+    .is_err());
+    Ok(())
+}
+
+#[test]
+fn a_malformed_jwks_option_raises() -> Outcome {
+    let token = signed_with_kid("ES256", "ec-1")?;
+    let (_, _, public) = KEYS[1];
+    let raise = |options: &[(&str, Value)]| {
+        call("jwt_verify", &[text(&token), text(""), hash(options)]).unwrap_err()
+    };
+    assert!(raise(&[("jwks", jwks_value(JWKS)?), ("key", text(public))]).contains("not both"));
+    assert!(raise(&[("jwks", jwks_value("{\"keys\": []}")?)]).contains("no key"));
+    assert!(raise(&[("jwks", text("https://appleid.apple.com/auth/keys"))]).contains("JWK Set"));
+    assert!(raise(&[("jwks", jwks_value("{\"keys\": [1]}")?)]).contains("every key"));
+    Ok(())
+}

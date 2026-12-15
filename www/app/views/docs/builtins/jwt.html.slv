@@ -102,13 +102,14 @@ id_token = JWT.sign(
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Parameters</h4>
                 <div class="text-sm text-gray-400 space-y-1">
                     <div><code class="text-amber-400">token</code> : <code class="text-orange-400">String</code> - The JWT token to verify</div>
-                    <div><code class="text-amber-400">secret</code> : <code class="text-orange-400">String</code> - The secret key (HMAC) or public key material (RSA/EdDSA). Same 32-byte minimum for HMAC algorithms (SEC-054).</div>
+                    <div><code class="text-amber-400">secret</code> : <code class="text-orange-400">String</code> - The secret key (HMAC) or public key material (RSA/ES256/EdDSA). Same 32-byte minimum for HMAC algorithms (SEC-054).</div>
                     <div><code class="text-amber-400">options</code> : <code class="text-orange-400">Hash?</code> - Optional settings</div>
                 </div>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Options</h4>
                 <div class="text-sm text-gray-400 space-y-1">
                     <div><code class="text-amber-400">algorithm</code> : <code class="text-orange-400">String</code> - Pin verification to a specific algorithm (<code>HS256</code>, <code>HS384</code>, <code>HS512</code>, <code>RS256</code>, <code>ES256</code>, <code>EdDSA</code>). The token's header <code>alg</code> must match exactly or the call rejects.</div>
                     <div><code class="text-amber-400">key</code> : <code class="text-orange-400">String</code> - PEM-encoded public key for RS256/ES256/EdDSA algorithms. When <code>key</code> is provided without an explicit <code>algorithm</code>, the allowed set is <code>RS256</code>&nbsp;/&nbsp;<code>ES256</code>&nbsp;/&nbsp;<code>EdDSA</code> only &mdash; HMAC tokens are rejected (the algorithm-confusion attack vector).</div>
+                    <div><code class="text-amber-400">jwks</code> : <code class="text-orange-400">Hash | Array</code> - A JWK Set, as an identity provider publishes it (<code>{"keys": [...]}</code>, e.g. <code>https://appleid.apple.com/auth/keys</code> or <code>https://www.googleapis.com/oauth2/v3/certs</code>), or the bare array of keys. The token's <code>kid</code> header picks the key; a token without <code>kid</code> is accepted only when the set holds a single key. Keys are RSA (<code>RS256</code>), EC P-256 (<code>ES256</code>) or OKP Ed25519 (<code>EdDSA</code>): the key type must fit the token's algorithm, a key whose <code>use</code> is not <code>sig</code> or whose <code>alg</code> names another algorithm is refused, and a symmetric <code>oct</code> key is never used. Like <code>key</code>, it limits the allowed set to RS256/ES256/EdDSA; naming an HMAC <code>algorithm</code> with it raises. An unknown <code>kid</code> (a rotated key: fetch the set again) or an unusable key is a verification failure, returned as <code>{error: true}</code>; a malformed or empty set, or <code>jwks</code> together with <code>key</code>, raises.</div>
                     <div><code class="text-amber-400">audience</code> : <code class="text-orange-400">String | Array</code> - Expected <code>aud</code>. Setting it makes <code>aud</code> a <strong>required</strong> claim, so a token without one cannot slip through a check you believed was enforced.</div>
                     <div><code class="text-amber-400">issuer</code> : <code class="text-orange-400">String | Array</code> - Expected <code>iss</code>, likewise required once set.</div>
                     <div><code class="text-amber-400">subject</code> : <code class="text-orange-400">String</code> - Expected <code>sub</code></div>
@@ -151,6 +152,16 @@ claims = JWT.verify(id_token, "", {
   "key": provider_public_pem,
   "issuer": "https://op.example",
   "audience": getenv("OIDC_CLIENT_ID")
+})
+
+# A Sign in with Apple identity token sent by a mobile app: the key comes
+# from Apple's published set, chosen by the token's kid.
+apple_keys = HTTP.get_json("https://appleid.apple.com/auth/keys")
+claims = JWT.verify(identity_token, "", {
+  "algorithm": "RS256",
+  "jwks": apple_keys,
+  "issuer": "https://appleid.apple.com",
+  "audience": getenv("APPLE_BUNDLE_ID")
 })</code></pre>
             </div>
         </section>

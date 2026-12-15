@@ -3109,10 +3109,11 @@ Deprecated alias of `JWT.verify`. Verifies and decodes a JWT token. **The verifi
 
 **Parameters:**
 - `token` (String) - The JWT token
-- `secret` (String) - Secret key used for signing. Same 32-byte minimum for HMAC algorithms. Asymmetric algorithms (RS256, EdDSA) use PEM keys via the `key` option.
+- `secret` (String) - Secret key used for signing. Same 32-byte minimum for HMAC algorithms. Asymmetric algorithms (RS256, ES256, EdDSA) use PEM keys via the `key` option, or a published key set via `jwks`.
 - `options` (Hash, optional) - Verification options
-  - `algorithm` (String) - Pin verification to a specific algorithm (`HS256`, `HS384`, `HS512`, `RS256`, `EdDSA`). The token's header `alg` must match exactly or the call rejects with `"token algorithm ... does not match expected"`.
-  - `key` (String) - PEM-encoded public key for RS256/EdDSA algorithms. When `key` is provided without an explicit `algorithm`, the allowed set is `RS256` / `EdDSA` only — HMAC tokens are rejected (the algorithm-confusion attack vector).
+  - `algorithm` (String) - Pin verification to a specific algorithm (`HS256`, `HS384`, `HS512`, `RS256`, `ES256`, `EdDSA`). The token's header `alg` must match exactly or the call rejects with `"token algorithm ... does not match expected"`.
+  - `key` (String) - PEM-encoded public key for RS256/ES256/EdDSA algorithms. When `key` is provided without an explicit `algorithm`, the allowed set is `RS256` / `ES256` / `EdDSA` only — HMAC tokens are rejected (the algorithm-confusion attack vector).
+  - `jwks` (Hash or Array) - A JWK Set, as an identity provider publishes it (`{"keys": [...]}`, e.g. `https://appleid.apple.com/auth/keys` or `https://www.googleapis.com/oauth2/v3/certs`), or the bare array of keys. The token's `kid` header picks the key; a token without `kid` is accepted only when the set holds a single key. Keys are RSA (`RS256`), EC P-256 (`ES256`) or OKP Ed25519 (`EdDSA`): the key type must fit the token's algorithm, a key whose `use` is not `sig` or whose `alg` names another algorithm is refused, and a symmetric `oct` key is never used. Like `key`, it limits the allowed set to RS256/ES256/EdDSA, and naming an HMAC `algorithm` with it raises. An unknown `kid` (a rotated key: fetch the set again) or an unusable key is a verification failure, returned as `{error: true}`; a malformed set, an empty one, or `jwks` together with `key` raises.
   - `audience` (String or Array) - Expected `aud`. When set, `aud` becomes a **required** claim, so a token without one cannot slip through a check you believed was enforced.
   - `issuer` (String or Array) - Expected `iss`, likewise required once set.
   - `subject` (String) - Expected `sub`
@@ -3148,6 +3149,16 @@ claims = JWT.verify(id_token, "", {
   "key": provider_public_pem,
   "issuer": "https://op.example",
   "audience": getenv("OIDC_CLIENT_ID")
+})
+
+# A Sign in with Apple identity token sent by a mobile app: the key comes
+# from Apple's published set, chosen by the token's kid.
+apple_keys = HTTP.get_json("https://appleid.apple.com/auth/keys")
+claims = JWT.verify(identity_token, "", {
+  "algorithm": "RS256",
+  "jwks": apple_keys,
+  "issuer": "https://appleid.apple.com",
+  "audience": getenv("APPLE_BUNDLE_ID")
 })
 ```
 
