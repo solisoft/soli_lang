@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.7.4] - 2026-12-16
+
 ### Component previews
 
 - **Styles from shared partials.** The gallery at `/__soli/components` and individual previews now load stylesheets declared in partials such as `partial("shared/head")` inside the application layout's `<head>`. [Component catalog](https://soli.solisoft.net/docs/core-concepts/views#component-catalog-dev).

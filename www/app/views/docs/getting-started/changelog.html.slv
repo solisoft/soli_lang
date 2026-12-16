@@ -20,8 +20,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.4.</p>
+    </section>
+
+    <section id="v3-7-4" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.7.4 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-16</span></h2>
         <p class="text-gray-400 text-sm leading-relaxed mb-8">Component previews pick up stylesheets from shared partials.</p>
-        <h3 id="unreleased-component-previews" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Component previews</h3>
+        <h3 id="v3-7-4-component-previews" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Component previews</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Styles from shared partials.</strong> The gallery at <code>/__soli/components</code> and individual previews now load stylesheets declared in partials such as <code>partial("shared/head")</code> inside the application layout's <code>&lt;head&gt;</code>. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#component-catalog-dev">Component catalog</a>.</li>
         </ul>
