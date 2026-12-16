@@ -1420,13 +1420,15 @@ header, and describe it in the `<%# … %>` comments that follow:
 <div class="stat"><%= label %>: <%= number_with_delimiter(value) %></div>
 ```
 
-Previews look like the app: they load what `layouts/application.html.slv`
-loads — its stylesheets (whatever they are called, Google Fonts included), its
-`<style>` blocks, its `<script src>` tags (Alpine, htmx) and the static
-`class` of `<html>` and `<body>`. A tag whose ERB is anything but
-`public_path("…")` / `asset_path("…")` depends on the request and is left out.
-They render with the built-in helpers, the app's view helpers (`app/helpers`)
-and the `preview` data; request context isn't available.
+Each preview uses the stylesheets, `<style>` blocks, `<script src>` tags and
+static `<html>` and `<body>` classes from `layouts/application.html.slv`.
+If the layout calls `partial("shared/head", …)` inside `<head>`, Soli also
+reads the assets in `shared/_head.html.slv` and its nested partials in order.
+The partial name must be a literal string. Soli skips asset tags that use
+expressions other than `public_path("…")` or `asset_path("…")`.
+
+The component renders with the built-in helpers, the app's view helpers
+(`app/helpers`) and the `preview` data. Request context isn't available.
 
 Each component's page (`/__soli/components/<name>`) is its technical sheet:
 

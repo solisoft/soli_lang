@@ -5,9 +5,13 @@
 //! gallery's iframes point at. Extracted from the serve god-module. Dev-only.
 
 use hyper::Response;
+use regex::Regex;
+use std::collections::HashSet;
+use std::sync::LazyLock;
 
 use super::operator_shell::{self, Section};
 use super::{dev_bar, html_ok, vfs_read_to_string, vfs_walk_dir, ResponseBody};
+use crate::template::{IncludeKind, TemplateCache};
 
 /// A preview page is rendered two ways: standalone (it's directly linkable) and
 /// inside the gallery's iframe cards. The catalogs append `?framed=1` to their
@@ -253,8 +257,6 @@ fn components_controller_actions(views_dir: &std::path::Path) -> Vec<String> {
 
 /// The public method names a controller source defines (`def edit`).
 pub(crate) fn controller_actions(source: &str) -> Vec<String> {
-    use regex::Regex;
-    use std::sync::LazyLock;
     static DEF: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^\s*def\s+([a-z][A-Za-z0-9_]*)").expect("regex"));
     DEF.captures_iter(source)
@@ -293,7 +295,7 @@ background:#fff5f5;color:#b00;border:1px solid #f3c4c4;border-radius:6px;font:12
                     dev_bar::html_escape(&e)
                 ),
             };
-            (html, app_layout_head(cache.views_dir()))
+            (html, app_layout_head(&cache))
         }
         Err(e) => (
             format!("template cache unavailable: {}", dev_bar::html_escape(&e)),
@@ -328,9 +330,10 @@ pub(crate) struct AppHead {
 /// build, Google Fonts), its `<style>` blocks, the scripts it loads by URL
 /// (Alpine, htmx) and the classes on `<html>` / `<body>` (a `dark` theme).
 /// Without a layout, `/css/application.css` when the app has one.
-fn app_layout_head(views_dir: &std::path::Path) -> AppHead {
+fn app_layout_head(cache: &TemplateCache) -> AppHead {
+    let views_dir = cache.views_dir();
     match view_raw_source(views_dir, "layouts/application") {
-        Some(layout) => layout_head_assets(&layout, |path| {
+        Some(layout) => layout_head_assets(&layout, cache, |path| {
             crate::interpreter::builtins::template::public_path_url(&path.into()).to_string()
         }),
         None => {
@@ -350,12 +353,55 @@ fn app_layout_head(views_dir: &std::path::Path) -> AppHead {
     }
 }
 
+// A comment can contain both an example include and example asset tags.
+static COMMENTS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<%#.*?%>|<!--.*?-->").expect("regex"));
+
+/// Inline the source of literal partial calls in the head, in cascade order.
+/// The locals often need a request (e.g. the canonical URL). Never run them
+/// or render the partial. The same asset filter applies to all the sources.
+fn expand_head_partials(source: &str, cache: &TemplateCache, seen: &mut HashSet<String>) -> String {
+    static PARTIAL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?xs)
+            <%[-=]\s* (?:(?:render_)?partial\s*\(\s* | render\s+)
+            (?:"([\w./-]+)" | '([\w./-]+)') \s*
+            (?:,.*?)? \)?\s* %>
+        "#,
+        )
+        .expect("regex")
+    });
+    PARTIAL
+        .replace_all(source, |caps: &regex::Captures<'_>| {
+            let (_, [name]) = caps.extract();
+            // Bound both cycles and long chains on the async handler's stack.
+            if seen.len() >= 64
+                || !crate::template::is_safe_template_name(name)
+                || !seen.insert(name.to_owned())
+            {
+                return String::new();
+            }
+            let Ok(entry) = cache.include_entry(name, IncludeKind::Partial) else {
+                return String::new();
+            };
+            let Ok(raw) = vfs_read_to_string(&entry.path.to_string_lossy()) else {
+                return String::new();
+            };
+            expand_head_partials(&COMMENTS.replace_all(&raw, ""), cache, seen)
+        })
+        .into_owned()
+}
+
 /// Pick a layout's assets out of its source. Only `<%= public_path("…") %>`
 /// and `<%= asset_path("…") %>` are evaluated (through `resolve`); a tag with
 /// any other ERB in it depends on the request and is left out.
-pub(crate) fn layout_head_assets(layout: &str, resolve: impl Fn(&str) -> String) -> AppHead {
-    use regex::Regex;
-    use std::sync::LazyLock;
+fn layout_head_assets(
+    layout: &str,
+    cache: &TemplateCache,
+    resolve: impl Fn(&str) -> String,
+) -> AppHead {
+    static HEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)<head\b[^>]*>.*?</head\s*>").expect("regex"));
     static PATH_CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"<%=\s*(?:public_path|asset_path)\(\s*"([^"]+)"\s*\)\s*%>"#).expect("regex")
     });
@@ -374,11 +420,10 @@ pub(crate) fn layout_head_assets(layout: &str, resolve: impl Fn(&str) -> String)
     static ATTR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)\b(class|data-theme|lang)\s*=\s*"([^"]*)""#).expect("regex")
     });
-    // ERB comments may mention tags; never pick anything out of one.
-    static ERB_COMMENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)<%#.*?%>").expect("regex"));
-
-    let layout = ERB_COMMENT.replace_all(layout, "");
+    let layout = COMMENTS.replace_all(layout, "");
+    let layout = HEAD.replace_all(&layout, |caps: &regex::Captures<'_>| {
+        expand_head_partials(&caps[0], cache, &mut HashSet::new())
+    });
     let resolved = |tag: &str| -> Option<String> {
         let tag = PATH_CALL.replace_all(tag, |caps: &regex::Captures<'_>| {
             dev_bar::html_escape(&resolve(&caps[1]))
@@ -499,8 +544,6 @@ fn component_preview_json(raw: &str) -> Option<serde_json::Value> {
 /// (`yield`, `content`, `body`), then each named one (`yield "x"`,
 /// `content_for "x"`).
 pub(crate) fn component_slots(raw: &str) -> (bool, Vec<String>) {
-    use regex::Regex;
-    use std::sync::LazyLock;
     static CODE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<%[=\-]?([^#].*?)-?%>").expect("regex"));
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
@@ -528,8 +571,6 @@ pub(crate) fn component_slots(raw: &str) -> (bool, Vec<String>) {
 /// The controller `@ivars` a component reads: inputs too, but ones a preview
 /// cannot give, so a component that needs them fails to render here.
 pub(crate) fn component_ivars(raw: &str) -> Vec<String> {
-    use regex::Regex;
-    use std::sync::LazyLock;
     static CODE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<%[=\-]?([^#].*?)-?%>").expect("regex"));
     static IVAR: LazyLock<Regex> =
@@ -584,8 +625,6 @@ fn component_class(views_dir: &std::path::Path, name: &str) -> Option<ComponentC
 /// The `name: Type` field declarations of `class <class_name>`, in order;
 /// `None` when the source does not define that class.
 pub(crate) fn class_fields(source: &str, class_name: &str) -> Option<Vec<(String, String)>> {
-    use regex::Regex;
-    use std::sync::LazyLock;
     static FIELD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"^\s+([a-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z][A-Za-z0-9_<>,\[\] ?|]*?)\s*(?:=.*)?$",
@@ -1087,7 +1126,9 @@ mod tests {
   <script>window.inline = 1</script>
 </body>
 </html>"#;
-        let head = layout_head_assets(layout, |path| format!("/{path}?v=1"));
+        let head = layout_head_assets(layout, &TemplateCache::new("views"), |path| {
+            format!("/{path}?v=1")
+        });
         assert_eq!(
             head.assets,
             "<link rel=\"stylesheet\" href=\"/css/vigie.css?v=1\">\

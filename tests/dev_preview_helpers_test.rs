@@ -148,6 +148,66 @@ fn a_component_preview_calls_an_app_helper() {
 }
 
 #[test]
+fn a_component_preview_loads_stylesheets_from_shared_head_partials() {
+    let app = app_with_a_helper();
+    let root = app.path();
+    write(
+        root,
+        "app/views/layouts/application.html.slv",
+        r#"<html><head>
+<link rel="stylesheet" href="/base.css">
+<%- partial("shared/head", {
+  "url": absolute_url(req["path"])
+}) %>
+<link rel="stylesheet" href="/overrides.css">
+</head><body><%- partial("sidebar") %><%= yield %></body></html>"#,
+    );
+    write(
+        root,
+        "app/views/shared/_head.html.slv",
+        r#"<title><%= url %></title>
+<%= render_partial("shared/fonts") %>
+<link rel="stylesheet" href="<%= public_path("css/brand.css") %>">
+<link rel="stylesheet" href="<%= current_theme() %>">
+<%- partial("missing") %>
+<%- partial("shared/" + theme) %>
+<%# partial("sidebar") %>"#,
+    );
+    write(
+        root,
+        "app/views/shared/_fonts.html.slv",
+        r#"<style>.badge{font-weight:bold}</style><%- partial("shared/head") %>"#,
+    );
+    write(
+        root,
+        "app/views/_sidebar.html.slv",
+        "<style>.sidebar{}</style>",
+    );
+    write(root, "public/css/brand.css", ".badge{color:rebeccapurple}");
+
+    let server = start(root);
+    let page = get(server.port, "/__soli/components/badge?framed=1");
+    let Some((before, after)) = page.split_once(r#"href="/css/brand.css?v="#) else {
+        panic!("missing versioned stylesheet:\n{page}");
+    };
+    assert!(
+        before.contains("/base.css\"><style>.badge{font-weight:bold}</style>"),
+        "{page}"
+    );
+    assert!(after.contains("/overrides.css"), "{page}");
+    assert_eq!(page.matches("/css/brand.css").count(), 1);
+    assert!(!page.contains(".sidebar") && !page.contains("<%"), "{page}");
+    assert!(page.contains("Bonjour ADA"), "{page}");
+
+    let url = after.split('"').next().unwrap_or_default();
+    let css = get(server.port, &format!("/css/brand.css?v={url}"));
+    assert!(
+        css.contains(" 200 ") && css.contains("text/css") && css.contains("rebeccapurple"),
+        "{css}"
+    );
+}
+
+#[test]
 fn a_components_page_documents_its_inputs() {
     let app = app_with_a_helper();
     let server = start(app.path());

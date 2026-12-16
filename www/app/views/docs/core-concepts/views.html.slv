@@ -1271,7 +1271,10 @@ end</code></pre>
         </div>
     </div>
     <p class="text-gray-400 mb-4">
-      Previews look like the app: they load what <code>layouts/application.html.slv</code> loads &mdash; its stylesheets (whatever they are called, Google Fonts included), its <code>&lt;style&gt;</code> blocks, its <code>&lt;script src&gt;</code> tags (Alpine, htmx) and the static <code>class</code> of <code>&lt;html&gt;</code> and <code>&lt;body&gt;</code>. A tag whose ERB is anything but <code>public_path("&hellip;")</code> / <code>asset_path("&hellip;")</code> depends on the request and is left out. They render with the built-in helpers, the app's view helpers (<code>app/helpers</code>) and the <code>preview</code> data; request context isn't available.
+      Each preview uses the stylesheets, <code>&lt;style&gt;</code> blocks, <code>&lt;script src&gt;</code> tags and static <code>&lt;html&gt;</code> and <code>&lt;body&gt;</code> classes from <code>layouts/application.html.slv</code>. If the layout calls <code>partial("shared/head", &hellip;)</code> inside <code>&lt;head&gt;</code>, Soli also reads the assets in <code>shared/_head.html.slv</code> and its nested partials in order. The partial name must be a literal string. Soli skips asset tags that use expressions other than <code>public_path("&hellip;")</code> or <code>asset_path("&hellip;")</code>.
+    </p>
+    <p class="text-gray-400 mb-4">
+      The component renders with the built-in helpers, the app's view helpers (<code>app/helpers</code>) and the <code>preview</code> data. Request context isn't available.
     </p>
     <p class="text-gray-400 mb-4">Each component's page (<code>/__soli/components/&lt;name&gt;</code>) is its technical sheet:</p>
     <ul class="list-disc list-inside text-gray-400 mb-8 space-y-1">
