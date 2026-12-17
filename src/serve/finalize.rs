@@ -36,6 +36,7 @@ pub(super) struct Finalizer {
     /// The dev bar's own timer. `Some` exactly when `--dev` is on; its elapsed
     /// value becomes `X-Soli-Render-Us`.
     pub(super) dev_started: Option<Instant>,
+    pub(super) test_started: Option<Instant>,
     /// Whether a span tree was opened for this request — by `--dev`, by an
     /// inbound `traceparent`, or by OTEL being on.
     pub(super) span_started: Option<Instant>,
@@ -82,7 +83,9 @@ pub(super) fn finish(
     cookies(f, &mut resp);
     security_headers(&mut resp);
     trace_headers(f, &mut resp);
-    test_runner_headers(&mut resp);
+    if let Some(start) = f.test_started {
+        test_runner_headers(&mut resp, start.elapsed().as_secs_f64() * 1000.);
+    }
     dev_snapshot(f, method, path, &mut resp);
     export_traces(f, &resp);
     request_metrics(f, method, &resp);
@@ -158,7 +161,7 @@ fn request_id_header(resp: &ResponseData) -> Option<&str> {
 /// is base64-encoded so arbitrary UTF-8 / control chars stay
 /// header-safe. Test-runner only; absent (no render) -> no headers ->
 /// render_template() reports false on redirects/JSON responses.
-fn test_runner_headers(resp: &mut ResponseData) {
+fn test_runner_headers(resp: &mut ResponseData, elapsed: f64) {
     if !crate::interpreter::builtins::test_server::is_test_runner_process() {
         return;
     }
@@ -178,42 +181,46 @@ fn test_runner_headers(resp: &mut ResponseData) {
     }
     // Ship the AQL query count + any N+1 groups back to the test-runner
     // process so `assert_query_count` / `assert_no_n_plus_one` can inspect
-    // them across the process boundary. The query log is a thread-local on
-    // this worker; snapshot it here (before we cross back to hyper) and
+    // them across the process boundary. Borrow this worker's request log
+    // before handing the response to hyper and
     // reuse the dev bar's own detector so a spec sees exactly what the
     // dev-bar badge would flag. The test server runs in production mode,
     // and `serve` turns the query log on for a test-runner process in any
     // mode, so the log is populated either way.
-    let queries = crate::interpreter::builtins::model::query_log::snapshot();
-    resp.headers.push((
-        "x-soli-test-query-count".to_string(),
-        queries.len().to_string(),
-    ));
-    let n1_groups = dev_bar::detect_n_plus_one(&queries, 2);
-    if !n1_groups.is_empty() {
-        let arr: Vec<serde_json::Value> = n1_groups
-            .iter()
-            .map(|(template, count, _total_us)| {
-                serde_json::json!({ "query": template, "count": count })
-            })
-            .collect();
+    crate::interpreter::builtins::model::query_log::with_queries(|queries| {
+        resp.headers.push((
+            "x-soli-test-query-count".to_string(),
+            (queries.len() + crate::interpreter::builtins::model::query_log::dropped()).to_string(),
+        ));
+        let n1_groups = dev_bar::detect_n_plus_one(queries, 2);
+        let performance = crate::performance::report(queries, n1_groups.len(), elapsed);
         resp.headers
-            .push(("x-soli-test-n1".to_string(), base64_json(&arr)));
-    }
-    // Coalescing opportunities: reads that each paid their own
-    // round-trip outside any `grouped` block. The runner's server
-    // coalesces (see `batch::should_coalesce`), so what a spec sees
-    // here is what production would do — a grouped action reports
-    // one query, not one per read.
-    let ungrouped = dev_bar::detect_ungrouped_reads(&queries, dev_bar::UNGROUPED_READ_THRESHOLD);
-    if !ungrouped.is_empty() {
-        let arr: Vec<serde_json::Value> = ungrouped
-            .iter()
-            .map(|template| serde_json::json!({ "query": template }))
-            .collect();
-        resp.headers
-            .push(("x-soli-test-ungrouped".to_string(), base64_json(&arr)));
-    }
+            .push(("x-soli-test-performance".into(), performance.header()));
+        if !n1_groups.is_empty() {
+            let arr: Vec<serde_json::Value> = n1_groups
+                .iter()
+                .map(|(template, count, _total_us)| {
+                    serde_json::json!({ "query": template, "count": count })
+                })
+                .collect();
+            resp.headers
+                .push(("x-soli-test-n1".to_string(), base64_json(&arr)));
+        }
+        // Coalescing opportunities: reads that each paid their own
+        // round-trip outside any `grouped` block. The runner's server
+        // coalesces (see `batch::should_coalesce`), so what a spec sees
+        // here is what production would do — a grouped action reports
+        // one query, not one per read.
+        let ungrouped = dev_bar::detect_ungrouped_reads(queries, dev_bar::UNGROUPED_READ_THRESHOLD);
+        if !ungrouped.is_empty() {
+            let arr: Vec<serde_json::Value> = ungrouped
+                .iter()
+                .map(|template| serde_json::json!({ "query": template }))
+                .collect();
+            resp.headers
+                .push(("x-soli-test-ungrouped".to_string(), base64_json(&arr)));
+        }
+    });
 }
 
 /// A JSON array, base64-encoded so it survives as a header value.
@@ -268,14 +275,21 @@ fn dev_snapshot(f: &Finalizer, method: &str, path: &str, resp: &mut ResponseData
     // requests panel. Close the root span first so the flamegraph has
     // its top-level rectangle (span_log only records a span on close).
     span_log::close_request_root();
+    let queries = crate::interpreter::builtins::model::query_log::snapshot();
+    let performance = crate::performance::report(
+        &queries,
+        dev_bar::detect_n_plus_one(&queries, 2).len(),
+        elapsed_us as f64 / 1000.,
+    );
     let ctx = dev_bar::DevBarContext {
+        performance,
         method: method.to_string(),
         path: path.to_string(),
         status: resp.status,
         elapsed_us,
         request_id: request_id.clone(),
         route: route.clone(),
-        queries: crate::interpreter::builtins::model::query_log::snapshot(),
+        queries,
         db_role: crate::db::roles::summary(),
         http_requests: crate::interpreter::builtins::http_log::snapshot(),
         kv_calls: crate::interpreter::builtins::kv_log::snapshot(),

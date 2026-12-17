@@ -1248,6 +1248,11 @@ impl Vm {
                 Ok(value) => return Ok(value),
                 Err(err) => err,
             };
+            if crate::interpreter::builtins::model::query_log::is_enabled()
+                && crate::interpreter::builtins::model::query_log::pending()
+            {
+                self.attribute_db_queries();
+            }
             // Same gating as throw_exception: handlers at or below
             // return_depth belong to an outer native invocation (e.g.
             // array.map's callback driver) that must see a Rust Err.
@@ -2460,8 +2465,48 @@ impl Vm {
         Ok(next)
     }
 
+    #[cold]
+    fn attribute_db_queries(&self) {
+        let source = self.frames.iter().rev().find_map(|frame| {
+            let proto = &frame.closure.proto;
+            let file = proto.source_path.as_ref()?.to_string_lossy();
+            let file = if file.starts_with("app/") {
+                file.as_ref()
+            } else {
+                file.rfind("/app/").map_or_else(
+                    || file.rsplit('/').next().unwrap_or("unknown"),
+                    |start| &file[start + 1..],
+                )
+            };
+            let line = proto
+                .chunk
+                .lines
+                .get(frame.ip.saturating_sub(1))
+                .copied()
+                .unwrap_or(0);
+            let name = frame.class.as_ref().map_or_else(
+                || proto.name.clone(),
+                |class| format!("{}#{}", class.name, proto.name),
+            );
+            Some(
+                format!("{file}:{line} {name}")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect(),
+            )
+        });
+        crate::interpreter::builtins::model::query_log::attribute(source, self.stack.last());
+    }
+
     fn run_dispatch(&mut self) -> Result<Value, RuntimeError> {
+        use crate::interpreter::builtins::model::query_log;
+        let instrument = query_log::is_enabled();
         loop {
+            if instrument && query_log::pending() {
+                self.attribute_db_queries();
+            }
+
             // Run the simple ops in `run_fast`, which keeps the frame's state
             // in registers; it returns the first op it does not handle, with
             // `frame.ip` already past it — exactly what the fetch here used
@@ -2470,6 +2515,25 @@ impl Vm {
                 Some(op) => op,
                 None => return Ok(Value::Null),
             };
+            if instrument {
+                let call = match op {
+                    Op::CallMethod(idx, argc, _) | Op::CallMethodById(idx, argc, _, _) => {
+                        Some((idx, argc as usize))
+                    }
+                    Op::GetProperty(idx, _, _) => Some((idx, 0)),
+                    _ => None,
+                };
+                if let Some((idx, argc)) = call {
+                    let receiver = &self.stack[self.stack.len() - 1 - argc];
+                    if let Value::Array(_) = receiver {
+                        if let Constant::String(name) =
+                            &self.frames.last().unwrap().closure.proto.chunk.constants[idx as usize]
+                        {
+                            query_log::array_method(receiver, name);
+                        }
+                    }
+                }
+            }
             // self is now fully available for mutation
 
             match op {

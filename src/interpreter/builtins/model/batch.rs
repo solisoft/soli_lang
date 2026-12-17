@@ -504,6 +504,17 @@ fn flush_solidb(pending: Vec<PendingQuery>) -> Result<(), String> {
         }
         return Err(error);
     }
+    if super::query_log::is_enabled() {
+        let count = subresults
+            .iter()
+            .map(|value| match value {
+                serde_json::Value::Array(a) => a.len() as u64,
+                serde_json::Value::Null => 0,
+                _ => 1,
+            })
+            .sum();
+        super::query_log::grouped_rows(count);
+    }
     let mut first_error = None;
     for (i, pq) in pending.into_iter().enumerate() {
         // Each subquery is wrapped in `(…)`, so its result is an array of the

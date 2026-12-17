@@ -739,13 +739,14 @@ fn get_on(conn: &mut SqConn, table: &str, key: &str) -> Result<Option<serde_json
     // Traced here rather than in `get`: this is the per-key lookup a loop turns
     // into an N+1, and write paths read back through it too.
     let key_bind = [SqlBind::Text(key.to_string())];
-    let _trace = super::trace::start(&sql, &key_bind);
+    let mut trace = super::trace::start(&sql, &key_bind);
     // Per-connection statement cache: the same few document statements run on
     // every request, and SQLite re-prepares a cached one itself on a schema change.
     let row: Option<String> = conn
         .prepare_cached(&sql)
         .and_then(|mut stmt| stmt.query_row([key], |r| r.get(0)).optional())
         .map_err(|e| lite_error("sqlite get", &e))?;
+    trace.returned(usize::from(row.is_some()));
     match row {
         Some(s) => serde_json::from_str(&s)
             .map(Some)
@@ -1006,7 +1007,7 @@ pub fn select(q: &ListQuery) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_d(Dialect::Sqlite, q)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -1017,7 +1018,7 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_by_keys_d(Dialect::Sqlite, table, keys)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -1032,7 +1033,7 @@ pub fn select_json_text_in(
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_json_text_in_d(Dialect::Sqlite, table, field, values)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -1044,7 +1045,7 @@ pub fn group_by(
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled =
             compile_group_by_with_sum(Dialect::Sqlite, q, group_fields, aggs, document_sum)?;
-        let _trace = super::trace::start(&compiled.sql, &compiled.params);
+        let mut trace = super::trace::start(&compiled.sql, &compiled.params);
         // Column order: group fields, then agg aliases (or "n" when there are none).
         let mut col_names: Vec<String> = group_fields.to_vec();
         if aggs.is_empty() {
@@ -1079,6 +1080,7 @@ pub fn group_by(
                 }
                 out.push(serde_json::Value::Object(map));
             }
+            trace.returned(out.len());
             Ok(out)
         })
     })
@@ -1092,7 +1094,7 @@ pub fn count(q: &ListQuery) -> Result<i64, String> {
         || 0,
         || {
             let compiled = compile_count_d(Dialect::Sqlite, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
                 let params = to_sqlite_params(&compiled.params);
                 let n: Option<i64> = conn
@@ -1102,6 +1104,7 @@ pub fn count(q: &ListQuery) -> Result<i64, String> {
                     })
                     .optional()
                     .map_err(|e| lite_error("sqlite count", &e))?;
+                trace.returned(1);
                 Ok(n.unwrap_or(0))
             })
         },
@@ -1116,7 +1119,7 @@ pub fn exists(q: &ListQuery) -> Result<bool, String> {
         || false,
         || {
             let compiled = compile_exists_d(Dialect::Sqlite, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
                 let params = to_sqlite_params(&compiled.params);
                 let hit: Option<i64> = conn
@@ -1126,6 +1129,7 @@ pub fn exists(q: &ListQuery) -> Result<bool, String> {
                     })
                     .optional()
                     .map_err(|e| lite_error("sqlite exists", &e))?;
+                trace.returned(usize::from(hit.is_some()));
                 Ok(hit.is_some())
             })
         },
@@ -1142,7 +1146,8 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
             if matches!(func, SqlAgg::Min | SqlAgg::Max) {
                 let compiled = compile_extreme_d(Dialect::Sqlite, q, func, field)?;
                 let _trace = super::trace::start(&compiled.sql, &compiled.params);
-                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                return Ok(_trace
+                    .rows(query_docs(&compiled.sql, &compiled.params))?
                     .into_iter()
                     .next()
                     .unwrap_or(serde_json::Value::Null));

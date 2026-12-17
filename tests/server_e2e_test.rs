@@ -3713,3 +3713,41 @@ end
         "row-c".repeat(80) + "/raw"
     );
 }
+
+#[test]
+fn performance_reports_isolate_concurrent_requests_and_hide_request_data() {
+    use base64::Engine;
+    let server = ServerProcess::start_as_test_runner_child();
+    std::thread::scope(|scope| {
+        for i in 0..16 {
+            let (path, expected) = if i % 2 == 0 {
+                ("/queries?secret=hidden", 2)
+            } else {
+                ("/ping", 0)
+            };
+            let url = server.url(path);
+            scope.spawn(move || {
+                let resp = ureq::get(&url)
+                    .timeout(Duration::from_secs(10))
+                    .call()
+                    .unwrap();
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(resp.header("x-soli-test-performance").unwrap())
+                    .unwrap();
+                let text = std::str::from_utf8(&bytes).unwrap();
+                for sensitive in ["secret", "hidden", "lamp", "kind"] {
+                    assert!(!text.contains(sensitive), "{text}");
+                }
+                let report: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(report["query_count"], expected, "{text}");
+                if expected == 0 {
+                    assert_eq!(report["documents_scanned"], 0);
+                    assert!(report["most_expensive_query"].is_null());
+                } else {
+                    assert!(report["documents_scanned"].is_null());
+                    assert!(text.contains("scopes_controller.sl:"), "{text}");
+                }
+            });
+        }
+    });
+}

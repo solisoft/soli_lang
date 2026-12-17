@@ -8,7 +8,7 @@ described — parameters, request body, responses.
 | URL | What it serves |
 |-----|----------------|
 | `GET /openapi.json` | The OpenAPI 3.1.0 document, generated from the route table |
-| `GET /openapi` | A [Scalar](https://scalar.com) API reference over that document |
+| `GET /openapi` | The built-in Soli API reference over that document |
 | `GET /openapi/<name>.json`, `GET /openapi/<name>` | One [document](#several-documents) the routes declare, and its reference |
 
 ## Quick start
@@ -82,7 +82,7 @@ that declares none keeps the single spec of every route.
 | `"version"` | `"1.0.0"` | `info.version` |
 | `"description"` | none | `info.description`, shown at the top of the reference |
 | `"public"` | `false` | served in production without `SOLI_OPENAPI` |
-| `"servers"` | none | the top-level `servers` array: the base URLs the reference sends "Try it" requests to |
+| `"servers"` | none | the top-level `servers` array: the base URLs advertised to clients |
 
 `"servers"` takes a URL, a list of URLs, or a list of
 `{"url": …, "description": …}` hashes, and is written as
@@ -315,10 +315,11 @@ app/controllers/posts_controller.sl:61:1 - [docs/openapi] unknown doc tag `@hide
 
 ## Browsing it
 
-`/openapi` is a Scalar page pointed at `/openapi.json`: operations grouped by
-controller, a search box, and a request panel to try an endpoint against the
-running server. Scalar loads from a CDN, so the page needs network access in
-the browser; `/openapi.json` itself does not.
+Open /openapi while the app is running. Soli serves the entire reference, including its styles and scripts, without a CDN. Select a document, press / to search by method, path, controller or summary, and press Enter to open the first match. Use Link to bookmark an endpoint. Expand Fields to explore nested and recursive schemas.
+
+Try request sends real requests using your current session. Enter path, query and header parameters, edit the sample JSON and optionally set a bearer token. Only same-origin servers are selectable. Other declared server URLs appear in API details. The console asks for confirmation before sending POST, PUT, PATCH or DELETE. Cancel stops waiting for a response and cannot undo a server update.
+
+Copy cURL masks the bearer token and custom headers. Review the URL and body for sensitive data before sharing. The JSON link opens the original document.
 
 Any OpenAPI viewer can load the same URL — Swagger UI, Redoc, or your API
 client's import.

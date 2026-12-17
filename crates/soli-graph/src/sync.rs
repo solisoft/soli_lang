@@ -837,8 +837,8 @@ mod tests {
 
     #[test]
     fn a_missing_database_is_recognised() {
-        let msg = "HTTP 404 Not Found /_api/database/tenacy/cursor: \
-                   {\"code\":404,\"error\":\"Database 'tenacy' not found\",\"type\":\"CollectionNotFound\"}";
+        let msg = "HTTP 404 Not Found /_api/database/example/cursor: \
+                   {\"code\":404,\"error\":\"Database 'example' not found\",\"type\":\"CollectionNotFound\"}";
         assert!(is_missing_database(msg));
         assert!(!is_missing_database("HTTP 401 Unauthorized"));
         assert!(!is_missing_database(

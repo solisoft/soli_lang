@@ -83,6 +83,17 @@ pub(super) fn resolve(
 
     // The pattern answered, whatever the action turns out to be: usage is
     // counted per route pattern, never per raw path.
+    if crate::interpreter::builtins::model::query_log::is_enabled() {
+        let label =
+            crate::interpreter::builtins::server::route_label(route_index).unwrap_or_default();
+        let overrides = if crate::interpreter::builtins::test_server::is_test_runner_process() {
+            super::header_str(&data.headers, "x-soli-test-budget")
+                .and_then(|s| serde_json::from_str(s).ok())
+        } else {
+            None
+        };
+        crate::interpreter::builtins::model::query_log::endpoint(label, overrides);
+    }
     super::usage::note_route(route_index);
     super::coverage::note_route(route_index);
 

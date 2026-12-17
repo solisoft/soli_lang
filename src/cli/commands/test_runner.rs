@@ -541,6 +541,7 @@ pub fn run_test(
     no_coverage: bool,
     show_uncovered: bool,
     fail_on_n1: bool,
+    performance: solilang::performance::Options,
     browser: bool,
     headed: bool,
     filter: Option<&str>,
@@ -644,6 +645,10 @@ pub fn run_test(
         solilang::debug::session::exit(1);
     }
 
+    if let Err(e) = solilang::performance::start(performance, &app_dir) {
+        eprintln!("{e}");
+        solilang::debug::session::exit(64);
+    }
     let env_test_path = app_dir.join(".env.test");
     if !env_test_path.exists() {
         eprintln!(
@@ -1538,6 +1543,10 @@ pub fn run_test(
         Err(arc) => arc.lock().unwrap().clone(),
     };
     all_results.sort_by(|a, b| a.0.cmp(&b.0));
+    if let Err(e) = solilang::performance::finish() {
+        eprintln!("Performance report failed. {e}");
+        solilang::debug::session::exit(1);
+    }
 
     println!();
     println!();

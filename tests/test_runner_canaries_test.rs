@@ -719,3 +719,119 @@ fn coverage_reports_the_routes_the_specs_reached() -> TestResult {
     assert!(!missed.contains("GET / "), "{text}");
     Ok(())
 }
+
+#[test]
+fn performance_budgets_and_reports_cross_the_runner_boundary() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write_app(
+        root,
+        r#"describe("performance") do
+test("request volumes") do
+  r = get("/?token=not-for-ci")
+  assert_query_count_under(r, 1)
+  assert_documents_loaded_under(r, 1)
+  assert_documents_instantiated_under(r, 1)
+  assert_documents_scanned_under(r, 1)
+  assert_db_bytes_under(r, 1)
+  assert_db_time_under(r, 100)
+  assert_eq(r["performance_warnings"].length, 0)
+  assert_no_n_plus_one(r)
+end
+end
+"#,
+    )?;
+    add_controller(root, r#"    render_text("OK")"#)?;
+    let (code, text) = soli_test(
+        root,
+        &[
+            "--performance",
+            "--fail-on-n1",
+            "--fail-on-overfetch",
+            "--performance-report=json",
+        ],
+    )?;
+    assert_eq!(code, 0, "{text}");
+    let json = fs::read_to_string(root.join("performance-report.json"))?;
+    assert!(!json.contains("not-for-ci"));
+    let report: serde_json::Value = serde_json::from_str(&json)?;
+    assert_eq!(report["requests"][0]["endpoint"], "GET /");
+    assert_eq!(report["requests"][0]["db_bytes"], 0);
+    fs::write(
+        root.join("tests/canary_spec.sl"),
+        r#"describe("performance") do
+test("strictly under") do
+  assert_documents_loaded_under(get("/"), 0)
+end
+end
+"#,
+    )?;
+    let (code, text) = soli_test(root, &[])?;
+    assert_eq!(code, 1, "{text}");
+    for message in [
+        "Performance budget exceeded",
+        "GET /",
+        "Documents loaded: 0",
+        "Budget: < 0",
+    ] {
+        assert!(text.contains(message), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn performance_missing_stats_and_budget_overrides() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write_app(
+        root,
+        r#"describe("performance") do
+test("query") do
+  r = get("/")
+  assert_eq(r["query_count"], 1)
+end
+end
+"#,
+    )?;
+    add_controller(
+        root,
+        r#"    rows = @sdbql{ RETURN 1 } rescue nil
+    render_text("OK")"#,
+    )?;
+    fs::write(
+        root.join("soli.toml"),
+        "[performance]\nmax_queries=2\n[performance.endpoints.\"GET /\"]\nmax_queries=0\n",
+    )?;
+    let (code, text) = soli_test(
+        root,
+        &["--fail-on-performance-budget", "--performance-report=json"],
+    )?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("Query count: 1"), "{text}");
+    assert!(text.contains("home_controller.sl:"), "{text}");
+    fs::write(
+        root.join("tests/canary_spec.sl"),
+        r#"describe("performance") do
+test("override") do
+  r = get("/", {"performance": {"max_queries": 1}})
+  assert_eq(r["query_count"], 1)
+end
+end
+"#,
+    )?;
+    let (code, text) = soli_test(root, &["--fail-on-performance-budget"])?;
+    assert_eq!(code, 0, "{text}");
+    fs::write(
+        root.join("tests/canary_spec.sl"),
+        r#"describe("performance") do
+test("scans") do
+  assert_documents_scanned_under(get("/"), 10)
+end
+end
+"#,
+    )?;
+    let (code, text) = soli_test(root, &[])?;
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("Documents scanned: unavailable"), "{text}");
+    Ok(())
+}

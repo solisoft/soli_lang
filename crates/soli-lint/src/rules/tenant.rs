@@ -244,60 +244,13 @@ struct Checker<'a> {
     diagnostics: &'a mut Vec<LintDiagnostic>,
 }
 
-/// One `.name` or `.name(args)` of a method chain.
-struct Link<'a> {
-    name: &'a str,
-    arguments: Option<&'a [Argument]>,
-    span: Span,
-}
-
-fn address(expr: &Expr) -> usize {
-    expr as *const Expr as usize
-}
+use super::chain::{chain, Link};
 
 impl Checker<'_> {
     fn visit(&mut self, expr: &Expr) {
-        if !matches!(
-            expr.kind,
-            ExprKind::Call { .. } | ExprKind::Member { .. } | ExprKind::SafeMember { .. }
-        ) || self.handled.contains(&address(expr))
-        {
+        let Some((root, links)) = chain(expr, &mut self.handled) else {
             return;
-        }
-
-        // Walk down the chain from its outermost link (the walk visits
-        // parents first), marking every node of its spine as judged.
-        let mut links = Vec::new();
-        let mut node = expr;
-        loop {
-            self.handled.insert(address(node));
-            match &node.kind {
-                ExprKind::Call { callee, arguments } => match &callee.kind {
-                    ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
-                        self.handled.insert(address(callee));
-                        links.push(Link {
-                            name,
-                            arguments: Some(arguments),
-                            span: node.span,
-                        });
-                        node = object;
-                    }
-                    _ => break,
-                },
-                ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
-                    links.push(Link {
-                        name,
-                        arguments: None,
-                        span: node.span,
-                    });
-                    node = object;
-                }
-                _ => break,
-            }
-        }
-        links.reverse();
-        let root = node;
-
+        };
         // Part 1: a reason for every `across_tenants`.
         if let ExprKind::Call { callee, arguments } = &root.kind {
             if matches!(&callee.kind, ExprKind::Variable(name) if name == "across_tenants") {

@@ -1,6 +1,8 @@
+mod chain;
 pub mod docs;
 pub mod idiom;
 pub mod naming;
+pub mod performance;
 pub mod props;
 pub mod reflex;
 pub mod scope;

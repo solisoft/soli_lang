@@ -653,7 +653,7 @@ soli routes --json</code></pre>
     </ul>
 
     <h2 class="text-2xl font-bold text-white mb-6" id="openapi">OpenAPI (<code>SOLI_OPENAPI</code>)</h2>
-    <p class="text-gray-400 mb-4">The server exposes an OpenAPI 3 spec generated from your routes, plus a <a href="https://scalar.com" class="text-amber-400 hover:text-amber-300">Scalar</a> API-reference UI over it. Under <code class="text-cyan-400">--dev</code> they are on with nothing to configure (the dev bar&rsquo;s tools panel links them); in production set <code class="text-cyan-400">SOLI_OPENAPI=1</code>:</p>
+    <p class="text-gray-400 mb-4">The server exposes an OpenAPI 3 spec generated from your routes, plus the built-in Soli API reference over it. Under <code class="text-cyan-400">--dev</code> they are on with nothing to configure (the dev bar&rsquo;s tools panel links them); in production set <code class="text-cyan-400">SOLI_OPENAPI=1</code>:</p>
     <pre class="mb-4"><code class="language-bash text-sm">soli serve . --dev                   # on by default
 SOLI_OPENAPI=1 soli serve            # production: opt in
 SOLI_OPENAPI=0 soli serve . --dev    # dev: opt out
@@ -665,7 +665,7 @@ SOLI_OPENAPI=0 soli serve . --dev    # dev: opt out
 # @param id String  The post's key
 # @response 404 No post with that key
 def show</code></pre>
-    <p class="text-gray-400 mb-12">See <a href="/docs/development-tools/openapi#section-documenting" class="text-amber-400 hover:text-amber-300">Documenting an action</a>. Outside <code>--dev</code> the endpoints are <strong class="text-white">opt-in</strong> (404 unless <code>SOLI_OPENAPI</code> is set) and, once on, served in every environment like <code>/_metrics</code>. The <code>/openapi</code> UI loads Scalar from a CDN (needs browser network access; the raw <code>/openapi.json</code> doesn't). The full guide is <a href="/docs/development-tools/openapi" class="text-amber-400 hover:text-amber-300">OpenAPI &amp; API Reference</a>.</p>
+    <p class="text-gray-400 mb-12">See <a href="/docs/development-tools/openapi#section-documenting" class="text-amber-400 hover:text-amber-300">Documenting an action</a>. Outside <code>--dev</code> the endpoints are <strong class="text-white">opt-in</strong> (404 unless <code>SOLI_OPENAPI</code> is set) and, once on, served in every environment like <code>/_metrics</code>. The UI ships with Soli and makes no CDN requests. The full guide is <a href="/docs/development-tools/openapi" class="text-amber-400 hover:text-amber-300">OpenAPI &amp; API Reference</a>.</p>
     <p class="text-gray-400 mb-6">To publish one spec per API (a public <code>v1</code>, a private <code>admin</code>) and keep the other routes out, wrap each API&rsquo;s routes in an <code>openapi</code> block:</p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
         <div class="p-4 overflow-x-auto">

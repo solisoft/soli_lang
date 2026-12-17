@@ -254,7 +254,7 @@ fn run(cmd: &str, flag: &str, threshold: Option<(&str, usize)>) -> Result<()> {
                 "--reporter=html",
             ])?;
         }
-        if let Some(budget) = config.performance {
+        if let Some(budget) = config.performance.filter(|b| !b.url.is_empty()) {
             performance::run(&budget, false)?
         }
     }

@@ -32,6 +32,7 @@ const MAX_BIND_CHARS: usize = 200;
 /// production pays for an `Instant` and nothing else: the text is only copied
 /// when the dev log is on or the query turns out slow.
 pub struct Trace<'a> {
+    rows: Option<usize>,
     started: Instant,
     sql: &'a str,
     params: &'a [SqlBind],
@@ -42,6 +43,7 @@ pub struct Trace<'a> {
 /// off.
 pub fn start<'a>(sql: &'a str, params: &'a [SqlBind]) -> Trace<'a> {
     Trace {
+        rows: None,
         started: Instant::now(),
         sql,
         params,
@@ -91,10 +93,21 @@ fn truncate(value: &str) -> String {
     format!("{head}… ({} chars)", value.chars().count())
 }
 
+impl Trace<'_> {
+    pub fn returned(&mut self, rows: usize) {
+        self.rows = Some(rows);
+    }
+
+    pub fn rows<T, E>(mut self, result: Result<Vec<T>, E>) -> Result<Vec<T>, E> {
+        self.rows = result.as_ref().ok().map(Vec::len);
+        result
+    }
+}
+
 impl Drop for Trace<'_> {
     fn drop(&mut self) {
         let elapsed = self.started.elapsed();
-        crate::hooks::on_query_trace(self.sql, self.started, elapsed, &|| {
+        crate::hooks::on_query_trace(self.sql, self.started, elapsed, self.rows, &|| {
             render_binds(self.params)
         });
     }

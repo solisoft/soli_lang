@@ -1,0 +1,1040 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title><!--TITLE--> · Soli API</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        --ink: #172a27;
+        --muted: #596b66;
+        --line: #dce4df;
+        --green: #00694e;
+        --mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+        font:
+          15px/1.55 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: #fff;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p,
+      pre {
+        margin: 0;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button,
+      select,
+      summary,
+      a {
+        cursor: pointer;
+      }
+      button,
+      select {
+        background: none;
+        border: 0;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      button:hover {
+        filter: brightness(0.93);
+      }
+      :focus-visible {
+        outline: 3px solid #24ae88;
+        outline-offset: 3px;
+      }
+      code,
+      pre,
+      textarea {
+        font: 13px/1.6 var(--mono);
+      }
+      [hidden] {
+        display: none !important;
+      }
+      header,
+      .row,
+      .brand,
+      .tools,
+      .endpoint,
+      .caption,
+      .pair {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        height: 68px;
+        padding: 0 26px;
+        background: white;
+        border-bottom: 1px solid var(--line);
+        gap: 22px;
+      }
+      .brand {
+        font-size: 21px;
+        font-weight: 750;
+        letter-spacing: -0.7px;
+        gap: 9px;
+      }
+      .brand svg {
+        width: 32px;
+        height: 32px;
+      }
+      .brand span {
+        font-weight: 500;
+        letter-spacing: -0.25px;
+        font-size: 16px;
+        color: var(--muted);
+        padding-left: 12px;
+        border-left: 1px solid var(--line);
+        margin-left: 4px;
+      }
+      .tools {
+        margin-left: auto;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .tools a,
+      select {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 7px 12px;
+        white-space: nowrap;
+      }
+      select {
+        max-width: 31vw;
+        text-overflow: ellipsis;
+      }
+      #layout {
+        display: grid;
+        grid-template-columns: clamp(245px, 21vw, 322px) 1fr;
+        max-width: 1820px;
+        margin: auto;
+      }
+      aside {
+        background: #f7f9f7;
+        border-right: 1px solid var(--line);
+        padding: 24px 16px;
+        position: sticky;
+        top: 68px;
+        height: calc(100dvh - 68px);
+        overflow: auto;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: white;
+        padding: 9px 11px;
+        border: 1px solid #cfdad4;
+        border-radius: 8px;
+        color: var(--muted);
+      }
+      .search input {
+        width: 100%;
+        border: 0;
+        outline: none;
+        font-size: 14px;
+      }
+      .search:focus-within {
+        border-color: var(--green);
+      }
+      kbd {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 5px;
+        font: 13px/20px var(--mono);
+      }
+      .caption {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 1.25px;
+        text-transform: uppercase;
+        color: var(--muted);
+        margin: 26px 8px 8px;
+        overflow-wrap: anywhere;
+        justify-content: space-between;
+      }
+      .endpoint {
+        border-radius: 7px;
+        font-size: 13px;
+        padding: 9px 8px;
+        gap: 8px;
+        overflow-wrap: anywhere;
+        margin: 2px 0;
+      }
+      .endpoint:hover {
+        background: #ebf0ec;
+        text-decoration: none;
+      }
+      .endpoint[aria-current] {
+        background: #dcefe6;
+        color: #00553f;
+        font-weight: 650;
+      }
+      .endpoint .verb {
+        min-width: 49px;
+        text-align: center;
+        background: none;
+        padding: 0;
+        font-size: 10px;
+      }
+      .verb {
+        font: 750 12px/1.7 var(--mono);
+        letter-spacing: 0.25px;
+        border-radius: 5px;
+        padding: 3px 9px;
+        color: #076847;
+        background: #dcf6e8;
+      }
+      .post {
+        color: #1e5ab4;
+        background: #e7f0ff;
+      }
+      .delete {
+        color: #b13936;
+        background: #ffedeb;
+      }
+      .patch,
+      .put {
+        color: #995500;
+        background: #fff0d4;
+      }
+      .options,
+      .head {
+        color: #7741a0;
+        background: #f4eaff;
+      }
+      main {
+        padding: 38px clamp(22px, 3.3vw, 64px) 64px;
+        overflow-wrap: anywhere;
+      }
+      .crumb {
+        font-size: 13px;
+        font-weight: 550;
+        color: var(--muted);
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+      }
+      .crumb span {
+        color: var(--green);
+      }
+      .crumb small {
+        font: 12px var(--mono);
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        padding: 3px 7px;
+      }
+      h1 {
+        font-size: clamp(26px, 2.4vw, 40px);
+        line-height: 1.18;
+        letter-spacing: -1.1px;
+      }
+      h2 {
+        font-size: 19px;
+        letter-spacing: -0.5px;
+        margin: 32px 0 12px;
+      }
+      p {
+        color: var(--muted);
+        margin: 12px 0;
+        white-space: pre-wrap;
+      }
+      #route {
+        margin: 20px 0 10px;
+        flex-wrap: wrap;
+      }
+      #route code {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: minmax(0, 1.14fr) minmax(330px, 1fr);
+        gap: clamp(24px, 3vw, 56px);
+        align-items: start;
+      }
+      .field {
+        padding: 14px 0;
+        border-top: 1px solid var(--line);
+      }
+      .field .row {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .field code {
+        font-weight: 650;
+      }
+      .field p,
+      .hint {
+        font-size: 13px;
+        margin: 5px 0;
+      }
+      .type,
+      .example {
+        font: 12px/1.6 var(--mono);
+        color: var(--green);
+        background: #edf6f1;
+        border-radius: 5px;
+        padding: 2px 6px;
+      }
+      .example {
+        display: inline-block;
+        margin-top: 6px;
+        max-width: 100%;
+        white-space: pre-wrap;
+      }
+      .required {
+        font-size: 12px;
+        color: #ad4229;
+      }
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .nested {
+        margin: 8px 0 0 4px;
+        padding-left: 14px;
+        border-left: 2px solid #d5e7db;
+      }
+      summary {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--green);
+        padding: 8px 0;
+      }
+      .reply {
+        border-top: 1px solid var(--line);
+      }
+      .reply > summary {
+        font-size: 14px;
+        color: var(--ink);
+        padding: 14px 0;
+      }
+      .reply b {
+        margin: 0 10px;
+        color: var(--green);
+        font-family: var(--mono);
+      }
+      .reply .bad {
+        color: #b4392b;
+      }
+      .panel {
+        background: #142724;
+        color: #f4faf6;
+        border-radius: 15px;
+        margin-top: 32px;
+        overflow: hidden;
+        box-shadow: 0 6px 16px #132e230c;
+      }
+      .panel > * {
+        padding: 18px 20px;
+      }
+      .panel .row {
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+      .panel h2 {
+        margin: 0;
+        color: #fff;
+        font-size: 16px;
+      }
+      .panel .row:first-child {
+        border-bottom: 1px solid #38504c;
+      }
+      .panel .muted,
+      .panel p,
+      .panel summary {
+        color: #b7cfc8;
+      }
+      .panel button {
+        font-size: 13px;
+        border: 1px solid #47625a;
+        border-radius: 7px;
+        padding: 6px 10px;
+      }
+      .panel button:hover {
+        background: #28443d;
+      }
+      .panel label {
+        display: block;
+        font-size: 13px;
+        font-weight: 550;
+        margin: 14px 0;
+      }
+      .panel select {
+        background: #0e1e1c;
+        max-width: 100%;
+        width: 100%;
+        margin-top: 5px;
+        border-color: #486059;
+      }
+      .panel input,
+      .panel textarea {
+        margin-top: 5px;
+        width: 100%;
+        border: 1px solid #486059;
+        background: #0e1e1c;
+        border-radius: 7px;
+        padding: 9px 11px;
+        color: #e5fff3;
+        font: 13px/1.5 var(--mono);
+      }
+      .panel textarea {
+        resize: vertical;
+        min-height: 145px;
+      }
+      .panel input::placeholder {
+        color: #94ada6;
+      }
+      .panel .send {
+        width: 100%;
+        background: #a7f2ce;
+        color: #0a372b;
+        font-weight: 700;
+        font-size: 14px;
+        border: none;
+        padding: 11px;
+        margin-top: 14px;
+      }
+      .panel .send:hover {
+        background: #8eecc0;
+      }
+      .panel pre {
+        overflow: auto;
+        max-height: 420px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        color: #b1f1d6;
+      }
+      .output {
+        background: #0e1e1c;
+        border-top: 1px solid #38504c;
+      }
+      .output strong {
+        display: block;
+        font: 600 13px var(--mono);
+        margin-bottom: 12px;
+        color: #b1f1d6;
+      }
+      .output strong.error {
+        color: #ffb6a2;
+      }
+      #menu {
+        display: none;
+      }
+      .empty {
+        padding: 24px 10px;
+        color: var(--muted);
+      }
+      #state {
+        max-width: 60ch;
+      }
+      .link {
+        color: var(--green);
+        font-size: 13px;
+        font-weight: 600;
+      }
+      @media (max-width: 1100px) {
+        .columns {
+          display: block;
+        }
+        .panel {
+          max-width: 700px;
+        }
+      }
+      @media (max-width: 760px) {
+        header {
+          height: 58px;
+          padding: 0 14px;
+          gap: 8px;
+        }
+        .brand span,
+        kbd {
+          display: none;
+        }
+        .tools {
+          gap: 6px;
+        }
+        .tools a,
+        select {
+          font-size: 12px;
+          padding: 6px;
+        }
+        #layout {
+          display: block;
+        }
+        main {
+          padding: 24px 18px 54px;
+        }
+        #menu {
+          display: block;
+          font-size: 20px;
+          padding: 4px;
+        }
+        aside {
+          display: none;
+          position: fixed;
+          inset: 58px 0 0 0;
+          height: auto;
+          z-index: 4;
+          border: none;
+        }
+        aside.open {
+          display: block;
+        }
+        .panel > * {
+          padding: 16px;
+        }
+        .crumb {
+          gap: 7px;
+        }
+        .brand {
+          gap: 6px;
+          font-size: 18px;
+        }
+        .brand svg {
+          width: 25px;
+        }
+        select {
+          max-width: 35vw;
+        }
+      }
+    </style>
+  </head>
+  <body data-sources="SOURCES_JSON">
+    <header>
+      <button id="menu" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="false">
+        ☰
+      </button>
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="9" fill="#00694e" />
+          <path
+            d="M22 9H12a3.5 3.5 0 0 0 0 7h8a3.5 3.5 0 0 1 0 7H10"
+            fill="none"
+            stroke="#bcf8d7"
+            stroke-width="3.4"
+            stroke-linecap="round"
+          /></svg
+        >Soli <span>API reference</span>
+      </div>
+      <div class="tools">
+        <select id="documents" aria-label="API document"></select
+        ><a id="raw" target="_blank" rel="noopener">JSON ↗</a>
+      </div>
+    </header>
+    <div id="layout">
+      <aside id="sidebar">
+        <label class="search"
+          ><svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="8" r="6" />
+            <path d="m13 13 5 5" /></svg
+          ><input
+            type="search"
+            id="search"
+            placeholder="Search endpoints"
+            aria-label="Search endpoints"
+          /><kbd>/</kbd></label
+        >
+        <nav id="nav" aria-label="Endpoints"></nav>
+      </aside>
+      <main id="main"><p id="state" role="status">Loading API reference…</p></main>
+    </div>
+    <script>
+      'use strict';
+      const byId = (id) => document.getElementById(id);
+      const sources = JSON.parse(document.body.dataset.sources);
+      const picker = byId('documents'),
+        search = byId('search'),
+        nav = byId('nav'),
+        main = byId('main');
+      const verbs = ['get', 'post', 'patch', 'put', 'delete', 'options', 'head'];
+      let activeIndex,
+        spec,
+        routes = [],
+        selected,
+        loading,
+        request;
+      function node(tag, cls, text) {
+        const item = document.createElement(tag);
+        if (cls) item.className = cls;
+        if (text !== undefined) item.textContent = text;
+        return item;
+      }
+      const row = (...items) => {
+        const div = node('div', 'row');
+        div.append(...items);
+        return div;
+      };
+      const badge = (method) => node('span', 'verb ' + method, method.toUpperCase());
+      const hint = (text) => node('p', 'hint', text);
+      const json = (value) => JSON.stringify(value, null, 2);
+      const schemaOf = (payload) => payload?.content?.['application/json']?.schema;
+      function sameOrigin(path) {
+        const url = new URL(path, location.origin);
+        if (url.origin !== location.origin || url.username || url.password)
+          throw Error('Only same-origin URLs are supported.');
+        return url;
+      }
+      function toggle(open) {
+        byId('sidebar').classList.toggle('open', open);
+        byId('menu').setAttribute('aria-expanded', open);
+      }
+      byId('menu').onclick = () => toggle(!byId('sidebar').classList.contains('open'));
+      document.onkeydown = (e) => {
+        if (e.key === 'Escape') toggle(false);
+        if (
+          e.key === '/' &&
+          !e.altKey &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.target.matches('input,textarea,select')
+        ) {
+          e.preventDefault();
+          toggle(true);
+          search.focus();
+          search.select();
+        }
+      };
+      function drawNav() {
+        nav.replaceChildren();
+        const term = search.value.toLowerCase().trim();
+        const groups = new Map();
+        for (const route of routes) {
+          if (!route.search.includes(term)) continue;
+          if (!groups.has(route.tag)) groups.set(route.tag, []);
+          groups.get(route.tag).push(route);
+        }
+        for (const [tag, items] of groups) {
+          const heading = node('h3', 'caption', tag);
+          heading.append(node('span', '', items.length));
+          nav.append(heading);
+          for (const item of items) {
+            const link = node('a', 'endpoint');
+            link.href = item.hash;
+            link.title = item.op.summary || item.path;
+            link.append(badge(item.method), node('span', '', item.path));
+            if (item === selected) link.setAttribute('aria-current', 'page');
+            link.onclick = () => toggle(false);
+            nav.append(link);
+          }
+        }
+        if (!groups.size) nav.append(node('p', 'empty', term ? 'No matching endpoints.' : 'No endpoints.'));
+      }
+      search.oninput = drawNav;
+      search.onkeydown = (e) => {
+        if (e.key === 'Enter') nav.querySelector('a')?.click();
+      };
+      function resolve(s) {
+        if (!s?.$ref) return s || {};
+        const name = s.$ref.split('/').pop();
+        const schemas = spec.components?.schemas || {};
+        return Object.hasOwn(schemas, name) ? schemas[name] : {};
+      }
+      function typeName(s) {
+        if (!s) return 'any';
+        if (s.$ref) return s.$ref.split('/').pop();
+        if (s.anyOf) return s.anyOf.map(typeName).join(' | ');
+        if (Array.isArray(s.type)) return s.type.map((type) => typeName({ ...s, type })).join(' | ');
+        if (s.type === 'array') return 'Array<' + typeName(s.items) + '>';
+        if (s.type === 'object' && s.additionalProperties)
+          return 'Map<string, ' + typeName(s.additionalProperties) + '>';
+        return s.type || 'any';
+      }
+      function fieldsOf(s) {
+        const shape = resolve(s);
+        if (shape.anyOf) return fieldsOf(shape.anyOf[0]);
+        if (shape.items) return fieldsOf(shape.items);
+        if (shape.additionalProperties && !shape.properties) return fieldsOf(shape.additionalProperties);
+        return shape;
+      }
+      function field(name, s, required, description, location) {
+        const box = node('div', 'field');
+        const label = row(node('code', '', name), node('span', 'type', typeName(s)));
+        if (location) label.append(node('span', 'muted', location));
+        if (required) label.append(node('span', 'required', 'required'));
+        box.append(label);
+        if (description || s.description) box.append(hint(description || s.description));
+        if (s.examples?.length) box.append(node('code', 'example', 'Example: ' + json(s.examples[0])));
+        const shape = fieldsOf(s);
+        if (shape.properties && Object.keys(shape.properties).length) {
+          const details = node('details');
+          details.append(node('summary', '', 'Fields'));
+          details.ontoggle = () => {
+            if (details.open && details.childElementCount === 1) details.append(fields(shape, 'nested'));
+          };
+          box.append(details);
+        }
+        return box;
+      }
+      function fields(shape, cls) {
+        const box = node('div', cls);
+        for (const [name, s] of Object.entries(shape.properties || {}))
+          box.append(field(name, s, shape.required?.includes(name)));
+        return box;
+      }
+      function schemaBlock(s) {
+        const box = node('div');
+        box.append(node('code', 'type', typeName(s)), fields(fieldsOf(s)));
+        return box;
+      }
+      // Cyclic references are expandable on demand, but example creation is bounded.
+      function sample(s, seen = new Set(), budget = { left: 100 }) {
+        if (!s || budget.left-- <= 0 || seen.size > 8) return null;
+        if (s.examples?.length) return s.examples[0];
+        if (s.$ref) {
+          if (seen.has(s.$ref)) return null;
+          return sample(resolve(s), new Set([...seen, s.$ref]), budget);
+        }
+        if (s.anyOf) return sample(s.anyOf[0], seen, budget);
+        switch (Array.isArray(s.type) ? s.type[0] : s.type) {
+          case 'object':
+            return Object.fromEntries(
+              Object.entries(s.properties || {})
+                .filter(([, v]) => !v.$ref || !seen.has(v.$ref))
+                .map(([k, v]) => [k, sample(v, seen, budget)]),
+            );
+          case 'array':
+            return s.items ? [sample(s.items, seen, budget)] : [];
+          case 'integer':
+          case 'number':
+            return 0;
+          case 'boolean':
+            return false;
+          case 'string':
+            return '';
+          default:
+            return null;
+        }
+      }
+      function describe(op) {
+        const doc = node('article');
+        if (op.parameters?.length) {
+          doc.append(node('h2', '', 'Parameters'));
+          for (const p of op.parameters)
+            doc.append(field(p.name, p.schema || {}, p.required, p.description, p.in));
+        }
+        if (op.requestBody) {
+          doc.append(node('h2', '', 'Request body'));
+          if (op.requestBody.description) doc.append(hint(op.requestBody.description));
+          const s = schemaOf(op.requestBody);
+          if (s) doc.append(schemaBlock(s));
+        }
+        doc.append(node('h2', '', 'Responses'));
+        for (const [code, r] of Object.entries(op.responses || {})) {
+          const section = node('details', 'reply');
+          const summary = node('summary');
+          summary.append(node('b', code.startsWith('2') ? '' : 'bad', code), r.description || 'Response');
+          section.append(summary);
+          const media = r.content?.['application/json'];
+          if (media?.schema) section.append(schemaBlock(media.schema));
+          if (media?.example !== undefined) section.append(node('pre', 'example', json(media.example)));
+          if (!media) section.append(hint('No JSON schema declared.'));
+          section.open = !doc.querySelector('.reply');
+          doc.append(section);
+        }
+        return doc;
+      }
+      function input(parent, name, placeholder, required = false, kind = 'text') {
+        const label = node('label', '', name + (required ? ' *' : ''));
+        const el = node('input');
+        el.type = kind;
+        el.placeholder = placeholder;
+        el.required = required;
+        el.autocomplete = 'off';
+        label.append(el);
+        parent.append(label);
+        return el;
+      }
+      function consoleFor({ method, path, op }) {
+        const panel = node('section', 'panel');
+        const copy = node('button', '', 'Copy cURL');
+        copy.type = 'button';
+        panel.append(row(node('h2', '', 'Try request'), copy));
+        const form = node('form');
+        const urlText = node('code', '', method.toUpperCase() + ' ' + path);
+        form.append(urlText);
+        const server = node('select');
+        server.add(new Option(location.origin, location.origin));
+        for (const entry of spec.servers || []) {
+          try {
+            const url = sameOrigin(entry.url);
+            const base = url.origin + url.pathname.replace(/\/$/, '');
+            if (base !== location.origin) server.add(new Option(entry.description || base, base));
+          } catch {
+            /* Other origins are listed in API details only. */
+          }
+        }
+        if (server.options.length > 1) {
+          const label = node('label', '', 'Server');
+          label.append(server);
+          form.append(label);
+        } else form.append(hint(location.origin));
+        const params = (op.parameters || []).map((p) => [
+          p,
+          input(
+            form,
+            p.name + ' · ' + p.in,
+            typeName(p.schema),
+            p.required,
+            p.in === 'header' ? 'password' : 'text',
+          ),
+        ]);
+        const auth = node('details');
+        auth.append(node('summary', '', 'Authorization'));
+        const token = input(auth, 'Bearer token', 'Optional', false, 'password');
+        auth.append(
+          hint(
+            'Copied cURL commands mask authorization and custom header values. Check the URL and body before sharing.',
+          ),
+        );
+        form.append(auth);
+        let body;
+        if (op.requestBody && !['get', 'head'].includes(method)) {
+          const label = node('label', '', 'JSON body');
+          body = node('textarea');
+          body.spellcheck = false;
+          body.required = !!op.requestBody.required;
+          const media = op.requestBody.content?.['application/json'];
+          body.value = json(media?.example ?? sample(media?.schema) ?? {});
+          label.append(body);
+          form.append(label);
+        }
+        const send = node('button', 'send', 'Send request →');
+        form.append(send);
+        panel.append(form);
+        const output = node('div', 'output');
+        output.hidden = true;
+        output.setAttribute('role', 'status');
+        panel.append(output);
+        function show(title, text, error = false) {
+          output.hidden = false;
+          output.replaceChildren(node('strong', error ? 'error' : '', title), node('pre', '', text));
+        }
+        function prepare() {
+          let target = path;
+          const headers = new Headers({ Accept: 'application/json' }),
+            query = new URLSearchParams();
+          for (const [p, el] of params) {
+            if (!el.value) continue;
+            if (p.in === 'path') {
+              if (el.value === '.' || el.value === '..') throw Error('Invalid path segment');
+              target = target.replaceAll('{' + p.name + '}', encodeURIComponent(el.value));
+            }
+            if (p.in === 'query') query.set(p.name, el.value);
+            if (p.in === 'header') headers.set(p.name, el.value);
+          }
+          const url = sameOrigin(server.value + target);
+          url.search = query.toString();
+          if (token.value) headers.set('Authorization', 'Bearer ' + token.value);
+          const data = body?.value.trim();
+          if (data) {
+            JSON.parse(data);
+            headers.set('Content-Type', 'application/json');
+          }
+          return [
+            url,
+            {
+              method: method.toUpperCase(),
+              headers,
+              body: data || undefined,
+              credentials: 'same-origin',
+              redirect: 'error',
+            },
+          ];
+        }
+        copy.onclick = async () => {
+          if (!form.reportValidity()) return;
+          try {
+            const [url, opts] = prepare();
+            const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
+            const parts = ['curl', '-X', opts.method, quote(url.href)];
+            for (const [key, value] of opts.headers) {
+              const safe = key === 'accept' || key === 'content-type' ? value : '<redacted>';
+              parts.push('-H', quote(key + ': ' + safe));
+            }
+            if (opts.body) parts.push('--data-raw', quote(opts.body));
+            await navigator.clipboard.writeText(parts.join(' '));
+            copy.textContent = 'Copied ✓';
+            setTimeout(() => (copy.textContent = 'Copy cURL'), 1800);
+          } catch (e) {
+            show('Could not copy', e.message, true);
+          }
+        };
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          if (request) {
+            request.abort();
+            return;
+          }
+          const controller = new AbortController();
+          try {
+            const [url, opts] = prepare();
+            if (
+              !['get', 'head', 'options'].includes(method) &&
+              !confirm(opts.method + ' ' + url.pathname + ' may change data. Send this request?')
+            )
+              return;
+            request = controller;
+            send.textContent = 'Cancel request';
+            output.hidden = true;
+            const start = performance.now();
+            const response = await fetch(url, { ...opts, signal: controller.signal });
+            let text = await response.text();
+            try {
+              text = json(JSON.parse(text));
+            } catch {}
+            show(
+              response.status +
+                ' ' +
+                response.statusText +
+                ' · ' +
+                Math.round(performance.now() - start) +
+                ' ms',
+              text || 'Empty response',
+              !response.ok,
+            );
+          } catch (e) {
+            show(e.name === 'AbortError' ? 'Cancelled' : 'Request failed', e.message, true);
+          } finally {
+            if (request === controller) request = null;
+            send.textContent = 'Send request →';
+          }
+        };
+        return panel;
+      }
+      function render() {
+        request?.abort();
+        request = null;
+        selected = routes.find((item) => item.hash === location.hash) || routes[0];
+        drawNav();
+        main.replaceChildren();
+        if (!selected) {
+          main.append(node('h1', '', spec.info.title), node('p', '', 'No endpoints in this document.'));
+          return;
+        }
+        const { method, path, tag, op } = selected;
+        const crumb = row(node('span', '', spec.info.title), node('small', '', spec.info.version), '/', tag);
+        crumb.classList.add('crumb');
+        const route = row(badge(method), node('code', '', path));
+        route.id = 'route';
+        if (op.deprecated) route.append(node('span', 'required', 'Deprecated'));
+        const anchor = node('a', 'link', 'Link ↗');
+        anchor.href = selected.hash;
+        route.append(anchor);
+        main.append(crumb, node('h1', '', op.summary || op.operationId), route);
+        if (op.description) main.append(node('p', '', op.description));
+        if (spec.info.description || spec.servers?.length) {
+          const details = node('details');
+          details.append(node('summary', '', 'API details'));
+          if (spec.info.description) details.append(node('p', '', spec.info.description));
+          for (const server of spec.servers || [])
+            details.append(hint([server.description, server.url].filter(Boolean).join(' · ')));
+          main.append(details);
+        }
+        const columns = node('div', 'columns');
+        columns.append(describe(op), consoleFor(selected));
+        main.append(columns);
+        window.scrollTo(0, 0);
+      }
+      function sourceIndex() {
+        const index = sources.findIndex((s) =>
+          location.hash.startsWith('#' + encodeURIComponent(s.url) + '/'),
+        );
+        return index < 0 ? 0 : index;
+      }
+      async function load(index) {
+        loading?.abort();
+        request?.abort();
+        request = null;
+        const controller = (loading = new AbortController());
+        const source = sources[index];
+        activeIndex = index;
+        picker.selectedIndex = index;
+        search.value = '';
+        routes = [];
+        spec = null;
+        nav.replaceChildren();
+        main.replaceChildren(node('p', '', 'Loading API reference…'));
+        try {
+          const url = sameOrigin(source.url);
+          byId('raw').href = url.href;
+          const res = await fetch(url, { signal: controller.signal, redirect: 'error' });
+          if (!res.ok) throw Error('HTTP ' + res.status);
+          const data = await res.json();
+          if (controller.signal.aborted) return;
+          if (!data.info || !data.paths) throw Error('Invalid OpenAPI document.');
+          spec = data;
+          document.title = spec.info.title + ' · Soli API';
+          for (const [path, methods] of Object.entries(spec.paths)) {
+            for (const method of verbs) {
+              const op = methods[method];
+              if (!op) continue;
+              const tag = op.tags?.[0]?.replace(/^\//, '') || 'General';
+              const hash =
+                '#' + encodeURIComponent(source.url) + '/' + method + '/' + encodeURIComponent(path);
+              routes.push({
+                path,
+                method,
+                op,
+                tag,
+                hash,
+                search: [path, method, tag, op.summary, op.operationId, op.description]
+                  .join(' ')
+                  .toLowerCase(),
+              });
+            }
+          }
+          render();
+        } catch (e) {
+          if (controller.signal.aborted) return;
+          const retry = node('button', 'link', 'Retry');
+          retry.onclick = () => load(index);
+          main.replaceChildren(node('h1', '', 'Could not load this API'), node('p', '', e.message), retry);
+        }
+      }
+      sources.forEach((source) => picker.add(new Option(source.title, source.url)));
+      picker.hidden = sources.length === 1;
+      picker.onchange = () => {
+        toggle(false);
+        location.hash = encodeURIComponent(sources[picker.selectedIndex].url) + '/';
+      };
+      window.onhashchange = () => {
+        const index = sourceIndex();
+        if (!spec || index !== activeIndex) load(index);
+        else render();
+      };
+      load(sourceIndex());
+    </script>
+  </body>
+</html>

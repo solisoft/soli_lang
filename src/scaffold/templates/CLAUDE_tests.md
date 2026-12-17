@@ -287,6 +287,12 @@ assert_raises("fragment") do ... end  # the block must raise; returns the messag
 # Request specs — assert on the queries the endpoint ran (see below)
 assert_no_n_plus_one(response)     # fails if an AQL template fired in a loop
 assert_query_count(response, n)    # exactly n queries
+assert_query_count_under(response, 15) # strictly fewer than 15
+assert_documents_loaded_under(response, 200) # returned rows, including raw queries
+assert_documents_instantiated_under(response, 100) # hydrated ORM instances
+assert_documents_scanned_under(response, 1000) # requires engine statistics
+assert_db_bytes_under(response, 500000) # HTTP cursor bodies with SOLI_DB_DRIVER=0
+assert_db_time_under(response, 100) # milliseconds
 assert_max_queries(response, n)    # at most n queries
 ```
 

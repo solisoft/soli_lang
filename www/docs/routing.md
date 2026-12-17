@@ -341,7 +341,7 @@ objects, one per route — stable input for scripts and coding agents.
 
 ## OpenAPI (`SOLI_OPENAPI`)
 
-The server exposes an [OpenAPI 3](https://spec.openapis.org/oas/v3.1.0) spec generated from your routes, plus a [Scalar](https://scalar.com) API-reference UI over it. Under `--dev` they are on with nothing to configure; in production set `SOLI_OPENAPI=1`:
+The server exposes an [OpenAPI 3](https://spec.openapis.org/oas/v3.1.0) spec generated from your routes, plus the built-in Soli API reference over it. Under `--dev` they are on with nothing to configure; in production set `SOLI_OPENAPI=1`:
 
 ```bash
 soli serve . --dev                   # on by default; the dev bar's tools panel links it
@@ -379,7 +379,7 @@ openapi("v1", {"title": "API v1", "public": true}, -> {
 Once an app declares one, routes outside every document are left out. See
 [OpenAPI & API Reference → Several documents](openapi.md#several-documents).
 
-Outside `--dev` the endpoints are **opt-in** (404 unless `SOLI_OPENAPI` is set) and, once enabled, are served in every environment — production included, like `/_metrics`. The `/openapi` UI loads Scalar from a CDN, so that page needs network access in the browser (the raw `/openapi.json` does not). The full guide — what each field means, generating TypeScript types, a CI route-change check, and why the endpoints bypass middleware — is [OpenAPI & API Reference](openapi.md).
+Outside `--dev` the endpoints are **opt-in** (404 unless `SOLI_OPENAPI` is set) and, once enabled, are served in every environment — production included, like `/_metrics`. The UI ships with Soli and makes no CDN requests. The full guide — what each field means, generating TypeScript types, a CI route-change check, and why the endpoints bypass middleware — is [OpenAPI & API Reference](openapi.md).
 
 ## Best Practices
 

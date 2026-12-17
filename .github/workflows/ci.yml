@@ -202,6 +202,11 @@ jobs:
           scripts/test_floor.sh specs /tmp/specs.log
           bash scripts/ci/test_restricted_specs.sh target/debug/soli
 
+      - name: Request budgets and SoliDB cursor statistics
+        run: |
+          python3 -B scripts/test_request_performance.py target/debug/soli
+          PATH="/tmp/solidb:$PATH" python3 -B scripts/bench_request_performance.py target/debug/soli --check
+
       - name: Commit recovery across SoliDB restarts
         run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_transaction_recovery.py target/debug/soli
 

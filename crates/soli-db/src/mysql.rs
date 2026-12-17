@@ -465,10 +465,11 @@ fn get_on(conn: &mut MyConn, table: &str, key: &str) -> Result<Option<serde_json
     // Traced here rather than in `get`: this is the per-key lookup a loop turns
     // into an N+1, and write paths read back through it too.
     let key_bind = [SqlBind::Text(key.to_string())];
-    let _trace = super::trace::start(&sql, &key_bind);
+    let mut trace = super::trace::start(&sql, &key_bind);
     let row: Option<String> = conn
         .exec_first(&sql, (key,))
         .map_err(|e| my_error("mysql get", &e))?;
+    trace.returned(usize::from(row.is_some()));
     match row {
         Some(s) => serde_json::from_str(&s)
             .map(Some)
@@ -755,7 +756,7 @@ pub fn select(q: &ListQuery) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_d(Dialect::Mysql, q)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -766,7 +767,7 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_by_keys_d(Dialect::Mysql, table, keys)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -781,7 +782,7 @@ pub fn select_json_text_in(
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_json_text_in_d(Dialect::Mysql, table, field, values)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -792,7 +793,7 @@ pub fn group_by(
 ) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_group_by_d(Dialect::Mysql, q, group_fields, aggs)?;
-        let _trace = super::trace::start(&compiled.sql, &compiled.params);
+        let mut trace = super::trace::start(&compiled.sql, &compiled.params);
         // Build expected column order: group fields then agg aliases (or "n").
         let mut col_names: Vec<String> = group_fields.to_vec();
         if aggs.is_empty() {
@@ -822,6 +823,7 @@ pub fn group_by(
                 }
                 out.push(serde_json::Value::Object(map));
             }
+            trace.returned(out.len());
             Ok(out)
         })
     })
@@ -859,12 +861,13 @@ pub fn count(q: &ListQuery) -> Result<i64, String> {
         || 0,
         || {
             let compiled = compile_count_d(Dialect::Mysql, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
                 let params = to_mysql_params(&compiled.params);
                 let n: Option<i64> = conn
                     .exec_first(&compiled.sql, params)
                     .map_err(|e| my_error("mysql count", &e))?;
+                trace.returned(1);
                 Ok(n.unwrap_or(0))
             })
         },
@@ -879,12 +882,13 @@ pub fn exists(q: &ListQuery) -> Result<bool, String> {
         || false,
         || {
             let compiled = compile_exists_d(Dialect::Mysql, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|conn| {
                 let params = to_mysql_params(&compiled.params);
                 let row: Option<i64> = conn
                     .exec_first(&compiled.sql, params)
                     .map_err(|e| my_error("mysql exists", &e))?;
+                trace.returned(usize::from(row.is_some()));
                 Ok(row.is_some())
             })
         },
@@ -901,7 +905,8 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
             if matches!(func, SqlAgg::Min | SqlAgg::Max) {
                 let compiled = compile_extreme_d(Dialect::Mysql, q, func, field)?;
                 let _trace = super::trace::start(&compiled.sql, &compiled.params);
-                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                return Ok(_trace
+                    .rows(query_docs(&compiled.sql, &compiled.params))?
                     .into_iter()
                     .next()
                     .unwrap_or(serde_json::Value::Null));

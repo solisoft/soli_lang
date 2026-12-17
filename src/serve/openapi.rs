@@ -1,7 +1,7 @@
 //! OpenAPI 3 generator.
 //!
 //! `GET /openapi.json` returns a spec built from the app's registered routes;
-//! `GET /openapi` serves a Scalar API-reference UI over it. Both are on under
+//! `GET /openapi` serves the built-in Soli API reference over it. Both are on under
 //! `--dev` and off otherwise, so a production route table isn't exposed unless
 //! the app opts in with `SOLI_OPENAPI=1` — then they're available in
 //! production too, like `/_metrics`. An explicit `SOLI_OPENAPI=0` turns them
@@ -424,50 +424,41 @@ pub fn generate_spec_json() -> String {
     serde_json::to_string_pretty(&generate_spec()).unwrap_or_else(|_| "{}".to_string())
 }
 
-/// A self-hosting Scalar API-reference page pointed at `/openapi.json`. Scalar
-/// loads from a CDN, so this needs network access in the browser (documented).
+/// The reference and all its assets ship in the binary.
 pub fn ui_page() -> String {
-    ui_page_for("/openapi.json", "API Reference")
+    ui_page_for("/openapi.json", &spec_title())
 }
 
-/// A Scalar page over one spec URL.
 pub fn ui_page_for(spec_url: &str, title: &str) -> String {
-    format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-<title>{}</title></head><body>\
-<script id=\"api-reference\" data-url=\"{}\"></script>\
-<script src=\"https://cdn.jsdelivr.net/npm/@scalar/api-reference\"></script>\
-</body></html>",
-        html_escape(title),
-        html_escape(spec_url)
-    )
+    reference(title, serde_json::json!([{"title":title,"url":spec_url}]))
 }
 
-/// A Scalar page offering several documents, with Scalar's document
-/// selector: one source per document, its title and its spec URL.
+/// Only documents visible to this request reach the document picker.
 pub fn ui_page_for_documents(docs: &[std::sync::Arc<OpenApiDoc>]) -> String {
-    let sources: Vec<serde_json::Value> = docs
+    let sources: Vec<_> = docs
         .iter()
-        .map(|d| {
+        .map(|doc| {
             serde_json::json!({
-                "title": d.title,
-                "slug": d.name,
-                "url": format!("/openapi/{}.json", d.name),
+                "title":doc.title,"url":format!("/openapi/{}.json",doc.name)
             })
         })
         .collect();
-    // Inside <script>: no `</` may survive, or a title could close the tag.
-    let config = serde_json::json!({ "sources": sources })
-        .to_string()
-        .replace("</", "<\\/");
+    reference("API Reference", serde_json::Value::Array(sources))
+}
+
+fn reference(title: &str, sources: serde_json::Value) -> String {
+    // Replace static markers before inserting any untrusted attribute text.
+    let page = include_str!("openapi/reference.html");
+    let (head, body) = page
+        .split_once("<!--TITLE-->")
+        .expect("reference title marker");
+    let (middle, tail) = body
+        .split_once("SOURCES_JSON")
+        .expect("reference source marker");
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-<title>API Reference</title></head><body><div id=\"app\"></div>\
-<script src=\"https://cdn.jsdelivr.net/npm/@scalar/api-reference\"></script>\
-<script>Scalar.createApiReference('#app', {config})</script>\
-</body></html>"
+        "{head}{}{middle}{}{tail}",
+        html_escape(title),
+        html_escape(&sources.to_string())
     )
 }
 

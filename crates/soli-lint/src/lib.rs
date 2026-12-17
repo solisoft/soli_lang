@@ -85,6 +85,10 @@ impl Linter {
 
     pub fn lint(mut self, program: &Program) -> Vec<LintDiagnostic> {
         self.test_file = self.is_test_file();
+        if !self.test_file {
+            rules::performance::check(program, &mut self.diagnostics);
+            rules::performance::body(&program.statements, &mut self.diagnostics);
+        }
         rules::style::check_line_lengths(&self.source, &mut self.diagnostics);
         rules::docs::check_openapi_docs(
             &self.source,
@@ -197,6 +201,9 @@ pub(crate) fn check_scope(
 
 impl Linter {
     fn lint_body(&mut self, stmts: &[soli_syntax::ast::Stmt]) {
+        if !self.test_file {
+            rules::performance::body(stmts, &mut self.diagnostics);
+        }
         rules::smell::check_unreachable_code(stmts, &mut self.diagnostics);
         rules::idiom::check_manual_find_guard(stmts, &mut self.diagnostics);
         rules::reflex::check_create_guard(stmts, &mut self.diagnostics);

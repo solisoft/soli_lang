@@ -16389,6 +16389,25 @@
       ]
     },
     {
+      "title": "Request performance budgets",
+      "type": "guide",
+      "category": "Testing",
+      "path": "/docs/testing#request-performance",
+      "signature": "soli test --performance --performance-report=json",
+      "description": "Bound database work per request, inspect returned and scanned rows, and detect overfetching in CI.",
+      "keywords": [
+        "assert_query_count_under",
+        "assert_documents_loaded_under",
+        "assert_documents_instantiated_under",
+        "assert_documents_scanned_under",
+        "assert_db_bytes_under",
+        "assert_db_time_under",
+        "fail-on-overfetch",
+        "fail-on-performance-budget",
+        "performance lint"
+      ]
+    },
+    {
       "title": "Browser Testing",
       "type": "guide",
       "category": "Testing",
@@ -19270,7 +19289,7 @@
       "category": "Routing",
       "path": "/docs/development-tools/openapi",
       "signature": "GET /openapi.json \u00b7 GET /openapi",
-      "description": "An OpenAPI 3.1 spec generated from your routes at /openapi.json, and a browsable Scalar API reference (a Swagger UI alternative) at /openapi. On under --dev; opt in with SOLI_OPENAPI=1 in production.",
+      "description": "An OpenAPI 3.1 spec generated from your routes at /openapi.json, and the built-in Soli API reference (a Swagger UI alternative) at /openapi. On under --dev; opt in with SOLI_OPENAPI=1 in production.",
       "keywords": [
         "openapi",
         "swagger",
@@ -19279,7 +19298,7 @@
         "api docs",
         "api documentation",
         "api reference",
-        "scalar",
+        "Soli API reference",
         "rest api",
         "spec",
         "client generation",
@@ -19292,7 +19311,7 @@
       "category": "Configuration",
       "path": "/docs/getting-started/configuration",
       "signature": "SOLI_OPENAPI=1 \u00b7 SOLI_OPENAPI_TITLE",
-      "description": "Expose the OpenAPI (Swagger) spec and the Scalar API reference. On by default under --dev (SOLI_OPENAPI=0 turns it off); opt-in in production. SOLI_OPENAPI_TITLE sets the document title.",
+      "description": "Expose the OpenAPI (Swagger) spec and the built-in Soli API reference. On by default under --dev (SOLI_OPENAPI=0 turns it off); opt-in in production. SOLI_OPENAPI_TITLE sets the document title.",
       "keywords": [
         "openapi",
         "swagger",
@@ -19308,13 +19327,13 @@
       "category": "Development Tools",
       "path": "/docs/development-tools/openapi",
       "signature": "GET /openapi.json \u00b7 GET /openapi",
-      "description": "Guide to the OpenAPI 3.1 spec Soli generates from your routes and the Scalar reference over it: turning it on, documenting actions with doc comments (@param, @query, @body, @response), permit() body inference, TypeScript types, API clients, production exposure and limits.",
+      "description": "Guide to the OpenAPI 3.1 spec Soli generates from your routes and the built-in reference over it: turning it on, documenting actions with doc comments (@param, @query, @body, @response), permit() body inference, TypeScript types, API clients, production exposure and limits.",
       "keywords": [
         "openapi",
         "swagger",
         "swagger ui",
         "redoc",
-        "scalar",
+        "Soli API reference",
         "api reference",
         "api docs",
         "api documentation",

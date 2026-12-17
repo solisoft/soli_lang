@@ -390,6 +390,26 @@ assert_raises(\"part of the message\") do ... end, or assert_raises(fn() { ... }
         })),
     );
 
+    for (name, metric) in [
+        ("assert_query_count_under", "query_count"),
+        ("assert_documents_loaded_under", "documents_loaded"),
+        (
+            "assert_documents_instantiated_under",
+            "documents_instantiated",
+        ),
+        ("assert_documents_scanned_under", "documents_scanned"),
+        ("assert_db_bytes_under", "db_bytes"),
+        ("assert_db_time_under", "db_time_ms"),
+    ] {
+        env.define(
+            name.to_string(),
+            Value::NativeFunction(NativeFunction::new(name, Some(2), move |args| {
+                crate::performance::assert_under(args, metric).map_err(assertion_failure)?;
+                pass()
+            })),
+        );
+    }
+
     // Fails when the request that produced `res` triggered an N+1 query pattern
     // (the same AQL template fired >= 2x). Uses the exact detection behind the
     // dev-bar N+1 badge. Pass the response from get()/post()/etc.

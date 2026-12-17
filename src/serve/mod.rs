@@ -132,6 +132,7 @@ pub mod otel_jobs;
 pub use soli_metrics::otel_propagation;
 pub use soli_metrics::otel_sampler;
 mod overview;
+mod performance_panel;
 pub mod phase_log;
 mod pipeline;
 pub mod pow;
@@ -736,6 +737,9 @@ pub fn serve_folder_with_options_and_hooks(
     on_bound_port: Option<BoundPortHook>,
 ) -> Result<(), RuntimeError> {
     boot_trace("serve_folder enter");
+    if dev_mode || crate::interpreter::builtins::test_server::is_test_runner_process() {
+        crate::performance::configure(folder);
+    }
 
     // SEC-051: refuse to start with --dev + ALLOW_REMOTE unless an
     // explicit shared secret is also pinned. The /__dev/repl endpoint
@@ -6155,6 +6159,8 @@ fn handle_request(
 
     // Independent timer for the dev bar. Always on when dev_mode is on so the
     // injected bar can show server-side render time. Cheap when off.
+    let test_started =
+        crate::interpreter::builtins::test_server::is_test_runner_process().then(Instant::now);
     let dev_started = if dev_mode { Some(Instant::now()) } else { None };
 
     // OpenTelemetry: parse inbound W3C `traceparent` (if any) and mint a
@@ -6294,6 +6300,7 @@ fn handle_request(
     let finalizer = finalize::Finalizer {
         dev_mode,
         dev_started,
+        test_started,
         span_started,
         trace_ctx,
         start_time,

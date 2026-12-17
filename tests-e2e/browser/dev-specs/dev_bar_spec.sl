@@ -28,6 +28,18 @@ describe("dev bar", fn() {
         assert_text("200")
     })
 
+    test("performance opens on the captured request and closes again", fn() {
+        visit("/")
+        click("#__solidev_pb")
+        assert_eq(evaluate("document.getElementById('__solidev_performance').style.display"), "block")
+        assert_text("Hydrated")
+        assert_text("Scanned")
+        assert_text("Overfetching")
+        click("#__solidev_pb")
+        assert_eq(evaluate("document.getElementById('__solidev_performance').style.display"), "none")
+        assert_no_page_errors()
+    })
+
     test("the close button hides the bar and reveals the opener", fn() {
         visit("/")
         assert_selector("#__solidev_close")

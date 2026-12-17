@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "requests": [
+    {
+      "endpoint": "GET /scale/broad",
+      "request_time_ms": 46.493673,
+      "query_count": 1,
+      "documents_loaded": 8800,
+      "documents_returned": 8800,
+      "documents_instantiated": 8800,
+      "documents_scanned": null,
+      "db_bytes": 2745303,
+      "db_time_ms": 35.583891,
+      "n_plus_one_count": 0,
+      "overfetch_count": 1,
+      "queries": [
+        {
+          "id": 1,
+          "collection": "samples",
+          "duration_ms": 35.583891,
+          "documents_instantiated": 8800,
+          "source": "app/controllers/scaling_controller.sl:13 ScalingController#broad",
+          "documents_returned": 8800,
+          "documents_scanned": null,
+          "db_bytes": 2745303,
+          "execution_time_ms": 13.742459,
+          "cache_hit": false,
+          "warnings": [
+            {
+              "code": "excessive-results",
+              "confidence": "observed",
+              "query_id": 1
+            },
+            {
+              "code": "unbounded-query",
+              "confidence": "heuristic",
+              "query_id": 1
+            },
+            {
+              "code": "mass-hydration",
+              "confidence": "observed",
+              "query_id": 1
+            },
+            {
+              "code": "in-memory-filter",
+              "confidence": "heuristic",
+              "query_id": 1
+            }
+          ]
+        }
+      ],
+      "most_expensive_query": {
+        "id": 1,
+        "collection": "samples",
+        "duration_ms": 35.583891,
+        "documents_instantiated": 8800,
+        "source": "app/controllers/scaling_controller.sl:13 ScalingController#broad",
+        "documents_returned": 8800,
+        "documents_scanned": null,
+        "db_bytes": 2745303,
+        "execution_time_ms": 13.742459,
+        "cache_hit": false,
+        "warnings": [
+          {
+            "code": "excessive-results",
+            "confidence": "observed",
+            "query_id": 1
+          },
+          {
+            "code": "unbounded-query",
+            "confidence": "heuristic",
+            "query_id": 1
+          },
+          {
+            "code": "mass-hydration",
+            "confidence": "observed",
+            "query_id": 1
+          },
+          {
+            "code": "in-memory-filter",
+            "confidence": "heuristic",
+            "query_id": 1
+          }
+        ]
+      },
+      "slow_queries": [],
+      "performance_warnings": [
+        {
+          "code": "excessive-results",
+          "confidence": "observed",
+          "query_id": 1
+        },
+        {
+          "code": "unbounded-query",
+          "confidence": "heuristic",
+          "query_id": 1
+        },
+        {
+          "code": "mass-hydration",
+          "confidence": "observed",
+          "query_id": 1
+        },
+        {
+          "code": "in-memory-filter",
+          "confidence": "heuristic",
+          "query_id": 1
+        }
+      ],
+      "budget_violations": [
+        {
+          "metric": "documents_loaded",
+          "actual": 8800.0,
+          "budget": 88
+        }
+      ],
+      "truncated": false,
+      "slow_request": false
+    },
+    {
+      "endpoint": "GET /scale/scoped",
+      "request_time_ms": 1.000454,
+      "query_count": 1,
+      "documents_loaded": 88,
+      "documents_returned": 88,
+      "documents_instantiated": 88,
+      "documents_scanned": null,
+      "db_bytes": 27478,
+      "db_time_ms": 0.668318,
+      "n_plus_one_count": 0,
+      "overfetch_count": 0,
+      "queries": [
+        {
+          "id": 1,
+          "collection": "samples",
+          "duration_ms": 0.668318,
+          "documents_instantiated": 88,
+          "source": "app/controllers/scaling_controller.sl:19 ScalingController#scoped",
+          "documents_returned": 88,
+          "documents_scanned": null,
+          "db_bytes": 27478,
+          "execution_time_ms": 0.207775,
+          "cache_hit": false,
+          "warnings": []
+        }
+      ],
+      "most_expensive_query": {
+        "id": 1,
+        "collection": "samples",
+        "duration_ms": 0.668318,
+        "documents_instantiated": 88,
+        "source": "app/controllers/scaling_controller.sl:19 ScalingController#scoped",
+        "documents_returned": 88,
+        "documents_scanned": null,
+        "db_bytes": 27478,
+        "execution_time_ms": 0.207775,
+        "cache_hit": false,
+        "warnings": []
+      },
+      "slow_queries": [],
+      "performance_warnings": [],
+      "budget_violations": [],
+      "truncated": false,
+      "slow_request": false
+    }
+  ]
+}

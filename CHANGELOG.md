@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Request performance
+
+- **Database budgets.** Inspect returned, hydrated and scanned rows in the dev bar. Test per-route limits with `soli test --fail-on-performance-budget`, export a redacted JSON report, and use the new performance lint warnings to catch excessive reads.
+
+### API reference
+
+- **Built-in API reference.** Browse /openapi without a CDN, search endpoints, expand struct fields and test requests against the current origin. [Browsing the reference](https://soli.solisoft.net/docs/development-tools/openapi#section-browsing).
+
 ## [3.7.4] - 2026-12-16
 
 ### Component previews
@@ -2694,8 +2702,7 @@ generator again for the migration.
   (`insert/update/delete(Model)`, `session.add/delete/merge` on an instance
   of a known class, `self` in a model method). A local also gets its class
   from one row of a model query. `soli graph query` lists `writes` before
-  `reads`. On tenacy: 702 routes, 220 tables, 3,301 reads, 555 writes.
-  `EXTRACTOR_VERSION` 5.
+  `reads`. `EXTRACTOR_VERSION` 5.
 - **A Python call graph.** The Python extractor emits `calls` /
   `instantiates` with their receiver (`self.m`, `super.m`, `Class.m`, a local
   whose class is certain: typed parameter, `x = Class(…)`, `x: Class = …`,
@@ -2704,8 +2711,7 @@ generator again for the migration.
   skipping a class name two files declare. A bare Python call reaches only a
   function; `Class(…)` instantiates only a unique project class. Python (and
   C#) methods are now `defines` children of their class, not only of their
-  file. On tenacy's 2,123-file Flask backend: 18,328 `calls` and 10,366
-  `instantiates` edges, where there were none. `EXTRACTOR_VERSION` 4.
+  file. `EXTRACTOR_VERSION` 4.
 - **More static analysis in the graph.** A controller action that names no
   view gets `renders` (relation `implicit`) to `<controller>/<action>`; an
   `assigns` edge (relation `@x`) per instance variable the action sets that

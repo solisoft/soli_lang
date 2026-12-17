@@ -9,16 +9,6 @@ fn deserialize_msgpack(bytes: &[u8]) -> Result<Value, SoliDBError> {
     })
 }
 
-/// Pull the `result` array out of one cursor batch response, or an empty vec
-/// if it's missing/non-array. Used to accumulate rows while draining a
-/// paginated cursor.
-fn cursor_result_rows(response: &Value) -> Vec<Value> {
-    response
-        .get("result")
-        .and_then(|r| r.as_array())
-        .cloned()
-        .unwrap_or_default()
-}
 /// Run an async future synchronously on this thread's DB runtime.
 ///
 /// Shares one runtime (and therefore one connection pool) with every other DB
@@ -267,6 +257,17 @@ impl SoliDBClient {
         body: Option<&Value>,
         timeout: Option<std::time::Duration>,
     ) -> Result<Value, SoliDBError> {
+        self.request_sized(method, path, body, timeout)
+            .map(|(value, _)| value)
+    }
+
+    fn request_sized(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<(Value, usize), SoliDBError> {
         let url = format!("{}{}", self.base_url, path);
         let client = crate::hooks::db_http_client();
         let mut request = self.apply_auth(client.request(method.clone(), &url));
@@ -332,7 +333,7 @@ impl SoliDBClient {
                 // "operation succeeded with nothing to return" instead
                 // of getting a spurious error.
                 if status == reqwest::StatusCode::NO_CONTENT {
-                    return Ok(Value::Null);
+                    return Ok((Value::Null, 0));
                 }
                 return Err(SoliDBError::Request {
                     message: format!("Empty response for HTTP {} {}", method_clone, path_owned),
@@ -352,6 +353,7 @@ impl SoliDBClient {
                     ),
                 })
             }
+            .map(|v| (v, bytes.len()))
         })
     }
 
@@ -643,6 +645,24 @@ impl SoliDBClient {
         sdbql: &str,
         bind_vars: Option<HashMap<String, Value>>,
     ) -> Result<Vec<Value>, SoliDBError> {
+        self.query_observed(sdbql, bind_vars, |_| ())
+            .map(|(rows, _, _)| rows)
+    }
+
+    /// The callback reads only the first cursor envelope. No rows or
+    /// serialized copies have to be kept for the duration of a cursor.
+    pub fn query_observed<T>(
+        &self,
+        sdbql: &str,
+        bind_vars: Option<HashMap<String, Value>>,
+        observe: impl FnOnce(&Value) -> T,
+    ) -> Result<(Vec<Value>, T, usize), SoliDBError> {
+        fn take_rows(response: &mut Value) -> Vec<Value> {
+            match response.get_mut("result").map(Value::take) {
+                Some(Value::Array(rows)) => rows,
+                _ => Vec::new(),
+            }
+        }
         crate::hooks::mark_if_sdbql_writes(sdbql);
         let db = self.get_db()?;
         let mut payload = serde_json::json!({
@@ -652,7 +672,9 @@ impl SoliDBClient {
             payload["bindVars"] = serde_json::json!(bv);
         }
         let path = format!("/_api/database/{}/cursor", seg(db)?);
-        let response: Value = self.request(reqwest::Method::POST, &path, Some(&payload))?;
+        let (mut response, mut size) =
+            self.request_sized(reqwest::Method::POST, &path, Some(&payload), None)?;
+        let stats = observe(&response);
 
         // Drain the cursor to completion. SolidB caps each batch at `batchSize`
         // (default 1000) and, when more rows remain, returns `has_more: true`
@@ -662,7 +684,7 @@ impl SoliDBClient {
         // the tail keys, misclassify already-stored docs as new, and abort the
         // rebuild with a duplicate-`_key` INSERT. Following the cursor makes
         // `query` return the full result set for every caller.
-        let mut results = cursor_result_rows(&response);
+        let mut results = take_rows(&mut response);
         let mut has_more = response
             .get("has_more")
             .and_then(Value::as_bool)
@@ -675,19 +697,21 @@ impl SoliDBClient {
             let Some(id) = cursor_id.as_deref() else {
                 break;
             };
-            let batch = self.request(
+            let (mut batch, len) = self.request_sized(
                 reqwest::Method::PUT,
                 &format!("/_api/cursor/{}", seg(id)?),
                 None,
+                None,
             )?;
-            results.extend(cursor_result_rows(&batch));
+            size += len;
+            results.extend(take_rows(&mut batch));
             has_more = batch
                 .get("has_more")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             cursor_id = batch.get("id").and_then(Value::as_str).map(str::to_string);
         }
-        Ok(results)
+        Ok((results, stats, size))
     }
 
     pub fn explain(

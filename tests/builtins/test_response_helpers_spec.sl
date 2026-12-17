@@ -107,6 +107,23 @@ describe("query-count assertions") do
     end
   end
 
+  test("request budgets distinguish scanned, returned and instantiated volumes") do
+    response = {
+      "query_count": 1,
+      "documents_scanned": 400000,
+      "documents_loaded": 1,
+      "documents_instantiated": 0,
+      "db_bytes": 120,
+      "db_time_ms": 1.25
+    }
+    assert_query_count_under(response, 2)
+    assert_documents_scanned_under(response, 400001)
+    assert_documents_loaded_under(response, 2)
+    assert_documents_instantiated_under(response, 1)
+    assert_db_bytes_under(response, 121)
+    assert_db_time_under(response, 1.5)
+  end
+
   test("assert_max_queries enforces an upper bound") do
     assert_max_queries(5, 10)
     assert_max_queries(5, 5)

@@ -56,6 +56,7 @@ pub mod mobile;
 pub use soli_module as module;
 pub mod native;
 pub use soli_syntax::parser;
+pub mod performance;
 pub mod platform;
 pub use soli_core::redaction;
 pub use soli_core::regex_cache;

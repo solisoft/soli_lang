@@ -312,9 +312,35 @@ fn run_solidb_query(
         if let (Some(u), Some(p)) = (auth_username.as_deref(), auth_password.as_deref()) {
             client = client.with_basic_auth(u, p);
         }
-        let results = client
-            .query(&sdbql, bind_vars)
-            .map_err(|e| format!("Query failed: {}", e))?;
+        use super::model::query_log;
+        let enabled = query_log::is_enabled();
+        let log_binds = if enabled { bind_vars.clone() } else { None };
+        let started = enabled.then(web_time::Instant::now);
+        let result = client.query_observed(&sdbql, bind_vars, |json| {
+            if enabled {
+                crate::performance::Metrics::cursor(json, 0)
+            } else {
+                Default::default()
+            }
+        });
+        if let Some(started) = started {
+            let metrics = result
+                .as_ref()
+                .map(|(rows, metrics, bytes)| {
+                    let mut metrics = metrics.clone();
+                    metrics.documents_returned = Some(rows.len() as u64);
+                    metrics.db_bytes = Some(*bytes as u64);
+                    metrics
+                })
+                .unwrap_or_default();
+            query_log::measured(
+                sdbql,
+                log_binds,
+                started.elapsed().as_secs_f64() * 1000.,
+                metrics,
+            );
+        }
+        let (results, _, _) = result.map_err(|e| format!("Query failed: {e}"))?;
         Ok(serde_json::Value::Array(results))
     })
 }

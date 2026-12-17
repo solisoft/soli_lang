@@ -540,11 +540,86 @@ queries the request executed and which — if any — templates fired in a loop.
 The test server records this from the same query log that powers the dev bar's
 N+1 badge, so a spec catches the exact regressions you'd see in `--dev`.
 
-Two keys are exposed on the response hash:
+The response includes the following keys.
 
-- `response["query_count"]` — the number of AQL queries the request ran.
+- `response["query_count"]` — the number of database calls the request made.
 - `response["n_plus_one"]` — an array of `{"query": <template>, "count": <n>}`
   for every query template that fired **2 or more times** (empty when clean).
+
+### Request performance budgets
+
+A page can return twenty users after loading every user in the account. A query count alone will miss this regression. Test both the result and the amount of work with a fixture containing more than one page.
+
+```soli
+describe("Users") do
+  test("one page stays bounded") do
+    response = get("/admin/users?page=1")
+    assert_eq(res_status(response), 200)
+    assert_no_n_plus_one(response)
+    assert_query_count_under(response, 15)
+    assert_documents_loaded_under(response, 200)
+    assert_documents_instantiated_under(response, 100)
+  end
+end
+```
+
+All `_under` assertions use **strictly less than**. A configured maximum allows equality. Missing metrics are `nil` in Soli and `null` in JSON. An explicit assertion or enforced limit on a missing metric fails with an availability diagnostic. A request without database work has zero counts and bytes.
+
+| Response key | Meaning |
+| --- | --- |
+| `query_count` | Statements and direct document operations. Cursor continuation batches share one entry. |
+| `documents_loaded`, `documents_returned` | Result rows received across all batches, including raw SDBQL. A scalar aggregate is one row. |
+| `documents_instantiated` | Documents converted to ORM instances. Projections and raw rows can avoid this work. |
+| `documents_scanned` | Documents examined by the engine, when supplied. Soli never issues a second query to estimate this. |
+| `db_bytes` | Bytes of the database response bodies, including cursor envelopes, excluding headers. |
+| `db_time_ms`, `request_time_ms` | Sum of client-side database durations and server-side HTTP handling time, respectively. |
+| `queries`, `most_expensive_query`, `slow_queries` | Per-query details, the longest call and calls above the slow-query threshold. |
+| `performance_warnings`, `budget_violations` | Findings and explicit limits that could not be met or verified. |
+| `endpoint`, `truncated` | Matched route pattern without request parameters, and whether details were shortened. |
+
+For a byte budget on SoliDB, start the **test server** with `SOLI_DB_DRIVER=0` to use the HTTP transport. The current native driver returns rows without exposing frame sizes. The current cursor API may omit scan counts. An unavailable value on any statement makes that request total unavailable. Individual measured values remain visible.
+
+```soli
+# Only configure these gates on a transport that supplies the counters.
+assert_documents_scanned_under(response, 1000)
+assert_db_bytes_under(response, 500000)
+# Wall time depends on machine load. Prefer volume limits for shared CI.
+assert_db_time_under(response, 100)
+```
+
+Set budgets in `soli.toml`. Restart the server after editing them. Route overrides use the registered method and pattern. A request option takes precedence over that route for one call.
+
+```toml
+[performance]
+max_queries = 30
+max_documents_loaded = 1000
+max_documents_instantiated = 1000
+# Enable once the transport supplies these metrics
+# max_documents_scanned = 10000
+# max_db_bytes = 2000000
+# Optional time limits in milliseconds
+# max_db_time_ms = 250
+# slow_query_ms = 100
+# slow_request_ms = 500
+
+[performance.endpoints."GET /admin/users/:id"]
+max_queries = 5
+```
+
+```soli
+response = get("/admin/users/42", {"performance": {"max_queries": 7}})
+```
+
+```bash
+soli test --performance --performance-report=json
+soli test --fail-on-n1 --fail-on-overfetch --fail-on-performance-budget
+```
+
+The first command prints a summary and writes `performance-report.json` in the working directory. Its top-level fields are `schema_version` (1) and `requests` (an array). Each entry contains the performance keys above. Only request helpers such as `get` and `post` contribute. Raw statements, binds, request bodies and query strings are excluded. The test header carries up to 32 query details, 8 slow calls and 64 warnings, reduced further if needed. Totals include all calls. Check `truncated` before using query details as a complete trace.
+
+The second command enforces three independent checks. N+1 groups templates regardless of bind values. Overfetch checks large results, heavy hydration, scan amplification and suspected in-memory filtering, sorting or pagination. Budget enforcement checks the limits you set. These checks are opt-in. Time thresholds of 100 ms per query and 500 ms per request provide warnings by default. They become budgets only when configured.
+
+In `soli serve --dev`, open **Performance** in the dev bar or inspect a captured request. The panel links available application sources to VS Code, colors exceeded limits red, and displays a simplified operator plan when supplied. An em dash means unavailable. `observed` denotes a measured fact such as identical statement and binds. `heuristic` denotes a possible problem. By default, queries returning more than 1,000 rows or hydrating more than 1,000 instances are flagged. The scan heuristic requires more than 10,000 examined rows and at least 100 examined per result, using one as the denominator for an empty result. The corresponding configuration keys override these thresholds.
 
 ### assert_no_n_plus_one
 
@@ -591,7 +666,7 @@ if you've already pulled the count out yourself.
 > batch, use `assert_max_queries` to bound the total instead of
 > `assert_no_n_plus_one`.
 
-> **Instrumentation.** These keys are populated by the `--dev` test server that
+> **Instrumentation.** These keys are populated by the instrumented test server that
 > `soli test` runs, so they're always present in request specs. Calling the
 > assertions on a value that isn't an instrumented response raises a clear
 > error rather than passing silently.

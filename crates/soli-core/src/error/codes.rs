@@ -224,6 +224,13 @@ pub struct LintRule {
 /// Every rule `soli lint` reports (the `lint_rules_are_all_explained` test
 /// reads the rule ids out of `src/lint` and checks each is here).
 pub static LINT_RULES: &[LintRule] = &[
+    LintRule { id: "performance/unbounded-query", summary: "A model-like receiver materializes a result with no visible limit. Check custom scopes, then consider pagination or batching." },
+    LintRule { id: "performance/in-memory-filter", summary: "Filtering after .all may read many unused rows. Push equivalent predicates on stored fields into .where before loading." },
+    LintRule { id: "performance/in-memory-pagination", summary: "Taking a page after .all still loads the entire result. Use a stable order and .limit, with an offset or cursor." },
+    LintRule { id: "performance/in-memory-sort", summary: "Sorting after .all materializes the full result. Consider .order on a stored field if database ordering matches the application." },
+    LintRule { id: "performance/query-in-loop", summary: "A model read inside a loop may cause N+1 queries. Check the request log and consider bulk lookup or preloading." },
+    LintRule { id: "performance/repeated-query", summary: "Adjacent .all reads may duplicate work. Verify freshness requirements before sharing results." },
+    LintRule { id: "performance/unnecessary-hydration", summary: "Consider .count, .first or .pluck for data that can be read without instantiating every model." },
     LintRule { id: "naming/snake-case", summary: "Variables, functions, methods and parameters use snake_case: `my_var`, `process_data`." },
     LintRule { id: "naming/pascal-case", summary: "Classes and interfaces use PascalCase: `MyClass`." },
     LintRule { id: "style/empty-block", summary: "A block should do something, or not exist." },

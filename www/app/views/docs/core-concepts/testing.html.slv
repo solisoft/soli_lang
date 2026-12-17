@@ -681,9 +681,58 @@ assert_eq(res_status(response), 403)     # no token, under SOLI_CSRF_TOKENS=requ
                 <strong>Threshold.</strong> A template counts as N+1 at <strong>2</strong> repetitions, matching the dev bar &mdash; HABTM/<code>through</code> lookups start at two. <code>assert_no_ungrouped_reads</code> trips at <strong>3</strong> distinct one-off reads. If an endpoint legitimately repeats a query, bound it with <code>assert_max_queries</code> instead of <code>assert_no_n_plus_one</code>. These keys are populated by the <code>--dev</code> test server <code>soli test</code> runs, so they're always present in request specs.
             </p>
             <p class="text-yellow-300 text-sm mt-2">
-                <strong>Counts are production counts.</strong> The test server runs with <code>--dev</code> so the query log is populated, but <code>grouped(fn() { ... })</code> <em>does</em> coalesce there &mdash; unlike interactive <code>--dev</code>, which keeps the reads separate for a readable query log. Specs therefore exercise the production path, and a grouped action reports <strong>one</strong> query, not one per read. Without this, the coalescing path would never run during a suite and a query budget would be measured against a shape production never uses.
+                <strong>Counts are production counts.</strong> The test server records queries in production mode and <code>grouped(fn() { ... })</code> <em>does</em> coalesce there &mdash; unlike interactive <code>--dev</code>, which keeps the reads separate for a readable query log. Specs therefore exercise the production path, and a grouped action reports <strong>one</strong> query, not one per read. Without this, the coalescing path would never run during a suite and a query budget would be measured against a shape production never uses.
             </p>
         </div>
+
+        <section id="request-performance" class="scroll-mt-24 mb-10">
+            <h2 class="text-2xl font-bold text-white mb-4">Request performance budgets</h2>
+            <p class="text-gray-400 mb-4">One query can load an entire account to display twenty users. Seed more than one page, check the response and bound the data access.</p>
+            <pre class="rounded-lg bg-[#171412] overflow-x-auto p-4 mb-4"><code class="language-soli text-sm">describe("Users") do
+  test("one page stays bounded") do
+    response = get("/admin/users?page=1")
+    assert_eq(res_status(response), 200)
+    assert_no_n_plus_one(response)
+    assert_query_count_under(response, 15)
+    assert_documents_loaded_under(response, 200)
+    assert_documents_instantiated_under(response, 100)
+  end
+end</code></pre>
+            <p class="text-gray-400 mb-4"><code>_under</code> requires a value strictly below the limit. A configured maximum allows equality. A missing measurement is <code>nil</code> in Soli and <code>null</code> in JSON. An explicit check fails when the required metric is unavailable.</p>
+            <ul class="text-gray-400 space-y-3 list-disc pl-6 mb-5">
+                <li><code>query_count</code> counts statements and direct document operations. Cursor batches share one entry.</li>
+                <li><code>documents_loaded</code> and <code>documents_returned</code> count result rows. <code>documents_instantiated</code> counts ORM instances. A raw aggregate can return one row after examining 400,000 documents.</li>
+                <li><code>documents_scanned</code> requires engine statistics. <code>db_bytes</code> measures HTTP response bodies across batches. Run tests with <code>SOLI_DB_DRIVER=0</code> for byte budgets. The current native driver omits frame sizes.</li>
+                <li><code>db_time_ms</code> sums database calls. <code>request_time_ms</code> measures server handling. Prefer volume checks on shared CI runners.</li>
+                <li>Inspect <code>queries</code>, <code>most_expensive_query</code>, <code>slow_queries</code>, <code>performance_warnings</code> and <code>budget_violations</code> on the response.</li>
+            </ul>
+            <pre class="rounded-lg bg-[#171412] overflow-x-auto p-4 mb-4"><code class="language-soli text-sm"># With engine statistics and a measured transport
+assert_documents_scanned_under(response, 1000)
+assert_db_bytes_under(response, 500000)
+assert_db_time_under(response, 100)</code></pre>
+            <h3 class="text-lg font-semibold text-white mb-3">Global, route and request limits</h3>
+            <pre class="rounded-lg bg-[#171412] overflow-x-auto p-4 mb-4"><code class="language-toml text-sm"># soli.toml
+[performance]
+max_queries = 30
+max_documents_loaded = 1000
+max_documents_instantiated = 1000
+# Enable where available
+# max_documents_scanned = 10000
+# max_db_bytes = 2000000
+# Optional time budgets
+# max_db_time_ms = 250
+# slow_query_ms = 100
+# slow_request_ms = 500
+
+[performance.endpoints."GET /admin/users/:id"]
+max_queries = 5</code></pre>
+            <p class="text-gray-400 mb-4">Restart after changing the file. Override a route for one request with <code>get("/admin/users/42", {"performance": {"max_queries": 7}})</code>.</p>
+            <pre class="rounded-lg bg-[#171412] overflow-x-auto p-4 mb-4"><code class="language-bash text-sm">soli test --performance --performance-report=json
+soli test --fail-on-n1 --fail-on-overfetch --fail-on-performance-budget</code></pre>
+            <p class="text-gray-400 mb-4">The first command prints a summary and writes <code>performance-report.json</code> with <code>schema_version</code> 1 and a <code>requests</code> array. Reports use route patterns and omit raw statements, binds and request bodies. The <code>truncated</code> flag indicates shortened details. Totals include every call.</p>
+            <p class="text-gray-400 mb-4">The three failure flags are independent. Overfetch checks large reads, heavy hydration, scan amplification and possible filtering, sorting or paging in memory. Budget enforcement applies only to configured limits.</p>
+            <p class="text-gray-400 mb-4">In <code>--dev</code>, open <strong class="text-white">Performance</strong> to inspect collections, timing, volume, clickable source locations and available plan operators. Red indicates a budget violation. The label <code>observed</code> identifies measured facts. Review <code>heuristic</code> findings before changing a query. An em dash indicates missing data. See the <a class="text-amber-400 underline" href="/docs/development-tools/linting#performance">performance lint rules</a>.</p>
+        </section>
 
         <h3 class="text-xl font-bold text-white mb-3">Fail the whole suite: <code class="text-amber-400">--fail-on-n1</code></h3>
         <p class="text-gray-400 mb-4">An assertion only catches an N+1 where you remember to write it. To make the entire suite an N+1 tripwire &mdash; without touching a single spec &mdash; run:</p>

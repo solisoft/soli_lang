@@ -684,11 +684,13 @@ pub fn get(table: &str, key: &str) -> Result<Option<serde_json::Value>, String> 
         || {
             let table_q = Dialect::Postgres.quote_ident(table)?;
             let sql = format!("SELECT doc FROM {table_q} WHERE _key = $1");
-            let _trace = super::trace::start_plain(&sql);
+            let key_bind = [SqlBind::Text(key.to_string())];
+            let mut trace = super::trace::start(&sql, &key_bind);
             with_conn(|client| {
                 let rows = client
                     .query(&sql, &[&key])
                     .map_err(|e| pg_error("postgres get", &e))?;
+                trace.returned(rows.len());
                 Ok(rows.first().map(|r| r.get(0)))
             })
         },
@@ -936,7 +938,7 @@ pub fn select(q: &ListQuery) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_d(Dialect::Postgres, q)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -948,7 +950,7 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_by_keys_d(Dialect::Postgres, table, keys)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -964,7 +966,7 @@ pub fn select_json_text_in(
     super::ensured::read_with_table(table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_select_json_text_in_d(Dialect::Postgres, table, field, values)?;
         let _trace = super::trace::start(&compiled.sql, &compiled.params);
-        query_docs(&compiled.sql, &compiled.params)
+        _trace.rows(query_docs(&compiled.sql, &compiled.params))
     })
 }
 
@@ -976,7 +978,7 @@ pub fn group_by(
 ) -> Result<Vec<serde_json::Value>, String> {
     super::ensured::read_with_table(&q.table, has_active_tx(), table_exists, Vec::new, || {
         let compiled = compile_group_by_d(Dialect::Postgres, q, group_fields, aggs)?;
-        let _trace = super::trace::start(&compiled.sql, &compiled.params);
+        let mut trace = super::trace::start(&compiled.sql, &compiled.params);
         with_conn(|client| {
             let owned = bind_owned(&compiled.params);
             let refs = bind_refs(&owned);
@@ -994,6 +996,7 @@ pub fn group_by(
                 }
                 out.push(serde_json::Value::Object(map));
             }
+            trace.returned(out.len());
             Ok(out)
         })
     })
@@ -1032,7 +1035,7 @@ pub fn count(q: &ListQuery) -> Result<i64, String> {
         || 0,
         || {
             let compiled = compile_count_d(Dialect::Postgres, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|client| {
                 let owned = bind_owned(&compiled.params);
                 let refs = bind_refs(&owned);
@@ -1040,6 +1043,7 @@ pub fn count(q: &ListQuery) -> Result<i64, String> {
                     .query_one(&compiled.sql, &refs)
                     .map_err(|e| pg_error("postgres count", &e))?;
                 let n: i64 = row.get(0);
+                trace.returned(1);
                 Ok(n)
             })
         },
@@ -1054,13 +1058,14 @@ pub fn exists(q: &ListQuery) -> Result<bool, String> {
         || false,
         || {
             let compiled = compile_exists_d(Dialect::Postgres, q)?;
-            let _trace = super::trace::start(&compiled.sql, &compiled.params);
+            let mut trace = super::trace::start(&compiled.sql, &compiled.params);
             with_conn(|client| {
                 let owned = bind_owned(&compiled.params);
                 let refs = bind_refs(&owned);
                 let rows = client
                     .query(&compiled.sql, &refs)
                     .map_err(|e| pg_error("postgres exists", &e))?;
+                trace.returned(rows.len());
                 Ok(!rows.is_empty())
             })
         },
@@ -1077,7 +1082,8 @@ pub fn aggregate(q: &ListQuery, func: SqlAgg, field: &str) -> Result<serde_json:
             if matches!(func, SqlAgg::Min | SqlAgg::Max) {
                 let compiled = compile_extreme_d(Dialect::Postgres, q, func, field)?;
                 let _trace = super::trace::start(&compiled.sql, &compiled.params);
-                return Ok(query_docs(&compiled.sql, &compiled.params)?
+                return Ok(_trace
+                    .rows(query_docs(&compiled.sql, &compiled.params))?
                     .into_iter()
                     .next()
                     .unwrap_or(serde_json::Value::Null));

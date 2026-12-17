@@ -48,6 +48,9 @@ pub(crate) fn request_detail(ctx: &DevBarContext) -> Value {
         .map(|q| {
             json!({
                 "statement": q.query,
+                "metrics":q.metrics,
+                "documents_instantiated":q.hydrated,
+                "source":q.source,
                 "binds": q.bind_vars,
                 "duration_ms": q.duration_ms,
                 "grouped": q.grouped,
@@ -126,6 +129,13 @@ pub(crate) fn request_detail(ctx: &DevBarContext) -> Value {
             "query_count": ctx.queries.len(),
             "n_plus_one_groups": n1.len(),
             "overlapping_groups": overlaps.len(),
+            "documents_loaded": ctx.performance.documents_loaded,
+            "documents_instantiated": ctx.performance.documents_instantiated,
+            "documents_scanned": ctx.performance.documents_scanned,
+            "db_bytes": ctx.performance.db_bytes,
+            "overfetch_count": ctx.performance.overfetch_count,
+            "performance_warnings": ctx.performance.performance_warnings,
+            "budget_violations": ctx.performance.budget_violations,
         }),
     );
     if !overlaps.is_empty() {
@@ -238,6 +248,11 @@ mod tests {
         let mut binds = std::collections::HashMap::new();
         binds.insert("k".to_string(), json!(key));
         LoggedQuery {
+            metrics: Default::default(),
+            source: None,
+            hydrated: 0,
+            in_memory: Vec::new(),
+            document_op: false,
             query: statement.to_string(),
             bind_vars: Some(binds),
             duration_ms: 1.5,
@@ -249,6 +264,7 @@ mod tests {
 
     fn ctx(queries: Vec<LoggedQuery>) -> DevBarContext {
         DevBarContext {
+            performance: Default::default(),
             method: "GET".into(),
             path: "/orders".into(),
             status: 200,

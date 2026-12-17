@@ -360,6 +360,12 @@ fn http_request(
     });
     // Extract per-call options, e.g. { "headers": { "HX-Request": "true" } }.
     if let Some(Value::Hash(opts)) = options {
+        if let Some(limits) = opts.borrow().get(&HashKey::String("performance".into())) {
+            all_headers.insert(
+                "x-soli-test-budget".to_string(),
+                crate::performance::request_override(limits)?,
+            );
+        }
         if let Some(Value::Hash(headers)) = opts
             .borrow()
             .get(&HashKey::String("headers".into()))
@@ -449,6 +455,7 @@ fn http_request(
     // response as `query_count` + `n_plus_one` for assert_query_count /
     // assert_no_n_plus_one. Stripped from the header hash so they don't leak
     // into res_headers().
+    let mut performance = None;
     let mut test_query_count: Option<i64> = None;
     let mut test_n1: Option<Value> = None;
     let mut test_ungrouped: Option<Value> = None;
@@ -480,6 +487,10 @@ fn http_request(
         if name.eq_ignore_ascii_case("x-soli-test-assigns-partial") {
             // Internal marker (locals were too large to ship in full); not
             // surfaced to user tests. Strip it.
+            continue;
+        }
+        if name.eq_ignore_ascii_case("x-soli-test-performance") {
+            performance = Some(value);
             continue;
         }
         if name.eq_ignore_ascii_case("x-soli-test-query-count") {
@@ -563,6 +574,9 @@ fn http_request(
         );
     }
 
+    let performance_check = performance
+        .as_deref()
+        .map(|header| crate::performance::receive(header, &mut response_hash));
     let response = Value::Hash(Rc::new(RefCell::new(response_hash)));
 
     // The application raised and nothing in it answered for the error. Under
@@ -595,6 +609,9 @@ first when the test expects it)"
         }
     }
 
+    if let Some(check) = performance_check {
+        check?;
+    }
     Ok(response)
 }
 

@@ -146,6 +146,9 @@ fn a_public_document_is_served_where_the_endpoints_are_off() {
     assert_eq!(status, 200);
     assert!(page.contains("/openapi/v1.json"), "{page}");
     assert!(!page.contains("/openapi/admin.json"), "{page}");
+    assert!(page.contains("Search endpoints"));
+    assert!(!page.contains("cdn.jsdelivr.net"));
+    assert!(!page.contains("<script src="));
 }
 
 #[test]
@@ -444,4 +447,14 @@ fn response_assertions_reject_an_invalid_nested_value_or_status() {
     }
     assert!(response(&spec, "get", "/lines", 404, &json!([])).is_err());
     assert!(response(&spec, "get", "/lines", 200, &json!("not JSON")).is_err());
+}
+
+#[test]
+fn the_embedded_reference_escapes_document_titles() {
+    let title = r#"</title><script>alert("bad")</script>"#;
+    let page = solilang::serve::openapi::ui_page_for("/openapi.json", title);
+    assert!(!page.contains(title));
+    assert!(page.contains("&lt;/title&gt;"));
+    assert!(page.contains("/openapi.json"));
+    assert!(!page.contains("SOURCES_JSON"));
 }

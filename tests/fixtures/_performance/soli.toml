@@ -1,0 +1,12 @@
+[performance]
+max_queries = 2
+max_documents_loaded = 10
+
+[performance.endpoints."GET /page"]
+max_documents_loaded = 20
+
+[performance.endpoints."GET /scale/broad"]
+max_documents_loaded = 88
+
+[performance.endpoints."GET /scale/scoped"]
+max_documents_loaded = 88

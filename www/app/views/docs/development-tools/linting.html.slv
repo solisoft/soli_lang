@@ -188,6 +188,22 @@ soli explain smell/undefined-local   # what a rule wants, and how to silence it<
             Rules
         </h2>
 
+        <h3 id="performance" class="text-lg font-semibold text-white mb-3 scroll-mt-24">Performance</h3>
+        <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-8">
+            <p class="text-gray-400 mb-4">These warnings inspect likely ORM chains in application code. Custom scopes, computed attributes and collection sizes require runtime evidence. Check the <a class="text-amber-400 underline" href="/docs/testing#request-performance">Performance panel and request budgets</a>.</p>
+            <pre class="overflow-x-auto mb-4"><code class="language-soli text-sm">users = User.for_customer(customer_id).all
+users.filter { |user| user.active }.take(20)
+
+# When active is a stored boolean and ordering matches
+User.for_customer(customer_id).where({"active": true}).limit(20).all</code></pre>
+            <ul class="text-gray-400 space-y-2 list-disc pl-6">
+                <li><code>performance/unbounded-query</code> flags a visible unbounded load.</li>
+                <li><code>performance/in-memory-filter</code>, <code>performance/in-memory-pagination</code> and <code>performance/in-memory-sort</code> suggest moving work into <code>where</code>, <code>limit</code> and <code>order</code> when equivalent.</li>
+                <li><code>performance/query-in-loop</code> and <code>performance/repeated-query</code> suggest bulk reads or reuse when freshness allows.</li>
+                <li><code>performance/unnecessary-hydration</code> suggests checking <code>count</code>, <code>first</code> or <code>pluck(:email)</code> before loading all models.</li>
+            </ul>
+        </div>
+
         <!-- Naming Rules -->
         <h3 class="text-lg font-semibold text-white mb-3">Naming</h3>
         <div class="space-y-4 mb-8">

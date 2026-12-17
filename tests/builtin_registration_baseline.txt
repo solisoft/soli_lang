@@ -51,6 +51,11 @@ as_role
 as_user
 assert
 assert_contains
+assert_db_bytes_under
+assert_db_time_under
+assert_documents_instantiated_under
+assert_documents_loaded_under
+assert_documents_scanned_under
 assert_eq
 assert_gt
 assert_hash_has_key
@@ -66,6 +71,7 @@ assert_not_null
 assert_null
 assert_openapi_response
 assert_query_count
+assert_query_count_under
 assert_raises
 assign
 assigns

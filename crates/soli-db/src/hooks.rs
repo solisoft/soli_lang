@@ -15,7 +15,7 @@ pub struct DbHooks {
     pub is_dev_mode: fn() -> bool,
     pub mark_durable_write: fn(),
     pub set_response_cookie_with_attrs: fn(&str, &str, &str),
-    pub on_query_trace: fn(&str, Instant, Duration, BindsFn<'_>),
+    pub on_query_trace: fn(&str, Instant, Duration, Option<usize>, BindsFn<'_>),
 }
 
 static HOOKS: OnceLock<DbHooks> = OnceLock::new();
@@ -59,9 +59,10 @@ pub(crate) fn on_query_trace(
     sql: &str,
     started: Instant,
     elapsed: Duration,
+    rows: Option<usize>,
     render_binds: &dyn Fn() -> Option<HashMap<String, serde_json::Value>>,
 ) {
     if let Some(h) = HOOKS.get() {
-        (h.on_query_trace)(sql, started, elapsed, render_binds);
+        (h.on_query_trace)(sql, started, elapsed, rows, render_binds);
     }
 }

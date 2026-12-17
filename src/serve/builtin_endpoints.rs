@@ -46,7 +46,7 @@ fn up() -> ResponseData {
 }
 
 /// OpenAPI (on under `--dev`, else opt-in with SOLI_OPENAPI): the spec + a
-/// Scalar UI over it, built from the app's registered routes (a per-worker
+/// built-in Soli reference over it, built from the app's registered routes (a per-worker
 /// thread-local, hence answered here on the worker rather than the async
 /// layer). Once enabled it is served in every environment, production
 /// included. 404 when disabled so it's invisible by default in production.

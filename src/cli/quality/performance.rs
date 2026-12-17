@@ -8,18 +8,7 @@ use std::{
 };
 
 const BASELINE: &str = "soli-bench.json";
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Budget {
-    url: String,
-    samples: Option<usize>,
-    max_p95_ms: Option<f64>,
-    max_p99_ms: Option<f64>,
-    max_rss_mb: Option<f64>,
-    max_cpu_percent: Option<f64>,
-    max_queries: Option<u64>,
-    max_regression_percent: Option<f64>,
-}
+pub use solilang::performance::Config as Budget;
 #[derive(Deserialize, Serialize)]
 struct Measurement {
     url: String,
@@ -77,7 +66,7 @@ pub fn run(b: &Budget, baseline: bool) -> Result<()> {
     if limits.iter().flatten().any(|x| !x.is_finite() || *x < 0.) {
         return Err("performance limits must be finite and nonnegative".into());
     }
-    if !baseline && limits.iter().all(Option::is_none) && b.max_queries.is_none() {
+    if !baseline && limits.iter().all(Option::is_none) && b.limits.max_queries.is_none() {
         return Err("no performance limits configured".into());
     }
 
@@ -104,7 +93,7 @@ pub fn run(b: &Budget, baseline: bool) -> Result<()> {
             .header("x-soli-test-query-count")
             .map(str::parse)
             .transpose()?;
-        if b.max_queries.is_some() && queries.is_none() {
+        if b.limits.max_queries.is_some() && queries.is_none() {
             return Err("missing x-soli-test-query-count response header".into());
         }
         io::copy(&mut response.into_reader(), &mut io::sink())?;
@@ -182,7 +171,11 @@ pub fn run(b: &Budget, baseline: bool) -> Result<()> {
         check("cpu_percent", value, b.max_cpu_percent)
     }
     if let Some(value) = queries {
-        check("queries", value as f64, b.max_queries.map(|n| n as f64))
+        check(
+            "queries",
+            value as f64,
+            b.limits.max_queries.map(|n| n as f64),
+        )
     }
     if let Some(percent) = b.max_regression_percent {
         let old: Measurement = serde_json::from_slice(&fs::read(BASELINE)?)?;

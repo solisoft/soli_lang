@@ -49,6 +49,28 @@ The JSON shape is described in [`error-codes.md`](error-codes.md#machine-readabl
 
 ## The rules
 
+### Performance
+
+The following warnings flag likely ORM calls in application code. Soli checks syntax, including the next statement after a local assignment. It cannot prove the receiver is a model, resolve arbitrary scopes or estimate cardinality. Verify findings in the Performance panel. Test files are exempt.
+
+| Rule | What to check |
+| --- | --- |
+| `performance/unbounded-query` | A visible `.all` without a limit may load a large collection. |
+| `performance/in-memory-filter` | Move an equivalent predicate on stored fields into `.where`. |
+| `performance/in-memory-pagination` | Apply a stable order and `.limit` before materialization. |
+| `performance/in-memory-sort` | Consider `.order(:name)` for `.all.sort_by(&:name)` when collation and null handling match. |
+| `performance/query-in-loop` | Look for a bulk read or preload where a loop calls a model. |
+| `performance/repeated-query` | Two adjacent `.all` assignments may be reusable if freshness allows. |
+| `performance/unnecessary-hydration` | Consider `.count`, `.first` or `.pluck(:email)` for `.all.length`, `.all.first` or `.all.map(&:email)`. |
+
+```soli
+users = User.for_customer(customer_id).all
+users.filter { |user| user.active }.take(20)
+
+# When active is a stored boolean and the same ordering applies
+User.for_customer(customer_id).where({"active": true}).limit(20).all
+```
+
 ### Naming
 
 | Rule | What it wants |

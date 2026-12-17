@@ -209,6 +209,7 @@ pub enum Command {
         /// `--fail-on-n1`; a project-wide guard over the same detection the
         /// dev-bar N+1 badge uses.
         fail_on_n1: bool,
+        performance: solilang::performance::Options,
         /// Run browser specs, which drive a real headless Chrome. Opt-in via
         /// `--browser` because they need a browser installed and cost seconds
         /// rather than milliseconds — the default suite stays fast and has no
@@ -864,7 +865,7 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--performance] [--fail-on-overfetch] [--fail-on-performance-budget] [--performance-report=json] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
     eprintln!("       soli openapi --typescript SPEC.json | --check BASE.json CURRENT.json");
@@ -1109,6 +1110,10 @@ pub fn print_usage() {
     eprintln!("  soli test spec.sl             Run specific test file");
     eprintln!("  soli test --coverage          Run tests with coverage");
     eprintln!("  soli test --jobs=4            Run tests with 4 workers");
+    eprintln!("  soli test --performance       Summarize database costs per HTTP request");
+    eprintln!("  soli test --fail-on-overfetch Fail request specs on excessive reads");
+    eprintln!("  soli test --fail-on-performance-budget  Enforce configured request limits");
+    eprintln!("  soli test --performance-report=json     Write performance-report.json");
     eprintln!("  soli test --fail-on-n1        Fail any request spec that triggers an N+1");
     eprintln!(
         "  soli test --filter TEXT       Run only tests whose describe/test names contain TEXT"
@@ -3236,6 +3241,7 @@ pub fn parse_args() -> Options {
                 let mut no_coverage = false;
                 let mut show_uncovered = false;
                 let mut fail_on_n1 = false;
+                let mut performance = solilang::performance::Options::default();
                 let mut browser = false;
                 let mut browser_options =
                     solilang::interpreter::builtins::browser::BrowserOptions::default();
@@ -3364,6 +3370,10 @@ pub fn parse_args() -> Options {
                             "--show-uncovered" => {
                                 show_uncovered = true;
                             }
+                            "--performance" => performance.summary = true,
+                            "--fail-on-overfetch" => performance.fail_overfetch = true,
+                            "--fail-on-performance-budget" => performance.fail_budget = true,
+                            "--performance-report=json" => performance.json = true,
                             "--fail-on-n1" => {
                                 fail_on_n1 = true;
                             }
@@ -3526,6 +3536,7 @@ pub fn parse_args() -> Options {
                     no_coverage,
                     show_uncovered,
                     fail_on_n1,
+                    performance,
                     browser,
                     headed,
                     filter,

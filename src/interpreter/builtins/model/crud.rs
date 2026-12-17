@@ -1,6 +1,7 @@
 //! Database CRUD operations and JSON conversion utilities.
 
 use crate::interpreter::value::{Class, Instance, Value};
+use crate::performance::Metrics as QueryMetrics;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -754,6 +755,7 @@ impl RowLoader {
     }
 
     fn finish(&self, instance: &mut Instance) {
+        super::query_log::instantiated();
         // Decrypt declared `encrypts` fields. Best-effort: a value that isn't valid
         // ciphertext (e.g. legacy plaintext written before `encrypts` was added) is
         // left untouched rather than erroring the whole read.
@@ -926,11 +928,16 @@ pub fn exec_async_query_with_binds(
     if let Some(tx_id) = get_current_tx_id() {
         let log = super::query_log::is_enabled().then(|| (sdbql.clone(), bind_vars.clone()));
         let started = web_time::Instant::now();
-        let result = exec_query_in_transaction(&tx_id, &sdbql, bind_vars);
+        let (result, metrics) = observed(exec_query_in_transaction(
+            &tx_id,
+            &sdbql,
+            bind_vars,
+            log.is_some(),
+        ));
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         crate::serve::query_stats::record(&sdbql, crate::serve::slow_queries::Dialect::Sdbql, ms);
         if let Some((query, binds)) = log {
-            super::query_log::record(query, binds, ms);
+            super::query_log::measured(query, binds, ms, metrics);
         }
         return result;
     }
@@ -971,7 +978,15 @@ pub fn exec_async_query_with_binds(
                 || bind_vars,
             );
             if log_enabled {
-                super::query_log::record(log_query.unwrap_or_default(), log_binds, ms);
+                super::query_log::measured(
+                    log_query.unwrap_or_default(),
+                    log_binds,
+                    ms,
+                    result
+                        .as_ref()
+                        .map(|rows| QueryMetrics::rows(rows.len()))
+                        .unwrap_or_default(),
+                );
             }
             return result;
         }
@@ -1018,10 +1033,12 @@ pub fn exec_async_query_with_binds(
             return Err(format_query_http_failure(status, &body));
         }
 
-        let json: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("JSON error: {}", e))?;
+        let (json, len) = read_cursor(resp).await?;
+        let mut metrics = if log_enabled {
+            QueryMetrics::cursor(&json, len)
+        } else {
+            QueryMetrics::default()
+        };
         let (mut rows, mut has_more, mut cursor_id) = split_cursor_batch(json);
 
         // Drain the cursor. SoliDB caps each batch at `batchSize` (default
@@ -1051,21 +1068,26 @@ pub fn exec_async_query_with_binds(
                     .unwrap_or_default();
                 return Err(format_query_http_failure(status, &body));
             }
-            let batch: serde_json::Value = resp
-                .json()
-                .await
-                .map_err(|e| format!("JSON error: {}", e))?;
+            let (batch, len) = read_cursor(resp).await?;
+            if let Some(size) = &mut metrics.db_bytes {
+                *size += len as u64;
+            }
             let (batch_rows, more, next_id) = split_cursor_batch(batch);
             rows.extend(batch_rows);
             has_more = more;
             cursor_id = next_id;
         }
-        Ok(rows)
+        if metrics.documents_returned.is_some() {
+            metrics.documents_returned = Some(rows.len() as u64);
+        }
+        Ok((rows, metrics))
     };
 
-    let result = run_db_future(future);
+    let (result, metrics) = observed(run_db_future(future));
 
-    record_sdbql_observations(stats_key, started, &sent_body, log_query, log_binds);
+    record_sdbql_observations(
+        stats_key, started, &sent_body, log_query, log_binds, metrics,
+    );
 
     result
 }
@@ -1084,7 +1106,8 @@ fn exec_query_in_transaction(
     tx_id: &str,
     sdbql: &str,
     bind_vars: Option<HashMap<String, serde_json::Value>>,
-) -> Result<Vec<serde_json::Value>, String> {
+    log_enabled: bool,
+) -> Result<(Vec<serde_json::Value>, QueryMetrics), String> {
     let url = db_url(&format!(
         "/_api/database/{}/transaction/{}/query",
         database_name()?,
@@ -1116,15 +1139,33 @@ fn exec_query_in_transaction(
                 .unwrap_or_default();
             return Err(format_query_http_failure(status, &body));
         }
-        let mut json: serde_json::Value = resp
-            .json()
-            .await
-            .map_err(|e| format!("JSON error: {}", e))?;
+        let (mut json, len) = read_cursor(resp).await?;
+        let metrics = if log_enabled {
+            QueryMetrics::cursor(&json, len)
+        } else {
+            QueryMetrics::default()
+        };
         match json.get_mut("result").map(serde_json::Value::take) {
-            Some(serde_json::Value::Array(rows)) => Ok(rows),
+            Some(serde_json::Value::Array(rows)) => Ok((rows, metrics)),
             _ => Err("transactional query: the response has no result rows".to_string()),
         }
     })
+}
+
+async fn read_cursor(resp: reqwest::Response) -> Result<(serde_json::Value, usize), String> {
+    let bytes = resp.bytes().await.map_err(|e| format!("JSON error: {e}"))?;
+    serde_json::from_slice(&bytes)
+        .map(|value| (value, bytes.len()))
+        .map_err(|e| format!("JSON error: {e}"))
+}
+
+// Futures can resume on a different runtime. Return plain counters through
+// the future, then update the caller's request-local context after the join.
+fn observed<T>(result: Result<(T, QueryMetrics), String>) -> (Result<T, String>, QueryMetrics) {
+    match result {
+        Ok((value, metrics)) => (Ok(value), metrics),
+        Err(e) => (Err(e), QueryMetrics::default()),
+    }
 }
 
 /// What every SDBQL round-trip feeds after it returns: per-shape query stats,
@@ -1137,6 +1178,7 @@ fn record_sdbql_observations(
     sent_body: &bytes::Bytes,
     log_query: Option<String>,
     log_binds: Option<HashMap<String, serde_json::Value>>,
+    metrics: QueryMetrics,
 ) {
     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
     crate::serve::query_stats::record_key(
@@ -1159,7 +1201,7 @@ fn record_sdbql_observations(
             dur_us,
             None,
         );
-        super::query_log::record(q, log_binds, elapsed);
+        super::query_log::measured(q, log_binds, elapsed, metrics);
         std::time::Duration::from_millis(elapsed as u64)
     } else {
         std::time::Duration::ZERO
@@ -1250,8 +1292,8 @@ pub fn exec_async_query_raw(
     mark_if_sdbql_writes(&sdbql);
     // In a transaction, through it (see `exec_query_in_transaction`), answered
     // in the cursor's shape.
-    if let Some(tx_id) = get_current_tx_id() {
-        let rows = exec_query_in_transaction(&tx_id, &sdbql, bind_vars)?;
+    if get_current_tx_id().is_some() {
+        let rows = exec_async_query_with_binds(sdbql, bind_vars)?;
         return Ok(Value::String(
             serde_json::json!({ "result": rows }).to_string().into(),
         ));
@@ -1308,7 +1350,13 @@ pub fn exec_async_query_raw(
     })
     .map(|text| Value::String(text.into()));
 
-    record_sdbql_observations(stats_key, started, &sent_body, log_query, log_binds);
+    let metrics = match &result {
+        Ok(Value::String(text)) if log_enabled => QueryMetrics::raw(text),
+        _ => QueryMetrics::default(),
+    };
+    record_sdbql_observations(
+        stats_key, started, &sent_body, log_query, log_binds, metrics,
+    );
 
     result
 }
@@ -1337,7 +1385,8 @@ pub fn exec_query_hardcoded(sdbql: String) -> Result<Value, String> {
         host.trim_end_matches('/'),
         db_name
     );
-    run_db_future(async move {
+    let started = super::query_log::is_enabled().then(web_time::Instant::now);
+    let result = run_db_future(async move {
         let request = client
             .post(url)
             .header("Content-Type", "application/json")
@@ -1361,8 +1410,15 @@ pub fn exec_query_hardcoded(sdbql: String) -> Result<Value, String> {
         crate::interpreter::builtins::http_class::read_capped_text_async(resp)
             .await
             .map_err(|e| e.to_string())
-    })
-    .map(|text| Value::String(text.into()))
+    });
+    if let Some(start) = started {
+        let metrics = result
+            .as_ref()
+            .map(|text| QueryMetrics::raw(text))
+            .unwrap_or_default();
+        super::query_log::measured(sdbql, None, start.elapsed().as_secs_f64() * 1000., metrics);
+    }
+    result.map(|text| Value::String(text.into()))
 }
 
 fn is_collection_not_found_error(error: &str) -> bool {
@@ -1873,7 +1929,15 @@ fn exec_values_with_auto_collection(
                 || bind_vars.clone(),
             );
             if log_enabled {
-                super::query_log::record(sdbql.clone(), log_binds, ms);
+                super::query_log::measured(
+                    sdbql.clone(),
+                    log_binds,
+                    ms,
+                    result
+                        .as_ref()
+                        .map(|rows| QueryMetrics::rows(rows.len()))
+                        .unwrap_or_default(),
+                );
             }
             match result {
                 // Let the JSON path create the collection and retry.
@@ -1910,6 +1974,27 @@ mod driver {
     #[cfg(feature = "solidb-driver")]
     use crate::solidb_driver as imp;
 
+    #[cfg(feature = "solidb-driver")]
+    fn document<T>(
+        method: &str,
+        collection: &str,
+        run: impl FnOnce() -> Option<Result<T, String>>,
+    ) -> Option<Result<T, String>> {
+        let start = super::super::query_log::is_enabled().then(web_time::Instant::now);
+        let result = run()?;
+        if let Some(start) = start {
+            // Document modification replies are acknowledgements. Only a
+            // successful GET returns a data row.
+            super::super::query_log::measured(
+                format!("{method} {collection}"),
+                None,
+                start.elapsed().as_secs_f64() * 1000.,
+                crate::performance::Metrics::rows(usize::from(method == "GET" && result.is_ok())),
+            );
+        }
+        Some(result)
+    }
+
     // Each wrapper takes the URL the HTTP path would have used, so a refusal
     // reads exactly as it does over HTTP (see `DriverFailure`).
     pub fn insert(
@@ -1919,7 +2004,9 @@ mod driver {
         url: &str,
     ) -> Option<Result<Value, String>> {
         #[cfg(feature = "solidb-driver")]
-        return imp::try_insert(c, doc, key).map(|r| r.map_err(|e| e.document_error(url)));
+        return document("POST", c, || {
+            imp::try_insert(c, doc, key).map(|r| r.map_err(|e| e.document_error(url)))
+        });
         #[cfg(not(feature = "solidb-driver"))]
         {
             let _ = (c, doc, key, url);
@@ -1929,7 +2016,9 @@ mod driver {
 
     pub fn bulk_insert(c: &str, docs: Vec<Value>) -> Option<Result<usize, String>> {
         #[cfg(feature = "solidb-driver")]
-        return imp::try_bulk_insert(c, docs).map(|r| r.map_err(|e| e.query_error()));
+        return document("POST", c, || {
+            imp::try_bulk_insert(c, docs).map(|r| r.map_err(|e| e.query_error()))
+        });
         #[cfg(not(feature = "solidb-driver"))]
         {
             let _ = (c, docs);
@@ -1939,7 +2028,9 @@ mod driver {
 
     pub fn update(c: &str, key: &str, doc: &Value, url: &str) -> Option<Result<Value, String>> {
         #[cfg(feature = "solidb-driver")]
-        return imp::try_update(c, key, doc).map(|r| r.map_err(|e| e.document_error(url)));
+        return document("PUT", c, || {
+            imp::try_update(c, key, doc).map(|r| r.map_err(|e| e.document_error(url)))
+        });
         #[cfg(not(feature = "solidb-driver"))]
         {
             let _ = (c, key, doc, url);
@@ -1949,7 +2040,9 @@ mod driver {
 
     pub fn delete(c: &str, key: &str, url: &str) -> Option<Result<Value, String>> {
         #[cfg(feature = "solidb-driver")]
-        return imp::try_delete(c, key).map(|r| r.map_err(|e| e.document_error(url)));
+        return document("DELETE", c, || {
+            imp::try_delete(c, key).map(|r| r.map_err(|e| e.document_error(url)))
+        });
         #[cfg(not(feature = "solidb-driver"))]
         {
             let _ = (c, key, url);
@@ -1959,7 +2052,9 @@ mod driver {
 
     pub fn get(c: &str, key: &str, url: &str) -> Option<Result<Value, String>> {
         #[cfg(feature = "solidb-driver")]
-        return imp::try_get(c, key).map(|r| r.map_err(|e| e.document_error(url)));
+        return document("GET", c, || {
+            imp::try_get(c, key).map(|r| r.map_err(|e| e.document_error(url)))
+        });
         #[cfg(not(feature = "solidb-driver"))]
         {
             let _ = (c, key, url);
@@ -2067,7 +2162,20 @@ fn exec_document_request_with_headers(
 
     let body_str = body.as_ref().map(|b| b.to_string());
 
-    run_db_future(async move {
+    let operation = if super::query_log::is_enabled() {
+        url.split_once("/document/")
+            .and_then(|(_, suffix)| suffix.split(['/', '?']).next())
+            .map(|collection| {
+                (
+                    format!("{method} {collection}"),
+                    web_time::Instant::now(),
+                    method == reqwest::Method::GET,
+                )
+            })
+    } else {
+        None
+    };
+    let answer = run_db_future(async move {
         let resp = send_with_db_auth_retry(|| {
             let mut r = client.request(method.clone(), &url);
             if let Some(ref bs) = body_str {
@@ -2095,8 +2203,19 @@ fn exec_document_request_with_headers(
             .text()
             .await
             .map_err(|e| format!("Read error: {}", e))?;
-        answered_json(status, &text)
-    })
+        answered_json(status, &text).map(|json| (json, text.len()))
+    });
+    if let Some((statement, start, read)) = operation {
+        let mut metrics = QueryMetrics::rows(usize::from(read && answer.is_ok()));
+        metrics.db_bytes = answer.as_ref().ok().map(|(_, len)| *len as u64);
+        super::query_log::measured(
+            statement,
+            None,
+            start.elapsed().as_secs_f64() * 1000.,
+            metrics,
+        );
+    }
+    answer.map(|(json, _)| json)
 }
 
 /// Whether `collection` resolves (via its model's `connection` declaration or
