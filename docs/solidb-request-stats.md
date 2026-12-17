@@ -4,11 +4,11 @@ This proposal covers the SoliDB server and its Rust client. Soli already reads a
 
 ## P0 integration status
 
-The local SoliDB development server can return version 1 counters when started with `solidb --metrics` and given `profile: "counters"` on each profiled request. This includes HTTP and transactional calls. SoliDB 3.8.4 predates this work. Read totals from the first batch only. A result cache hit reports zero scans. Missing counters remain unknown, including unsupported distributed, columnar, historical and row-policy reads and writes.
+SoliDB 3.9 can return version 1 counters when started with `solidb --metrics` and given `profile: "counters"` on each profiled request. This includes HTTP and transactional calls. SoliDB 3.8.4 predates this work. Read totals from the first batch only. A result cache hit reports zero scans. Missing counters remain unknown, including unsupported distributed, columnar, historical and row-policy reads and writes.
 
 The local Rust client at `df477014a59640f6c83d49b6b9cf7babd7b4d646` requests counters through `query_as_with_stats::<T>(database, sdbql, bind_vars, cache)`. It returns `rows`, optional `stats` and `frame_bytes`. Use the full frame size, including metadata and the four-byte prefix, for `db_bytes`. Direct operations can use `get_with_bytes` and `command_with_bytes`. Native execution time and plans remain unavailable.
 
-Soli still uses the older client below. Once the new client is available from the shared Git remote, update the dependency lock, use the new methods for instrumented calls and request the counters explicitly for HTTP. Keep the existing unprofiled paths for ordinary requests.
+Soli 3.8 requests counters on profiled HTTP cursors and transaction queries. The pinned native client still lacks these methods. Use `SOLI_DB_DRIVER=0` for scan and byte budgets.
 
 ## Baseline before profiling
 

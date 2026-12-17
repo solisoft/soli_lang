@@ -645,7 +645,7 @@ impl SoliDBClient {
         sdbql: &str,
         bind_vars: Option<HashMap<String, Value>>,
     ) -> Result<Vec<Value>, SoliDBError> {
-        self.query_observed(sdbql, bind_vars, |_| ())
+        self.query_observed(sdbql, bind_vars, false, |_| ())
             .map(|(rows, _, _)| rows)
     }
 
@@ -655,6 +655,7 @@ impl SoliDBClient {
         &self,
         sdbql: &str,
         bind_vars: Option<HashMap<String, Value>>,
+        profile: bool,
         observe: impl FnOnce(&Value) -> T,
     ) -> Result<(Vec<Value>, T, usize), SoliDBError> {
         fn take_rows(response: &mut Value) -> Vec<Value> {
@@ -668,6 +669,9 @@ impl SoliDBClient {
         let mut payload = serde_json::json!({
             "query": sdbql
         });
+        if profile {
+            payload["profile"] = serde_json::json!("counters");
+        }
         if let Some(bv) = bind_vars {
             payload["bindVars"] = serde_json::json!(bv);
         }

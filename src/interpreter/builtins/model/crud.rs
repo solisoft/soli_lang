@@ -996,6 +996,9 @@ pub fn exec_async_query_with_binds(
     // first time this thread meets it.
     let stats_key = crate::serve::query_stats::key(&sdbql);
     let mut payload = serde_json::json!({ "query": sdbql });
+    if log_enabled {
+        payload["profile"] = serde_json::json!("counters");
+    }
     // Diagnostic: SoliDB memoizes read-only cursor results per (db, query,
     // binds) and serves repeats with executionTimeMs 0. Measured worth 2.26x
     // on the benchmark's 50-row read (97,856 vs 43,356 req/s at the cursor
@@ -1114,6 +1117,9 @@ fn exec_query_in_transaction(
         tx_id
     ));
     let mut payload = serde_json::json!({ "query": sdbql });
+    if log_enabled {
+        payload["profile"] = serde_json::json!("counters");
+    }
     if let Some(bv) = bind_vars {
         // `bind_vars`, not the cursor's `bindVars`: SoliDB up to 2.9.0 reads
         // only this spelling here and drops the other without a word, and a
@@ -1308,6 +1314,9 @@ pub fn exec_async_query_raw(
     let log_enabled = super::query_log::is_enabled();
     let log_binds = if log_enabled { bind_vars.clone() } else { None };
     let mut payload = serde_json::json!({ "query": sdbql });
+    if log_enabled {
+        payload["profile"] = serde_json::json!("counters");
+    }
     if let Some(binds) = bind_vars {
         payload["bindVars"] = serde_json::Value::Object(binds.into_iter().collect());
     }

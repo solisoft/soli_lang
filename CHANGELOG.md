@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-17
+
 ### Request performance
 
-- **Database budgets.** Inspect returned, hydrated and scanned rows in the dev bar. Test per-route limits with `soli test --fail-on-performance-budget`, export a redacted JSON report, and use the new performance lint warnings to catch excessive reads.
+- **Database budgets.** Inspect returned and hydrated rows in the dev bar. Test per-route limits with `soli test --fail-on-performance-budget` and export a redacted JSON report.
+- **SoliDB 3.9 counters.** Start SoliDB with `--metrics` and use the HTTP transport to measure documents scanned by profiled queries. Missing counters remain unknown.
+- **Performance lint.** Run `soli lint` to find excessive reads before serving a request.
 
 ### API reference
 
