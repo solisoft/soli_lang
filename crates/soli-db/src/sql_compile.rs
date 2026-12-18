@@ -856,7 +856,20 @@ impl RelationCount<'_> {
             Dialect::Postgres => "jsonb_build_object",
             Dialect::Sqlite | Dialect::Mysql => "JSON_OBJECT",
         };
-        let sql = format!("SELECT {object}('owner', {owner}, 'n', COUNT(*)) AS doc FROM {from} WHERE {} GROUP BY {owner}", conditions.join(" AND "));
+        let filters = conditions.join(" AND ");
+        // ONLY_FULL_GROUP_BY does not recognize a grouped JSON extraction
+        // nested inside JSON_OBJECT. Project the grouped key first on MySQL.
+        let sql = match d {
+            Dialect::Mysql => format!(
+                "SELECT JSON_OBJECT('owner', counts.owner_key, 'n', counts.n) AS doc \
+                 FROM (SELECT {owner} AS owner_key, COUNT(*) AS n FROM {from} \
+                 WHERE {filters} GROUP BY {owner}) AS counts"
+            ),
+            _ => format!(
+                "SELECT {object}('owner', {owner}, 'n', COUNT(*)) AS doc \
+                 FROM {from} WHERE {filters} GROUP BY {owner}"
+            ),
+        };
         Ok(CompiledSql { sql, params })
     }
 
