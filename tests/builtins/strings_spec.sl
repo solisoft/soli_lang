@@ -272,6 +272,14 @@ describe("searching") do
 end
 
 describe("slicing") do
+  test("substring and insert count characters across a large UTF-8 suffix") do
+    text = "abé😄" + "日" * 10000
+    assert_eq(text.substring(1, 4), "bé😄")
+    assert_eq(text.substring(-2), "日日")
+    assert_eq(text.insert(3, "!").substring(0, 5), "abé!😄")
+    assert_eq("".insert(0, "é"), "é")
+  end
+
   test("substring takes a start and an end index") do
     assert_eq("hello world".substring(0, 5), "hello")
     assert_eq("hello world".substring(6, 11), "world")
@@ -291,6 +299,19 @@ describe("slicing") do
   test("indexing reads one character") do
     assert_eq("hello"[0], "h")
     assert_eq("hello"[-1], "o")
+  end
+
+  test("sequential indexing respects Unicode boundaries and string replacement") do
+    text = "éあa😄" * 24
+    chars = text.chars
+    for i in 0..95
+      assert_eq(text[i], chars[i])
+    end
+    assert_eq(text[16], "é")
+    text = "b" * 24
+    assert_eq(text[17], "b")
+    assert_eq(text[-1], "b")
+    assert_eq(text[18], "b")
   end
 
   test("indexing past the end raises") do

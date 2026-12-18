@@ -187,3 +187,10 @@ fn zero_parameter_signatures_are_the_natives_run_bare() {
     assert!(!runtime_calls_bare("Xml", "parse", true));
     assert!(!runtime_calls_bare("XmlNode", "get", false));
 }
+
+#[test]
+fn datetime_format_accepts_an_optional_locale() {
+    accepts(r#"print(DateTime.parse("2024-01-15T12:30:00+02:00").format("%A"))"#);
+    accepts(r#"print(DateTime.parse("2024-01-15T12:30:00+02:00").format("%A", "fr"))"#);
+    refuses(r#"print(DateTime.parse("2024-01-15T12:30:00+02:00").format("%A", 1))"#);
+}

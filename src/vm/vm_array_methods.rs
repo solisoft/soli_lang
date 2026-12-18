@@ -1043,15 +1043,9 @@ impl Vm {
                 match &args[0] {
                     Value::String(key) => {
                         let hash_key = HashKey::String(key.clone());
-                        let mut sorted = arr.borrow().clone();
-                        crate::interpreter::executor::calls::array_ops::stable_sort_by(
-                            &mut sorted,
-                            |a, b| {
-                                compare_sort_values(
-                                    &extract_hash_value(a, &hash_key),
-                                    &extract_hash_value(b, &hash_key),
-                                )
-                            },
+                        let sorted = crate::interpreter::executor::calls::array_ops::sort_by_field(
+                            &arr.borrow(),
+                            &hash_key,
                         );
                         Ok(Value::Array(Rc::new(RefCell::new(sorted))))
                     }
@@ -1283,14 +1277,6 @@ fn is_blank(value: &Value) -> bool {
         Value::Array(a) => a.borrow().is_empty(),
         Value::Hash(h) => h.borrow().is_empty(),
         _ => false,
-    }
-}
-
-/// Pull `key` out of a hash element (for `sort_by("field")`).
-fn extract_hash_value(value: &Value, key: &HashKey) -> Value {
-    match value {
-        Value::Hash(hash) => hash.borrow().get(key).cloned().unwrap_or(Value::Null),
-        _ => Value::Null,
     }
 }
 

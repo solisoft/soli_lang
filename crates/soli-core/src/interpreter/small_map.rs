@@ -18,7 +18,7 @@ use std::hash::Hash;
 
 use indexmap::{Equivalent, IndexMap};
 
-use super::value::{HashKey, SoliStr, StrKey, Value};
+use super::value::{HashKey, IntKey, SoliStr, StrKey, Value};
 
 type Hasher = ahash::RandomState;
 
@@ -333,11 +333,48 @@ impl SmallMap {
     /// as a refcount clone of `key` rather than a fresh copy of its bytes.
     #[inline]
     pub fn set_str(&mut self, key: &SoliStr, value: Value) {
-        if let Some((_, _, existing)) = self.get_full_mut(&StrKey(key.as_str())) {
-            *existing = value;
-            return;
+        self.set_borrowed(StrKey(key.as_str()), || HashKey::String(key.clone()), value);
+    }
+
+    #[inline]
+    pub fn set_int(&mut self, key: i64, value: Value) {
+        self.set_borrowed(IntKey(key), || HashKey::Int(key), value);
+    }
+
+    /// The borrowed probe and the owned key must hash identically. On
+    /// misses, reuse the probe hash and construct the owned key only once.
+    #[inline]
+    fn set_borrowed<Q: Hash + Equivalent<HashKey>>(
+        &mut self,
+        probe: Q,
+        owned: impl FnOnce() -> HashKey,
+        value: Value,
+    ) {
+        use indexmap::map::raw_entry_v1::{RawEntryApiV1, RawEntryMut};
+        use std::hash::BuildHasher;
+        match &mut self.repr {
+            Repr::Small(entries) => {
+                if let Some(i) = small_position(entries, &probe) {
+                    entries[i].1 = value;
+                } else if entries.len() < SMALL_MAX {
+                    entries.push((owned(), value));
+                } else {
+                    self.promote(SMALL_MAX + 1);
+                    self.insert_absent(owned(), value);
+                }
+            }
+            Repr::Large(map) => {
+                let hash = BuildHasher::hash_one(map.hasher(), &probe);
+                match map.raw_entry_mut_v1().from_key_hashed_nocheck(hash, &probe) {
+                    RawEntryMut::Occupied(mut entry) => {
+                        entry.insert(value);
+                    }
+                    RawEntryMut::Vacant(entry) => {
+                        entry.insert_hashed_nocheck(hash, owned(), value);
+                    }
+                }
+            }
         }
-        self.insert_absent(HashKey::String(key.clone()), value);
     }
 
     pub fn shift_remove<Q>(&mut self, key: &Q) -> Option<Value>

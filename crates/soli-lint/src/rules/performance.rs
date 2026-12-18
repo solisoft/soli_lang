@@ -89,6 +89,83 @@ fn after_load(links: &[Link<'_>], out: &mut Vec<LintDiagnostic>) {
     }
 }
 
+/// Warn only on a directly consumed array and a visible one-argument
+/// callback. Proving purity or field types is outside this syntactic pass.
+fn intermediate_array(producer: &Link<'_>, consumer: &Link<'_>) -> Option<&'static str> {
+    if !consumer.arguments.unwrap_or_default().is_empty() {
+        return None;
+    }
+    let [Argument::Positional(cb) | Argument::Block(cb)] = producer.arguments? else {
+        return None;
+    };
+    let ExprKind::Lambda { params, body, .. } = &cb.kind else {
+        return None;
+    };
+    let [param] = params.as_slice() else {
+        return None;
+    };
+    match (producer.name, consumer.name) {
+        ("filter" | "select", "first") => Some("Consider find for a pure predicate. It stops at the first match, skipping later effects and errors."),
+        ("filter" | "select", "length" | "size") => Some("Consider count with the same predicate to avoid allocating the filtered array."),
+        ("map", "sum") if body.len() == 1 => {
+            let (StmtKind::Expression(expr) | StmtKind::Return(Some(expr))) = &body[0].kind else { return None };
+            let ExprKind::Index { object, index } = &expr.kind else { return None };
+            (matches!(&object.kind, ExprKind::Variable(name) if name == &param.name)
+                && matches!(index.kind, ExprKind::StringLiteral(_)))
+                .then_some("Consider sum_by for a numeric field on every row. It skips missing and non-numeric fields.")
+        }
+        _ => None,
+    }
+}
+
+fn array_costs(links: &[Link<'_>], in_loop: bool, out: &mut Vec<LintDiagnostic>) {
+    let Some(first) = links.first() else { return };
+    let args = first.arguments.unwrap_or_default();
+    if in_loop && first.name == "shift" && args.is_empty() {
+        warn(out, first.span, "performance/shift-in-loop",
+            "Repeated Array.shift copies the remaining elements. Iterate directly if you only need to read them in order.");
+    }
+    if in_loop
+        && matches!(
+            first.name,
+            "contains" | "contains?" | "include?" | "includes?"
+        )
+        && matches!(
+            args,
+            [Argument::Positional(Expr {
+                kind: ExprKind::Variable(_) | ExprKind::Index { .. } | ExprKind::Member { .. },
+                ..
+            })]
+        )
+    {
+        warn(out, first.span, "performance/linear-membership-in-loop",
+            "For a stable array of keys, build a membership index once instead of scanning per iteration. Intersection drops duplicates.");
+    }
+    for pair in links.windows(2) {
+        let (sort, pick) = (&pair[0], &pair[1]);
+        if let Some(advice) = intermediate_array(sort, pick) {
+            warn(out, pick.span, "performance/intermediate-array", advice);
+        }
+        if sort.name == "sort_by"
+            && matches!(
+                sort.arguments,
+                Some([Argument::Positional(Expr {
+                    kind: ExprKind::StringLiteral(_),
+                    ..
+                })])
+            )
+            && pick.arguments.unwrap_or_default().is_empty()
+        {
+            let advice = match pick.name {
+                "first" => "Consider min_by for comparable fields present on every row. Missing fields are skipped.",
+                "last" => "Consider max_by for comparable fields present on every row. It keeps the first tie and skips missing fields.",
+                _ => continue,
+            };
+            warn(out, pick.span, "performance/sort-for-extreme", advice);
+        }
+    }
+}
+
 pub(crate) fn check(program: &Program, out: &mut Vec<LintDiagnostic>) {
     let mut handled = HashSet::new();
     let mut loops = Vec::new();
@@ -122,7 +199,34 @@ pub(crate) fn check(program: &Program, out: &mut Vec<LintDiagnostic>) {
         let ExprKind::Variable(name) = &root.kind else {
             return;
         };
+        let in_loop = || {
+            loops
+                .iter()
+                .any(|s| root.span.start >= s.start && root.span.end <= s.end)
+        };
         if !model(name) {
+            if name.starts_with(char::is_lowercase) {
+                array_costs(&links, in_loop(), out);
+            }
+            if name.starts_with(char::is_lowercase)
+                && links.first().is_some_and(|link| {
+                    link.name == "find_by"
+                        && matches!(
+                            link.arguments,
+                            Some([
+                                Argument::Positional(Expr {
+                                    kind: ExprKind::StringLiteral(_),
+                                    ..
+                                }),
+                                Argument::Positional(_)
+                            ])
+                        )
+                })
+                && in_loop()
+            {
+                warn(out, links[0].span, "performance/array-lookup-in-loop",
+                    "Repeated find_by may rescan an array. For stable rows with unique keys, build index_by once before the loop. Duplicate keys select the last row in index_by.");
+            }
             return;
         }
         if let Some(i) = unbounded(&links) {
@@ -143,9 +247,7 @@ pub(crate) fn check(program: &Program, out: &mut Vec<LintDiagnostic>) {
                 l.name,
                 "all" | "find" | "find_by" | "count" | "pluck" | "first" | "exists?"
             )
-        }) && loops
-            .iter()
-            .any(|s| root.span.start >= s.start && root.span.end <= s.end)
+        }) && in_loop()
         {
             warn(
                 out,
@@ -244,6 +346,82 @@ mod tests {
             .map(|d| d.rule)
             .collect()
     }
+    #[test]
+    fn performance_intermediate_arrays() {
+        for source in [
+            "ids.filter(fn(i) i > 0).first()",
+            "ids.select(fn(i) i > 0).length",
+            r#"rows.map(fn(r) r["score"]).sum()"#,
+        ] {
+            assert_eq!(
+                rules(source),
+                ["performance/intermediate-array"],
+                "{source}"
+            );
+        }
+        for source in [
+            "ids.filter(fn(i) i > 0).first(3)",
+            "ids.map(fn(i) i * 2).sum()",
+            r#"rows.map(fn(r) other["score"]).sum()"#,
+            "rows.map(fn(r) r[key]).sum()",
+        ] {
+            assert!(rules(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn performance_collection_costs() {
+        assert_eq!(
+            rules("while xs.length > 0\n xs = xs.shift()\nend"),
+            ["performance/shift-in-loop"]
+        );
+        assert_eq!(
+            rules("ids.filter(fn(i) keys.contains(i))"),
+            ["performance/linear-membership-in-loop"]
+        );
+        assert_eq!(
+            rules(r#"rows.sort_by("id").first()"#),
+            ["performance/sort-for-extreme"]
+        );
+        assert_eq!(
+            rules(r#"rows.sort_by("id").last"#),
+            ["performance/sort-for-extreme"]
+        );
+        for source in [
+            "items.shift()",
+            "keys.contains(i)",
+            "rows.sort_by(fn(x) x).first()",
+            r#"rows.sort_by("id").last(3)"#,
+            r#"ids.map { |i| text.contains("x") }"#,
+            "for id in ids\n queue.shift(2)\nend",
+        ] {
+            assert!(rules(source).is_empty(), "{source}");
+        }
+    }
+
+    #[test]
+    fn performance_array_lookup_in_loop() {
+        let id = "performance/array-lookup-in-loop";
+        for src in [
+            r#"for id in ids
+  rows.find_by("id", id)["name"]
+end"#,
+            r#"ids.map { |i| rows.find_by("id", i) }"#,
+        ] {
+            assert!(rules(src).contains(&id), "{src}");
+        }
+        for src in [
+            r#"rows.find_by("id", id)"#,
+            r#"for id in ids
+  User.find_by("id", id)
+  rows.find_by(field, id)
+  rows.find_by({"id": id})
+end"#,
+        ] {
+            assert!(!rules(src).contains(&id), "{src}");
+        }
+    }
+
     #[test]
     fn performance_explicit_materialization() {
         assert_eq!(

@@ -141,6 +141,19 @@ describe("Array") do
       assert_eq([1, 2, 3].reverse, [3, 2, 1])
     end
 
+    test("uniq compares all fields regardless of insertion order") do
+      rows = []
+      for id in 1..20
+        rows.push({"id": id, "tag": "a"})
+        rows.push({"tag": "a", "id": id})
+      end
+      rows.push({"id": 1, "tag": "b"})
+      unique = rows.uniq()
+      assert_eq(unique.length, 21)
+      assert_eq(unique.first["tag"], "a")
+      assert_eq(unique.last["tag"], "b")
+    end
+
     test("uniq keeps the first of each value") do
       assert_eq([1, 2, 2, 3, 3, 3, "a", "a"].uniq, [1, 2, 3, "a"])
     end
@@ -215,6 +228,15 @@ describe("Array") do
     test("sort_by a hash key") do
       people = [{"name": "Charlie"}, {"name": "Alice"}, {"name": "Bob"}]
       assert_eq(people.sort_by("name").map { |person| person["name"] }, ["Alice", "Bob", "Charlie"])
+    end
+
+    test("field sorting is stable and preserves the source and missing fields") do
+      rows = [{"id": 1, "n": 2}, {"id": 2}, {"id": 3, "n": 1}, {"id": 4, "n": 1}]
+      ranked = rows.sort_by("n")
+      assert_eq(ranked.pluck("id"), [2, 3, 4, 1])
+      assert_eq(rows.pluck("id"), [1, 2, 3, 4])
+      assert_eq(ranked.sort_by("n"), ranked)
+      assert_eq(rows.reverse.sort_by("n").pluck("id"), [2, 4, 3, 1])
     end
 
     test("sort_by a block") do
@@ -371,6 +393,182 @@ describe("Hash") do
 
     test("compact drops nil values") do
       assert_eq({"a": 1, "b": nil, "c": 3}.compact, {"a": 1, "c": 3})
+    end
+  end
+end
+
+describe("array callback semantics") do
+  test("addition preserves earlier snapshots and aliased seeds") do
+    items = [1]
+    snapshot = items
+    items += [2]
+    items += [items]
+    assert_eq(snapshot, [1])
+    assert_eq(items, [1, 2, [1, 2]])
+    result = [3, 4].reduce(fn(acc, v) acc + [v], items)
+    assert_eq(result, [1, 2, [1, 2], 3, 4])
+    assert_eq(items, [1, 2, [1, 2]])
+  end
+
+  test("reductions keep seeds, mixed numbers and Unicode strings") do
+    assert_eq([1, 2, 0.5, 1.5].reduce(fn(a, x) a + x, 10), 15.0)
+    assert_eq(["é", "日", "😄"].reduce(fn(a, x) a + x), "é日😄")
+    assert_eq([].reduce(fn(a, x) a + x, 42), 42)
+    assert_eq([[1], [2]].reduce(fn(a, x) a + x, [0]), [0, 1, 2])
+  end
+
+  test("field projections and captured predicates see the current values") do
+    rows = [{"score": 1}, {}, {"score": 4}]
+    assert_eq(rows.map(fn(row) row["score"]), [1, nil, 4])
+    threshold = 1
+    above = fn(x) { x > threshold }
+    assert_eq([1, 2, 3].count(above), 2)
+    threshold = 2
+    assert_eq([1, 2, 3].count(above), 1)
+    assert_eq([1, 2.5, 3].filter(above), [2.5, 3])
+  end
+end
+
+describe("collection optimization guards") do
+  test("merging keeps shared snapshots and overwrite order") do
+    result = {"a": 1, "b": 2}
+    snapshot = result
+    result = result.merge({"a": 3, "c": 4})
+    assert_eq(snapshot, {"a": 1, "b": 2})
+    assert_eq(result.keys(), ["a", "b", "c"])
+    result = result.update({"previous": result})
+    assert_eq(result["previous"], {"a": 3, "b": 2, "c": 4})
+    other = result.merge({"d": 5})
+    assert_eq(other["d"], 5)
+    assert_eq(result["d"], nil)
+    result = result.merge(result)
+    assert_eq(result.keys(), ["a", "b", "c", "previous"])
+  end
+
+  test("ordered deletion preserves aliases, missing keys and duplicates") do
+    values = {"a": 1, "b": 2, "c": 3, "d": 4}
+    shared = values
+    keys = ["b", "z", "z", "b", "a", "a", "x", "y"]
+    expected = values.except(keys)
+    for k in keys
+      values.delete(k)
+    end
+    assert_eq(shared.keys(), ["c", "d"])
+    assert_eq(values, expected)
+    removed = []
+    for k in keys
+      removed.push(values.delete(k))
+    end
+    assert_eq(removed.length, 8)
+  end
+
+  test("computed callbacks resume on mixed operands and missing fields") do
+    rows = [{"score": 1}, {"score": 2.5}, {"score": 3}]
+    assert_eq(rows.reduce(fn(a, r) a + r["score"], 10), 16.5)
+    assert_eq([1, 2.5, 3].reduce(fn(a, x) a + x * 2, 0), 13.0)
+    assert_eq([{"n": 2}, {}, {"n": 2}].count(fn(r) r["n"] == 2), 2)
+    limit = 2
+    above = fn(r) { r["score"] > limit }
+    assert_eq(rows.filter(above), [rows[1], rows[2]])
+    limit = 1
+    assert_eq(rows.count(above), 2)
+    assert_eq([-2, 1, 4].filter(fn(x) x % 2 == 0), [-2, 4])
+  end
+end
+
+describe("indexed hash loops") do
+  test("writes keep key order, identity and duplicate positions") do
+    keys = [1, 2, "one", 4, 5, 6, 7, 8, 9, 10, 1.0, "one", 11]
+    h = {}
+    alias_hash = h
+    shared = [42]
+    for k in keys
+      h[k] = shared
+    end
+    shared.push(43)
+    assert_eq(alias_hash.keys(), [1, 2, "one", 4, 5, 6, 7, 8, 9, 10, 11])
+    assert_eq(h[1], [42, 43])
+    assert_eq(h[11], [42, 43])
+  end
+
+  test("mixed numbers and keys resume at the first unsupported lookup") do
+    keys = [1, "b", 1, "b", 2, 1.0, "d", 3]
+    values = {}
+    values[1] = 2
+    values["b"] = 4
+    values[2] = 0.5
+    values["d"] = 1
+    values[3] = 10
+    total = 5
+    for k in keys
+      total += values[k]
+    end
+    assert_eq(total, 30.5)
+  end
+
+  test("invalid keys leave earlier writes visible and later keys untouched") do
+    h = {}
+    keys = ["a", "b", "c", "a", "x", "y", "z", [], "later"]
+    failed = false
+    try
+      for k in keys
+        h[k] = k
+      end
+    catch e
+      failed = true
+    end
+    assert_eq(failed, true)
+    assert_eq(h.keys(), ["a", "b", "c", "x", "y", "z"])
+  end
+end
+
+describe("indexed hash arithmetic") do
+  test("separate output preserves insertion order and leaves the input intact") do
+    source = {"a": 4, "b": 3, "c": 2}
+    dest = {"x": 1, "b": 0}
+    keys = ["b", "c", "a", "b"]
+    scale = 3
+    for k in keys
+      dest[k] = source[k] * scale
+    end
+    assert_eq(dest.keys(), ["x", "b", "c", "a"])
+    assert_eq(dest.values(), [1, 9, 6, 12])
+    assert_eq(source.values(), [4, 3, 2])
+  end
+
+  test("aliases see every update including repeats before and after a float") do
+    h = {}
+    h[1] = 3
+    h[2] = 0.5
+    output = h
+    keys = [1, 1, 2, 1]
+    for k in keys
+      output[k] = h[k] + 1
+    end
+    assert_eq(h[1], 6)
+    assert_eq(h[2], 1.5)
+    delta = 2
+    for k in keys
+      h[k] = h[k] - delta
+    end
+    assert_eq(h[1], 0)
+    assert_eq(h[2], -0.5)
+  end
+
+  test("missing keys and overflow preserve only the completed prefix") do
+    for source in [{"a": 4, "c": 2}, {"a": 4, "b": 9223372036854775807, "c": 2}]
+      dest = {}
+      keys = ["a", "b", "c"]
+      failed = false
+      try
+        for k in keys
+          dest[k] = source[k] + 1
+        end
+      catch e
+        failed = true
+      end
+      assert_eq(failed, true)
+      assert_eq(dest, {"a": 5})
     end
   end
 end

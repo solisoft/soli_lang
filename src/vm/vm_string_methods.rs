@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::executor::calls::string_methods::{char_index_of, char_len};
+use crate::interpreter::executor::calls::string_methods::{
+    char_index_of, char_len, insert_chars, substring,
+};
 use crate::interpreter::value::{SoliStr, Value};
 use crate::span::Span;
 
@@ -426,76 +428,8 @@ impl Vm {
                 }
                 Ok(Value::String(result.into()))
             }
-            "substring" => {
-                // `substring(start)` runs to the end (#813).
-                if !(1..=2).contains(&args.len()) {
-                    return Err(RuntimeError::wrong_arity(2, args.len(), span));
-                }
-                let start = match &args[0] {
-                    Value::Int(i) => *i,
-                    _ => {
-                        return Err(RuntimeError::type_error(
-                            "substring expects integer start",
-                            span,
-                        ))
-                    }
-                };
-                let length = s.chars().count() as i64;
-                // `substring(-3)`: the last three characters.
-                let start = if args.len() == 1 && start < 0 {
-                    (length + start).max(0)
-                } else {
-                    start
-                };
-                let end = match args.get(1) {
-                    Some(Value::Int(i)) => *i,
-                    None => length,
-                    Some(_) => {
-                        return Err(RuntimeError::type_error(
-                            "substring expects integer end",
-                            span,
-                        ))
-                    }
-                };
-                // Character-based, and shared with the interpreter. Slicing the
-                // byte range directly cut UTF-8 characters in half: `"é"` is two
-                // bytes, so `substring(0, 1)` panicked the process rather than
-                // returning anything.
-                Ok(Value::String(
-                    crate::interpreter::executor::calls::string_methods::substring_chars(
-                        s, start, end,
-                    )
-                    .into(),
-                ))
-            }
-            "insert" => {
-                check_arity(2, args.len(), span)?;
-                let index = match &args[0] {
-                    Value::Int(i) if *i >= 0 => *i as usize,
-                    _ => {
-                        return Err(RuntimeError::type_error(
-                            "insert expects a non-negative integer index",
-                            span,
-                        ))
-                    }
-                };
-                let insert_str = expect_string(&args[1], "insert string", span)?;
-                let char_count = s.chars().count();
-                if index > char_count {
-                    return Err(RuntimeError::type_error("insert index out of bounds", span));
-                }
-                let mut result = String::new();
-                for (i, c) in s.chars().enumerate() {
-                    if i == index {
-                        result.push_str(insert_str);
-                    }
-                    result.push(c);
-                }
-                if index == char_count {
-                    result.push_str(insert_str);
-                }
-                Ok(Value::String(result.into()))
-            }
+            "substring" => substring(s, args, span),
+            "insert" => insert_chars(s, args, span),
 
             // --- Variable-arg methods ---
             "center" => {

@@ -8,7 +8,7 @@ use crate::error::RuntimeError;
 use crate::interpreter::executor::MAX_CALL_DEPTH;
 use crate::interpreter::value::{
     build_interpolated, hash_get_value, hash_set_value, same_string, Class, HashKey, HashPairs,
-    StrKey, Value,
+    IntKey, StrKey, Value,
 };
 use crate::metrics::{metrics_enabled, Metrics};
 use crate::span::Span;
@@ -16,6 +16,64 @@ use crate::span::Span;
 use super::chunk::{Constant, FunctionProto};
 use super::opcode::Op;
 use super::upvalue::{Upvalue, VmClosure};
+
+/// A single forward UTF-8 cursor scoped to one dispatch loop. Holding an
+/// EcoString clone keeps the buffer alive, so pointer reuse and copy-on-write
+/// edits cannot invalidate a saved byte boundary.
+#[derive(Default)]
+struct StringCursor {
+    text: crate::interpreter::value::SoliStr,
+    next: i64,
+    previous_len: usize,
+    byte: usize,
+}
+
+impl StringCursor {
+    #[inline(always)]
+    fn lookup(&mut self, object: &Value, index: &Value) -> Option<Value> {
+        if let (Value::String(s), Value::Int(i)) = (object, index) {
+            return self.read(s, *i);
+        }
+        Vm::try_get_index_hit(object, index)
+    }
+
+    fn read(&mut self, text: &crate::interpreter::value::SoliStr, index: i64) -> Option<Value> {
+        use crate::interpreter::executor::calls::string_methods::{char_to_value, string_char_at};
+        // Short prefixes and negative indices already have cheap direct paths.
+        if index < 16 || index as u64 >= text.len() as u64 {
+            return string_char_at(text, index);
+        }
+        // An isolated lookup must not keep an extra owner alive. In particular,
+        // reading a growing string just before appending would force a full
+        // copy on every append. Wait for a second read at the same length.
+        if index != self.next || text.len() != self.previous_len {
+            self.text = Default::default();
+            self.previous_len = text.len();
+            self.next = index + 1;
+            return string_char_at(text, index);
+        }
+        let (start, ch) = if same_string(&self.text, text) {
+            (self.byte, text[self.byte..].chars().next()?)
+        } else {
+            let i = index as usize;
+            let hit = if text.as_bytes()[..=i].is_ascii() {
+                (i, text.as_bytes()[i] as char)
+            } else {
+                let mut chars = text.chars();
+                chars.nth(i - 1)?;
+                (text.len() - chars.as_str().len(), chars.next()?)
+            };
+            self.text = text.clone();
+            hit
+        };
+        self.next = index + 1;
+        self.byte = start + ch.len_utf8();
+        if self.byte == text.len() {
+            self.text = Default::default();
+        }
+        Some(char_to_value(ch))
+    }
+}
 
 /// A call frame on the VM call stack.
 #[derive(Clone)]
@@ -395,12 +453,23 @@ pub(super) fn shovel_value(left: Value, right: Value, span: Span) -> Result<Valu
     }
 }
 
-/// `before + rhs` for two strings, stored into `slot`, the variable `before`
-/// was read from ahead of the right-hand side. Appends in place when the
-/// variable still holds `before` (see [`shovel_into`]). Any other pair is
-/// handed back for an ordinary add.
-fn add_strings_into(slot: &mut Value, before: Value, rhs: Value) -> Result<Value, (Value, Value)> {
+/// Extend only a private buffer. The RHS may have saved an alias or
+/// replaced the variable since `before` was evaluated.
+fn add_into_slot(slot: &mut Value, before: Value, rhs: Value) -> Result<Value, (Value, Value)> {
     match (before, rhs) {
+        (Value::Array(old), Value::Array(extra)) => {
+            if !matches!(slot, Value::Array(current) if Rc::ptr_eq(current, &old)) {
+                return Err((Value::Array(old), Value::Array(extra)));
+            }
+            drop(old);
+            if let Value::Array(current) = slot {
+                if let Some(buffer) = Rc::get_mut(current) {
+                    buffer.get_mut().extend_from_slice(&extra.borrow());
+                    return Ok(slot.clone());
+                }
+            }
+            Err((slot.clone(), Value::Array(extra)))
+        }
         (Value::String(old), Value::String(extra)) => {
             let unchanged = matches!(&*slot, Value::String(current) if same_string(current, &old));
             if unchanged {
@@ -1085,12 +1154,254 @@ impl Vm {
             return None;
         };
         let args = &self.stack[receiver_idx + 1..receiver_idx + 1 + argc];
+        // A temporary or the local immediately overwritten by this call
+        // can donate its storage. An alias (including one in the patch)
+        // or a weak observer must still see the original.
+        if matches!(name, "merge" | "update") && Rc::weak_count(hash) == 0 {
+            if let [Value::Hash(patch)] = args {
+                let private = match Rc::strong_count(hash) {
+                    1 => true,
+                    2 => self.frames.last().is_some_and(|frame| {
+                        let Some(Op::SetLocal(slot) | Op::SetLocalPop(slot)) =
+                            frame.closure.proto.chunk.code.get(frame.ip)
+                        else {
+                            return false;
+                        };
+                        let dst = frame.stack_base + *slot as usize;
+                        dst < receiver_idx
+                            && matches!(&self.stack[dst], Value::Hash(old) if Rc::ptr_eq(old, hash))
+                    }),
+                    _ => false,
+                };
+                if private {
+                    let patch = patch.borrow();
+                    let mut merged = hash.borrow_mut();
+                    merged.reserve(patch.len());
+                    for (key, value) in patch.iter() {
+                        merged.insert(key.clone(), value.clone());
+                    }
+                    return Some(Ok(Value::Hash(hash.clone())));
+                }
+            }
+        }
         crate::interpreter::executor::calls::hash_pure::hash_method_borrowed(
             &hash.borrow(),
             name,
             args,
             self.current_span(),
         )
+    }
+
+    #[inline]
+    fn indexed_integer(entries: &HashPairs, key: &Value) -> Option<i64> {
+        let value = match key {
+            Value::Int(n) => entries.get(&IntKey(*n)),
+            Value::String(s) => entries.get(&StrKey(s)),
+            _ => None,
+        };
+        match value {
+            Some(Value::Int(n)) => Some(*n),
+            _ => None,
+        }
+    }
+
+    // Bound speculative capacity for repeated keys. Only reserve after
+    // seeing a distinct prefix in an empty map.
+    #[inline(always)]
+    fn reserve_hash_tail(entries: &mut HashPairs, fresh: bool, written: usize, len: usize) {
+        if written == 32 && fresh && entries.len() == 32 && len > 32 {
+            entries.reserve((len - 32).min(4096));
+        }
+    }
+
+    /// Execute simple local hash loops over an array without pushing the
+    /// same locals each trip. The iterator and sum always point to the first
+    /// unprocessed key, so a miss, type change or overflow can resume there.
+    fn try_hash_index_loop(
+        &mut self,
+        keys: &[Value],
+        index: &mut usize,
+    ) -> Result<bool, RuntimeError> {
+        if keys.is_empty() {
+            return Ok(false);
+        }
+        let frame = self.frames.last().unwrap();
+        let base = frame.stack_base;
+        let code = &frame.closure.proto.chunk.code[frame.ip..];
+        let mut expired = false;
+        let skip = match code {
+            // for k in keys { total += h[k] }
+            [Op::ForIter(6), Op::GetLocal(sum), Op::GetLocalIndex(src, key), Op::AddAssignLocal(dst), Op::Pop, Op::Pop, Op::Loop(7), ..]
+                if sum == dst && sum < key && base + *key as usize == self.stack.len() =>
+            {
+                let Some(Value::Hash(hash)) = self.stack.get(base + *src as usize) else {
+                    return Ok(false);
+                };
+                let slot = base + *sum as usize;
+                let Value::Int(mut total) = self.stack[slot] else {
+                    return Ok(false);
+                };
+                let entries = hash.borrow();
+                for key in keys {
+                    let Some(n) = Self::indexed_integer(&entries, key) else {
+                        break;
+                    };
+                    let Some(next) = total.checked_add(n) else {
+                        break;
+                    };
+                    total = next;
+                    *index += 1;
+                    if crate::interpreter::deadline::expired() {
+                        expired = true;
+                        break;
+                    }
+                }
+                drop(entries);
+                self.stack[slot] = Value::Int(total);
+                7
+            }
+            // for k in keys { h[k] = k } or h[k] = another_local
+            [Op::ForIter(7), Op::GetLocal(dst), Op::GetLocal(key), Op::GetLocal(rhs), Op::SetIndex, Op::Pop, Op::Pop, Op::Loop(8), ..]
+                if rhs <= key && base + *key as usize == self.stack.len() =>
+            {
+                let Some(Value::Hash(hash)) = self.stack.get(base + *dst as usize) else {
+                    return Ok(false);
+                };
+                let mut entries = hash.borrow_mut();
+                let fresh = entries.is_empty();
+                if fresh && keys.len() <= 8 {
+                    entries.reserve(keys.len());
+                }
+                for k in keys {
+                    let value = if key == rhs {
+                        k
+                    } else {
+                        &self.stack[base + *rhs as usize]
+                    };
+                    match k {
+                        Value::Int(n) => entries.set_int(*n, clone_scalar_fast(value)),
+                        Value::String(s) => entries.set_str(s, clone_scalar_fast(value)),
+                        _ => break,
+                    }
+                    *index += 1;
+                    Self::reserve_hash_tail(&mut entries, fresh, *index, keys.len());
+                    if crate::interpreter::deadline::expired() {
+                        expired = true;
+                        break;
+                    }
+                }
+                8
+            }
+            // for k in keys { dst[k] = src[k] + delta }
+            [Op::ForIter(9), Op::GetLocal(dst), Op::GetLocal(key), Op::GetLocalIndex(src, lookup), operand, arithmetic, Op::SetIndex, Op::Pop, Op::Pop, Op::Loop(10), ..]
+                if key == lookup
+                    && base + *key as usize == self.stack.len()
+                    && matches!(arithmetic, Op::Add | Op::Subtract | Op::Multiply) =>
+            {
+                let (Some(Value::Hash(target)), Some(Value::Hash(source))) = (
+                    self.stack.get(base + *dst as usize),
+                    self.stack.get(base + *src as usize),
+                ) else {
+                    return Ok(false);
+                };
+                let delta = match operand {
+                    Op::Constant(c) => match frame.closure.proto.chunk.constants.get(*c as usize) {
+                        Some(Constant::Int(n)) => *n,
+                        _ => return Ok(false),
+                    },
+                    Op::GetLocal(slot) if slot < key => match self.stack[base + *slot as usize] {
+                        Value::Int(n) => n,
+                        _ => return Ok(false),
+                    },
+                    _ => return Ok(false),
+                };
+                // With aliases, duplicate keys must see preceding writes.
+                // Borrow the source separately only when it is a distinct map.
+                let input = (!Rc::ptr_eq(source, target)).then(|| source.borrow());
+                let mut out = target.borrow_mut();
+                let fresh = out.is_empty();
+                if fresh && keys.len() <= 8 {
+                    out.reserve(keys.len());
+                }
+                for k in keys {
+                    let Some(n) = Self::indexed_integer(input.as_deref().unwrap_or(&out), k) else {
+                        break;
+                    };
+                    let Some(value) = (match arithmetic {
+                        Op::Add => n.checked_add(delta),
+                        Op::Subtract => n.checked_sub(delta),
+                        Op::Multiply => n.checked_mul(delta),
+                        _ => unreachable!(),
+                    }) else {
+                        break;
+                    };
+                    match k {
+                        Value::Int(i) => out.set_int(*i, Value::Int(value)),
+                        Value::String(s) => out.set_str(s, Value::Int(value)),
+                        _ => unreachable!("indexed_integer accepts only integer and string keys"),
+                    }
+                    *index += 1;
+                    Self::reserve_hash_tail(&mut out, fresh, *index, keys.len());
+                    if crate::interpreter::deadline::expired() {
+                        expired = true;
+                        break;
+                    }
+                }
+                10
+            }
+            _ => return Ok(false),
+        };
+        if expired {
+            return Err(crate::interpreter::deadline::timeout_error(
+                self.current_span(),
+            ));
+        }
+        if *index != keys.len() {
+            return Ok(false);
+        }
+        self.frames.last_mut().unwrap().ip += skip;
+        Ok(true)
+    }
+
+    /// Only fuse a complete, discarded delete loop. The body cannot
+    /// observe intermediate values. Fall back before mutation for invalid
+    /// keys so earlier deletes still happen before a type error.
+    fn try_delete_loop(&mut self, keys: &[Value]) -> bool {
+        if keys.len() < 8 {
+            return false;
+        }
+        let frame = self.frames.last().unwrap();
+        let code = &frame.closure.proto.chunk.code[frame.ip..];
+        let [Op::ForIter(6), Op::GetLocal(dst), Op::GetLocal(key), Op::CallMethodById(_, 1, 27, false), Op::Pop, Op::Pop, Op::Loop(7), ..] =
+            code
+        else {
+            return false;
+        };
+        if frame.stack_base + *key as usize != self.stack.len()
+            || crate::interpreter::executor::calls::user_methods::user_method_flags() != 0
+            || crate::interpreter::deadline::expired()
+        {
+            return false;
+        }
+        let Some(Value::Hash(hash)) = self.stack.get(frame.stack_base + *dst as usize) else {
+            return false;
+        };
+        if !keys.iter().all(|key| {
+            matches!(
+                key,
+                Value::Int(_)
+                    | Value::String(_)
+                    | Value::Symbol(_)
+                    | Value::Bool(_)
+                    | Value::Null
+                    | Value::Decimal(_)
+            )
+        }) {
+            return false;
+        }
+        crate::interpreter::executor::calls::hash_pure::remove_keys(&mut hash.borrow_mut(), keys);
+        self.frames.last_mut().unwrap().ip += 7;
+        true
     }
 
     /// A string constant, shared rather than copied: a short name (`upcase`,
@@ -1318,7 +1629,7 @@ impl Vm {
     /// without one a compiler bug would turn from a panic into memory
     /// corruption.
     #[inline(always)]
-    fn run_fast(&mut self) -> Result<Option<Op>, RuntimeError> {
+    fn run_fast(&mut self, cursor: &mut StringCursor) -> Result<Option<Op>, RuntimeError> {
         /// Load the top frame's state into the cached locals.
         macro_rules! load_frame {
             () => {{
@@ -1563,7 +1874,7 @@ impl Vm {
                         Some(IterState::Array { values, index }) => {
                             let arr = values.borrow();
                             if *index < arr.len() {
-                                let value = arr[*index].clone();
+                                let value = clone_scalar_fast(&arr[*index]);
                                 *index += 1;
                                 Some(value)
                             } else {
@@ -1677,11 +1988,11 @@ impl Vm {
                     self.stack.push(value);
                 }
                 // `xs[i]` in range and `h[k]`: the general arms' own first
-                // step (`try_get_index_hit`). An index out of range, a string
-                // receiver, a model go to the general arm.
+                // step (`try_get_index_hit`). Sequential string reads reuse
+                // their byte offset. Misses and models use the general arm.
                 Op::GetIndex => {
                     let (_, object, index) = peek_two!();
-                    let Some(value) = Self::try_get_index_hit(object, index) else {
+                    let Some(value) = cursor.lookup(object, index) else {
                         break Some(op);
                     };
                     let (a, b) = self.pop2();
@@ -1689,8 +2000,33 @@ impl Vm {
                     discard(a);
                     self.stack.push(value);
                 }
+                // Leave the assigned value on top, including when the
+                // assignment is the last expression of a function. A miss
+                // keeps all three operands intact for the general arm.
+                Op::SetIndex => {
+                    if !Self::try_set_index_hit(
+                        self.peek(2),
+                        self.peek(1),
+                        clone_scalar_fast(self.peek(0)),
+                    ) {
+                        break Some(op);
+                    }
+                    let value = self.pop();
+                    let (object, key) = self.pop2();
+                    discard(key);
+                    discard(object);
+                    // A standalone assignment immediately discards its
+                    // result. Avoid a stack round trip in that common case.
+                    // SAFETY: the cached code belongs to this frame, as above.
+                    if ip < code_len && matches!(unsafe { *code.add(ip) }, Op::Pop) {
+                        ip += 1;
+                        discard(value);
+                    } else {
+                        self.stack.push(value);
+                    }
+                }
                 Op::GetLocalIndex(slot, idx_slot) => {
-                    let Some(value) = Self::try_get_index_hit(
+                    let Some(value) = cursor.lookup(
                         &self.stack[base + slot as usize],
                         &self.stack[base + idx_slot as usize],
                     ) else {
@@ -2502,6 +2838,7 @@ impl Vm {
     fn run_dispatch(&mut self) -> Result<Value, RuntimeError> {
         use crate::interpreter::builtins::model::query_log;
         let instrument = query_log::is_enabled();
+        let mut cursor = StringCursor::default();
         loop {
             if instrument && query_log::pending() {
                 self.attribute_db_queries();
@@ -2511,7 +2848,7 @@ impl Vm {
             // in registers; it returns the first op it does not handle, with
             // `frame.ip` already past it — exactly what the fetch here used
             // to leave behind — and every arm below runs unchanged.
-            let op = match self.run_fast()? {
+            let op = match self.run_fast(&mut cursor)? {
                 Some(op) => op,
                 None => return Ok(Value::Null),
             };
@@ -5089,7 +5426,13 @@ impl Vm {
                 Op::GetIter => {
                     let iterable = self.stack.pop().unwrap();
                     let span = self.current_span();
-                    let state = self.create_iterator(iterable, span)?;
+                    let mut state = self.create_iterator(iterable, span)?;
+                    if let IterState::Array { values, index } = &mut state {
+                        let keys = values.borrow();
+                        if self.try_delete_loop(&keys) || self.try_hash_index_loop(&keys, index)? {
+                            continue;
+                        }
+                    }
                     self.iter_stack.push(state);
                 }
                 Op::GetIterRange(excludes_end) => {
@@ -5473,7 +5816,7 @@ impl Vm {
                     let rhs = self.pop();
                     let before = self.pop();
                     let idx = self.frames.last().unwrap().stack_base + slot as usize;
-                    let result = match add_strings_into(&mut self.stack[idx], before, rhs) {
+                    let result = match add_into_slot(&mut self.stack[idx], before, rhs) {
                         Ok(updated) => updated,
                         Err((before, rhs)) => {
                             let sum = self.add_values(before, rhs)?;
@@ -5492,9 +5835,9 @@ impl Vm {
                         let frame = self.frames.last().unwrap();
                         match &mut *frame.closure.upvalues[idx as usize].borrow_mut() {
                             Upvalue::Open(slot) => {
-                                add_strings_into(&mut self.stack[*slot], before, rhs)
+                                add_into_slot(&mut self.stack[*slot], before, rhs)
                             }
-                            Upvalue::Closed(value) => add_strings_into(value, before, rhs),
+                            Upvalue::Closed(value) => add_into_slot(value, before, rhs),
                         }
                     };
                     let result = match appended {
@@ -5518,7 +5861,7 @@ impl Vm {
                     // global does not exist yet.
                     let name = self.read_string_constant(idx);
                     let appended = match self.globals.get_mut(name.as_str()) {
-                        Some(slot) => add_strings_into(slot, before, rhs),
+                        Some(slot) => add_into_slot(slot, before, rhs),
                         None => Err((before, rhs)),
                     };
                     let result = match appended {
@@ -6779,12 +7122,18 @@ impl Vm {
             (Value::Hash(hash), Value::String(s)) => Some(
                 hash.borrow()
                     .get(&StrKey(s))
-                    .cloned()
+                    .map(clone_scalar_fast)
+                    .unwrap_or(Value::Null),
+            ),
+            (Value::Hash(hash), Value::Int(n)) => Some(
+                hash.borrow()
+                    .get(&IntKey(*n))
+                    .map(clone_scalar_fast)
                     .unwrap_or(Value::Null),
             ),
             (Value::Hash(hash), key) => Some(
                 hash_get_value(&hash.borrow(), key)
-                    .cloned()
+                    .map(clone_scalar_fast)
                     .unwrap_or(Value::Null),
             ),
             (Value::Array(arr), Value::Int(i)) => {
@@ -8917,6 +9266,37 @@ let result = conditions(STATUS)
     }
 
     #[test]
+    fn string_cursor_handles_sequential_random_and_changed_inputs() {
+        use crate::interpreter::executor::calls::string_methods::string_char_at;
+        let mut cursor = StringCursor::default();
+        for input in ["abcdefé東京😄".repeat(12), "a".repeat(200), "é".repeat(100)] {
+            let mut s = crate::interpreter::value::SoliStr::from(input);
+            for i in (0..205).chain([i64::MAX, -1, -3, i64::MIN, 36, 17, 18, 19]) {
+                assert_eq!(cursor.read(&s, i), string_char_at(&s, i));
+            }
+            s.clear();
+            s.push_str(&"あ".repeat(25));
+            assert_eq!(cursor.read(&s, 20), string_char_at(&s, 20));
+        }
+    }
+
+    #[test]
+    fn string_cursor_does_not_pin_growing_strings() {
+        let mut cursor = StringCursor::default();
+        let mut text = crate::interpreter::value::SoliStr::from("a".repeat(32));
+        for i in 16..128 {
+            assert_eq!(cursor.read(&text, i), Some(Value::String("a".into())));
+            assert!(cursor.text.is_empty());
+            text.push('a');
+        }
+        assert!(cursor.read(&text, 30).is_some());
+        assert!(cursor.read(&text, 31).is_some());
+        assert!(same_string(&cursor.text, &text));
+        let other = crate::interpreter::value::SoliStr::from("é".repeat(text.len() / 2));
+        assert_eq!(cursor.read(&other, 32), Some(Value::String("é".into())));
+    }
+
+    #[test]
     fn test_vm_array_sort() {
         let r = run_array_method("let a = [3, 1, 2]; let x = a.sort();");
         assert!(r.is_ok(), "array.sort() failed on VM: {:?}", r.err());
@@ -10572,7 +10952,11 @@ let x = Mailer.welcome()
         vm.frames
             .push(CallFrame::new(closure, 0, vm.iter_stack.len(), None, 0));
         // `None`: the chunk ran to its end without an op handed back.
-        assert_eq!(vm.run_fast().expect("no error"), None);
+        assert_eq!(
+            vm.run_fast(&mut super::StringCursor::default())
+                .expect("no error"),
+            None
+        );
         assert_eq!(vm.stack.last(), Some(&Value::Decimal(decimal)));
     }
 
@@ -11886,7 +12270,9 @@ val = [reader.read(true), reader.read(false)]
             None,
             supplied,
         ));
-        let declined = vm.run_fast().expect("the fast tier raised");
+        let declined = vm
+            .run_fast(&mut super::StringCursor::default())
+            .expect("the fast tier raised");
         (declined, vm)
     }
 
@@ -12348,6 +12734,95 @@ val = [reader.read(true), reader.read(false)]
         for (code, locals, op) in declined {
             let (handed_back, _) = run_fast_tier(constants(), locals, code);
             assert_eq!(handed_back, Some(op), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn compiled_index_loops_consume_only_supported_keys() {
+        let keys: Vec<_> = (1..=12).map(Value::Int).collect();
+        let hash = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
+        for (body, consumed) in [
+            ("h[k] = k", 12),
+            ("total += h[k]", 12),
+            ("k += h[k]", 0),
+            ("h[k] = h[k] + 1", 12),
+            ("h[k] = h[k] - total", 12),
+            ("h[k] = h[k] * 2", 12),
+            ("h[k] = h[k] + 0.5", 0),
+            ("h[k] = h[total] + 1", 0),
+        ] {
+            let src = format!(
+                "def apply(h, keys, total)\n for k in keys\n {body}\n end\n return total\nend"
+            );
+            let tokens = Scanner::new(&src).scan_tokens().unwrap();
+            let module = Compiler::compile(&Parser::new(tokens).parse().unwrap()).unwrap();
+            let proto = module
+                .main
+                .chunk
+                .constants
+                .iter()
+                .find_map(|c| match c {
+                    Constant::Function(f) => Some(f),
+                    _ => None,
+                })
+                .unwrap();
+            let start = proto
+                .chunk
+                .code
+                .iter()
+                .position(|op| matches!(op, Op::GetIter))
+                .unwrap();
+            let code = &proto.chunk.code[start..];
+            let locals = [
+                hash.clone(),
+                Value::Array(Rc::new(RefCell::new(keys.clone()))),
+                Value::Int(1),
+            ];
+            let (declined, mut vm) =
+                run_fast_tier_vm(proto.chunk.constants.clone(), &locals, code, 0, &[]);
+            assert_eq!(declined, Some(Op::GetIter));
+            let mut index = 0;
+            let done = vm.try_hash_index_loop(&keys, &mut index).unwrap();
+            assert_eq!(index, consumed, "{code:?}");
+            assert_eq!(done, consumed == keys.len());
+            if body.starts_with("total") {
+                assert_eq!(vm.stack[3], Value::Int(79));
+            }
+        }
+    }
+
+    #[test]
+    fn indexed_writes_keep_the_assigned_value_and_preserve_fallback_operands() {
+        let hash = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
+        let array = Value::Array(Rc::new(RefCell::new(vec![Value::Null])));
+        let value = Value::String("assigned".into());
+        let code = [
+            Op::GetLocal(1),
+            Op::GetLocal(2),
+            Op::GetLocal(3),
+            Op::SetIndex,
+        ];
+        for (target, key) in [
+            (hash.clone(), Value::Int(3)),
+            (hash.clone(), Value::String("x".into())),
+            (array.clone(), Value::Int(-1)),
+        ] {
+            let locals = [target, key, value.clone()];
+            let (declined, stack) = run_fast_tier(vec![], &locals, &code);
+            assert_eq!(declined, None);
+            assert_eq!(stack, vec![value.clone()]);
+            assert_eq!(
+                Vm::try_get_index_hit(&locals[0], &locals[1]),
+                Some(value.clone())
+            );
+        }
+        for locals in [
+            [array.clone(), Value::Int(1), value.clone()],
+            [hash, array, value],
+        ] {
+            let (declined, stack) = run_fast_tier(vec![], &locals, &code);
+            assert_eq!(declined, Some(Op::SetIndex));
+            assert_eq!(stack, locals);
         }
     }
 

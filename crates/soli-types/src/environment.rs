@@ -1863,7 +1863,10 @@ impl TypeEnvironment {
             "format".to_string(),
             MethodInfo {
                 name: "format".to_string(),
-                params: vec![("fmt".to_string(), Type::String)],
+                params: vec![
+                    ("fmt".to_string(), Type::String),
+                    ("locale".to_string(), Type::String),
+                ],
                 return_type: Type::String,
                 is_private: false,
                 is_protected: false,

@@ -618,6 +618,8 @@ enum CmpOp {
 /// identical result or error.
 #[derive(Clone, Copy)]
 enum Kernel {
+    /// Array callbacks with a specific argument shape.
+    Array(ArrayOp),
     /// `GET_LOCAL s` — `fn(x) x`
     Param(u16),
     /// `ADD_LC` / `SUB_LC` / `MUL_LC s, c` — `fn(x) x * 2`
@@ -634,6 +636,124 @@ enum Kernel {
     /// variable, happens only once the sum is known to be exactly what
     /// `ADD_ASSIGN_U` would produce.
     Accumulate(u16, Operand),
+}
+
+#[derive(Clone, Copy)]
+enum ArrayOp {
+    ReduceAdd,
+    ReduceAppend,
+    Project(u16),
+    Compare(NumericInput, CmpOp, Threshold),
+    ReduceComputed(NumericInput),
+}
+
+#[derive(Clone, Copy)]
+enum Threshold {
+    Captured(u16),
+    Literal(KConst),
+}
+
+#[derive(Clone, Copy)]
+enum NumericInput {
+    Item,
+    Field(u16),
+    Remainder(i64),
+    Multiply(KConst),
+}
+
+impl NumericInput {
+    fn read(self, item: &Value, proto: &super::chunk::FunctionProto) -> Option<KConst> {
+        match self {
+            Self::Item => ArgRef::Val(item).number(),
+            Self::Field(key) => {
+                let Value::Hash(row) = item else { return None };
+                let super::chunk::Constant::String(name) =
+                    proto.chunk.constants.get(key as usize)?
+                else {
+                    return None;
+                };
+                ArgRef::Val(
+                    row.borrow()
+                        .get(&crate::interpreter::value::StrKey(name.as_ref()))?,
+                )
+                .number()
+            }
+            Self::Remainder(divisor) => {
+                let Value::Int(n) = item else { return None };
+                n.checked_rem(divisor).map(KConst::Int)
+            }
+            Self::Multiply(n) => {
+                ArgRef::Val(&arith(ArithOp::Mul, ArgRef::Val(item).number()?, n)?).number()
+            }
+        }
+    }
+}
+
+impl ArrayOp {
+    fn recognize(
+        kind: LoopKind,
+        args: ArgMode,
+        proto: &super::chunk::FunctionProto,
+    ) -> Option<Self> {
+        use super::chunk::Constant;
+        use super::opcode::Op;
+        let code = proto.chunk.code.as_slice();
+        let number = |idx: u16| match proto.chunk.constants.get(idx as usize)? {
+            Constant::Int(n) => Some(KConst::Int(*n)),
+            Constant::Float(n) => Some(KConst::Float(*n)),
+            _ => None,
+        };
+        let input = |op: Op, slot: u16| match op {
+            Op::GetLocal(s) if s == slot => Some(NumericInput::Item),
+            Op::HashGetLocalConst(s, k) if s == slot => Some(NumericInput::Field(k)),
+            Op::MulLocalConst(s, c) if s == slot => Some(NumericInput::Multiply(number(c)?)),
+            Op::ModLocalConst(s, c) if s == slot => match number(c)? {
+                KConst::Int(n) => Some(NumericInput::Remainder(n)),
+                _ => None,
+            },
+            _ => None,
+        };
+        match (kind, args, code) {
+            (
+                LoopKind::ArrayReduce,
+                ArgMode::AccItem,
+                [Op::GetLocal(1), Op::GetLocal(2), Op::Add, Op::Return, ..],
+            ) => Some(Self::ReduceAdd),
+            (
+                LoopKind::ArrayReduce,
+                ArgMode::AccItem,
+                [Op::GetLocal(1), Op::GetLocal(2), Op::Array(1), Op::Add, Op::Return, ..],
+            ) => Some(Self::ReduceAppend),
+            (
+                LoopKind::ArrayMap,
+                ArgMode::Value,
+                [Op::HashGetLocalConst(1, key), Op::Return, ..],
+            ) => Some(Self::Project(*key)),
+            (
+                LoopKind::ArrayReduce,
+                ArgMode::AccItem,
+                [Op::GetLocal(1), rhs, Op::Add, Op::Return, ..],
+            ) => Some(Self::ReduceComputed(input(*rhs, 2)?)),
+            (_, ArgMode::Value, [lhs, rhs, op, Op::Return, ..]) => {
+                let bound = match rhs {
+                    Op::GetUpvalue(u) => Threshold::Captured(*u),
+                    Op::Constant(c) => Threshold::Literal(number(*c)?),
+                    _ => return None,
+                };
+                let cmp = match op {
+                    Op::Less => CmpOp::Less,
+                    Op::LessEqual => CmpOp::LessEqual,
+                    Op::Greater => CmpOp::Greater,
+                    Op::GreaterEqual => CmpOp::GreaterEqual,
+                    Op::Equal => CmpOp::Equal,
+                    Op::NotEqual => CmpOp::NotEqual,
+                    _ => return None,
+                };
+                Some(Self::Compare(input(*lhs, 1)?, cmp, bound))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// The second operand of an `Accumulate` template.
@@ -803,7 +923,7 @@ impl Kernel {
             Kernel::PairParamArith(..) | Kernel::PairParams(..) => {
                 Some(self.eval(arg)?.into_value())
             }
-            Kernel::Accumulate(..) => None,
+            Kernel::Array(_) | Kernel::Accumulate(..) => None,
         }
     }
 
@@ -822,7 +942,7 @@ impl Kernel {
             }
             Kernel::PairParams(a, b) => KernelOut::Pair(arg(a).to_value(), arg(b).to_value()),
             // Needs the closure and the stack: see `accumulate`.
-            Kernel::Accumulate(..) => return None,
+            Kernel::Array(_) | Kernel::Accumulate(..) => return None,
         })
     }
 }
@@ -897,6 +1017,93 @@ fn run_kernel(
         ..
     } = state;
     let closure = closure.as_ref().expect("a running loop has its callback");
+    // A fallback frame may have changed a captured variable. Read it again
+    // on each entry, then use the existing numeric comparison loop.
+    let kernel = match kernel {
+        Kernel::Array(ArrayOp::Compare(input, op, bound)) => {
+            let number = match bound {
+                Threshold::Literal(n) => n,
+                Threshold::Captured(u) => {
+                    let cell = closure.upvalues[u as usize].borrow();
+                    let threshold = match &*cell {
+                        super::upvalue::Upvalue::Open(slot) => &stack[*slot],
+                        super::upvalue::Upvalue::Closed(value) => value,
+                    };
+                    let Some(number) = ArgRef::Val(threshold).number() else {
+                        return Ok(KernelRun::Fallback);
+                    };
+                    number
+                }
+            };
+            match input {
+                NumericInput::Item => Kernel::Cmp(op, 1, number),
+                _ => Kernel::Array(ArrayOp::Compare(input, op, Threshold::Literal(number))),
+            }
+        }
+        Kernel::Array(op) => {
+            let Source::Array(array) = source else {
+                return Ok(KernelRun::Fallback);
+            };
+            let array = array.borrow();
+            while *index < *len {
+                if *index & 255 == 0 && crate::interpreter::deadline::expired() {
+                    return Ok(KernelRun::Expired);
+                }
+                let Some(item) = array.get(*index) else { break };
+                // On failure neither the index nor the accumulator has
+                // advanced. The ordinary frame evaluates this exact item.
+                match (op, &mut *found, item) {
+                    (ArrayOp::ReduceComputed(input), acc, _) => {
+                        match (acc, input.read(item, &closure.proto)) {
+                            (Value::Int(sum), Some(KConst::Int(n))) => {
+                                let Some(next) = sum.checked_add(n) else {
+                                    return Ok(KernelRun::Fallback);
+                                };
+                                *sum = next;
+                            }
+                            (Value::Float(sum), Some(KConst::Float(n))) => *sum += n,
+                            _ => return Ok(KernelRun::Fallback),
+                        }
+                    }
+                    (ArrayOp::ReduceAdd, Value::Int(sum), Value::Int(n)) => {
+                        let Some(next) = sum.checked_add(*n) else {
+                            return Ok(KernelRun::Fallback);
+                        };
+                        *sum = next;
+                    }
+                    (ArrayOp::ReduceAdd, Value::Float(sum), Value::Float(n)) => *sum += n,
+                    (ArrayOp::ReduceAdd, Value::String(text), Value::String(part)) => {
+                        text.push_str(part)
+                    }
+                    (ArrayOp::ReduceAdd, Value::Array(acc), Value::Array(parts)) => {
+                        Rc::make_mut(acc)
+                            .get_mut()
+                            .extend_from_slice(&parts.borrow());
+                    }
+                    (ArrayOp::ReduceAppend, Value::Array(acc), _) => {
+                        Rc::make_mut(acc).get_mut().push(clone_scalar_fast(item));
+                    }
+                    (ArrayOp::Project(key), _, Value::Hash(row)) => {
+                        let Some(super::chunk::Constant::String(name)) =
+                            closure.proto.chunk.constants.get(key as usize)
+                        else {
+                            return Ok(KernelRun::Fallback);
+                        };
+                        let value = row
+                            .borrow()
+                            .get(&crate::interpreter::value::StrKey(name.as_ref()))
+                            .map(clone_scalar_fast)
+                            .unwrap_or(Value::Null);
+                        out_array.push(value);
+                    }
+                    _ => return Ok(KernelRun::Fallback),
+                }
+                *index += 1;
+            }
+            return Ok(KernelRun::Done);
+        }
+        other => other,
+    };
     // Untouched, the receiver is exactly what the mirror copied: no key moved.
     let check_mirror = *touched;
     // Evaluate the template for one element's parameters.
@@ -925,6 +1132,27 @@ fn run_kernel(
         Source::Array(array) => {
             // No side effect can run while the template does: hold the borrow.
             let array = array.borrow();
+            // Count numeric matches directly. Keep the index on the
+            // first mixed or unsupported value for the ordinary frame.
+            if let (LoopKind::ArrayCount, Kernel::Cmp(op, 1, bound)) = (*kind, kernel) {
+                while *index < *len {
+                    if *index & 255 == 0 && crate::interpreter::deadline::expired() {
+                        return Ok(KernelRun::Expired);
+                    }
+                    let Some(item) = array.get(*index) else { break };
+                    let Some(matches) = ArgRef::Val(item)
+                        .number()
+                        .and_then(|n| compare(op, n, bound))
+                    else {
+                        return Ok(KernelRun::Fallback);
+                    };
+                    if matches {
+                        *count += 1;
+                    }
+                    *index += 1;
+                }
+                return Ok(KernelRun::Done);
+            }
             while *index < *len {
                 // The handler budget, as for a count below: a request-sized
                 // array is as long as the request makes it (#631).
@@ -934,7 +1162,14 @@ fn run_kernel(
                 let Some(item) = array.get(*index) else {
                     return Ok(KernelRun::Done);
                 };
-                let Some(out) = evaluate_value!(|_| ArgRef::Val(item)) else {
+                let result = match kernel {
+                    Kernel::Array(ArrayOp::Compare(input, op, Threshold::Literal(bound))) => input
+                        .read(item, &closure.proto)
+                        .and_then(|n| compare(op, n, bound))
+                        .map(Value::Bool),
+                    _ => evaluate_value!(|_| ArgRef::Val(item)),
+                };
+                let Some(out) = result else {
                     return Ok(KernelRun::Fallback);
                 };
                 *index += 1;
@@ -1286,18 +1521,19 @@ impl Vm {
         else {
             return Ok(false);
         };
-        // A template reads each parameter as one value of the element. A
-        // `[key, value]` pair is an array the body may keep or change, and
-        // the index, the accumulator and an element's parts are not the
-        // element: those shapes run every element on the frame path.
-        let kernel = match args {
+        let specialized = match self.stack[receiver_idx] {
+            Value::Array(_) => ArrayOp::recognize(kind, args, &callback.proto).map(Kernel::Array),
+            _ => None,
+        };
+        // General templates see an element, never the accumulator or index.
+        let kernel = specialized.or_else(|| match args {
             ArgMode::KeyValue | ArgMode::Key | ArgMode::Value | ArgMode::Nothing
                 if !matches!(kind, LoopKind::ArrayReduce) =>
             {
                 Kernel::of(&callback.proto, params)
             }
             _ => None,
-        };
+        });
         // A function compiled to machine code (`crate::native`) keeps the
         // native driver, which calls that code for each element with no
         // frame, where the loop's frame would run its bytecode instead
@@ -1843,6 +2079,119 @@ mod tests {
             other => format!("{other:?}"),
         };
         Ok((x, vm.spare_callback_loop.is_some()))
+    }
+
+    #[test]
+    fn simple_array_callbacks_finish_without_frames() {
+        for (src, expected) in [
+            (r##"x = "#{[1,2,3].reduce(fn(a,x) a + x * 2, 10)}""##, "22"),
+            (r##"x = "#{[1,2,3].count(fn(x) x % 2 == 0)}""##, "1"),
+            (
+                r##"x = "#{[{"n":1},{"n":2}].reduce(fn(a,r) a + r["n"],0)}""##,
+                "3",
+            ),
+            (
+                r##"x = "#{[{"n":1},{"n":2}].count(fn(r) r["n"] > 1)}""##,
+                "1",
+            ),
+            (
+                r##"def above(n)
+              [{"n":1},{"n":2}].count(fn(r) r["n"] > n)
+            end
+            x = "#{above(1)}""##,
+                "1",
+            ),
+            (r##"x = "#{[1,2,3].reduce(fn(a,x) a + x, 10)}""##, "16"),
+            (r##"x = "#{[1.5,2.5].fold(fn(a,x) a + x)}""##, "4"),
+            (r##"x = "#{["a","b"].reduce(fn(a,x) a + x, "x")}""##, "xab"),
+            (r##"x = "#{[1,2].reduce(fn(a,x) a + [x], [])}""##, "[1, 2]"),
+            (
+                r##"x = "#{[{"n":1},{}].map(fn(row) row["n"])}""##,
+                "[1, null]",
+            ),
+            (
+                r##"def count_above(n)
+                  [1,2,3].count(fn(v) v > n)
+                end
+                x = "#{count_above(1)}""##,
+                "2",
+            ),
+        ] {
+            let program = Parser::new(Scanner::new(src).scan_tokens().unwrap())
+                .parse()
+                .unwrap();
+            let module = Compiler::compile(&program).unwrap();
+            let mut vm = Vm::new();
+            vm.execute(&module.main).unwrap();
+            let state = vm.spare_callback_loop.as_ref().expect("completed loop");
+            assert!(!state.touched, "callback frame used for {src}");
+            assert_eq!(
+                vm.globals.get("x"),
+                Some(&Value::String(expected.into())),
+                "{src}"
+            );
+        }
+    }
+
+    #[test]
+    fn reductions_resume_at_the_first_unsupported_operand() {
+        assert_looped(&[
+            (
+                r##"x = "#{[1,2,0.5,1.5].reduce(fn(a,x) a + x, 10)}""##,
+                "15",
+            ),
+            (
+                r##"seed = [0]
+                result = [[1],[2]].reduce(fn(a,x) a + x, seed)
+                x = "#{seed} #{result}""##,
+                "[0] [0, 1, 2]",
+            ),
+            (
+                r##"def above(n)
+                  [1,2.5,3].count(fn(v) v > n)
+                end
+                x = "#{above(2)}""##,
+                "2",
+            ),
+        ]);
+        assert!(run("x = [1, 9223372036854775807].reduce(fn(a,x) a + x, 0)").is_err());
+    }
+
+    #[test]
+    fn array_add_assignment_preserves_snapshots() {
+        for (src, expected) in [
+            (
+                r##"a = [1]
+                b = a
+                a += [2]
+                x = "#{a} #{b}""##,
+                "[1, 2] [1]",
+            ),
+            (
+                r##"a = [1]
+                a += [a]
+                x = "#{a}""##,
+                "[1, [1]]",
+            ),
+            (
+                r##"a = [1]
+                a += a
+                x = "#{a}""##,
+                "[1, 1]",
+            ),
+            (
+                r##"def grow()
+                  a = [1]
+                  rewrite = fn() { a = [9]; [2] }
+                  a += rewrite()
+                  return a
+                end
+                x = "#{grow()}""##,
+                "[1, 2]",
+            ),
+        ] {
+            assert_eq!(run(src).unwrap().0, expected, "{src}");
+        }
     }
 
     /// Each source holds one iterator call, which must run on the in-VM loop

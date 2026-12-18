@@ -9,6 +9,13 @@ describe("DateTime serialisation") do
     moment = DateTime.parse("2024-01-15T10:30:00Z")
   end
 
+  test("format rejects invalid directives after valid text and keeps literal percent signs") do
+    assert_raises("invalid date format") do
+      moment.format("%Y-%m-%d %")
+    end
+    assert_eq(moment.format("日 %Y %% %:z"), "日 2024 % +00:00")
+  end
+
   test("to_unix is the epoch second") do
     assert_eq(moment.to_unix, 1705314600)
   end

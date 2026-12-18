@@ -338,21 +338,8 @@ pub fn hash_method_borrowed(
             // clone the map (index table copied, nothing rehashed) and drop
             // those positions. Building a set of the excluded keys and
             // re-inserting every survivor hashed each key twice.
-            let mut drop_at: Vec<usize> = keys
-                .borrow()
-                .iter()
-                .filter_map(|k| hash_index_of(entries, k))
-                .collect();
             let mut result = entries.clone();
-            if !drop_at.is_empty() {
-                drop_at.sort_unstable();
-                let mut position = 0;
-                result.retain(|_, _| {
-                    let keep = drop_at.binary_search(&position).is_err();
-                    position += 1;
-                    keep
-                });
-            }
+            remove_keys(&mut result, &keys.borrow());
             Some(Ok(Value::Hash(Rc::new(RefCell::new(result)))))
         }
         "dig" => {
@@ -390,6 +377,28 @@ pub fn hash_method_borrowed(
             Some(Ok(current.unwrap_or(Value::Null)))
         }
         _ => None,
+    }
+}
+
+pub(crate) fn remove_keys(entries: &mut HashPairs, keys: &[Value]) {
+    if keys.is_empty() || entries.is_empty() {
+        return;
+    }
+    let mut drop_at = vec![false; entries.len()];
+    let mut any = false;
+    for key in keys {
+        if let Some(i) = hash_index_of(entries, key) {
+            drop_at[i] = true;
+            any = true;
+        }
+    }
+    if any {
+        let mut position = 0;
+        entries.retain(|_, _| {
+            let keep = !drop_at[position];
+            position += 1;
+            keep
+        });
     }
 }
 

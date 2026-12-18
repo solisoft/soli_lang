@@ -310,7 +310,20 @@ pub fn array_method_zero_arg(arr: &Rc<RefCell<Vec<Value>>>, mid: MethodId) -> Op
             // correctly or raised.
             let items = arr.borrow();
             let mut total = 0i64;
-            for item in items.iter() {
+            // Amortize loop control without reassociating additions.
+            // An overflowing prefix must still take the ordinary path.
+            let (chunks, tail) = items.as_chunks::<4>();
+            for chunk in chunks {
+                let [Value::Int(a), Value::Int(b), Value::Int(c), Value::Int(d)] = chunk else {
+                    return None;
+                };
+                total = total
+                    .checked_add(*a)?
+                    .checked_add(*b)?
+                    .checked_add(*c)?
+                    .checked_add(*d)?;
+            }
+            for item in tail {
                 match item {
                     Value::Int(n) => total = total.checked_add(*n)?,
                     _ => return None,
@@ -1022,6 +1035,36 @@ mod tests {
     use crate::parser::Parser;
     use crate::vm::compiler::Compiler;
     use crate::vm::vm::Vm;
+
+    #[test]
+    fn integer_sum_checks_each_prefix_and_the_tail() {
+        let sum = |items: Vec<Value>| {
+            super::array_method_zero_arg(
+                &std::rc::Rc::new(std::cell::RefCell::new(items)),
+                resolve_method_id("sum"),
+            )
+        };
+        for len in 0..12 {
+            assert_eq!(
+                sum(vec![Value::Int(2); len]),
+                Some(Value::Int(2 * len as i64))
+            );
+        }
+        for i in 0..9 {
+            let mut items = vec![Value::Int(1); 9];
+            items[i] = Value::Float(1.0);
+            assert_eq!(sum(items), None);
+        }
+        assert_eq!(
+            sum(vec![
+                Value::Int(i64::MAX),
+                Value::Int(1),
+                Value::Int(-1),
+                Value::Int(0)
+            ]),
+            None
+        );
+    }
 
     fn zero_arg(s: &SoliStr, name: &str) -> Value {
         string_method_zero_arg(s, resolve_method_id(name))

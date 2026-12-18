@@ -9,7 +9,7 @@
 
 use crate::error::RuntimeError;
 use crate::interpreter::executor::operators::compare_decimal_float;
-use crate::interpreter::value::{compare_int_float, HashPairs, SoliStr, Value};
+use crate::interpreter::value::{compare_int_float, HashKey, HashPairs, SoliStr, Value};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -269,6 +269,45 @@ pub(crate) fn first_or_last(
     }
 }
 
+/// Hash each pair independently so insertion order cannot affect equality.
+/// Use the scalar set's numeric normalization, including 1 == 1.0 and ±0.
+/// Abandon the entire fast path for nested or deferred values, which may
+/// compare equal to a previously seen record after resolution.
+fn uniq_flat_records(items: &[Value]) -> Option<Vec<Value>> {
+    use std::collections::hash_map::Entry;
+    // A single repeated value needs just one comparison per row and
+    // no table. Stop probing as soon as the first distinct row appears.
+    let first = items.first()?;
+    if items[1..].iter().all(|row| first == row) {
+        return Some(vec![first.clone()]);
+    }
+    let state = crate::interpreter::value::map_hasher();
+    let mut seen = std::collections::HashMap::with_capacity_and_hasher(items.len(), state.clone());
+    let mut result = Vec::with_capacity(items.len());
+    for item in items {
+        let Value::Hash(record) = item else {
+            return None;
+        };
+        let fields = record.borrow();
+        let mut fingerprint = fields.len() as u64;
+        for (key, value) in fields.iter() {
+            fingerprint ^= state.hash_one((key, fast_key(value)?));
+        }
+        // A collision is only a candidate, never proof of equality.
+        // Fall back to structural scans on a genuine collision, avoiding
+        // a separate allocation for every distinct record in the common case.
+        match seen.entry(fingerprint) {
+            Entry::Vacant(slot) => {
+                slot.insert(item);
+                result.push(item.clone());
+            }
+            Entry::Occupied(slot) if *slot.get() != item => return None,
+            Entry::Occupied(_) => {}
+        }
+    }
+    Some(result)
+}
+
 /// Deduplicate `items`, preserving first-occurrence order (value equality).
 ///
 /// Uses a hash set rather than scanning the output. The scan made this O(n·k)
@@ -278,6 +317,12 @@ pub(crate) fn first_or_last(
 pub(crate) fn uniq_values(items: &[Value]) -> Vec<Value> {
     let resolved = resolve_deferred(items);
     let items = resolved.as_deref().unwrap_or(items);
+
+    if items.len() >= 16 && matches!(items.first(), Some(Value::Hash(_))) {
+        if let Some(result) = uniq_flat_records(items) {
+            return result;
+        }
+    }
 
     let mut seen = ValueSet::with_capacity(items.len());
     let mut result: Vec<Value> = Vec::with_capacity(items.len());
@@ -579,14 +624,42 @@ where
     if len < 2 {
         return;
     }
-    let mut order: Vec<usize> = (0..len).collect();
-    let mut buffer: Vec<usize> = vec![0; len];
-    {
-        let items: &[T] = items;
-        let mut by_index = |a: &usize, b: &usize| compare(&items[*a], &items[*b]);
-        merge_sort_range(&mut order, &mut buffer, 0, len, &mut by_index);
-    }
+    let mut order = sorted_indices(len, |a, b| compare(&items[*a], &items[*b]));
     apply_permutation(items, &mut order);
+}
+
+fn sorted_indices(
+    len: usize,
+    mut compare: impl FnMut(&usize, &usize) -> std::cmp::Ordering,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..len).collect();
+    let mut buffer = vec![0; len];
+    merge_sort_range(&mut order, &mut buffer, 0, len, &mut compare);
+    order
+}
+
+/// Read each hash field once. Keep the same merge order for mixed keys,
+/// whose comparator can treat different types as equal.
+pub(crate) fn sort_by_field(rows: &[Value], key: &HashKey) -> Vec<Value> {
+    if rows.len() < 2 {
+        return rows.to_vec();
+    }
+    let keys: Vec<_> = rows
+        .iter()
+        .map(|row| match row {
+            Value::Hash(hash) => hash.borrow().get(key).cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        })
+        .collect();
+    if keys
+        .windows(2)
+        .all(|pair| !compare_sort_values(&pair[0], &pair[1]).is_gt())
+    {
+        return rows.to_vec();
+    }
+    let order = sorted_indices(rows.len(), |a, b| compare_sort_values(&keys[*a], &keys[*b]));
+    drop(keys);
+    order.into_iter().map(|i| rows[i].clone()).collect()
 }
 
 /// Reorder `items` so that position `k` holds what was at `order[k]`, by swaps
@@ -1263,6 +1336,48 @@ mod tests {
     }
 
     #[test]
+    fn cached_field_sort_preserves_the_original_comparison_order() {
+        let field = HashKey::String("rank".into());
+        let keys = [
+            Value::Int(2),
+            Value::Null,
+            Value::Float(f64::NAN),
+            Value::Int(1),
+            Value::String("a".into()),
+            Value::Int(1),
+        ];
+        let rows: Vec<_> = keys
+            .iter()
+            .cycle()
+            .take(80)
+            .enumerate()
+            .map(|(i, value)| {
+                let mut row = HashPairs::default();
+                if !matches!(value, Value::Null) {
+                    row.insert(field.clone(), value.clone());
+                }
+                row.insert(HashKey::String("id".into()), Value::Int(i as i64));
+                Value::Hash(Rc::new(RefCell::new(row)))
+            })
+            .collect();
+        let rank = |row: &Value| field_of(row, &Value::String("rank".into()));
+        for len in 0..=rows.len() {
+            let mut expected = rows[..len].to_vec();
+            stable_sort_by(&mut expected, |a, b| {
+                compare_sort_values(&rank(a), &rank(b))
+            });
+            let actual = sort_by_field(&rows[..len], &field);
+            for (a, b) in actual.iter().zip(&expected) {
+                let (Value::Hash(a), Value::Hash(b)) = (a, b) else {
+                    panic!("expected hashes")
+                };
+                assert!(Rc::ptr_eq(a, b));
+            }
+            assert_eq!(actual.len(), expected.len());
+        }
+    }
+
+    #[test]
     fn flatten_is_recursive_by_default() {
         // [[1, [2]], 3] -> [1, 2, 3] (this is where the VM previously diverged,
         // producing the shallow [1, [2], 3]).
@@ -1284,6 +1399,33 @@ mod tests {
             flatten_values(&input, Some(1)),
             vec![Value::Int(1), arr(vec![Value::Int(2)])]
         );
+    }
+
+    #[test]
+    fn uniq_records_normalize_numbers_ignore_order_and_keep_the_first_record() {
+        let first = rec(&[("a", Value::Int(1)), ("b", Value::Float(-0.0))]);
+        let equal = rec(&[("b", Value::Int(0)), ("a", Value::Float(1.0))]);
+        let other = rec(&[("a", Value::Int(1)), ("b", Value::Null)]);
+        let mut repeated = vec![first.clone(); 16];
+        repeated.push(equal.clone());
+        assert_eq!(uniq_values(&repeated), vec![first.clone()]);
+        repeated.push(other.clone());
+        assert_eq!(uniq_values(&repeated), vec![first.clone(), other.clone()]);
+        let mut rows = vec![first.clone(), other.clone()];
+        rows.extend(vec![equal; 32]);
+        let result = uniq_values(&rows);
+        assert_eq!(result, vec![first.clone(), other]);
+        assert!(
+            matches!((&first, &result[0]), (Value::Hash(a), Value::Hash(b)) if Rc::ptr_eq(a,b))
+        );
+    }
+
+    #[test]
+    fn uniq_records_fall_back_for_nested_and_non_reflexive_fields() {
+        let mut rows = vec![rec(&[("x", key("flat"))]); 20];
+        rows.extend(vec![rec(&[("x", arr(vec![Value::Int(1)]))]); 2]);
+        rows.extend(vec![rec(&[("x", Value::Float(f64::NAN))]); 2]);
+        assert_eq!(uniq_values(&rows).len(), 4);
     }
 
     #[test]

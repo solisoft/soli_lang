@@ -311,31 +311,99 @@ pub(crate) fn parse_to_int(s: &str, base: Option<u32>) -> Result<i64, String> {
     }
 }
 
-/// `substring(start, end)` — a half-open slice counted in **characters**.
-///
-/// Counting in characters is the whole point: the VM used to slice the byte
-/// range directly, so `"é".substring(0, 1)` cut a UTF-8 character in half and
-/// panicked the process. Indices are clamped rather than rejected, so an
-/// out-of-range slice yields the empty string instead of raising, which is what
-/// the interpreter has always done.
-pub(crate) fn substring_chars(s: &str, start: i64, end: i64) -> String {
-    // ASCII can be sliced by byte, which skips materialising a Vec<char> — and
-    // ASCII cannot straddle a character boundary, so it is exactly equivalent.
-    if s.is_ascii() {
-        let start = start.max(0) as usize;
-        let end = (end.max(0) as usize).min(s.len());
-        if start >= end || start >= s.len() {
-            return String::new();
+/// Byte boundary after exactly `count` Unicode scalars. Only inspect the
+/// requested prefix, including for a short ASCII prefix of a large string.
+fn char_boundary(s: &str, count: usize) -> Option<usize> {
+    if count > s.len() {
+        return None;
+    }
+    if s.as_bytes()[..count].is_ascii() {
+        return Some(count);
+    }
+    let mut chars = s.chars();
+    chars.nth(count - 1)?;
+    Some(s.len() - chars.as_str().len())
+}
+
+pub(crate) fn substring(s: &SoliStr, args: &[Value], span: Span) -> RuntimeResult<Value> {
+    if !(1..=2).contains(&args.len()) {
+        return Err(RuntimeError::wrong_arity(2, args.len(), span));
+    }
+    let Value::Int(start) = args[0] else {
+        return Err(RuntimeError::type_error(
+            "substring expects integer start",
+            span,
+        ));
+    };
+    // Only the single-argument form accepts an offset from the end.
+    if args.len() == 1 && start < 0 {
+        let back = start.unsigned_abs();
+        let offset = if back >= s.len() as u64 {
+            0
+        } else {
+            s.char_indices()
+                .rev()
+                .nth(back as usize - 1)
+                .map_or(0, |(i, _)| i)
+        };
+        return Ok(reuse_or_slice(s, &s[offset..]));
+    }
+    let bound = |n: i64| n.clamp(0, s.len() as i64) as usize;
+    let start = bound(start);
+    let end = match args.get(1) {
+        Some(Value::Int(n)) => bound(*n),
+        None => s.len(),
+        _ => {
+            return Err(RuntimeError::type_error(
+                "substring expects integer end",
+                span,
+            ))
         }
-        return s[start..end].to_string();
+    };
+    if end <= start {
+        return Ok(Value::String(SoliStr::new()));
     }
-    let chars: Vec<char> = s.chars().collect();
-    let start = start.max(0) as usize;
-    let end = (end.max(0) as usize).min(chars.len());
-    if start >= end || start >= chars.len() {
-        return String::new();
+    let offset = char_boundary(s, start).unwrap_or(s.len());
+    let tail = &s[offset..];
+    let len = if end == s.len() {
+        tail.len()
+    } else {
+        char_boundary(tail, end - start).unwrap_or(tail.len())
+    };
+    Ok(reuse_or_slice(s, &tail[..len]))
+}
+
+pub(crate) fn insert_chars(s: &SoliStr, args: &[Value], span: Span) -> RuntimeResult<Value> {
+    if args.len() != 2 {
+        return Err(RuntimeError::wrong_arity(2, args.len(), span));
     }
-    chars[start..end].iter().collect()
+    let index = match args[0] {
+        Value::Int(i) if i >= 0 => i,
+        _ => {
+            return Err(RuntimeError::type_error(
+                "insert expects a non-negative integer index",
+                span,
+            ))
+        }
+    };
+    let Value::String(extra) = &args[1] else {
+        return Err(RuntimeError::type_error(
+            "insert string expects a string argument",
+            span,
+        ));
+    };
+    let offset = usize::try_from(index)
+        .ok()
+        .and_then(|i| char_boundary(s, i))
+        .ok_or_else(|| RuntimeError::type_error("insert index out of bounds", span))?;
+    if extra.is_empty() {
+        return Ok(Value::String(s.clone()));
+    }
+    let mut result = SoliStr::with_capacity(s.len() + extra.len());
+    result.push_str(&s[..offset]);
+    result.push_str(extra);
+    result.push_str(&s[offset..]);
+    Ok(Value::String(result))
 }
 
 /// A string's length in characters (Unicode scalar values), what
@@ -543,6 +611,8 @@ impl Interpreter {
     ) -> Option<RuntimeResult<Value>> {
         let text: &str = s.as_ref();
         match method_name {
+            "substring" => Some(substring(s, arguments, span)),
+            "insert" => Some(insert_chars(s, arguments, span)),
             "truncate_words" => Some(truncate_words(s, arguments, span)),
             "length" | "len" | "size" => {
                 if !arguments.is_empty() {
@@ -757,7 +827,6 @@ impl Interpreter {
             "chr" => self.string_chr(text, arguments, span),
             "capitalize" => self.string_capitalize(text, arguments, span),
             "swapcase" => self.string_swapcase(text, arguments, span),
-            "insert" => self.string_insert(text, arguments, span),
             "delete" => self.string_delete(text, arguments, span),
             "delete_prefix" => {
                 if arguments.len() != 1 {
@@ -836,7 +905,6 @@ impl Interpreter {
             "ends_with" => self.string_ends_with(text, arguments, span),
             "split" => self.string_split(text, arguments, span),
             "index_of" => self.string_index_of(text, arguments, span),
-            "substring" => self.string_substring(text, arguments, span),
             "replace" => self.string_replace(text, arguments, span),
             "lpad" => self.string_lpad(text, arguments, span),
             "rpad" => self.string_rpad(text, arguments, span),
@@ -1379,47 +1447,6 @@ impl Interpreter {
         Ok(Value::String(swapcase_string(s).into()))
     }
 
-    fn string_insert(&self, s: &str, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        if arguments.len() != 2 {
-            return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-        }
-        let index = match &arguments[0] {
-            Value::Int(i) if *i >= 0 => *i as usize,
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "insert expects a non-negative integer index",
-                    span,
-                ))
-            }
-        };
-        let insert_str = match &arguments[1] {
-            Value::String(str) => str,
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "insert string expects a string argument",
-                    span,
-                ))
-            }
-        };
-
-        let char_count = s.chars().count();
-        if index > char_count {
-            return Err(RuntimeError::type_error("insert index out of bounds", span));
-        }
-
-        let mut result = String::with_capacity(s.len() + insert_str.len());
-        for (i, c) in s.chars().enumerate() {
-            if i == index {
-                result.push_str(insert_str);
-            }
-            result.push(c);
-        }
-        if index == char_count {
-            result.push_str(insert_str);
-        }
-        Ok(Value::String(result.into()))
-    }
-
     fn string_delete(&self, s: &str, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
         if arguments.len() != 1 {
             return Err(RuntimeError::wrong_arity(1, arguments.len(), span));
@@ -1623,40 +1650,6 @@ impl Interpreter {
         Ok(Value::Int(char_index_of(s, substr)))
     }
 
-    fn string_substring(&self, s: &str, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
-        // `substring(start)` runs to the end (#813).
-        if !(1..=2).contains(&arguments.len()) {
-            return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
-        }
-        let start = match &arguments[0] {
-            Value::Int(i) => *i,
-            _ => {
-                return Err(RuntimeError::type_error(
-                    "substring expects integer start",
-                    span,
-                ))
-            }
-        };
-        let length = s.chars().count() as i64;
-        // `substring(-3)`: the last three characters.
-        let start = if arguments.len() == 1 && start < 0 {
-            (length + start).max(0)
-        } else {
-            start
-        };
-        let end = match arguments.get(1) {
-            Some(Value::Int(i)) => *i,
-            None => length,
-            Some(_) => {
-                return Err(RuntimeError::type_error(
-                    "substring expects integer end",
-                    span,
-                ))
-            }
-        };
-        Ok(Value::String(substring_chars(s, start, end).into()))
-    }
-
     fn string_replace(&self, s: &str, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
         if arguments.len() != 2 {
             return Err(RuntimeError::wrong_arity(2, arguments.len(), span));
@@ -1848,6 +1841,37 @@ mod tests {
         split_to_values, string_char_at, string_succ, truncate_chars, upcase_string,
     };
     use crate::interpreter::value::{SoliStr, Value};
+
+    #[test]
+    fn bounded_substring_and_insert_on_both_dispatchers() {
+        use Value::{Int, String as Str};
+        let interpreter = super::Interpreter::new();
+        let vm = crate::vm::Vm::new();
+        let span = super::Span::default();
+        let text = SoliStr::from("aé日😄");
+        for (method, args, expected) in [
+            ("substring", vec![Int(1), Int(3)], Some("é日")),
+            ("substring", vec![Int(-2)], Some("日😄")),
+            ("substring", vec![Int(-2), Int(2)], Some("aé")),
+            ("substring", vec![Int(i64::MIN)], Some("aé日😄")),
+            ("substring", vec![Int(2), Int(i64::MAX)], Some("日😄")),
+            ("substring", vec![Int(5)], Some("")),
+            ("substring", vec![Int(1), Value::Null], None),
+            ("insert", vec![Int(2), Str("!".into())], Some("aé!日😄")),
+            ("insert", vec![Int(4), Str("!".into())], Some("aé日😄!")),
+            ("insert", vec![Int(5), Str("".into())], None),
+            ("insert", vec![Int(-1), Str("!".into())], None),
+        ] {
+            for result in [
+                interpreter
+                    .call_string_method_borrowed(&text, method, &args, span)
+                    .expect("registered"),
+                vm.vm_call_string_method(&text, method, &args, span),
+            ] {
+                assert_eq!(result.ok(), expected.map(|s| Str(s.into())));
+            }
+        }
+    }
 
     #[test]
     fn truncate_words_on_both_dispatchers() {

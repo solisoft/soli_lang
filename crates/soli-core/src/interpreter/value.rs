@@ -229,6 +229,25 @@ impl Hash for HashKey {
     }
 }
 
+/// Integer lookup without constructing the full key enum or comparing
+/// unrelated variants. Keep the tag in sync with HashKey::Int.
+pub struct IntKey(pub i64);
+
+impl Hash for IntKey {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        0u8.hash(state);
+        self.0.hash(state);
+    }
+}
+
+impl indexmap::Equivalent<HashKey> for IntKey {
+    #[inline]
+    fn equivalent(&self, key: &HashKey) -> bool {
+        matches!(key, HashKey::Int(n) if *n == self.0)
+    }
+}
+
 /// Zero-allocation key for looking up string keys in IndexMap<HashKey, Value>.
 /// Hashes identically to HashKey::String, avoiding String clone for lookups.
 #[repr(transparent)]
@@ -426,7 +445,7 @@ pub use super::small_map::map_hasher;
 pub fn hash_get_value<'a>(hash: &'a HashPairs, key: &Value) -> Option<&'a Value> {
     match key {
         Value::String(s) => hash.get(&StrKey(s)),
-        Value::Int(n) => hash.get(&HashKey::Int(*n)),
+        Value::Int(n) => hash.get(&IntKey(*n)),
         Value::Decimal(d) => hash.get(&HashKey::Decimal(d.clone())),
         Value::Bool(b) => hash.get(&HashKey::Bool(*b)),
         Value::Null => hash.get(&HashKey::Null),
@@ -461,11 +480,7 @@ pub fn hash_set_value(hash: &mut HashPairs, key: &Value, value: Value) -> bool {
             true
         }
         Value::Int(n) => {
-            if let Some((_, _, existing)) = hash.get_full_mut(&HashKey::Int(*n)) {
-                *existing = value;
-            } else {
-                hash.insert_absent(HashKey::Int(*n), value);
-            }
+            hash.set_int(*n, value);
             true
         }
         Value::Bool(b) => {
