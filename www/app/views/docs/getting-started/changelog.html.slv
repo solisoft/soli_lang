@@ -28,6 +28,7 @@
             <a href="#v3-7-5-budgets">Request budgets</a>
             <a href="#v3-7-5-collections">Collections</a>
             <a href="#v3-7-5-strings">Strings &amp; dates</a>
+            <a href="#v3-7-5-security">Security</a>
             <a href="#v3-7-5-api">OpenAPI</a>
         </nav>
         <figure class="release-bench">
@@ -82,6 +83,10 @@ assert_documents_loaded_under(response, 200)</code></pre>
             <li><strong class="text-white">Unicode indexing.</strong> Sequential character reads reuse byte offsets. Bounded <code>substring</code> calls scan only the required prefix. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-substring">Substrings →</a></li>
             <li><strong class="text-white">String insertion.</strong> <code>insert</code> copies UTF-8 slices directly and preserves character positions. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-insert">Inserting text →</a></li>
             <li><strong class="text-white">Date formatting.</strong> <code>DateTime.format</code> validates directives while writing the result, avoiding a separate pass. <a class="text-cyan-400 hover:underline" href="/docs/builtins/datetime#def-format">Formatting dates →</a></li>
+        </ul>
+        <h3 id="v3-7-5-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">WebAssembly runtime.</strong> The <a class="text-cyan-400 hover:underline" href="/docs/eui/widgets-data#w-music-notation">EUI score renderer</a> now uses Wasmtime 50.0.5. The native compiler uses Cranelift 0.137.5. See the upstream advisories <a class="text-cyan-400 hover:underline" href="https://rustsec.org/advisories/RUSTSEC-2026-0691.html">0691</a>, <a class="text-cyan-400 hover:underline" href="https://rustsec.org/advisories/RUSTSEC-2026-0692.html">0692</a> and <a class="text-cyan-400 hover:underline" href="https://rustsec.org/advisories/RUSTSEC-2026-0693.html">0693</a>.</li>
         </ul>
         <h3 id="v3-7-5-api" class="text-xl font-semibold text-white mb-4 scroll-mt-24">API documentation</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">

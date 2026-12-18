@@ -50,6 +50,10 @@ assert_documents_loaded_under(response, 200)
 - **String insertion.** `insert` copies UTF-8 slices directly and preserves character positions. [Inserting text](https://soli.solisoft.net/docs/language/strings#method-insert)
 - **Date formatting.** `DateTime.format` validates directives while writing the result, avoiding a separate pass. [Formatting dates](https://soli.solisoft.net/docs/builtins/datetime#def-format)
 
+### Security
+
+- **WebAssembly runtime.** The [EUI score renderer](https://soli.solisoft.net/docs/eui/widgets-data#w-music-notation) now uses Wasmtime 50.0.5. The native compiler uses Cranelift 0.137.5. See the upstream advisories [0691](https://rustsec.org/advisories/RUSTSEC-2026-0691.html), [0692](https://rustsec.org/advisories/RUSTSEC-2026-0692.html) and [0693](https://rustsec.org/advisories/RUSTSEC-2026-0693.html).
+
 ### API documentation
 
 - **Built-in API reference.** Open `/openapi` to search endpoints, inspect nested fields and send requests to the current origin. The reference works without a CDN. [Browse the reference](https://soli.solisoft.net/docs/development-tools/openapi#section-browsing)
