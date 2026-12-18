@@ -358,6 +358,79 @@ pub(crate) fn char_index_of(s: &str, sub: &str) -> i64 {
     }
 }
 
+/// Scan only through the first character of the first omitted word. Defer
+/// allocating and normalizing separators until we know the text needs a cut.
+pub(crate) fn truncate_words(s: &SoliStr, args: &[Value], span: Span) -> RuntimeResult<Value> {
+    let suffix = match args {
+        [_] => "…",
+        [_, Value::String(suffix)] => suffix.as_ref(),
+        [_, _] => {
+            return Err(RuntimeError::type_error(
+                "truncate_words expects a string suffix",
+                span,
+            ))
+        }
+        _ => {
+            return Err(RuntimeError::wrong_arity(
+                if args.is_empty() { 1 } else { 2 },
+                args.len(),
+                span,
+            ))
+        }
+    };
+    let count = match args[0] {
+        Value::Int(n) if n >= 0 => n as u64,
+        _ => {
+            return Err(RuntimeError::type_error(
+                "truncate_words expects a nonnegative integer count",
+                span,
+            ))
+        }
+    };
+    if count == 0 {
+        return Ok(Value::String(SoliStr::new()));
+    }
+    let mut words = 0;
+    let mut end = 0;
+    let mut in_word = false;
+    let mut regular = true;
+    let mut excess_bytes = 0;
+    for (pos, ch) in s.char_indices() {
+        if ch.is_whitespace() {
+            if in_word {
+                end = pos;
+                in_word = false;
+            }
+        } else if !in_word {
+            if words == count {
+                let prefix = &s[..end];
+                let mut out = SoliStr::with_capacity(end - excess_bytes + suffix.len());
+                if regular {
+                    out.push_str(prefix);
+                } else {
+                    for word in prefix.split_whitespace() {
+                        if !out.is_empty() {
+                            out.push(' ');
+                        }
+                        out.push_str(word);
+                    }
+                }
+                out.push_str(suffix);
+                return Ok(Value::String(out));
+            }
+            excess_bytes += pos - end - usize::from(words > 0);
+            regular &= if words == 0 {
+                pos == 0
+            } else {
+                &s[end..pos] == " "
+            };
+            words += 1;
+            in_word = true;
+        }
+    }
+    Ok(identity_string(s))
+}
+
 /// `truncate(length, suffix)` — counted in **characters**, suffix included.
 ///
 /// Returns `None` when the string already fits, so the caller can hand back the
@@ -470,6 +543,7 @@ impl Interpreter {
     ) -> Option<RuntimeResult<Value>> {
         let text: &str = s.as_ref();
         match method_name {
+            "truncate_words" => Some(truncate_words(s, arguments, span)),
             "length" | "len" | "size" => {
                 if !arguments.is_empty() {
                     return Some(Err(RuntimeError::wrong_arity(0, arguments.len(), span)));
@@ -1774,6 +1848,54 @@ mod tests {
         split_to_values, string_char_at, string_succ, truncate_chars, upcase_string,
     };
     use crate::interpreter::value::{SoliStr, Value};
+
+    #[test]
+    fn truncate_words_on_both_dispatchers() {
+        let interpreter = super::Interpreter::new();
+        let vm = crate::vm::Vm::new();
+        let span = super::Span::default();
+        let call = |s: &SoliStr, args: &[Value]| {
+            [
+                interpreter
+                    .call_string_method_borrowed(s, "truncate_words", args, span)
+                    .expect("registered"),
+                vm.vm_call_string_method(s, "truncate_words", args, span),
+            ]
+        };
+        use Value::{Int, String as Str};
+        for (text, args, expected) in [
+            ("", vec![Int(2)], ""),
+            ("   ", vec![Int(1)], "   "),
+            ("one two", vec![Int(0)], ""),
+            (" one  two ", vec![Int(2)], " one  two "),
+            ("one two three", vec![Int(2)], "one two…"),
+            ("\tété\u{2003}東京\n 😀  end", vec![Int(3)], "été 東京 😀…"),
+            ("a\tb c", vec![Int(2), Str("!".into())], "a b!"),
+            ("a b", vec![Int(1), Str("".into())], "a"),
+        ] {
+            for result in call(&text.into(), &args) {
+                assert_eq!(result.unwrap(), Str(expected.into()));
+            }
+        }
+        let s: SoliStr = "  a longer string with   original spacing ".into();
+        for result in call(&s, &[Int(i64::MAX)]) {
+            let Str(value) = result.unwrap() else {
+                panic!("expected a string")
+            };
+            assert_eq!(value.as_ptr(), s.as_ptr());
+        }
+        for args in [
+            vec![],
+            vec![Int(-1)],
+            vec![Value::Float(1.0)],
+            vec![Str("1".into())],
+            vec![Int(0), Int(2)],
+            vec![Int(1), Str("".into()), Int(3)],
+        ] {
+            let [tree, vm] = call(&s, &args);
+            assert_eq!(tree.unwrap_err().to_string(), vm.unwrap_err().to_string());
+        }
+    }
 
     fn char_at(s: &str, i: i64) -> Option<String> {
         string_char_at(s, i).map(|v| match v {

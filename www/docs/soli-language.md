@@ -646,6 +646,15 @@ entities = "été·".html_entities();     # "&#233;t&#233;&#183;" (non-ASCII -> 
 "日本語テキスト".truncate(4, "…")  # "日本語…"
 "hi".truncate(10)                 # "hi" (already fits: unchanged)
 
+# truncate_words(count, suffix = "…") takes a nonnegative integer count.
+# Unicode whitespace separates words. A positive count preserves the original
+# spacing when the text fits. A cut joins the kept words with single spaces.
+"  one   two  ".truncate_words(2)     # "  one   two  "
+"  one   two  three".truncate_words(2) # "one two…"
+"café　東京 😀".truncate_words(2, "!") # "café 東京!"
+"one two".truncate_words(1, "")       # "one"
+"one two".truncate_words(0)           # ""
+
 # Padding to a width (counts characters; the pad defaults to a space).
 # `rjust` / `ljust` are aliases of `lpad` / `rpad`
 "42".lpad(5, "0")    # "00042"

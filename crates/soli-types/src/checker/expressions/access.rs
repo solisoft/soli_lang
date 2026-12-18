@@ -839,6 +839,10 @@ impl TypeChecker {
                 params: vec![Type::String],
                 return_type: Box::new(Type::Array(Box::new(Type::String))),
             }),
+            "truncate_words" => Ok(Type::Function {
+                params: vec![Type::Int, Type::String],
+                return_type: Box::new(Type::String),
+            }),
             // Each takes an optional second argument — the pad string, or the
             // omission marker for `truncate`. Declaring only the width made the
             // checker reject `name.ljust(20, ".")`, which runs correctly.

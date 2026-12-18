@@ -448,6 +448,30 @@ describe("building") do
   end
 end
 
+describe("truncate_words") do
+  test("normalizes separators only when cutting whole words") do
+    assert_eq("".truncate_words(1), "")
+    assert_eq("one two".truncate_words(0), "")
+    assert_eq("  one  two  ".truncate_words(2), "  one  two  ")
+    assert_eq("one two".truncate_words(3, "!"), "one two")
+    assert_eq("  café　東京\t😀\nend".truncate_words(3), "café 東京 😀…")
+    assert_eq("one two three".truncate_words(2, " [more]"), "one two [more]")
+    assert_eq("one two three".truncate_words(2, ""), "one two")
+  end
+
+  test("rejects invalid counts and suffixes even when no words are kept") do
+    assert_raises("nonnegative integer count") do
+      "one".truncate_words(-1)
+    end
+    assert_raises("nonnegative integer count") do
+      "one".truncate_words(1.5)
+    end
+    assert_raises("string suffix") do
+      "one".truncate_words(0, 5)
+    end
+  end
+end
+
 describe("replacing") do
   test("replace changes every occurrence of a literal") do
     assert_eq("hello world".replace("world", "soli"), "hello soli")

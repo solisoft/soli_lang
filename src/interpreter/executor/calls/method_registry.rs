@@ -239,6 +239,7 @@ pub const STRING_METHODS: &[MethodDef] = &[
     md("succ", true, "string"),
     md("next", true, "string"),
     md("truncate", false, "string"),
+    md("truncate_words", false, "string"),
     md("upcase", true, "string"),
     md("uppercase", true, "string"),
 ];

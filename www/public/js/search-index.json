@@ -6112,6 +6112,15 @@
       ]
     },
     {
+      "title": ".truncate_words()",
+      "type": "method",
+      "category": "String",
+      "path": "/docs/language/strings#method-truncate-words",
+      "signature": "string.truncate_words(count, suffix?)",
+      "description": "Keep whole words and append a suffix only when the text is shortened",
+      "keywords": ["string", "truncate_words", "words", "shorten", "ellipsis"]
+    },
+    {
       "title": ".truncate()",
       "type": "method",
       "category": "String",

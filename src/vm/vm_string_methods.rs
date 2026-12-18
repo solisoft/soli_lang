@@ -662,6 +662,9 @@ impl Vm {
                     Ok(Value::String(result))
                 }
             }
+            "truncate_words" => {
+                crate::interpreter::executor::calls::string_methods::truncate_words(s, args, span)
+            }
             "truncate" => {
                 if args.is_empty() || args.len() > 2 {
                     return Err(RuntimeError::wrong_arity(1, args.len(), span));

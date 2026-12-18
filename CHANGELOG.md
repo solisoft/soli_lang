@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Strings
+
+- **Whole-word previews.** `"one two three".truncate_words(2)` returns `"one two…"`. Pass a custom suffix or an empty string to omit the marker.
+
 ### Request performance
 
 - **Database budgets.** Inspect returned, hydrated and scanned rows in the dev bar. Test per-route limits with `soli test --fail-on-performance-budget`, export a redacted JSON report, and use the new performance lint warnings to catch excessive reads.
