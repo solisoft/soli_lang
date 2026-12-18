@@ -1522,6 +1522,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
     }
 
     let mut total_issues = 0;
+    let mut performance_warnings = 0;
     let mut files_with_issues = 0;
     let mut json_findings: Vec<serde_json::Value> = Vec::new();
     let render_options = solilang::error::render::RenderOptions {
@@ -1735,6 +1736,10 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
             let sources = (format == OutputFormat::Json || frames)
                 .then(|| solilang::error::source_map::SourceSet::new(&source, Some(file)));
             for d in &diagnostics {
+                // Performance heuristics are advisory in both output formats.
+                if d.rule.starts_with("performance/") {
+                    performance_warnings += 1;
+                }
                 if let Some(sources) = sources.as_ref().filter(|_| format == OutputFormat::Json) {
                     let diagnostic = solilang::error::Diagnostic::from_lint_fields(
                         d.rule, &d.message, d.span, sources,
@@ -1774,7 +1779,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
             "{}",
             serde_json::to_string_pretty(&summary).unwrap_or_default()
         );
-        if total_issues > 0 {
+        if total_issues > performance_warnings {
             process::exit(1);
         }
         return;
@@ -1788,7 +1793,10 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
             files_with_issues,
             locale_skip_note(skipped_locale_files)
         );
-        process::exit(1);
+        if total_issues > performance_warnings {
+            process::exit(1);
+        }
+        return;
     }
 
     println!("No issues found.{}", locale_skip_note(skipped_locale_files));

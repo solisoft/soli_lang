@@ -14,7 +14,7 @@ An endpoint can load an entire collection in one query and return only a few row
 | `src/vm/vm.rs` | After a database operation, resolve the application file, line and method from the active frame without capturing locals. Calls outside an application frame can lack a source location. |
 | `serve/finalize.rs` and `request_helpers.rs` | The test server sends selected fields as base64-encoded JSON in an internal header. The test client removes the header. Regular servers do not emit it. |
 | `src/performance.rs` and `performance/runner.rs` | Budgets and detectors produce one report format for the test client and dev bar. The runner collects sanitized reports across workers only on request. |
-| `soli-lint` | Performance and tenant rules share traversal of method chains. The new rules issue warnings and support the usual lint suppression mechanism. |
+| `soli-lint` | Performance and tenant rules share traversal of method chains. Performance warnings appear in text and JSON output, support the usual lint suppression mechanism and do not fail a lint run on their own. |
 | `soli quality --bench` | The existing URL benchmark retains percentile and resource measurements. It shares the configuration and only probes an endpoint when a URL is configured. |
 
 The [testing guide](../www/docs/testing-e2e.md#request-performance-budgets) covers commands, assertions and overrides. The [SoliDB proposal](solidb-request-stats.md) defines the missing counters.

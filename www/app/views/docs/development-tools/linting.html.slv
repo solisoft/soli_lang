@@ -108,7 +108,7 @@ soli lint app/main.sl</code></pre>
         <div class="my-6 p-5 rounded-xl bg-amber-500/10 border border-amber-500/20">
             <h4 class="text-base font-semibold text-amber-400 mb-2">Exit codes</h4>
             <p class="text-amber-200/80 text-sm">
-                <code>0</code> &mdash; no issues found. <code>1</code> &mdash; one or more issues found. A file that does not parse (<code>[parse/error]</code>, at the error&rsquo;s line) or cannot be read (<code>[io/error]</code>) counts as one: none of its rules ran. These two tags are not rules; in <code>--format=json</code> a parse error is the diagnostic <code>soli check</code> gives &mdash; an <code>E</code> code, severity <code>error</code>. A directory whose name starts with <code>_</code> or <code>.</code> is not walked: keep a deliberately broken fixture there.
+                <code>0</code> &mdash; no findings or only <code>performance/</code> warnings. <code>1</code> &mdash; at least one other finding. A file that does not parse (<code>[parse/error]</code>, at the error&rsquo;s line) or cannot be read (<code>[io/error]</code>) counts as one: none of its rules ran. These two tags are not rules; in <code>--format=json</code> a parse error is the diagnostic <code>soli check</code> gives &mdash; an <code>E</code> code, severity <code>error</code>. A directory whose name starts with <code>_</code> or <code>.</code> is not walked: keep a deliberately broken fixture there.
             </p>
         </div>
 
@@ -190,7 +190,7 @@ soli explain smell/undefined-local   # what a rule wants, and how to silence it<
 
         <h3 id="performance" class="text-lg font-semibold text-white mb-3 scroll-mt-24">Performance</h3>
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-8">
-            <p class="text-gray-400 mb-4">These warnings inspect likely ORM chains and array searches in application code. Custom scopes, computed attributes and collection sizes require runtime evidence. Check the <a class="text-amber-400 underline" href="/docs/testing#request-performance">Performance panel and request budgets</a>.</p>
+            <p class="text-gray-400 mb-4">Performance warnings appear in text and JSON output and do not change the exit status on their own. These warnings inspect likely ORM chains and array searches in application code. Custom scopes, computed attributes and collection sizes require runtime evidence. Check the <a class="text-amber-400 underline" href="/docs/testing#request-performance">Performance panel and request budgets</a>.</p>
             <pre class="overflow-x-auto mb-4"><code class="language-soli text-sm">users = User.for_customer(customer_id).all
 users.filter { |user| user.active }.take(20)
 

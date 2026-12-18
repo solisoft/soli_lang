@@ -199,6 +199,29 @@ fn soli_check_frames_every_error_and_speaks_json() {
 }
 
 #[test]
+fn performance_warnings_are_visible_but_only_other_findings_fail_lint() {
+    let dir = tempfile::tempdir().unwrap();
+    for format in [vec!["lint", "l.sl"], vec!["lint", "--format=json", "l.sl"]] {
+        write(dir.path(), "l.sl", "print(User.all.length)\n");
+        let out = soli(dir.path(), &format);
+        assert!(
+            stdout(&out).contains("performance/unnecessary-hydration"),
+            "{}",
+            stdout(&out)
+        );
+        assert!(out.status.success());
+        write(
+            dir.path(),
+            "l.sl",
+            "print(User.all.length)\ndef f\n  total = 1\n  print(totl)\nend\n",
+        );
+        let mixed = soli(dir.path(), &format);
+        assert!(stdout(&mixed).contains("smell/undefined-local"));
+        assert!(!mixed.status.success());
+    }
+}
+
+#[test]
 fn soli_lint_keeps_its_line_and_adds_frames_and_json_on_request() {
     let dir = tempfile::tempdir().unwrap();
     write(
