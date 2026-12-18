@@ -68,6 +68,15 @@ obsolete syntax. The formatter must reject them without modifying the files.
 
 ## Recovery checks
 
+- Run `python3 -B scripts/test_session_concurrency.py /absolute/path/to/soli`
+  with SoliDB 3.8.0 on PATH. The test starts a disposable database and a
+  server with coroutines enabled outside development mode. Each of 80 rounds
+  sends one request followed by seven concurrent requests using the same
+  cookie. Each route checks its own previous counter before incrementing it.
+  A timeout or a lost update fails the test. CI runs with one and four
+  workers, plus a four-worker control with coroutines disabled. The Rust test
+  `session_writer_finishes_a_pending_db_wait_before_yielding` checks the
+  scheduler invariant directly, independent of request timing.
 - Run `python3 -B scripts/test_served_recovery.py /absolute/path/to/soli` with
   SoliDB 3.8.0 on PATH. The script starts one worker and a private database.
   An unwritable session path must produce a 5xx. Restoring the original

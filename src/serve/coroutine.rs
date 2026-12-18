@@ -561,6 +561,44 @@ mod tests {
     }
 
     #[test]
+    fn session_writer_finishes_a_pending_db_wait_before_yielding() {
+        use crate::interpreter::builtins::{http_class::block_on_db, session_lifetime::id_lock};
+        std::thread::spawn(|| {
+            let rt = runtime();
+            crate::serve::set_tokio_handle(rt.handle().clone());
+            let mut co: Coroutine<(), (), (), DefaultStack> = Coroutine::with_stack(
+                DefaultStack::new(512 * 1024).unwrap(),
+                |yielder: &CoYielder, ()| {
+                    CURRENT.with(|c| {
+                        c.set(Some(Current {
+                            yielder: yielder as *const CoYielder,
+                            id: 1,
+                        }))
+                    });
+                    assert!(can_yield());
+                    {
+                        let _session = id_lock("shared-session");
+                        // A second coroutine taking this lock on the same
+                        // worker would prevent this one from ever resuming.
+                        assert!(!can_yield());
+                        block_on_db(async { tokio::time::sleep(Duration::from_millis(1)).await });
+                    }
+                    assert!(can_yield());
+                    let outer = NoYield::enter();
+                    drop(id_lock("shared-session"));
+                    assert!(!can_yield());
+                    drop(outer);
+                    assert!(can_yield());
+                    CURRENT.with(|c| c.set(None));
+                },
+            );
+            assert!(matches!(co.resume(()), CoroutineResult::Return(())));
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
     fn nothing_yields_outside_a_coroutine_or_inside_a_no_yield_section() {
         std::thread::spawn(|| {
             assert!(!can_yield());

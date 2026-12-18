@@ -68,15 +68,26 @@ const LOCK_STRIPES: usize = 256;
 static ID_LOCKS: LazyLock<Vec<Mutex<()>>> =
     LazyLock::new(|| (0..LOCK_STRIPES).map(|_| Mutex::new(())).collect());
 
-/// The lock of `session_id`'s stripe, held for one load-change-save or one
-/// delete. Two ids may share a stripe; nothing holds two at once, so that
-/// costs some waiting and never a deadlock.
-pub(crate) fn id_lock(session_id: &str) -> MutexGuard<'static, ()> {
-    // A panic while holding the lock leaves nothing half-done in the lock
-    // itself (it guards no data), so a poisoned one is still usable.
-    ID_LOCKS[stripe_of(session_id)]
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// A suspended writer cannot resume if another request on its worker
+/// blocks on the same stripe. Keep DB waits synchronous until the mutex
+/// is released. Fields drop in declaration order, including on unwind.
+#[must_use]
+pub(crate) struct SessionIdGuard {
+    _lock: MutexGuard<'static, ()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    _no_yield: crate::serve::coroutine::NoYield,
+}
+
+/// Serialize one load-change-save or delete. Two IDs may share a stripe.
+pub(crate) fn id_lock(session_id: &str) -> SessionIdGuard {
+    SessionIdGuard {
+        // The lock itself guards no data and is usable after a panic.
+        _lock: ID_LOCKS[stripe_of(session_id)]
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        #[cfg(not(target_arch = "wasm32"))]
+        _no_yield: crate::serve::coroutine::NoYield::enter(),
+    }
 }
 
 fn stripe_of(session_id: &str) -> usize {

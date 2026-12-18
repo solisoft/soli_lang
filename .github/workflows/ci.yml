@@ -210,6 +210,16 @@ jobs:
       - name: Commit recovery across SoliDB restarts
         run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_transaction_recovery.py target/debug/soli
 
+      # A suspended session writer must never block its own worker when
+      # the next request takes the same lock. Keep a non-coroutine control.
+      - name: Concurrent writes to a shared SoliDB session
+        timeout-minutes: 3
+        run: |
+          export PATH="/tmp/solidb:$PATH"
+          python3 -B scripts/test_session_concurrency.py target/debug/soli --workers 1
+          python3 -B scripts/test_session_concurrency.py target/debug/soli --workers 4
+          python3 -B scripts/test_session_concurrency.py target/debug/soli --workers 4 --coroutines 0
+
       - name: Recover sessions and rendered pages after service failures
         run: PATH="/tmp/solidb:$PATH" python3 -B scripts/test_served_recovery.py target/debug/soli
 
