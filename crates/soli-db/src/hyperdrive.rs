@@ -681,6 +681,15 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     })
 }
 
+pub fn relation_counts(
+    spec: &super::sql_compile::RelationCount<'_>,
+    keys: &[String],
+) -> Result<Vec<serde_json::Value>, String> {
+    spec.read(PG, keys, has_active_tx(), table_exists, |q| {
+        docs("select", exec("select", &q.sql, &q.params)?)
+    })
+}
+
 pub fn select_json_text_in(
     table: &str,
     field: &str,

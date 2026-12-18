@@ -667,6 +667,19 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     })
 }
 
+pub fn relation_counts(
+    spec: &super::sql_compile::RelationCount<'_>,
+    keys: &[String],
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut groups = Vec::new();
+    for chunk in keys.chunks(MAX_PARAMS - usize::from(spec.type_guard.is_some())) {
+        groups.extend(spec.read(Dialect::Sqlite, chunk, false, table_exists, |q| {
+            docs("select", exec("select", &q.sql, &q.params)?)
+        })?);
+    }
+    Ok(groups)
+}
+
 pub fn select_json_text_in(
     table: &str,
     field: &str,

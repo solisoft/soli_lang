@@ -443,16 +443,15 @@ fn row_text(row: &serde_json::Value, column: &str) -> Option<String> {
 
 /// Distinct non-null values of `column` across `rows`, in first-seen order.
 fn distinct_values(rows: &[serde_json::Value], column: &str) -> Vec<serde_json::Value> {
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for row in rows {
         let Some(text) = row_text(row, column) else {
             continue;
         };
-        if seen.iter().any(|s| s == &text) {
+        if !seen.insert(text) {
             continue;
         }
-        seen.push(text);
         out.push(row.get(column).cloned().unwrap_or(serde_json::Value::Null));
     }
     out
@@ -585,16 +584,50 @@ fn include_count(
     schema: &TableSchema,
     related: &Arc<TableSchema>,
 ) -> Result<(), String> {
-    let fk = resolve_col(related, &inc.relation.foreign_key)?
-        .name
-        .clone();
-    let parent_keys = distinct_values(rows, &schema.pk);
-    let fetched = fetch_in(related, &fk, parent_keys)?;
-
-    let mut counts: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
-    for row in fetched {
-        if let Some(key) = row_text(&row, &fk) {
-            *counts.entry(key).or_insert(0) += 1;
+    let rel = &inc.relation;
+    let mut query = if rel.relation_type == super::relations::RelationType::HasAndBelongsToMany {
+        let join = rel
+            .join_table
+            .as_deref()
+            .ok_or("missing join table for includes_count")?;
+        let assoc = rel
+            .association_foreign_key
+            .as_deref()
+            .ok_or("missing association foreign key for includes_count")?;
+        let mut q = ColumnQuery::new(crate::db::introspect::get_schema(join)?);
+        q.exists_filters
+            .push(crate::db::sql_columns_compile::ColExistsFilter {
+                table: related.table.clone(),
+                foreign_key: related.pk.clone(),
+                parent_pk: assoc.to_owned(),
+                hash_filter: None,
+                eq_filters: Default::default(),
+                child_schema: related.clone(),
+            });
+        q
+    } else {
+        ColumnQuery::new(related.clone())
+    };
+    let fk = resolve_col(&query.schema, &rel.foreign_key)?.name.clone();
+    let keys = distinct_values(rows, &schema.pk);
+    let mut counts = std::collections::HashMap::new();
+    if !keys.is_empty() {
+        query.in_filters.insert(fk.clone(), keys);
+        let alias = if fk == "n" { "total" } else { "n" };
+        let count = crate::db::GroupAgg {
+            alias: alias.into(),
+            field: String::new(),
+            func: crate::db::SqlAgg::Count,
+        };
+        for group in crate::db::columns::group_by(&query, std::slice::from_ref(&fk), &[count])? {
+            if let Some(key) = row_text(&group, &fk) {
+                counts.insert(
+                    key,
+                    group[alias]
+                        .as_i64()
+                        .ok_or("invalid column relation count")?,
+                );
+            }
         }
     }
     for row in rows.iter_mut() {
@@ -675,12 +708,13 @@ fn include_habtm(
     let links = fetch_in(&join_schema, owner_fk, parent_keys)?;
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut target_keys = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for link in &links {
         let (Some(owner), Some(target)) = (row_text(link, owner_fk), row_text(link, assoc_fk))
         else {
             continue;
         };
-        if !target_keys.iter().any(|k| k == &target) {
+        if seen.insert(target.clone()) {
             target_keys.push(serde_json::Value::String(target.clone()));
         }
         pairs.push((owner, target));
@@ -756,6 +790,7 @@ fn include_through(
         super::relations::RelationType::HasMany | super::relations::RelationType::HasOne
     );
     let mut target_keys = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for mid in &middles {
         let key = if target_is_child {
             row_text(mid, &middle.pk)
@@ -763,7 +798,7 @@ fn include_through(
             row_text(mid, &source_rel.foreign_key)
         };
         if let Some(key) = key {
-            if !target_keys.iter().any(|k| k == &key) {
+            if seen.insert(key.clone()) {
                 target_keys.push(serde_json::Value::String(key));
             }
         }

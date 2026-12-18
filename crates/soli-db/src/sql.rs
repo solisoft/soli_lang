@@ -458,6 +458,20 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     })
 }
 
+pub fn relation_counts(
+    spec: &super::sql_compile::RelationCount<'_>,
+    keys: &[String],
+) -> Result<Vec<serde_json::Value>, String> {
+    super::roles::read(|| {
+        route_sql!(
+            super::postgres::relation_counts(spec, keys),
+            super::mysql::relation_counts(spec, keys),
+            super::sqlite::relation_counts(spec, keys),
+            super::d1::relation_counts(spec, keys)
+        )
+    })
+}
+
 pub fn select_json_text_in(
     table: &str,
     field: &str,

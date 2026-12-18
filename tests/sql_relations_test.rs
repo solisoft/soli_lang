@@ -174,3 +174,86 @@ check("by name", fn() { Billing::Ledger.count })
         );
     }
 }
+
+#[test]
+fn association_order_and_counts_preserve_duplicate_links_but_ignore_missing_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = sqlite_script(
+        dir.path(),
+        r#"
+class Article < Model
+  has_and_belongs_to_many("tags")
+  has_many("notes")
+end
+class Tag < Model
+  soft_delete
+  has_and_belongs_to_many("articles")
+end
+class ArticlesTag < Model
+end
+class Note < Model
+  belongs_to("article")
+end
+a = Article.create({"title": "a"})
+b = Article.create({"title": "b"})
+x = Tag.create({"name": "x"})
+y = Tag.create({"name": "y"})
+a.add_tag(y)
+a.add_tag(x)
+ArticlesTag.create({"article_id": a._key, "tag_id": x._key})
+ArticlesTag.create({"article_id": a._key, "tag_id": "missing"})
+Note.create({"article_id": a._key})
+Note.create({"article_id": a._key})
+print(a.tags.map(fn(t) t.name))
+print(Article.includes("tags").order("title", "asc").all.first.tags.map(fn(t) t.name))
+print(Article.includes_count("tags").includes_count("notes").order("title", "asc").all.map(fn(v) [v.tags_count, v.notes_count]))
+y.delete()
+print(Article.includes_count("tags").includes_count("notes").order("title", "asc").all.map(fn(v) [v.tags_count, v.notes_count]))
+"#,
+    );
+    assert_eq!(
+        lines,
+        [
+            "[y, x]",
+            "[y, x, x]",
+            "[[3, 2], [0, 0]]",
+            "[[2, 2], [0, 0]]"
+        ]
+    );
+}
+
+#[test]
+fn column_counts_group_foreign_keys_and_check_the_associated_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = rusqlite::Connection::open(dir.path().join("app.sqlite3")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE articles(id INTEGER PRIMARY KEY, title TEXT);
+         CREATE TABLE tags(id INTEGER PRIMARY KEY, name TEXT);
+         CREATE TABLE articles_tags(id INTEGER PRIMARY KEY, article_id INTEGER, tag_id INTEGER);
+         CREATE TABLE notes(id INTEGER PRIMARY KEY, article_id INTEGER);
+         INSERT INTO articles VALUES (1,'a'),(2,'b');
+         INSERT INTO tags VALUES (42,'x');
+         INSERT INTO articles_tags VALUES (1,1,42),(2,1,42),(3,1,99);
+         INSERT INTO notes VALUES (1,1),(2,1),(3,1);",
+    )
+    .unwrap();
+    drop(conn);
+    let lines = sqlite_script(
+        dir.path(),
+        r#"
+class Article < Model
+  table "articles"
+  has_and_belongs_to_many("tags")
+  has_many("notes")
+end
+class Tag < Model
+  table "tags"
+end
+class Note < Model
+  table "notes"
+end
+print(Article.includes_count("tags").includes_count("notes").order("title", "asc").all.map(fn(v) [v.tags_count, v.notes_count]))
+"#,
+    );
+    assert_eq!(lines, ["[[2, 3], [0, 0]]"]);
+}

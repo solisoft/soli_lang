@@ -360,8 +360,8 @@ fn compile_where(d: Dialect, q: &ColumnQuery, params: &mut Vec<SqlBind>) -> Resu
         clauses.push(format!("{} IS NOT NULL", d.quote_ident(&col.name)?));
     }
     let parent = d.quote_ident(&q.schema.table)?;
-    let parent_pk = d.quote_ident(&q.schema.pk)?;
     for exists in &q.exists_filters {
+        let parent_pk = d.quote_ident(&resolve_col(&q.schema, &exists.parent_pk)?.name)?;
         let child = d.quote_ident(&exists.table)?;
         let fk = resolve_col(&exists.child_schema, &exists.foreign_key)?;
         let fk_q = d.quote_ident(&fk.name)?;

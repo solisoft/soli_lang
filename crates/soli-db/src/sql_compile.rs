@@ -801,6 +801,87 @@ pub fn compile_select_json_text_in_d(
     Ok(CompiledSql { sql, params })
 }
 
+/// Count children per owner, optionally matching join rows to visible
+/// targets. No document payload crosses the adapter boundary.
+pub struct RelationCount<'a> {
+    pub table: &'a str,
+    pub owner_fk: &'a str,
+    /// Target table and its key on the join row, for many-to-many counts.
+    pub target: Option<(&'a str, &'a str)>,
+    pub soft_delete: bool,
+    pub type_guard: Option<(&'a str, &'a str)>,
+}
+
+impl RelationCount<'_> {
+    fn compile(&self, d: Dialect, keys: &[String]) -> Result<CompiledSql, String> {
+        validate_field(self.owner_fk)?;
+        let table = d.quote_ident(self.table)?;
+        let owner = d.json_text_on("links", self.owner_fk);
+        let mut from = format!("{table} AS links");
+        let mut params: Vec<_> = keys.iter().cloned().map(SqlBind::Text).collect();
+        let binds = (1..=keys.len())
+            .map(|n| d.ph(n))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut conditions = vec![format!("{owner} IN ({binds})")];
+        if let Some((target, fk)) = self.target {
+            validate_field(fk)?;
+            let target = d.quote_ident(target)?;
+            let key = d.json_text_on("links", fk);
+            // Match each link once, including duplicate links. Missing or
+            // null target keys do not contribute to a parent's count.
+            from.push_str(&format!(
+                " INNER JOIN {target} AS related ON related._key = {key}"
+            ));
+            conditions.push(format!("{key} NOT IN ('', 'null')"));
+        }
+        if self.soft_delete {
+            let doc = if self.target.is_some() {
+                "related.doc"
+            } else {
+                "links.doc"
+            };
+            conditions.push(d.json_is_null(doc, "deleted_at"));
+        }
+        if let Some((field, value)) = self.type_guard {
+            validate_field(field)?;
+            params.push(SqlBind::Text(value.to_owned()));
+            conditions.push(format!(
+                "{} = {}",
+                d.json_text_on("links", field),
+                d.ph(params.len())
+            ));
+        }
+        let object = match d {
+            Dialect::Postgres => "jsonb_build_object",
+            Dialect::Sqlite | Dialect::Mysql => "JSON_OBJECT",
+        };
+        let sql = format!("SELECT {object}('owner', {owner}, 'n', COUNT(*)) AS doc FROM {from} WHERE {} GROUP BY {owner}", conditions.join(" AND "));
+        Ok(CompiledSql { sql, params })
+    }
+
+    pub(crate) fn read(
+        &self,
+        dialect: Dialect,
+        keys: &[String],
+        in_tx: bool,
+        exists: fn(&str) -> Result<bool, String>,
+        run: impl FnOnce(CompiledSql) -> Result<Vec<serde_json::Value>, String>,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query = self.compile(dialect, keys)?;
+        super::ensured::read_with_table(self.table, in_tx, exists, Vec::new, || {
+            if let Some((target, _)) = self.target {
+                super::ensured::read_with_table(target, in_tx, exists, Vec::new, || run(query))
+            } else {
+                run(query)
+            }
+        })
+    }
+}
+
 /// One aggregate column of a multi-row GROUP BY.
 #[derive(Clone, Debug)]
 pub struct GroupAgg {
@@ -1501,6 +1582,30 @@ mod tests {
             c.sql
         );
         assert_eq!(c.params.len(), 2);
+    }
+
+    #[test]
+    fn relation_counts_validate_identifiers_and_bind_values() {
+        let mut spec = RelationCount {
+            table: "links",
+            owner_fk: "owner_id",
+            target: Some(("tags", "tag_id")),
+            soft_delete: true,
+            type_guard: None,
+        };
+        for d in [Dialect::Postgres, Dialect::Mysql, Dialect::Sqlite] {
+            let q = spec.compile(d, &["owner-value".into()]).unwrap();
+            assert!(q.sql.contains("GROUP BY") && q.sql.contains("INNER JOIN"));
+            assert!(q.sql.contains("deleted_at") && !q.sql.contains("owner-value"));
+            assert_eq!(q.params.len(), 1);
+        }
+        spec.target = Some(("tags", "bad.key"));
+        assert!(spec.compile(Dialect::Sqlite, &["x".into()]).is_err());
+        spec.target = None;
+        spec.type_guard = Some(("owner_type", "Article"));
+        let q = spec.compile(Dialect::Postgres, &["x".into()]).unwrap();
+        assert_eq!(q.params.len(), 2);
+        assert!(q.sql.contains("$2") && !q.sql.contains("Article"));
     }
 
     #[test]

@@ -2465,31 +2465,27 @@ pub(crate) fn habtm_targets_sql(
     let join_rows = super::registry::run_on_collection_connection(join_table, || {
         crate::db::sql::select_json_text_in(join_table, owner_fk, &owner)
     })?;
-    let mut keys: Vec<String> = Vec::with_capacity(join_rows.len());
-    for row in &join_rows {
-        let key = match row.get(assoc_fk) {
-            Some(serde_json::Value::String(s)) => s.clone(),
-            Some(serde_json::Value::Number(n)) => n.to_string(),
-            _ => continue,
-        };
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
+    let keys = join_rows
+        .into_iter()
+        .filter_map(|mut row| match row.get_mut(assoc_fk)?.take() {
+            serde_json::Value::String(key) => Some(key),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .collect::<indexmap::IndexSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
     let targets = super::registry::run_on_collection_connection(collection, || {
         crate::db::sql::select_by_keys(collection, &keys)
     })?;
-    let key_of =
-        |doc: &serde_json::Value| doc.get("_key").and_then(|v| v.as_str()).map(String::from);
-    Ok(keys
-        .iter()
-        .filter_map(|key| {
-            targets
-                .iter()
-                .find(|doc| key_of(doc).as_deref() == Some(key))
-                .cloned()
-        })
-        .collect())
+    // SQL IN does not guarantee order. Consume targets in first-link order.
+    let mut by_key = std::collections::HashMap::with_capacity(targets.len());
+    for doc in targets {
+        if let Some(key) = doc.get("_key").and_then(|v| v.as_str()) {
+            by_key.entry(key.to_owned()).or_insert(doc);
+        }
+    }
+    Ok(keys.iter().filter_map(|key| by_key.remove(key)).collect())
 }
 
 /// A SoliDB document as committed, whatever transaction is open.

@@ -1459,22 +1459,25 @@ fn sql_include_through(
     }
 
     // (1) intermediate rows for these parents.
-    let mut parent_keys: Vec<String> = Vec::new();
+    let mut parent_keys = indexmap::IndexSet::new();
     for parent in parents.iter() {
         if let Some(key) = parent_key(parent) {
-            if !parent_keys.iter().any(|k| k == &key) {
-                parent_keys.push(key);
-            }
+            parent_keys.insert(key);
         }
     }
-    let middles = sql_related(&through_rel, &through_rel.foreign_key, &parent_keys, None)?;
+    let middles = sql_related(
+        &through_rel,
+        &through_rel.foreign_key,
+        &parent_keys.into_iter().collect::<Vec<_>>(),
+        None,
+    )?;
 
     // (2) the targets those rows point at.
     let target_is_child = matches!(
         source_rel.relation_type,
         RelationType::HasMany | RelationType::HasOne
     );
-    let mut target_keys: Vec<String> = Vec::new();
+    let mut target_keys = indexmap::IndexSet::new();
     for middle in &middles {
         let key = if target_is_child {
             // The target holds the FK back to the intermediate.
@@ -1483,9 +1486,7 @@ fn sql_include_through(
             json_text_field(middle, &source_rel.foreign_key)
         };
         if let Some(key) = key {
-            if !target_keys.iter().any(|k| k == &key) {
-                target_keys.push(key);
-            }
+            target_keys.insert(key);
         }
     }
     let targets = sql_related(
@@ -1495,7 +1496,7 @@ fn sql_include_through(
         } else {
             "_key"
         },
-        &target_keys,
+        &target_keys.into_iter().collect::<Vec<_>>(),
         inc.hash_filter.as_ref(),
     )?;
 
@@ -1549,15 +1550,18 @@ fn sql_include_belongs_to(
     inc: &IncludeClause,
 ) -> Result<(), String> {
     let fk = &inc.relation.foreign_key;
-    let mut keys: Vec<String> = Vec::new();
+    let mut keys = indexmap::IndexSet::new();
     for p in parents.iter() {
         if let Some(k) = json_text_field(p, fk) {
-            if !keys.iter().any(|x| x == &k) {
-                keys.push(k);
-            }
+            keys.insert(k);
         }
     }
-    let related = sql_related(&inc.relation, "_key", &keys, inc.hash_filter.as_ref())?;
+    let related = sql_related(
+        &inc.relation,
+        "_key",
+        &keys.into_iter().collect::<Vec<_>>(),
+        inc.hash_filter.as_ref(),
+    )?;
     let mut by_key: HashMap<String, serde_json::Value> = HashMap::new();
     for doc in related {
         if let Some(k) = doc
@@ -1585,15 +1589,18 @@ fn sql_include_has_many(
     inc: &IncludeClause,
 ) -> Result<(), String> {
     let fk = &inc.relation.foreign_key;
-    let mut parent_keys: Vec<String> = Vec::new();
+    let mut parent_keys = indexmap::IndexSet::new();
     for p in parents.iter() {
         if let Some(k) = parent_key(p) {
-            if !parent_keys.iter().any(|x| x == &k) {
-                parent_keys.push(k);
-            }
+            parent_keys.insert(k);
         }
     }
-    let mut related = sql_related(&inc.relation, fk, &parent_keys, inc.hash_filter.as_ref())?;
+    let mut related = sql_related(
+        &inc.relation,
+        fk,
+        &parent_keys.into_iter().collect::<Vec<_>>(),
+        inc.hash_filter.as_ref(),
+    )?;
     // Polymorphic type guard (has_many as: …).
     if let (Some(type_field), Some(type_val)) = (
         &inc.relation.polymorphic_type_field,
@@ -1660,19 +1667,21 @@ fn sql_include_habtm(parents: &mut [serde_json::Value], inc: &IncludeClause) -> 
         })?;
     let owner_fk = &inc.relation.foreign_key;
 
-    let mut parent_keys: Vec<String> = Vec::new();
+    let mut parent_keys = indexmap::IndexSet::new();
     for p in parents.iter() {
         if let Some(k) = parent_key(p) {
-            if !parent_keys.iter().any(|x| x == &k) {
-                parent_keys.push(k);
-            }
+            parent_keys.insert(k);
         }
     }
 
     // Hop 1: the join rows.
-    let join_rows = crate::db::sql::select_json_text_in(join_table, owner_fk, &parent_keys)?;
+    let join_rows = crate::db::sql::select_json_text_in(
+        join_table,
+        owner_fk,
+        &parent_keys.into_iter().collect::<Vec<_>>(),
+    )?;
     let mut links: Vec<(String, String)> = Vec::with_capacity(join_rows.len());
-    let mut target_keys: Vec<String> = Vec::new();
+    let mut target_keys = indexmap::IndexSet::new();
     for row in &join_rows {
         let (Some(parent), Some(target)) = (
             json_text_field(row, owner_fk),
@@ -1680,9 +1689,7 @@ fn sql_include_habtm(parents: &mut [serde_json::Value], inc: &IncludeClause) -> 
         ) else {
             continue;
         };
-        if !target_keys.iter().any(|x| x == &target) {
-            target_keys.push(target.clone());
-        }
+        target_keys.insert(target.clone());
         links.push((parent, target));
     }
 
@@ -1691,7 +1698,7 @@ fn sql_include_habtm(parents: &mut [serde_json::Value], inc: &IncludeClause) -> 
     let targets = sql_related(
         &inc.relation,
         "_key",
-        &target_keys,
+        &target_keys.into_iter().collect::<Vec<_>>(),
         inc.hash_filter.as_ref(),
     )?;
     let mut by_key: HashMap<String, serde_json::Value> = HashMap::new();
@@ -1727,33 +1734,45 @@ fn sql_include_count(
     parents: &mut [serde_json::Value],
     inc: &IncludeCountClause,
 ) -> Result<(), String> {
-    // Reuse has_many batch load and count in memory (small parent sets).
-    let mut fake = IncludeClause {
-        relation_name: inc.relation_name.clone(),
-        relation: inc.relation.clone(),
-        filter: None,
-        bind_vars: HashMap::new(),
-        hash_filter: None,
-        fields: Some(vec!["_key".into()]),
-    };
-    // Temporarily attach under a private key then convert to counts.
-    let tmp = format!("__soli_cnt_{}", inc.relation_name);
-    fake.relation_name = tmp.clone();
-    // HABTM counts its join rows; everything else counts child rows by FK.
-    if inc.relation.relation_type == RelationType::HasAndBelongsToMany {
-        sql_include_habtm(parents, &fake)?;
+    let keys: indexmap::IndexSet<_> = parents.iter().filter_map(parent_key).collect();
+    let rel = &inc.relation;
+    let (table, target) = if rel.relation_type == RelationType::HasAndBelongsToMany {
+        let join = rel
+            .join_table
+            .as_deref()
+            .ok_or("missing join table for includes_count")?;
+        let assoc = rel
+            .association_foreign_key
+            .as_deref()
+            .ok_or("missing association foreign key for includes_count")?;
+        (join, Some((rel.collection.as_str(), assoc)))
     } else {
-        fake.relation.relation_type = RelationType::HasMany;
-        sql_include_has_many(parents, &fake)?;
+        (rel.collection.as_str(), None)
+    };
+    let spec = crate::db::sql_compile::RelationCount {
+        table,
+        owner_fk: &rel.foreign_key,
+        target,
+        soft_delete: super::core::is_soft_delete(&rel.class_name),
+        type_guard: rel
+            .polymorphic_type_field
+            .as_deref()
+            .zip(rel.polymorphic_type_value.as_deref()),
+    };
+    let groups = crate::db::sql::relation_counts(&spec, &keys.into_iter().collect::<Vec<_>>())?;
+    let mut counts = HashMap::<String, i64>::new();
+    for group in groups {
+        if let Some(key) = json_text_field(&group, "owner") {
+            let count = group["n"].as_i64().ok_or("invalid SQL relation count")?;
+            *counts.entry(key).or_default() += count;
+        }
     }
-    for p in parents.iter_mut() {
-        let n = p
-            .get(&tmp)
-            .and_then(|v| v.as_array())
-            .map(|a| a.len() as i64)
+    for p in parents {
+        let n = parent_key(p)
+            .and_then(|key| counts.get(&key))
+            .copied()
             .unwrap_or(0);
         if let Some(obj) = p.as_object_mut() {
-            obj.remove(&tmp);
             obj.insert(inc.alias.clone(), serde_json::json!(n));
         }
     }

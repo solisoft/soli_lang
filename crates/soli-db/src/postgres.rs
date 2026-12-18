@@ -954,6 +954,22 @@ pub fn select_by_keys(table: &str, keys: &[String]) -> Result<Vec<serde_json::Va
     })
 }
 
+pub fn relation_counts(
+    spec: &super::sql_compile::RelationCount<'_>,
+    keys: &[String],
+) -> Result<Vec<serde_json::Value>, String> {
+    spec.read(
+        Dialect::Postgres,
+        keys,
+        has_active_tx(),
+        table_exists,
+        |q| {
+            let trace = super::trace::start(&q.sql, &q.params);
+            trace.rows(query_docs(&q.sql, &q.params))
+        },
+    )
+}
+
 /// Batch-fetch where a JSON text field is in `values` (includes has_many/has_one).
 pub fn select_json_text_in(
     table: &str,
