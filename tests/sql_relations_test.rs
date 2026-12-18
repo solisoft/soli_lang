@@ -223,6 +223,7 @@ print(Article.includes_count("tags").includes_count("notes").order("title", "asc
 }
 
 #[test]
+#[cfg(feature = "sqlite")]
 fn column_counts_group_foreign_keys_and_check_the_associated_id() {
     let dir = tempfile::tempdir().unwrap();
     let conn = rusqlite::Connection::open(dir.path().join("app.sqlite3")).unwrap();
