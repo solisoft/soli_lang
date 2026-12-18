@@ -2371,7 +2371,8 @@ let unsorted = [3, 1, 4, 1, 5, 9, 2, 6];
 let sorted = sort(unsorted);
 print(sorted);  # [1, 1, 2, 3, 4, 5, 6, 9]
 
-# Sort by hash key
+# Field sorting reads each key once. Equal keys keep their original order.
+# Missing fields sort first. The input array stays unchanged.
 let people = [{"name": "Alice", "age": 30}, {"name": "Bob", "age": 25}, {"name": "Charlie", "age": 35}];
 let by_age = people.sort_by("age");
 print(by_age);  # Sorted by age: Bob, Alice, Charlie
@@ -2586,6 +2587,8 @@ print(merged);  # {name: Alice, age: 30, city: Paris, country: France, active: t
 clear(person);
 print(person);  # {}
 ```
+
+Both `merge` and `update` return a new hash. Reassigning a local accumulator lets the VM reuse its storage when no other reference can observe the change. To remove many keys and leave the original intact, use `hash.except(keys)`. A loop calling `hash.delete(key)` changes the original, including any shared references.
 
 #### Iterating Over Hashes
 

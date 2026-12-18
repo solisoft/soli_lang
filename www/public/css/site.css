@@ -195,3 +195,64 @@ html[data-theme="light"] .cl-step {
 html[data-theme="light"] .cl-step:hover {
     border-color: #ea580c; color: #09090b;
 }
+
+/* Release notes share the docs palette and support both themes. */
+.release-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin: 1.25rem 0;
+}
+.release-jump a {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: #67e8f9;
+  padding: .3rem .8rem;
+  font-size: .82rem;
+}
+.release-jump a:hover, .release-jump a:focus-visible { text-decoration: underline; }
+.release-bench {
+  --accent: #6ee7b7;
+  --line: rgba(148, 163, 184, .25);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: linear-gradient(120deg, rgba(16, 185, 129, .1), rgba(6, 182, 212, .03));
+  color: #e4e4e7;
+  font-size: .91rem;
+  padding: 1.25rem;
+  margin: 1.5rem 0 2.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.release-bench figcaption, .release-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+}
+.release-bench figcaption { padding-bottom: .85rem; font-size: 1.1rem; font-weight: 650; }
+.release-bench figcaption span, .release-result small, .release-note {
+  color: #a1a1aa;
+  font-weight: 400;
+  font-size: .8rem;
+}
+.release-result, .release-note { border-top: 1px solid var(--line); padding-top: .9rem; }
+.release-result { padding-bottom: .9rem; }
+.release-result div { flex: 1 1 16rem; }
+.release-result small { display: block; }
+.release-result strong {
+  min-width: 4.3rem;
+  padding: .15rem .5rem;
+  border-radius: .4rem;
+  background: rgba(16, 185, 129, .13);
+  color: var(--accent);
+  text-align: center;
+}
+.release-note a { color: var(--accent); text-decoration: underline; }
+.release-items code { overflow-wrap: anywhere; }
+.release-example { margin: 0 0 .6rem; font-size: .9rem; }
+html[data-theme="light"] .release-jump a { color: #0e7490; }
+html[data-theme="light"] .release-bench { --accent: #047857; color: #18181b; }
+html[data-theme="light"] .release-bench figcaption span,
+html[data-theme="light"] .release-result small,
+html[data-theme="light"] .release-note { color: #52525b; }

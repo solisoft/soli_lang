@@ -190,7 +190,7 @@ soli explain smell/undefined-local   # what a rule wants, and how to silence it<
 
         <h3 id="performance" class="text-lg font-semibold text-white mb-3 scroll-mt-24">Performance</h3>
         <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-8">
-            <p class="text-gray-400 mb-4">These warnings inspect likely ORM chains in application code. Custom scopes, computed attributes and collection sizes require runtime evidence. Check the <a class="text-amber-400 underline" href="/docs/testing#request-performance">Performance panel and request budgets</a>.</p>
+            <p class="text-gray-400 mb-4">These warnings inspect likely ORM chains and array searches in application code. Custom scopes, computed attributes and collection sizes require runtime evidence. Check the <a class="text-amber-400 underline" href="/docs/testing#request-performance">Performance panel and request budgets</a>.</p>
             <pre class="overflow-x-auto mb-4"><code class="language-soli text-sm">users = User.for_customer(customer_id).all
 users.filter { |user| user.active }.take(20)
 
@@ -199,6 +199,11 @@ User.for_customer(customer_id).where({"active": true}).limit(20).all</code></pre
             <ul class="text-gray-400 space-y-2 list-disc pl-6">
                 <li><code>performance/unbounded-query</code> flags a visible unbounded load.</li>
                 <li><code>performance/in-memory-filter</code>, <code>performance/in-memory-pagination</code> and <code>performance/in-memory-sort</code> suggest moving work into <code>where</code>, <code>limit</code> and <code>order</code> when equivalent.</li>
+                <li><code>performance/intermediate-array</code> suggests <code>find</code> when later predicate calls can be skipped, <code>count</code> for a filtered length and <code>sum_by</code> for a numeric field present on every row.</li>
+                <li><code>performance/shift-in-loop</code> — Repeated Array.shift copies the remaining elements. Iterate directly if you only need to read them in order.</li>
+                <li><code>performance/linear-membership-in-loop</code> — Array membership can scan the entire array on every iteration. For stable keys, build a membership index once. Intersection drops duplicates.</li>
+                <li><code>performance/sort-for-extreme</code> — Consider min_by or max_by for a single extreme record. Check missing fields and ties before replacing a sort.</li>
+                <li><code>performance/array-lookup-in-loop</code> flags repeated searches like <code>rows.find_by("id", id)</code>. For stable rows with unique keys, build <code>by_id = rows.index_by("id")</code> outside the loop and read <code>by_id[id]</code> inside. With duplicate keys, <code>find_by</code> returns the first match and <code>index_by</code> keeps the last.</li>
                 <li><code>performance/query-in-loop</code> and <code>performance/repeated-query</code> suggest bulk reads or reuse when freshness allows.</li>
                 <li><code>performance/unnecessary-hydration</code> suggests checking <code>count</code>, <code>first</code> or <code>pluck(:email)</code> before loading all models.</li>
             </ul>

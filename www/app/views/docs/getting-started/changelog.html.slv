@@ -4,10 +4,8 @@
             <span class="bg-gradient-to-r from-lime-400 via-emerald-400 to-cyan-400 bg-clip-text text-transparent">Changelog</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Notable changes to Soli, newest first. Each release is a section below; the
-            <strong class="text-white">Unreleased</strong> block collects what's landed on
-            <code class="text-cyan-400">main</code> since the last tag. For the full
-            commit-level history see <code class="text-cyan-400">CHANGELOG.md</code> in the repository.
+            Explore each release, try the examples and follow the links to the API guides.
+            <a class="text-cyan-400 hover:underline" href="https://github.com/solisoft/soli_lang/blob/main/CHANGELOG.md">View on GitHub ↗</a>
         </p>
     </div>
 
@@ -20,19 +18,79 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">Soli now serves its own API reference directly from the binary.</p>
-        <h3 id="unreleased-strings" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Strings</h3>
-        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
-            <li><strong class="text-white">Whole-word previews.</strong> <a class="text-amber-400 underline" href="/docs/language/strings#method-truncate-words">String.truncate_words</a> keeps whole words and appends a customizable suffix when the text is shortened.</li>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.7.5.</p>
+    </section>
+
+    <section id="v3-7-5" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.7.5 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-18</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">Catch expensive database reads in tests, keep parallel requests moving on a shared session and speed up collection loops.</p>
+        <nav class="release-jump" aria-label="In version 3.7.5">
+            <a href="#v3-7-5-budgets">Request budgets</a>
+            <a href="#v3-7-5-collections">Collections</a>
+            <a href="#v3-7-5-strings">Strings &amp; dates</a>
+            <a href="#v3-7-5-api">OpenAPI</a>
+        </nav>
+        <figure class="release-bench">
+            <figcaption>Runtime benchmarks <span>Median elapsed time</span></figcaption>
+            <div class="release-result">
+                <div>Load 4,000 related records<small>SQLite</small></div>
+                <span>141.59 ms → <b>9.54 ms</b></span>
+                <strong>14.8×</strong>
+            </div>
+            <div class="release-result">
+                <div>Count 4,000 links<small>SQLite</small></div>
+                <span>25.91 ms → <b>2.85 ms</b></span>
+                <strong>9.1×</strong>
+            </div>
+            <div class="release-result">
+                <div>Transform 4,000 integer hash entries<small>VM</small></div>
+                <span>0.362 ms → <b>0.075 ms</b></span>
+                <strong>4.8×</strong>
+            </div>
+            <div class="release-result">
+                <div>Sort 2,000 records by score<small>HTTP</small></div>
+                <span>1.09 ms → <b>0.52 ms</b></span>
+                <strong>2.1×</strong>
+            </div>
+            <div class="release-note">Local synthetic workloads measured before and after each optimization. The HTTP route returns the top 20 records. <a href="https://github.com/solisoft/soli_lang/blob/v3.7.5/docs/runtime-performance.md">Method and raw timings ↗</a></div>
+        </figure>
+        <h3 id="v3-7-5-budgets" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Request performance</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Database budgets.</strong> Use <code>assert_query_count_under</code> and <code>assert_documents_loaded_under</code> together. A single query can still fetch an entire collection. <a class="text-cyan-400 hover:underline" href="/docs/testing#request-performance">Test a request →</a></li>
+            <li><strong class="text-white">Concurrent session writes.</strong> Parallel requests using the same SoliDB session could stall an HTTP worker. The worker now finishes a locked session operation before switching requests. <a class="text-cyan-400 hover:underline" href="/docs/security/sessions#lifetime">Session lifetime →</a></li>
+            <li><strong class="text-white">SQL relation counts.</strong> <code>includes_count</code> groups rows in the database. A many-to-many link counts only when the target exists and is visible. Direct and eager loads use indexed lookups to assemble results. <a class="text-cyan-400 hover:underline" href="/docs/database/relationships#includes-count">Counting relations →</a></li>
+            <li><strong class="text-white">Dev bar and CI.</strong> Inspect query sources, returned rows and ORM instances in development. Export a redacted JSON report with <code>soli test --performance --performance-report=json</code>. Scans remain unknown when the database supplies no counter. <a class="text-cyan-400 hover:underline" href="/docs/testing#request-performance">Metrics and limits →</a></li>
+            <li><strong class="text-white">Lint warnings.</strong> <code>soli lint</code> points out unbounded reads, in-memory filtering, repeated array searches and avoidable intermediate arrays. Check duplicate keys before replacing a search with an index. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#performance">Performance rules →</a></li>
         </ul>
-        <h3 id="unreleased-request-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Request performance</h3>
-        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
-            <li><strong class="text-white">Database budgets.</strong> Inspect returned, hydrated and scanned rows in the dev bar. Set <a class="text-amber-400 underline" href="/docs/testing#request-performance">request budgets</a>, export redacted JSON and check for excessive reads with <code>soli lint</code>.</li>
+        <div class="release-example">A request spec with strict upper bounds</div>
+        <pre data-filename="tests/users_spec.sl"><code class="language-soli text-sm">response = get("/admin/users?page=1")
+assert_no_n_plus_one(response)
+assert_query_count_under(response, 15)
+assert_documents_loaded_under(response, 200)</code></pre>
+        <h3 id="v3-7-5-collections" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Collections and the VM</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Hash transformations.</strong> Loops such as <code>dest[k] = source[k] + 1</code> can read, calculate and write in one pass. Integer addition, subtraction and multiplication keep their overflow checks. <a class="text-cyan-400 hover:underline" href="/docs/language/hashes#section-accessing">Indexed access →</a></li>
+            <li><strong class="text-white">Hash updates.</strong> Reassigning <code>result = result.merge(patch)</code> or using <code>update</code> can reuse private storage. A saved reference keeps its original contents. <a class="text-cyan-400 hover:underline" href="/docs/language/hashes#method-merge">Merging hashes →</a></li>
+            <li><strong class="text-white">Ordered deletion.</strong> Simple loops that discard the result of <code>delete</code> can remove keys together. Surviving keys retain insertion order. <a class="text-cyan-400 hover:underline" href="/docs/language/hashes#method-delete">Deleting keys →</a></li>
+            <li><strong class="text-white">Array callbacks.</strong> Field comparisons, remainder predicates and numeric reductions such as <code>rows.reduce(fn(a, r) a + r["score"], 0)</code> can run without a callback frame per item. <a class="text-cyan-400 hover:underline" href="/docs/language/arrays#method-reduce">Reductions →</a></li>
+            <li><strong class="text-white">Field sorting.</strong> <code>sort_by</code> reads each field once when sorting records by a single field. <a class="text-cyan-400 hover:underline" href="/docs/language/arrays#method-sort-by">Sorting by key →</a></li>
+            <li><strong class="text-white">Distinct records.</strong> <code>uniq</code> indexes flat scalar records and verifies structural equality before discarding duplicates. <a class="text-cyan-400 hover:underline" href="/docs/language/arrays#method-uniq">Removing duplicates →</a></li>
         </ul>
-        <h3 id="unreleased-api-reference" class="text-xl font-semibold text-white mb-4 scroll-mt-24">API reference</h3>
-        <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
-            <li><strong class="text-white">Built-in API reference.</strong> Browse /openapi without a CDN, search endpoints, expand struct fields and test requests against the current origin. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#section-browsing">Browsing the reference</a>.</li>
+        <h3 id="v3-7-5-strings" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Strings and dates</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Whole-word previews.</strong> <code>"one two three".truncate_words(2)</code> returns <code>"one two…"</code>. Supply a custom suffix or an empty string. Text that fits keeps its original spacing. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-truncate-words">Truncating words →</a></li>
+            <li><strong class="text-white">Unicode indexing.</strong> Sequential character reads reuse byte offsets. Bounded <code>substring</code> calls scan only the required prefix. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-substring">Substrings →</a></li>
+            <li><strong class="text-white">String insertion.</strong> <code>insert</code> copies UTF-8 slices directly and preserves character positions. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-insert">Inserting text →</a></li>
+            <li><strong class="text-white">Date formatting.</strong> <code>DateTime.format</code> validates directives while writing the result, avoiding a separate pass. <a class="text-cyan-400 hover:underline" href="/docs/builtins/datetime#def-format">Formatting dates →</a></li>
         </ul>
+        <h3 id="v3-7-5-api" class="text-xl font-semibold text-white mb-4 scroll-mt-24">API documentation</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Built-in API reference.</strong> Open <code>/openapi</code> to search endpoints, inspect nested fields and send requests to the current origin. The reference works without a CDN. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/openapi#section-browsing">Browse the reference →</a></li>
+        </ul>
+        <div class="release-jump">
+            <a href="https://github.com/solisoft/soli_lang/compare/v3.7.4...v3.7.5">Compare v3.7.4 → v3.7.5</a>
+            <a href="https://github.com/solisoft/soli_lang/releases/tag/v3.7.5">Release downloads ↗</a>
+        </div>
     </section>
 
     <section id="v3-7-4" class="mb-16 scroll-mt-24">

@@ -2,17 +2,59 @@
 
 ## [Unreleased]
 
-### Strings
+## [3.7.5] - 2026-12-18
 
-- **Whole-word previews.** `"one two three".truncate_words(2)` returns `"one two…"`. Pass a custom suffix or an empty string to omit the marker.
+Catch expensive database reads in tests, keep parallel requests moving on a shared session and speed up collection loops.
+
+### Runtime benchmarks
+
+| Workload | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| Load 4,000 related records (SQLite) | 141.59 ms | 9.54 ms | 14.8× |
+| Count 4,000 links (SQLite) | 25.91 ms | 2.85 ms | 9.1× |
+| Transform 4,000 integer hash entries (VM) | 0.362 ms | 0.075 ms | 4.8× |
+| Sort 2,000 records by score (HTTP) | 1.09 ms | 0.52 ms | 2.1× |
+
+Local synthetic workloads measured before and after each optimization. The HTTP route returns the top 20 records. [Method and raw timings](https://github.com/solisoft/soli_lang/blob/v3.7.5/docs/runtime-performance.md)
 
 ### Request performance
 
-- **Database budgets.** Inspect returned, hydrated and scanned rows in the dev bar. Test per-route limits with `soli test --fail-on-performance-budget`, export a redacted JSON report, and use the new performance lint warnings to catch excessive reads.
+- **Database budgets.** Use `assert_query_count_under` and `assert_documents_loaded_under` together. A single query can still fetch an entire collection. [Test a request](https://soli.solisoft.net/docs/testing#request-performance)
+- **Concurrent session writes.** Parallel requests using the same SoliDB session could stall an HTTP worker. The worker now finishes a locked session operation before switching requests. [Session lifetime](https://soli.solisoft.net/docs/security/sessions#lifetime)
+- **SQL relation counts.** `includes_count` groups rows in the database. A many-to-many link counts only when the target exists and is visible. Direct and eager loads use indexed lookups to assemble results. [Counting relations](https://soli.solisoft.net/docs/database/relationships#includes-count)
+- **Dev bar and CI.** Inspect query sources, returned rows and ORM instances in development. Export a redacted JSON report with `soli test --performance --performance-report=json`. Scans remain unknown when the database supplies no counter. [Metrics and limits](https://soli.solisoft.net/docs/testing#request-performance)
+- **Lint warnings.** `soli lint` points out unbounded reads, in-memory filtering, repeated array searches and avoidable intermediate arrays. Check duplicate keys before replacing a search with an index. [Performance rules](https://soli.solisoft.net/docs/development-tools/linting#performance)
 
-### API reference
+A request spec can enforce both limits. Each `_under` assertion uses a strict upper bound.
 
-- **Built-in API reference.** Browse /openapi without a CDN, search endpoints, expand struct fields and test requests against the current origin. [Browsing the reference](https://soli.solisoft.net/docs/development-tools/openapi#section-browsing).
+```soli
+response = get("/admin/users?page=1")
+assert_no_n_plus_one(response)
+assert_query_count_under(response, 15)
+assert_documents_loaded_under(response, 200)
+```
+
+### Collections and the VM
+
+- **Hash transformations.** Loops such as `dest[k] = source[k] + 1` can read, calculate and write in one pass. Integer addition, subtraction and multiplication keep their overflow checks. [Indexed access](https://soli.solisoft.net/docs/language/hashes#section-accessing)
+- **Hash updates.** Reassigning `result = result.merge(patch)` or using `update` can reuse private storage. A saved reference keeps its original contents. [Merging hashes](https://soli.solisoft.net/docs/language/hashes#method-merge)
+- **Ordered deletion.** Simple loops that discard the result of `delete` can remove keys together. Surviving keys retain insertion order. [Deleting keys](https://soli.solisoft.net/docs/language/hashes#method-delete)
+- **Array callbacks.** Field comparisons, remainder predicates and numeric reductions such as `rows.reduce(fn(a, r) a + r["score"], 0)` can run without a callback frame per item. [Reductions](https://soli.solisoft.net/docs/language/arrays#method-reduce)
+- **Field sorting.** `sort_by` reads each field once when sorting records by a single field. [Sorting by key](https://soli.solisoft.net/docs/language/arrays#method-sort-by)
+- **Distinct records.** `uniq` indexes flat scalar records and verifies structural equality before discarding duplicates. [Removing duplicates](https://soli.solisoft.net/docs/language/arrays#method-uniq)
+
+### Strings and dates
+
+- **Whole-word previews.** `"one two three".truncate_words(2)` returns `"one two…"`. Supply a custom suffix or an empty string. Text that fits keeps its original spacing. [Truncating words](https://soli.solisoft.net/docs/language/strings#method-truncate-words)
+- **Unicode indexing.** Sequential character reads reuse byte offsets. Bounded `substring` calls scan only the required prefix. [Substrings](https://soli.solisoft.net/docs/language/strings#method-substring)
+- **String insertion.** `insert` copies UTF-8 slices directly and preserves character positions. [Inserting text](https://soli.solisoft.net/docs/language/strings#method-insert)
+- **Date formatting.** `DateTime.format` validates directives while writing the result, avoiding a separate pass. [Formatting dates](https://soli.solisoft.net/docs/builtins/datetime#def-format)
+
+### API documentation
+
+- **Built-in API reference.** Open `/openapi` to search endpoints, inspect nested fields and send requests to the current origin. The reference works without a CDN. [Browse the reference](https://soli.solisoft.net/docs/development-tools/openapi#section-browsing)
+
+[Compare all changes](https://github.com/solisoft/soli_lang/compare/v3.7.4...v3.7.5)
 
 ## [3.7.4] - 2026-12-16
 

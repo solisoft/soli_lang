@@ -51,7 +51,7 @@ The JSON shape is described in [`error-codes.md`](error-codes.md#machine-readabl
 
 ### Performance
 
-The following warnings flag likely ORM calls in application code. Soli checks syntax, including the next statement after a local assignment. It cannot prove the receiver is a model, resolve arbitrary scopes or estimate cardinality. Verify findings in the Performance panel. Test files are exempt.
+These warnings flag likely ORM calls and repeated array searches in application code. Soli checks syntax, including the next statement after a local assignment. It cannot prove the receiver is a model, resolve arbitrary scopes or estimate cardinality. Verify findings in the Performance panel. Test files are exempt.
 
 | Rule | What to check |
 | --- | --- |
@@ -59,6 +59,11 @@ The following warnings flag likely ORM calls in application code. Soli checks sy
 | `performance/in-memory-filter` | Move an equivalent predicate on stored fields into `.where`. |
 | `performance/in-memory-pagination` | Apply a stable order and `.limit` before materialization. |
 | `performance/in-memory-sort` | Consider `.order(:name)` for `.all.sort_by(&:name)` when collation and null handling match. |
+| `performance/intermediate-array` | Consider `find` for `filter(...).first()` only if later calls can be skipped, `count` for a filtered length and `sum_by` for a projected numeric field present on every row. |
+| `performance/shift-in-loop` | Repeated Array.shift copies the remaining elements. Iterate directly if you only need to read them in order. |
+| `performance/linear-membership-in-loop` | Array membership can scan the entire array on every iteration. For stable keys, build a membership index once. Intersection drops duplicates. |
+| `performance/sort-for-extreme` | Consider min_by or max_by for a single extreme record. Check missing fields and ties before replacing a sort. |
+| `performance/array-lookup-in-loop` | Repeated `rows.find_by("id", id)` can scan an array on every iteration. For stable rows with unique keys, build `by_id = rows.index_by("id")` once and use `by_id[id]`. |
 | `performance/query-in-loop` | Look for a bulk read or preload where a loop calls a model. |
 | `performance/repeated-query` | Two adjacent `.all` assignments may be reusable if freshness allows. |
 | `performance/unnecessary-hydration` | Consider `.count`, `.first` or `.pluck(:email)` for `.all.length`, `.all.first` or `.all.map(&:email)`. |
@@ -70,6 +75,8 @@ users.filter { |user| user.active }.take(20)
 # When active is a stored boolean and the same ordering applies
 User.for_customer(customer_id).where({"active": true}).limit(20).all
 ```
+
+The array lookup warning looks for a literal field name and two arguments on a variable inside a loop or iterator. It cannot infer uniqueness or detect every mutation. With duplicate keys, `find_by` returns the first matching row and `index_by` keeps the last. For a single lookup, scanning may cost less than building an index.
 
 ### Naming
 

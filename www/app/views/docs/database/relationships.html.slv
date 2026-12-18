@@ -419,9 +419,9 @@ let recent = org.contacts.order("created_at", "desc")</code></pre>
         unchanged so the chain stays readable. Rows missing the ordered field sort first, in both engines.
     </p>
 
-    <h2 class="text-2xl font-bold text-white mb-6">Counting Relations (includes_count)</h2>
+    <h2 id="includes-count" class="text-2xl font-bold text-white mb-6">Counting Relations (includes_count)</h2>
     <p class="text-gray-400 mb-4">
-        When you only need the count of a relation (not the rows), <code>.includes_count()</code> adds a single <code>LET _rel_&lt;name&gt;_count = LENGTH(...)</code> subquery to the parent and exposes the result as a <code>&lt;name&gt;_count</code> field on each instance. On a HABTM it counts the records, as <code>.includes</code> loads them: a join row whose record is gone is not one. Cheaper than <code>.includes()</code> when you only render counts:
+        Use <code>.includes_count()</code> to read a <code>&lt;name&gt;_count</code> field on each parent. SoliDB uses a length subquery. SQL adapters group counts by parent key in the database, so related documents stay in the database. For many-to-many relations, each link to an existing target counts once. Duplicate links count separately. Missing targets contribute nothing. A parent with no matches gets zero.
     </p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">

@@ -8543,6 +8543,15 @@
       ]
     },
     {
+      "title": "includes_count",
+      "type": "method",
+      "category": "Database",
+      "path": "/docs/database/relationships#includes-count",
+      "signature": "Model.includes_count(name)",
+      "description": "Count related rows for each parent without loading the related documents. Many-to-many counts skip missing targets.",
+      "keywords": ["association", "count", "SQL", "group by", "habtm"]
+    },
+    {
       "title": "has_and_belongs_to_many",
       "type": "dsl",
       "category": "Database",
@@ -16396,6 +16405,15 @@
         "breakpoint",
         "media query"
       ]
+    },
+    {
+      "title": "Repeated array lookups",
+      "type": "guide",
+      "category": "Linting",
+      "path": "/docs/development-tools/linting#performance",
+      "signature": "performance/array-lookup-in-loop",
+      "description": "Check for repeated array scans and decide when to build an index.",
+      "keywords": ["find_by", "index_by", "loop", "performance", "lint", "intermediate-array", "shift-in-loop", "linear-membership-in-loop", "sort-for-extreme"]
     },
     {
       "title": "Request performance budgets",
