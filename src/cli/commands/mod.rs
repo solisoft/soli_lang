@@ -4,7 +4,10 @@ pub mod eui;
 pub mod i18n;
 pub mod mobile;
 mod progress;
+mod publish;
 mod test_runner;
+
+pub use publish::run_publish;
 
 use std::env;
 #[cfg(unix)]
@@ -3277,125 +3280,6 @@ pub fn run_login(registry: Option<&str>, token: Option<&str>) {
     println!();
     println!("  \x1b[32m\x1b[1m✓\x1b[0m Logged in to {}", registry_url);
     println!();
-}
-
-pub fn run_publish(registry: Option<&str>) {
-    use solilang::module::credentials::load_credentials;
-    use solilang::module::registry::{self, DEFAULT_REGISTRY};
-    use solilang::module::Package;
-
-    let toml_path = match Package::find(Path::new(".")) {
-        Some(p) => p,
-        None => {
-            eprintln!("No soli.toml found. Run 'soli init' first.");
-            process::exit(1);
-        }
-    };
-
-    let pkg = Package::load(&toml_path).unwrap_or_else(|e| {
-        eprintln!("Error: Failed to load soli.toml: {}", e);
-        process::exit(1);
-    });
-
-    if pkg.name.is_empty() {
-        eprintln!("Error: package.name is required in soli.toml");
-        process::exit(1);
-    }
-    if pkg.version.is_empty() {
-        eprintln!("Error: package.version is required in soli.toml");
-        process::exit(1);
-    }
-
-    let creds = load_credentials().unwrap_or_else(|| {
-        eprintln!("Error: Not logged in. Run 'soli login' first.");
-        process::exit(1);
-    });
-
-    let registry_url = match registry {
-        Some(url) => url.to_string(),
-        None if !creds.url.is_empty() => creds.url.clone(),
-        None => DEFAULT_REGISTRY.to_string(),
-    };
-
-    let project_dir = toml_path.parent().unwrap_or(Path::new("."));
-    let description = pkg.description.as_deref().unwrap_or("");
-
-    println!();
-    println!("  \x1b[1mPackaging {}@{}...\x1b[0m", pkg.name, pkg.version);
-
-    let tarball_path = std::env::temp_dir().join(format!("{}-{}.tar.gz", pkg.name, pkg.version));
-    create_tarball(project_dir, &tarball_path).unwrap_or_else(|e| {
-        eprintln!("Error: Failed to create tarball: {}", e);
-        process::exit(1);
-    });
-
-    println!("  \x1b[1mPublishing to {}...\x1b[0m", registry_url);
-
-    registry::publish_package(
-        &registry_url,
-        &creds.token,
-        &pkg.name,
-        &pkg.version,
-        description,
-        &tarball_path,
-    )
-    .unwrap_or_else(|e| {
-        let _ = fs::remove_file(&tarball_path);
-        eprintln!("  \x1b[31mError:\x1b[0m {}", e);
-        process::exit(1);
-    });
-
-    let _ = fs::remove_file(&tarball_path);
-
-    println!();
-    println!(
-        "  \x1b[32m\x1b[1m✓\x1b[0m Published {}@{}",
-        pkg.name, pkg.version
-    );
-    println!();
-}
-
-fn create_tarball(project_dir: &Path, dest: &std::path::Path) -> Result<(), String> {
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
-    use walkdir::WalkDir;
-
-    let file = fs::File::create(dest).map_err(|e| format!("Failed to create tarball: {}", e))?;
-    let encoder = GzEncoder::new(file, Compression::default());
-    let mut archive = tar::Builder::new(encoder);
-
-    let skip_dirs = [".git", "node_modules", "target", ".soli"];
-
-    for entry in WalkDir::new(project_dir).into_iter().filter_entry(|e| {
-        let name = e.file_name().to_string_lossy();
-        !skip_dirs.iter().any(|d| name == *d)
-    }) {
-        let entry = entry.map_err(|e| format!("Failed to walk directory: {}", e))?;
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(project_dir)
-            .map_err(|e| format!("Failed to compute relative path: {}", e))?;
-
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-
-        if path.is_file() {
-            archive
-                .append_path_with_name(path, relative)
-                .map_err(|e| format!("Failed to add file to tarball: {}", e))?;
-        } else if path.is_dir() {
-            archive
-                .append_dir(relative, path)
-                .map_err(|e| format!("Failed to add directory to tarball: {}", e))?;
-        }
-    }
-
-    archive
-        .finish()
-        .map_err(|e| format!("Failed to finalize tarball: {}", e))?;
-
-    Ok(())
 }
 
 /// `soli db:schema:dump` / `soli db:schema:load`.
