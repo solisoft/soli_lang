@@ -173,6 +173,11 @@ resolver both match exactly one label deep, so a flat name means a single `*.dev
 record and a single wildcard certificate cover every app and every branch. A nested
 `<branch>.<app>.<base>` scheme would need a record and a certificate per app.
 
+The worktree is a detached checkout of `origin/<branch>`, or of the local branch when it was never
+pushed: your own branches are never moved. Commits you have not pushed are counted in the output but
+not previewed. If you commit inside the worktree, `soli env down` keeps those commits on a
+`preview/<slug>-<commit>` branch.
+
 Branch names are sanitised into a DNS label: lowercased, illegal characters replaced, runs
 collapsed. Anything over 30 characters keeps a 24-character prefix plus 6 hex of the full name's
 SHA-256, so two long `task/…` branches sharing a prefix cannot collapse onto one domain. If

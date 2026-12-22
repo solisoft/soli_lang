@@ -228,6 +228,9 @@ seed              = true</code></pre>
         A preview is reachable at <code class="text-amber-400">&lt;branch&gt;--&lt;app&gt;.&lt;base&gt;</code> — for example <code>feat-cart--demo.dev.example.com</code>. The double dash is deliberate: DNS wildcards and the proxy's SNI resolver both match exactly one label deep, so a flat name means a single <code>*.dev.example.com</code> record and a single wildcard certificate cover every app and every branch. A nested <code>&lt;branch&gt;.&lt;app&gt;.&lt;base&gt;</code> scheme would need a record and a certificate per app.
     </p>
     <p class="text-gray-400 mb-6">
+        The worktree is a detached checkout of <code>origin/&lt;branch&gt;</code>, or of the local branch when it was never pushed: your own branches are never moved. Commits you have not pushed are counted in the output but not previewed. If you commit inside the worktree, <code>soli env down</code> keeps those commits on a <code>preview/&lt;slug&gt;-&lt;commit&gt;</code> branch.
+    </p>
+    <p class="text-gray-400 mb-6">
         Branch names are sanitised into a DNS label: lowercased, illegal characters replaced, and anything over 30 characters truncated with a hash of the full name so long <code>task/…</code> branches stay distinct.
     </p>
 
