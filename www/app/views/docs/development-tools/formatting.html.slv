@@ -145,7 +145,7 @@ end</code></pre>
         It exits non-zero on the first unformatted file it sees, listing each one as <code>would reformat: &lt;path&gt;</code>. Pair with <code class="text-amber-300">soli lint</code> for a complete style gate.
     </p>
 
-    <h2 class="text-2xl font-bold text-white mb-6">Coverage &amp; Fallback</h2>
+    <h2 id="coverage-and-fallback" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Coverage &amp; Fallback</h2>
     <p class="text-gray-400 mb-6">
         A handful of advanced grammar forms aren't canonicalized yet — <code>@sdbql{ … }</code> query blocks, list/hash comprehensions, and some complex match patterns. For these nodes the formatter copies the original source bytes verbatim via the AST span: semantics are preserved, the surrounding code is still formatted, and the body of the un-modeled node is left exactly as you wrote it.
     </p>
