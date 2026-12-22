@@ -127,6 +127,7 @@ impl Index {
     }
 
     /// Check nonlocal edits too. A renamed call can become a read of a local.
+    #[cfg(feature = "lsp")]
     pub(crate) fn preserves_bindings(
         &self,
         source: &str,
