@@ -3077,7 +3077,7 @@ deleted = Post.only_deleted().all
 `Post.with_deleted` without parentheses is the function itself, not a query:
 `.all` on it raises `Cannot access property 'all' on Function`.
 
-On SQLite, `all`, `count` and SQL eager loads exclude soft-deleted records by default. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
+`all`, `count`, and the children `includes` and `includes_count` load exclude soft-deleted records by default, on SoliDB and on the SQL adapters. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
 
 Interactions with other features: a soft `delete()` **does not run
 [`dependent:` cascades](#cascade-deletes)** (children survive, so `restore()`

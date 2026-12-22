@@ -195,6 +195,58 @@ end
     Ok(())
 }
 
+/// The binds of a replaced include met those of the next relation's.
+#[test]
+fn an_include_after_a_replaced_one_keeps_its_own_filter() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class Author < Model
+  has_many("books")
+  has_many("notes")
+  has_many("talks")
+end
+class Book < Model
+end
+class Note < Model
+end
+class Talk < Model
+end
+ada = Author.create({"name": "A"})
+Book.create({"author_id": ada._key, "n": 3})
+Note.create({"author_id": ada._key, "n": 2})
+Talk.create({"author_id": ada._key, "n": 4})
+row = Author.includes("books", {"n": 1}).includes("notes", {"n": 2}).includes("books", {"n": 3}).includes("talks", {"n": 4}).first
+print(row["books"].length, row["notes"].length, row["talks"].length)
+print(Author.join("books", {"n": 1}).join("notes", {"n": 2}).join("books", {"n": 3}).join("talks", {"n": 4}).count)
+"##,
+    )?;
+    assert_eq!(lines, ["1 1 1", "1"]);
+    Ok(())
+}
+
+/// Text in a string filter was read byte by byte, and its `=` and `&&` as
+/// operators. `to_query` needs no database.
+#[test]
+fn a_string_filter_keeps_its_literals() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let lines = soli(
+        dir.path(),
+        &[("SOLI_DB_ADAPTER", "solidb")],
+        r##"
+class Place < Model
+end
+print(Place.where("city = 'Genève' && token = 'a=b && c'").to_query)
+"##,
+    )?;
+    assert_eq!(
+        lines,
+        ["FOR doc IN places FILTER doc.city == 'Genève' AND doc.token == 'a=b && c' RETURN doc"]
+    );
+    Ok(())
+}
+
 /// `get_blob` put the id in the path as it came: `..` led to any document of
 /// the database, fetched with the app's credentials.
 #[test]

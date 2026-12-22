@@ -48,7 +48,7 @@ deleted = Post.only_deleted().all</code></pre>
             <strong>How it works:</strong> When <code>soft_delete</code> is declared, calling <code>.delete</code> on an instance sets a <code>deleted_at</code> timestamp instead of removing the document. Queries filter out soft-deleted records unless you explicitly opt in with <code>with_deleted()</code> or <code>only_deleted()</code> &mdash; with the parentheses: <code>Post.with_deleted</code> alone is the function, and <code>.all</code> on it raises.
         </p>
         <p class="text-amber-300 text-sm mt-2">
-            SQLite excludes soft-deleted rows from <code>all</code>, <code>count</code> and eager loads by default. A direct <code>find_by</code> can still return a deleted record. Use <code>where(...).first</code> for a scoped lookup.
+            <code>all</code>, <code>count</code>, and the children <code>includes</code> and <code>includes_count</code> load leave out soft-deleted rows by default, on SoliDB and on the SQL adapters. A direct <code>find_by</code> can still return a deleted record. Use <code>where(...).first</code> for a scoped lookup.
         </p>
     </div>
 

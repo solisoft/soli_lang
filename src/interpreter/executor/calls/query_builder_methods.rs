@@ -834,7 +834,11 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             let options = crate::interpreter::builtins::model::core::parse_include_options(
                 filter,
                 &options_hash,
-                new_qb.includes.len(),
+                crate::interpreter::builtins::model::core::free_filter_slot(
+                    &new_qb.bind_vars,
+                    new_qb.includes.len(),
+                    true,
+                ),
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
             drop(options_hash);
@@ -1039,7 +1043,11 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             crate::interpreter::builtins::model::parse_join_filter_args(
                 arguments.get(1),
                 arguments.get(2),
-                new_qb.joins.len(),
+                crate::interpreter::builtins::model::core::free_filter_slot(
+                    &new_qb.bind_vars,
+                    new_qb.joins.len(),
+                    false,
+                ),
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
 

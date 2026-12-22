@@ -920,6 +920,25 @@ const RELATED_GENERATION_FLOOR: u32 = 1_000;
 /// Includes take their slots after the joins'.
 const INCLUDE_SLOT_OFFSET: u32 = 10_000;
 
+/// The slot for one more related filter on a builder: the number of clauses it
+/// holds, or the next one no bind uses. Replacing a clause takes a slot without
+/// adding a clause, and the filter after it met the replacement's binds.
+pub(crate) fn free_filter_slot(
+    binds: &std::collections::HashMap<String, serde_json::Value>,
+    clauses: usize,
+    includes: bool,
+) -> usize {
+    let floor = RELATED_GENERATION_FLOOR + if includes { INCLUDE_SLOT_OFFSET } else { 0 };
+    let mut slot = clauses;
+    loop {
+        let mark = format!("_g{}_", floor + slot as u32);
+        if !binds.keys().any(|name| name.contains(&mark)) {
+            return slot;
+        }
+        slot += 1;
+    }
+}
+
 /// `doc.field` → `<alias>.field` in SDBQL a [`HashFilter`] rendered. Only a
 /// `doc.` that starts a path: a field called `doc` further down one
 /// (`meta.doc.x`) is left alone, and so is anything in a bind name.
