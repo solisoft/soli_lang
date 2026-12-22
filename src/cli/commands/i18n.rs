@@ -54,7 +54,14 @@ pub fn run_i18n_export(locale: &str, folder: &str, force: bool) {
 /// sides. Plural forms count as one key. Exits 1 when something is missing,
 /// so a CI step can hold a release on it.
 pub fn run_i18n_missing(locale: &str, folder: &str, from: Option<&str>) {
-    let store = helpers::parse_locales(&Path::new(folder).join("config"));
+    let mut invalid = false;
+    let store = helpers::parse_locales_reporting(&Path::new(folder).join("config"), |message| {
+        eprintln!("i18n:missing: {message}");
+        invalid = true;
+    });
+    if invalid {
+        process::exit(1);
+    }
     let reference = from
         .map(str::to_string)
         .or_else(|| std::env::var("SOLI_DEFAULT_LOCALE").ok())
@@ -75,6 +82,10 @@ pub fn run_i18n_missing(locale: &str, folder: &str, from: Option<&str>) {
         keys
     };
     let wanted = keys_of(&reference);
+    if wanted.is_empty() {
+        eprintln!("i18n:missing: reference locale '{reference}' has no translation keys");
+        process::exit(64);
+    }
     let present = keys_of(locale);
     if !store.contains_key(locale) && helpers::builtin_catalog_source(locale).is_none() {
         println!(

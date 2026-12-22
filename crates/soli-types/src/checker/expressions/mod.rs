@@ -14,6 +14,35 @@ use crate::type_repr::Type;
 
 use super::{TypeChecker, TypeResult};
 
+/// A flat literal whose entries have the same primitive type can be
+/// inferred without widening. Report its complete collection type and span.
+/// Mixed, nested and computed entries still need contextual checking.
+fn homogeneous_literal(expr: &Expr) -> bool {
+    fn same_scalar(first: &Expr, next: &Expr) -> bool {
+        matches!(
+            first.kind,
+            ExprKind::IntLiteral(_)
+                | ExprKind::FloatLiteral(_)
+                | ExprKind::StringLiteral(_)
+                | ExprKind::BoolLiteral(_)
+                | ExprKind::Symbol(_)
+                | ExprKind::DecimalLiteral(_)
+                | ExprKind::Null
+        ) && std::mem::discriminant(&first.kind) == std::mem::discriminant(&next.kind)
+    }
+    match &expr.kind {
+        ExprKind::Array(items) => items
+            .first()
+            .is_some_and(|first| items.iter().all(|item| same_scalar(first, item))),
+        ExprKind::Hash(pairs) => pairs.first().is_some_and(|(key, value)| {
+            pairs
+                .iter()
+                .all(|(k, v)| same_scalar(key, k) && same_scalar(value, v))
+        }),
+        _ => false,
+    }
+}
+
 impl TypeChecker {
     fn may_be_nil(&self, expr: &Expr, ty: &Type) -> bool {
         self.strict
@@ -35,6 +64,13 @@ impl TypeChecker {
         }
     }
 
+    fn non_nil_shape(mut ty: &Type) -> &Type {
+        while let Type::Nullable(inner) = ty {
+            ty = inner;
+        }
+        ty
+    }
+
     fn check_entry(&mut self, item: &Expr, ty: &Type) -> TypeResult<()> {
         let actual = self.stored_as(item, ty)?;
         if !actual.is_assignable_to(ty) {
@@ -50,11 +86,68 @@ impl TypeChecker {
     /// Validate each literal entry before heterogeneous inference widens
     /// the element type to Any. Untyped literals keep their normal inference.
     pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
-        match (&expr.without_parens().kind, expected) {
+        // A nullable collection still constrains every entry of a non-nil literal.
+        let shape = Self::non_nil_shape(expected);
+        if matches!(shape, Type::Array(_) | Type::Hash { .. }) && homogeneous_literal(expr) {
+            return self.check_stored(expr);
+        }
+        match (&expr.without_parens().kind, shape) {
+            (ExprKind::NullishCoalescing { left, right }, _)
+                if !matches!(
+                    shape,
+                    Type::Any | Type::Unknown | Type::Void | Type::Param(_)
+                ) =>
+            {
+                // Nil on the left selects the fallback. Every other value
+                // reaches the destination unchanged.
+                self.check_entry(left, &Type::Nullable(Box::new(shape.clone())))?;
+                self.check_entry(right, expected)?;
+                return Ok(expected.clone());
+            }
+            (
+                ExprKind::If {
+                    condition,
+                    then_branch,
+                    else_branch: Some(other),
+                },
+                _,
+            ) if !matches!(
+                shape,
+                Type::Any | Type::Unknown | Type::Void | Type::Param(_)
+            ) =>
+            {
+                self.check_expr(condition)?;
+                // Check before inference widens incompatible branches to Any.
+                let before = self.non_nil.clone();
+                let mut retained = before.clone();
+                for (truth, branch) in [(true, then_branch), (false, other)] {
+                    for name in super::statements::nil_guards(condition, truth) {
+                        self.non_nil
+                            .insert((name.to_owned(), self.env.binding_depth(name)));
+                    }
+                    let result = self.check_entry(branch, expected);
+                    let after = std::mem::replace(&mut self.non_nil, before.clone());
+                    result?;
+                    retained.retain(|key| after.contains(key));
+                }
+                self.non_nil = retained;
+                return Ok(expected.clone());
+            }
+            (
+                ExprKind::Binary {
+                    left,
+                    operator: BinaryOp::Add,
+                    right,
+                },
+                Type::Array(_),
+            ) => {
+                self.check_entry(left, shape)?;
+                self.check_entry(right, shape)?;
+            }
             (ExprKind::Array(items), Type::Array(inner)) => {
                 for item in items {
                     if let ExprKind::Spread(values) = &item.kind {
-                        self.check_entry(values, expected)?;
+                        self.check_entry(values, shape)?;
                     } else {
                         self.check_entry(item, inner)?;
                     }
@@ -91,7 +184,7 @@ impl TypeChecker {
                 });
             }
         }
-        Ok(expected.clone())
+        Ok(shape.clone())
     }
 
     /// Main expression type checker - dispatches to specialized checkers.
@@ -101,6 +194,15 @@ impl TypeChecker {
     /// target of an assignment.
     pub(crate) fn check_expr(&mut self, expr: &Expr) -> TypeResult<Type> {
         Ok(self.check_expr_slot(expr)?.strip_nullable())
+    }
+
+    pub(super) fn inferred_binding(&mut self, expr: &Expr) -> TypeResult<Type> {
+        let slot = self.check_expr_slot(expr)?;
+        if self.may_be_nil(expr, &slot) {
+            Ok(slot)
+        } else {
+            Ok(slot.strip_nullable())
+        }
     }
 
     /// The type of a value about to be stored in a typed slot — an argument,
@@ -238,6 +340,31 @@ impl TypeChecker {
                 operator,
             } => {
                 let target_type = self.check_expr(target)?;
+                if matches!(target.without_parens().kind, ExprKind::Index { .. })
+                    && self.declared_collection(target)
+                {
+                    let op = match operator {
+                        CompoundOp::Add => BinaryOp::Add,
+                        CompoundOp::Subtract => BinaryOp::Subtract,
+                        CompoundOp::Multiply => BinaryOp::Multiply,
+                        CompoundOp::Divide => BinaryOp::Divide,
+                        CompoundOp::Modulo => BinaryOp::Modulo,
+                        CompoundOp::Or | CompoundOp::And | CompoundOp::Coalesce => {
+                            self.check_entry(value, &target_type)?;
+                            return Ok(target_type);
+                        }
+                    };
+                    let result =
+                        self.binary_result(expr.span, target, target_type.clone(), &op, value)?;
+                    if !result.is_assignable_to(&target_type) {
+                        return Err(crate::error::TypeError::mismatch(
+                            target_type.to_string(),
+                            result.to_string(),
+                            value.span,
+                        ));
+                    }
+                    return Ok(target_type);
+                }
                 if matches!(operator, CompoundOp::Add)
                     && matches!(target_type, Type::Array(_))
                     && self.declared_collection(target)

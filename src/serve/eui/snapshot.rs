@@ -326,8 +326,7 @@ pub fn render_once(
     let hashed = |pairs| Value::Hash(std::rc::Rc::new(std::cell::RefCell::new(pairs)));
 
     let mut out = crate::interpreter::value::HashPairs::default();
-    if if_none_match.is_some_and(|inm| inm.split(',').map(str::trim).any(|c| c == "*" || c == etag))
-    {
+    if if_none_match.is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(v, &etag)) {
         out.insert(key("status"), Value::Int(304));
         out.insert(key("headers"), hashed(headers));
         out.insert(key("body"), Value::String("".into()));
@@ -398,14 +397,8 @@ fn param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
 
 /// Does `If-None-Match` name `etag`? A list, `*`, or nothing.
 fn matches_etag(headers: &hyper::HeaderMap, etag: &str) -> bool {
-    headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| {
-            v.split(',')
-                .map(str::trim)
-                .any(|candidate| candidate == "*" || candidate == etag)
-        })
+    crate::serve::if_none_match_list(headers)
+        .is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(&v, etag))
 }
 
 /// The page a browser gets when it opens an address that speaks EUI.
@@ -810,6 +803,8 @@ mod tests {
             header::IF_NONE_MATCH,
             "\"x\", \"abc\", \"y\"".parse().unwrap(),
         );
+        assert!(matches_etag(&headers, etag));
+        headers.insert(header::IF_NONE_MATCH, "W/\"abc\"".parse().unwrap());
         assert!(matches_etag(&headers, etag));
         headers.insert(header::IF_NONE_MATCH, "\"ab\"".parse().unwrap());
         assert!(!matches_etag(&headers, etag));

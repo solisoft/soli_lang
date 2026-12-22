@@ -1479,14 +1479,21 @@ pub fn run_lsp() {
     std::process::exit(1);
 }
 
+// Keep the first spelling and order for diagnostics when CLI targets overlap.
+fn unique_paths(paths: &mut Vec<std::path::PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
+}
+
 pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     // Translation tables are data, not code — walking into them yields
     // hundreds of unactionable style hits. A file named explicitly on the
@@ -1510,6 +1517,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
             // Still one JSON document: a CI step parsing stdout must not
@@ -1674,18 +1682,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
                 files_with_issues += 1;
                 total_issues += 1;
                 if format == OutputFormat::Json {
-                    json_findings.push(serde_json::json!({
-                        "severity": "error",
-                        "code": "io/error",
-                        "name": null,
-                        "message": format!("error reading file: {e}"),
-                        "file": file.display().to_string(),
-                        "line": 1,
-                        "column": 1,
-                        "hint": null,
-                        "secondary": [],
-                        "notes": [],
-                    }));
+                    json_findings.push(read_error_json(file, &e));
                 } else {
                     println!(
                         "{}:1:1 - [io/error] error reading file: {}",
@@ -1827,6 +1824,21 @@ pub enum OutputFormat {
     Json,
 }
 
+fn read_error_json(file: &Path, error: &dyn std::fmt::Display) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "error",
+        "code": "io/error",
+        "name": null,
+        "message": format!("error reading file: {error}"),
+        "file": file.display().to_string(),
+        "line": 1,
+        "column": 1,
+        "hint": null,
+        "secondary": [],
+        "notes": [],
+    })
+}
+
 /// A diagnostic as a JSON object, its `file` falling back to the file being
 /// checked when the diagnostic has no location of its own.
 fn diagnostic_json(
@@ -1847,13 +1859,29 @@ pub fn run_check(
     level: Option<solilang::check::Level>,
     views: bool,
 ) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    if let Err(error) = write_check(paths, format, level, views, std::io::stdout()) {
+        if error.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("Cannot write check results: {error}");
+        }
+        process::exit(1);
+    }
+}
+
+fn write_check(
+    paths: &[String],
+    format: OutputFormat,
+    level: Option<solilang::check::Level>,
+    views: bool,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -1872,9 +1900,11 @@ pub fn run_check(
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
-            println!(
+            writeln!(
+                output,
                 "{}",
                 serde_json::json!({
                     "files_checked": 0,
@@ -1882,11 +1912,11 @@ pub fn run_check(
                     "warnings": 0,
                     "diagnostics": [],
                 })
-            );
-            return;
+            )?;
+            return Ok(());
         }
-        println!("No .sl files found.");
-        return;
+        writeln!(output, "No .sl files found.")?;
+        return Ok(());
     }
 
     // Project mode. A running server loads every auto-loaded directory into one
@@ -1921,7 +1951,13 @@ pub fn run_check(
         let report = match checked {
             Ok(report) => report,
             Err(e) => {
-                eprintln!("{}: error reading file: {}", file.display(), e);
+                files_with_errors += 1;
+                total_errors += 1;
+                if format == OutputFormat::Json {
+                    json_diagnostics.push(read_error_json(file, &e));
+                } else {
+                    eprintln!("{}: error reading file: {}", file.display(), e);
+                }
                 continue;
             }
         };
@@ -1947,11 +1983,12 @@ pub fn run_check(
                     report.errors.iter().map(|e| e.to_string()).collect()
                 };
                 for (line, diagnostic) in lines.iter().zip(&diagnostics) {
-                    println!("{}: {}", file.display(), line);
-                    print!(
+                    writeln!(output, "{}: {}", file.display(), line)?;
+                    write!(
+                        output,
                         "{}",
                         solilang::error::render::frame(diagnostic, &report.sources, render_options)
-                    );
+                    )?;
                 }
             }
         }
@@ -1964,19 +2001,21 @@ pub fn run_check(
             "warnings": total_warnings,
             "diagnostics": json_diagnostics,
         });
-        println!(
+        writeln!(
+            output,
             "{}",
             serde_json::to_string_pretty(&summary).unwrap_or_default()
-        );
+        )?;
         if total_errors > 0 {
             process::exit(1);
         }
-        return;
+        return Ok(());
     }
 
     if total_errors > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "{} error(s){} in {} of {} file(s)",
             total_errors,
             if total_warnings > 0 {
@@ -1986,20 +2025,22 @@ pub fn run_check(
             },
             files_with_errors,
             checked
-        );
+        )?;
         process::exit(1);
     }
 
     if total_warnings > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "No type errors, {} warning(s). Checked {} file(s).",
             total_warnings, checked
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    println!("No type errors. Checked {} file(s).", checked);
+    writeln!(output, "No type errors. Checked {} file(s).", checked)?;
+    Ok(())
 }
 
 use solilang::module::replace_project_file;
@@ -2025,13 +2066,14 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         return;
     }
 
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -2045,6 +2087,7 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         println!("No .sl files found.");
         return;
@@ -2590,7 +2633,13 @@ pub fn run_add(
 /// Write the package's dependencies into its `soli.toml`, the rest as it was.
 fn write_dependencies(manifest: &Path, package: &solilang::module::Package) -> std::io::Result<()> {
     let text = fs::read_to_string(manifest)?;
-    replace_project_file(manifest, &text, &package.write_dependencies(&text))
+    let updated = package.write_dependencies(&text);
+    if text.parse::<toml::Table>().is_ok() {
+        updated
+            .parse::<toml::Table>()
+            .map_err(std::io::Error::other)?;
+    }
+    replace_project_file(manifest, &text, &updated)
 }
 
 pub fn run_remove(name: &str) {

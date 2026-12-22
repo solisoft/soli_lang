@@ -338,6 +338,8 @@ post.full_messages  # ["Title doit être rempli(e)"]</code></pre>
       too_short_other: "is te kort (minimaal {count} tekens)"</code></pre>
         </div>
     </div>
+    <p class="text-gray-400 mb-4">The reference locale must supply at least one translation key from the application or the built-in catalog. An unknown or empty reference exits with status 64. Check <code class="text-cyan-400">--from</code> and <code class="text-cyan-400">SOLI_DEFAULT_LOCALE</code>.</p>
+    <p class="text-gray-400 mb-4">The comparison exits with status 1 and reports the file if a YAML catalog cannot be read, parsed or loaded as a mapping. The server continues to warn and load the remaining catalogs.</p>
     <p class="text-gray-400 mb-6"><code class="text-cyan-400">soli i18n:export fr</code> writes the shipped French messages to <code class="text-cyan-400">config/locales/soli.fr.yml</code> as a starting point, and <code class="text-cyan-400">soli i18n:missing nl</code> lists the keys <code class="text-cyan-400">nl</code> still lacks against your default locale (<code class="text-cyan-400">--from en</code> to choose), exiting 1 when something is missing:</p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-12">
         <div class="p-4 overflow-x-auto">

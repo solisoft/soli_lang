@@ -48,6 +48,19 @@ mod parser_tests {
     }
 
     #[test]
+    fn unfinished_expressions_report_the_end_of_input() -> Result<(), Box<dyn std::error::Error>> {
+        for source in ["print(", "let x = [", "let x = (", "let x = 1 +"] {
+            let tokens = Scanner::new(source).scan_tokens()?;
+            let error = Parser::new(tokens).parse().unwrap_err().to_string();
+            assert!(
+                error.contains("EOF") && error.contains("expression"),
+                "{source}: {error}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_binary_expr() {
         let expr = parse_expr("1 + 2;");
         match expr.kind {

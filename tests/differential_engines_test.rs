@@ -7423,7 +7423,14 @@ fn tree_walker_and_vm_agree() {
         } else {
             run(source, idx, false)
         };
-        let vm = run(source, idx, true);
+        // This fixture intentionally catches bad labels. The frozen oracle
+        // predates E0405, so exercise those runtime errors without preflight.
+        // The companion test below checks both the valid prefix and diagnostics.
+        let vm = if *name == "named_args_on_an_instance_method" {
+            run_as(source, &idx.to_string(), true, false)
+        } else {
+            run(source, idx, true)
+        };
         let diverges = tw != vm;
         let is_known = known.contains(name);
 
@@ -7454,6 +7461,28 @@ fn tree_walker_and_vm_agree() {
         ));
     }
     assert!(msg.is_empty(), "\n{msg}");
+}
+
+#[test]
+fn named_instance_calls_are_checked_before_execution() {
+    let (_, source) = CASES
+        .iter()
+        .find(|(name, _)| *name == "named_args_on_an_instance_method")
+        .expect("named instance calls fixture");
+    let (valid, _) = source.split_once("r = \"none\"").expect("valid prefix");
+    assert_eq!(
+        run_as(valid, "named_valid", true, true),
+        "13 14 19\n107 1\ntrue 16 15 4 2\n"
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .args(["--vm", "-e", source])
+        .output()
+        .expect("check invalid labels");
+    assert_eq!(output.status.code(), Some(70));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown named argument 'zz'"), "{stderr}");
+    assert!(output.stdout.is_empty());
 }
 
 #[test]

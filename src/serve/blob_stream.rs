@@ -207,11 +207,25 @@ pub(crate) fn etag_for(blob_id: &str) -> Option<String> {
 /// `If-None-Match` against our ETag, with the weak comparison RFC 9110 §13.1.2
 /// prescribes for it.
 pub(crate) fn if_none_match_hits(header: &str, etag: &str) -> bool {
-    let ours = etag.trim_start_matches("W/");
+    fn opaque(tag: &str) -> &str {
+        let tag = tag.trim();
+        tag.strip_prefix("W/").unwrap_or(tag)
+    }
+    if header.trim() == "*" {
+        return true;
+    }
+    let ours = opaque(etag);
+    // A comma inside an opaque tag belongs to the tag. Entity tags do
+    // not use quoted-string backslash escapes.
+    let mut quoted = false;
     header
-        .split(',')
-        .map(str::trim)
-        .any(|candidate| candidate == "*" || candidate.trim_start_matches("W/") == ours)
+        .split(|c| {
+            if c == '"' {
+                quoted = !quoted;
+            }
+            c == ',' && !quoted
+        })
+        .any(|candidate| !ours.is_empty() && opaque(candidate) == ours)
 }
 
 // ---------------------------------------------------------------------------
@@ -1238,6 +1252,9 @@ mod tests {
 
     #[test]
     fn if_none_match_uses_the_weak_comparison() {
+        assert!(if_none_match_hits("\"a\", W/\"b,c\"", "\"b,c\""));
+        assert!(!if_none_match_hits("\"a,*,b\"", "\"x\""));
+        assert!(!if_none_match_hits("W/W/\"x\"", "\"x\""));
         let etag = "\"k1\"";
         assert!(if_none_match_hits("\"k1\"", etag));
         assert!(if_none_match_hits("W/\"k1\"", etag));

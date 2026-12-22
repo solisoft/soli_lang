@@ -3247,6 +3247,15 @@ pub fn parse_args() -> Options {
                 let mut jobs: Option<usize> = None;
                 let mut coverage_formats: Vec<String> = vec!["console".to_string()];
                 let mut coverage_min: Option<f64> = None;
+                let percentage = |s: &str| {
+                    s.parse::<f64>()
+                        .ok()
+                        .filter(|n| (0.0..=100.0).contains(n))
+                        .unwrap_or_else(|| {
+                            eprintln!("Invalid coverage percentage: {s} (expected 0 to 100)");
+                            process::exit(64);
+                        })
+                };
                 let mut no_coverage = false;
                 let mut show_uncovered = false;
                 let mut fail_on_n1 = false;
@@ -3348,10 +3357,7 @@ pub fn parse_args() -> Options {
                             continue;
                         }
                         if let Some(rest) = args[i].strip_prefix("--coverage-min=") {
-                            coverage_min = Some(rest.parse().unwrap_or_else(|_| {
-                                eprintln!("Invalid coverage percentage: {}", rest);
-                                process::exit(64);
-                            }));
+                            coverage_min = Some(percentage(rest));
                             i += 1;
                             continue;
                         }
@@ -3369,6 +3375,7 @@ pub fn parse_args() -> Options {
                                 }));
                             }
                             "--coverage" => {
+                                no_coverage = false;
                                 if !coverage_formats.iter().any(|f| f == "console") {
                                     coverage_formats.push("console".to_string());
                                 }
@@ -3509,10 +3516,7 @@ pub fn parse_args() -> Options {
                                     print_usage();
                                     process::exit(64);
                                 }
-                                coverage_min = Some(args[i].parse().unwrap_or_else(|_| {
-                                    eprintln!("Invalid coverage percentage: {}", args[i]);
-                                    process::exit(64);
-                                }));
+                                coverage_min = Some(percentage(&args[i]));
                             }
                             _ => {
                                 eprintln!("Unknown option for test: {}", args[i]);
@@ -3533,6 +3537,10 @@ pub fn parse_args() -> Options {
                         process::exit(64);
                     }
                 }
+                if no_coverage && coverage_min.is_some() {
+                    eprintln!("--coverage-min requires coverage; remove --no-coverage");
+                    process::exit(64);
+                }
                 options.command = Command::Test {
                     paths,
                     jobs,
@@ -3541,7 +3549,7 @@ pub fn parse_args() -> Options {
                     } else {
                         coverage_formats
                     },
-                    coverage_min: if no_coverage { None } else { coverage_min },
+                    coverage_min,
                     no_coverage,
                     show_uncovered,
                     fail_on_n1,

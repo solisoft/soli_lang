@@ -493,6 +493,8 @@ jobs:
       # cargo-audit reads that file, so `cargo audit` locally gives the same
       # verdict this job does. A waiver passed only on this command line makes
       # a developer's local run fail on something CI has already accepted.
+      - name: Check waiver scope and review dates
+        run: python3 scripts/ci/check_waivers.py
       - name: Audit dependencies
         run: cargo audit --deny warnings
 
@@ -547,6 +549,12 @@ jobs:
       # failing to lex since they were written — a reader opening one got an
       # error instead of an example. Parsing only: an example may legitimately
       # need a database or a running server.
+      - name: Deployment policy regressions
+        run: python3 scripts/ci/test_deploy.py
+
+      - name: CLI gate regressions
+        run: python3 scripts/ci/test_cli_gates.py
+
       - name: Shipped examples parse
         run: ./scripts/check-examples.sh
 

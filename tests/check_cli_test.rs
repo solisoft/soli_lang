@@ -466,3 +466,80 @@ fn mixed_view_rows_do_not_inherit_the_first_columns_type() {
     let (ok, text) = check(dir.path(), ".");
     assert!(!ok && text.contains("expected Int"), "{text}");
 }
+
+#[test]
+fn help_does_not_advertise_the_removed_engine() {
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let help = String::from_utf8_lossy(&output.stderr);
+    assert!(help.contains("[--engine vm]"));
+    assert!(!help.contains("--tree") && !help.contains("--engine tree"));
+}
+
+#[test]
+fn unreadable_sources_fail_text_and_json_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("bad.sl"), [0xff]).unwrap();
+    write(root, "good.sl", "print(1)");
+    let (ok, text) = check_with(root, &["bad.sl"]);
+    assert!(!ok && text.contains("error reading file"), "{text}");
+    let (ok, text) = check_with(root, &["--format", "json", "bad.sl", "good.sl"]);
+    assert!(!ok, "{text}");
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(report["files_checked"], 2);
+    assert_eq!(report["errors"], 1);
+    assert_eq!(report["diagnostics"][0]["code"], "io/error");
+    assert_eq!(report["diagnostics"][0]["file"], "bad.sl");
+}
+
+#[test]
+fn overlapping_cli_targets_process_each_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "src/demo.sl", "let x: Int=\"wrong\"\n");
+    for (command, count) in [
+        ("check", "files_checked"),
+        ("lint", "files_linted"),
+        ("fmt", ""),
+    ] {
+        let mut cli = Command::new(env!("CARGO_BIN_EXE_soli"));
+        cli.current_dir(root).arg(command);
+        if command == "fmt" {
+            cli.arg("--check");
+        } else {
+            cli.args(["--format", "json"]);
+        }
+        let output = cli.args(["src", "src/demo.sl", "./src"]).output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        if command == "fmt" {
+            assert_eq!(text.matches("would reformat:").count(), 1, "{text}");
+        } else {
+            let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(report[count], 1, "{text}");
+            if command == "check" {
+                assert_eq!(report["errors"], 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn closed_check_output_is_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "sample.sl", "print(1)");
+    for format in ["text", "json"] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_soli"));
+        command.current_dir(dir.path()).args(["check", "sample.sl"]);
+        if format == "json" {
+            command.args(["--format", "json"]);
+        }
+        let output = command.stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+    }
+}

@@ -95,7 +95,11 @@ pub(super) async fn intake(
     // short-circuit to 304 when the controller's rendered ETag matches the
     // browser's cached copy. Read here because `headers` is about to become
     // the worker's.
-    let if_none_match = header_str(&headers, "if-none-match").map(|v| v.to_owned());
+    let if_none_match = if matches!(method.as_ref(), "GET" | "HEAD") {
+        super::if_none_match_list(&headers).map(Cow::into_owned)
+    } else {
+        None
+    };
 
     // Is this a browser speculative prefetch (hover-preload)? If so `assemble`
     // relaxes the HTML `Cache-Control` so the eventual click reuses the
@@ -107,7 +111,7 @@ pub(super) async fn intake(
     // Whether `assemble` may gzip the reply. See `compression`.
     let accepts_gzip = method != "HEAD"
         && super::compression::settings().is_some()
-        && header_str(&headers, "accept-encoding").is_some_and(super::compression::accepts_gzip);
+        && super::client_accepts_gzip(&headers);
 
     // Content headers used by the body-reading block below.
     let declared_content_length =
@@ -785,7 +789,7 @@ pub(super) fn assemble(
     // Skipped in --dev: the dev bar is injected after the ETag is
     // computed, so a 304 would replay an HTML snapshot with stale
     // bar contents (old timings, old query log, old req counter).
-    if !dev_mode {
+    if !dev_mode && resp_data.status == 200 {
         if let Some(client_etag) = if_none_match {
             if let Some(server_etag) = resp_data.headers.iter().find_map(|(k, v)| {
                 if k.eq_ignore_ascii_case("etag") {
@@ -794,29 +798,10 @@ pub(super) fn assemble(
                     None
                 }
             }) {
-                fn strip_weak(s: &str) -> &str {
-                    s.trim_start_matches("W/").trim()
-                }
-                if strip_weak(client_etag) == strip_weak(server_etag) {
+                if super::blob_stream::if_none_match_hits(client_etag, server_etag) {
                     let mut b304 = Response::builder()
                         .status(StatusCode::NOT_MODIFIED)
                         .header("Server", "soliMVC");
-                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
-                    // against and SHOULD include Cache-Control so the
-                    // browser knows the freshness semantics for the next
-                    // reuse. `Set-Cookie` too: it is not about the
-                    // representation, and an action that wrote to the session
-                    // (the whole of it, under the cookie driver) did so
-                    // whether or not the page changed.
-                    for (key, value) in &resp_data.headers {
-                        if key.eq_ignore_ascii_case("etag")
-                            || key.eq_ignore_ascii_case("set-cookie")
-                            || key.eq_ignore_ascii_case("cache-control")
-                            || key.eq_ignore_ascii_case("vary")
-                        {
-                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
-                        }
-                    }
                     // The `Vary` the 200 would have carried (see below).
                     let compressible = compression::settings().is_some_and(|s| {
                         compression::compressible(
@@ -826,6 +811,28 @@ pub(super) fn assemble(
                             s,
                         )
                     });
+                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
+                    // against and SHOULD include Cache-Control so the
+                    // browser knows the freshness semantics for the next
+                    // reuse. `Set-Cookie` too: it is not about the
+                    // representation, and an action that wrote to the session
+                    // (the whole of it, under the cookie driver) did so
+                    // whether or not the page changed.
+                    for (key, value) in &resp_data.headers {
+                        if compressible
+                            && accepts_gzip
+                            && key.eq_ignore_ascii_case("etag")
+                            && !value.starts_with("W/")
+                        {
+                            b304 = add_header_checked(b304, key, &format!("W/{value}"));
+                        } else if key.eq_ignore_ascii_case("etag")
+                            || key.eq_ignore_ascii_case("set-cookie")
+                            || key.eq_ignore_ascii_case("cache-control")
+                            || key.eq_ignore_ascii_case("vary")
+                        {
+                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
+                        }
+                    }
                     let varies = resp_data.headers.iter().any(|(k, v)| {
                         k.eq_ignore_ascii_case("vary") && compression::varies_on_encoding(v)
                     });
@@ -1416,6 +1423,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn revalidation_uses_the_selected_representations_etag() {
+        compression_on();
+        let body = "page".repeat(100);
+        for (gzip, stored, expected) in [
+            (true, "\"v1\"", "W/\"v1\""),
+            (false, "\"v1\"", "\"v1\""),
+            (true, "W/\"v1\"", "W/\"v1\""),
+        ] {
+            let response = assemble(
+                buffered(
+                    200,
+                    &[("Content-Type", "text/html"), ("ETag", stored)],
+                    &body,
+                ),
+                Some("W/\"v1\""),
+                false,
+                false,
+                false,
+                gzip,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(header_of(&response, "etag").as_deref(), Some(expected));
+        }
+    }
+
     /// The 304 for a compressible page carries the Vary its 200 would have.
     #[tokio::test]
     async fn a_304_keeps_the_vary_of_a_compressible_page() {
@@ -1528,6 +1561,50 @@ mod tests {
         let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
         assert_eq!(cookies, ["session=2", "seen=1"]);
         assert_eq!(body_of(response).await, "");
+    }
+
+    #[test]
+    fn gzip_negotiation_reads_all_encoding_fields() {
+        for (first, second, allowed) in [("*", "gzip;q=0", false), ("br", "gzip", true)] {
+            let mut headers = hyper::HeaderMap::new();
+            headers.append("accept-encoding", first.parse().unwrap());
+            headers.append("accept-encoding", second.parse().unwrap());
+            assert_eq!(crate::serve::client_accepts_gzip(&headers), allowed);
+        }
+    }
+
+    #[test]
+    fn revalidation_checks_all_validator_lines_and_quoted_commas() {
+        let mut headers = hyper::HeaderMap::new();
+        headers.append("if-none-match", "\"stale\"".parse().unwrap());
+        headers.append("if-none-match", "W/\"a,b\"".parse().unwrap());
+        let validators = crate::serve::if_none_match_list(&headers);
+        for client in [validators.as_deref(), Some("*")] {
+            let response = assemble(
+                buffered(200, &[("ETag", "\"a,b\"")], "body"),
+                client,
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        }
+    }
+
+    #[test]
+    fn matching_etags_do_not_hide_non_ok_statuses() {
+        for status in [201, 302, 404, 500] {
+            let response = assemble(
+                buffered(status, &[("ETag", "\"v1\"")], "body"),
+                Some("\"v1\""),
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status().as_u16(), status);
+        }
     }
 
     /// A proxy in front may weaken either side's validator, so the comparison

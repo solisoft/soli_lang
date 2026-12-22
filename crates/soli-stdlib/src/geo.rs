@@ -103,19 +103,26 @@ fn bearing_degrees(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
     (y.atan2(x).to_degrees() + 360.0) % 360.0
 }
 
-/// The latitude/longitude square enclosing a circle of `radius_m`.
-///
-/// Longitude degrees shrink towards the poles, so the longitude span is divided
-/// by cos(latitude) — without that the box is far too narrow in Oslo and far
-/// too wide near the equator.
+/// A latitude/longitude rectangle enclosing a spherical cap.
 fn bounding_box(lat: f64, lng: f64, radius_m: f64) -> HashPairs {
-    let lat_delta = (radius_m / EARTH_RADIUS_M).to_degrees();
-    // Near the poles cos() approaches zero and the span explodes; clamp to the
-    // whole world rather than emit infinities.
-    let cos_lat = lat.to_radians().cos().abs().max(1e-9);
-    let lng_delta = ((radius_m / EARTH_RADIUS_M) / cos_lat)
-        .to_degrees()
-        .min(180.0);
+    let angle = radius_m / EARTH_RADIUS_M;
+    let lat_delta = angle.to_degrees();
+    // At the tangent meridian, sin(delta_lng) * cos(lat) = sin(angle).
+    // If the cap reaches a pole or crosses the date line, one ordered
+    // longitude interval must cover the whole world to avoid losing rows.
+    let lng_delta = if lat.abs() + lat_delta >= 90.0 {
+        180.0
+    } else {
+        (angle.sin() / lat.to_radians().cos())
+            .min(1.0)
+            .asin()
+            .to_degrees()
+    };
+    let (west, east) = if lng.abs() + lng_delta >= 180.0 {
+        (-180.0, 180.0)
+    } else {
+        (lng - lng_delta, lng + lng_delta)
+    };
 
     let mut box_pairs = HashPairs::default();
     box_pairs.insert(
@@ -126,14 +133,8 @@ fn bounding_box(lat: f64, lng: f64, radius_m: f64) -> HashPairs {
         HashKey::String("max_lat".into()),
         Value::Float((lat + lat_delta).min(90.0)),
     );
-    box_pairs.insert(
-        HashKey::String("min_lng".into()),
-        Value::Float((lng - lng_delta).max(-180.0)),
-    );
-    box_pairs.insert(
-        HashKey::String("max_lng".into()),
-        Value::Float((lng + lng_delta).min(180.0)),
-    );
+    box_pairs.insert(HashKey::String("min_lng".into()), Value::Float(west));
+    box_pairs.insert(HashKey::String("max_lng".into()), Value::Float(east));
     box_pairs
 }
 
@@ -427,6 +428,26 @@ mod tests {
         assert!(get("max_lat") >= PARIS.0 + lat_5km, "north edge");
         assert!(get("min_lng") <= PARIS.1 - lng_5km, "west edge");
         assert!(get("max_lng") >= PARIS.1 + lng_5km, "east edge");
+    }
+
+    #[test]
+    fn prefilter_keeps_nearby_points_across_meridians_and_poles() {
+        for (lat, lng, radius, y, x) in [
+            (0., 179.99, 5000., 0., -179.99),
+            (0., -179.99, 5000., 0., 179.99),
+            (89.9, 0., 20000., 89.99, 170.),
+            (-89.9, 90., 20000., -89.99, -80.),
+            (60., 0., 1000000., 61.25, 18.1),
+        ] {
+            assert!(haversine_metres(lat, lng, y, x) < radius);
+            let bounds = bounding_box(lat, lng, radius);
+            let get = |key: &str| match bounds.get(&HashKey::String(key.into())) {
+                Some(Value::Float(f)) => *f,
+                other => panic!("missing {key}: {other:?}"),
+            };
+            assert!((get("min_lat")..=get("max_lat")).contains(&y));
+            assert!((get("min_lng")..=get("max_lng")).contains(&x));
+        }
     }
 
     /// Longitude degrees shrink towards the poles: forgetting the cos(latitude)
