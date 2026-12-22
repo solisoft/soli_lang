@@ -6004,7 +6004,7 @@ Full-featured key-value store backed by SoliKV. Supports strings, counters, list
 
 ### Basic Operations
 
-- **KV.set(key, value, ttl?)** — Store a value. Optional TTL in seconds. Returns null.
+- **KV.set(key, value, ttl?)** — Store a value. Optional TTL in seconds, a positive Int: anything else raises. Returns null.
 - **KV.get(key)** — Retrieve a value. Returns null if missing.
 - **KV.delete(key)** — Delete a key. Returns Bool.
 - **KV.exists(key)** — Check if key exists. Returns Bool.

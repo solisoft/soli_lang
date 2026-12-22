@@ -364,4 +364,38 @@ print(AuditTxOrder.count)
         assert_eq!(lines?, ["refused 1", "true", "1", "after_commit ran", "2"]);
         Ok(())
     }
+
+    /// One stored text that is no number failed the query for every row, and
+    /// an integer above 2^53 was rounded.
+    #[test]
+    fn a_numeric_range_skips_text_and_keeps_every_digit() -> Outcome {
+        let Some((url, mut admin)) = server() else {
+            return Ok(());
+        };
+        let drop = "DROP TABLE IF EXISTS audit_ranges; DROP TABLE IF EXISTS audit_range_owners;";
+        admin.batch_execute(drop)?;
+        let dir = tempfile::tempdir()?;
+        let lines = soli(
+            dir.path(),
+            &[("SOLI_DB_ADAPTER", "postgres"), ("DATABASE_URL", &url)],
+            r##"
+class AuditRangeOwner < Model
+  has_many("audit_ranges")
+end
+class AuditRange < Model
+end
+owner = AuditRangeOwner.create({"name": "o"})
+for n in [1, 2.5, "11", "1e1", "unknown", "", true, nil, 9007199254740993]
+  AuditRange.create({"n": n, "audit_range_owner_id": owner._key})
+end
+print(AuditRange.where({"n": {"gte": 1}}).count)
+print(AuditRange.where({"n": {"lt": 2.75}}).count)
+print(AuditRange.where({"n": {"gt": 9007199254740992}}).count)
+print(AuditRangeOwner.join("audit_ranges", {"n": {"gt": 10}}).count)
+"##,
+        );
+        admin.batch_execute(drop)?;
+        assert_eq!(lines?, ["5", "2", "1", "1"]);
+        Ok(())
+    }
 }
