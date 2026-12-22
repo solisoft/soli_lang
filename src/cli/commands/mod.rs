@@ -838,13 +838,11 @@ pub(crate) fn serve_bundle_bytes(
 fn plain_extraction_dir(base: &Path) -> Result<std::path::PathBuf, String> {
     sweep_stale_extractions(base);
 
-    let dir = base.join(format!("soli_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
+    let dir = new_extraction_dir(base)?;
     Ok(dir.canonicalize().unwrap_or(dir))
 }
 
-/// Pick the extraction directory for a DECRYPTED bundle: `/dev/shm/soli_<pid>`
+/// Pick the extraction directory for a DECRYPTED bundle, in `/dev/shm`
 /// (RAM-backed tmpfs) with mode 0700. Without /dev/shm the boot is refused —
 /// silently writing decrypted source to persistent disk would defeat the
 /// encryption without the operator knowing. `SOLI_BUNDLE_ALLOW_DISK=1` is the
@@ -881,23 +879,27 @@ fn encrypted_extraction_dir() -> Result<std::path::PathBuf, String> {
 
     sweep_stale_extractions(&base);
 
-    let dir = base.join(format!("soli_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    create_private_dir(&dir)?;
+    new_extraction_dir(&base)
+}
+
+/// A new directory under `base`, for this server and its owner only.
+///
+/// `/tmp` and `/dev/shm` belong to every user of the machine. A name that can
+/// be guessed can be taken first, by a directory (or a link) whose owner then
+/// reads the application's source and replaces the code it runs: the name is
+/// random, and one that exists is refused, never reused.
+fn new_extraction_dir(base: &Path) -> Result<std::path::PathBuf, String> {
+    let dir = base.join(format!(
+        "soli_{}_{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    solilang::platform::dirs::create_private_dir(&dir)?;
     Ok(dir)
 }
 
-/// Create a directory with mode 0700 (owner-only) on unix.
-fn create_private_dir(dir: &Path) -> Result<(), String> {
-    // Delegates to the platform layer, which applies owner-only permissions at
-    // creation on both Unix (mode 0700) and Windows (a protected DACL). The
-    // non-unix branch here used to be a bare `create_dir_all` with no hardening
-    // at all — decrypted application source in a world-readable directory.
-    solilang::platform::dirs::create_private_dir(dir)
-}
-
-/// Best-effort removal of `soli_<pid>` extraction dirs left behind by dead
-/// processes (`kill -9`, crash). Never touches a dir whose pid is alive.
+/// Best-effort removal of the `soli_<pid>_<random>` extraction dirs (and the
+/// `soli_<pid>` of older versions) left behind by dead processes (`kill -9`, crash). Never touches a dir whose pid is alive.
 fn sweep_stale_extractions(base: &Path) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
@@ -912,7 +914,8 @@ fn sweep_stale_extractions(base: &Path) {
         else {
             continue;
         };
-        let Ok(pid) = pid_str.parse::<u32>() else {
+        let pid = pid_str.split('_').next().unwrap_or_default();
+        let Ok(pid) = pid.parse::<u32>() else {
             continue;
         };
         if pid == own_pid {
@@ -4652,6 +4655,30 @@ mod tests {
         );
     }
 
+    /// Anyone may write in `/tmp`: a directory waiting at the name the server
+    /// used to take is neither reused nor written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_made_beforehand_is_not_used() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        let trap = base.path().join(format!("soli_{}", std::process::id()));
+        std::os::unix::fs::symlink(elsewhere.path(), &trap)?;
+
+        let first = super::plain_extraction_dir(base.path())?;
+        let second = super::plain_extraction_dir(base.path())?;
+
+        assert_ne!(first, second);
+        for dir in [first, second] {
+            assert_eq!(dir.parent(), Some(base.path().canonicalize()?.as_path()));
+            assert_ne!(dir, elsewhere.path().canonicalize()?);
+            let mode = std::fs::metadata(&dir)?.permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        Ok(())
+    }
+
     /// A server killed outright runs no exit hook: the next boot removes the
     /// tree it left, and only that one.
     #[cfg(unix)]
@@ -4667,13 +4694,15 @@ mod tests {
             .path()
             .join(format!("soli_{}", std::os::unix::process::parent_id()));
         let other = base.path().join("soli_notes");
-        for dir in [&dead, &live, &other] {
+        let dead_too = base.path().join(format!("soli_{}_0a1b", child.id()));
+        for dir in [&dead, &dead_too, &live, &other] {
             std::fs::create_dir(dir)?;
         }
 
         let extracted = super::plain_extraction_dir(base.path())?;
 
         assert!(!dead.exists(), "the dead server's tree is still there");
+        assert!(!dead_too.exists(), "the dead server's tree is still there");
         assert!(live.exists(), "a running server's tree was removed");
         assert!(other.exists(), "a directory that is no tree was removed");
         assert!(extracted.is_dir());
