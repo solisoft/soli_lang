@@ -535,6 +535,8 @@ nix = { version = "0.29", features = ["signal", "process"] }
 sha2 = "0.10"
 
 [dev-dependencies]
+# `#[tokio::test(start_paused = true)]`: a timeout is tested without waiting it out.
+tokio = { version = "1", features = ["test-util"] }
 pretty_assertions = "1.4"
 criterion = { version = "0.5", features = ["html_reports"] }
 soli-core = { path = "crates/soli-core", features = ["test-utils"] }

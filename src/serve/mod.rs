@@ -2505,10 +2505,10 @@ struct WebSocketEventData {
     /// promised `headers`, `params` and `query` on the event and none were
     /// delivered.
     context: Arc<WebSocketContext>,
-    /// This socket's own outbound queue, so a handler's `send` reaches it
+    /// This socket's own way out, so a handler's `send` reaches it
     /// without a registry lookup — see the send action in
     /// `handle_websocket_event`.
-    sender: Arc<tokio::sync::mpsc::Sender<Result<tungstenite::Message, tungstenite::Error>>>,
+    outbox: websocket::Outbox,
 }
 
 /// What the HTTP upgrade knew about a socket, kept for the life of the
@@ -2521,6 +2521,10 @@ struct WebSocketContext {
     headers: Vec<(String, String)>,
     /// Parsed query string of the upgrade URL.
     query: Vec<(String, String)>,
+    /// The query, then what the route's `:name` segments captured, which win
+    /// over a query field of the same name: a route's parameter is what the
+    /// route says it is.
+    params: Vec<(String, String)>,
     /// Peer address of the socket.
     peer_ip: String,
 }
@@ -3229,10 +3233,8 @@ fn handle_websocket_event(
     }
 
     // Find the WebSocket route for this path
-    let routes = crate::serve::websocket::get_websocket_routes();
-    let route = match routes.iter().find(|r| r.path_pattern == data.path) {
-        Some(r) => r,
-        None => return,
+    let Some((route, _)) = crate::serve::websocket::match_websocket_route(&data.path) else {
+        return;
     };
 
     // Look up the handler from CONTROLLERS registry using the handler_name
@@ -3312,7 +3314,7 @@ fn handle_websocket_event(
     );
     event_map.insert(
         HashKey::String("params".into()),
-        string_pairs_to_hash(&data.context.query),
+        string_pairs_to_hash(&data.context.params),
     );
     event_map.insert(
         HashKey::String("peer_ip".into()),
@@ -3363,27 +3365,15 @@ fn handle_websocket_event(
                 crate::serve::realtime::fanout(crate::serve::realtime::Target::WsAll, msg, false);
             }
 
-            // Process send action. The reply goes straight into this socket's
-            // own queue: it used to spawn a task per message that took the
+            // Process send action. The reply goes straight to this socket's
+            // outbox: it used to spawn a task per message that took the
             // registry's global lock to look the sender up again, so every
             // echo paid a spawn, a contended lock and a second wake — and two
-            // replies in a row raced each other through separate tasks. Only
-            // a full queue (a client not reading) falls back to an awaited
-            // send, which applies backpressure without blocking this worker.
+            // replies in a row raced each other through separate tasks.
             if let Some(ref msg) = action.send {
-                use tokio::sync::mpsc::error::TrySendError;
-                match data
-                    .sender
-                    .try_send(Ok(tungstenite::Message::text(msg.clone())))
-                {
-                    Ok(()) | Err(TrySendError::Closed(_)) => {}
-                    Err(TrySendError::Full(pending)) => {
-                        let sender = data.sender.clone();
-                        runtime_handle.spawn(async move {
-                            let _ = sender.send(pending).await;
-                        });
-                    }
-                }
+                // `Outbox::send` spawns when the queue is full.
+                let _runtime = runtime_handle.enter();
+                data.outbox.send(tungstenite::Message::text(msg.clone()));
             }
 
             // Process broadcast_room action: fan the payload out to everyone in
@@ -3834,6 +3824,10 @@ fn handle_liveview_event(
 ) -> Result<(), String> {
     use crate::interpreter::value::Value;
     use crate::live::view::live_registry;
+
+    // A frame writes and reads the primary, whatever the `GET` this worker
+    // answered before it was allowed to read (`db::roles`).
+    crate::db::roles::clear();
 
     // Run the handler as the socket's user. `set_current_session_id` was only
     // called on the HTTP path, so `session_get` and `get_current_user()`
@@ -6529,6 +6523,28 @@ pub(crate) fn html_ok(html: String) -> Response<ResponseBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `GET` may leave its worker reading a replica; the socket frame that
+    /// runs there next must not.
+    #[test]
+    fn a_liveview_frame_does_not_inherit_the_reading_role() {
+        use crate::db::roles::{current, scoped, Role};
+        let (response_tx, _response_rx) = oneshot::channel();
+        let frame = LiveViewEventData {
+            liveview_id: "no-such-view".to_string(),
+            component: "none".to_string(),
+            event: "click".to_string(),
+            params: serde_json::json!({}),
+            sender_session: None,
+            response_tx,
+        };
+        scoped(Role::Reading, || {
+            assert_eq!(current(), Role::Reading);
+            let outcome = handle_liveview_event(&mut Interpreter::new(), &frame);
+            assert!(outcome.is_err(), "there is no such view");
+            assert_eq!(current(), Role::Writing);
+        });
+    }
 
     /// A panicking handler must become a `500` rather than take the worker with
     /// it, and the panic must be counted so `/_metrics` can surface it.
