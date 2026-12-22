@@ -2280,7 +2280,7 @@ insertion order, which is not stable enough to hash; use this whenever you hash 
 structured value.
 
 **Parameters:**
-- `value` (Any) - A JSON-shaped value (Hash, Array, String, Int, Float, Bool, null). Opaque values (functions, class instances, …) raise.
+- `value` (Any) - A JSON-shaped value (Hash, Array, String, Int, Float, Bool, null). Opaque values (functions, class instances, …) raise, and so does a hash with two keys JSON writes the same way (`1` and `"1"`).
 
 **Returns:** String - Deterministic JSON text.
 
@@ -3142,7 +3142,7 @@ Deprecated alias of `JWT.verify`. Verifies and decodes a JWT token. **The verifi
   - `jwks` (Hash or Array) - A JWK Set, as an identity provider publishes it (`{"keys": [...]}`, e.g. `https://appleid.apple.com/auth/keys` or `https://www.googleapis.com/oauth2/v3/certs`), or the bare array of keys. The token's `kid` header picks the key; a token without `kid` is accepted only when the set holds a single key. Keys are RSA (`RS256`), EC P-256 (`ES256`) or OKP Ed25519 (`EdDSA`): the key type must fit the token's algorithm, a key whose `use` is not `sig` or whose `alg` names another algorithm is refused, and a symmetric `oct` key is never used. Like `key`, it limits the allowed set to RS256/ES256/EdDSA, and naming an HMAC `algorithm` with it raises. An unknown `kid` (a rotated key: fetch the set again) or an unusable key is a verification failure, returned as `{error: true}`; a malformed set, an empty one, or `jwks` together with `key` raises.
   - `audience` (String or Array) - Expected `aud`. When set, `aud` becomes a **required** claim, so a token without one cannot slip through a check you believed was enforced.
   - `issuer` (String or Array) - Expected `iss`, likewise required once set.
-  - `subject` (String) - Expected `sub`
+  - `subject` (String) - Expected `sub`, likewise required once set.
   - `authorized_party` (String) - Your client id, checked against `azp` (OpenID Connect): when the token carries `azp` it must equal this, and a token naming several audiences must carry it. It does not replace `audience`: a token with no `azp` and a single `aud` naming another client passes `authorized_party` alone, so pass both.
   - `leeway` (Int, 0 to 31,536,000) - Clock-skew tolerance in seconds (default 60). It also bounds how far in the future `iat` may be: a token issued later than now + leeway fails with `InvalidIssuedAt`. More than a year (31,536,000) raises: unbounded, a leeway of 10^9 accepted tokens expired decades ago.
 
@@ -3397,8 +3397,12 @@ passkey it holds for the site, which is what conditional UI needs),
 
 `expected` is the same as for registration plus the stored passkey:
 `public_key` (required), `sign_count` (default 0) and optionally
-`credential_id`, which must then match the response. Verifies the signature
-over `authenticatorData || SHA-256(clientDataJSON)` and returns:
+`credential_id`, which must then match the response, and `user_handle` (the
+`user_id` given at registration), which must match the one the authenticator
+names. A security key that stores no user names none: the result's
+`user_handle` is then `nil` and the stored `public_key` alone says whose it is.
+Verifies the signature over `authenticatorData || SHA-256(clientDataJSON)` and
+returns:
 
 | Key | |
 |---|---|

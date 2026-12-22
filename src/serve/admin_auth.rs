@@ -101,8 +101,32 @@ pub(super) fn is_on(prefix: &str, dev_mode: bool) -> bool {
     dev_mode || !configured(prefix, dev_mode).is_empty()
 }
 
-/// Decide a request to the page whose variables are `SOLI_<prefix>_*`.
+/// Decide a request to the page whose variables are `SOLI_<prefix>_*`, and
+/// count credentials it refuses against the caller's address.
 pub(super) fn authorize(
+    headers: &HeaderMap,
+    dev_mode: bool,
+    peer_ip: std::net::IpAddr,
+    prefix: &str,
+) -> DashAuth {
+    let decision = decide(headers, dev_mode, peer_ip, prefix);
+    if matches!(decision, DashAuth::NeedAuth) {
+        record_refusal(headers, peer_ip);
+    }
+    decision
+}
+
+/// One refused request: a guess, when it presented credentials.
+pub(super) fn record_refusal(headers: &HeaderMap, peer_ip: std::net::IpAddr) {
+    if headers.contains_key(hyper::header::AUTHORIZATION) {
+        failures::record(super::pipeline::forwarded_client_ip(peer_ip, headers));
+    }
+}
+
+/// [`authorize`] without the count, for the overview: it asks the gate of
+/// every page about one request, and credentials that open one of them were
+/// counted as wrong guesses at the others.
+pub(super) fn decide(
     headers: &HeaderMap,
     dev_mode: bool,
     peer_ip: std::net::IpAddr,
@@ -115,24 +139,19 @@ pub(super) fn authorize(
     // Anyone else falls through to the credential check below, exactly as in
     // production.
     let dev_local = dev_mode
-        && super::dev_routes::is_trusted_dev_peer(peer_ip)
+        && super::dev_routes::is_local_dev_peer(peer_ip, headers)
         && super::dev_routes::is_local_dev_host_header(headers);
     let creds = configured(prefix, dev_mode);
     // Guessing is bounded per address: past the limit, that address is
     // answered as if nothing matched until the window passes.
-    if !dev_local && failures::locked_out(peer_ip) {
+    if !dev_local && failures::locked_out(super::pipeline::forwarded_client_ip(peer_ip, headers)) {
         return if creds.is_empty() {
             DashAuth::Hidden
         } else {
             DashAuth::NeedAuth
         };
     }
-    let decision = authorize_with(headers, dev_local, &creds);
-    if matches!(decision, DashAuth::NeedAuth) && headers.contains_key(hyper::header::AUTHORIZATION)
-    {
-        failures::record(peer_ip);
-    }
-    decision
+    authorize_with(headers, dev_local, &creds)
 }
 
 /// Wrong credentials presented to the operator pages, per address.
@@ -140,9 +159,11 @@ pub(super) fn authorize(
 /// These pages (`/__soli/jobs`, `/errors`, `/slow_queries`…) took Basic or
 /// Bearer guesses at the server's full throughput. Twenty wrong ones in five
 /// minutes now close them to that address for the rest of the window. The
-/// address is the TCP peer: behind a proxy that is the proxy, which is why
-/// the limit is generous — it is there to make guessing pointless, not to
-/// punish a mistyped password.
+/// address is the client's own when the proxy in front is a trusted one
+/// (`enable_trust_proxy()`), and the TCP peer otherwise: behind a proxy the
+/// app does not trust, that is the proxy, and one visitor's guesses close the
+/// pages to every operator. Right credentials are refused too while it lasts —
+/// letting them through would tell a guesser which guess was right.
 mod failures {
     use std::collections::HashMap;
     use std::net::IpAddr;
@@ -383,12 +404,16 @@ mod tests {
         rebound.insert(hyper::header::HOST, "rebind.attacker.test".parse().unwrap());
 
         let dev_local = |headers: &HeaderMap, ip| {
-            super::super::dev_routes::is_trusted_dev_peer(ip)
+            super::super::dev_routes::is_local_dev_peer(ip, headers)
                 && super::super::dev_routes::is_local_dev_host_header(headers)
         };
         assert!(dev_local(&local, loopback));
         assert!(!dev_local(&local, lan));
         assert!(!dev_local(&rebound, loopback));
+        // A visitor relayed by a proxy on this machine, `Host` rewritten.
+        let mut relayed = local.clone();
+        relayed.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        assert!(!dev_local(&relayed, loopback));
 
         // Not local and nothing configured: hidden, as in production.
         assert_eq!(
@@ -556,6 +581,33 @@ mod tests {
             asked(false, peer, "", good, "AUTHTESTNONE"),
             DashAuth::Hidden
         );
+    }
+
+    /// Behind a trusted proxy the address is the visitor's: one of them
+    /// guessing closed the pages to everyone the proxy serves.
+    #[test]
+    fn behind_a_trusted_proxy_only_the_guesser_is_closed_out() {
+        use crate::interpreter::builtins::trust_proxy::TRUST_PROXY_ENABLED;
+        let page = "AUTHTESTPROXY";
+        let from = |client: &str, token: &str| {
+            let mut headers = headers_with(token);
+            if let Ok(client) = client.parse() {
+                headers.insert("x-forwarded-for", client);
+            }
+            authorize(&headers, false, [10, 9, 8, 7].into(), page)
+        };
+        let tenant = crate::serve::tenant::register(std::env::temp_dir());
+        crate::serve::tenant::scoped(tenant, || {
+            TRUST_PROXY_ENABLED.write(|on| *on = true);
+            with_token(page, || {
+                for _ in 0..20 {
+                    assert_eq!(from("203.0.113.95", "Bearer no"), DashAuth::NeedAuth);
+                }
+                let good = "Bearer page-token";
+                assert_eq!(from("203.0.113.95", good), DashAuth::NeedAuth);
+                assert_eq!(from("203.0.113.96", good), DashAuth::Allow);
+            });
+        });
     }
 
     #[test]

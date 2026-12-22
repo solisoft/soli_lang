@@ -263,6 +263,19 @@ is, those endpoints 404 and error pages carry no REPL token. The inbox *clear*
 and *replay* POSTs also require a same-origin `Origin`/`Referer`, and the jobs
 dashboard is credential-free only from a loopback peer with a local `Host`.
 
+**Behind a proxy or a tunnel.** Through one running on your machine, every visitor
+arrives from loopback, and many proxies rewrite `Host` to `127.0.0.1`. So a request
+whose `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` or `Forwarded` names any
+address but a loopback one is a remote visitor: no REPL token on its error pages,
+404 on the dev endpoints, credentials on the operator pages. Your own browser
+through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
+
+> **Warning.** nginx's bare `proxy_pass` adds none of these headers, so its
+> visitors cannot be told from you, and the REPL runs code on your machine. Before
+> you publish a `--dev` server, make the proxy send
+> `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` — or publish one
+> started without `--dev`.
+
 ## The query log
 
 Start `soli serve . --dev`, visit the page, then run `soli perf --route /orders` from the app root. Omit the route for the latest request or specify a handler such as `orders#index`. Soli reads the dev buffer without replaying requests. Phase timings can overlap. Nested views count once. Save a sample with `soli perf --route /orders --json > before.json`. After the next visit use `soli perf --route /orders --compare before.json --ci`. The file must match the HTTP method, path and status. CI fails on HTTP errors, N+1 groups, possible redundant reads or an increased query count. Timing changes are informational. Reports contain the request path and omit statements and binds.

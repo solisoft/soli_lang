@@ -370,6 +370,7 @@ name = "EMAIL"</code></pre>
     <ul class="list-disc pl-6 space-y-2 text-gray-400 mb-6">
         <li>The Worker sends <code>/live/socket/&lt;component&gt;</code> to the object of that instance &mdash; the visitor&rsquo;s session&rsquo;s, or the room&rsquo;s for a component <code>live_rooms</code> declared (an undeclared <code>?room=</code> shares nothing, as under <code>soli serve</code>).</li>
         <li>The object accepts the socket with the <a href="https://developers.cloudflare.com/durable-objects/best-practices/websockets/" class="text-amber-400 hover:underline">hibernation API</a> and keeps the instance &mdash; its state and last markup &mdash; in its own storage. It can be evicted between events; the next event wakes it, reads the instance back, runs one frame (handler, render, diff) and stores the result. Every socket of the instance gets the patch.</li>
+        <li><code>connect</code> runs for every socket, with that page&rsquo;s query, as under <code>soli serve</code>. The instance is deleted two minutes after its last socket closes: a reload finds its state, a shared room left empty starts over. Keep what must last in the database.</li>
         <li><code>soli edge build</code> adds the binding to the <code>wrangler.toml</code> it writes when <code>config/routes.sl</code> declares <code>router_live</code>; an existing <code>wrangler.toml</code> gets a warning naming it.</li>
     </ul>
     <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
