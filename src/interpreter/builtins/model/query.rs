@@ -2827,11 +2827,13 @@ pub fn execute_query_builder_update_all(
 
 fn execute_query_builder_update_all_inner(
     qb: &QueryBuilder,
-    update_data: serde_json::Value,
+    mut update_data: serde_json::Value,
 ) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
+    // As every other model write: an `encrypts` field was stored in clear.
+    super::registry::encrypt_document_fields(&collection, &mut update_data)?;
     if super::column_mode::is_column_mode(&collection) {
         return execute_column_update_all(qb, &collection, &update_data);
     }

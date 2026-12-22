@@ -149,6 +149,52 @@ print(ColArticle.join("col_notes").all.map { |a| a.title }.join(","))
     Ok(())
 }
 
+/// `update_all` wrote an `encrypts` field as it came.
+#[test]
+fn update_all_encrypts() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class Patient < Model
+  encrypts(:ssn)
+end
+Patient.create({"ssn": "111", "n": 1})
+Patient.where({"n": 1}).update_all({"ssn": "PLAINTEXT", "n": 2})
+row = Patient.all.first
+print(row.ssn, row.n)
+"##,
+    )?;
+    assert_eq!(lines, ["PLAINTEXT 2"]);
+    let db = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    let stored: String =
+        db.query_row("SELECT doc ->> '$.ssn' FROM patients", [], |row| row.get(0))?;
+    assert_ne!(stored, "PLAINTEXT");
+
+    // With no key, refused: never written in clear.
+    let url = format!("sqlite://{}/app.sqlite3", dir.path().display());
+    let lines = soli(
+        dir.path(),
+        &[
+            ("SOLI_DB_ADAPTER", "sqlite"),
+            ("DATABASE_URL", url.as_str()),
+            ("SOLI_ENCRYPTION_KEY", ""),
+        ],
+        r##"
+class Patient < Model
+  encrypts(:ssn)
+end
+try
+  Patient.where({"n": 2}).update_all({"ssn": "PLAINTEXT"})
+catch e
+  print(str(e).includes?("no encryption key"))
+end
+"##,
+    )?;
+    assert_eq!(lines, ["true"]);
+    Ok(())
+}
+
 /// `get_blob` put the id in the path as it came: `..` led to any document of
 /// the database, fetched with the app's credentials.
 #[test]

@@ -3247,8 +3247,9 @@ If an encrypted string needs a key and none is configured, both `create` and `sa
 > only fields you store and read, not ones you filter on.
 
 A field written before `encrypts` was added (legacy plaintext) is returned
-as-is on load rather than erroring. Low-level/transaction writes that bypass
-`create`/`save` aren't auto-encrypted — use `Crypto.encrypt` directly there.
+as-is on load rather than erroring. `update_all` encrypts as `save` does. A write
+that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
+`tx.create`) is not encrypted: use `Crypto.encrypt` directly there.
 
 `encrypts` builds on the standalone `Crypto.encrypt(plaintext, key?)` /
 `Crypto.decrypt(ciphertext, key?)` builtins, which you can also use on their
