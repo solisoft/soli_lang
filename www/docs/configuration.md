@@ -100,7 +100,7 @@ The value is the file's content without its one trailing newline. A credential w
 | `SOLI_DEV_REPL_SECRET` | Pins the `/__dev/repl` token to an explicit shared secret instead of an auto-generated UUID. Required when `SOLI_DEV_REPL_ALLOW_REMOTE=1` so the credential is never embedded in dev-mode HTML error pages. | unset |
 | `SOLI_OPENAPI` | Set to `1`/`true` to expose an OpenAPI 3 spec at `/openapi.json` (generated from the routes) and the built-in Soli API reference at `/openapi`. On by default under `--dev` (`0` turns it off there); elsewhere opt-in (404 otherwise), then served in every environment. See [Routing → OpenAPI](routing.md#openapi-soli_openapi). | unset |
 | `SOLI_OPENAPI_TITLE` | Title of the generated OpenAPI document. | `Soli API` |
-| `SOLI_SHUTDOWN_GRACE_SECS` | How long a `SIGTERM`/`SIGINT` shutdown waits for in-flight requests to finish before exiting anyway. See [Health checks and graceful shutdown](#health-checks-and-graceful-shutdown). `0` exits immediately. | `25` |
+| `SOLI_SHUTDOWN_GRACE_SECS` | How long a `SIGTERM`/`SIGINT` shutdown waits for in-flight requests to finish before exiting anyway; for `soli jobs`, the running jobs. See [Health checks and graceful shutdown](#health-checks-and-graceful-shutdown). `0` exits immediately. | `25` |
 | `SOLI_TRACE_BOOT` | Prints a boot timing trace to stderr when set: each startup phase, then each worker's (`templates and helpers ready`, `app loaded (N files: parse Xms, run Yms)`, `handlers compiled`). | unset |
 
 ### Structured logs and OpenTelemetry

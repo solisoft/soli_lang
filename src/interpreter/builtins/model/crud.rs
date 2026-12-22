@@ -2436,6 +2436,53 @@ pub fn exec_get(collection: &str, key: &str) -> Result<serde_json::Value, String
     exec_get_committed(collection, key)
 }
 
+/// [`exec_get`] for a caller to whom an absent document is an answer: `None`
+/// when the store said there is none, and an error when it could not say.
+pub fn exec_find(collection: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+    if collection_is_sql(collection) {
+        return exec_get_sql(collection, key);
+    }
+    absent_is_none(exec_get(collection, key))
+}
+
+fn absent_is_none(
+    answer: Result<serde_json::Value, String>,
+) -> Result<Option<serde_json::Value>, String> {
+    match answer {
+        Ok(serde_json::Value::Null) => Ok(None),
+        Ok(document) => Ok(Some(document)),
+        // How both the HTTP client and the driver word a missing document.
+        Err(e) if e.starts_with("HTTP 404") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::absent_is_none;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_404_means_there_is_no_document() {
+        assert_eq!(
+            absent_is_none(Ok(json!({"a": 1}))),
+            Ok(Some(json!({"a": 1})))
+        );
+        assert_eq!(absent_is_none(Ok(json!(null))), Ok(None));
+        let missing = "HTTP 404 Not Found http://db/x: Document with key 'k' not found";
+        assert_eq!(absent_is_none(Err(missing.to_string())), Ok(None));
+        for failure in [
+            "HTTP 500 Internal Server Error http://db/x: index not found",
+            "HTTP error: error sending request for url (http://db/x)",
+        ] {
+            assert_eq!(
+                absent_is_none(Err(failure.to_string())),
+                Err(failure.to_string())
+            );
+        }
+    }
+}
+
 /// The row of a SQL-bound collection under `key` — a document, or a
 /// column-aware model's row by its primary key — or `None`.
 pub(crate) fn exec_get_sql(

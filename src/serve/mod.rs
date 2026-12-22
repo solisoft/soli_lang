@@ -4696,18 +4696,7 @@ fn reload_locales_if_changed(
 fn spawn_drain_on_signal() {
     use tokio::signal::unix::{signal, SignalKind};
 
-    // `main.rs` installs a `sigaction` handler that calls `process::exit(0)`
-    // immediately. Tokio's signal driver *chains* to whatever handler it finds,
-    // so leaving it installed would exit before a single connection drained.
-    // Reset to the default disposition first — tokio does not chain to
-    // `SIG_DFL`, and the coverage flush is preserved because the drain path
-    // below also ends in `process::exit(0)`.
-    unsafe {
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
-        let dfl = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
-        let _ = sigaction(Signal::SIGTERM, &dfl);
-        let _ = sigaction(Signal::SIGINT, &dfl);
-    }
+    shutdown::take_over_signals();
 
     tokio::spawn(async move {
         let mut term = match signal(SignalKind::terminate()) {
