@@ -3257,10 +3257,60 @@ If an encrypted string needs a key and none is configured, both `create` and `sa
 A field written before `encrypts` was added (legacy plaintext) is returned
 as-is on load rather than erroring. `update_all` encrypts as `save` does. A write
 that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
-`tx.create`) is not encrypted: use `Crypto.encrypt` directly there.
+`tx.create`) is not encrypted: use `Crypto.encrypt_field(value, "users.ssn")` there, and
+`Crypto.decrypt_field` to read a stored value.
 
-`encrypts` builds on the standalone `Crypto.encrypt(plaintext, key?)` /
-`Crypto.decrypt(ciphertext, key?)` builtins, which you can also use on their
+#### A value opens only in its own field
+
+From the version after 3.7.5, a stored value starts with `soli2:` and is sealed for its table and its
+field (`users.ssn`). Copied in the database to another field or another table, it
+does not decrypt: the record then holds the stored text. Copied to another *row* of
+the same field, it still does.
+
+- **Older values** are still read, wherever they are, and are written in the new
+  form the next time the field is. To convert them all, use the script below.
+- **An older Soli** cannot read the new form. Upgrade every server that shares the
+  database before one of them writes, and expect to lose the fields written since if
+  you go back. A `VARCHAR(n)` column needs room for six more characters.
+- **Renaming** the field, the model or its table changes the name. Keep the one the
+  values were written for with `bound_as`:
+
+```soli
+class User < Model
+  encrypts(:tax_number, { "bound_as": "users.ssn" })
+end
+```
+
+#### Values already stored in clear, or by an older version
+
+Values written before `encrypts` was declared, or by `update_all` in 3.7.5 and
+earlier, stay in clear until the field is written again. A plain `save` writes only
+what changed: name the field, `save({ "ssn": … })`, to have it written, and so
+encrypted, as it is. The same run gives older encrypted values the new form. Check the key first: with a wrong one, a value that
+cannot be decrypted is loaded as it is stored, and the save would encrypt it a
+second time.
+
+```soli
+unreadable = 0
+User.find_each { |user|
+  unreadable += 1 if user.ssn.present? && Regex.matches("^(soli2:.*|[A-Za-z0-9+/]{38,}={0,2})$", user.ssn)
+}
+throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
+
+User.find_each { |user|
+  print("not saved", user.id, user._errors) unless user.ssn.nil? || user.save({ "ssn": user.ssn })
+}
+```
+
+The first pass counts the values that still look encrypted once loaded, and stops
+there if any does. If the field may hold such text itself (a long token without
+spaces or dashes), compare a few records by eye instead. On a model with `attr_accessible`, the field
+must be in the list for the time of the run: `save` ignores the others. Each save runs the
+validations and callbacks of the model, and moves `_updated_at`. Take a backup
+first, and run it while nothing else writes these records.
+
+Outside models, use the standalone `Crypto.encrypt(plaintext, key?)` /
+`Crypto.decrypt(ciphertext, key?)` builtins, which work on their
 own (key defaults to `SOLI_ENCRYPTION_KEY`).
 
 Files take `"encrypted": true` on `uploader` / `has_*_attached` instead — see

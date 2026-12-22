@@ -68,7 +68,7 @@ describe("encrypts") do
 
       assert_ne(stored, "123-45-6789")
       assert_not(stored.contains("123-45-6789"))
-      assert_eq(Crypto.decrypt(stored), "123-45-6789")
+      assert_eq(Crypto.decrypt_field(stored, "enc_users.ssn"), "123-45-6789")
     end
 
     test("the same plaintext encrypts differently each time") do
@@ -97,7 +97,7 @@ describe("encrypts") do
 
       assert_eq(user.ssn, "999-99-9999")
       assert_eq(EncUser.find(user._key).ssn, "999-99-9999")
-      assert_eq(Crypto.decrypt(stored_ssn(user._key)), "999-99-9999")
+      assert_eq(Crypto.decrypt_field(stored_ssn(user._key), "enc_users.ssn"), "999-99-9999")
     end
 
     test("a missing or nil field stays nil") do

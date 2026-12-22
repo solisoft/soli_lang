@@ -13433,6 +13433,36 @@
       ]
     },
     {
+      "title": "Crypto.encrypt_field",
+      "type": "method",
+      "category": "Crypto",
+      "path": "/docs/builtins/crypto#def-encrypt-field",
+      "signature": "Crypto.encrypt_field(value, \"table.field\", key?)",
+      "description": "The value of an encrypts field, without its model: it opens only for its table and field.",
+      "keywords": [
+        "encrypt",
+        "aes",
+        "aes-256-gcm",
+        "symmetric encryption",
+        "cipher"
+      ]
+    },
+    {
+      "title": "Crypto.decrypt_field",
+      "type": "method",
+      "category": "Crypto",
+      "path": "/docs/builtins/crypto#def-encrypt-field",
+      "signature": "Crypto.decrypt_field(stored, \"table.field\", key?)",
+      "description": "The value of an encrypts field, without its model: it opens only for its table and field.",
+      "keywords": [
+        "encrypt",
+        "aes",
+        "aes-256-gcm",
+        "symmetric encryption",
+        "cipher"
+      ]
+    },
+    {
       "title": "Crypto.encrypt",
       "type": "method",
       "category": "Crypto",

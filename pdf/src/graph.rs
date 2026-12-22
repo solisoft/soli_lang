@@ -48,9 +48,10 @@ pub(crate) fn too_big(pass: &str, what: &str) -> PdfError {
 /// Parse `pdf`, refusing one whose object streams inflate past the limit.
 /// `pass` names the caller in the error.
 ///
-/// lopdf inflates every object stream while it loads, with no bound of its
-/// own. So a file that has any is first opened with them left alone, measured,
-/// and only then loaded for real.
+/// lopdf bounds each stream it inflates while it loads (the cross-reference
+/// and the object streams), not all of them together. So a file that has object
+/// streams is first opened with them left alone, measured, and only then
+/// loaded for real. An encrypted one is decrypted before it is measured.
 pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
     /// Hide an object stream from lopdf, which expands them by their `/Type`.
     fn set_aside(id: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
@@ -65,9 +66,20 @@ pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
     }
     const SET_ASIDE: &[u8] = b"SoliObjStm";
 
-    let parse_error = |e| PdfError::Backend(format!("{pass}: could not parse the PDF: {e}"));
-    let doc = Document::load_mem_with_options(pdf, LoadOptions::with_filter(set_aside))
-        .map_err(parse_error)?;
+    let parse = |filter| {
+        let options = LoadOptions {
+            filter,
+            max_decompressed_size: Some(max_inflated_bytes()),
+            ..Default::default()
+        };
+        Document::load_mem_with_options(pdf, options).map_err(|e| match e {
+            lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. }) => {
+                too_big(pass, "one of its streams")
+            }
+            e => PdfError::Backend(format!("{pass}: could not parse the PDF: {e}")),
+        })
+    };
+    let doc = parse(Some(set_aside))?;
 
     let mut budget = max_inflated_bytes();
     let mut any = false;
@@ -89,7 +101,7 @@ pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
     if !any {
         return Ok(doc);
     }
-    Document::load_mem(pdf).map_err(parse_error)
+    parse(None)
 }
 
 /// Why [`decoded`] gave nothing.

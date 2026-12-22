@@ -291,10 +291,10 @@ fn build_appearance(
     dict.set(
         "BBox",
         Object::Array(vec![
-            Object::Real(0.0),
-            Object::Real(0.0),
-            Object::Real(w),
-            Object::Real(h),
+            Object::from(0.0),
+            Object::from(0.0),
+            Object::from(w),
+            Object::from(h),
         ]),
     );
     dict.set("Resources", Object::Dictionary(res));
@@ -573,7 +573,7 @@ fn add_signature_objects(
     field.set("FT", Object::Name(b"Sig".to_vec()));
     field.set(
         "Rect",
-        Object::Array(rect.iter().map(|v| Object::Real(*v)).collect()),
+        Object::Array(rect.iter().map(|v| Object::from(*v)).collect()),
     );
     field.set("T", lit(&name));
     field.set("V", Object::Reference(sig_id));
@@ -627,7 +627,7 @@ fn add_stamps(doc: &mut Document, meta: &SignMeta, image: Option<&[u8]>) -> Resu
                     stamp.y + stamp.height,
                 ]
                 .iter()
-                .map(|v| Object::Real(*v))
+                .map(|v| Object::from(*v))
                 .collect(),
             ),
         );

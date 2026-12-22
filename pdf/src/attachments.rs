@@ -155,8 +155,7 @@ pub fn apply_attachments(pdf: &[u8], attachments: &[Attachment]) -> Result<Vec<u
     if attachments.is_empty() {
         return Ok(pdf.to_vec());
     }
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("attachments: could not parse the render: {e}")))?;
+    let mut doc = graph::load(pdf, "attachments")?;
 
     let mut new_entries: Vec<(String, lopdf::ObjectId)> = Vec::with_capacity(attachments.len());
     for att in attachments {

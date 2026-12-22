@@ -11,7 +11,7 @@
 
 use std::sync::Arc;
 
-use super::registry::{write_model_registry, MODEL_REGISTRY};
+use super::registry::{write_model_registry, EncryptedField, MODEL_REGISTRY};
 use super::validation::ValidationError;
 use crate::ast::types::{TypeAnnotation, TypeKind};
 use crate::interpreter::value::{Class, DecimalValue, HashKey, HashPairs, Instance, Value};
@@ -291,28 +291,34 @@ pub fn types_of(class_name: &str) -> Option<AttributeTypes> {
     })
 }
 
-/// What reading a row of `class_name` applies: its encrypted fields, and its
-/// typed ones. One registry read, as this runs for every row.
-pub(super) fn load_transforms(class_name: &str) -> (Vec<String>, Option<AttributeTypes>) {
-    MODEL_REGISTRY.read(|registry| match registry.get(class_name) {
+/// What reading a row of `class_name` applies: its encrypted fields, each with
+/// what its values are sealed for, and its typed ones. This runs for every row.
+pub(super) fn load_transforms(class_name: &str) -> (Vec<(String, String)>, Option<AttributeTypes>) {
+    let (encrypted, types) = MODEL_REGISTRY.read(|registry| match registry.get(class_name) {
         Some(meta) => (
             meta.encrypted_fields.clone(),
             effective(&meta.attribute_types, &meta.encrypted_fields),
         ),
         None => (Vec::new(), None),
-    })
+    });
+    let encrypted = encrypted
+        .into_iter()
+        .map(|field| (field.name.clone(), field.bound_to()))
+        .collect();
+    (encrypted, types)
 }
 
-fn effective(types: &AttributeTypes, encrypted: &[String]) -> Option<AttributeTypes> {
+fn effective(types: &AttributeTypes, encrypted: &[EncryptedField]) -> Option<AttributeTypes> {
     if types.is_empty() {
         return None;
     }
-    if !types.iter().any(|(name, _)| encrypted.contains(name)) {
+    let is_encrypted = |name: &str| encrypted.iter().any(|field| field.name == name);
+    if !types.iter().any(|(name, _)| is_encrypted(name)) {
         return Some(types.clone());
     }
     let kept: Vec<_> = types
         .iter()
-        .map(|(name, ty)| match encrypted.contains(name) {
+        .map(|(name, ty)| match is_encrypted(name) {
             true => (name.clone(), AttributeType::String),
             false => (name.clone(), *ty),
         })
@@ -474,7 +480,14 @@ mod tests {
                 ("age".into(), AttributeType::Int),
             ],
         );
-        super::super::registry::register_encryption(class, "attr_types_encrypted", "ssn");
+        super::super::registry::register_encryption(
+            class,
+            super::super::registry::EncryptedField {
+                name: "ssn".into(),
+                collection: "attr_types_encrypted".into(),
+                bound_as: None,
+            },
+        );
         assert_eq!(cast_field(class, "ssn", text("123")), text("123"));
         assert_eq!(cast_field(class, "ssn", Value::Int(123)), text("123"));
         assert_eq!(cast_field(class, "age", text("30")), Value::Int(30));

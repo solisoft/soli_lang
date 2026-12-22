@@ -214,10 +214,10 @@ fn generate_text_appearance(
     dict.set(
         "BBox",
         Object::Array(vec![
-            Object::Real(0.0),
-            Object::Real(0.0),
-            Object::Real(w),
-            Object::Real(h),
+            Object::from(0.0),
+            Object::from(0.0),
+            Object::from(w),
+            Object::from(h),
         ]),
     );
     dict.set("Resources", Object::Dictionary(resources));

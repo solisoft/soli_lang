@@ -516,7 +516,7 @@ These knobs control how the request edge handles untrusted input. See the
 | `SOLI_SPREADSHEET_MAX_BYTES` | Largest workbook file `Spreadsheet.excel` and `excel_sheets` open. See [Spreadsheet](/docs/builtins/spreadsheet#section-untrusted). | `52428800` (50 MiB) |
 | `SOLI_SPREADSHEET_MAX_INFLATED_BYTES` | Most the parts of one workbook may declare once inflated. | `536870912` (512 MiB) |
 | `SOLI_SPREADSHEET_MAX_CELLS` | Most cells one `excel` / `excel_sheets` call builds: rows times columns, blank cells included, over every sheet it reads. | `10000000` |
-| `SOLI_PDF_MAX_INFLATED_BYTES` | Most the compressed streams of one PDF given to `PDF.*` may inflate to: its object streams while it is opened, then the attachments read out of it. | `268435456` (256 MiB) |
+| `SOLI_PDF_MAX_INFLATED_BYTES` | Most the compressed streams of one PDF given to `PDF.*` may inflate to: its cross-reference and object streams while it is opened, encrypted files included, then the attachments read out of it. | `268435456` (256 MiB) |
 
 ## Database
 

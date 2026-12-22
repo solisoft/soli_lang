@@ -192,8 +192,8 @@ pub fn stamp(pdf: &[u8], opts: &StampOptions) -> Result<Vec<u8>> {
     let gs_id = if opts.opacity < 1.0 {
         Some(doc.add_object(dictionary! {
             "Type" => Object::Name(b"ExtGState".to_vec()),
-            "ca" => Object::Real(opts.opacity.clamp(0.0, 1.0)),
-            "CA" => Object::Real(opts.opacity.clamp(0.0, 1.0)),
+            "ca" => Object::from(opts.opacity.clamp(0.0, 1.0)),
+            "CA" => Object::from(opts.opacity.clamp(0.0, 1.0)),
         }))
     } else {
         None

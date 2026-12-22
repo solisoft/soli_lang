@@ -95,7 +95,7 @@ impl From<Mm> for Pt {
 
 impl From<Pt> for ::lopdf::Object {
     fn from(value: Pt) -> Self {
-        Self::Real(value.0)
+        Self::from(value.0)
     }
 }
 
