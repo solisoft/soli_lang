@@ -100,6 +100,11 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Edge LiveView.** `connect` runs for every socket, and an instance is deleted two minutes after its last one closes. Keep in the database what must last. (#1391) [LiveView](https://soli.solisoft.net/docs/development-tools/edge#liveview)
 - **After a panic.** Requests waiting in the queue are served instead of failing. (#1391) [Troubleshooting](https://soli.solisoft.net/docs/development-tools/edge#troubleshooting)
 
+### Testing
+
+- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists 2,864 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s.
+- **A construct of the language without a case fails the run.** The `syntax::` tests of `tests/context_matrix_test.rs` read the constructs from the language's own source (every variant of the AST's expression, statement, operator, pattern, argument and interpolation enums, every keyword of the lexer, every template node) and fail on one that no case of the matrix uses and `tests/_context_matrix/uncovered.txt` does not list with a reason; a listed construct that a case now uses fails too, until its line goes. Covering what had no case found three bugs: a block expression is worth its first statement (#1331), a hash comprehension does not evaluate its key (#1332), a top-level constant of an app file is nil in a view (#1333).
+
 ## [3.7.5] - 2026-12-18
 
 Catch expensive database reads in tests, keep parallel requests moving on a shared session and speed up collection loops.

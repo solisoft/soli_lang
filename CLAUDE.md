@@ -125,6 +125,7 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a pr
 | a TextMate grammar | `editors/grammars/` only, then `scripts/sync-grammars.sh`; keywords must equal the lexer's reserved words |
 | `src/serve/eui/` or `eui*` builtins | `../eui`: `spec/*.md` first, `doc/docs/eui/*.md`, the clients; `www/docs/` copy via `scripts/sync-docs.sh` only |
 | a scaffold template | the `soli new` output tests (`rbuild test lang --lib scaffold`) |
+| the language: an AST variant (`ExprKind`, `StmtKind`, an operator, a pattern…), a lexer keyword, a template node, or what an existing construct does | a case in `tests/_context_matrix/` (`cases_*.sl`, `fixtures.sl`, `views/`): `context_matrix_test` runs it as a script, a spec, under `soli serve` / `--dev` in helpers, views, controllers, services, components and LiveViews, and fails on a construct no case uses. Only what cannot run there goes in `uncovered.txt`, with why (a bug: its card) |
 
 `www/docs/internals/*.md` are Markdown views: no parallel `.slv`. Code blocks use `#`
 comments, never `//`.
