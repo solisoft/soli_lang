@@ -662,6 +662,7 @@ pub(super) async fn enqueue(
             // Close before checking: an acknowledgement racing the timer
             // either wins here or fails on the worker, which skips dispatch.
             accepted.close();
+            // ignored: not accepted in time, which the 503 says
             accepted.try_recv().map_err(|_| queue_busy_response())
         }
     }

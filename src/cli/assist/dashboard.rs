@@ -76,6 +76,7 @@ impl Dashboard {
                             let connection = hyper::server::conn::http1::Builder::new()
                                 .keep_alive(false)
                                 .serve_connection(io, service);
+                            // ignored: the browser left, or was too slow; it polls again
                             let _ = tokio::time::timeout(Duration::from_secs(5), connection).await;
                         });
                     }

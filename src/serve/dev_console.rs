@@ -353,6 +353,7 @@ async fn command(args: &[&str], tests: bool) -> Value {
     match timeout(Duration::from_secs(seconds), run).await {
         Ok(Ok(value)) => value,
         Ok(Err(_)) => json!({"error":"Could not start Soli analysis."}),
+        // ignored: the elapsed timer holds nothing more
         Err(_) => json!({"error":format!("Analysis timed out after {seconds} seconds.")}),
     }
 }

@@ -578,6 +578,7 @@ fn follow(options: Options<'_>, html: bool, dashboard: bool, machine: bool) -> R
     // Capture inputs before each pass so edits during slow suites aren't lost.
     let scan = || {
         let revision =
+            // ignored: a revision that does not resolve compares as absent
             |name: &str| git::git(&["rev-parse", "--verify", "--end-of-options", name]).ok();
         Ok((
             watch::sources()?,
@@ -909,6 +910,7 @@ fn parallel<T: Send>(
         for _ in 1..options.jobs.min(pending) {
             match std::thread::Builder::new().spawn_scoped(scope, work) {
                 Ok(handle) => handles.push(handle),
+                // ignored: fewer workers run the same mutants
                 Err(_) => break,
             }
         }

@@ -5,7 +5,7 @@ crates/soli-coverage/src 1
 crates/soli-crypto/src 20
 crates/soli-ctx/src 2
 crates/soli-db/src 22
-crates/soli-graph/src 17
+crates/soli-graph/src 16
 crates/soli-metrics/src 4
 crates/soli-module/src 5
 crates/soli-platform/src 1

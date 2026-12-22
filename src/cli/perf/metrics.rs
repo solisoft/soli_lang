@@ -102,6 +102,7 @@ impl Histogram {
             }
             *n = n.checked_sub(old).ok_or(RESET)?;
         }
+        // ignored: counters that no longer add up mean a reset
         self.validate().map_err(|_| RESET)
     }
 }

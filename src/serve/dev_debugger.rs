@@ -56,6 +56,7 @@ pub(super) fn upgrade(
     let root = tenant::app_root();
     tenant::spawn(async move {
         let _slot = slot;
+        // ignored: either side closing ends the session
         let _ = bridge(socket, address, root).await;
     });
     super::box_full(response)
@@ -121,7 +122,7 @@ async fn read_frame(reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>) -> i
     }
     let mut bytes = vec![0; size];
     reader.read_exact(&mut bytes).await?;
-    String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 async fn write_frame(

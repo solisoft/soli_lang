@@ -62,8 +62,8 @@ fn load(path: &str) -> Result<Profile, String> {
     let Export {
         shared,
         profiles: [p],
-    } = serde_json::from_slice(&bytes).map_err(|_| {
-        "expected one Soli speedscope JSON profile. Capture with --profile-out run.json"
+    } = serde_json::from_slice(&bytes).map_err(|error| {
+        format!("expected one Soli speedscope JSON profile ({error}). Capture with --profile-out run.json")
     })?;
     if p.kind != "sampled"
         || !matches!(p.unit.as_str(), "milliseconds" | "bytes")

@@ -77,7 +77,13 @@ pub(super) async fn execute(bytes: &[u8]) -> Result<Value, &'static str> {
         tenant::scoped(id, || action.run())
     })
     .await
-    .map_err(|_| "Database worker unavailable.")?
+    .map_err(|e| logged(e, "Database worker unavailable."))?
+}
+
+/// The page gets `message`; the terminal of `soli serve --dev` gets the cause.
+fn logged(cause: impl std::fmt::Display, message: &'static str) -> &'static str {
+    eprintln!("[dev database] {message} {cause}");
+    message
 }
 
 impl Action {
@@ -121,15 +127,15 @@ impl Action {
             } else {
                 crud::exec_insert_new(name, key, self.fields)
             }
-            .map_err(|_| "Insert failed. Check the key and collection.")?,
+            .map_err(|e| logged(e, "Insert failed. Check the key and collection."))?,
             "patch" => if sql {
                 db::sql::update_row(name, key, self.fields, true)
             } else {
                 crud::exec_update_row(name, key, self.fields, true)
             }
-            .map_err(|_| "Update failed. Check that the document exists.")?,
+            .map_err(|e| logged(e, "Update failed. Check that the document exists."))?,
             "delete" => {
-                if !internal_store::delete(name, key).map_err(|_| "Delete failed.")? {
+                if !internal_store::delete(name, key).map_err(|e| logged(e, "Delete failed."))? {
                     return Err("Document not found.");
                 }
                 Value::Null

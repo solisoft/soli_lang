@@ -62,13 +62,17 @@ pub(super) fn analyze(mut nodes: Vec<Value>, sites: &[usize], report: &mut Repor
         let scanned = (|| match &node {
             Value::Instance(x) => x
                 .try_borrow()
+                // ignored: a value being written is counted as not scanned
                 .map_err(|_| ())?
                 .fields
                 .iter()
                 .try_for_each(|(_, v)| visit(v)),
+            // ignored: a value being written is counted as not scanned
             Value::Array(x) => x.try_borrow().map_err(|_| ())?.iter().try_for_each(visit),
+            // ignored: a value being written is counted as not scanned
             Value::Hash(x) => x.try_borrow().map_err(|_| ())?.values().try_for_each(visit),
             Value::VmClosure(x) => x.upvalues.iter().try_for_each(|cell| {
+                // ignored: a value being written is counted as not scanned
                 match &*cell.try_borrow().map_err(|_| ())? {
                     Upvalue::Closed(v) => visit(v),
                     Upvalue::Open(_) => Ok(()),

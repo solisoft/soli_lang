@@ -115,6 +115,7 @@ impl Policy {
 fn reply_outcome(result: &Result<Reply, String>) -> &'static str {
     match result {
         Ok((status, _, _)) => status_outcome(*status),
+        // ignored: a metric label; the caller gets the error
         Err(_) => "error",
     }
 }
@@ -164,7 +165,7 @@ impl FullRequest {
                 if let Err(error) =
                     tokio::task::spawn_blocking(move || super::validate_url_for_ssrf(&url))
                         .await
-                        .map_err(|_| "HTTP URL validation interrupted".to_string())?
+                        .map_err(|e| format!("HTTP URL validation interrupted: {e}"))?
                 {
                     rejected_url = true;
                     return Err(error);

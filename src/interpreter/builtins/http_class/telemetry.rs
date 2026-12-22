@@ -118,6 +118,7 @@ impl MeasuredSend for reqwest::RequestBuilder {
             Err(e) if e.is_timeout() => "timeout",
             #[cfg(not(target_arch = "wasm32"))]
             Err(e) if e.is_connect() => "connect_error",
+            // ignored: a metric label; the caller gets the error
             Err(_) => "error",
         };
         result

@@ -66,10 +66,11 @@ fn database(root: &Path, deadline: Option<Instant>) -> Result<db::DbHandle> {
     }
     let mut options = DbOptions::new(binary, root.join("data"), root.join("state"));
     options.ready_timeout = bounded(options.ready_timeout, deadline)?;
-    db::start(&options).map_err(|_| {
+    db::start(&options).map_err(|error| {
         if deadline.is_some_and(|end| Instant::now() >= end) {
             "budget_exhausted"
         } else {
+            eprintln!("The test database did not start: {error}");
             "test_database_unavailable"
         }
     })

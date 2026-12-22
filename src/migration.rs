@@ -1310,6 +1310,7 @@ let db = MigrationDb();
                     Some(m) => match Self::verify_record(m, &connection, &record) {
                         Err(e) if strict => return Err(e),
                         Err(_) if m.name != record.name => Integrity::Renamed,
+                        // ignored: the status is what the error says
                         Err(_) => Integrity::Modified,
                         Ok(()) if record.checksum.is_none() => Integrity::Unverified,
                         Ok(()) => Integrity::Verified,

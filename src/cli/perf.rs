@@ -88,6 +88,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options, String> {
                 options.max_cycles = Some(
                     value()?
                         .parse()
+                        // ignored: the message says what the value must be
                         .map_err(|_| "--max-cycles needs a non-negative integer")?,
                 )
             }

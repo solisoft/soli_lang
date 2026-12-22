@@ -79,6 +79,7 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
                                 drop(active);
                                 send_stopped(&wire, reason, &description);
                             } else {
+                                // ignored: the paused thread is gone, nothing to resume
                                 let _ = resume.send(Command::Continue);
                             }
                         }
