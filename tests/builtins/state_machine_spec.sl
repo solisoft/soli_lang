@@ -53,6 +53,25 @@ class SmOrder < Model
   end
 end
 
+# States named like the universal `present?` / `blank?` members.
+enum SmBadgeState
+  Present,
+  Blank
+end
+
+class SmBadge < Model
+  enum_field(:status, SmBadgeState)
+  state_machine(:status) do
+    initial(SmBadgeState.Present)
+    event(:wipe) do
+      transition(from: SmBadgeState.Present, to: SmBadgeState.Blank)
+    end
+  end
+end
+
+class SmPlainRecord < Model
+end
+
 def new_order(state, total)
   order = SmOrder.new()
   order.status = state
@@ -90,6 +109,27 @@ def define_machine_with_foreign_state
 end
 
 describe("state machine") do
+  describe("members every record answers") do
+    test("a record without a machine is present and not nil") do
+      record = SmPlainRecord.new({"title": "x"})
+      assert_eq([record.nil?, record.blank?, record.present?], [false, false, true])
+      assert_eq(record.unset_column, nil)
+    end
+
+    test("a record with a machine answers them too") do
+      order = new_order(OrderState.Paid, 5)
+      assert_eq([order.nil?, order.blank?, order.present?], [false, false, true])
+    end
+
+    test("a state of that name answers instead") do
+      badge = SmBadge.new()
+      badge.status = SmBadgeState.Present
+      assert_eq([badge.present?, badge.blank?, badge.nil?], [true, false, false])
+      badge.wipe
+      assert_eq([badge.present?, badge.blank?, badge.nil?], [false, true, false])
+    end
+  end
+
   describe("predicates") do
     test("the current state's predicate is true, the others false") do
       order = new_order(OrderState.Pending, 10)

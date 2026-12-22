@@ -6,6 +6,8 @@ class Article < Model
   scope("published", fn() { this.where("status = @s", {"s": "published"}) })
   scope("recent", fn() { this.order("created_at", "desc").limit(10) })
   scope("identity", fn() { this })
+  scope("first_few", fn(count) { this.limit(count) })
+  scope("published_few", fn(count) { this.published.first_few(count) })
 end
 
 describe("scope (class-body DSL)") do
@@ -37,6 +39,13 @@ describe("scope (class-body DSL)") do
         "^FOR doc IN articles FILTER \\(doc.x == @x__eq_1\\) AND \\(doc.status == @s\\) RETURN doc")
       assert_match(Article.published.where({"x": 1}).to_query,
         "^FOR doc IN articles FILTER \\(doc.status == @s\\) AND \\(doc.x == @x__eq_1\\) RETURN doc")
+    end
+
+    test("a scope can call other scopes, with its own argument") do
+      expected = "FOR doc IN articles FILTER doc.status == @s LIMIT"
+
+      assert_match(Article.published_few(3).to_query, "^" + expected + " 3 RETURN doc")
+      assert_match(Article.published_few(7).to_query, "^" + expected + " 7 RETURN doc")
     end
 
     test("an undeclared scope name raises") do

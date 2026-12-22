@@ -105,24 +105,17 @@ pub(crate) fn bind_scope_to_receiver(receiver: Value, scope: Value) -> Value {
                 name,
                 arity,
                 move |args: &[Value]| -> Result<Value, String> {
-                    let mut vm = crate::vm::Vm::new();
-                    if let Some(worker_globals) =
-                        crate::template::vm_template::copy_worker_globals()
-                    {
-                        vm.globals = worker_globals.into();
-                    } else {
-                        let interp = Interpreter::new();
-                        for (k, v) in interp.environment.borrow().get_all_bindings() {
-                            vm.globals.insert(k, v);
-                        }
-                    }
+                    // A pooled VM: building one copied every global of the
+                    // worker, on each scope call.
                     let argc = args.len().min(usize::from(closure.proto.arity));
-                    vm.push(receiver.clone());
-                    for arg in &args[..argc] {
-                        vm.push(arg.clone());
-                    }
-                    vm.run_to_completion(|vm| vm.push_method_frame(closure.clone(), argc, None))
-                        .map_err(|e| e.to_string())
+                    crate::vm::ambient::with_vm(|vm| {
+                        vm.push(receiver.clone());
+                        for arg in &args[..argc] {
+                            vm.push(arg.clone());
+                        }
+                        vm.run_to_completion(|vm| vm.push_method_frame(closure.clone(), argc, None))
+                    })
+                    .map_err(|e| e.to_string())
                 },
             ))
         }
@@ -793,10 +786,7 @@ impl Interpreter {
                 inst_ref.class.is_model_subclass()
                     && !inst_ref.fields.contains_key(name)
                     && inst_ref.class.find_vm_method(name).is_none()
-                    && !crate::interpreter::builtins::model::state_machine::machines_for(
-                        &inst_ref.class.name,
-                    )
-                    .is_empty()
+                    && inst_ref.class.model_has_state_machines()
             };
             if dispatch {
                 if let Some(result) = self.sm_dispatch_on_instance(&inst, name, span)? {

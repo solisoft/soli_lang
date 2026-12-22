@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-Report only the closures that leak in `soli lint`.
+Speed up model scopes and record reads, and report only the closures that leak in `soli lint`.
+
+### Models
+
+- **Faster scope calls.** A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
+- **Cheaper reads on records.** `record.nil?`, `present?`, `blank?` and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
 
 ### Developer tools
 

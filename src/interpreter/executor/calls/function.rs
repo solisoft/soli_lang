@@ -926,13 +926,10 @@ impl Interpreter {
         use crate::interpreter::builtins::model::state_machine as sm;
 
         let class = inst.borrow().class.clone();
-        if !class.is_model_subclass() {
+        if !class.is_model_subclass() || !class.model_has_state_machines() {
             return Ok(None);
         }
         let machines = sm::machines_for(&class.name);
-        if machines.is_empty() {
-            return Ok(None);
-        }
         // A real user-defined method of the same name always wins.
         if class.find_vm_method(name).is_some() {
             return Ok(None);
@@ -1083,19 +1080,18 @@ impl Interpreter {
         let closure = match closure {
             Value::Function(f) => f,
             Value::VmClosure(vm_closure) => {
-                let mut vm = crate::vm::Vm::new();
-                if let Some(globals) = self.vm_globals.clone() {
-                    vm.globals = (*globals).clone().into();
-                } else if let Some(worker_globals) =
-                    crate::template::vm_template::copy_worker_globals()
-                {
-                    vm.globals = worker_globals.into();
-                } else {
-                    for (name, value) in self.global_env().borrow().get_all_bindings() {
-                        vm.globals.insert(name, value);
-                    }
+                let run =
+                    |vm: &mut crate::vm::Vm| vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
+                // The pooled VM has a worker's globals; outside a worker the
+                // hook reads the script's own.
+                if self.vm_globals.is_some() || crate::template::vm_template::has_worker_globals() {
+                    return self.on_vm(run);
                 }
-                return vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
+                let mut vm = crate::vm::Vm::new();
+                for (name, value) in self.global_env().borrow().get_all_bindings() {
+                    vm.globals.insert(name, value);
+                }
+                return run(&mut vm);
             }
             other => {
                 return Err(RuntimeError::type_error(
