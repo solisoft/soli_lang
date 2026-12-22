@@ -50,8 +50,20 @@ pub fn max_inflight_body_bytes() -> usize {
         soli_platform::env::var("SOLI_MAX_INFLIGHT_BODY_BYTES")
             .ok()
             .and_then(|s| parse_body_limit_env(Some(s.as_str())))
-            .unwrap_or_else(|| get_max_body_size().saturating_mul(DEFAULT_INFLIGHT_MULTIPLE))
+            .unwrap_or_else(|| {
+                get_max_body_size()
+                    .saturating_mul(DEFAULT_INFLIGHT_MULTIPLE)
+                    .max(one_request_bytes())
+            })
     })
+}
+
+/// The most one request may need at once: a body at the wire cap and, when the
+/// operator set `SOLI_MAX_INFLATED_BODY_SIZE`, the decoded copy beside it. The
+/// default budgets are never below it, or a size the operator allowed by name
+/// could never be accepted.
+fn one_request_bytes() -> usize {
+    get_max_body_size().saturating_add(configured_max_inflated_body_size().unwrap_or(0))
 }
 
 /// Bytes currently reserved. Exposed for tests and diagnostics.
@@ -83,7 +95,7 @@ type PerIpShard = std::sync::Mutex<std::collections::HashMap<std::net::IpAddr, u
 ///
 /// `SOLI_BODY_BUDGET_PER_IP_BYTES` overrides; `0` disables the per-client cap
 /// (the aggregate budget still applies). The default is a quarter of the
-/// aggregate budget, never less than one maximum-size body (a smaller share
+/// aggregate budget, never less than one maximum-size request (a smaller share
 /// would 503 every upload near the per-request cap) and never more than the
 /// aggregate itself. With the aggregate budget disabled the default is `0` too.
 pub fn max_body_budget_per_ip() -> usize {
@@ -95,7 +107,7 @@ pub fn max_body_budget_per_ip() -> usize {
             .unwrap_or_else(|| {
                 let global = max_inflight_body_bytes();
                 let share = global / DEFAULT_PER_IP_DIVISOR;
-                let one_body = get_max_body_size();
+                let one_body = one_request_bytes();
                 // Not `clamp`: that panics when the floor (one body) exceeds
                 // the ceiling (the whole budget), which an operator may set.
                 if share >= one_body {
@@ -287,6 +299,30 @@ impl BodyReservation {
         self.grow_within(total, max_inflight_body_bytes(), max_body_budget_per_ip())
     }
 
+    /// Give back what is held past `total` bytes: a buffer the reservation
+    /// covered is gone (the compressed body, once it is decoded).
+    pub fn shrink_to(&mut self, total: usize) {
+        let Some(extra) = self.held.checked_sub(total).filter(|extra| *extra > 0) else {
+            return;
+        };
+        if self.global {
+            INFLIGHT_BYTES.fetch_sub(extra, Ordering::AcqRel);
+        }
+        if let Some(key) = self.client {
+            release_client(key, extra);
+        }
+        self.held = total;
+    }
+
+    /// Whether `total` bytes could be held by one request with nobody else on
+    /// the server. A refusal below this is a matter of waiting; above it, the
+    /// body is simply too large.
+    pub fn could_ever_hold(total: usize) -> bool {
+        [max_inflight_body_bytes(), max_body_budget_per_ip()]
+            .iter()
+            .all(|cap| *cap == 0 || total <= *cap)
+    }
+
     /// [`try_grow_to`](Self::try_grow_to) against explicit ceilings, so tests
     /// can exercise a refusal without filling the process-wide budget.
     fn grow_within(&mut self, total: usize, global_cap: usize, per_ip_cap: usize) -> bool {
@@ -331,14 +367,23 @@ impl Drop for BodyReservation {
 /// `MAX_BODY_SIZE` bounds the bytes on the wire; a gzip body expands — a
 /// 0.8 MB export is 25 MB of JSON — so the decoded size needs its own cap, or
 /// a small hostile body inflates without limit. `SOLI_MAX_INFLATED_BODY_SIZE`
-/// (bytes); by default ten times `MAX_BODY_SIZE`.
+/// (bytes); by default ten times `MAX_BODY_SIZE`, and no more than one client's
+/// share of the in-flight budget, which the decoded bytes are charged to.
 pub fn get_max_inflated_body_size() -> usize {
+    configured_max_inflated_body_size().unwrap_or_else(|| {
+        [max_inflight_body_bytes(), max_body_budget_per_ip()]
+            .into_iter()
+            .filter(|cap| *cap > 0)
+            .fold(get_max_body_size().saturating_mul(10), usize::min)
+    })
+}
+
+fn configured_max_inflated_body_size() -> Option<usize> {
     parse_body_limit_env(
         soli_platform::env::var("SOLI_MAX_INFLATED_BODY_SIZE")
             .ok()
             .as_deref(),
     )
-    .unwrap_or_else(|| get_max_body_size().saturating_mul(10))
 }
 
 /// Parse a `SOLI_MAX_BODY_SIZE` value. Returns `Some(bytes)` for a clean
