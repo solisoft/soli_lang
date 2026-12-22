@@ -459,7 +459,7 @@ async fn trigger_deploy(server: &ServerConfig, api_key: &str) -> DeployResult {
 
     let app_name = extract_app_name(&server.folder);
 
-    match trigger_proxy_deploy(&server.proxy_url, api_key, &app_name) {
+    match trigger_proxy_deploy(&server.proxy_url, api_key, &app_name).await {
         Ok(slot) => {
             println!("[{}] Deploy started on slot {} ✓", server.name, slot);
             DeployResult {
@@ -576,7 +576,11 @@ fn extract_app_name(folder: &str) -> String {
         .to_string()
 }
 
-fn trigger_proxy_deploy(proxy_url: &str, api_key: &str, app_name: &str) -> Result<String, String> {
+async fn trigger_proxy_deploy(
+    proxy_url: &str,
+    api_key: &str,
+    app_name: &str,
+) -> Result<String, String> {
     let url = format!(
         "{}/api/v1/apps/{}/deploy",
         proxy_url.trim_end_matches('/'),
@@ -588,7 +592,7 @@ fn trigger_proxy_deploy(proxy_url: &str, api_key: &str, app_name: &str) -> Resul
     // SEC-042a: same TLS-1.2 floor as the shared runtime clients in
     // `http_class.rs`. `proxy_url` is operator-configured and reaches
     // out over HTTPS in real deployments.
-    let client = reqwest::blocking::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .build()
@@ -598,10 +602,11 @@ fn trigger_proxy_deploy(proxy_url: &str, api_key: &str, app_name: &str) -> Resul
         .post(&url)
         .header("X-Api-Key", api_key)
         .send()
+        .await
         .map_err(|e| format!("Deploy request failed: {}", e))?;
 
     let status = response.status();
-    let body = response.text().unwrap_or_default();
+    let body = response.text().await.unwrap_or_default();
 
     if !status.is_success() {
         return Err(format!("Deploy API returned {}: {}", status, body));
