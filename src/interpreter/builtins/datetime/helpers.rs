@@ -32,11 +32,13 @@ pub fn is_datetime_frozen() -> bool {
 
 /// Get current Unix timestamp (UTC), or the frozen value when set.
 pub fn datetime_now() -> i64 {
+    soli_ctx::render_reads::note_outside();
     FROZEN_NOW.with(|frozen| frozen.borrow().unwrap_or_else(|| Utc::now().timestamp()))
 }
 
 /// The instant `DateTime.now` answers: the frozen second, or the clock.
 pub fn utc_now() -> chrono::DateTime<Utc> {
+    soli_ctx::render_reads::note_outside();
     FROZEN_NOW
         .with(|frozen| *frozen.borrow())
         .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))

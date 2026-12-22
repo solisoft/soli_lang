@@ -429,7 +429,7 @@ impl Drop for InFlight {
 /// Three things happen around the handler and none of them is routing: the
 /// drain check, choosing which application serves this `Host`, and CORS.
 async fn dispatch(
-    req: Request<Incoming>,
+    mut req: Request<Incoming>,
     router: &vhost::Router<TenantRuntime>,
     peer_addr: SocketAddr,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
@@ -444,14 +444,18 @@ async fn dispatch(
             .body(full(Bytes::from("Server shutting down")))
             .unwrap());
     }
+    if req.version() == hyper::Version::HTTP_2 {
+        let authority = req.uri().authority().cloned();
+        http2_headers_as_http1(req.headers_mut(), authority.as_ref());
+    }
     // Operator and probe paths never belong in a search index: stamped
     // `X-Robots-Tag` below, on every answer — the page, its 401/404 and the
     // probes alike (`stamp_noindex`).
     let noindex = is_noindex_path(req.uri().path());
-    // Which application serves this. `Host` first, and
-    // the URI authority behind it: an HTTP/2 request
-    // carries `:authority` instead, which hyper leaves
-    // in the URI rather than synthesising a header.
+    // Which application serves this. `Host` first (an
+    // HTTP/2 request has one from its `:authority`, just
+    // above), and the URI authority behind it, for an
+    // HTTP/1 request in absolute form.
     let host = req
         .headers()
         .get(hyper::header::HOST)
@@ -528,6 +532,36 @@ async fn dispatch(
     }
 }
 
+/// Two headers HTTP/2 spells its own way, put as the rest of the server reads
+/// them: `Host`, which a client sends as `:authority` and hyper leaves in the
+/// URI, and `Cookie`, which a client may split into one field per cookie
+/// (RFC 9113 §8.2.3 has the server join them with `; `). Without this the
+/// CSRF check had no host to compare an `Origin` to, and only the first cookie
+/// existed: no session, and every POST a 403.
+fn http2_headers_as_http1(
+    headers: &mut hyper::HeaderMap,
+    authority: Option<&hyper::http::uri::Authority>,
+) {
+    use hyper::header::{HeaderValue, COOKIE, HOST};
+    if !headers.contains_key(HOST) {
+        // An authority is a valid header value; one that is not adds nothing.
+        if let Some(host) = authority.and_then(|a| HeaderValue::from_str(a.as_str()).ok()) {
+            headers.insert(HOST, host);
+        }
+    }
+    let mut cookies = headers.get_all(COOKIE).iter();
+    if cookies.next().is_some() && cookies.next().is_some() {
+        let fields: Vec<&[u8]> = headers
+            .get_all(COOKIE)
+            .iter()
+            .map(HeaderValue::as_bytes)
+            .collect();
+        if let Ok(joined) = HeaderValue::from_bytes(&fields.join(&b"; "[..])) {
+            headers.insert(COOKIE, joined);
+        }
+    }
+}
+
 /// The framework's own operator pages (`/__soli/…`: jobs, errors, slow
 /// queries, mailers, mobile…) and probes (`/_health`, `/_ready`, `/_metrics`,
 /// `/up`). They answer before the application, so the application cannot
@@ -545,6 +579,37 @@ fn stamp_noindex(response: &mut Response<ResponseBody>) {
         .headers_mut()
         .entry("x-robots-tag")
         .or_insert(hyper::header::HeaderValue::from_static("noindex, nofollow"));
+}
+
+#[cfg(test)]
+mod http2_tests {
+    use super::http2_headers_as_http1;
+    use hyper::header::{HeaderValue, COOKIE, HOST};
+    use hyper::http::uri::Authority;
+
+    #[test]
+    fn the_authority_is_the_host_and_split_cookies_are_joined() {
+        let authority = Authority::from_static("app.example:8443");
+        let mut headers = hyper::HeaderMap::new();
+        for cookie in ["a=1", "session_id=x; b=2", "c=3"] {
+            headers.append(COOKIE, HeaderValue::from_static(cookie));
+        }
+        http2_headers_as_http1(&mut headers, Some(&authority));
+        assert_eq!(headers[HOST], "app.example:8443");
+        let cookies: Vec<_> = headers.get_all(COOKIE).iter().collect();
+        assert_eq!(cookies, ["a=1; session_id=x; b=2; c=3"]);
+
+        // What is there already stays as it is.
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert(HOST, HeaderValue::from_static("other.example"));
+        headers.insert(COOKIE, HeaderValue::from_static("a=1"));
+        http2_headers_as_http1(&mut headers, Some(&authority));
+        assert_eq!(headers[HOST], "other.example");
+        assert_eq!(headers[COOKIE], "a=1");
+        let mut headers = hyper::HeaderMap::new();
+        http2_headers_as_http1(&mut headers, None);
+        assert!(headers.is_empty());
+    }
 }
 
 #[cfg(test)]

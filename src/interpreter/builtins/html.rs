@@ -144,11 +144,11 @@ pub fn html_numeric_entities(s: &str) -> String {
     out
 }
 
-/// Unescape HTML entities back to characters.
+/// Unescape HTML entities back to characters, one level: `&amp;lt;` is the text
+/// `&lt;`, not a `<`.
 pub fn html_unescape(s: &str) -> String {
     let mut result = s.to_string();
     let replacements = [
-        ("&amp;", "&"),
         ("&lt;", "<"),
         ("&gt;", ">"),
         ("&quot;", "\""),
@@ -156,6 +156,8 @@ pub fn html_unescape(s: &str) -> String {
         ("&#x27;", "'"),
         ("&apos;", "'"),
         ("&nbsp;", " "),
+        // Last: the `&` it leaves must not start another entity.
+        ("&amp;", "&"),
     ];
     for (from, to) in replacements {
         result = result.replace(from, to);

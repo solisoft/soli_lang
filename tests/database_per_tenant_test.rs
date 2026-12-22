@@ -160,6 +160,34 @@ check("none again", current_tenant(), nil)
     assert_eq!(posts_in_main, 0, "no tenant data in the main database");
 }
 
+/// A tenant database has no checkpointer thread, and the hook that wakes one
+/// had replaced SQLite's automatic checkpoint: its WAL grew with every write.
+#[test]
+fn a_tenant_database_is_checkpointed() -> Result<(), Box<dyn std::error::Error>> {
+    let _lock = registry_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir()?;
+    set_registry_for_tests(registry(dir.path()));
+    solilang::db::tenancy::clear();
+    let result = run(&format!(
+        "{MODELS}\n{}",
+        r##"
+body = "x" * 3000
+with_tenant("busy") do
+  6000.times { |i| Post.create({"body": body}) }
+end
+"##
+    ));
+    clear_registry_override();
+    solilang::db::tenancy::clear();
+    result?;
+    // The pool is still open: closing it would checkpoint.
+    let wal = std::fs::metadata(dir.path().join("sites/busy.sqlite3-wal"))?.len();
+    assert!(wal < 20_000_000, "a WAL of {wal} bytes");
+    Ok(())
+}
+
 #[test]
 fn with_tenant_puts_the_tenant_back_when_the_block_raises() {
     let _lock = registry_test_lock()

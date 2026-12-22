@@ -45,6 +45,14 @@ fn disassemble_chunk(chunk: &Chunk, out: &mut String) {
 
 fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
     match op {
+        Op::ConstantWide(idx) => {
+            let val = chunk.wide_constants.get(*idx as usize);
+            out.push_str(&format!(
+                "CONSTANT_WIDE {:>5}  ; {}",
+                idx,
+                format_constant(val)
+            ));
+        }
         Op::Constant(idx) => {
             let val = chunk.constants.get(*idx as usize);
             out.push_str(&format!("CONSTANT {:>5} ({})", idx, format_constant(val)));
@@ -289,6 +297,11 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::TemplatePartial => out.push_str("TEMPLATE_PARTIAL"),
         Op::TemplateContentFor => out.push_str("TEMPLATE_CONTENT_FOR"),
         Op::TemplateYield => out.push_str("TEMPLATE_YIELD"),
+        Op::TemplateSlotsStart => out.push_str("TEMPLATE_SLOTS_START"),
+        Op::TemplateSlotsEnd => out.push_str("TEMPLATE_SLOTS_END"),
+        Op::TemplateUnwind(captures, slots) => {
+            out.push_str(&format!("TEMPLATE_UNWIND {:>5} {:>5}", captures, slots))
+        }
         Op::TemplateYieldNamed => out.push_str("TEMPLATE_YIELD_NAMED"),
         Op::TemplateWriteConst(idx) => {
             let text = constant_string(chunk, *idx);

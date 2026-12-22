@@ -321,7 +321,22 @@ fn end_transaction(verb: &str) -> Option<Result<(), String>> {
     })?;
     let name = outer?;
     Some(super::registry::with_connection(&name, || {
-        exec(verb, verb, &[]).map(|_| ())
+        if verb != "COMMIT" {
+            return exec(verb, verb, &[]).map(|_| ());
+        }
+        let Err(error) = exec(verb, super::sql::PG_COMMIT, &[]) else {
+            return Ok(());
+        };
+        // The request goes on with this connection: out of the transaction.
+        let rolled_back = exec("ROLLBACK", "ROLLBACK", &[]);
+        // The driver hands over the server's message, not its SQLSTATE.
+        if error.contains("current transaction is aborted") {
+            return Err(match rolled_back {
+                Ok(_) => super::sql::PG_ABORTED.to_string(),
+                Err(e) => format!("{}, rollback failed: {e}", super::sql::PG_ABORTED),
+            });
+        }
+        Err(error)
     }))
 }
 

@@ -7418,6 +7418,8 @@ fn tree_walker_and_vm_agree() {
         // refused `deep_recursion` too.
         let tw = if cfg!(debug_assertions) && *name == "deep_recursion" {
             "<non-success>".to_string()
+        } else if cfg!(debug_assertions) {
+            run(source, idx, false).replace("(256 frames)", "(32 frames)")
         } else {
             run(source, idx, false)
         };

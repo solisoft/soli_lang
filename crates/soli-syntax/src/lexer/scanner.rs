@@ -506,7 +506,9 @@ impl<'a> Scanner<'a> {
                     }
                 }
                 Some('{') => {
-                    if has_interpolation {
+                    // Only in the code of an interpolation: in the text after
+                    // one, a brace is a character like any other.
+                    if paren_depth > 0 {
                         paren_depth += 1;
                     }
                     self.advance();
@@ -544,73 +546,58 @@ impl<'a> Scanner<'a> {
     /// Copy a string literal met inside the code of an interpolation, from its
     /// opening `quote` (at the cursor) to its closing one, into `out` exactly
     /// as written: escapes stay escapes and its own `#{…}` are copied whole, so
-    /// the expression's parser lexes it as the author wrote it.
+    /// the expression's parser lexes it as the author wrote it. The nesting is
+    /// kept in a list rather than on the stack: how deep it goes is the
+    /// source's to choose.
     fn copy_nested_string(&mut self, quote: char, out: &mut String) -> Result<(), LexerError> {
+        /// What the cursor is in.
+        enum In {
+            /// The text of a string, up to this quote.
+            Text(char),
+            /// The code of a `#{…}`, with this many braces open.
+            Code(usize),
+        }
+
         self.advance();
         out.push(quote);
-        loop {
-            match self.peek() {
+        let mut open = vec![In::Text(quote)];
+        while let Some(inside) = open.last_mut() {
+            let c = match self.peek() {
                 None | Some('\n') => {
                     return Err(LexerError::unterminated_string(self.current_span()));
                 }
-                Some('\\') => {
-                    self.advance();
-                    out.push('\\');
-                    if let Some(c) = self.peek() {
-                        if c != '\n' {
-                            self.advance();
-                            out.push(c);
-                        }
+                Some(c) => c,
+            };
+            self.advance();
+            out.push(c);
+            match inside {
+                In::Text(_) if c == '\\' => {
+                    if let Some(escaped) = self.peek().filter(|&c| c != '\n') {
+                        self.advance();
+                        out.push(escaped);
                     }
                 }
-                Some(c) if c == quote => {
-                    self.advance();
-                    out.push(c);
-                    return Ok(());
+                In::Text(quote) if c == *quote => {
+                    open.pop();
                 }
-                Some('#') if self.peek_next() == Some('{') => {
-                    self.advance();
-                    self.advance();
-                    out.push_str("#{");
-                    self.copy_interpolation_body(out)?;
-                }
-                Some(c) => {
-                    self.advance();
-                    out.push(c);
-                }
-            }
-        }
-    }
-
-    /// The code of a `#{…}` inside a nested string, after its `#{`, through
-    /// the matching `}`: braces counted, strings in it copied whole.
-    fn copy_interpolation_body(&mut self, out: &mut String) -> Result<(), LexerError> {
-        let mut depth = 1usize;
-        loop {
-            match self.peek() {
-                None | Some('\n') => {
-                    return Err(LexerError::unterminated_string(self.current_span()));
-                }
-                Some(q @ ('"' | '\'')) => self.copy_nested_string(q, out)?,
-                Some('{') => {
-                    depth += 1;
+                In::Text(_) if c == '#' && self.peek() == Some('{') => {
                     self.advance();
                     out.push('{');
+                    open.push(In::Code(1));
                 }
-                Some('}') => {
-                    depth -= 1;
-                    self.advance();
-                    out.push('}');
-                    if depth == 0 {
-                        return Ok(());
+                In::Text(_) => {}
+                In::Code(_) if matches!(c, '"' | '\'') => open.push(In::Text(c)),
+                In::Code(braces) if c == '{' => *braces += 1,
+                In::Code(braces) if c == '}' => {
+                    *braces -= 1;
+                    if *braces == 0 {
+                        open.pop();
                     }
                 }
-                Some(c) => {
-                    self.advance();
-                    out.push(c);
-                }
+                In::Code(_) => {}
             }
         }
+        Ok(())
     }
 
     /// Scan a backtick command substitution: `command`
@@ -768,6 +755,12 @@ impl<'a> Scanner<'a> {
                     self.advance();
                     break;
                 }
+                Some('\n') => {
+                    value.push('\n');
+                    self.advance();
+                    self.line += 1;
+                    self.column = 1;
+                }
                 Some(c) => {
                     value.push(c);
                     self.advance();
@@ -809,6 +802,10 @@ impl<'a> Scanner<'a> {
                         elements.push(std::mem::take(&mut current_element));
                     }
                     self.advance();
+                    if c == '\n' {
+                        self.line += 1;
+                        self.column = 1;
+                    }
                 }
                 Some(c) => {
                     current_element.push(c);
@@ -853,6 +850,10 @@ impl<'a> Scanner<'a> {
                         elements.push(std::mem::take(&mut current_element));
                     }
                     self.advance();
+                    if c == '\n' {
+                        self.line += 1;
+                        self.column = 1;
+                    }
                 }
                 Some(c) => {
                     current_element.push(c);
@@ -1817,5 +1818,24 @@ mod tests {
                 .count();
             assert_eq!(strings, 1, "{src}: {tokens:?}");
         }
+    }
+
+    /// Every token after a literal over several lines says its own line.
+    #[test]
+    fn a_literal_over_lines_counts_them() -> Result<(), LexerError> {
+        for literal in ["%w[a\nb\nc]", "%i[a\nb\nc]", "%n[1\n2\n3]", "r\"a\nb\nc\""] {
+            let tokens = Scanner::new(&format!("x = {literal}\nafter")).scan_tokens()?;
+            let after = tokens
+                .iter()
+                .find(|t| matches!(&t.kind, TokenKind::Identifier(name) if name == "after"));
+            assert_eq!(after.map(|t| t.span.line), Some(4), "{literal}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn strings_nested_without_end_are_scanned() {
+        let source = "\"#{".repeat(100_000);
+        assert!(Scanner::new(&source).scan_tokens().is_err());
     }
 }

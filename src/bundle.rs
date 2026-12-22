@@ -192,7 +192,7 @@ const BUNDLE_EXTENSIONS: &[&str] = &[
 const BUNDLE_SPECIAL_FILES: &[&str] = &["soli.toml", ".solivrc"];
 
 /// Root directories a bundle never carries (see `collect_entries`).
-const BUNDLE_EXCLUDED_ROOT_DIRS: &[&str] = &[
+pub const BUNDLE_EXCLUDED_ROOT_DIRS: &[&str] = &[
     "sessions", "tmp", "log", "logs", "coverage", "storage", "uploads",
 ];
 
@@ -200,7 +200,7 @@ const BUNDLE_EXCLUDED_ROOT_DIRS: &[&str] = &[
 /// hidden `.env` (already skipped), cloud service-account and credential
 /// documents, deploy configuration, private keys. A bundle is distributed;
 /// the secrets of the machine it was built on stay there.
-fn is_secret_bearing_name(name: &str) -> bool {
+pub fn is_secret_bearing_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let stem = lower
         .rsplit_once('.')

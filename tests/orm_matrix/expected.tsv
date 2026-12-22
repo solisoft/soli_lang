@@ -232,9 +232,8 @@ where in mixed	solidb,sqlite,d1	["f1"]	a number and its text: equal on Postgres 
 where in mixed	postgres,mysql	["f1", "f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
 where or	*	["f1", "f3"]
 where gt missing field	*	[]
-where gt number on text	solidb	["f1", "f2", "f3"]	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
-where gt number on text	sqlite,d1,mysql	[]	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
-where gt number on text	postgres	!postgres query: invalid input syntax for type double precision: "Ab"	a number against text: ordered by type on SoliDB, no match, or a cast error on Postgres
+where gt number on text	solidb	["f1", "f2", "f3"]	a number against text: ordered by type on SoliDB, no match elsewhere
+where gt number on text	sql	[]	a number against text: ordered by type on SoliDB, no match elsewhere
 where gt text on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)
 where gt text on number	postgres,mysql	["f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
 where str on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)

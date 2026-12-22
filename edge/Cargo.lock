@@ -4337,6 +4337,7 @@ dependencies = [
 name = "soli-fmt"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "soli-syntax",
 ]
 
@@ -4438,6 +4439,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "web-time",
+ "weezl 0.2.1",
 ]
 
 [[package]]

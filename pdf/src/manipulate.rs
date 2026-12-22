@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId};
 
 use crate::error::{PdfError, Result};
+use crate::graph;
 
 /// Attributes a page may inherit from an ancestor `/Pages` node. We inline them
 /// before merging so a merged page keeps its size/resources once its original
@@ -28,25 +29,14 @@ fn is_type(obj: &Object, name: &[u8]) -> bool {
 fn inline_inherited(doc: &mut Document) {
     let page_ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
     for pid in page_ids {
-        let mut to_set: Vec<(Vec<u8>, Object)> = Vec::new();
-        for key in INHERITABLE {
-            let page = doc.get_object(pid).ok().and_then(|o| o.as_dict().ok());
-            let Some(page) = page else { continue };
-            if page.get(key).is_ok() {
-                continue;
-            }
-            let mut cur = page.get(b"Parent").ok().and_then(|o| o.as_reference().ok());
-            while let Some(parent) = cur {
-                let Some(pd) = doc.get_object(parent).ok().and_then(|o| o.as_dict().ok()) else {
-                    break;
-                };
-                if let Ok(v) = pd.get(key) {
-                    to_set.push((key.to_vec(), v.clone()));
-                    break;
-                }
-                cur = pd.get(b"Parent").ok().and_then(|o| o.as_reference().ok());
-            }
-        }
+        let Ok(page) = doc.get_dictionary(pid) else {
+            continue;
+        };
+        let to_set: Vec<(&[u8], Object)> = INHERITABLE
+            .into_iter()
+            .filter(|key| page.get(key).is_err())
+            .filter_map(|key| Some((key, graph::inherited(doc, page, key)?.clone())))
+            .collect();
         if let Ok(d) = doc.get_object_mut(pid).and_then(Object::as_dict_mut) {
             for (k, v) in to_set {
                 d.set(k, v);
@@ -65,8 +55,7 @@ pub fn merge(pdfs: &[Vec<u8>]) -> Result<Vec<u8>> {
     let mut merged = Document::with_version("1.7");
 
     for bytes in pdfs {
-        let mut d = Document::load_mem(bytes)
-            .map_err(|e| PdfError::Backend(format!("merge: could not parse a PDF: {e}")))?;
+        let mut d = graph::load(bytes, "merge")?;
         d.renumber_objects_with(max_id);
         max_id = d.max_id + 1;
         inline_inherited(&mut d);
@@ -123,9 +112,9 @@ pub fn merge(pdfs: &[Vec<u8>]) -> Result<Vec<u8>> {
 /// Keep only the pages in `keep` (1-based), dropping the rest. Out-of-range and
 /// duplicate page numbers are ignored; kept pages stay in their original order.
 pub fn select_pages(pdf: &[u8], keep: &[u32]) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("pages: could not parse the PDF: {e}")))?;
-    let total = doc.get_pages().len() as u32;
+    let mut doc = graph::load(pdf, "pages")?;
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let total = pages.len() as u32;
     let keepset: BTreeSet<u32> = keep
         .iter()
         .copied()
@@ -137,6 +126,7 @@ pub fn select_pages(pdf: &[u8], keep: &[u32]) -> Result<Vec<u8>> {
         ));
     }
     let to_delete: Vec<u32> = (1..=total).filter(|n| !keepset.contains(n)).collect();
+    graph::cut_parent_loops(&mut doc, &pages);
     doc.delete_pages(&to_delete);
     doc.prune_objects();
 
@@ -192,8 +182,7 @@ fn escape_pdf(s: &str) -> String {
 
 /// Stamp `opts.text` onto the selected pages.
 pub fn stamp(pdf: &[u8], opts: &StampOptions) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("stamp: could not parse the PDF: {e}")))?;
+    let mut doc = graph::load(pdf, "stamp")?;
 
     let font_id = doc.add_object(dictionary! {
         "Type" => Object::Name(b"Font".to_vec()),
@@ -211,8 +200,12 @@ pub fn stamp(pdf: &[u8], opts: &StampOptions) -> Result<Vec<u8>> {
     };
 
     let pages = doc.get_pages();
+    let selected: Option<BTreeSet<u32>> = opts
+        .pages
+        .as_ref()
+        .map(|pages| pages.iter().copied().collect());
     for (n, pid) in pages {
-        if let Some(sel) = &opts.pages {
+        if let Some(sel) = &selected {
             if !sel.contains(&n) {
                 continue;
             }

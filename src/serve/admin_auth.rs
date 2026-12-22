@@ -8,6 +8,10 @@
 //! `SOLI_ADMIN_PASSWORD` / `SOLI_ADMIN_TOKEN` unlock every page, so an operator
 //! configures one set instead of one per page. With nothing configured the page
 //! answers 404, so production does not advertise that it exists.
+//!
+//! `/__soli/mobile` asks for more in production: it takes uploads and serves
+//! install links nobody signs in for, so only its own `SOLI_MOBILE_*` turn it
+//! on. The shared set opens it once it is on.
 
 use base64::Engine;
 use hyper::{header::HeaderMap, Response, StatusCode};
@@ -42,10 +46,26 @@ fn env_nonempty(name: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Pages the shared `SOLI_ADMIN_*` open but do not turn on in production.
+fn needs_its_own_credentials(prefix: &str) -> bool {
+    prefix == "MOBILE"
+}
+
 /// `SOLI_<prefix>_*` plus the shared `SOLI_ADMIN_*`.
-fn configured(prefix: &str) -> Credentials {
+fn configured(prefix: &str, dev_mode: bool) -> Credentials {
+    configured_from(prefix, dev_mode, env_nonempty)
+}
+
+fn configured_from(
+    prefix: &str,
+    dev_mode: bool,
+    env_nonempty: impl Fn(&str) -> Option<String>,
+) -> Credentials {
     let mut creds = Credentials::default();
     for scope in [prefix, "ADMIN"] {
+        if scope == "ADMIN" && !dev_mode && needs_its_own_credentials(prefix) && creds.is_empty() {
+            break;
+        }
         if let (Some(user), Some(password)) = (
             env_nonempty(&format!("SOLI_{scope}_USER")),
             env_nonempty(&format!("SOLI_{scope}_PASSWORD")),
@@ -75,13 +95,38 @@ fn parse_bearer(headers: &HeaderMap) -> Option<String> {
     raw.strip_prefix("Bearer ").map(|s| s.trim().to_string())
 }
 
-/// Is any credential set for the page (its own or the shared `SOLI_ADMIN_*`)?
-pub(super) fn is_configured(prefix: &str) -> bool {
-    !configured(prefix).is_empty()
+/// Does the page exist here: under `--dev`, or in production with the
+/// credentials that turn it on?
+pub(super) fn is_on(prefix: &str, dev_mode: bool) -> bool {
+    dev_mode || !configured(prefix, dev_mode).is_empty()
 }
 
-/// Decide a request to the page whose variables are `SOLI_<prefix>_*`.
+/// Decide a request to the page whose variables are `SOLI_<prefix>_*`, and
+/// count credentials it refuses against the caller's address.
 pub(super) fn authorize(
+    headers: &HeaderMap,
+    dev_mode: bool,
+    peer_ip: std::net::IpAddr,
+    prefix: &str,
+) -> DashAuth {
+    let decision = decide(headers, dev_mode, peer_ip, prefix);
+    if matches!(decision, DashAuth::NeedAuth) {
+        record_refusal(headers, peer_ip);
+    }
+    decision
+}
+
+/// One refused request: a guess, when it presented credentials.
+pub(super) fn record_refusal(headers: &HeaderMap, peer_ip: std::net::IpAddr) {
+    if headers.contains_key(hyper::header::AUTHORIZATION) {
+        failures::record(super::pipeline::forwarded_client_ip(peer_ip, headers));
+    }
+}
+
+/// [`authorize`] without the count, for the overview: it asks the gate of
+/// every page about one request, and credentials that open one of them were
+/// counted as wrong guesses at the others.
+pub(super) fn decide(
     headers: &HeaderMap,
     dev_mode: bool,
     peer_ip: std::net::IpAddr,
@@ -94,24 +139,19 @@ pub(super) fn authorize(
     // Anyone else falls through to the credential check below, exactly as in
     // production.
     let dev_local = dev_mode
-        && super::dev_routes::is_trusted_dev_peer(peer_ip)
+        && super::dev_routes::is_local_dev_peer(peer_ip, headers)
         && super::dev_routes::is_local_dev_host_header(headers);
-    let creds = configured(prefix);
+    let creds = configured(prefix, dev_mode);
     // Guessing is bounded per address: past the limit, that address is
     // answered as if nothing matched until the window passes.
-    if !dev_local && failures::locked_out(peer_ip) {
+    if !dev_local && failures::locked_out(super::pipeline::forwarded_client_ip(peer_ip, headers)) {
         return if creds.is_empty() {
             DashAuth::Hidden
         } else {
             DashAuth::NeedAuth
         };
     }
-    let decision = authorize_with(headers, dev_local, &creds);
-    if matches!(decision, DashAuth::NeedAuth) && headers.contains_key(hyper::header::AUTHORIZATION)
-    {
-        failures::record(peer_ip);
-    }
-    decision
+    authorize_with(headers, dev_local, &creds)
 }
 
 /// Wrong credentials presented to the operator pages, per address.
@@ -119,9 +159,11 @@ pub(super) fn authorize(
 /// These pages (`/__soli/jobs`, `/errors`, `/slow_queries`…) took Basic or
 /// Bearer guesses at the server's full throughput. Twenty wrong ones in five
 /// minutes now close them to that address for the rest of the window. The
-/// address is the TCP peer: behind a proxy that is the proxy, which is why
-/// the limit is generous — it is there to make guessing pointless, not to
-/// punish a mistyped password.
+/// address is the client's own when the proxy in front is a trusted one
+/// (`enable_trust_proxy()`), and the TCP peer otherwise: behind a proxy the
+/// app does not trust, that is the proxy, and one visitor's guesses close the
+/// pages to every operator. Right credentials are refused too while it lasts —
+/// letting them through would tell a guesser which guess was right.
 mod failures {
     use std::collections::HashMap;
     use std::net::IpAddr;
@@ -362,12 +404,16 @@ mod tests {
         rebound.insert(hyper::header::HOST, "rebind.attacker.test".parse().unwrap());
 
         let dev_local = |headers: &HeaderMap, ip| {
-            super::super::dev_routes::is_trusted_dev_peer(ip)
+            super::super::dev_routes::is_local_dev_peer(ip, headers)
                 && super::super::dev_routes::is_local_dev_host_header(headers)
         };
         assert!(dev_local(&local, loopback));
         assert!(!dev_local(&local, lan));
         assert!(!dev_local(&rebound, loopback));
+        // A visitor relayed by a proxy on this machine, `Host` rewritten.
+        let mut relayed = local.clone();
+        relayed.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
+        assert!(!dev_local(&relayed, loopback));
 
         // Not local and nothing configured: hidden, as in production.
         assert_eq!(
@@ -472,11 +518,40 @@ mod tests {
 
     #[test]
     fn a_page_is_configured_by_its_own_variables() {
-        assert!(!is_configured("AUTHTESTNONE"));
-        assert!(with_token("AUTHTESTSET", || is_configured("AUTHTESTSET")));
+        assert!(!is_on("AUTHTESTNONE", false));
+        assert!(is_on("AUTHTESTNONE", true));
+        assert!(with_token("AUTHTESTSET", || is_on("AUTHTESTSET", false)));
         assert!(Credentials::default().is_empty());
         assert!(!token("t").is_empty());
         assert!(!basic("u", "p").is_empty());
+    }
+
+    /// Credentials set to read the errors also opened an upload endpoint and
+    /// the public install links.
+    #[test]
+    fn the_shared_credentials_open_the_mobile_page_but_do_not_turn_it_on() {
+        let creds = |page: &str, dev_mode: bool, set: &[&str]| {
+            configured_from(page, dev_mode, |name| {
+                set.contains(&name).then(|| name.to_lowercase())
+            })
+        };
+        let shared = ["SOLI_ADMIN_USER", "SOLI_ADMIN_PASSWORD", "SOLI_ADMIN_TOKEN"];
+        assert!(creds("MOBILE", false, &shared).is_empty());
+        // `--dev` and every other page: as before.
+        assert_eq!(creds("MOBILE", true, &shared).tokens.len(), 1);
+        assert_eq!(creds("ERRORS", false, &shared).tokens.len(), 1);
+        // Half a Basic pair is no credential.
+        let half = ["SOLI_MOBILE_USER", "SOLI_ADMIN_TOKEN"];
+        assert!(creds("MOBILE", false, &half).is_empty());
+
+        for own in [
+            &["SOLI_MOBILE_TOKEN"][..],
+            &["SOLI_MOBILE_USER", "SOLI_MOBILE_PASSWORD"],
+        ] {
+            let on = creds("MOBILE", false, &[own, &shared[..]].concat());
+            assert!(on.tokens.contains(&"soli_admin_token".to_string()));
+            assert_eq!(on.basic.len() + on.tokens.len(), 3);
+        }
     }
 
     #[test]
@@ -506,6 +581,33 @@ mod tests {
             asked(false, peer, "", good, "AUTHTESTNONE"),
             DashAuth::Hidden
         );
+    }
+
+    /// Behind a trusted proxy the address is the visitor's: one of them
+    /// guessing closed the pages to everyone the proxy serves.
+    #[test]
+    fn behind_a_trusted_proxy_only_the_guesser_is_closed_out() {
+        use crate::interpreter::builtins::trust_proxy::TRUST_PROXY_ENABLED;
+        let page = "AUTHTESTPROXY";
+        let from = |client: &str, token: &str| {
+            let mut headers = headers_with(token);
+            if let Ok(client) = client.parse() {
+                headers.insert("x-forwarded-for", client);
+            }
+            authorize(&headers, false, [10, 9, 8, 7].into(), page)
+        };
+        let tenant = crate::serve::tenant::register(std::env::temp_dir());
+        crate::serve::tenant::scoped(tenant, || {
+            TRUST_PROXY_ENABLED.write(|on| *on = true);
+            with_token(page, || {
+                for _ in 0..20 {
+                    assert_eq!(from("203.0.113.95", "Bearer no"), DashAuth::NeedAuth);
+                }
+                let good = "Bearer page-token";
+                assert_eq!(from("203.0.113.95", good), DashAuth::NeedAuth);
+                assert_eq!(from("203.0.113.96", good), DashAuth::Allow);
+            });
+        });
     }
 
     #[test]
@@ -559,7 +661,7 @@ mod tests {
             std::env::set_var("SOLI_AUTHTESTPAGE_TOKEN", "page-token");
             std::env::set_var("SOLI_AUTHTESTPAGE_USER", "u");
         }
-        let creds = configured("AUTHTESTPAGE");
+        let creds = configured("AUTHTESTPAGE", false);
         assert!(creds.tokens.contains(&"page-token".to_string()));
         // A user without a password is not a pair.
         assert!(!creds.basic.iter().any(|(u, _)| u == "u"));

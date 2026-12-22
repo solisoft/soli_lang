@@ -485,13 +485,21 @@ pub fn commit_transaction() -> Result<(), String> {
             tx.nest -= 1;
             return Ok(());
         }
-        let mut state = slot.take().expect("tx present");
+        let Some(mut state) = slot.take() else {
+            return Err("No active postgres transaction".to_string());
+        };
         TX_ACTIVE.set(false);
-        state
-            .conn
-            .batch_execute("COMMIT")
-            .map_err(|e| pg_error("postgres COMMIT", &e))?;
-        Ok(())
+        let Err(error) = state.conn.batch_execute(super::sql::PG_COMMIT) else {
+            return Ok(());
+        };
+        // Back to the pool out of the transaction, or not trusted.
+        if state.conn.batch_execute("ROLLBACK").is_err() {
+            state.conn.mark_suspect();
+        }
+        if error.code() == Some(&postgres::error::SqlState::IN_FAILED_SQL_TRANSACTION) {
+            return Err(super::sql::PG_ABORTED.to_string());
+        }
+        Err(pg_error("postgres COMMIT", &error))
     })
 }
 

@@ -75,13 +75,44 @@ struct Upload {
 /// the disk, because a client is not a thing to be trusted about sizes.
 const UPLOAD_CEILING: u64 = eui_proto::limits::DEFAULT_UPLOAD_BYTES;
 
-/// Where a session's uploads land: under the application, so the view can
+/// Where one socket's uploads land: under the application, so the view can
 /// name what it was given the way it names everything else, and under one
-/// directory per session so what the session leaves behind can go with it.
-fn upload_dir(session_id: &str) -> PathBuf {
-    crate::serve::tenant::app_root()
-        .join("tmp/eui-uploads")
-        .join(short_session(session_id))
+/// directory per socket so what it leaves behind can go with it.
+///
+/// Per socket, and not per cookie: two tabs of one person carry the same
+/// cookie and mint the same upload ids. In one directory between them they
+/// wrote over each other's files, and the first to close deleted the other's
+/// — an upload still arriving went on into a file with no name.
+struct Spool(String);
+
+impl Spool {
+    fn new(session_id: &str) -> Spool {
+        let socket = uuid::Uuid::new_v4().simple().to_string();
+        Spool(format!("{}-{socket}", short_session(session_id)))
+    }
+
+    /// In full, for this server to write to.
+    fn dir(&self) -> PathBuf {
+        crate::serve::tenant::app_root()
+            .join("tmp/eui-uploads")
+            .join(&self.0)
+    }
+
+    /// A file of it as a view names one: relative to the application root.
+    fn rel(&self, leaf: &str) -> String {
+        format!("tmp/eui-uploads/{}/{leaf}", self.0)
+    }
+
+    /// Delete it and what it holds.
+    fn remove(&self) {
+        let dir = self.dir();
+        if !dir.exists() {
+            return;
+        }
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            eprintln!("[EUI] could not delete {}: {e}", dir.display());
+        }
+    }
 }
 
 /// A session id reduced to something that is safe as a directory name and
@@ -478,6 +509,7 @@ pub fn upgrade(
         // that is the whole of what keeps a socket from writing files
         // nobody offered it.
         let mut uploads: std::collections::HashMap<u32, Upload> = std::collections::HashMap::new();
+        let spool = Spool::new(&session_id);
         // A frame read ahead while coalescing (below) and not taken: the
         // next one to handle, before anything more is read.
         let mut held: Option<Message> = None;
@@ -637,7 +669,7 @@ pub fn upgrade(
                     // there is no round trip between the pick and the
                     // first chunk in which to ask permission.
                     if e.event == eui_proto::EventKind::FilePick {
-                        if let Err(why) = announce(&mut uploads, &params, &session_id, &component) {
+                        if let Err(why) = announce(&mut uploads, &params, &spool, &component) {
                             eprintln!("[EUI] {component} file_pick: {}", printable(&why));
                         }
                     }
@@ -768,10 +800,7 @@ pub fn upgrade(
         // (01 §6). What the application wanted to keep it has already
         // copied somewhere it owns; the rest goes with the socket.
         uploads.clear();
-        let spool = upload_dir(&session_id);
-        if spool.exists() {
-            let _ = std::fs::remove_dir_all(&spool);
-        }
+        spool.remove();
 
         // The window is gone. The application hears about it before the
         // session is torn down, because what it started on the way in it
@@ -779,7 +808,13 @@ pub fn upgrade(
         // device it borrowed. The post is awaited like any other event,
         // so the handler runs to its end; a component with no
         // `disconnect` branch simply returns its state unchanged.
-        if connected {
+        //
+        // The *last* window: two tabs of one person are two sockets on one
+        // instance, and closing one stopped what the other was still using.
+        // Leaving and asking who is left is one step, so that of two tabs
+        // closing together exactly one is the last.
+        let last = live_registry().drop_sender(&liveview_id, &sender);
+        if connected && last {
             post(
                 &lv_event_tx,
                 &sender,
@@ -795,10 +830,9 @@ pub fn upgrade(
         // Detached, not dropped: the state stays for `DETACHED_GRACE` so a
         // reconnect can resync, then the reaper takes it. Without the detach
         // an instance lived to the hour-long idle timeout — and only if a
-        // LiveView socket had ever started the reaper at all.
-        if live_registry().drop_sender(&liveview_id, &sender) {
-            live_registry().detach(&liveview_id);
-        }
+        // LiveView socket had ever started the reaper at all. Asked again,
+        // because a tab may have opened while `disconnect` ran.
+        live_registry().detach_unless_held(&liveview_id);
         // Let what is queued — an Error frame saying why — reach the client
         // before the socket goes; a client that has stopped reading gets
         // two seconds, then the writer is dropped.
@@ -816,6 +850,10 @@ pub fn upgrade(
         // stays for `RESUME_GRACE`, the same two minutes the LiveView
         // registry holds the instance for, and the reaper takes both.
         super::detach_resumable(&liveview_id);
+        // Another tab still renders from what the worker keeps.
+        if live_registry().has_sockets(&liveview_id) {
+            return;
+        }
         // The memo lives on the worker this session was pinned to; ask it.
         // Fire and forget: a saturated queue means the worker's own sweep
         // finds the encoder gone and drops the memo on its next render.
@@ -873,7 +911,7 @@ const MAX_SESSION_UPLOAD_BYTES: u64 = 4 * UPLOAD_CEILING;
 fn announce(
     uploads: &mut std::collections::HashMap<u32, Upload>,
     params: &serde_json::Value,
-    session_id: &str,
+    spool: &Spool,
     component: &str,
 ) -> Result<(), String> {
     let payload = params
@@ -917,15 +955,15 @@ fn announce(
             "the files of this session would come to more than {MAX_SESSION_UPLOAD_BYTES} bytes"
         ));
     }
-    // One directory per session, and the id in the leaf: two files of the
+    // One directory per socket, and the id in the leaf: two files of the
     // same name picked in one session are two files, and neither is the
     // other's overwrite.
-    let dir = upload_dir(session_id);
+    let dir = spool.dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let leaf = format!("{id}-{}", safe_leaf(name));
     let path = dir.join(&leaf);
     let file = std::fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let rel = format!("tmp/eui-uploads/{}/{leaf}", short_session(session_id));
+    let rel = spool.rel(&leaf);
     if trace() {
         eprintln!("[EUI trace] {component} file_pick: {name} ({size} B) -> {rel}");
     }
@@ -1463,7 +1501,7 @@ mod tests {
 
     #[test]
     fn a_session_announces_only_so_many_files_and_bytes() {
-        let session = format!("sess-cap-{}", std::process::id());
+        let session = Spool::new("sess-cap");
         let mut uploads = std::collections::HashMap::new();
         let pick = |id: u64, size: u64| serde_json::json!({ "payload": [id, "f.bin", size] });
         for id in 0..MAX_SESSION_UPLOADS as u64 {
@@ -1480,7 +1518,33 @@ mod tests {
         }
         let refused = announce(&mut big, &pick(4, 1), &session, "c").unwrap_err();
         assert!(refused.contains("more than"), "{refused}");
-        let _ = std::fs::remove_dir_all(upload_dir(&session));
+        session.remove();
+        assert!(!session.dir().exists());
+    }
+
+    /// Two tabs carry one cookie and mint the same upload ids: each has its
+    /// own directory, and closing one leaves the other its file.
+    #[test]
+    fn two_sockets_of_one_session_keep_their_uploads_apart() -> Result<(), String> {
+        let cookie = "3f2b7c1e-9a4d-4e8f-b6c0-1d2e3f4a5b6c";
+        let (one, two) = (Spool::new(cookie), Spool::new(cookie));
+        let pick = serde_json::json!({ "payload": [1, "notes.txt", 5] });
+        let mut first = std::collections::HashMap::new();
+        let mut second = std::collections::HashMap::new();
+        announce(&mut first, &pick, &one, "c")?;
+        announce(&mut second, &pick, &two, "c")?;
+        take_chunk(&mut first, chunk(1, 0, eui_proto::Chunked::Last, b"first"));
+        one.remove();
+        let Chunk::Done(params) =
+            take_chunk(&mut second, chunk(1, 0, eui_proto::Chunked::Last, b"later"))
+        else {
+            return Err("the second tab's upload did not finish".to_string());
+        };
+        let path = params["payload"]["path"].as_str().unwrap_or_default();
+        let kept = std::fs::read(crate::serve::tenant::app_root().join(path));
+        two.remove();
+        assert_eq!(kept.map_err(|e| format!("{path}: {e}"))?, b"later");
+        Ok(())
     }
 
     #[test]

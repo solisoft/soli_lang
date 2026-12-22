@@ -361,6 +361,28 @@ impl LiveRegistry {
         .unwrap_or(true)
     }
 
+    /// Does an open socket hold this instance?
+    pub fn has_sockets(&self, id: &str) -> bool {
+        self.with_instance(id, |inst| inst.senders.iter().any(|s| !s.is_closed()))
+            .unwrap_or(false)
+    }
+
+    /// [`detach`](Self::detach), unless an open socket holds the instance:
+    /// asked and marked in one step, so that a socket attaching meanwhile is
+    /// not left on an instance the reaper takes.
+    pub fn detach_unless_held(&self, id: &str) {
+        let detached = self.with_instance(id, |inst| {
+            let held = inst.senders.iter().any(|s| !s.is_closed());
+            if !held {
+                inst.detached_at = Some(Instant::now());
+            }
+            !held
+        });
+        if detached == Some(true) {
+            crate::live::live_query::unsubscribe_all(id);
+        }
+    }
+
     /// Write a frame's mutable fields back onto the registered instance.
     ///
     /// Returns `false` when the instance is gone — the socket closed while the

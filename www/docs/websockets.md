@@ -56,7 +56,7 @@ end
 | `type` | `"connect"`, `"message"` or `"disconnect"` |
 | `connection_id` | a UUID identifying this connection |
 | `message` | the client's text payload — set only when `type == "message"` |
-| `params` | dynamic route segments (`:room_id`) |
+| `params` | the query string's fields, then the dynamic route segments (`:room_id`), which win over a field of the same name |
 | `query` | the parsed query string of the upgrade request |
 | `headers` | HTTP headers from the original upgrade |
 
@@ -370,6 +370,19 @@ on the hot path.
 - Presence diffs fire on join, leave and state change only — they never poll.
 - Pre-serialize a broadcast payload once with `hash.to_json`; do not recompute
   it per recipient.
+
+<a id="slow-clients"></a>
+### Clients that stop reading
+
+A broadcast never waits for a client. When one stops reading (a phone gone out
+of range, a suspended tab), what is sent to it waits in memory, in order, while
+the others of its room go on receiving. The server closes that connection when
+it has taken nothing for `SOLI_WS_SLOW_CLIENT_SECS` (10 by default), or at once
+when 1024 messages or 8 MB are waiting.
+
+It is closed, never skipped: a client that is connected has missed nothing. The
+handler gets its `"disconnect"`, and the browser an `onclose` without a close
+frame. Reconnect there, and send the current state from `"connect"`.
 
 ## Which transport
 

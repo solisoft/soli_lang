@@ -823,12 +823,17 @@ fn resolve_instance_class(default_class: &Rc<Class>, json: &serde_json::Value) -
         // from hijacking hydration.
         if let Some(serde_json::Value::String(type_name)) = map.get("type") {
             if let Some(class) = super::registry::get_model_class(type_name) {
-                let row_collection = map
-                    .get("_id")
-                    .and_then(|v| v.as_str())
-                    .map(collection_from_id);
-                let sti_collection = super::core::class_name_to_collection(&class.name);
-                if row_collection.is_none_or(|c| c == sti_collection) {
+                let type_collection = super::core::class_name_to_collection(&class.name);
+                let lives_there = match map.get("_id").and_then(|v| v.as_str()) {
+                    Some(id) => collection_from_id(id) == type_collection,
+                    // A SQL row has no `_id`: it is in the collection of the
+                    // class that read it.
+                    None => {
+                        super::core::class_name_to_collection(&default_class.name)
+                            == type_collection
+                    }
+                };
+                if lives_there {
                     return class;
                 }
             }
@@ -2436,6 +2441,53 @@ pub fn exec_get(collection: &str, key: &str) -> Result<serde_json::Value, String
     exec_get_committed(collection, key)
 }
 
+/// [`exec_get`] for a caller to whom an absent document is an answer: `None`
+/// when the store said there is none, and an error when it could not say.
+pub fn exec_find(collection: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+    if collection_is_sql(collection) {
+        return exec_get_sql(collection, key);
+    }
+    absent_is_none(exec_get(collection, key))
+}
+
+fn absent_is_none(
+    answer: Result<serde_json::Value, String>,
+) -> Result<Option<serde_json::Value>, String> {
+    match answer {
+        Ok(serde_json::Value::Null) => Ok(None),
+        Ok(document) => Ok(Some(document)),
+        // How both the HTTP client and the driver word a missing document.
+        Err(e) if e.starts_with("HTTP 404") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::absent_is_none;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_404_means_there_is_no_document() {
+        assert_eq!(
+            absent_is_none(Ok(json!({"a": 1}))),
+            Ok(Some(json!({"a": 1})))
+        );
+        assert_eq!(absent_is_none(Ok(json!(null))), Ok(None));
+        let missing = "HTTP 404 Not Found http://db/x: Document with key 'k' not found";
+        assert_eq!(absent_is_none(Err(missing.to_string())), Ok(None));
+        for failure in [
+            "HTTP 500 Internal Server Error http://db/x: index not found",
+            "HTTP error: error sending request for url (http://db/x)",
+        ] {
+            assert_eq!(
+                absent_is_none(Err(failure.to_string())),
+                Err(failure.to_string())
+            );
+        }
+    }
+}
+
 /// The row of a SQL-bound collection under `key` — a document, or a
 /// column-aware model's row by its primary key — or `None`.
 pub(crate) fn exec_get_sql(
@@ -2855,6 +2907,15 @@ fn cas_field_delta_here(
             field.to_string(),
             serde_json::Value::Number(new_value.clone()),
         );
+
+        // Inside a transaction the write is part of it, as the read above was.
+        // A plain `If-Match` PUT applied at once: a rollback kept the bump, and
+        // a row the block had created or changed was refused.
+        if get_current_tx_id().is_some() {
+            let resp = exec_update(collection, key, serde_json::Value::Object(body), true)?;
+            let new_rev = resp.get("_rev").and_then(|v| v.as_str()).unwrap_or(&rev);
+            return Ok((new_value, new_rev.to_string()));
+        }
 
         match exec_update_if_match(collection, key, serde_json::Value::Object(body), &rev) {
             Ok(resp) => {

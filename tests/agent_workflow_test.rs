@@ -87,6 +87,33 @@ fn verify_tracks_index_renames_deletions_and_untracked_files() -> Test {
 }
 
 #[test]
+fn verify_reads_nested_folders_and_names_the_sources_it_leaves_out() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for (file, source) in [
+        ("app/models/vendor/bad.sl", "def broken(\n"),
+        ("app/log/fine.sl", "x = 1\n"),
+        ("vendor/lib/other.sl", "def broken(\n"),
+        ("node_modules/x/y.sl", "def broken(\n"),
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+        fs::write(path, source)?;
+    }
+    let report = run(root, &["verify"], 2)?;
+    assert_eq!(report["steps"][2]["id"], "check");
+    assert_eq!(report["steps"][2]["status"], "failed", "{report}");
+    assert!(report["diagnostics"]
+        .to_string()
+        .contains("app/models/vendor/bad.sl"));
+    assert_eq!(
+        report["omitted"],
+        serde_json::json!([{"file":"vendor/lib/other.sl","reason":"excluded_directory"}])
+    );
+    Ok(())
+}
+
+#[test]
 fn verification_requires_a_real_test_report() -> Test {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();

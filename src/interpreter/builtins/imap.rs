@@ -24,7 +24,6 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
@@ -34,7 +33,8 @@ use base64::Engine as _;
 
 use crate::interpreter::builtins::bodystructure;
 use crate::interpreter::builtins::mail_parse;
-use crate::interpreter::builtins::pop3::{connect, Stream};
+use crate::interpreter::builtins::mail_wire::{env_limit, Allowance, Wire};
+use crate::interpreter::builtins::pop3::connect;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{hash_from_pairs, Class, HashKey, Instance, NativeFunction, Value};
 
@@ -44,7 +44,7 @@ const DEFAULT_MAX_MESSAGES: i64 = 200;
 
 /// A live, authenticated IMAP connection.
 struct ImapConn {
-    reader: BufReader<Box<dyn Stream>>,
+    wire: Wire,
     /// Monotonic command tag counter (`a0001`, `a0002`, …).
     tag: u32,
     /// `EXISTS` count from the most recent `SELECT`, used to bound `fetch_all`.
@@ -111,11 +111,22 @@ enum Piece {
 /// byte arrived. 32 MiB is far beyond any real message part.
 /// `SOLI_IMAP_MAX_LITERAL_BYTES` overrides it.
 fn max_literal_bytes() -> u64 {
-    crate::platform::env::var("SOLI_IMAP_MAX_LITERAL_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(32 * 1024 * 1024)
+    env_limit("SOLI_IMAP_MAX_LITERAL_BYTES", 32 * 1024 * 1024)
+}
+
+/// What one command's whole reply may add up to, every response and literal
+/// of it: `SOLI_IMAP_MAX_RESPONSE_BYTES`, default 512 MiB (`fetch_all` is one
+/// command). Text counts eight times and each line 128 more, for the values
+/// they become: a mailbox listing 64 MiB of numbers would be one of gigabytes.
+fn reply() -> Allowance {
+    let default = (512 * 1024 * 1024).max(max_literal_bytes().saturating_mul(2));
+    Allowance {
+        protocol: "IMAP",
+        env: "SOLI_IMAP_MAX_RESPONSE_BYTES",
+        limit: env_limit("SOLI_IMAP_MAX_RESPONSE_BYTES", default),
+        byte_cost: 8,
+        line_cost: 128,
+    }
 }
 
 /// If a response line ends with an IMAP literal marker `{N}` or `{N+}`
@@ -163,49 +174,29 @@ impl ImapConn {
         format!("a{:04}", self.tag)
     }
 
-    /// Write a command line (CRLF-terminated) and flush.
-    fn send(&mut self, line: &str) -> Result<(), String> {
-        let writer = self.reader.get_mut();
-        writer
-            .write_all(line.as_bytes())
-            .and_then(|_| writer.write_all(b"\r\n"))
-            .and_then(|_| writer.flush())
-            .map_err(|e| format!("IMAP write error: {e}"))
-    }
-
     /// Read one logical response, expanding any trailing `{N}` literals so the
     /// returned pieces cover a complete server response line.
     fn read_pieces(&mut self) -> Result<Vec<Piece>, String> {
         let mut pieces = Vec::new();
         loop {
-            let mut line = String::new();
-            let n = self
-                .reader
-                .read_line(&mut line)
-                .map_err(|e| format!("IMAP read error: {e}"))?;
-            if n == 0 {
-                return Err("IMAP connection closed by server".to_string());
-            }
-            let trimmed = line.trim_end_matches(['\r', '\n']);
+            let line = self.wire.read_line()?;
+            let line = String::from_utf8_lossy(&line);
+            let trimmed = line.as_ref();
             if let Some(size) = trailing_literal_size(trimmed) {
                 // The size comes from the server, and `vec![0u8; size]` commits
                 // it all up front — a hostile or MITM'd mailbox (or simply a
                 // user-configured `Imap.new(host)`) could name a size near
                 // `usize::MAX` and abort the worker on the allocation.
                 if size as u64 > max_literal_bytes() {
-                    return Err(format!(
+                    return Err(self.wire.fail(format!(
                         "IMAP literal of {size} bytes exceeds the {} byte limit \
                          (raise SOLI_IMAP_MAX_LITERAL_BYTES if this is expected)",
                         max_literal_bytes()
-                    ));
+                    )));
                 }
                 let brace = trimmed.rfind('{').unwrap();
                 pieces.push(Piece::Text(trimmed[..brace].to_string()));
-                let mut data = vec![0u8; size];
-                self.reader
-                    .read_exact(&mut data)
-                    .map_err(|e| format!("IMAP literal read error: {e}"))?;
-                pieces.push(Piece::Literal(data));
+                pieces.push(Piece::Literal(self.wire.read_exact(size)?));
                 // The response continues after the literal — keep reading.
             } else {
                 pieces.push(Piece::Text(trimmed.to_string()));
@@ -219,7 +210,7 @@ impl ImapConn {
     /// tagged completion line. Returns an error for a `NO`/`BAD` completion.
     fn command(&mut self, cmd: &str) -> Result<Vec<Vec<Piece>>, String> {
         let tag = self.next_tag();
-        self.send(&format!("{tag} {cmd}"))?;
+        self.wire.send(&format!("{tag} {cmd}"), reply())?;
         self.read_until_tagged(&tag)
     }
 
@@ -245,7 +236,8 @@ impl ImapConn {
         let raw = format!("user={user}\u{1}auth=Bearer {token}\u{1}\u{1}");
         let initial = base64::engine::general_purpose::STANDARD.encode(raw);
         let tag = self.next_tag();
-        self.send(&format!("{tag} AUTHENTICATE XOAUTH2 {initial}"))?;
+        self.wire
+            .send(&format!("{tag} AUTHENTICATE XOAUTH2 {initial}"), reply())?;
         // Two continuations would mean a server that is not answering the
         // question; one is the error, and the bound keeps a hostile or
         // broken peer from holding this loop open.
@@ -258,7 +250,7 @@ impl ImapConn {
                 if challenges > 1 {
                     return Err("XOAUTH2: the server kept asking".to_string());
                 }
-                self.send("")?;
+                self.wire.continue_with("")?;
                 continue;
             }
             if let Some(rest) = head.strip_prefix(&tag).and_then(|r| r.strip_prefix(' ')) {
@@ -287,7 +279,8 @@ impl ImapConn {
                     _ => Err(format!("IMAP command failed ({status}): {text}")),
                 };
             } else if head.starts_with('+') {
-                return Err(format!("IMAP unexpected continuation request: {head}"));
+                let message = format!("IMAP unexpected continuation request: {head}");
+                return Err(self.wire.fail(message));
             } else {
                 untagged.push(pieces);
             }
@@ -351,6 +344,8 @@ fn instance_id(args: &[Value], method: &str) -> Result<usize, String> {
     }
 }
 
+const CLOSED: &str = "Imap connection is closed (by .logout(), or by the error that broke it)";
+
 fn with_conn<R>(
     id: usize,
     f: impl FnOnce(&mut ImapConn) -> Result<R, String>,
@@ -358,14 +353,22 @@ fn with_conn<R>(
     // The registry's lock is held to find the connection, not to use it.
     let conn = {
         let mut conns = IMAP_CONNS.lock().map_err(|e| e.to_string())?;
-        let slot = conns
-            .get_mut(&id)
-            .ok_or_else(|| "Imap connection is closed (call .logout() only once)".to_string())?;
+        let slot = conns.get_mut(&id).ok_or(CLOSED)?;
         slot.used = std::time::Instant::now();
         std::sync::Arc::clone(&slot.conn)
     };
     let mut conn = conn.lock().map_err(|e| e.to_string())?;
-    f(&mut conn)
+    // Another thread's command may have broken it while this one waited.
+    if conn.wire.is_broken() {
+        return Err(CLOSED.to_string());
+    }
+    let outcome = f(&mut conn);
+    // A reply not read to its end: the next command would take the rest of it
+    // for its own answer.
+    if conn.wire.is_broken() {
+        IMAP_CONNS.lock().map_err(|e| e.to_string())?.remove(&id);
+    }
+    outcome
 }
 
 fn message_id_arg(args: &[Value], method: &str, label: &str) -> Result<i64, String> {
@@ -760,9 +763,8 @@ fn imap_new(class: Rc<Class>, args: &[Value]) -> Result<Value, String> {
         }
     }
 
-    let stream = connect(&host, port, use_tls)?;
     let mut conn = ImapConn {
-        reader: BufReader::new(stream),
+        wire: connect(&host, port, use_tls, reply())?,
         tag: 0,
         selected_exists: None,
     };
@@ -1570,7 +1572,8 @@ pub fn register_imap_class(env: &mut Environment) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use crate::interpreter::builtins::mail_wire::Stream;
+    use std::io::{Cursor, Read, Write};
 
     /// A stream that answers from a script and throws away whatever is
     /// written to it.
@@ -1627,7 +1630,7 @@ mod tests {
     fn conn_speaking(bytes: &[u8]) -> ImapConn {
         let stream: Box<dyn Stream> = Box::new(Canned(Cursor::new(bytes.to_vec())));
         ImapConn {
-            reader: BufReader::new(stream),
+            wire: Wire::over(stream, reply()),
             tag: 0,
             selected_exists: None,
         }
@@ -1636,7 +1639,7 @@ mod tests {
     fn conn_from(bytes: &[u8]) -> ImapConn {
         let stream: Box<dyn Stream> = Box::new(Cursor::new(bytes.to_vec()));
         ImapConn {
-            reader: BufReader::new(stream),
+            wire: Wire::over(stream, reply()),
             tag: 0,
             selected_exists: None,
         }
@@ -1857,6 +1860,33 @@ mod tests {
     fn tagged_no_is_an_error() {
         let mut conn = conn_from(b"a0001 NO [AUTHENTICATIONFAILED] bad creds\r\n");
         assert!(conn.read_until_tagged("a0001").is_err());
+        assert!(!conn.wire.is_broken(), "the refusal was read whole");
+    }
+
+    /// Untagged responses with no tagged one after them were kept until
+    /// memory ran out.
+    #[test]
+    fn a_reply_that_never_completes_is_cut_off() {
+        let mut conn = conn_from(&b"* 1 EXISTS\r\n".repeat(10_000));
+        conn.wire = Wire::over(
+            Box::new(Cursor::new(b"* 1 EXISTS\r\n".repeat(10_000))),
+            Allowance {
+                limit: 100_000,
+                ..reply()
+            },
+        );
+        let error = match conn.read_until_tagged("a0001") {
+            Ok(untagged) => format!("{} responses", untagged.len()),
+            Err(e) => e,
+        };
+        assert!(error.contains("SOLI_IMAP_MAX_RESPONSE_BYTES"), "{error}");
+        assert!(conn.wire.is_broken());
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_does_not_fail_the_command() {
+        let mut conn = conn_from(b"* LIST () \"/\" \"caf\xe9\"\r\na0001 OK\r\na0001 OK done\r\n");
+        assert_eq!(conn.read_until_tagged("a0001").map(|u| u.len()), Ok(1));
     }
 
     #[test]

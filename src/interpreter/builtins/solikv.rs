@@ -74,11 +74,13 @@ pub(crate) fn resp_endpoint() -> (String, u16, Option<String>) {
 /// would otherwise fill the dev bar's KV panel with traffic the page never
 /// made.
 pub(crate) fn resp_cmd_unlogged(args: &[&str]) -> Result<RespValue, String> {
+    soli_ctx::render_reads::note_outside();
     RESP_POOL.read(|pool| pool.execute(args))
 }
 
 /// Execute a RESP command and return the raw RespValue.
 pub(crate) fn resp_cmd(args: &[&str]) -> Result<RespValue, String> {
+    soli_ctx::render_reads::note_outside();
     // Fast path when neither the dev bar nor the prod KV log is collecting:
     // a single relaxed atomic load, then straight through to the pool.
     if !super::kv_log::is_enabled() {
@@ -147,4 +149,11 @@ pub(crate) fn solikv_configure(host: &str, token: Option<String>) {
     // the write below: they are different locks, but nesting them would fix an
     // order this file would then have to keep.
     RESP_POOL.write(|pool| *pool = RespPool::new(host.to_string(), port, token));
+}
+
+/// Point the cache at a KV server of a test, on this machine.
+#[cfg(test)]
+pub(crate) fn use_port_for_test(port: u16) {
+    SOLIKV_CONFIG.write(|cfg| cfg.resp_port = port);
+    solikv_configure("127.0.0.1", None);
 }

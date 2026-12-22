@@ -213,9 +213,18 @@ pub fn open_resumable(handle: [u8; 16], liveview_id: &str, session_id: &str, com
 }
 
 /// The socket went. Start the clock; the state stays until it runs out.
+///
+/// Not while another socket holds the instance: two tabs of one person share
+/// it, its encoder and this entry. The tab that closed used to start the
+/// clock for both, and two minutes later the sweep took the encoder from
+/// under the one still open — its events then named a tree nobody had, and
+/// were dropped without a word.
 pub fn detach_resumable(liveview_id: &str) {
     EUI_RESUMABLE.write(|m| {
         sweep(m);
+        if live_registry().has_sockets(liveview_id) {
+            return;
+        }
         if let Some(r) = m.get_mut(liveview_id) {
             r.detached_at = Some(web_time::Instant::now());
         }
@@ -1130,6 +1139,38 @@ mod resume_tests {
         detach_resumable("view-3");
         assert!(take_resumable(h, "sess-a", "counter", 0).is_some());
         close_resumable("view-3");
+    }
+
+    /// Two tabs of one person share an instance: one closing leaves the other
+    /// its encoder, and the clock starts when the last of them goes.
+    #[test]
+    fn a_closed_tab_does_not_start_the_clock_of_the_open_one() {
+        // The receivers are kept: a sender without one reads as closed.
+        let ((first, _to_first), (second, _to_second)) =
+            (async_channel::bounded(4), async_channel::bounded(4));
+        let (first, second) = (std::sync::Arc::new(first), std::sync::Arc::new(second));
+        let mut instance = LiveViewInstance::new(
+            "counter".to_string(),
+            std::path::PathBuf::new(),
+            serde_json::json!({}),
+            "sess-a".to_string(),
+            first.clone(),
+        );
+        instance.id = "view-6".to_string();
+        live_registry().attach_or_register(instance.clone(), first.clone());
+        live_registry().attach_or_register(instance, second.clone());
+        open_resumable(mint_handle(), "view-6", "sess-a", "counter");
+        let detached = || EUI_RESUMABLE.read(|m| m.get("view-6").map(|r| r.detached_at.is_some()));
+
+        assert!(!live_registry().drop_sender("view-6", &second));
+        detach_resumable("view-6");
+        assert_eq!(detached(), Some(false), "the first tab is still open");
+
+        assert!(live_registry().drop_sender("view-6", &first));
+        detach_resumable("view-6");
+        assert_eq!(detached(), Some(true));
+        live_registry().unregister("view-6");
+        close_resumable("view-6");
     }
 
     /// A gap is a refusal. The buffer holds at most `MAX_REPLAY`, and a

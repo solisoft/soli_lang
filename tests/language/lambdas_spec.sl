@@ -237,3 +237,25 @@ describe("Lambdas and this") do
     assert_eq(new ClosureProcessor().process_with_fn([1, 2, 3]), [2, 4, 6])
   end
 end
+
+def adder(x)
+  fn(y) { x + y }
+end
+
+describe("a lambda where a statement starts") do
+  test("is the value of the method it ends") do
+    assert_eq(adder(2)(3), 5)
+  end
+
+  test("is the value of a branch and of a lambda") do
+    pick = fn(up) {
+      if up
+        fn(n) { n + 1 }
+      else
+        fn(n) { n - 1 }
+      end
+    }
+    assert_eq(pick(true)(5), 6)
+    assert_eq(pick(false)(5), 4)
+  end
+end

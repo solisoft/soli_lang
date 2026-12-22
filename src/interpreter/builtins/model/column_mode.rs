@@ -668,6 +668,9 @@ fn col_exists_from_qb(
             }
             None
         });
+        if let Some((field, value)) = join.relation.type_guard() {
+            eq.insert(field.to_string(), value.into());
+        }
         out.push(crate::db::sql_columns_compile::ColExistsFilter {
             table: child.table.clone(),
             foreign_key: join.relation.foreign_key.clone(),

@@ -101,6 +101,7 @@ pub(crate) fn resolve_readable_path(path: &str, op: &str) -> Result<PathBuf, Str
 /// takes the jail explicitly so tests can exercise it without mutating
 /// the process-global `OnceLock`.
 fn resolve_with_jail(path: &str, op: &str, jail: Option<&Path>) -> Result<PathBuf, String> {
+    soli_ctx::render_reads::note_outside();
     let jail = match jail {
         Some(j) => j,
         None => return Ok(PathBuf::from(path)),
@@ -153,6 +154,7 @@ fn resolve_with_jail(path: &str, op: &str, jail: Option<&Path>) -> Result<PathBu
 /// sites stay symmetric with `resolve_path` and the operator
 /// transparently sees the path they typed in error messages.
 fn resolve_trusted(path: &str) -> PathBuf {
+    soli_ctx::render_reads::note_outside();
     PathBuf::from(path)
 }
 

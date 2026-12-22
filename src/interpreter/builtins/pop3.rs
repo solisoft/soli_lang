@@ -20,36 +20,47 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
 use crate::interpreter::builtins::mail_parse;
+use crate::interpreter::builtins::mail_wire::{env_limit, Allowance, Wire};
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{hash_from_pairs, Class, HashKey, Instance, NativeFunction, Value};
 
-/// Default network timeout for connect / read / write.
-const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Default cap on messages downloaded by `.fetch_all()`; override with
 /// `SOLI_POP3_MAX_MESSAGES`.
 const DEFAULT_MAX_MESSAGES: i64 = 200;
 
-/// A boxed, owning mail stream — either a rustls TLS stream or a plain TCP
-/// stream (the latter only for local/testing servers). Shared with the `Imap`
-/// client, which reuses [`connect`].
-pub(crate) trait Stream: Read + Write + Send {}
-impl<T: Read + Write + Send> Stream for T {}
+/// What one reply may add up to: `SOLI_POP3_MAX_RESPONSE_BYTES`, default
+/// 32 MiB. A dot-terminated response has no declared length: the server stops
+/// when it feels like it.
+fn reply() -> Allowance {
+    Allowance {
+        protocol: "POP3",
+        env: "SOLI_POP3_MAX_RESPONSE_BYTES",
+        limit: env_limit("SOLI_POP3_MAX_RESPONSE_BYTES", 32 * 1024 * 1024),
+        byte_cost: 1,
+        line_cost: 0,
+    }
+}
+
+/// [`reply`] for `LIST`, where each line becomes a hash.
+fn listing() -> Allowance {
+    Allowance {
+        line_cost: 64,
+        ..reply()
+    }
+}
 
 /// A live, authenticated POP3 connection.
 struct Pop3Conn {
-    reader: BufReader<Box<dyn Stream>>,
+    wire: Wire,
 }
 
 /// Process-global registry of open connections, keyed by instance id.
@@ -116,126 +127,90 @@ fn tls_config() -> Result<Arc<ClientConfig>, String> {
     Ok(arc)
 }
 
-/// Open a TCP (optionally TLS-wrapped) connection to a mail server. Shared by
-/// the `Pop3` and `Imap` clients.
-pub(crate) fn connect(host: &str, port: u16, use_tls: bool) -> Result<Box<dyn Stream>, String> {
+/// Open a TCP (optionally TLS-wrapped) connection to a mail server, `greeting`
+/// being what its first words may add up to. Shared by the `Pop3` and `Imap`
+/// clients.
+pub(crate) fn connect(
+    host: &str,
+    port: u16,
+    use_tls: bool,
+    greeting: Allowance,
+) -> Result<Wire, String> {
     // Held to the rules of `HTTP.*`: a host taken from a form ("connect your
     // mailbox") must not make this server dial its own network — the error
     // text alone told an open port from a closed one, and a banner came back.
     let addrs =
         crate::interpreter::builtins::http_class::guarded_socket_addrs(host, port, "mail server")?;
-    let mut last_error = String::new();
-    let mut connected = None;
-    for addr in &addrs {
-        match TcpStream::connect_timeout(addr, DEFAULT_TIMEOUT) {
-            Ok(stream) => {
-                connected = Some(stream);
-                break;
-            }
-            Err(e) => last_error = e.to_string(),
+    Wire::dial(&addrs, greeting, |tcp| {
+        if !use_tls {
+            return Ok(Box::new(tcp));
         }
-    }
-    let tcp = connected.ok_or_else(|| format!("Connect to {host}:{port} failed: {last_error}"))?;
-    let _ = tcp.set_read_timeout(Some(DEFAULT_TIMEOUT));
-    let _ = tcp.set_write_timeout(Some(DEFAULT_TIMEOUT));
-
-    if use_tls {
         let config = tls_config()?;
         let server_name = ServerName::try_from(host.to_string())
-            .map_err(|_| format!("Invalid TLS server name: {host}"))?;
+            .map_err(|_| format!("invalid TLS server name: {host}"))?;
         let conn = ClientConnection::new(config, server_name)
             .map_err(|e| format!("TLS handshake setup failed: {e}"))?;
         Ok(Box::new(StreamOwned::new(conn, tcp)))
-    } else {
-        Ok(Box::new(tcp))
-    }
+    })
+    .map_err(|e| format!("Connect to {host}:{port} failed: {e}"))
 }
 
 // ---------------------------------------------------------------------------
-// POP3 protocol primitives (independent of the registry, for testability)
+// POP3 protocol primitives
 // ---------------------------------------------------------------------------
-
-/// Read a single status line, returning the text after `+OK`, or an error for
-/// `-ERR` / unexpected responses.
-fn read_status_line<R: BufRead>(reader: &mut R) -> Result<String, String> {
-    let mut line = String::new();
-    let n = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("POP3 read error: {e}"))?;
-    if n == 0 {
-        return Err("POP3 connection closed by server".to_string());
-    }
-    let line = line.trim_end_matches(['\r', '\n']);
-    if let Some(rest) = line.strip_prefix("+OK") {
-        Ok(rest.trim_start().to_string())
-    } else if let Some(rest) = line.strip_prefix("-ERR") {
-        Err(format!("POP3 server error:{}", rest))
-    } else {
-        Err(format!("Unexpected POP3 response: {line}"))
-    }
-}
-
-/// Read a dot-terminated multiline response (the body following a `+OK`),
-/// performing dot-unstuffing and preserving CRLF line endings for the parser.
-fn read_multiline<R: BufRead>(reader: &mut R) -> Result<String, String> {
-    // A dot-terminated response has no declared length: the server stops when
-    // it feels like it. Unbounded accumulation meant a hostile (or simply
-    // broken) server could grow this string until the worker was OOM-killed.
-    let max_bytes = crate::platform::env::var("SOLI_POP3_MAX_RESPONSE_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(32 * 1024 * 1024);
-    let mut out = String::new();
-    loop {
-        let mut line = String::new();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("POP3 read error: {e}"))?;
-        if n == 0 {
-            return Err("POP3 connection closed during multiline read".to_string());
-        }
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed == "." {
-            break;
-        }
-        // Dot-unstuffing: a line that began with '.' was doubled by the server.
-        let content = trimmed.strip_prefix('.').unwrap_or(trimmed);
-        out.push_str(content);
-        out.push_str("\r\n");
-        if out.len() > max_bytes {
-            return Err(format!(
-                "POP3 response exceeds the {max_bytes} byte limit \
-                 (raise SOLI_POP3_MAX_RESPONSE_BYTES if this is expected)"
-            ));
-        }
-    }
-    Ok(out)
-}
 
 impl Pop3Conn {
-    /// Write a command line (CRLF-terminated) and flush.
-    fn send(&mut self, cmd: &str) -> Result<(), String> {
-        let writer = self.reader.get_mut();
-        writer
-            .write_all(cmd.as_bytes())
-            .and_then(|_| writer.write_all(b"\r\n"))
-            .and_then(|_| writer.flush())
-            .map_err(|e| format!("POP3 write error: {e}"))
+    /// Read a single status line, returning the text after `+OK`, or an error
+    /// for `-ERR` / unexpected responses.
+    fn read_status_line(&mut self) -> Result<String, String> {
+        let line = self.wire.read_line()?;
+        let line = String::from_utf8_lossy(&line);
+        if let Some(rest) = line.strip_prefix("+OK") {
+            Ok(rest.trim_start().to_string())
+        } else if let Some(rest) = line.strip_prefix("-ERR") {
+            Err(format!("POP3 server error:{}", rest))
+        } else {
+            Err(self
+                .wire
+                .fail(format!("Unexpected POP3 response: {}", excerpt(&line))))
+        }
+    }
+
+    /// Read a dot-terminated multiline response (the body following a `+OK`),
+    /// performing dot-unstuffing and preserving CRLF line endings for the
+    /// parser. The bytes as sent: an `8bit` mail is in the charset of its
+    /// sender, which only its own headers name.
+    fn read_multiline(&mut self) -> Result<Vec<u8>, String> {
+        let mut out = Vec::new();
+        loop {
+            let line = self.wire.read_line()?;
+            if line == b"." {
+                return Ok(out);
+            }
+            // Dot-unstuffing: a line that began with '.' was doubled by the server.
+            out.extend_from_slice(line.strip_prefix(b".").unwrap_or(&line));
+            out.extend_from_slice(b"\r\n");
+        }
     }
 
     /// Send a command and read its single-line `+OK` status (text after `+OK`).
     fn command(&mut self, cmd: &str) -> Result<String, String> {
-        self.send(cmd)?;
-        read_status_line(&mut self.reader)
+        self.wire.send(cmd, reply())?;
+        self.read_status_line()
     }
 
-    /// Send a command, consume the `+OK` line, then read the dot-terminated body.
-    fn command_multiline(&mut self, cmd: &str) -> Result<String, String> {
-        self.send(cmd)?;
-        read_status_line(&mut self.reader)?;
-        read_multiline(&mut self.reader)
+    /// Send a command, consume the `+OK` line, then read the dot-terminated
+    /// body, both within `allowance`.
+    fn command_multiline(&mut self, cmd: &str, allowance: Allowance) -> Result<Vec<u8>, String> {
+        self.wire.send(cmd, allowance)?;
+        self.read_status_line()?;
+        self.read_multiline()
     }
+}
+
+/// The start of a server's line, for an error message.
+fn excerpt(line: &str) -> String {
+    line.chars().take(200).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +230,8 @@ fn instance_id(args: &[Value], method: &str) -> Result<usize, String> {
 }
 
 /// Run `f` against the live connection for `id`.
+const CLOSED: &str = "Pop3 connection is closed (by .quit(), or by the error that broke it)";
+
 fn with_conn<R>(
     id: usize,
     f: impl FnOnce(&mut Pop3Conn) -> Result<R, String>,
@@ -262,14 +239,22 @@ fn with_conn<R>(
     // The registry's lock is held to find the connection, not to use it.
     let conn = {
         let mut conns = POP3_CONNS.lock().map_err(|e| e.to_string())?;
-        let slot = conns
-            .get_mut(&id)
-            .ok_or_else(|| "Pop3 connection is closed (call .quit() only once)".to_string())?;
+        let slot = conns.get_mut(&id).ok_or(CLOSED)?;
         slot.used = std::time::Instant::now();
         std::sync::Arc::clone(&slot.conn)
     };
     let mut conn = conn.lock().map_err(|e| e.to_string())?;
-    f(&mut conn)
+    // Another thread's command may have broken it while this one waited.
+    if conn.wire.is_broken() {
+        return Err(CLOSED.to_string());
+    }
+    let outcome = f(&mut conn);
+    // A reply not read to its end: the next command would take the rest of it
+    // for its own answer.
+    if conn.wire.is_broken() {
+        POP3_CONNS.lock().map_err(|e| e.to_string())?.remove(&id);
+    }
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -279,9 +264,9 @@ fn with_conn<R>(
 /// Parse a raw RFC822 message into a structured Soli hash. The POP3 message
 /// number is prepended as `id`; the remaining fields come from the shared
 /// [`mail_parse::common_fields`] parser.
-fn parse_message(raw: &str, msg_id: i64) -> Value {
+fn parse_message(raw: &[u8], msg_id: i64) -> Value {
     let mut pairs = vec![("id".to_string(), Value::Int(msg_id))];
-    pairs.extend(mail_parse::common_fields(raw.as_bytes()));
+    pairs.extend(mail_parse::common_fields(raw));
     hash_from_pairs(pairs)
 }
 
@@ -343,13 +328,13 @@ fn pop3_new(class: Rc<Class>, args: &[Value]) -> Result<Value, String> {
         }
     }
 
-    let stream = connect(&host, port, use_tls)?;
     let mut conn = Pop3Conn {
-        reader: BufReader::new(stream),
+        wire: connect(&host, port, use_tls, reply())?,
     };
 
     // Server greeting.
-    read_status_line(&mut conn.reader).map_err(|e| format!("POP3 greeting failed: {e}"))?;
+    conn.read_status_line()
+        .map_err(|e| format!("POP3 greeting failed: {e}"))?;
     // Authenticate.
     conn.command(&format!("USER {user}"))
         .map_err(|e| format!("POP3 USER failed: {e}"))?;
@@ -377,7 +362,8 @@ fn pop3_stat(args: &[Value]) -> Result<Value, String> {
 
 fn pop3_list(args: &[Value]) -> Result<Value, String> {
     let id = instance_id(args, "list")?;
-    let body = with_conn(id, |c| c.command_multiline("LIST"))?;
+    let body = with_conn(id, |c| c.command_multiline("LIST", listing()))?;
+    let body = String::from_utf8_lossy(&body);
     let mut out = Vec::new();
     for line in body.lines() {
         let line = line.trim();
@@ -407,7 +393,7 @@ fn message_id_arg(args: &[Value], method: &str) -> Result<i64, String> {
 fn pop3_fetch(args: &[Value]) -> Result<Value, String> {
     let id = instance_id(args, "fetch")?;
     let n = message_id_arg(args, "fetch")?;
-    let raw = with_conn(id, |c| c.command_multiline(&format!("RETR {n}")))?;
+    let raw = with_conn(id, |c| c.command_multiline(&format!("RETR {n}"), reply()))?;
     Ok(parse_message(&raw, n))
 }
 
@@ -435,7 +421,7 @@ fn pop3_fetch_all(args: &[Value]) -> Result<Value, String> {
 
     let mut out = Vec::new();
     for n in 1..=fetch_count {
-        let raw = with_conn(id, |c| c.command_multiline(&format!("RETR {n}")))?;
+        let raw = with_conn(id, |c| c.command_multiline(&format!("RETR {n}"), reply()))?;
         out.push(parse_message(&raw, n));
     }
     Ok(Value::Array(Rc::new(RefCell::new(out))))
@@ -525,30 +511,61 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
-    #[test]
-    fn status_line_ok() {
-        let mut r = Cursor::new(b"+OK 3 1024\r\n".to_vec());
-        assert_eq!(read_status_line(&mut r).unwrap(), "3 1024");
+    fn conn_from(bytes: &[u8]) -> Pop3Conn {
+        Pop3Conn {
+            wire: Wire::over(Box::new(Cursor::new(bytes.to_vec())), reply()),
+        }
     }
 
     #[test]
+    fn status_line_ok() {
+        let mut conn = conn_from(b"+OK 3 1024\r\n");
+        assert_eq!(conn.read_status_line().as_deref(), Ok("3 1024"));
+    }
+
+    /// The server said no, and said all of it: the connection goes on.
+    #[test]
     fn status_line_err() {
-        let mut r = Cursor::new(b"-ERR bad password\r\n".to_vec());
-        assert!(read_status_line(&mut r).is_err());
+        let mut conn = conn_from(b"-ERR bad password\r\n");
+        assert!(conn.read_status_line().is_err());
+        assert!(!conn.wire.is_broken());
     }
 
     #[test]
     fn status_line_closed() {
-        let mut r = Cursor::new(Vec::new());
-        assert!(read_status_line(&mut r).is_err());
+        let mut conn = conn_from(b"");
+        assert!(conn.read_status_line().is_err());
+        assert!(conn.wire.is_broken());
     }
 
     #[test]
     fn multiline_terminator_and_dot_unstuffing() {
         // Body lines, a dot-stuffed line, then the lone-dot terminator.
-        let mut r = Cursor::new(b"line one\r\n..dotted\r\n.\r\nignored\r\n".to_vec());
-        let body = read_multiline(&mut r).unwrap();
-        assert_eq!(body, "line one\r\n.dotted\r\n");
+        let mut conn = conn_from(b"line one\r\n..dotted\r\n.\r\nignored\r\n");
+        assert_eq!(
+            conn.read_multiline().as_deref(),
+            Ok(b"line one\r\n.dotted\r\n".as_slice())
+        );
+    }
+
+    /// A Latin-1 `8bit` mail used to fail the read and leave the rest of its
+    /// body to be taken for the next answers.
+    #[test]
+    fn a_mail_that_is_not_utf8_is_read_whole() {
+        let mut conn = conn_from(
+            b"Subject: menu\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\
+              Content-Transfer-Encoding: 8bit\r\n\r\ncaf\xe9\r\n.\r\n+OK 2 640\r\n",
+        );
+        let raw = conn.read_multiline().unwrap_or_default();
+        let Value::Hash(message) = parse_message(&raw, 1) else {
+            panic!("expected a hash")
+        };
+        let text = message
+            .borrow()
+            .get(&HashKey::String("text_body".into()))
+            .map(|body| body.to_string());
+        assert!(text.is_some_and(|text| text.starts_with("caf\u{e9}")));
+        assert_eq!(conn.read_status_line().as_deref(), Ok("2 640"));
     }
 
     #[test]
@@ -560,7 +577,7 @@ mod tests {
                    Content-Type: text/plain\r\n\
                    \r\n\
                    Hi there!\r\n";
-        let v = parse_message(raw, 1);
+        let v = parse_message(raw.as_bytes(), 1);
         let Value::Hash(h) = v else {
             panic!("expected hash")
         };
@@ -606,7 +623,7 @@ mod tests {
                    \r\n\
                    a,b,c\r\n\
                    --BOUND--\r\n";
-        let v = parse_message(raw, 7);
+        let v = parse_message(raw.as_bytes(), 7);
         let Value::Hash(h) = v else {
             panic!("expected hash")
         };

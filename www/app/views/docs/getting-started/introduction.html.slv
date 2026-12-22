@@ -504,6 +504,10 @@ soli install                    # install everything from soli.toml
 soli publish                    # publish your package to a registry</code></pre>
 
     <p class="text-gray-400 mt-4 text-sm">
+        <code class="bg-white/10 px-1 rounded">soli publish</code> sends the files git tracks or would track (<code class="bg-white/10 px-1 rounded">.gitignore</code> is followed; without a repository, every file), and prints the list. Hidden files (<code class="bg-white/10 px-1 rounded">.env</code>), keys, credential files, <code class="bg-white/10 px-1 rounded">deploy.toml</code>, SQLite databases, symbolic links and what a running application writes (<code class="bg-white/10 px-1 rounded">storage/</code>, <code class="bg-white/10 px-1 rounded">uploads/</code>, <code class="bg-white/10 px-1 rounded">log/</code>&hellip;) are left out even when they are committed. The token saved by <code class="bg-white/10 px-1 rounded">soli login</code> goes only to the registry it was issued for, over <code class="bg-white/10 px-1 rounded">https</code> (or on the loopback): to publish somewhere else, run <code class="bg-white/10 px-1 rounded">soli login --registry URL</code> first.
+    </p>
+
+    <p class="text-gray-400 mt-4 text-sm">
         The manifest also declares which interpreter the project runs on, in <code class="bg-white/10 px-1 rounded">[package]</code>.
         <code class="bg-white/10 px-1 rounded">soli_version = "1.16.0"</code> is a <strong class="text-white">minimum</strong> &mdash;
         <code class="bg-white/10 px-1 rounded">soli serve</code>/<code class="bg-white/10 px-1 rounded">test</code>/<code class="bg-white/10 px-1 rounded">run</code> refuse to start on an

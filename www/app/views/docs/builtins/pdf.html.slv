@@ -347,6 +347,14 @@ end</code></pre>
             </div>
         </section>
 
+        <section id="def-pdf-untrusted" class="scroll-mt-20 mb-6">
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <h3 class="text-lg font-semibold text-white mb-2">PDFs you did not make</h3>
+                <p class="text-gray-400 mb-3">An uploaded PDF is untrusted input. A file whose page, form or attachment tree loops back on itself is read once through instead of forever. What the file inflates to is bounded: its object streams while it is opened, then all the attachments read out of it, each up to <code class="text-amber-400">SOLI_PDF_MAX_INFLATED_BYTES</code> (default 256&nbsp;MiB); past it the call raises and names the variable. <code class="text-amber-400">PDF.pages</code> reads a range such as <code class="text-amber-400">"1-9999999"</code> up to page 1,000,000 and refuses a selection of more than 2,000,000 pages.</p>
+                <p class="text-gray-400 text-sm">The limits bound memory, not time: read large uploads in a background job rather than in the request.</p>
+            </div>
+        </section>
+
         <section id="def-pdf-text" class="scroll-mt-20 mb-6">
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-lg font-mono text-amber-400">PDF.text(pdf, options?)</code>

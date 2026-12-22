@@ -38,7 +38,7 @@ A few details worth knowing:
 | Classes | `class X < Y ... end` |
 | Control flow | `if cond ... end`, `while cond ... end`, etc. |
 | Operators | Normalized spacing — `a + b`, `a == b`, `a && b` |
-| Comments | Preserved at their original line positions |
+| Comments | Preserved at their original line positions. A comment between the items of an array, a hash or an argument list keeps the list on several lines, one item per line |
 | Comment marker | `//` line comments are normalized to `#` |
 | Blank lines | Multiple consecutive blank lines collapse to one |
 | Guard clauses | `if cond return … end` with no `else` gets a trailing blank line |
@@ -47,7 +47,7 @@ A few details worth knowing:
 | Early returns | A `return` is followed by a blank line, unless the next statement is another `return` or the block's `end` follows |
 | Raw strings | `""" … """` and `r"…"` are copied from source verbatim — never re-escaped |
 | Escapes | A `"…"` literal written with `\u`, `\e` or `\0` is kept as written; elsewhere, control and invisible characters (NBSP, zero-width, bidi) are written as `\e`, `\0` or `\u{…}`, never as raw bytes |
-| `begin`/`rescue` | Canonicalized to the `try`/`catch` synonym |
+| `begin`/`rescue` | As a statement, canonicalized to the `try`/`catch` synonym; used as a value (`x = begin … end`), kept as written |
 | Parameter annotations | Explicit `: Any` is preserved. An unannotated parameter stays unannotated. |
 | Nil comparisons | Comparisons with `nil` or `null` keep their operator. A hash can define its own `nil?` key, so `h.nil?` can differ from `h == nil`. |
 
@@ -86,8 +86,10 @@ followed by a digit, `-` or `[`), then formats. Run it **once**, on code
 written before the change — on newer code it would read `[["a", 1]]` as a
 string. A string whose content holds `"""` is reported and left for you.
 
-The formatter never changes program semantics. If you spot output that breaks
-your code, that's a bug — please report it.
+The formatter never changes program semantics, and checks it: the formatted text
+is parsed again and compared with your source. If the two are not the same
+program, `soli fmt` prints `not formatted: …` with the line, leaves the file as it
+was and exits with status `1`. That is a formatter bug — please report it.
 
 ## Generated code is already formatted
 

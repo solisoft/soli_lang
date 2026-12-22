@@ -1,1 +1,6 @@
-<non-success>
+anything/3 nothing/0 1
+foo:1:null foo:1:2
+true true false
+<Plain x: 5> [blank?, class, inherited, inspect, instance_variable_get, instance_variable_set, instance_variables, method_missing, methods, nil?, present?, real, respond_to?, send] [@x]
+5
+7

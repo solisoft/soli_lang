@@ -442,12 +442,30 @@ fn boots_a_mounted_app_and_answers_requests() {
             // The instance a socket joins: `?room=` counts only for a component
             // `live_rooms` declared, so an undeclared room shares nothing.
             let id = edge::live_frame(&serde_json::json!({
-                "op": "id", "component": "probe_tally", "session": "sess-edge", "room": "lobby",
+                "op": "id", "component": "probe_tally", "cookie": "session_id=abc", "room": "lobby",
             }));
-            assert_eq!(id["id"], "sess-edge:probe_tally", "{id}");
+            assert_eq!(id["session"], "abc", "{id}");
+            let own = id["id"].as_str().unwrap().to_string();
+            assert!(own.starts_with("lv-") && own.ends_with(":probe_tally"), "{id}");
+            // The cookie is read by `soli serve`'s rules: the `__Host-` one wins
+            // whatever the order, since a sibling subdomain can set the other;
+            // a `sess-*` value is a client naming itself, and no cookie is a
+            // socket of its own.
+            let session = |cookie: Option<&str>| {
+                let id = edge::live_frame(&serde_json::json!({
+                    "op": "id", "component": "probe_tally", "cookie": cookie,
+                }));
+                id["session"].as_str().unwrap_or_default().to_string()
+            };
+            assert_eq!(session(Some("session_id=theirs; __Host-session_id=mine")), "mine");
+            assert_eq!(session(Some("__Host-session_id=mine; session_id=theirs")), "mine");
+            for anonymous in [None, Some("session_id=sess-chosen"), Some("other=1")] {
+                let minted = session(anonymous);
+                assert!(minted.starts_with("sess-") && minted != "sess-chosen", "{minted}");
+            }
             // The site's own board is declared with `live_rooms("tally")`.
             let id = edge::live_frame(&serde_json::json!({
-                "op": "id", "component": "tally", "session": "sess-edge", "room": "lobby",
+                "op": "id", "component": "tally", "cookie": "session_id=abc", "room": "lobby",
             }));
             assert_eq!(id["id"], "room:lobby:tally", "{id}");
 
@@ -489,6 +507,18 @@ fn boots_a_mounted_app_and_answers_requests() {
             assert_eq!(mounted["instance"]["state"]["count"], 5, "{mounted}");
             assert!(mounted["instance"]["state"]["room"].is_null(), "{mounted}");
             assert!(mounted["instance"]["last_html"].as_str().unwrap().contains(r#"<span id="count">5</span>"#), "{mounted}");
+
+            // The next socket of that instance runs `connect` too, with its own
+            // query, on the state as it is: what changed goes to every socket.
+            let joined = edge::live_frame(&serde_json::json!({
+                "op": "connect", "instance": mounted["instance"], "session": "sess-edge-query",
+                "query": "start=9&room=forged",
+            }));
+            assert!(joined.get("error").is_none(), "{joined}");
+            assert_eq!(joined["instance"]["state"]["count"], 9, "{joined}");
+            assert!(joined["instance"]["state"]["room"].is_null(), "{joined}");
+            assert_eq!(joined["instance"]["state"]["id"], mounted["instance"]["state"]["id"], "{joined}");
+            assert!(joined["messages"][0].as_str().unwrap().contains(">9<"), "{joined}");
 
             // Cron Triggers: the daily trigger runs both jobs declared on it, one
             // failing does not stop the other; the half-hourly one runs alone.
@@ -594,14 +624,77 @@ fn refuses_to_boot_a_folder_that_is_not_an_app() {
 /// `liveSocket` as it is written in edge/js/worker.js, under Node.
 #[test]
 fn the_edge_live_socket_refuses_another_sites_origin() {
-    let script = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/edge/live_socket_origin.mjs"
-    );
-    let Ok(output) = std::process::Command::new("node").arg(script).output() else {
-        // Skipped where there is no Node (the build server); CI requires it.
-        solilang::platform::test_skip::skip("node", "node is not installed");
+    let Some(lines) = under_node("live_socket_origin.mjs") else {
         return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "same origin: 200 room=null session=session of undefined",
+            "another site: 403 room=- session=-",
+            "a look-alike host: 403 room=- session=-",
+            "a malformed origin: 403 room=- session=-",
+            "a declared second host: 200 room=null session=session of undefined",
+            "no origin (not a browser): 200 room=null session=session of undefined",
+            "the cookie goes to the server's rules: 200 room=null \
+             session=session of session_id=a; __Host-session_id=b",
+            "a client-written session header: 200 room=null session=session of undefined",
+            "a client-written room header: 200 room=null session=session of undefined",
+        ]
+    );
+}
+
+/// A panic takes the wasm instance with it. What was queued behind it runs on
+/// a fresh one instead of failing on none, and still one at a time.
+#[test]
+fn requests_queued_behind_a_panic_are_served() {
+    let Some(lines) = under_node("panic_queue.mjs") else {
+        return;
+    };
+    assert_eq!(
+        lines,
+        [
+            "answers: 200 500 200 200 200",
+            "boots: 2",
+            "most at once: 1"
+        ]
+    );
+}
+
+/// The Durable Object of a LiveView: `connect` on every socket, and nothing
+/// kept once the last one has been gone for the grace `soli serve` gives.
+#[test]
+fn a_live_object_connects_every_socket_and_does_not_outlive_them() {
+    let Some(lines) = under_node("live_object.mjs") else {
+        return;
+    };
+    let grace = solilang::live::view::DETACHED_GRACE.as_secs();
+    assert_eq!(
+        lines,
+        [
+            "frames: mount?id=1 connect?id=2",
+            "second socket: Render Patch",
+            "kept: <p>id=2</p>",
+            "one left, alarm: none",
+            "event to the one left: Patch",
+            &format!("none left, alarm: {grace}"),
+            "back, alarm: none, last frame: connect?id=3",
+            "an alarm with a socket open keeps: 1",
+            "after the grace: 0",
+            &format!("failed connect, alarm: {grace}"),
+        ]
+    );
+}
+
+/// The lines a script of tests/edge/ prints; `None` where there is no Node
+/// (the build server) — CI requires it.
+fn under_node(script: &str) -> Option<Vec<String>> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/edge")
+        .join(script);
+    let Ok(output) = std::process::Command::new("node").arg(path).output() else {
+        solilang::platform::test_skip::skip("node", "node is not installed");
+        return None;
     };
     let text = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(
@@ -609,18 +702,5 @@ fn the_edge_live_socket_refuses_another_sites_origin() {
         "{text}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines,
-        [
-            "same origin: 200 room=null",
-            "another site: 403 room=-",
-            "a look-alike host: 403 room=-",
-            "a malformed origin: 403 room=-",
-            "a declared second host: 200 room=null",
-            "no origin (not a browser): 200 room=null",
-            "a client-written room header: 200 room=null",
-        ],
-        "{text}"
-    );
+    Some(text.lines().map(str::to_string).collect())
 }

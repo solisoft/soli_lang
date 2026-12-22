@@ -224,7 +224,13 @@ fn warming_waits_longer_each_time_and_says_the_first_failure() {
     assert_eq!(waited, [200, 400, 800, 1_600, 2_000, 2_000]);
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said[0].starts_with("not ready yet (down 0)"), "{said:?}");
-    assert!(said[1].starts_with("ready (0.0ms, "), "{said:?}");
+    // A stub answers at once and no delay is slept here, but a loaded
+    // machine takes more than 0.0.
+    let took = said[1]
+        .strip_prefix("ready (")
+        .and_then(|rest| rest.split_once("ms, "))
+        .and_then(|(ms, _)| ms.parse::<f64>().ok());
+    assert!(took.is_some_and(|ms| ms < 200.0), "{said:?}");
     assert!(said[1].ends_with(" 7 attempt(s))"), "{said:?}");
 }
 

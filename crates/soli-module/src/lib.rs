@@ -14,6 +14,8 @@ pub mod hooks;
 // build has no use for, and a build can drop it with the `ssh` feature.
 #[cfg(all(unix, feature = "ssh"))]
 pub mod deploy;
+#[cfg(all(unix, feature = "ssh"))]
+mod deploy_protect;
 // Reading deploy.toml is not: `soli cloud` and `soli env` take their target
 // server from it and build everywhere.
 pub mod deploy_config;
@@ -28,8 +30,8 @@ mod tar_extract;
 mod tree_hash;
 
 pub use package::{
-    compare_versions, enforce_min_soli_version, is_valid_version, pinned_soli_version, Dependency,
-    Package,
+    compare_versions, enforce_min_soli_version, is_safe_package_segment, is_valid_version,
+    pinned_soli_version, Dependency, Package,
 };
 pub use resolver::{set_stmt_source_path, ModuleResolver, ResolveError, ResolvedModule};
 

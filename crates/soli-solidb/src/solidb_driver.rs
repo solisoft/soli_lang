@@ -39,9 +39,9 @@
 //!
 //! Queries need that server fix; see `query_enabled()`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use solidb_client::{DriverError, SoliDBClient};
@@ -67,7 +67,33 @@ thread_local! {
     /// `None` until the first use: the idle clients, or `Err` once a
     /// connection attempt has failed, so a broken driver setup degrades to
     /// HTTP instead of retrying a dead endpoint on every query.
-    static CLIENT: RefCell<Option<Result<Vec<SoliDBClient>, String>>> = const { RefCell::new(None) };
+    static CLIENT: RefCell<Option<Result<Vec<SoliDBClient>, OnHttp>>> = const { RefCell::new(None) };
+    /// Whether the driver has worked for this worker.
+    static CONNECTED_ONCE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// How long a worker whose driver worked before stays on HTTP after a failed
+/// reconnection: SoliDB restarting, most often.
+const RECONNECT_AFTER: Duration = Duration::from_secs(10);
+
+/// A worker on HTTP: until `retry_at`, or for good with `None` — a TLS host, or
+/// an endpoint that never answered the driver protocol.
+struct OnHttp {
+    retry_at: Option<Instant>,
+}
+
+/// A client for one call: `Some(Some(_))` an idle one, `Some(None)` to connect,
+/// `None` to use HTTP.
+fn take_idle<C>(slot: &mut Option<Result<Vec<C>, OnHttp>>, now: Instant) -> Option<Option<C>> {
+    match slot {
+        Some(Ok(idle)) => Some(idle.pop()),
+        Some(Err(http)) if http.retry_at.is_none_or(|at| now < at) => None,
+        Some(Err(_)) => {
+            *slot = None;
+            Some(None)
+        }
+        None => Some(None),
+    }
 }
 
 /// Is the native driver transport switched on? It is unless `SOLI_DB_DRIVER`
@@ -302,12 +328,7 @@ fn with_client<T>(
     // A client is taken out of the slot for the call and put back after:
     // holding the slot's `borrow_mut` across `f`, which blocks on the DB (or
     // suspends the request), would panic on any other use of it meanwhile.
-    let taken = CLIENT.with(|cell| match cell.borrow_mut().as_mut() {
-        Some(Ok(idle)) => Some(idle.pop()),
-        // Connection failed earlier: stay on HTTP for this worker's lifetime.
-        Some(Err(_)) => None,
-        None => Some(None),
-    })?;
+    let taken = CLIENT.with(|cell| take_idle(&mut cell.borrow_mut(), Instant::now()))?;
     let mut client = match taken {
         Some(client) => client,
         None => {
@@ -337,7 +358,10 @@ fn with_client<T>(
                     })
             });
             match connected {
-                Ok(client) => client,
+                Ok(client) => {
+                    CONNECTED_ONCE.set(true);
+                    client
+                }
                 // The database is not there yet (a tenant's first request): HTTP
                 // creates it, and the next call connects.
                 Err(DriverUnavailable::Failed(e)) if e.contains("Database not found") => {
@@ -345,11 +369,13 @@ fn with_client<T>(
                 }
                 Err(e) => {
                     report_fallback(&e);
-                    let message = match e {
-                        DriverUnavailable::TlsHost => "TLS host: HTTP only".to_string(),
-                        DriverUnavailable::Failed(message) => message,
+                    let retry_at = match e {
+                        DriverUnavailable::Failed(_) if CONNECTED_ONCE.get() => {
+                            Some(Instant::now() + RECONNECT_AFTER)
+                        }
+                        _ => None,
                     };
-                    CLIENT.with(|cell| *cell.borrow_mut() = Some(Err(message)));
+                    CLIENT.with(|cell| *cell.borrow_mut() = Some(Err(OnHttp { retry_at })));
                     return None;
                 }
             }
@@ -555,6 +581,26 @@ mod tests {
 
     fn server(message: &str) -> DriverFailure {
         classify(DriverError::DatabaseError(message.to_string()))
+    }
+
+    /// SoliDB restarting used to leave every worker that reconnected too early
+    /// on HTTP until the process ended.
+    #[test]
+    fn a_failed_reconnection_is_tried_again_later() {
+        let now = Instant::now();
+        let mut slot: Option<Result<Vec<u8>, OnHttp>> = Some(Err(OnHttp {
+            retry_at: Some(now + RECONNECT_AFTER),
+        }));
+        assert_eq!(take_idle(&mut slot, now), None, "HTTP meanwhile");
+        assert_eq!(take_idle(&mut slot, now + RECONNECT_AFTER), Some(None));
+        assert!(slot.is_none(), "the slot takes the new client");
+
+        slot = Some(Ok(vec![7]));
+        assert_eq!(take_idle(&mut slot, now), Some(Some(7)));
+
+        slot = Some(Err(OnHttp { retry_at: None }));
+        let later = now + Duration::from_secs(86_400);
+        assert_eq!(take_idle(&mut slot, later), None, "never answered: HTTP");
     }
 
     /// The messages are SoliDB's `DbError` as printed; the statuses are the ones

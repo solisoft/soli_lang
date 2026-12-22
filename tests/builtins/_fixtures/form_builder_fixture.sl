@@ -219,7 +219,10 @@ export class FormBuilder
         extra = this.attributes_without(opts, ["class", "name", "multiple"])
         class_attr = this.class_attribute(field, opts)
         invalid = this.invalid_attribute(field)
-        current = this.value_for(field).to_s
+        value = this.value_for(field)
+        # A multi-select holds a list: each of its values is chosen.
+        current = [value.to_s]
+        current = value.map { |chosen| chosen.to_s } if value.class == "array"
         options_html = ""
         for choice in choices
             choice_label = choice
@@ -229,7 +232,7 @@ export class FormBuilder
                 choice_value = choice[1]
             end
             selected = ""
-            selected = " selected" if choice_value.to_s == current
+            selected = " selected" if current.include?(choice_value.to_s)
             option_value = attr(choice_value.to_s)
             option_label = h(choice_label.to_s)
             options_html = options_html + "<option value=\"#{option_value}\"#{selected}>#{option_label}</option>"

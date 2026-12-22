@@ -260,6 +260,8 @@ soli worker ./myapp        # alias
 
 The worker loads models, services, mailers, and `app/jobs/`, registers `static cron` schedules, then claims and runs work until Ctrl-C / SIGTERM. It opens no HTTP port. Several workers can share one queue; claiming is still atomic.
 
+On Ctrl-C / SIGTERM it claims nothing more and waits for the running jobs, up to `SOLI_SHUTDOWN_GRACE_SECS` (25 by default); a second signal stops at once. A job cut off that way runs again once its lease ends.
+
 Inspect and operate the queue without starting HTTP:
 
 On SolidB, `_jobs` is a privileged collection. A normal app JWT is not enough — set `SOLIDB_API_KEY` (or `SOLIDB_USERNAME` / `SOLIDB_PASSWORD` for an admin). On loopback with no credentials configured, Soli tries SolidB's bootstrap `admin` / `admin`, same as the native driver.

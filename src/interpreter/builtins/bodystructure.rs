@@ -105,9 +105,10 @@ fn lex(s: &str) -> Option<Vec<Tok>> {
                 while matches!(b.get(at), Some('\r') | Some('\n')) {
                     at += 1;
                 }
-                let said: String = b.get(at..at + n)?.iter().collect();
+                let end = at.checked_add(n)?;
+                let said: String = b.get(at..end)?.iter().collect();
                 out.push(Tok::Str(said));
-                i = at + n;
+                i = end;
             }
             _ => {
                 let mut said = String::new();
@@ -156,14 +157,32 @@ impl Item {
     }
 }
 
+/// How deep a structure may nest. Each level of a message is one, and each
+/// parameter list one more; mail clients stop far earlier. The parser calls
+/// itself per level, so a server sending two million `(` overflowed the stack,
+/// which takes the whole process with it.
+const MAX_DEPTH: usize = 64;
+
 struct P<'a> {
     toks: &'a [Tok],
     at: usize,
+    depth: usize,
 }
 
 impl P<'_> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.at)
+    }
+
+    /// Parse one level further down; `None` past [`MAX_DEPTH`].
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.depth == MAX_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let parsed = parse(self);
+        self.depth -= 1;
+        parsed
     }
 
     /// One `( … )`. A list whose first token is `(` is a multipart: its
@@ -175,7 +194,7 @@ impl P<'_> {
         self.at += 1;
         let mut kids = Vec::new();
         while matches!(self.peek(), Some(Tok::Open)) {
-            kids.push(self.node()?);
+            kids.push(self.nested(Self::node)?);
         }
         let mut fields = Vec::new();
         loop {
@@ -219,7 +238,7 @@ impl P<'_> {
                             self.at += 1;
                             break;
                         }
-                        _ => out.push(self.item()?),
+                        _ => out.push(self.nested(Self::item)?),
                     }
                 }
                 Some(Item::List(out))
@@ -323,7 +342,11 @@ pub fn parts_of(response: &str) -> Option<Vec<Part>> {
     let at = find_key(response, "BODYSTRUCTURE")?;
     let rest = response.get(at..)?;
     let toks = lex(rest)?;
-    let mut p = P { toks: &toks, at: 0 };
+    let mut p = P {
+        toks: &toks,
+        at: 0,
+        depth: 0,
+    };
     let node = p.node()?;
     let mut out = Vec::new();
     flatten(&node, "", &mut out);
@@ -404,6 +427,21 @@ mod tests {
     fn what_does_not_parse_says_so() {
         assert!(parts_of("1 FETCH (UID 7 FLAGS ())").is_none());
         assert!(parts_of("1 FETCH (BODYSTRUCTURE ((((").is_none());
+    }
+
+    /// Nesting a server made up, as multiparts and as a leaf's lists: the
+    /// caller falls back to the whole message, on a stack that is still there.
+    #[test]
+    fn a_structure_nested_without_end_is_not_followed() {
+        let open = "(".repeat(2_000_000);
+        assert!(parts_of(&format!("1 FETCH (BODYSTRUCTURE {open}")).is_none());
+        assert!(parts_of(&format!("1 FETCH (BODYSTRUCTURE (\"text\" {open}")).is_none());
+
+        // Ten levels of forwarded mail are still read.
+        let leaf = "(\"text\" \"plain\" NIL NIL NIL \"7bit\" 10 1)";
+        let deep = format!("{}{leaf}{}", "(".repeat(10), " \"mixed\")".repeat(10));
+        let parts = parts_of(&format!("1 FETCH (BODYSTRUCTURE {deep})")).unwrap_or_default();
+        assert_eq!(parts.len(), 1);
     }
 
     /// A filename sent as a literal rather than a quoted string.

@@ -571,6 +571,22 @@ pub fn is_valid_version(v: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
+/// Whether a package name, or the version a dependency asks for, may name a
+/// directory of the package cache and a segment of the registry's URLs.
+///
+/// Both come from a dependency's own `soli.toml` too: without this a package
+/// named `../../elsewhere` is extracted outside `~/.soli/packages`.
+pub fn is_safe_package_segment(segment: &str) -> bool {
+    const MAX_LEN: usize = 128;
+
+    !segment.is_empty()
+        && segment.len() <= MAX_LEN
+        && !segment.starts_with(['.', '-'])
+        && segment
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+}
+
 /// Compare two dotted version strings (e.g. "1.9.0", "1.10.0-rc1") numerically,
 /// component by component. Each component's leading digits are parsed as a
 /// number, so `1.10.0` correctly sorts *after* `1.9.0` (a plain string compare

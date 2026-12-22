@@ -642,12 +642,16 @@ pub fn hash_method_two_arg(
     span: Span,
 ) -> Option<Result<Value, RuntimeError>> {
     match mid {
-        76 | 80 => {
-            let value = hash_get_value(&hash.borrow(), arg0)
-                .cloned()
-                .unwrap_or_else(|| arg1.clone());
-            Some(Ok(value))
-        }
+        76 | 80 => match hash_get_value(&hash.borrow(), arg0) {
+            Some(value) => Some(Ok(value.clone())),
+            // `fetch(key) { … }`: the full dispatcher calls the block.
+            None if mid == 80
+                && crate::interpreter::executor::calls::hash_pure::is_default_block(arg1) =>
+            {
+                None
+            }
+            None => Some(Ok(arg1.clone())),
+        },
         79 => {
             if !crate::interpreter::value::hash_set_value(
                 &mut hash.borrow_mut(),

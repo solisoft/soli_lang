@@ -210,6 +210,15 @@ pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String
                 entries.push((hashkey_to_canonical_string(k), v));
             }
             entries.sort_by(|a, b| a.0.cmp(&b.0));
+            // `1` and `"1"` are two keys of a hash and one name in JSON:
+            // written twice, in insertion order, equal data hashed differently.
+            if let Some(pair) = entries.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(format!(
+                    "Crypto.canonical_json(): two keys of a hash are both written {:?} in JSON \
+                     (such as 1 and \"1\"): keep one of them",
+                    pair[0].0
+                ));
+            }
             out.push('{');
             for (i, (k, v)) in entries.iter().enumerate() {
                 if i > 0 {
@@ -2001,6 +2010,26 @@ mod tests {
             sa, sb,
             "same content, different key order → identical bytes"
         );
+    }
+
+    /// `1` and `"1"` are two keys and one JSON name: written twice, in
+    /// insertion order, the same content had two hashes.
+    #[test]
+    fn canonical_json_refuses_two_keys_of_one_name() {
+        let mut pairs = soli_core::interpreter::value::HashPairs::default();
+        pairs.insert(HashKey::Int(1), Value::String("a".into()));
+        pairs.insert(HashKey::String("1".into()), Value::String("b".into()));
+        let twice = Value::Hash(Rc::new(RefCell::new(pairs)));
+        let nested = hash_from_pairs([("rows", twice.clone())]);
+        for value in [twice, nested] {
+            let refused = canonical_json_into(&value, &mut String::new());
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|e| e.contains("two keys of a hash are both written \"1\"")),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]
