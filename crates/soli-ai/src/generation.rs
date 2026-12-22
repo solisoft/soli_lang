@@ -8,10 +8,26 @@
 //!   SOLI_LLM_MODEL=gpt-4o-mini     (default)
 //!   SOLI_LLM_TEMPERATURE=0.7       (optional)
 //!   SOLI_LLM_MAX_TOKENS=1024       (optional)
+//!   SOLI_LLM_TIMEOUT_SECS=600      (default; bounds a hung endpoint)
 //!
 //! Centralising the endpoint + key here (rather than in application Soli code)
 //! keeps credentials out of the app and gives one place to reason about where
 //! prompts are sent — a single point for GDPR / data-residency review.
+
+/// How long to wait for the endpoint: for the whole answer of a completion,
+/// for the next bytes of a streamed one. ureq has no limit of its own, so an
+/// endpoint that took the request and never answered held its worker for good.
+/// Ten minutes leaves a slow local model its time; override with
+/// `SOLI_LLM_TIMEOUT_SECS`, where `0` or unset is the default.
+#[cfg(feature = "llm")]
+fn llm_timeout() -> std::time::Duration {
+    let secs = crate::platform::env::var("SOLI_LLM_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .unwrap_or(600);
+    std::time::Duration::from_secs(secs)
+}
 
 /// Generate a chat completion from a `system` + `user` prompt by POSTing to an
 /// external OpenAI-compatible endpoint. Returns `None` if the endpoint is
@@ -50,8 +66,11 @@ pub fn generate_completion(system: &str, user: &str) -> Option<String> {
         .ok()
         .filter(|k| !k.is_empty());
 
+    let timeout = llm_timeout();
     let json: serde_json::Value = crate::platform::coop::run_blocking(move || {
-        let mut request = ureq::post(&url).set("Content-Type", "application/json");
+        let mut request = ureq::post(&url)
+            .timeout(timeout)
+            .set("Content-Type", "application/json");
         // The API key is optional: many self-hosted OpenAI-compatible servers
         // accept unauthenticated requests. Only attach the header when set.
         if let Some(api_key) = api_key {
@@ -108,7 +127,13 @@ pub fn generate_completion_stream<F: FnMut(&str) -> bool>(
         body["max_tokens"] = serde_json::json!(max_tokens);
     }
 
-    let mut request = ureq::post(&url).set("Content-Type", "application/json");
+    // Between two reads, not over the whole answer: a long one that keeps
+    // coming is a healthy one.
+    let agent = ureq::AgentBuilder::new()
+        .timeout_read(llm_timeout())
+        .timeout_write(llm_timeout())
+        .build();
+    let mut request = agent.post(&url).set("Content-Type", "application/json");
     if let Ok(api_key) = crate::platform::env::var("SOLI_LLM_API_KEY") {
         if !api_key.is_empty() {
             request = request.set("Authorization", &format!("Bearer {}", api_key));
@@ -120,7 +145,13 @@ pub fn generate_completion_stream<F: FnMut(&str) -> bool>(
     let mut full = String::new();
     // OpenAI streams `data: {json}\n\n` frames, ending with `data: [DONE]`.
     for line in reader.lines() {
-        let Ok(line) = line else { break };
+        let line = match line {
+            Ok(line) => line,
+            // Gone quiet or cut off before a word of answer: a failed request.
+            Err(_) if full.is_empty() => return None,
+            // ignored: cut off part way, and what came was given out already
+            Err(_) => break,
+        };
         match parse_sse_delta(&line) {
             SseDelta::Token(tok) => {
                 full.push_str(&tok);
@@ -167,6 +198,58 @@ fn parse_sse_delta(line: &str) -> SseDelta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An endpoint that takes the request, sends `answer` and goes quiet.
+    #[cfg(feature = "llm")]
+    fn quiet_endpoint(answer: &'static [u8]) -> std::io::Result<String> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/v1/chat/completions", listener.local_addr()?);
+        std::thread::spawn(move || {
+            let mut open = Vec::new();
+            for mut socket in listener.incoming().flatten() {
+                let mut request = [0u8; 4096];
+                if socket.read(&mut request).is_ok() && socket.write_all(answer).is_ok() {
+                    open.push(socket);
+                }
+            }
+        });
+        Ok(url)
+    }
+
+    /// One test for the three: they share the process environment.
+    #[cfg(feature = "llm")]
+    #[test]
+    fn an_endpoint_that_goes_quiet_does_not_hold_the_caller() -> std::io::Result<()> {
+        std::env::set_var("SOLI_LLM_TIMEOUT_SECS", "1");
+        let started = std::time::Instant::now();
+
+        std::env::set_var("SOLI_LLM_URL", quiet_endpoint(b"")?);
+        assert_eq!(generate_completion("s", "u"), None);
+        assert_eq!(generate_completion_stream("s", "u", |_| true), None);
+
+        // Quiet after a first word: what came is kept, as when it hangs up.
+        std::env::set_var(
+            "SOLI_LLM_URL",
+            quiet_endpoint(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+                  data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n",
+            )?,
+        );
+        let mut tokens = Vec::new();
+        let full = generate_completion_stream("s", "u", |token| {
+            tokens.push(token.to_string());
+            true
+        });
+        assert_eq!(full.as_deref(), Some("Hel"));
+        assert_eq!(tokens, ["Hel"]);
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        std::env::remove_var("SOLI_LLM_URL");
+        std::env::remove_var("SOLI_LLM_TIMEOUT_SECS");
+        assert_eq!(llm_timeout(), std::time::Duration::from_secs(600));
+        Ok(())
+    }
 
     #[test]
     fn parse_sse_delta_extracts_tokens_and_terminators() {
