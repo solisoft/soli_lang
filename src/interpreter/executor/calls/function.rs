@@ -1095,6 +1095,7 @@ impl Interpreter {
                         vm.globals.insert(name, value);
                     }
                 }
+                let _nested = crate::vm::ambient::nest(&mut vm);
                 return vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
             }
             other => {

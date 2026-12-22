@@ -40,7 +40,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
-use crate::interpreter::executor::MAX_CALL_DEPTH;
 use crate::interpreter::value::{HashKey, HashPairs, Value};
 
 use super::upvalue::VmClosure;
@@ -1503,7 +1502,7 @@ impl Vm {
         argc: usize,
         name: &str,
     ) -> Result<bool, RuntimeError> {
-        if self.frames.len() >= MAX_CALL_DEPTH {
+        if self.frames.len() >= self.frame_limit {
             return Ok(false);
         }
         let callback_idx = match (&self.stack[receiver_idx], argc) {

@@ -32,6 +32,7 @@ crates/soli-solidb/src/solidb_http.rs CLIENT
 # after every synchronous call; the scheduler does not yield while one is
 # above 0. Read on every `#{}` and `==`, where a lazy request_local costs.
 crates/soli-core/src/interpreter/value.rs DISPLAY_DEPTH
+crates/soli-core/src/interpreter/value.rs WRITING
 crates/soli-core/src/interpreter/value.rs EQ_DEPTH
 crates/soli-core/src/interpreter/value.rs SERIALIZE_DEPTH
 src/types/runtime_globals.rs COMPUTING_SHADOWABLE

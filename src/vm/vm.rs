@@ -241,6 +241,9 @@ pub struct Vm {
     /// each with the slot it points at, sorted by slot. A returning frame's
     /// cells are then the tail (see `vm_upvalues.rs`).
     pub open_upvalues: Vec<(usize, Rc<RefCell<Upvalue>>)>,
+    /// How many frames this VM may open: [`MAX_CALL_DEPTH`] less those of the
+    /// VMs it runs inside (`ambient::nest`).
+    pub(crate) frame_limit: usize,
     /// One past the highest stack slot an open upvalue points at (0 when
     /// none is open), so a return can tell in one comparison whether its
     /// frame has anything to close. Kept by `capture_upvalue`,
@@ -759,7 +762,8 @@ impl Vm {
         argc: usize,
         name: &str,
     ) -> Option<super::method_cache::FoundMethod> {
-        if self.frames.len() >= MAX_CALL_DEPTH || crate::interpreter::builtins::mock::stubs_active()
+        if self.frames.len() >= self.frame_limit
+            || crate::interpreter::builtins::mock::stubs_active()
         {
             return None;
         }
@@ -898,6 +902,7 @@ impl Vm {
             frames: Vec::with_capacity(64),
             globals: super::global_cache::GlobalsTable::new(),
             open_upvalues: Vec::new(),
+            frame_limit: MAX_CALL_DEPTH,
             open_upvalue_top: 0,
             spare_callback_loop: None,
             closure_cache: Box::new([const { None }; CLOSURE_CACHE_SLOTS]),
@@ -2292,7 +2297,7 @@ impl Vm {
                 Op::Call(argc) => {
                     let argc = argc as usize;
                     let callee = self.stack.len() - 1 - argc;
-                    if self.frames.len() >= MAX_CALL_DEPTH {
+                    if self.frames.len() >= self.frame_limit {
                         break Some(op);
                     }
                     // An app-level `def` under serve is a tree-walker
@@ -6556,7 +6561,10 @@ impl Vm {
                     let data = self.stack.pop().unwrap();
                     let name = self.stack.pop().unwrap();
                     let span = self.current_span();
-                    let html = crate::template::vm_template::render_partial_block(&name, &data)
+                    let html = self
+                        .call_out(|| {
+                            crate::template::vm_template::render_partial_block(&name, &data)
+                        })
                         .map_err(|e| RuntimeError::new(e, span))?;
                     self.template_out.push_str(&html);
                     // A page-sized include's buffer goes back to the pool for

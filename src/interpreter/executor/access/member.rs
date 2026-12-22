@@ -116,6 +116,7 @@ pub(crate) fn bind_scope_to_receiver(receiver: Value, scope: Value) -> Value {
                             vm.globals.insert(k, v);
                         }
                     }
+                    let _nested = crate::vm::ambient::nest(&mut vm);
                     let argc = args.len().min(usize::from(closure.proto.arity));
                     vm.push(receiver.clone());
                     for arg in &args[..argc] {
@@ -2564,22 +2565,30 @@ impl Interpreter {
             Value::Int(n) => n.to_string(),
             Value::Float(n) => format!("{}", n),
             Value::Decimal(d) => format!("Decimal({})", d.0),
-            Value::Instance(inst) => Self::inspect_instance_compact(inst),
-            Value::Array(arr) => {
+            Value::Instance(inst) => Self::inspect_inside(Rc::as_ptr(inst).cast(), || {
+                Self::inspect_instance_compact(inst)
+            }),
+            Value::Array(arr) => Self::inspect_inside(Rc::as_ptr(arr).cast(), || {
                 let arr = arr.borrow();
                 let items: Vec<String> = arr.iter().map(Self::inspect_compact).collect();
                 format!("[{}]", items.join(", "))
-            }
-            Value::Hash(hash) => {
+            }),
+            Value::Hash(hash) => Self::inspect_inside(Rc::as_ptr(hash).cast(), || {
                 let hash = hash.borrow();
                 let items: Vec<String> = hash
                     .iter()
                     .map(|(k, v)| format!("{}: {}", Self::inspect_key(k), Self::inspect_compact(v)))
                     .collect();
                 format!("{{{}}}", items.join(", "))
-            }
+            }),
             _ => format!("{}", val),
         }
+    }
+
+    /// `inspect` of the container at `address`, cut short where it holds itself.
+    fn inspect_inside(address: *const (), inspect: impl FnOnce() -> String) -> String {
+        use crate::interpreter::value::{inside, CUT_SHORT};
+        inside(address as usize, None, || Some(inspect())).unwrap_or_else(|| CUT_SHORT.to_string())
     }
 
     /// One-line compact representation of an instance, showing only key identifier fields.
@@ -2611,7 +2620,7 @@ impl Interpreter {
             s.push_str(": ");
             let val_str = Self::inspect_compact(v);
             if val_str.len() > 30 {
-                s.push_str(&val_str[..27]);
+                s.push_str(&val_str[..val_str.floor_char_boundary(27)]);
                 s.push_str("...");
             } else {
                 s.push_str(&val_str);
@@ -2624,6 +2633,15 @@ impl Interpreter {
 
     /// Pretty-print with newlines and indentation.
     fn inspect_pretty(val: &Value, depth: usize) -> String {
+        let address: *const () = match val {
+            Value::Array(arr) => Rc::as_ptr(arr).cast(),
+            Value::Hash(hash) => Rc::as_ptr(hash).cast(),
+            _ => return Self::inspect_compact(val),
+        };
+        Self::inspect_inside(address, || Self::inspect_pretty_items(val, depth))
+    }
+
+    fn inspect_pretty_items(val: &Value, depth: usize) -> String {
         let indent = "  ".repeat(depth + 1);
         let closing_indent = "  ".repeat(depth);
         match val {

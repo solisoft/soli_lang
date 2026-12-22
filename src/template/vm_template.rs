@@ -1256,6 +1256,7 @@ fn render_on_vm(
     view_vm.vm.template_page = page.as_mut().map(|page| std::mem::take(*page));
     let outcome = {
         let _cache = RenderingCache::set(cache);
+        let _nested = crate::vm::ambient::nest_view(&mut view_vm.vm);
         compiled.run(&mut view_vm.vm, args)
     };
     if let (Some(page), Some(back)) = (page, view_vm.vm.template_page.take()) {

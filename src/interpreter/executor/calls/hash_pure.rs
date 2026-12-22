@@ -42,7 +42,8 @@ pub fn hash_method_borrowed(
             if let Some(value) = hash_get_value(entries, &arguments[0]) {
                 Some(Ok(value.clone()))
             } else if let Some(default) = arguments.get(1) {
-                Some(Ok(default.clone()))
+                // A block says what the default is: the caller runs it.
+                (!is_default_block(default)).then(|| Ok(default.clone()))
             } else {
                 Some(Err(RuntimeError::type_error(
                     format!("key not found: {}", arguments[0]),
@@ -416,4 +417,10 @@ fn hash_index_of(entries: &HashPairs, key: &Value) -> Option<usize> {
         Value::Decimal(d) => entries.get_index_of(&HashKey::Decimal(d.clone())),
         _ => None,
     }
+}
+/// Whether `h.fetch(key, default)` got a block (`h.fetch(key) { |k| … }`),
+/// to call with the key when it is missing. A named function is a value like
+/// any other.
+pub(crate) fn is_default_block(default: &Value) -> bool {
+    matches!(default, Value::VmClosure(closure) if closure.proto.name == "<lambda>")
 }
