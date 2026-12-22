@@ -23,7 +23,7 @@ jsonwebtoken = "9"
 md-5 = "0.10"
 num-bigint = "0.4"
 p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8"] }
-pasetors = { version = "0.8", default-features = false, features = ["std", "v4", "paserk"], optional = true }
+pasetors = { version = "0.8.2", default-features = false, features = ["std", "v4", "paserk"], optional = true }
 pkcs1 = "0.7"
 pkcs8 = "0.10"
 rand = "0.8"
