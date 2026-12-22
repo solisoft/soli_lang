@@ -23,6 +23,7 @@ mod comments;
 mod expressions;
 mod migrate;
 mod printer;
+mod same_program;
 mod statements;
 
 #[cfg(test)]
@@ -35,6 +36,9 @@ pub use printer::{Printer, MAX_LINE_LENGTH};
 pub enum FmtError {
     Lex(String),
     Parse(String),
+    /// The formatted text would not be the same program: a formatter bug. The
+    /// source must be left as it is.
+    Changed(String),
 }
 
 impl std::fmt::Display for FmtError {
@@ -42,6 +46,11 @@ impl std::fmt::Display for FmtError {
         match self {
             FmtError::Lex(s) => write!(f, "lex error: {}", s),
             FmtError::Parse(s) => write!(f, "parse error: {}", s),
+            FmtError::Changed(s) => write!(
+                f,
+                "not formatted: {} (a `soli fmt` bug; the source is left as it was)",
+                s
+            ),
         }
     }
 }
@@ -49,15 +58,29 @@ impl std::fmt::Display for FmtError {
 impl std::error::Error for FmtError {}
 
 /// Format a Soli source string. Returns the canonical formatting.
+///
+/// The result is parsed again and compared with the source: text that would be
+/// another program is an error ([`FmtError::Changed`]), never a result, so no
+/// caller can write it over a file.
 pub fn format_source(source: &str) -> Result<String, FmtError> {
+    let program = parse(source)?;
+    let formatted = print(source, &program);
+    same_program::check(source, &program, &formatted).map_err(FmtError::Changed)?;
+    Ok(formatted)
+}
+
+fn parse(source: &str) -> Result<ast::Program, FmtError> {
     let tokens = Scanner::new(source)
         .scan_tokens()
         .map_err(|e| FmtError::Lex(format!("{:?}", e)))?;
-    let program = Parser::as_written(tokens)
+    Parser::as_written(tokens)
         .parse()
-        .map_err(|e| FmtError::Parse(format!("{:?}", e)))?;
+        .map_err(|e| FmtError::Parse(format!("{:?}", e)))
+}
+
+fn print(source: &str, program: &ast::Program) -> String {
     let comments = comments::extract_comments(source);
     let mut printer = Printer::new(source, comments);
-    printer.print_program(&program);
-    Ok(printer.finish())
+    printer.print_program(program);
+    printer.finish()
 }
