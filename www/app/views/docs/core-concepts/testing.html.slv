@@ -702,7 +702,7 @@ end</code></pre>
             <ul class="text-gray-400 space-y-3 list-disc pl-6 mb-5">
                 <li><code>query_count</code> counts statements and direct document operations. Cursor batches share one entry.</li>
                 <li><code>documents_loaded</code> and <code>documents_returned</code> count result rows. <code>documents_instantiated</code> counts ORM instances. A raw aggregate can return one row after examining 400,000 documents.</li>
-                <li><code>documents_scanned</code> requires engine statistics. <code>db_bytes</code> measures HTTP response bodies across batches. Run tests with <code>SOLI_DB_DRIVER=0</code> for byte budgets. The current native driver omits frame sizes.</li>
+                <li>For <code>documents_scanned</code>, start SoliDB 3.9 with <code>--metrics</code> and use the HTTP transport. Profiled queries request <code>profile: "counters"</code>. <code>db_bytes</code> measures HTTP response bodies across batches. Run tests with <code>SOLI_DB_DRIVER=0</code> for byte budgets. The current native driver omits frame sizes.</li>
                 <li><code>db_time_ms</code> sums database calls. <code>request_time_ms</code> measures server handling. Prefer volume checks on shared CI runners.</li>
                 <li>Inspect <code>queries</code>, <code>most_expensive_query</code>, <code>slow_queries</code>, <code>performance_warnings</code> and <code>budget_violations</code> on the response.</li>
             </ul>

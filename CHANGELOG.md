@@ -82,6 +82,7 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Relations.** A repeated `join` or `includes` keeps the other filters. Soft-deleted children are left out on SoliDB. A polymorphic SQL `join` compares the type. (#1387) [Filtered includes](https://soli.solisoft.net/docs/database/relationships#filtered-includes)
 - **Filters.** SoliDB keeps accents and operators inside quoted values. Postgres ranges skip values that are not numbers and compare large integers exactly. A row whose `type` names another model can be saved. (#1387) [Filter operators](https://soli.solisoft.net/docs/database/query-builder#filter-operators)
 - **Resources.** The write-ahead log of tenant SQLite databases is checkpointed as it grows. An unused `Solidb(host, db)` frees its state, and a worker retries the SoliDB driver after 10 seconds. (#1387) [Tenant databases](https://soli.solisoft.net/docs/database/models#tenant-owned)
+- **SoliDB 3.9 counters.** Start SoliDB with `--metrics` and use the HTTP transport to measure the documents scanned by profiled queries. Missing counters remain unknown. [Request performance](https://soli.solisoft.net/docs/testing#request-performance)
 
 ### PDF, spreadsheets, mail and HTTP
 
