@@ -56,30 +56,61 @@ pub fn dispatch() {
     std::process::exit(report["exit"].as_i64().unwrap_or(2) as i32);
 }
 
+// The folder names count at the root only: `app/models/vendor/` is code.
 fn allowed(path: &Path) -> bool {
-    !path.components().any(|c| {
+    !path.components().enumerate().any(|(depth, c)| {
         let name = c.as_os_str().to_string_lossy().to_ascii_lowercase();
         name.starts_with('.')
-            || matches!(
-                name.as_str(),
-                "target"
-                    | "node_modules"
-                    | "vendor"
-                    | "coverage"
-                    | "storage"
-                    | "log"
-                    | "logs"
-                    | "tmp"
-                    | "secrets"
-                    | "credentials"
-                    | "db-data"
-            )
+            || name == "node_modules"
+            || (depth == 0
+                && matches!(
+                    name.as_str(),
+                    "target"
+                        | "vendor"
+                        | "coverage"
+                        | "storage"
+                        | "log"
+                        | "logs"
+                        | "tmp"
+                        | "secrets"
+                        | "credentials"
+                        | "db-data"
+                ))
             || [
                 ".pem", ".key", ".log", ".sqlite", ".sqlite3", ".db", ".env", ".p12",
             ]
             .iter()
             .any(|suffix| name.ends_with(suffix))
     })
+}
+
+// The sources `snapshot` leaves out, for the report to name.
+fn left_out() -> Result<Vec<Value>> {
+    let root = std::env::current_dir().map_err(redact("missing_project"))?;
+    let mut files = vec![];
+    for item in walkdir::WalkDir::new(&root)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            e.depth() == 0 || !(name.starts_with('.') || name == "node_modules")
+        })
+    {
+        let e = item.map_err(redact("unreadable_file"))?;
+        let rel = e
+            .path()
+            .strip_prefix(&root)
+            .map_err(redact("invalid_path"))?;
+        let source = matches!(
+            rel.extension().and_then(|s| s.to_str()),
+            Some("sl" | "slv" | "sli")
+        );
+        if source && e.file_type().is_file() && !allowed(rel) {
+            let file = rel.to_string_lossy().replace('\\', "/");
+            files.push(json!({"file":file,"reason":"excluded_directory"}));
+        }
+    }
+    Ok(files)
 }
 
 // A fresh copy isolates normal application writes. This is not a sandbox for
