@@ -148,7 +148,7 @@ fn candidates(project_dir: &Path) -> Result<Vec<PathBuf>, String> {
         .canonicalize()
         .map_err(|e| format!("cannot read {}: {e}", project_dir.display()))?;
     if absolute.ancestors().any(|dir| dir.join(".git").exists()) {
-        return git_files(&absolute);
+        return git_files(project_dir);
     }
     walkdir::WalkDir::new(&absolute)
         .into_iter()
