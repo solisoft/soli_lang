@@ -3259,6 +3259,34 @@ as-is on load rather than erroring. `update_all` encrypts as `save` does. A writ
 that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
 `tx.create`) is not encrypted: use `Crypto.encrypt` directly there.
 
+#### Values already stored in clear
+
+Values written before `encrypts` was declared, or by `update_all` in 3.7.5 and
+earlier, stay in clear until the field is written again. A plain `save` writes only
+what changed: name the field, `save({ "ssn": … })`, to have it written, and so
+encrypted, as it is. Check the key first: with a wrong one, a value that
+cannot be decrypted is loaded as it is stored, and the save would encrypt it a
+second time.
+
+```soli
+unreadable = 0
+User.find_each { |user|
+  unreadable += 1 if user.ssn.present? && Regex.matches("^[A-Za-z0-9+/]{38,}={0,2}$", user.ssn)
+}
+throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
+
+User.find_each { |user|
+  print("not saved", user.id, user._errors) unless user.ssn.nil? || user.save({ "ssn": user.ssn })
+}
+```
+
+The first pass counts the values that still look encrypted once loaded, and stops
+there if any does. If the field may hold such text itself (a long token without
+spaces or dashes), compare a few records by eye instead. On a model with `attr_accessible`, the field
+must be in the list for the time of the run: `save` ignores the others. Each save runs the
+validations and callbacks of the model, and moves `_updated_at`. Take a backup
+first, and run it while nothing else writes these records.
+
 `encrypts` builds on the standalone `Crypto.encrypt(plaintext, key?)` /
 `Crypto.decrypt(ciphertext, key?)` builtins, which you can also use on their
 own (key defaults to `SOLI_ENCRYPTION_KEY`).

@@ -1520,6 +1520,23 @@ end</code></pre>
         <p class="text-sm text-amber-200"><strong>Encrypted columns can't be queried by value.</strong> AES-GCM uses a random nonce, so the same plaintext encrypts differently each time &mdash; <code>where("ssn = @s", ...)</code> will never match. Encrypt only fields you store and read, not ones you filter on. Legacy plaintext written before <code>encrypts</code> was added is returned as-is; <code>update_all</code> encrypts as <code>save</code> does. A write that does not go through a model (<code>db.query</code>, <code>@sdbql{}</code>, a transaction handle&rsquo;s <code>tx.create</code>) is not encrypted: use <code>Crypto.encrypt</code> there. The same <code>Crypto.encrypt</code> / <code>Crypto.decrypt</code> builtins are available standalone. On a column-aware model, each <code>encrypts</code> field must be a string/text column; boot fails if it is missing or not text. Files take <code>"encrypted": true</code> on <code>uploader</code> / <code>has_*_attached</code> instead &mdash; see <a href="#encrypted-attachments" class="text-amber-300 underline">Encrypted attachments</a>.</p>
     </div>
 
+    <h3 id="encrypts-stored-in-clear" class="text-xl font-semibold text-white mb-4">Values already stored in clear</h3>
+    <p class="text-gray-400 mb-4">Values written before <code>encrypts</code> was declared, or by <code>update_all</code> in 3.7.5 and earlier, stay in clear until the field is written again. A plain <code>save</code> writes only what changed: name the field, <code>save({ "ssn": &hellip; })</code>, to have it written, and so encrypted, as it is. Check the key first: with a wrong one, a value that cannot be decrypted is loaded as it is stored, and the save would encrypt it a second time.</p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+        <div class="p-4 overflow-x-auto">
+            <pre><code class="language-soli text-sm">unreadable = 0
+User.find_each { |user|
+  unreadable += 1 if user.ssn.present? &amp;&amp; Regex.matches("^[A-Za-z0-9+/]{38,}={0,2}$", user.ssn)
+}
+throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
+
+User.find_each { |user|
+  print("not saved", user.id, user._errors) unless user.ssn.nil? || user.save({ "ssn": user.ssn })
+}</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-12">The first pass counts the values that still look encrypted once loaded, and stops there if any does. If the field may hold such text itself (a long token without spaces or dashes), compare a few records by eye instead. On a model with <code>attr_accessible</code>, the field must be in the list for the time of the run: <code>save</code> ignores the others. Each save runs the validations and callbacks of the model, and moves <code>_updated_at</code>. Take a backup first, and run it while nothing else writes these records.</p>
+
     <h2 id="audit-log" class="text-2xl font-bold text-white mb-6">Audit Log</h2>
 
     <p class="text-gray-400 mb-4">Who changed what, and when &mdash; as a concern a model includes.</p>
