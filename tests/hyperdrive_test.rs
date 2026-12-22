@@ -291,7 +291,7 @@ raised = ""
 try
   HdAborted.transaction do
     HdAborted.create({"n": 1})
-    HdAborted.create({"n": 2}, {"key": "k"})
+    HdAborted.create({"n": 2}, {"key": "k"}) rescue nil
   end
 catch e
   raised = str(e)

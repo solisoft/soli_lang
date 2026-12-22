@@ -285,6 +285,7 @@ db.get_blob("files", "../../../database/app/document/users/admin")
 "##
         ),
     )?;
+    solilang::install_runtime_hooks();
     let mut client = solilang::solidb_http::SoliDBClient::connect(&host)?;
     client.set_database("app");
     client.vector_search("docs", "../../../document/users", &[1.0], 1, None)?;
