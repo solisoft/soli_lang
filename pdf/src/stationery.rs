@@ -28,8 +28,7 @@ use crate::graph;
 /// Draw `letterhead` (a PDF) beneath every page of `pdf`, returning the new
 /// document bytes.
 pub fn apply_stationery(pdf: &[u8], letterhead: &[u8]) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("stationery: could not parse the render: {e}")))?;
+    let mut doc = graph::load(pdf, "stationery")?;
     let lh = graph::load(letterhead, "stationery: letterhead")?;
 
     let lh_pages: Vec<ObjectId> = lh.page_iter().collect();
@@ -106,7 +105,7 @@ fn import_page_as_form(
     dict.set("FormType", Object::Integer(1));
     dict.set(
         "BBox",
-        Object::Array(bbox.iter().map(|v| Object::Real(*v)).collect()),
+        Object::Array(bbox.iter().map(|v| Object::from(*v)).collect()),
     );
     dict.set("Resources", resources);
 
@@ -281,7 +280,7 @@ fn inherited_media_box(doc: &Document, page_id: ObjectId) -> Option<[f32; 4]> {
                     let num = |o: &Object| -> Option<f32> {
                         match o {
                             Object::Integer(i) => Some(*i as f32),
-                            Object::Real(r) => Some(*r),
+                            Object::Real(r) => Some(*r as f32),
                             _ => None,
                         }
                     };

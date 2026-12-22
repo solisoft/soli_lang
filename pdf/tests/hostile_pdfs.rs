@@ -25,7 +25,10 @@ fn pdf<B: AsRef<[u8]>>(bodies: &[B]) -> Vec<u8> {
     for offset in offsets {
         out.extend(format!("{offset:010} 00000 n \n").bytes());
     }
-    out.extend(format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    out.extend(
+        format!("trailer\n<</Size {size}/Root 1 0 R/ID[<00><00>]>>\nstartxref\n{xref}\n%%EOF\n")
+            .bytes(),
+    );
     out
 }
 
@@ -255,6 +258,86 @@ fn object_streams_that_inflate_past_the_limit_together_are_refused() -> Result<(
     };
     assert_eq!(soli_pdf::extract_text(&with_streams(1)?, None)?.len(), 1);
     let error = message(soli_pdf::extract_text(&with_streams(2)?, None));
+    assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+    Ok(())
+}
+
+/// `body` as object 4, and the file's only cross-reference section.
+fn with_xref_stream(body: &[u8]) -> Vec<u8> {
+    let mut out = pdf(&["<</Type/Catalog/Pages 2 0 R>>", PAGES, PAGE]);
+    let table = out.windows(5).position(|w| w == b"xref\n");
+    out.truncate(table.unwrap_or(out.len()));
+    let start = out.len();
+    out.extend(b"4 0 obj\n");
+    out.extend(body);
+    out.extend(format!("\nendobj\nstartxref\n{start}\n%%EOF\n").bytes());
+    out
+}
+
+/// lopdf reads the file without its cross-reference stream then, by looking
+/// for the objects: what matters is that the stream was not inflated.
+#[test]
+fn a_cross_reference_stream_that_inflates_without_end_is_left_alone() -> Result<()> {
+    let doc = with_xref_stream(&bomb("/Type/XRef/Size 5/W[1 2 1]/Root 1 0 R", 2_000)?);
+    // Read by looking for its objects, or refused: either will do.
+    if let Ok(pages) = soli_pdf::extract_text(&doc, None) {
+        assert_eq!(pages.len(), 1);
+    }
+    // The other tests of this process, side by side, stay well under this.
+    if let Some(peak) = peak_memory_mb() {
+        assert!(peak < 1_900, "{peak} MB");
+    }
+    Ok(())
+}
+
+/// The most memory this process ever used, where the system says.
+fn peak_memory_mb() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status.lines().find(|line| line.starts_with("VmHWM:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
+}
+
+/// Each field of an entry was read into a buffer as wide as `/W` said, and an
+/// allocation that fails ends the process.
+#[test]
+fn a_cross_reference_stream_with_endless_columns_is_not_believed() -> Result<()> {
+    for width in ["4000000000000", "9223372036854775807"] {
+        let dict = format!("/Type/XRef/Size 5/W[1 {width} 1]/Root 1 0 R");
+        let doc = with_xref_stream(&bomb(&dict, 1)?);
+        // Read by looking for its objects, or refused: either will do.
+        if let Ok(pages) = soli_pdf::extract_text(&doc, None) {
+            assert_eq!(pages.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+/// An encrypted file's object streams can be measured only once decrypted.
+#[test]
+fn the_object_streams_of_an_encrypted_file_count_together_too() -> Result<()> {
+    let encrypted = |count: usize| -> Result<Vec<u8>> {
+        let mut bodies = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            PAGES.as_bytes().to_vec(),
+            PAGE.as_bytes().to_vec(),
+        ];
+        for _ in 0..count {
+            bodies.push(bomb("/Type/ObjSt0/N 0/First 0", 150)?);
+        }
+        let options = soli_pdf::EncryptOptions::default();
+        let mut out = soli_pdf::encrypt::apply_encryption(&pdf(&bodies), &options)?;
+        // Named only now, for the encryption to write them as they are.
+        let mut named = 0;
+        while let Some(at) = out.windows(6).position(|w| w == b"ObjSt0") {
+            out[at..at + 6].copy_from_slice(b"ObjStm");
+            named += 1;
+        }
+        assert_eq!(named, count);
+        Ok(out)
+    };
+    assert_eq!(soli_pdf::extract_text(&encrypted(1)?, None)?.len(), 1);
+    let error = message(soli_pdf::extract_text(&encrypted(2)?, None));
     assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
     Ok(())
 }
