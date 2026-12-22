@@ -166,21 +166,21 @@ latest build of each app (one per bundle id and platform, captioned with the app
 name, so a customer app and a merchant app each get theirs), and gives each build an
 install page.
 
-It is **off unless configured**, behind the same gate as the other operator
-pages:
+In production it is **off until `SOLI_MOBILE_TOKEN`, or `SOLI_MOBILE_USER` and
+`SOLI_MOBILE_PASSWORD`, is set**:
 
 | Variable | Meaning |
 |---|---|
 | `SOLI_MOBILE_TOKEN` | Bearer token for uploads and the page. Set it on the server and in CI. |
 | `SOLI_MOBILE_USER` / `SOLI_MOBILE_PASSWORD` | Basic auth for the page in a browser |
-| `SOLI_ADMIN_*` | The shared operator credentials also open it |
+| `SOLI_ADMIN_*` | The shared operator credentials open the page once it is on. Alone, they do not turn it on |
 | `SOLI_MOBILE_PATH` | Where builds are stored. Default `./storage/mobile` |
 | `SOLI_MOBILE_MAX_SIZE` | Upload cap in bytes. Default 512 MiB, independent of `SOLI_MAX_BODY_SIZE` |
 | `SOLI_MOBILE_KEEP` | Builds kept per app (bundle id and platform); older ones are deleted with their files. Default 20 |
 | `SOLI_MOBILE_PUBLIC_INSTALL` | `0` turns the install links off |
 
-With none of the credentials set, the page answers 404, so production does not
-advertise it. Under `--dev` it is open to a request from the machine itself,
+Until then the page, the uploads and the install links answer 404, and the other
+operator pages do not link to it. Under `--dev` it is open to a request from the machine itself,
 and its install links and QR codes use this machine's LAN address instead of
 `localhost`, so a phone on the same network can open them.
 
