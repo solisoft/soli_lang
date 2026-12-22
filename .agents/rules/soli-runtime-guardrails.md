@@ -11,15 +11,15 @@ Before committing any change to the VM, interpreter, coroutines, or runtime cach
 - Always enforce a hard cap (such as `MAX_FIELD_SLOTS`) with a per-instance or bounded fallback so long-lived workers cannot leak memory or degrade latency.
 - Cache epochs that protect against reassignment (such as `GlobalsTable`) must draw from a monotonic thread-local/global counter, never reset to a constant `1`.
 
-## 2. VM ↔ Tree-Walker Parity
-- Whenever a runtime value can now be a `Value::VmClosure` (state machine guards/hooks, validators, scopes, callbacks), check **both** the VM path and every tree-walker fallback path (`--engine tree`, demoted handlers, helpers).
+## 2. One Engine, Several Ways In
+- Whenever a runtime value can now be a `Value::VmClosure` (state machine guards/hooks, validators, scopes, callbacks), check every path that calls it: from the VM itself, and from a native through `Interpreter` (`src/interpreter/executor/`), which may run it on another pooled VM (`vm::ambient`). There is no tree-walker to fall back on since 3.2.
 
 ## 3. Cancellation-Safe Blocking & Coroutine Code
 - Never use `.expect()` or `.unwrap()` on the result of a `spawn_blocking` / async task inside cooperative I/O hooks (`soli_platform::coop`, `serve::coroutine`).
 - Model cancellation explicitly (e.g. during `SIGTERM` shutdown) so an aborted/cancelled task degrades cleanly instead of panicking a request.
 
 ## 4. No Unsafe Reruns After Side Effects
-- Outside `soli serve` (`background_jobs`, `runner`, `db:seed`, `db:migrate`, REPL), **never** rerun on the tree-walker once VM bytecode execution has started: `had_durable_commit()` does not cover DDL (`create_collection`, `create_index`), outbound HTTP, or file writes. Only fall back on compile-time refusal before any instruction runs.
+- **Never** run code again after it failed part-way, in `soli serve` or outside it (`background_jobs`, `runner`, `db:seed`, `db:migrate`, REPL): `had_durable_commit()` does not cover DDL (`create_collection`, `create_index`), outbound HTTP, or file writes. Code the VM cannot compile is an error, reported before any instruction runs.
 
 ## 5. Cross-VM Closure Upvalues
 - Any `VmClosure` escaping a VM into a registry or native that may execute it on another VM (`subscribe`, `validates`, `scope`, `state_machine` hooks) must have its `Upvalue::Open(slot)` entries snapshotted into `Upvalue::Closed` before leaving the creating VM.
