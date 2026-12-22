@@ -3730,6 +3730,14 @@ Nested `transaction` calls **join** the outer transaction — only the outermost
 begins and commits/rolls back (SolidB has no savepoints), so a `throw` anywhere
 inside undoes every write in the whole nest.
 
+**On Postgres a refused write ends the transaction.** A `create` that breaks a
+unique index answers `_errors` and raises nothing, but Postgres then rolls the
+whole transaction back. The commit raises (`nothing was stored`) and
+`after_commit` does not run. Check for the duplicate before writing, or `throw`
+when `_errors` is set. SQLite and MySQL undo the refused statement only.
+
+`increment`, `decrement` and counter caches are part of the transaction too.
+
 > **Query writes go through the transaction too.** Besides document
 > operations — `create`, `save`, `update`, `delete` — a write made by a query
 > inside the block is staged on the transaction and commits or rolls back with

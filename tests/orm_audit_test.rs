@@ -122,3 +122,69 @@ db.get_blob("files", "../../../database/app/document/users/admin")
     );
     Ok(())
 }
+
+/// Needs `PG_DATABASE_URL`; skipped without it, failed instead under
+/// `SOLI_REQUIRE_DB=1`.
+#[cfg(feature = "postgres")]
+mod postgres_server {
+    use super::{soli, Outcome};
+
+    fn server() -> Option<(String, postgres::Client)> {
+        let Ok(url) = std::env::var("PG_DATABASE_URL") else {
+            solilang::platform::test_skip::skip("postgres", "PG_DATABASE_URL is not set");
+            return None;
+        };
+        match postgres::Client::connect(&url, postgres::NoTls) {
+            Ok(client) => Some((url, client)),
+            Err(e) => {
+                solilang::platform::test_skip::skip("postgres", &format!("no answer: {e}"));
+                None
+            }
+        }
+    }
+
+    /// A refused `create` is `_errors`, not a raise, and Postgres then rolls
+    /// the whole transaction back: `COMMIT` answered no error, `after_commit`
+    /// ran, and the order had never existed.
+    #[test]
+    fn a_transaction_postgres_gave_up_on_does_not_commit() -> Outcome {
+        let Some((url, mut admin)) = server() else {
+            return Ok(());
+        };
+        let drop = "DROP TABLE IF EXISTS audit_tx_orders; DROP TABLE IF EXISTS audit_tx_coupons;";
+        admin.batch_execute(drop)?;
+        let dir = tempfile::tempdir()?;
+        let lines = soli(
+            dir.path(),
+            &[("SOLI_DB_ADAPTER", "postgres"), ("DATABASE_URL", &url)],
+            r##"
+class AuditTxOrder < Model
+end
+class AuditTxCoupon < Model
+end
+AuditTxOrder.create({"n": 0})
+AuditTxCoupon.create({"code": "a"}, {"key": "k1"})
+try
+  AuditTxOrder.transaction do
+    AuditTxOrder.create({"n": 1})
+    after_commit { print("after_commit ran") }
+    coupon = AuditTxCoupon.create({"code": "b"}, {"key": "k1"})
+    print("refused", coupon._errors.length)
+  end
+  print("committed")
+catch e
+  print(str(e).includes?("nothing was stored"))
+end
+print(AuditTxOrder.count)
+AuditTxOrder.transaction do
+  AuditTxOrder.create({"n": 2})
+  after_commit { print("after_commit ran") }
+end
+print(AuditTxOrder.count)
+"##,
+        );
+        admin.batch_execute(drop)?;
+        assert_eq!(lines?, ["refused 1", "true", "1", "after_commit ran", "2"]);
+        Ok(())
+    }
+}

@@ -265,6 +265,48 @@ fn models_work_on_postgres_through_the_worker_driver() {
     assert!(seen.iter().any(|sql| sql == "ROLLBACK"), "{seen:?}");
 }
 
+/// Postgres answers `COMMIT` with a rollback, and no error, once a statement of
+/// the transaction has failed.
+#[test]
+fn an_aborted_transaction_does_not_commit_through_the_worker_driver(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(url) = server_url("PG_DATABASE_URL") else {
+        return Ok(());
+    };
+    let _lock = registry_test_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut client = postgres::Client::connect(&url, postgres::NoTls)?;
+    client.batch_execute("DROP TABLE IF EXISTS hd_aborteds")?;
+    set_executor(Arc::new(PgAsWorker {
+        client: Mutex::new(client),
+        seen: Mutex::new(Vec::new()),
+    }));
+    set_registry_for_tests(registry(Adapter::Postgres));
+    let result = run(r##"
+class HdAborted < Model
+end
+HdAborted.create({"n": 0}, {"key": "k"})
+raised = ""
+try
+  HdAborted.transaction do
+    HdAborted.create({"n": 1})
+    HdAborted.create({"n": 2}, {"key": "k"})
+  end
+catch e
+  raised = str(e)
+end
+throw "committed: #{raised}" unless raised.includes?("nothing was stored")
+HdAborted.transaction do
+  HdAborted.create({"n": 3})
+end
+throw "rows: #{HdAborted.count}" unless HdAborted.count == 2
+"##);
+    clear_registry_override();
+    result?;
+    Ok(())
+}
+
 /// A Hyperdrive url names a binding: anything else in it is refused by name.
 #[test]
 fn a_hyperdrive_url_must_name_a_binding() {
