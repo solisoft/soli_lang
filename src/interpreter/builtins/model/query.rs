@@ -823,8 +823,10 @@ impl QueryBuilder {
     fn related_filter(filter: &str) -> String {
         let normalized = Self::normalize_equality_ops(filter);
         let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
-        let upper = prefixed.to_ascii_uppercase();
-        if upper.contains(" OR ") || upper.contains("||") {
+        // What binds looser than `AND`: `OR` however it is spaced (a filter may
+        // span lines, or write `(a)OR(b)`), `||` and `a ? b : c`.
+        let mut words = prefixed.split(|c: char| !c.is_alphanumeric() && c != '_');
+        if prefixed.contains(['|', '?']) || words.any(|word| word.eq_ignore_ascii_case("or")) {
             format!("({prefixed})")
         } else {
             prefixed
@@ -4395,6 +4397,31 @@ mod tests {
     }
 
     // ---- graph traversal mode ----
+
+    /// Joined bare to the owner condition, what follows the `OR` matched the
+    /// records of every owner.
+    #[test]
+    fn a_related_filter_with_an_or_is_one_operand() {
+        for filter in [
+            "a == 1 OR b == 2",
+            "a == 1\nOR b == 2",
+            "a == 1\tor\tb == 2",
+            "(a == 1)OR(b == 2)",
+            "a == 1 || b == 2",
+            "a == 1||b == 2",
+            "a == 1 ? true : b == 2",
+        ] {
+            let operand = QueryBuilder::related_filter(filter);
+            assert!(
+                operand.starts_with('(') && operand.ends_with(')') && operand.len() > filter.len(),
+                "{operand}"
+            );
+        }
+        assert_eq!(
+            QueryBuilder::related_filter("color == 1 AND b == 2"),
+            "rel.color == 1 AND rel.b == 2"
+        );
+    }
 
     #[test]
     fn operators_are_rewritten_outside_literals_only() {
