@@ -483,7 +483,9 @@ fn detach_liveview(
 ) {
     if crate::live::view::live_registry().drop_sender(liveview_id, sender) {
         crate::live::socket::cancel_tick_task(liveview_id);
-        crate::live::view::live_registry().detach(liveview_id);
+        // Asked again: a tab may have attached since, and its instance must
+        // not go to the reaper.
+        crate::live::view::live_registry().detach_unless_held(liveview_id);
     }
 }
 
