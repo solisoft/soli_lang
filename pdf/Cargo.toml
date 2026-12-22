@@ -26,6 +26,8 @@ lopdf = "0.43"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 flate2 = "1"
+# LZW, only to measure a stream before lopdf inflates it; the version lopdf uses.
+weezl = "0.2"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 # Floor 0.3.51: lopdf 0.43 uses time's FormatItem::StringLiteral (added in 0.3.5x),

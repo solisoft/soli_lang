@@ -17,12 +17,17 @@ use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Encoding, Object, ObjectId};
 
 use crate::error::{PdfError, Result};
+use crate::graph::{self, Unreadable};
 
 /// Nesting of Form XObjects followed before giving up on a branch.
 const MAX_FORM_DEPTH: usize = 8;
 /// Content-stream operations interpreted for one page, forms included. A
 /// hostile file cannot make a page cost more than this.
 const MAX_OPERATIONS: usize = 2_000_000;
+/// Content-stream bytes read for one page, once inflated, forms included: what
+/// [`MAX_OPERATIONS`] cannot stop, since a stream is inflated and parsed before
+/// its operations are counted.
+const MAX_CONTENT_BYTES: usize = 64 * 1024 * 1024;
 /// Text returned for the whole document.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 /// Entries read from a CID font's `/W` array.
@@ -32,8 +37,7 @@ const MAX_CID_WIDTHS: usize = 65_536;
 /// names (1-based, in the order given). A page with no text — a scan — is an
 /// empty string.
 pub fn extract_text(pdf: &[u8], pages: Option<&[u32]>) -> Result<Vec<String>> {
-    let doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("text: could not parse the PDF: {e}")))?;
+    let doc = graph::load(pdf, "text")?;
     // lopdf opens a document whose user password is empty on its own; one it
     // could not open stays encrypted, and its streams read as noise.
     if doc.is_encrypted() && !doc.was_encrypted() {
@@ -328,6 +332,8 @@ struct Extractor<'a> {
     fonts: Vec<FontInfo<'a>>,
     font_ids: HashMap<ObjectId, usize>,
     operations: usize,
+    /// What is left of [`MAX_CONTENT_BYTES`] for this page.
+    content_budget: usize,
     page: u32,
 }
 
@@ -347,15 +353,19 @@ impl<'a> Extractor<'a> {
             fonts: Vec::new(),
             font_ids: HashMap::new(),
             operations: 0,
+            content_budget: MAX_CONTENT_BYTES,
             page: 0,
         }
     }
 
     fn page_text(&mut self, page_id: ObjectId, number: u32) -> Result<String> {
         self.operations = 0;
+        self.content_budget = MAX_CONTENT_BYTES;
         self.page = number;
-        let resources = self.page_resources(page_id);
-        let Ok(content) = self.doc.get_and_decode_page_content(page_id) else {
+        let resources = graph::page_resources(self.doc, page_id);
+        let bytes = graph::page_content(self.doc, page_id, &mut self.content_budget)
+            .map_err(|_| self.too_much_content())?;
+        let Ok(content) = Content::decode(&bytes) else {
             // A page whose content does not parse has no text to offer; the
             // others still do.
             return Ok(String::new());
@@ -372,16 +382,13 @@ impl<'a> Extractor<'a> {
         Ok(layout_page(run.segments))
     }
 
-    fn page_resources(&self, page_id: ObjectId) -> Resources<'a> {
-        let mut out = Vec::new();
-        if let Ok((inline, ids)) = self.doc.get_page_resources(page_id) {
-            out.extend(inline);
-            out.extend(
-                ids.into_iter()
-                    .filter_map(|id| self.doc.get_dictionary(id).ok()),
-            );
-        }
-        out
+    /// The error for a page past [`MAX_CONTENT_BYTES`].
+    fn too_much_content(&self) -> PdfError {
+        PdfError::Backend(format!(
+            "text: page {} has more than {} MB of content",
+            self.page,
+            MAX_CONTENT_BYTES / (1024 * 1024)
+        ))
     }
 
     /// The object `name` names in the `category` (`Font`, `XObject`) of the
@@ -558,11 +565,13 @@ impl<'a> Extractor<'a> {
                 return Ok(());
             }
         }
-        let Some(content) = stream
-            .get_plain_content()
-            .ok()
-            .and_then(|bytes| Content::decode(&bytes).ok())
-        else {
+        let bytes = match graph::decoded(stream, self.content_budget) {
+            Ok(bytes) => bytes,
+            Err(Unreadable::Damaged) => return Ok(()),
+            Err(Unreadable::TooBig) => return Err(self.too_much_content()),
+        };
+        self.content_budget -= bytes.len();
+        let Ok(content) = Content::decode(&bytes) else {
             return Ok(());
         };
         let matrix: Matrix = stream

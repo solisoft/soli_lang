@@ -5617,6 +5617,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "web-time",
+ "weezl 0.2.1",
 ]
 
 [[package]]

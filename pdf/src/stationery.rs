@@ -23,17 +23,14 @@ use std::collections::HashMap;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use crate::error::{PdfError, Result};
+use crate::graph;
 
 /// Draw `letterhead` (a PDF) beneath every page of `pdf`, returning the new
 /// document bytes.
 pub fn apply_stationery(pdf: &[u8], letterhead: &[u8]) -> Result<Vec<u8>> {
     let mut doc = Document::load_mem(pdf)
         .map_err(|e| PdfError::Backend(format!("stationery: could not parse the render: {e}")))?;
-    let lh = Document::load_mem(letterhead).map_err(|e| {
-        PdfError::Backend(format!(
-            "stationery: could not parse the letterhead PDF: {e}"
-        ))
-    })?;
+    let lh = graph::load(letterhead, "stationery: letterhead")?;
 
     let lh_pages: Vec<ObjectId> = lh.page_iter().collect();
     if lh_pages.is_empty() {
@@ -89,28 +86,16 @@ fn import_page_as_form(
     page_id: ObjectId,
     map: &mut HashMap<ObjectId, ObjectId>,
 ) -> Result<(ObjectId, [f32; 4])> {
-    let content = src.get_page_content(page_id).map_err(|e| {
-        PdfError::Backend(format!(
-            "stationery: could not read letterhead content: {e}"
-        ))
-    })?;
+    let content = graph::page_content(src, page_id, &mut graph::max_inflated_bytes())
+        .map_err(|_| graph::too_big("stationery", "the letterhead's page contents"))?;
     let bbox = inherited_media_box(src, page_id).unwrap_or([0.0, 0.0, 595.0, 842.0]);
 
     // Resources: the page's own dict if inline, else the inherited chain's
     // referenced dicts merged shallowly (later = closer to the page, wins).
     let mut resources = Dictionary::new();
-    if let Ok((inline, referenced)) = src.get_page_resources(page_id) {
-        for rid in referenced.iter().rev() {
-            if let Ok(d) = src.get_dictionary(*rid) {
-                for (k, v) in d.iter() {
-                    resources.set(k.clone(), v.clone());
-                }
-            }
-        }
-        if let Some(d) = inline {
-            for (k, v) in d.iter() {
-                resources.set(k.clone(), v.clone());
-            }
+    for d in graph::page_resources(src, page_id).into_iter().rev() {
+        for (k, v) in d.iter() {
+            resources.set(k.clone(), v.clone());
         }
     }
     let resources = import_object(src, dst, &Object::Dictionary(resources), map);
@@ -131,45 +116,63 @@ fn import_page_as_form(
     Ok((dst.add_object(Object::Stream(stream)), bbox))
 }
 
-/// Recursively copy an object graph from `src` into `dst`, renumbering
-/// references. `map` carries already-imported ids (reserved before recursion,
-/// so reference cycles terminate).
+/// Copy an object graph from `src` into `dst`, renumbering references. `map`
+/// carries already-imported ids, so reference cycles terminate. The objects it
+/// refers to are copied one after the other: following each reference with a
+/// call would let a long chain overflow the stack.
 fn import_object(
     src: &Document,
     dst: &mut Document,
     obj: &Object,
     map: &mut HashMap<ObjectId, ObjectId>,
 ) -> Object {
+    let mut pending = Vec::new();
+    let copied = copy_object(dst, obj, map, &mut pending);
+    while let Some((old, new)) = pending.pop() {
+        let object = match src.get_object(old) {
+            Ok(o) => copy_object(dst, o, map, &mut pending),
+            Err(_) => Object::Null,
+        };
+        dst.objects.insert(new, object);
+    }
+    copied
+}
+
+/// Copy one object, with new ids for what it refers to. Those not imported yet
+/// are added to `pending` as `(id in the source, id in dst)`. The recursion is
+/// over inline nesting, which lopdf's parser bounds.
+fn copy_object(
+    dst: &mut Document,
+    obj: &Object,
+    map: &mut HashMap<ObjectId, ObjectId>,
+    pending: &mut Vec<(ObjectId, ObjectId)>,
+) -> Object {
     match obj {
         Object::Reference(id) => {
-            if let Some(mapped) = map.get(id) {
-                return Object::Reference(*mapped);
-            }
-            dst.max_id += 1;
-            let new_id = (dst.max_id, 0);
-            map.insert(*id, new_id);
-            let resolved = match src.get_object(*id) {
-                Ok(o) => o.clone(),
-                Err(_) => Object::Null,
-            };
-            let copied = import_object(src, dst, &resolved, map);
-            dst.objects.insert(new_id, copied);
+            let new_id = *map.entry(*id).or_insert_with(|| {
+                dst.max_id += 1;
+                let new_id = (dst.max_id, 0);
+                pending.push((*id, new_id));
+                new_id
+            });
             Object::Reference(new_id)
         }
         Object::Dictionary(d) => {
             let mut nd = Dictionary::new();
             for (k, v) in d.iter() {
-                nd.set(k.clone(), import_object(src, dst, v, map));
+                nd.set(k.clone(), copy_object(dst, v, map, pending));
             }
             Object::Dictionary(nd)
         }
-        Object::Array(a) => {
-            Object::Array(a.iter().map(|v| import_object(src, dst, v, map)).collect())
-        }
+        Object::Array(a) => Object::Array(
+            a.iter()
+                .map(|v| copy_object(dst, v, map, pending))
+                .collect(),
+        ),
         Object::Stream(s) => {
             // Raw content is copied verbatim; the imported dict keeps the
             // original Filter/Length so the bytes stay valid as-is.
-            let dict = match import_object(src, dst, &Object::Dictionary(s.dict.clone()), map) {
+            let dict = match copy_object(dst, &Object::Dictionary(s.dict.clone()), map, pending) {
                 Object::Dictionary(d) => d,
                 _ => unreachable!("dictionary import returns a dictionary"),
             };

@@ -22,6 +22,7 @@ pub mod facturx;
 pub mod fonts;
 pub mod forms;
 pub mod geometry;
+mod graph;
 pub mod images;
 pub mod interpolate;
 pub mod invoice;

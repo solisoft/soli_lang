@@ -1,0 +1,260 @@
+//! PDFs built to hurt whoever opens them: object graphs that loop, streams
+//! that inflate without end. Each used to abort the process, spin forever or
+//! fill memory in one of the passes that read an existing document.
+
+use std::io::Write;
+
+use soli_pdf::{PdfError, Result, SignMeta, StampOptions};
+
+const PAGE: &str = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>";
+const PAGES: &str = "<</Type/Pages/Kids[3 0 R]/Count 1>>";
+
+/// A PDF whose objects are `bodies`, numbered from 1; the first is the catalog.
+fn pdf<B: AsRef<[u8]>>(bodies: &[B]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(body.as_ref());
+        out.extend(b"\nendobj\n");
+    }
+    let xref = out.len();
+    let size = bodies.len() + 1;
+    out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    out
+}
+
+/// A stream object of `megabytes` of zeros, deflated, with `dict` entries.
+fn bomb(dict: &str, megabytes: usize) -> std::io::Result<Vec<u8>> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    let block = vec![0u8; 1024 * 1024];
+    for _ in 0..megabytes {
+        encoder.write_all(&block)?;
+    }
+    let packed = encoder.finish()?;
+    let mut body = format!(
+        "<<{dict}/Filter/FlateDecode/Length {}>>stream\n",
+        packed.len()
+    )
+    .into_bytes();
+    body.extend(packed);
+    body.extend(b"\nendstream");
+    Ok(body)
+}
+
+fn message<T>(result: Result<T>) -> String {
+    match result {
+        Ok(_) => String::from("no error"),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[test]
+fn a_cyclic_name_tree_ends() -> Result<()> {
+    let catalog = "<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles 4 0 R>>>>";
+    let itself = pdf(&[catalog, PAGES, PAGE, "<</Kids[4 0 R 4 0 R]>>"]);
+    assert!(soli_pdf::extract_attachments(&itself)?.is_empty());
+    assert!(soli_pdf::extract_facturx(&itself)?.is_none());
+
+    // Through another node, with a file on the way that is still found once.
+    let pair = pdf(&[
+        catalog,
+        PAGES,
+        PAGE,
+        "<</Kids[5 0 R]>>",
+        "<</Kids[4 0 R 5 0 R]/Names[(a.txt) 6 0 R]>>",
+        "<</F(a.txt)/EF<</F 7 0 R>>>>",
+        "<</Length 5>>stream\nhello\nendstream",
+    ]);
+    let files = soli_pdf::extract_attachments(&pair)?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].bytes, b"hello");
+    Ok(())
+}
+
+#[test]
+fn a_deep_name_tree_does_not_overflow_the_stack() -> Result<()> {
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles 4 0 R>>>>".to_string(),
+        PAGES.to_string(),
+        PAGE.to_string(),
+    ];
+    for id in 4..50_000 {
+        bodies.push(format!("<</Kids[{} 0 R]>>", id + 1));
+    }
+    bodies.push("<</Names[]>>".to_string());
+    assert!(soli_pdf::extract_attachments(&pdf(&bodies))?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn page_parent_cycles_end() -> Result<()> {
+    // The page has no /MediaBox, so it is looked for up the chain.
+    let looping = pdf(&[
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/Parent 2 0 R>>",
+        "<</Type/Page/Parent 2 0 R>>",
+        "<</Type/Page/Parent 4 0 R>>",
+    ]);
+    let merged = soli_pdf::merge(&[looping.clone(), looping.clone()])?;
+    assert_eq!(soli_pdf::extract_text(&merged, None)?.len(), 4);
+    for keep in [1, 2] {
+        let one = soli_pdf::select_pages(&looping, &[keep])?;
+        assert_eq!(soli_pdf::extract_text(&one, None)?.len(), 1);
+    }
+    let options = StampOptions {
+        text: "DRAFT".into(),
+        ..Default::default()
+    };
+    let stamped = soli_pdf::stamp(&looping, &options)?;
+    assert_eq!(soli_pdf::extract_text(&stamped, None)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn a_page_still_inherits_its_size_when_merged() -> Result<()> {
+    let inherits = pdf(&[
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1/MediaBox[0 0 321 123]>>",
+        "<</Type/Pages/Kids[4 0 R]/Count 1/Parent 2 0 R>>",
+        "<</Type/Page/Parent 3 0 R>>",
+    ]);
+    let merged = soli_pdf::merge(&[inherits])?;
+    let doc = lopdf::Document::load_mem(&merged)?;
+    let page = doc
+        .page_iter()
+        .next()
+        .ok_or(lopdf::Error::PageNumberNotFound(1))?;
+    let size = doc.get_dictionary(page)?.get(b"MediaBox")?.as_array()?;
+    assert_eq!(size[2].as_i64()?, 321);
+    Ok(())
+}
+
+#[test]
+fn form_field_cycles_end() -> Result<()> {
+    let catalog = "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]>>>>";
+    let values = [("a".to_string(), "x".to_string())];
+    for field in [
+        // No /FT, so its type is looked for up the chain.
+        "<</T(a)/Parent 4 0 R>>",
+        "<</T(a)/Kids[4 0 R 4 0 R]>>",
+    ] {
+        let form = pdf(&[catalog, PAGES, PAGE, field]);
+        for flatten in [false, true] {
+            soli_pdf::fill_form(&form, &values, flatten)?;
+        }
+        soli_pdf::prepare_signature(&form, &SignMeta::default(), 4096)?;
+        assert!(soli_pdf::extract_signatures(&form)?.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_field_still_inherits_its_type() -> Result<()> {
+    let form = pdf(&[
+        "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]>>>>",
+        PAGES,
+        PAGE,
+        "<</T(group)/FT/Tx/Kids[5 0 R]>>",
+        "<</T(a)/Parent 4 0 R/Rect[0 0 50 20]>>",
+    ]);
+    let filled = soli_pdf::fill_form(&form, &[("a".to_string(), "seen".to_string())], false)?;
+    let doc = lopdf::Document::load_mem(&filled)?;
+    let filled = doc.objects.values().any(|object| {
+        object
+            .as_dict()
+            .and_then(|d| d.get(b"V"))
+            .and_then(|v| v.as_str())
+            .is_ok_and(|v| v == b"seen")
+    });
+    assert!(filled, "the child of a /Tx field is filled");
+    Ok(())
+}
+
+#[test]
+fn an_embedded_file_that_inflates_past_the_limit_is_refused() -> Result<()> {
+    // 300 MB of zeros in some 300 KB, over the default 256 MiB.
+    let doc = pdf(&[
+        b"<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[(a) 4 0 R]>>>>>>".to_vec(),
+        PAGES.as_bytes().to_vec(),
+        PAGE.as_bytes().to_vec(),
+        b"<</F(a)/EF<</F 5 0 R>>>>".to_vec(),
+        bomb("/Type/EmbeddedFile", 300)?,
+    ]);
+    let error = message(soli_pdf::extract_attachments(&doc));
+    assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn many_names_for_one_large_file_count_every_time() -> Result<()> {
+    let mut names = String::new();
+    let mut bodies = vec![Vec::new(), PAGES.into(), PAGE.into(), bomb("", 40)?];
+    for id in 5..15 {
+        names.push_str(&format!("(f{id}) {id} 0 R "));
+        bodies.push(format!("<</F(f{id})/EF<</F 4 0 R>>>>").into_bytes());
+    }
+    bodies[0] = format!("<</Type/Catalog/Pages 2 0 R/Names<</EmbeddedFiles<</Names[{names}]>>>>>>")
+        .into_bytes();
+    let error = message(soli_pdf::extract_attachments(&pdf(&bodies)));
+    assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn page_content_that_inflates_without_end_is_refused() -> Result<()> {
+    let doc = pdf(&[
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        PAGES.as_bytes().to_vec(),
+        b"<</Type/Page/Parent 2 0 R/Contents 4 0 R>>".to_vec(),
+        bomb("", 100)?,
+    ]);
+    let error = message(soli_pdf::extract_text(&doc, None));
+    assert!(error.contains("page 1 has more than 64 MB"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_letterhead_with_a_long_reference_chain_is_imported() -> Result<()> {
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        PAGES.to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</X 4 0 R>>>>".to_string(),
+    ];
+    for id in 4..50_000 {
+        bodies.push(format!("<</Next {} 0 R>>", id + 1));
+    }
+    bodies.push("<</Next 4 0 R/Marker/LastOfTheChain>>".to_string());
+    let page = pdf(&["<</Type/Catalog/Pages 2 0 R>>", PAGES, PAGE]);
+    let out = soli_pdf::stationery::apply_stationery(&page, &pdf(&bodies))?;
+    let end = b"LastOfTheChain";
+    if !out.windows(end.len()).any(|w| w == end) {
+        return Err(PdfError::Backend("the chain was not copied whole".into()));
+    }
+    Ok(())
+}
+
+/// lopdf inflates object streams while it loads a file, before any pass runs.
+#[test]
+fn object_streams_that_inflate_past_the_limit_together_are_refused() -> Result<()> {
+    let with_streams = |count: usize| -> std::io::Result<Vec<u8>> {
+        let mut bodies = vec![
+            b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+            PAGES.as_bytes().to_vec(),
+            PAGE.as_bytes().to_vec(),
+        ];
+        for _ in 0..count {
+            bodies.push(bomb("/Type/ObjStm/N 0/First 0", 150)?);
+        }
+        Ok(pdf(&bodies))
+    };
+    assert_eq!(soli_pdf::extract_text(&with_streams(1)?, None)?.len(), 1);
+    let error = message(soli_pdf::extract_text(&with_streams(2)?, None));
+    assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+    Ok(())
+}
