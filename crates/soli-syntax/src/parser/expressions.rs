@@ -18,6 +18,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_precedence(&mut self, min_precedence: Precedence) -> ParseResult<Expr> {
+        self.measured(|parser| parser.parse_precedence_inner(min_precedence))
+    }
+
+    fn parse_precedence_inner(&mut self, min_precedence: Precedence) -> ParseResult<Expr> {
         let mut left = self.parse_prefix()?;
 
         while !self.is_at_end() {
@@ -67,6 +71,7 @@ impl Parser {
             }
 
             left = self.parse_infix(left, precedence)?;
+            self.grow()?;
         }
 
         Ok(left)
@@ -76,6 +81,7 @@ impl Parser {
         self.enter_depth("expression")?;
         let result = self.parse_prefix_inner();
         self.exit_depth();
+        self.grow()?;
         result
     }
 
@@ -2084,8 +2090,13 @@ impl Parser {
         let mut scanner = Scanner::new(content);
         let tokens = scanner.scan_tokens()?;
 
+        // The string's expression is part of this one's tree.
         let mut parser = crate::parser::Parser::new(tokens);
-        parser.expression()
+        parser.depth = self.depth;
+        parser.links = self.links;
+        let expr = parser.expression()?;
+        self.height = self.height.max(parser.height);
+        Ok(expr)
     }
 
     /// Check if a token is a valid first token for a command-style argument.

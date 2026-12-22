@@ -1576,3 +1576,17 @@ fn defer_preserves_the_two_forms_and_existing_calls() {
     assert_fmt(source, source);
     assert_idempotent(source);
 }
+
+#[test]
+fn a_lambda_that_ends_a_method_round_trips() {
+    let source = "def adder(x)\n  fn(y) { x + y }\nend\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}
+
+#[test]
+fn a_brace_after_an_interpolation_round_trips() {
+    let source = "x = 1\nputs(\"#{x} { \\\"a\\\"\")\nputs(\"#{x} } {#{x}}\")\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}

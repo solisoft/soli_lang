@@ -346,6 +346,26 @@ describe("select") do
     assert_contains(html, " multiple")
   end
 
+  test("a multi-select marks every value the record holds") do
+    html = form_for({"tags": ["a", "c"]}).select("tags", ["a", "b", "c"], {"multiple": true})
+    assert_contains(html, "<option value=\"a\" selected>a</option>")
+    assert_contains(html, "<option value=\"b\">b</option>")
+    assert_contains(html, "<option value=\"c\" selected>c</option>")
+  end
+
+  test("a list of numbers matches the choices as text") do
+    html = form_for({"ids": [2]}).select("ids", [["One", 1], ["Two", "2"], ["Both", 12]], {"multiple": true})
+    assert_eq(html.split(" selected").length, 2)
+    assert_contains(html, "<option value=\"2\" selected>Two</option>")
+  end
+
+  test("a multi-select with nothing chosen marks nothing") do
+    for none in [[], nil]
+      html = form_for({"tags": none}).select("tags", ["a", "[]"], {"multiple": true})
+      assert_not(html.includes?("selected"))
+    end
+  end
+
   test("escapes option labels and values") do
     html = form_with({"pick": ""}, {"url": "/things"}).select("pick", [["<b>A</b>", "<x>"]])
     assert_not(html.includes?("<option value=\"<x>\">"))
