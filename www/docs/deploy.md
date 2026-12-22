@@ -77,12 +77,42 @@ Per-server keys, under `[[servers]]`:
 1. **Sync code — all servers in parallel.** SSH to `username@ip`, then `git clone` on the first
    deploy or `git pull` afterwards.
 2. **Migrations — first server only.** `soli db:migrate up`, on one host, so two servers cannot
-   race the same migration.
+   race the same migration. If it fails, the deploy stops there: no server is switched, the running
+   release keeps serving, and `soli deploy` exits 1. An application with no `db/migrations/` skips
+   this step.
 3. **Deploy — all servers in parallel.** `POST` to the soli-proxy deploy API, which health-checks
    the new slot and switches traffic.
 
 A server whose sync fails is reported and left on its current release: it is not switched to a
 new slot, and migrations run on the first server that did sync.
+
+### Deploying a local folder
+
+`mode = "local"` sends the folder you run `soli deploy` from with `rsync`, without git:
+
+```toml
+mode           = "local"
+local_excludes = ["/reports", "*.bak"]
+```
+
+A file you removed from the code is removed from the server. What the application writes there is
+neither deleted nor overwritten:
+
+- `.env`, `.env.*`, `*.log`, and in the application's folder `sessions`, `storage`, `uploads` and
+  `public/uploads`;
+- SQLite databases: `*.sqlite`, `*.sqlite3`, `*.db`, with their `-wal`, `-shm` and `-journal` files;
+- the folders named by `SOLI_ATTACHMENTS_PATH`, `SOLI_TUS_DIR`, `SOLI_SESSION_PATH` and
+  `SOLI_MOBILE_PATH`, and the SQLite files named by `DATABASE_URL` or `config/database.toml`,
+  whatever their names. They are read from the environment files and `config/database.toml` of your
+  copy **and of the server's**, and the deploy lists them.
+
+If that configuration cannot be read, or `config/database.toml` uses a variable that is set nowhere
+for what may be a SQLite file, that server is not synced.
+
+List any other folder the application writes to in `local_excludes`, including one whose variable is
+set outside the environment files (in a systemd unit, say). A pattern that starts with `/` is matched
+from the application's folder; one without matches at any depth. An excluded file is not sent either:
+a SQLite file the code ships has to be copied by hand.
 
 ### Requirements
 
@@ -173,6 +203,11 @@ resolver both match exactly one label deep, so a flat name means a single `*.dev
 record and a single wildcard certificate cover every app and every branch. A nested
 `<branch>.<app>.<base>` scheme would need a record and a certificate per app.
 
+The worktree is a detached checkout of `origin/<branch>`, or of the local branch when it was never
+pushed: your own branches are never moved. Commits you have not pushed are counted in the output but
+not previewed. If you commit inside the worktree, `soli env down` keeps those commits on a
+`preview/<slug>-<commit>` branch.
+
 Branch names are sanitised into a DNS label: lowercased, illegal characters replaced, runs
 collapsed. Anything over 30 characters keeps a 24-character prefix plus 6 hex of the full name's
 SHA-256, so two long `task/…` branches sharing a prefix cannot collapse onto one domain. If
@@ -222,7 +257,7 @@ proxy_url = "https://proxy.example.com"
 ```
 
 `soli build` collects every `.sl`, `.slv`, `.yml`, `.css` and `.js` into the bundle. `soli serve
-app.soli` extracts it to `/tmp/soli_PID` (`TMPDIR` moves it) and boots normally. That directory is
+app.soli` extracts it to `/tmp/soli_PID_RANDOM` (`TMPDIR` moves it) and boots normally. That directory is
 removed when the server stops, and one left by a killed server at the next boot: anything the app
 writes under its own folder goes with it, so keep data at an absolute path. On the proxy, set
 `start_script = "soli serve /opt/myapp/my_app.soli --port $PORT --workers $WORKERS"` in the app's

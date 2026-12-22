@@ -21,6 +21,8 @@ pub struct Comment {
     pub line: usize,
     /// 1-indexed column where the comment starts.
     pub column: usize,
+    /// Byte offset of the comment's first character in the source.
+    pub offset: usize,
     /// The raw comment text, including the leading marker (`#`, `//`, `/*`).
     pub text: String,
     pub kind: CommentKind,
@@ -88,6 +90,24 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             continue;
         }
 
+        // `%w[…]` / `%i[…]` / `%n[…]`: the words up to the first `]`, as the
+        // lexer reads them. A `#` there starts a word, not a comment.
+        if b == b'%'
+            && matches!(bytes.get(i + 1), Some(b'w' | b'i' | b'n'))
+            && bytes.get(i + 2) == Some(&b'[')
+        {
+            while i < bytes.len() && bytes[i] != b']' {
+                if bytes[i] == b'\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+                i += 1;
+            }
+            continue;
+        }
+
         // `@sdbql{…}` / `@sdql{…}` query block. (`@"…"` is not a form of its
         // own: the lexer reads `@` then an ordinary string, and so does this.)
         if b == b'@'
@@ -152,6 +172,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             out.push(Comment {
                 line: start_line,
                 column: start_col,
+                offset: start,
                 text,
                 kind: CommentKind::Line,
             });
@@ -171,6 +192,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             out.push(Comment {
                 line: start_line,
                 column: start_col,
+                offset: start,
                 text,
                 kind: CommentKind::Line,
             });
@@ -201,6 +223,7 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             out.push(Comment {
                 line: start_line,
                 column: start_col,
+                offset: start,
                 text,
                 kind: CommentKind::Block,
             });
@@ -357,6 +380,13 @@ mod tests {
         let cs = extract_comments(src);
         assert_eq!(cs.len(), 1);
         assert_eq!(cs[0].text, "// real");
+    }
+
+    #[test]
+    fn a_hash_in_a_percent_literal_is_a_word() {
+        let cs = extract_comments("a = %w[#x\n  #{y} z] # real\n");
+        assert_eq!(cs.len(), 1);
+        assert_eq!((cs[0].line, cs[0].text.as_str()), (2, "# real"));
     }
 
     #[test]

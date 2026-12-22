@@ -547,9 +547,15 @@ soli 2.0.3
         <p class="text-gray-400 leading-relaxed mt-4">
             Commit it with the rest of <code class="text-amber-300">soli.lock</code>. The model is
             <strong class="text-white">trust on first use</strong>: the hash is recorded the first time a given resolved revision is
-            installed and checked on every install after that. A new commit &mdash; <code class="text-amber-300">soli update</code>, or a
-            branch/tag that moved &mdash; is a new revision and records a new hash. Path dependencies are not hashed, and resolving an
+            installed and checked on every install after that. <code class="text-amber-300">soli install</code> uses the commit in
+            <code class="text-amber-300">soli.lock</code>, on this machine or another, even when the tag or branch has moved since;
+            <code class="text-amber-300">soli update</code> resolves it again and records a new hash. Path dependencies are not hashed, and resolving an
             <code class="text-amber-300">import</code> at run time does not re-check; the check happens at install.
+        </p>
+        <p class="text-gray-400 leading-relaxed mt-4">
+            In CI, run <code class="text-amber-300">soli install --frozen</code>: it installs exactly what <code class="text-amber-300">soli.lock</code> pins, fails when a
+            dependency is missing from it, pinned to another version or without a recorded hash, and never writes
+            <code class="text-amber-300">soli.lock</code>.
         </p>
         <p class="text-gray-400 leading-relaxed mt-4">When the installed files do not match, the install is refused:</p>
 

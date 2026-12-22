@@ -353,6 +353,7 @@ pub fn run(mut args: &[&str], start: Instant) -> Result<Value> {
         let tmp = tempfile::tempdir().map_err(redact("no_tempdir"))?;
         let work = tmp.path().join("project");
         let files = snapshot(&work, false)?;
+        omitted.extend(left_out()?);
         for file in &files {
             let source = fs::read_to_string(work.join(file)).map_err(redact("invalid_source"))?;
             for (i, line) in source.lines().enumerate() {

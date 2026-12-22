@@ -295,6 +295,13 @@ soli install                    # install everything from soli.toml
 soli publish                    # publish your package to a registry
 ```
 
+`soli publish` sends the files git tracks or would track (`.gitignore` is followed; without a
+repository, every file), and prints the list. Hidden files (`.env`), keys, credential files,
+`deploy.toml`, SQLite databases, symbolic links and what a running application writes (`storage/`,
+`uploads/`, `log/`…) are left out even when they are committed. The token saved by `soli login` goes
+only to the registry it was issued for, over `https` (or on the loopback): to publish somewhere else,
+run `soli login --registry URL` first.
+
 The manifest also declares which interpreter the project runs on, in `[package]`.
 `soli_version = "1.16.0"` is a **minimum** — `soli serve`/`test`/`run` refuse to
 start on an older `soli`, and on another major version from 3.0 on. `soli_version = "=1.16.0"` is an **exact pin**: `soli`

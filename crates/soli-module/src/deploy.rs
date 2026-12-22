@@ -10,6 +10,7 @@
 //! which only need to read the file still compile on Windows.
 
 use super::deploy_config::{DeployConfig, DeployMode, ServerConfig};
+use super::deploy_protect::{self, AppConfig};
 use soli_platform::process::shell_quote;
 use std::path::Path;
 use std::process::Stdio;
@@ -112,9 +113,7 @@ pub async fn deploy(config: DeployConfig) -> Result<Vec<DeployResult>, String> {
             }
             DeployMode::Local => {
                 let source = config.source_path.clone();
-                let mut excludes: Vec<String> =
-                    DEFAULT_EXCLUDES.iter().map(|s| s.to_string()).collect();
-                excludes.extend(config.local_excludes.iter().cloned());
+                let excludes = config.local_excludes.clone();
                 let name = server.name.clone();
                 handles.push((
                     name,
@@ -154,8 +153,22 @@ pub async fn deploy(config: DeployConfig) -> Result<Vec<DeployResult>, String> {
         .iter()
         .find(|server| !unsynced.contains(&server.name))
         .expect("at least one server synced");
+    // The new code expects the new schema: after a failed migration no server
+    // is switched, and the release that is running keeps serving.
     if let Err(e) = run_migrations(migrate_on, &config.git_folder, config.mode).await {
-        eprintln!("[{}] Migration warning: {}", migrate_on.name, e);
+        eprintln!("[{}] {}", migrate_on.name, e);
+        eprintln!("No server was switched to the new code.");
+        for server in &config.servers {
+            if !unsynced.contains(&server.name) {
+                results.push(DeployResult {
+                    server_name: server.name.clone(),
+                    success: false,
+                    message: format!("Not switched: the migration failed on {}", migrate_on.name),
+                    slot: None,
+                });
+            }
+        }
+        return Ok(results);
     }
 
     println!();
@@ -254,7 +267,9 @@ async fn sync_code_bundle(server: &ServerConfig, bundle_path: &Path) -> Result<(
     Ok(())
 }
 
-const DEFAULT_EXCLUDES: &[&str] = &[
+/// Never sent and never deleted. A pattern that starts with `/` is matched
+/// from the application's folder only: `app/views/sessions/` is code.
+pub(crate) const DEFAULT_EXCLUDES: &[&str] = &[
     ".git/",
     "target/",
     "node_modules/",
@@ -265,15 +280,53 @@ const DEFAULT_EXCLUDES: &[&str] = &[
     ".dev.vars",
     ".dev.vars.*",
     ".soli",
-    "sessions/",
     "*.log",
     ".DS_Store",
+    // What the application writes: sessions, attachments, uploads. No slash
+    // at the end, so a symbolic link to another disk is left alone as well.
+    "/sessions",
+    "/storage",
+    "/uploads",
+    "/public/uploads",
+    // SQLite databases, with their `-wal`, `-shm` and `-journal` files.
+    "*.sqlite",
+    "*.sqlite-*",
+    "*.sqlite3",
+    "*.sqlite3-*",
+    "*.db",
+    "*.db-*",
 ];
+
+/// Sent when the code has them, and never deleted: soli-proxy's files, often
+/// written on the server.
+const NEVER_DELETED: &[&str] = &["/app.infos", "/restart.txt"];
+
+/// The patterns for what this application says it writes in its own folder,
+/// here or on the server.
+async fn protected_by_config(server: &ServerConfig, source: &Path) -> Result<Vec<String>, String> {
+    let command = format!(
+        "sh -c {} sh {}",
+        shell_quote(deploy_protect::READ_CONFIG),
+        shell_quote(&server.folder)
+    );
+    let remote = ssh_run(server, &command, Stdio::null()).await?;
+    if !remote.success {
+        return Err(format!(
+            "cannot read the configuration in {} on the server, so nothing was synced: a deploy \
+             could delete data it names. {}",
+            server.folder,
+            remote.stderr.trim()
+        ));
+    }
+    let there = AppConfig::parse_remote(&server.folder, &remote.stdout);
+    let here = AppConfig::read_local(source)?;
+    deploy_protect::protected_patterns(&[&here, &there])
+}
 
 async fn sync_code_rsync(
     server: &ServerConfig,
     source: &Path,
-    excludes: &[String],
+    local_excludes: &[String],
 ) -> Result<(), String> {
     println!(
         "[{}] Rsyncing local files to {}@{}:{}...",
@@ -281,6 +334,15 @@ async fn sync_code_rsync(
     );
 
     ensure_remote_folder(server).await?;
+
+    let protected = protected_by_config(server, source).await?;
+    if !protected.is_empty() {
+        println!(
+            "[{}] Left alone, as the configuration names them: {}",
+            server.name,
+            protected.join(" ")
+        );
+    }
 
     let source_arg = format!("{}/", source.display());
     let dest_arg = format!(
@@ -292,8 +354,20 @@ async fn sync_code_rsync(
 
     let mut cmd = tokio::process::Command::new("rsync");
     cmd.arg("-avz").arg("--delete");
-    for ex in excludes {
-        cmd.arg(format!("--exclude={}", ex));
+    for kept in deploy_protect::parents(&protected)
+        .iter()
+        .map(String::as_str)
+        .chain(NEVER_DELETED.iter().copied())
+    {
+        cmd.arg(format!("--filter=protect {kept}"));
+    }
+    for excluded in DEFAULT_EXCLUDES
+        .iter()
+        .copied()
+        .chain(protected.iter().map(String::as_str))
+        .chain(local_excludes.iter().map(String::as_str))
+    {
+        cmd.arg(format!("--exclude={excluded}"));
     }
     cmd.arg("-e").arg(format!("ssh {}", SSH_OPTIONS.join(" ")));
     cmd.arg(&source_arg);
@@ -338,8 +412,6 @@ async fn run_migrations(
     git_folder: &str,
     mode: DeployMode,
 ) -> Result<(), String> {
-    println!("[{}] Running database migrations...", server.name);
-
     let target = match mode {
         DeployMode::Local => server.folder.clone(),
         DeployMode::Git => {
@@ -350,11 +422,24 @@ async fn run_migrations(
             }
         }
         DeployMode::Bundle => {
-            return Err("Migrations are not supported in bundle mode. Run `soli db:migrate up` locally before building the bundle.".to_string());
+            println!(
+                "[{}] Migrations are not run in bundle mode. Run `soli db:migrate up` before \
+                 building the bundle.",
+                server.name
+            );
+            return Ok(());
         }
     };
 
-    let migration_cmd = format!("cd {} && soli db:migrate up", shell_quote(&target));
+    println!("[{}] Running database migrations...", server.name);
+
+    // An application without migrations has nothing to run, and must not fail
+    // on a server where `soli` is not on the PATH of an ssh command.
+    let migration_cmd = format!(
+        "sh -c {} sh {}",
+        shell_quote(r#"cd "$1" || exit 1; [ ! -d db/migrations ] || soli db:migrate up"#),
+        shell_quote(&target)
+    );
 
     let remote = ssh_run(server, &migration_cmd, Stdio::null()).await?;
     if !remote.success {

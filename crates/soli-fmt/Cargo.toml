@@ -7,4 +7,5 @@ publish = false
 description = "Canonical source code formatter for Solilang"
 
 [dependencies]
+serde_json = "1.0"
 soli-syntax = { path = "../soli-syntax" }

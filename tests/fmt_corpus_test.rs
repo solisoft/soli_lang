@@ -9,6 +9,10 @@
 //! Files whose original source already fails to lex or parse are skipped:
 //! the formatter can't process them, and they don't gate this test.
 //!
+//! `format_source` itself refuses a result that is another program, so a file
+//! listed here as `not formatted` is a formatter bug that would have changed
+//! what the file does.
+//!
 //! Also asserts idempotency on each successfully-formatted file:
 //! `fmt(fmt(src)) == fmt(src)`. This catches subtle non-converging rewrites
 //! that would manifest as spurious "would reformat" output on later runs.
