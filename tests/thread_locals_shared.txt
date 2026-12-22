@@ -25,6 +25,7 @@ src/serve/usage.rs ROUTE_CACHE
 src/serve/slow_queries.rs SUPPRESSED
 crates/soli-ctx/src/tenant.rs CURRENT
 crates/soli-solidb/src/solidb_driver.rs CLIENT
+crates/soli-solidb/src/solidb_driver.rs CONNECTED_ONCE
 # Commit-only connection pool. Each request supplies its own URL, auth and timeout.
 crates/soli-solidb/src/solidb_http.rs CLIENT
 

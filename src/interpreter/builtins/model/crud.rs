@@ -823,12 +823,17 @@ fn resolve_instance_class(default_class: &Rc<Class>, json: &serde_json::Value) -
         // from hijacking hydration.
         if let Some(serde_json::Value::String(type_name)) = map.get("type") {
             if let Some(class) = super::registry::get_model_class(type_name) {
-                let row_collection = map
-                    .get("_id")
-                    .and_then(|v| v.as_str())
-                    .map(collection_from_id);
-                let sti_collection = super::core::class_name_to_collection(&class.name);
-                if row_collection.is_none_or(|c| c == sti_collection) {
+                let type_collection = super::core::class_name_to_collection(&class.name);
+                let lives_there = match map.get("_id").and_then(|v| v.as_str()) {
+                    Some(id) => collection_from_id(id) == type_collection,
+                    // A SQL row has no `_id`: it is in the collection of the
+                    // class that read it.
+                    None => {
+                        super::core::class_name_to_collection(&default_class.name)
+                            == type_collection
+                    }
+                };
+                if lives_there {
                     return class;
                 }
             }
@@ -2855,6 +2860,15 @@ fn cas_field_delta_here(
             field.to_string(),
             serde_json::Value::Number(new_value.clone()),
         );
+
+        // Inside a transaction the write is part of it, as the read above was.
+        // A plain `If-Match` PUT applied at once: a rollback kept the bump, and
+        // a row the block had created or changed was refused.
+        if get_current_tx_id().is_some() {
+            let resp = exec_update(collection, key, serde_json::Value::Object(body), true)?;
+            let new_rev = resp.get("_rev").and_then(|v| v.as_str()).unwrap_or(&rev);
+            return Ok((new_value, new_rev.to_string()));
+        }
 
         match exec_update_if_match(collection, key, serde_json::Value::Object(body), &rev) {
             Ok(resp) => {

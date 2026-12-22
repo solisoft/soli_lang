@@ -100,6 +100,16 @@ pub struct RelationDef {
     pub counter_cache: Option<String>,
 }
 
+impl RelationDef {
+    /// The type column of a `has_many as:` relation and the class it must name:
+    /// another class's child can hold the same key.
+    pub fn type_guard(&self) -> Option<(&str, &str)> {
+        self.polymorphic_type_field
+            .as_deref()
+            .zip(self.polymorphic_type_value.as_deref())
+    }
+}
+
 fn option_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => Some(s.to_string()),

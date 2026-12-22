@@ -854,7 +854,9 @@ impl SoliDBClient {
         }
         let path = format!(
             "/_api/database/{}/vector/{}/{}/search",
-            db, collection, index
+            seg(db)?,
+            seg(collection)?,
+            seg(index)?
         );
         let response: Value = self.request(reqwest::Method::POST, &path, Some(&body))?;
         Ok(response
@@ -1147,11 +1149,12 @@ impl SoliDBClient {
     /// (`GET /_api/blob/{db}/{collection}/{key}`). Returns the unencoded bytes
     /// the browser (or any client) can use directly.
     pub fn get_blob(&self, collection: &str, blob_id: &str) -> Result<Vec<u8>, SoliDBError> {
-        let db = self.get_db()?.to_string();
-        let blob_id = blob_id.to_string();
         let url = format!(
             "{}/_api/blob/{}/{}/{}",
-            self.base_url, db, collection, blob_id
+            self.base_url,
+            seg(self.get_db()?)?,
+            seg(collection)?,
+            seg(blob_id)?
         );
         let client = crate::hooks::db_http_client();
 

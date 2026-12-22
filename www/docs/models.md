@@ -751,6 +751,12 @@ field or an aggregate alias).
 
 Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
 
+String filters share a bind map. Use distinct names such as `@min` and `@max` for different values across chained `where` and `having` calls. Repeating a name with the same value is allowed.
+
+Relation filters share binds with the parent query. Use distinct names such as `@author` and `@editor` for different values, even when filtering different models.
+
+Chaining `join("books").join("notes", {...}).join("books", {...})` filters both books and notes. A later filter on books replaces the books clause in place. The same rule applies to `includes`.
+
 On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
@@ -900,7 +906,7 @@ User.create({
 });
 ```
 
-Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
+Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`, and `owner.relation.create(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
 
 **What a hash of attributes never sets, with or without a whitelist.** The record's key and the other `_`-prefixed fields (`_key`, `_id`, `_rev`, an edge's `_from` / `_to`), and on a single-table-inheritance model its `type`: `create`, `create_many`, `find_or_create_by`, `upsert`, `update(hash)` / `save(hash)` and `update_all` drop them. Nor is an `id` field read as the key — on the SQL adapters an insert is an upsert, and `Post.create(params)` with `{"id": "<another row's key>"}` replaced that row. Choose a key with the options hash: `Post.create(attrs, {"key": "…"})`.
 
@@ -3071,7 +3077,7 @@ deleted = Post.only_deleted().all
 `Post.with_deleted` without parentheses is the function itself, not a query:
 `.all` on it raises `Cannot access property 'all' on Function`.
 
-On SQLite, `all`, `count` and SQL eager loads exclude soft-deleted records by default. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
+`all`, `count`, and the children `includes` and `includes_count` load exclude soft-deleted records by default, on SoliDB and on the SQL adapters. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
 
 Interactions with other features: a soft `delete()` **does not run
 [`dependent:` cascades](#cascade-deletes)** (children survive, so `restore()`
@@ -3241,8 +3247,9 @@ If an encrypted string needs a key and none is configured, both `create` and `sa
 > only fields you store and read, not ones you filter on.
 
 A field written before `encrypts` was added (legacy plaintext) is returned
-as-is on load rather than erroring. Low-level/transaction writes that bypass
-`create`/`save` aren't auto-encrypted — use `Crypto.encrypt` directly there.
+as-is on load rather than erroring. `update_all` encrypts as `save` does. A write
+that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
+`tx.create`) is not encrypted: use `Crypto.encrypt` directly there.
 
 `encrypts` builds on the standalone `Crypto.encrypt(plaintext, key?)` /
 `Crypto.decrypt(ciphertext, key?)` builtins, which you can also use on their
@@ -3723,6 +3730,14 @@ end
 Nested `transaction` calls **join** the outer transaction — only the outermost
 begins and commits/rolls back (SolidB has no savepoints), so a `throw` anywhere
 inside undoes every write in the whole nest.
+
+**On Postgres a refused write ends the transaction.** A `create` that breaks a
+unique index answers `_errors` and raises nothing, but Postgres then rolls the
+whole transaction back. The commit raises (`nothing was stored`) and
+`after_commit` does not run. Check for the duplicate before writing, or `throw`
+when `_errors` is set. SQLite and MySQL undo the refused statement only.
+
+`increment`, `decrement` and counter caches are part of the transaction too.
 
 > **Query writes go through the transaction too.** Besides document
 > operations — `create`, `save`, `update`, `delete` — a write made by a query

@@ -14,6 +14,14 @@ end
 class TxFreshAccount < Model
 end
 
+class TxLedger < Model
+  has_many("tx_entries")
+end
+
+class TxEntry < Model
+  belongs_to("tx_ledger", {"counter_cache": true})
+end
+
 def account_names
   TxAccount.all.map { |account| account.name }.sort()
 end
@@ -61,6 +69,20 @@ def sdbql_insert_then_throw(name)
   end
 end
 
+def increment_then_throw(account)
+  TxAccount.transaction do
+    account.increment("balance", 5)
+    throw "boom"
+  end
+end
+
+def entry_then_throw(ledger)
+  TxLedger.transaction do
+    TxEntry.create({"tx_ledger_id": ledger._key})
+    throw "boom"
+  end
+end
+
 def create_then_divide_by(name, divisor)
   TxAccount.transaction do
     TxAccount.create({"name": name, "balance": 1})
@@ -90,6 +112,8 @@ describe("Model.transaction") do
   after_each() do
     TxAccount.delete_all()
     TxFreshAccount.delete_all()
+    TxEntry.delete_all()
+    TxLedger.delete_all()
   end
 
   describe("block form") do
@@ -194,6 +218,39 @@ describe("Model.transaction") do
       assert_eq(TxAccount.find_by("name", "existing").balance, 20)
     end
 
+    # The bump was a write of its own, outside the transaction: refused for a
+    # record the block had created or changed.
+    test("increments a record the block created or changed") do
+      created = TxAccount.transaction do
+        account = TxAccount.create({"name": "ivy", "balance": 1})
+        account.increment("balance", 2)
+        account.increment("balance")
+        account.decrement("balance", 3)
+        existing = TxAccount.find_by("name", "existing")
+        existing.name = "renamed"
+        existing.save
+        existing.increment("balance", 5)
+        account
+      end
+
+      assert_eq(created.balance, 1)
+      assert_eq(TxAccount.find(created._key).balance, 1)
+      assert_eq(TxAccount.find_by("name", "renamed").balance, 15)
+      created.increment("balance")
+      assert_eq(TxAccount.find(created._key).balance, 2)
+    end
+
+    test("a counter cache counts the records the block created") do
+      TxEntry.create({"note": "creates the collection"})
+      ledger = TxLedger.create({"name": "main"})
+      TxLedger.transaction do
+        TxEntry.create({"tx_ledger_id": ledger._key})
+        TxEntry.create({"tx_ledger_id": ledger._key})
+      end
+
+      assert_eq(TxLedger.find(ledger._key).tx_entries_count, 2)
+    end
+
     test("a read inside the block sees a query write of the block") do
       inside = TxAccount.transaction do
         TxAccount.where({"name": "existing"}).update_all({"balance": 30})
@@ -253,6 +310,25 @@ describe("Model.transaction") do
       end
 
       assert_eq(TxAccount.find(account._key).balance, 10)
+    end
+
+    test("discards an increment") do
+      account = TxAccount.find_by("name", "existing")
+      assert_raises("boom") do
+        increment_then_throw(account)
+      end
+
+      assert_eq(TxAccount.find(account._key).balance, 10)
+    end
+
+    test("discards the counter cache of a record it discards") do
+      TxEntry.create({"note": "creates the collection"})
+      ledger = TxLedger.create({"name": "main"})
+      assert_raises("boom") do
+        entry_then_throw(ledger)
+      end
+
+      assert_eq(TxLedger.find(ledger._key).tx_entries_count ?? 0, 0)
     end
 
     test("discards a delete") do

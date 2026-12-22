@@ -647,9 +647,11 @@ pub fn compile_doc_pred_on(
                         let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
                         return Ok(format!("(json_type({doc}, '$.{field}') IN ('integer','real') AND {text} {} {ph})", op.sql()));
                     }
-                    let num = match table {
-                        Some(t) => d.json_num_on(&format!("{t}.doc"), field),
-                        None => d.json_num(field),
+                    let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
+                    let num = if matches!(d, super::sql_compile::Dialect::Postgres) {
+                        pg_range_number(&doc, field)
+                    } else {
+                        d.json_num_on(&doc, field)
                     };
                     Ok(format!("{num} {} {ph}", op.sql()))
                 }
@@ -671,6 +673,18 @@ pub fn compile_doc_pred_on(
             }
         }
     }
+}
+
+/// A JSON field as the number a range compares: `numeric`, which keeps every
+/// digit of an integer above 2^53, of a stored number or of a text that reads
+/// as one, as the MySQL cast takes it. NULL, so no match, for anything else: a
+/// single `"unknown"` cast to `float8` failed the query for every row.
+fn pg_range_number(doc: &str, field: &str) -> String {
+    format!(
+        "(CASE WHEN jsonb_typeof({doc}->'{field}') = 'number' \
+          OR ({doc}->>'{field}') ~ '^[[:space:]]*[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]{{1,3}})?[[:space:]]*$' \
+          THEN ({doc}->>'{field}')::numeric END)"
+    )
 }
 
 /// The document field is absent or null (on `table`, for a correlated EXISTS).

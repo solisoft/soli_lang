@@ -374,7 +374,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
 
         let attrs = match arguments.first() {
             None => None,
-            Some(Value::Hash(h)) => Some(h.clone()),
+            Some(attrs @ Value::Hash(_)) => Some(attrs),
             Some(other) => {
                 return Err(RuntimeError::General {
                     message: format!(
@@ -387,23 +387,23 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
-        let mut child = crate::interpreter::value::Instance::new(class);
+        let child = Rc::new(RefCell::new(crate::interpreter::value::Instance::new(
+            class,
+        )));
+        // As `Model.create` takes them: `attr_accessible` applied, each value
+        // cast to its attribute's type, no `_key` and no STI `type`.
         if let Some(attrs) = attrs {
-            use crate::interpreter::value::HashKey;
-            for (k, v) in attrs.borrow().iter() {
-                if let HashKey::String(key) = k {
-                    if !key.starts_with('_') {
-                        child.set(key.to_string(), v.clone());
-                    }
-                }
-            }
+            crate::interpreter::builtins::model::core::seed_instance_attributes(&child, attrs)
+                .map_err(|message| RuntimeError::General { message, span })?;
         }
         // The association seed wins over caller-supplied values.
         for (field, value) in &seed {
-            child.set(field.clone(), Value::String(value.as_str().into()));
+            child
+                .borrow_mut()
+                .set(field.clone(), Value::String(value.as_str().into()));
         }
 
-        let child_value = Value::Instance(Rc::new(RefCell::new(child)));
+        let child_value = Value::Instance(child);
         let result = self.save_model_instance(&child_value, span)?;
         // Match Model.create's contract: `_errors` is null on success (the
         // save path stamps an empty array) and an error array on failure.
@@ -550,7 +550,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 crate::interpreter::builtins::model::core::reject_reserved_bind_name(&k, "where")
                     .map_err(|message| RuntimeError::General { message, span })?;
             }
-            new_qb.bind_vars.insert(k, v);
+            new_qb.merge_filter_bind(k, v, span)?;
         }
         if let Some(pred) = new_pred {
             new_qb.hash_filter = Some(match new_qb.hash_filter.take() {
@@ -834,10 +834,22 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             let options = crate::interpreter::builtins::model::core::parse_include_options(
                 filter,
                 &options_hash,
-                new_qb.includes.len(),
+                crate::interpreter::builtins::model::core::free_filter_slot(
+                    &new_qb.bind_vars,
+                    new_qb.includes.len(),
+                    true,
+                ),
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
             drop(options_hash);
+            for (key, value) in &options.bind_vars {
+                crate::interpreter::builtins::model::core::check_filter_bind(
+                    &new_qb.bind_vars,
+                    key,
+                    value,
+                )
+                .map_err(|message| RuntimeError::General { message, span })?;
+            }
             let hash_filter = options.hash_filter;
             new_qb.add_include(
                 rel_name.to_string(),
@@ -847,8 +859,12 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
                 options.fields,
             );
             if let Some(pred) = hash_filter {
-                if let Some(last) = new_qb.includes.last_mut() {
-                    last.hash_filter = Some(pred);
+                if let Some(clause) = new_qb
+                    .includes
+                    .iter_mut()
+                    .find(|clause| clause.relation_name == rel_name.as_ref())
+                {
+                    clause.hash_filter = Some(pred);
                 }
             }
         } else {
@@ -1027,14 +1043,30 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             crate::interpreter::builtins::model::parse_join_filter_args(
                 arguments.get(1),
                 arguments.get(2),
-                new_qb.joins.len(),
+                crate::interpreter::builtins::model::core::free_filter_slot(
+                    &new_qb.bind_vars,
+                    new_qb.joins.len(),
+                    false,
+                ),
             )
             .map_err(|e| RuntimeError::General { message: e, span })?;
 
+        for (key, value) in &bind_vars {
+            crate::interpreter::builtins::model::core::check_filter_bind(
+                &new_qb.bind_vars,
+                key,
+                value,
+            )
+            .map_err(|message| RuntimeError::General { message, span })?;
+        }
         new_qb.add_join(rel_name.to_string(), rel, filter, bind_vars);
         if let Some(pred) = hash_filter {
-            if let Some(last) = new_qb.joins.last_mut() {
-                last.hash_filter = Some(pred);
+            if let Some(clause) = new_qb
+                .joins
+                .iter_mut()
+                .find(|clause| clause.relation_name == rel_name.as_ref())
+            {
+                clause.hash_filter = Some(pred);
             }
         }
         Ok(Value::QueryBuilder(soli_core::opaque::OpaqueCell::new(
@@ -1930,7 +1962,7 @@ through relation's records instead"
                             v, key, "having",
                         )
                         .map_err(|e| RuntimeError::General { message: e, span })?;
-                    new_qb.bind_vars.insert(key.to_string(), json_val);
+                    new_qb.merge_filter_bind(key.to_string(), json_val, span)?;
                 }
             }
         } else if let Some(other) = arguments.get(1) {
@@ -2195,4 +2227,19 @@ fn runs_query(method_name: &str) -> bool {
             | "to_a"
             | "to_array"
     )
+}
+
+impl crate::interpreter::builtins::model::QueryBuilder {
+    // All clauses share one SDBQL bind map. Never change an earlier predicate.
+    fn merge_filter_bind(
+        &mut self,
+        key: String,
+        value: serde_json::Value,
+        span: Span,
+    ) -> RuntimeResult<()> {
+        crate::interpreter::builtins::model::core::check_filter_bind(&self.bind_vars, &key, &value)
+            .map_err(|message| RuntimeError::General { message, span })?;
+        self.bind_vars.insert(key, value);
+        Ok(())
+    }
 }

@@ -920,6 +920,25 @@ const RELATED_GENERATION_FLOOR: u32 = 1_000;
 /// Includes take their slots after the joins'.
 const INCLUDE_SLOT_OFFSET: u32 = 10_000;
 
+/// The slot for one more related filter on a builder: the number of clauses it
+/// holds, or the next one no bind uses. Replacing a clause takes a slot without
+/// adding a clause, and the filter after it met the replacement's binds.
+pub(crate) fn free_filter_slot(
+    binds: &std::collections::HashMap<String, serde_json::Value>,
+    clauses: usize,
+    includes: bool,
+) -> usize {
+    let floor = RELATED_GENERATION_FLOOR + if includes { INCLUDE_SLOT_OFFSET } else { 0 };
+    let mut slot = clauses;
+    loop {
+        let mark = format!("_g{}_", floor + slot as u32);
+        if !binds.keys().any(|name| name.contains(&mark)) {
+            return slot;
+        }
+        slot += 1;
+    }
+}
+
 /// `doc.field` → `<alias>.field` in SDBQL a [`HashFilter`] rendered. Only a
 /// `doc.` that starts a path: a field called `doc` further down one
 /// (`meta.doc.x`) is left alone, and so is anything in a bind name.
@@ -999,10 +1018,9 @@ pub fn parse_include_options(
         for (k, v) in rest.iter() {
             let HashKey::String(key) = k else { continue };
             reject_reserved_bind_name(key, "includes")?;
-            parsed.bind_vars.insert(
-                key.to_string(),
-                crate::interpreter::value::value_to_json(v).map_err(|e| e.to_string())?,
-            );
+            let value = crate::interpreter::value::value_to_json(v).map_err(|e| e.to_string())?;
+            check_filter_bind(&parsed.bind_vars, key, &value)?;
+            parsed.bind_vars.insert(key.to_string(), value);
         }
     }
     // On SoliDB the include subquery is filtered by text: the hash filter
@@ -1013,6 +1031,18 @@ pub fn parse_include_options(
         (text, hash) => text.or(hash),
     };
     Ok(parsed)
+}
+
+/// Parent and relation filters compile to one SDBQL statement.
+pub(crate) fn check_filter_bind(
+    binds: &std::collections::HashMap<String, serde_json::Value>,
+    key: &str,
+    value: &serde_json::Value,
+) -> Result<(), String> {
+    if binds.get(key).is_some_and(|old| old != value) {
+        return Err(format!("conflicting values for @{key} in chained filters"));
+    }
+    Ok(())
 }
 
 /// Bind names the framework keeps for itself (`__soli_through_fk`, the
@@ -1980,7 +2010,7 @@ pub(super) fn apply_hash_to_instance(
 /// as given, a translated field into its column — which every locale without
 /// a translation reads — and, outside the default locale, into that locale's
 /// translation too (see `translated::seed_translation`).
-pub(super) fn seed_instance_attributes(
+pub(crate) fn seed_instance_attributes(
     inst: &Rc<RefCell<crate::interpreter::value::Instance>>,
     hash: &Value,
 ) -> Result<(), String> {

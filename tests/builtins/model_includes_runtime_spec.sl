@@ -23,6 +23,20 @@ class IncRtPet < Model
   belongs_to("inc_rt_author")
 end
 
+class IncRtShelf < Model
+  has_many("inc_rt_items")
+  has_one("inc_rt_label")
+end
+
+class IncRtItem < Model
+  soft_delete
+  belongs_to("inc_rt_shelf")
+end
+
+class IncRtLabel < Model
+  soft_delete
+end
+
 def load_author(key, relation)
   IncRtAuthor.where("_key == @k", {"k": key}).includes(relation).first
 end
@@ -66,6 +80,42 @@ describe("includes_count - query structure") do
     assert_contains(query, "LET _rel_inc_rt_tags_count = LENGTH(")
     assert_contains(query,
       "RETURN MERGE(doc, {inc_rt_books: _rel_inc_rt_books, inc_rt_tags_count: _rel_inc_rt_tags_count})")
+  end
+end
+
+describe("includes - soft-deleted children (DB)") do
+  before_each() do
+    requires_solidb()
+  end
+
+  after_each() do
+    IncRtItem.with_deleted().delete_all
+    IncRtLabel.with_deleted().delete_all
+    IncRtShelf.delete_all()
+  end
+
+  test("are left out, and out of the count") do
+    shelf = IncRtShelf.create({"name": "one"})
+    kept = IncRtItem.create({"inc_rt_shelf_id": shelf._key, "n": 1})
+    IncRtItem.create({"inc_rt_shelf_id": shelf._key, "n": 2}).delete
+    IncRtLabel.create({"inc_rt_shelf_id": shelf._key}).delete
+
+    row = IncRtShelf.includes("inc_rt_items").includes("inc_rt_label").first
+    assert_eq(row["inc_rt_items"].map { |i| i["_key"] }, [kept._key])
+    assert_null(row["inc_rt_label"])
+    assert_eq(IncRtShelf.includes_count("inc_rt_items").first.inc_rt_items_count, 1)
+  end
+
+  test("a filter with an OR stays on the owner's records") do
+    one = IncRtShelf.create({"name": "one"})
+    two = IncRtShelf.create({"name": "two"})
+    IncRtItem.create({"inc_rt_shelf_id": one._key, "n": 1})
+    IncRtItem.create({"inc_rt_shelf_id": two._key, "n": 2})
+    IncRtItem.create({"inc_rt_shelf_id": one._key, "n": 2}).delete
+
+    row = IncRtShelf.where({"name": "one"}).includes("inc_rt_items", "n = @a OR n = @b", {"a": 1, "b": 2}).first
+    assert_eq(row["inc_rt_items"].map { |i| i["n"] }, [1])
+    assert_eq(IncRtShelf.where({"name": "two"}).join("inc_rt_items", "n = @a OR n = @b", {"a": 9, "b": 1}).count, 0)
   end
 end
 

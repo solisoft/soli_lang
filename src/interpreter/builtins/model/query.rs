@@ -599,8 +599,7 @@ impl QueryBuilder {
         }
 
         if let Some(filter) = &self.filter {
-            let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-            let aql_filter = Self::normalize_equality_ops(&aql_filter);
+            let aql_filter = Self::normalize_operators(filter);
             let aql_filter = Self::prefix_bare_fields(&aql_filter);
             query.push_str(&format!(" FILTER {}", aql_filter));
         }
@@ -714,8 +713,7 @@ impl QueryBuilder {
         let mut query = self.for_head();
 
         if let Some(filter) = &self.filter {
-            let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-            let aql_filter = Self::normalize_equality_ops(&aql_filter);
+            let aql_filter = Self::normalize_operators(filter);
             let aql_filter = Self::prefix_bare_fields(&aql_filter);
             query.push_str(&format!(" FILTER {}", aql_filter));
         }
@@ -746,8 +744,7 @@ impl QueryBuilder {
         let mut query = self.for_head();
 
         if let Some(filter) = &self.filter {
-            let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-            let aql_filter = Self::normalize_equality_ops(&aql_filter);
+            let aql_filter = Self::normalize_operators(filter);
             let aql_filter = Self::prefix_bare_fields(&aql_filter);
             query.push_str(&format!(" FILTER {}", aql_filter));
         }
@@ -773,11 +770,7 @@ impl QueryBuilder {
             let join_table = rel.join_table.as_deref().unwrap_or("");
             let assoc_fk = rel.association_foreign_key.as_deref().unwrap_or("");
             let extra = match extra_filter {
-                Some(f) => {
-                    let normalized = Self::normalize_equality_ops(f);
-                    let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
-                    format!(" AND {}", prefixed)
-                }
+                Some(f) => format!(" AND {}", Self::related_filter(f)),
                 None => String::new(),
             };
             return format!(
@@ -813,9 +806,7 @@ impl QueryBuilder {
         };
 
         let subquery_filter = if let Some(extra) = extra_filter {
-            let normalized = Self::normalize_equality_ops(extra);
-            let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
-            format!("{} AND {}", fk_condition, prefixed)
+            format!("{} AND {}", fk_condition, Self::related_filter(extra))
         } else {
             fk_condition
         };
@@ -824,6 +815,36 @@ impl QueryBuilder {
             " FILTER LENGTH(FOR rel IN {} FILTER {} LIMIT 1 RETURN 1) > 0",
             rel.collection, subquery_filter
         )
+    }
+
+    /// The condition on the related records of a string filter, as one operand
+    /// of the `AND` that ties them to their owner: bare, `a OR b` also matched
+    /// the records of every other owner.
+    fn related_filter(filter: &str) -> String {
+        let normalized = Self::normalize_equality_ops(filter);
+        let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
+        // What binds looser than `AND`: `OR` however it is spaced (a filter may
+        // span lines, or write `(a)OR(b)`), `||` and `a ? b : c`.
+        let mut words = prefixed.split(|c: char| !c.is_alphanumeric() && c != '_');
+        if prefixed.contains(['|', '?']) || words.any(|word| word.eq_ignore_ascii_case("or")) {
+            format!("({prefixed})")
+        } else {
+            prefixed
+        }
+    }
+
+    /// Eager loads leave out the soft-deleted children, as the accessor does
+    /// and as the SQL adapters do.
+    fn live_children(rel: &RelationDef) -> &'static str {
+        let children = !matches!(
+            rel.relation_type,
+            RelationType::BelongsTo | RelationType::Polymorphic
+        );
+        if children && super::core::is_soft_delete(&rel.class_name) {
+            " AND rel.deleted_at == null"
+        } else {
+            ""
+        }
     }
 
     /// Build a ` LET _rel_<alias> = LENGTH(...)` clause for a count-only
@@ -839,7 +860,8 @@ impl QueryBuilder {
                 // Through the target, as `.includes` reads: a join row whose
                 // record is gone is not one of them.
                 " LET {var} = LENGTH(FOR jt IN {jt} FILTER jt.{owner_fk} == doc._key \
-                 FOR rel IN {coll} FILTER rel._key == jt.{assoc_fk} RETURN 1)",
+                 FOR rel IN {coll} FILTER rel._key == jt.{assoc_fk}{live} RETURN 1)",
+                live = Self::live_children(rel),
                 var = var_name,
                 jt = join_table,
                 owner_fk = rel.foreign_key,
@@ -854,7 +876,8 @@ impl QueryBuilder {
             _ => String::new(),
         };
         format!(
-            " LET {var} = LENGTH(FOR rel IN {coll} FILTER rel.{fk} == doc._key{guard} RETURN 1)",
+            " LET {var} = LENGTH(FOR rel IN {coll} FILTER rel.{fk} == doc._key{guard}{live} RETURN 1)",
+            live = Self::live_children(rel),
             var = var_name,
             coll = rel.collection,
             fk = rel.foreign_key,
@@ -880,13 +903,10 @@ impl QueryBuilder {
             let join_table = rel.join_table.as_deref().unwrap_or("");
             let assoc_fk = rel.association_foreign_key.as_deref().unwrap_or("");
             let extra = match &inc.filter {
-                Some(f) => {
-                    let normalized = Self::normalize_equality_ops(f);
-                    let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
-                    format!(" AND {}", prefixed)
-                }
+                Some(f) => format!(" AND {}", Self::related_filter(f)),
                 None => String::new(),
             };
+            let extra = format!("{}{extra}", Self::live_children(rel));
             return format!(
                 " LET {var} = (FOR jt IN {jt} FILTER jt.{owner_fk} == doc._key \
                  FOR rel IN {coll} FILTER rel._key == jt.{assoc_fk}{extra} {ret})",
@@ -920,10 +940,9 @@ impl QueryBuilder {
             RelationType::HasAndBelongsToMany => unreachable!(),
         };
 
+        let fk_condition = format!("{fk_condition}{}", Self::live_children(rel));
         let filter_condition = if let Some(extra) = &inc.filter {
-            let normalized = Self::normalize_equality_ops(extra);
-            let prefixed = Self::prefix_bare_fields_with_alias(&normalized, "rel");
-            format!("{} AND {}", fk_condition, prefixed)
+            format!("{} AND {}", fk_condition, Self::related_filter(extra))
         } else {
             fk_condition
         };
@@ -943,35 +962,63 @@ impl QueryBuilder {
     }
 
     /// Replace standalone `=` with `==` for AQL, preserving `!=`, `>=`, `<=`, `==`, and `===`.
+    /// Text in quotes is left as it is.
     pub(crate) fn normalize_equality_ops(filter: &str) -> String {
-        let bytes = filter.as_bytes();
-        let len = bytes.len();
-        let mut result = String::with_capacity(len + 8);
-        let mut i = 0;
-        while i < len {
-            if bytes[i] == b'=' {
-                let prev = if i > 0 { bytes[i - 1] } else { b' ' };
-                let next = if i + 1 < len { bytes[i + 1] } else { b' ' };
-                if prev == b'!' || prev == b'>' || prev == b'<' {
-                    result.push('=');
-                } else if next == b'=' {
-                    result.push('=');
-                    result.push('=');
-                    i += 2;
-                    while i < len && bytes[i] == b'=' {
-                        result.push('=');
-                        i += 1;
-                    }
-                    continue;
+        Self::outside_literals(filter, |code, out| {
+            let mut rest = code;
+            while let Some(at) = rest.find('=') {
+                let (before, from) = rest.split_at(at);
+                let run = from.len() - from.trim_start_matches('=').len();
+                out.push_str(before);
+                let comparison = run == 1 && before.ends_with(['!', '>', '<']);
+                out.push_str(if run == 1 && !comparison {
+                    "=="
                 } else {
-                    result.push_str("==");
-                }
-            } else {
-                result.push(bytes[i] as char);
+                    &from[..run]
+                });
+                rest = &from[run..];
             }
-            i += 1;
+            out.push_str(rest);
+        })
+    }
+
+    /// The operators of a string filter as SDBQL spells them: ` && ` and ` || `
+    /// as `AND` and `OR`, `=` as `==`.
+    pub(crate) fn normalize_operators(filter: &str) -> String {
+        let worded = Self::outside_literals(filter, |code, out| {
+            out.push_str(&code.replace(" && ", " AND ").replace(" || ", " OR "));
+        });
+        Self::normalize_equality_ops(&worded)
+    }
+
+    /// `filter` with each stretch outside its quoted strings rewritten by
+    /// `rewrite`, and the strings, escapes included, copied as they are.
+    fn outside_literals(filter: &str, rewrite: impl Fn(&str, &mut String)) -> String {
+        let mut out = String::with_capacity(filter.len() + 8);
+        let mut rest = filter;
+        while let Some(open) = rest.find(['"', '\'']) {
+            let (code, literal) = rest.split_at(open);
+            rewrite(code, &mut out);
+            let quote = literal.as_bytes()[0];
+            let mut end = 1;
+            while end < literal.len() && literal.as_bytes()[end] != quote {
+                end += if literal.as_bytes()[end] == b'\\' {
+                    2
+                } else {
+                    1
+                };
+            }
+            // Past the closing quote, or the end of an unclosed string. Both
+            // sit on a character boundary unless an escape split one.
+            let mut end = (end + 1).min(literal.len());
+            while !literal.is_char_boundary(end) {
+                end += 1;
+            }
+            out.push_str(&literal[..end]);
+            rest = &literal[end..];
         }
-        result
+        rewrite(rest, &mut out);
+        out
     }
 
     /// Prefix bare identifiers with `doc.` so users can write `username == @u`
@@ -2170,6 +2217,9 @@ fn exists_filters_from_qb(qb: &QueryBuilder) -> Result<Vec<crate::db::ExistsFilt
                 ));
             }
         }
+        if let Some((field, value)) = join.relation.type_guard() {
+            eq_filters.insert(field.to_string(), value.into());
+        }
         out.push(crate::db::ExistsFilter {
             table: join.relation.collection.clone(),
             foreign_key: join.relation.foreign_key.clone(),
@@ -2635,8 +2685,7 @@ fn execute_query_builder_count_inner(qb: &QueryBuilder) -> Result<Value, String>
     }
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -2753,8 +2802,7 @@ fn execute_query_builder_delete_all_inner(qb: &QueryBuilder) -> Result<Value, St
     }
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -2824,11 +2872,13 @@ pub fn execute_query_builder_update_all(
 
 fn execute_query_builder_update_all_inner(
     qb: &QueryBuilder,
-    update_data: serde_json::Value,
+    mut update_data: serde_json::Value,
 ) -> Result<Value, String> {
     let collection = crate::interpreter::symbol_string(qb.collection)
         .unwrap_or("unknown")
         .to_string();
+    // As every other model write: an `encrypts` field was stored in clear.
+    super::registry::encrypt_document_fields(&collection, &mut update_data)?;
     if super::column_mode::is_column_mode(&collection) {
         return execute_column_update_all(qb, &collection, &update_data);
     }
@@ -2855,8 +2905,7 @@ fn execute_query_builder_update_all_inner(
     }
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -2931,8 +2980,7 @@ fn execute_query_builder_exists_inner(qb: &QueryBuilder) -> Result<Value, String
     }
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -3054,8 +3102,7 @@ pub fn build_aggregation_query(
     }
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -3197,8 +3244,7 @@ pub fn execute_query_builder_group_by(
     let bind_vars_str: HashMap<String, serde_json::Value> = qb.bind_vars.clone();
 
     if let Some(filter) = &qb.filter {
-        let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-        let aql_filter = QueryBuilder::normalize_equality_ops(&aql_filter);
+        let aql_filter = QueryBuilder::normalize_operators(filter);
         let aql_filter = QueryBuilder::prefix_bare_fields(&aql_filter);
         query.push_str(&format!(" FILTER {}", aql_filter));
     }
@@ -3237,8 +3283,7 @@ impl QueryBuilder {
         let mut query = self.for_head();
 
         if let Some(filter) = &self.filter {
-            let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-            let aql_filter = Self::normalize_equality_ops(&aql_filter);
+            let aql_filter = Self::normalize_operators(filter);
             let aql_filter = Self::prefix_bare_fields(&aql_filter);
             query.push_str(&format!(" FILTER {}", aql_filter));
         }
@@ -3495,8 +3540,7 @@ impl QueryBuilder {
         }
 
         if let Some(filter) = &self.filter {
-            let aql_filter = filter.replace(" && ", " AND ").replace(" || ", " OR ");
-            let aql_filter = Self::normalize_equality_ops(&aql_filter);
+            let aql_filter = Self::normalize_operators(filter);
             let aql_filter = Self::prefix_bare_fields(&aql_filter);
             query.push_str(&format!(" FILTER {}", aql_filter));
         }
@@ -3548,8 +3592,7 @@ impl QueryBuilder {
 
         // HAVING — post-COLLECT filter over bare aliases (no doc. prefixing).
         if let Some(having) = &self.having {
-            let having = having.replace(" && ", " AND ").replace(" || ", " OR ");
-            let having = Self::normalize_equality_ops(&having);
+            let having = Self::normalize_operators(having);
             query.push_str(&format!(" FILTER {}", having));
         }
 
@@ -4354,6 +4397,52 @@ mod tests {
     }
 
     // ---- graph traversal mode ----
+
+    /// Joined bare to the owner condition, what follows the `OR` matched the
+    /// records of every owner.
+    #[test]
+    fn a_related_filter_with_an_or_is_one_operand() {
+        for filter in [
+            "a == 1 OR b == 2",
+            "a == 1\nOR b == 2",
+            "a == 1\tor\tb == 2",
+            "(a == 1)OR(b == 2)",
+            "a == 1 || b == 2",
+            "a == 1||b == 2",
+            "a == 1 ? true : b == 2",
+        ] {
+            let operand = QueryBuilder::related_filter(filter);
+            assert!(
+                operand.starts_with('(') && operand.ends_with(')') && operand.len() > filter.len(),
+                "{operand}"
+            );
+        }
+        assert_eq!(
+            QueryBuilder::related_filter("color == 1 AND b == 2"),
+            "rel.color == 1 AND rel.b == 2"
+        );
+    }
+
+    #[test]
+    fn operators_are_rewritten_outside_literals_only() {
+        for (filter, expected) in [
+            ("a = 1 && b != 2", "a == 1 AND b != 2"),
+            ("a >= 1 || b <= 2", "a >= 1 OR b <= 2"),
+            ("a == 1", "a == 1"),
+            ("a === 1", "a === 1"),
+            ("ville = 'Genève'", "ville == 'Genève'"),
+            (
+                "t = 'a=b && c' && u = \"x || y\"",
+                "t == 'a=b && c' AND u == \"x || y\"",
+            ),
+            (r"t = 'it\'s = 1' && u = 2", r"t == 'it\'s = 1' AND u == 2"),
+            (r"t = 'é\é=' && u = 2", r"t == 'é\é=' AND u == 2"),
+            ("t = 'unclosed = é", "t == 'unclosed = é"),
+            (r"t = 'end\", r"t == 'end\"),
+        ] {
+            assert_eq!(QueryBuilder::normalize_operators(filter), expected);
+        }
+    }
 
     fn make_traversal_qb(direction: super::super::graph::TraversalDirection) -> QueryBuilder {
         let mut qb = make_qb("User", "follows");
