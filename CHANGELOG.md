@@ -2,16 +2,34 @@
 
 ## [Unreleased]
 
-Speed up model scopes and record reads, and report only the closures that leak in `soli lint`.
+Measure and limit HTTP queue waits, and give calls to external services a time budget.
+
+### HTTP server
+
+- **Queue timeout.** Set `SOLI_HTTP_QUEUE_TIMEOUT_MS=250` to return 503 after 250 ms of waiting. The worker skips rejected requests. The limit is off by default. [Configure the queue](https://soli.solisoft.net/docs/getting-started/configuration#http-queue-timeout)
+- **Queue metrics.** Scrape `/_metrics` for occupied slots, capacity, queue wait times, queue rejections and worker response timeouts. [HTTP metrics](https://soli.solisoft.net/docs/development-tools/observability#metrics)
+- **Production diagnostics.** Run `soli perf --live 5011` to identify slow routes, queue pressure and failing dependencies. Compare saved scrapes with `--metrics after.prom --compare before.prom`. [Diagnose latency](https://soli.solisoft.net/docs/development-tools/debugging#production-latency)
+- **Request traces.** Use `soli perf --trace dev` or read a saved Chrome or OTLP JSON trace to link a handler to database fingerprints and HTTP dependencies. Overlapping spans count once in the request total. [Inspect a trace](https://soli.solisoft.net/docs/development-tools/debugging#trace-diagnosis)
+- **Release comparisons.** Compare successive `soli perf --live` windows against a saved JSON report with `--baseline`. CI can flag mean and p95 latency regressions for matching handlers and HTTP dependencies. [Compare releases](https://soli.solisoft.net/docs/development-tools/debugging#release-comparison)
+- **Process limits.** Track CPU usage and resident memory with `soli perf`. Use `--max-cpu-pct` and `--max-rss-mib` to enforce limits in CI. [Monitor CPU and memory](https://soli.solisoft.net/docs/development-tools/debugging#process-limits)
+- **HTTP retention.** Set `SOLI_HTTP_RETENTION=1` to recheck surviving instances across HTTP requests. Check for cycles with `soli perf --live 5011 --max-cycles 0 --ci`. [Check HTTP retention](https://soli.solisoft.net/docs/development-tools/debugging#http-retention)
+
+### Developer tools
+
+- **Developer console.** Open `/__soli/overview` under `--dev` for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add `--inspect` to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
+- **Function profiles.** Rank functions by sampled wall time or bytes allocated with `soli perf --profile run.json`. Compare saved profiles with `--compare before.json --ci`. [Compare function profiles](https://soli.solisoft.net/docs/development-tools/debugging#function-profiles)
+- **Retained instances.** Run a script with `--profile=retained` to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with `--profile-max-cycles 0`. [Find retained instances](https://soli.solisoft.net/docs/development-tools/debugging#retained-instances)
+- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
 
 ### Models
 
 - **Faster scope calls.** A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
 - **Cheaper reads on records.** `record.nil?`, `present?`, `blank?` and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
 
-### Developer tools
+### HTTP client
 
-- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
+- **Bounded retries.** Give `HTTP.request` a total deadline, retry transient failures on bodyless GET and HEAD requests and share a circuit breaker across workers. [HTTP resilience](https://soli.solisoft.net/docs/builtins/http#http-resilience)
+- **Outbound HTTP metrics.** Set `SOLI_HTTP_DEPENDENCIES` to compare time to response headers with the duration of a complete `HTTP.request` call, including retries. [Find slow dependencies](https://soli.solisoft.net/docs/development-tools/observability#http-dependencies)
 
 ## [3.7.5] - 2026-12-18
 

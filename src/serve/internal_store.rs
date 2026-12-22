@@ -211,7 +211,7 @@ fn array_holds(doc: &serde_json::Value, array_field: &str, item_field: &str, val
         })
 }
 
-fn list_query(
+pub(super) fn list_query(
     collection: &str,
     filter: Option<(&str, &str)>,
     order_field: Option<&str>,

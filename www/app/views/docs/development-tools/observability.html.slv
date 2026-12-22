@@ -131,7 +131,7 @@ soli serve</code></pre>
 
     <h2 id="metrics" class="text-2xl font-bold text-white mb-6">Metrics (<code>/_metrics</code>)</h2>
     <p class="text-gray-400 mb-4">
-        Collection is opt-in: <code>SOLI_METRICS=1</code> (or <code>true</code>), a DogStatsD target or OTLP metrics export each turn it on. Until one is set, counters stay at zero, the hot path skips the per-operation clocks, and an app metric call is validated and dropped. <code>/_metrics</code> is always served.
+        Collection is opt-in: <code>SOLI_METRICS=1</code> (or <code>true</code>), a DogStatsD target or OTLP metrics export each turn it on. Without collection, the server skips duration measurements and validates then drops app samples. HTTP request, queue rejection and worker timeout counters and the two live queue gauges remain available. <code>/_metrics</code> is always served.
     </p>
     <pre class="rounded-xl border border-white/10 bg-black/40 p-4 text-sm text-gray-300 overflow-x-auto mb-4"><code>SOLI_METRICS=1 soli serve
 curl -s localhost:5011/_metrics</code></pre>
@@ -146,6 +146,24 @@ curl -s localhost:5011/_metrics</code></pre>
             <tbody class="divide-y divide-white/5 text-gray-400">
                 <tr><td class="py-3 px-4"><code>soli_http_requests_total</code></td><td class="py-3 px-4">Requests handled</td></tr>
                 <tr><td class="py-3 px-4"><code>soli_http_request_duration_seconds</code></td><td class="py-3 px-4">Histogram of request time, from routing to response, labelled <code>method</code> (<code>GET</code>&hellip;, anything else <code>OTHER</code>), <code>route</code> (the matched <code>controller#action</code>, <code>unmatched</code> for a 404) and <code>status_class</code> (<code>2xx</code>&hellip;). <code>/_metrics</code>, <code>/_health</code>, <code>/_ready</code> and <code>/up</code> are not counted</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_requests_total</code></td><td class="py-3 px-4">HTTP completions checked after worker cleanup. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_created_total</code></td><td class="py-3 px-4">VM instance constructions observed. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_retained_total</code></td><td class="py-3 px-4">Instances still alive after cleanup. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_cycles_total</code></td><td class="py-3 px-4">Tracked instances in reference cycles, including indirect cycles within a request. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_skipped_total</code></td><td class="py-3 px-4">Instance checks omitted. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_rechecked_total</code></td><td class="py-3 px-4">Previous survivors checked at the next HTTP completion on their worker. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_retention_survived_total</code></td><td class="py-3 px-4">Rechecked instances still alive. Prometheus only with <code>SOLI_HTTP_RETENTION=1</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_metrics_elapsed_seconds</code></td><td class="py-3 px-4">Monotonic seconds since the first authorized scrape. Used for interval CPU rates. Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_process_cpu_seconds_total</code></td><td class="py-3 px-4">Cumulative user and system CPU time for all threads on Unix. Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_process_resident_memory_bytes</code></td><td class="py-3 px-4">Resident memory at scrape time on Linux, macOS and Windows when available. Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_metrics_start_time_seconds</code></td><td class="py-3 px-4">Unix time when the process started counting metrics. A change between scrapes signals a restart to <code>soli perf</code>. Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_queue_depth</code></td><td class="py-3 px-4">Occupied slots for this application at scrape time, including expired entries until a worker discards them. Excludes requests still waiting for a slot. Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_queue_capacity</code></td><td class="py-3 px-4">Total slots for this application (64 per worker). Prometheus only.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_queue_duration_seconds</code></td><td class="py-3 px-4">Process-wide histogram of time waiting for a slot and a worker, for admitted requests excluding <code>/up</code>. Also sent to DogStatsD as <code>soli.http.queue.duration</code>.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_queue_rejections_total</code></td><td class="py-3 px-4">Process-wide count of queue refusals (503), including expired requests and disconnected queues. Set <code>SOLI_HTTP_QUEUE_TIMEOUT_MS</code> to limit the combined wait.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_worker_timeouts_total</code></td><td class="py-3 px-4">Process-wide count of worker response timeouts (504). A handler can still complete after this timeout.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_client_attempt_duration_seconds</code></td><td class="py-3 px-4">Time from starting a client send through response headers. Includes each retry, parallel call and stream opening.</td></tr>
+                <tr><td class="py-3 px-4"><code>soli_http_client_request_duration_seconds</code></td><td class="py-3 px-4">One observation per <code>HTTP.request</code> call, including retry waits and the final body read. An open circuit records a call without sending an attempt.</td></tr>
                 <tr><td class="py-3 px-4"><code>soli_lexing_duration_seconds</code></td><td class="py-3 px-4">Time in the lexer</td></tr>
                 <tr><td class="py-3 px-4"><code>soli_parsing_duration_seconds</code></td><td class="py-3 px-4">Time in the parser</td></tr>
                 <tr><td class="py-3 px-4"><code>soli_vm_execution_seconds</code></td><td class="py-3 px-4">Bytecode VM wall time, one sample per entry into the VM (a handler, a middleware, a view, a script). Blocks, paren-less method calls and constructors run inside that entry are part of its time, not samples of their own</td></tr>
@@ -174,6 +192,22 @@ curl -s localhost:5011/_metrics</code></pre>
     <p class="text-gray-400 mb-12">
         Actions, middleware, function handlers and <code>before_action</code> / <code>after_action</code> hooks run on the VM, the only engine: the app&rsquo;s files load as bytecode, and a hook compiles on its first request. When one fails, its error is the request&rsquo;s answer (a 500, or the 404, 403 or <code>halt</code> it raised); nothing is re-run, and nothing is counted. <code>soli_vm_handler_demotions_total</code> and <code>soli_vm_engine_divergences_total</code> stay at zero since 3.2, when the tree-walking interpreter they counted fallbacks to was removed; they are kept so dashboards do not break.
     </p>
+
+    <p class="text-gray-400 mb-4">For a local diagnosis, run <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#production-latency"><code>soli perf --live 5011</code></a> while the service handles traffic.</p>
+    <h3 id="http-dependencies" class="text-xl font-semibold text-white mb-4">Outbound HTTP dependencies</h3>
+    <p class="text-gray-400 mb-4">Give each dependency a stable name and enable metrics. Restart the process when the mapping changes.</p>
+    <pre class="rounded-xl border border-white/10 bg-black/40 p-4 text-sm text-gray-300 overflow-x-auto mb-4"><code>SOLI_METRICS=1 SOLI_HTTP_DEPENDENCIES='catalog=https://api.example.com,billing=https://billing.example.com:8443' soli serve</code></pre>
+    <p class="text-gray-400 mb-4">Both histograms have <code>dependency</code>, <code>method</code> and <code>outcome</code> labels. Soli matches the original scheme, host and effective port. Unmapped origins share <code>other</code>. These metrics never use URLs, circuit names, error messages or request data as labels. Keep the configured names free of secrets. OTLP and DogStatsD use <code>soli.http.client.attempt.duration</code> and <code>soli.http.client.request.duration</code>.</p>
+    <p class="text-gray-400 mb-4">HTTP responses use status classes such as <code>2xx</code> or <code>5xx</code>, with <code>429</code> separate from <code>4xx</code>. Attempts can also report <code>timeout</code>, <code>connect_error</code>, <code>error</code> or <code>cancelled</code>. A send interrupted by a total deadline counts as cancelled. The enclosing call reports <code>deadline</code>. Other call outcomes include <code>circuit_open</code>, <code>invalid_url</code> during policy validation, <code>cancelled</code> and <code>error</code>.</p>
+    <p class="text-gray-400 mb-4">For example, a 503 followed by a successful retry produces two attempts and one successful call. A slow body can raise the call duration even when headers arrive quickly. Only <code>HTTP.request</code> emits the call histogram. The other HTTP methods contribute to the attempt histogram only.</p>
+    <p class="text-gray-400 mb-4">Rank dependencies by the 95th percentile of time to response headers over five minutes, then check whether deadlines or open circuits are affecting callers.</p>
+    <pre class="rounded-xl border border-white/10 bg-black/40 p-4 text-sm text-gray-300 overflow-x-auto mb-4"><code>topk(5, histogram_quantile(0.95,
+  sum by (le, dependency) (
+    rate(soli_http_client_attempt_duration_seconds_bucket[5m])
+  )))</code></pre>
+    <pre class="rounded-xl border border-white/10 bg-black/40 p-4 text-sm text-gray-300 overflow-x-auto mb-4"><code>sum by (dependency, outcome) (
+  rate(soli_http_client_request_duration_seconds_count{outcome=~"deadline|circuit_open"}[5m])
+)</code></pre>
 
     <h3 id="app-metrics" class="text-xl font-semibold text-white mb-4">App metrics</h3>
     <p class="text-gray-400 mb-4">
@@ -365,6 +399,7 @@ soli serve</code></pre>
         <li>Export is <strong class="text-white">async</strong> on a dedicated background thread. A full queue drops batches rather than stalling web workers; the first drop and the first POST failure print a one-time warning on stderr.</li>
     </ul>
 
+    <p class="text-gray-400 mb-4">With tracing enabled, SQL adapter and SDBQL query spans can be recorded even with detailed query logging off. Outside dev mode the span name contains the query fingerprint used by query statistics. In dev mode the flamegraph retains a query preview. The CLI uses the fingerprint when available. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#trace-diagnosis">Inspect a saved trace</a> with <code>soli perf --trace spans.json</code>.</p>
     <h3 id="exceptions-on-spans" class="text-xl font-semibold text-white mb-4">Exceptions on spans</h3>
     <p class="text-gray-400 mb-4">
         When a request ends with an uncaught error &mdash; the ones <code>/__soli/errors</code> groups and the production error block logs &mdash; the <strong class="text-white">SERVER</strong> root span gets status <code>ERROR</code> with the message and an OTel <code>exception</code> event:

@@ -187,6 +187,12 @@ pub const BATCH_SIZE: usize = 64;
 /// Request timeout in seconds
 pub const REQUEST_TIMEOUT_SECS: u64 = 5;
 
+/// Optional budget covering both waiting for room and waiting for a worker.
+pub fn http_queue_timeout() -> Option<std::time::Duration> {
+    let ms = env_u64("SOLI_HTTP_QUEUE_TIMEOUT_MS", 0);
+    (ms > 0).then(|| std::time::Duration::from_millis(ms))
+}
+
 /// Upper bound on how long a request waiting for room in a full worker queue
 /// sleeps between checks. Room is signalled by the worker that frees it (see
 /// `pipeline::queue_slot_freed`), so this is not a polling period: it only

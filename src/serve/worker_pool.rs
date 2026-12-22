@@ -7,7 +7,14 @@
 use crossbeam_channel as channel;
 use std::sync::atomic::AtomicU64;
 
-use crate::serve::RequestData;
+use std::time::Duration;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+pub(crate) struct QueuedRequest {
+    pub(super) data: super::RequestData,
+    pub(super) admission: Option<(Instant, oneshot::Sender<()>)>,
+}
 
 /// Hot reload version counters - shared between file watcher and workers.
 /// Workers periodically check if versions changed and reload accordingly.
@@ -73,8 +80,8 @@ impl HotReloadVersions {
 /// wall-clock). A single shared queue removes the stranding entirely; receiver
 /// contention on crossbeam's bounded MPMC is negligible at our request rates.
 pub(crate) struct WorkerQueues {
-    sender: channel::Sender<RequestData>,
-    receiver: channel::Receiver<RequestData>,
+    sender: channel::Sender<QueuedRequest>,
+    receiver: channel::Receiver<QueuedRequest>,
 }
 
 impl WorkerQueues {
@@ -86,16 +93,17 @@ impl WorkerQueues {
     }
 
     /// Get a sender into the shared queue. Cloning a crossbeam `Sender` is cheap.
-    pub(crate) fn get_sender(&self) -> WorkerSender {
+    pub(crate) fn get_sender(&self, timeout: Option<Duration>) -> WorkerSender {
         WorkerSender {
             sender: self.sender.clone(),
+            timeout,
         }
     }
 
     /// Get a receiver for a worker. Every worker shares the one queue, so the
     /// returned receivers are clones of the same channel end; `worker_id` is
     /// accepted for call-site symmetry but does not select a private queue.
-    pub(crate) fn get_receiver(&self, _worker_id: usize) -> channel::Receiver<RequestData> {
+    pub(crate) fn get_receiver(&self, _worker_id: usize) -> channel::Receiver<QueuedRequest> {
         self.receiver.clone()
     }
 }
@@ -103,17 +111,25 @@ impl WorkerQueues {
 /// A sender into the shared worker queue.
 #[derive(Clone)]
 pub(crate) struct WorkerSender {
-    sender: channel::Sender<RequestData>,
+    pub(super) timeout: Option<Duration>,
+    sender: channel::Sender<QueuedRequest>,
 }
 
 impl WorkerSender {
+    pub(super) fn queue_stats(&self) -> (usize, usize) {
+        (
+            self.sender.len(),
+            self.sender.capacity().expect("bounded worker queue"),
+        )
+    }
+
     /// Non-blocking try_send - returns the data back if the queue is full.
     /// Used from async context to avoid blocking tokio worker threads.
     #[allow(clippy::result_large_err)]
     pub(crate) fn try_send(
         &self,
-        data: RequestData,
-    ) -> Result<(), channel::TrySendError<RequestData>> {
+        data: QueuedRequest,
+    ) -> Result<(), channel::TrySendError<QueuedRequest>> {
         self.sender.try_send(data)
     }
 }

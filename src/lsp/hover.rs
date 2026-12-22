@@ -51,6 +51,11 @@ pub fn get_hover(
             }
         }
         contents.push(MarkedString::String(text));
+    } else if let Some(binding) = table.and_then(|t| t.bindings.at(word_start)) {
+        contents.push(MarkedString::String(format!(
+            "**{word}** : {}",
+            binding.kind
+        )));
     } else if let Some((index, namespace)) = project {
         for symbol in project_targets(source, word_start, word_end, index, namespace) {
             let place = symbol

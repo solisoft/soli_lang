@@ -674,7 +674,7 @@ fn build_websocket_context(
 /// budget reads it. Keyed on the TCP peer, every user behind the proxy was one
 /// "address": a single tab looping on reconnects filled the 64 slots and
 /// every other user of the application was refused.
-fn admit_websocket(
+pub(super) fn admit_websocket(
     peer: std::net::IpAddr,
     headers: &hyper::HeaderMap,
 ) -> Result<crate::serve::websocket::WsConnectionSlot, Box<Response<ResponseBody>>> {

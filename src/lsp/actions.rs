@@ -1,5 +1,5 @@
 //! Code actions for LSP: quick fixes for the lint findings on the requested lines.
-use super::util::{identifier_occurrences, range_of};
+use super::util::{identifier_occurrences, offset_to_position};
 use std::collections::HashMap;
 use tower_lsp_server::ls_types::{
     CodeAction, CodeActionKind, Diagnostic, DiagnosticSeverity, NumberOrString, Position, Range,
@@ -58,24 +58,23 @@ fn naming_fix(
     if suggested.is_empty() || suggested == name {
         return None;
     }
-    let edits: Vec<TextEdit> = identifier_occurrences(source, name)
+    let position = identifier_occurrences(source, name)
         .into_iter()
-        .map(|(start, end)| TextEdit {
-            range: range_of(source, start, end),
-            new_text: suggested.clone(),
-        })
-        .collect();
-    if edits.is_empty() {
-        return None;
-    }
+        .map(|(start, _)| offset_to_position(source, start))
+        .find(|p| p.line == diagnostic.range.start.line)?;
+    let request = super::references::Request {
+        uri,
+        source,
+        position,
+        template: false,
+        table: None,
+    };
+    let edit = super::rename::rename_symbol(&request, &suggested, None, Vec::new).ok()??;
     Some(CodeAction {
         title: format!("Rename {name} to {suggested}"),
         kind: Some(CodeActionKind::QUICKFIX),
         diagnostics: Some(vec![diagnostic.clone()]),
-        edit: Some(WorkspaceEdit {
-            changes: Some(HashMap::from([(uri.clone(), edits)])),
-            ..Default::default()
-        }),
+        edit: Some(edit),
         is_preferred: Some(true),
         ..Default::default()
     })

@@ -133,7 +133,7 @@ SQLite connections pointing to the same file share one history. SQLite
 recognizes the history table regardless of ASCII letter case.
 
 On SQLite and native PostgreSQL each migration runs in a transaction with
-its history update. The runner rechecks the version and recorded name under lock before executing the file. Retry the command if another runner changed that entry. Both halves of `redo` share one transaction. If a
+its history update. The runner rechecks the version, recorded name and available checksum under lock before executing the file. Retry the command if another runner changed that entry. Both halves of `redo` share one transaction. If a
 migration fails, earlier completed migrations remain committed. Keep
 transaction control out of `db.execute`. Commands that require running outside
 a transaction, such as PostgreSQL `CREATE INDEX CONCURRENTLY`, must run
@@ -161,6 +161,16 @@ Output:
 
   2 applied, 1 pending
 ```
+
+### Verify migration files
+
+When a migration runs, Soli records a SHA-256 checksum of the exact file bytes in `_migrations`. Comments, line endings and the connection declaration all count. The checksum covers the file itself. Changes to models or services loaded by the migration are outside this check.
+
+If the file changes, `up`, `down`, `redo` and `reset` stop before executing migration code in the selected scope. Restore the original file from the deployed revision and create a new migration for the change. To edit a local migration during development, roll it back before editing.
+
+Use `soli db:migrate verify --json` in CI to audit all selected versions without running migration code. The usual `--connection NAME` and `--tenant KEY` filters apply. Exit 0 allows `verified` and `pending` entries. Exit 1 means at least one entry is `modified`, `renamed`, `missing` or `unverified`. Exit 2 indicates a failure reading the inventory. Check `entries[].integrity` for each version.
+
+Older records without a checksum appear as `up (unverified)` in `status`. They still allow normal migrations. Soli leaves their checksum empty until the migration is applied again. SQL schema dumps preserve recorded checksums. Loading an older dump keeps those versions unverified.
 
 ## Auto-loaded models
 
@@ -856,6 +866,7 @@ Applied migrations are tracked in the `_migrations` collection — a real
 - `name` - The descriptive name
 - `batch` - The batch number (incremented each time migrations run)
 - `executed_at` - When the migration was applied
+- `checksum` - SHA-256 of the applied file, when recorded
 
 ## Seeding the Database
 

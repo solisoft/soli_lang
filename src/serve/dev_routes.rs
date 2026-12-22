@@ -72,7 +72,9 @@ pub(super) async fn dispatch(
     // app's internals. `--dev` binds 0.0.0.0 like any other run, so all of
     // that was readable by anyone on the same network — only `/__dev/repl`
     // and `/__dev/source` were peer-gated. Hold them to the same rule.
-    let dev_diagnostics_path = path.starts_with("/__solidev/")
+    let screen = super::dev_console::screen(path);
+    let dev_diagnostics_path = screen.is_some()
+        || path.starts_with("/__solidev/")
         || path == "/__soli/components"
         || path.starts_with("/__soli/components/")
         || path == "/__soli/mailers"
@@ -122,6 +124,13 @@ pub(super) async fn dispatch(
                 "Cross-origin request to a dev endpoint refused",
             )))
             .unwrap());
+    }
+
+    if let Some(screen) = screen {
+        if server_constants::is_production_env() {
+            return Ok(not_found());
+        }
+        return Ok(super::dev_console::handle(screen, method, req).await);
     }
 
     // The features of `tests/`, their diagrams and edge cases, and replays.
@@ -839,7 +848,7 @@ fn is_authorized_dev_repl_request(headers: &hyper::HeaderMap, peer_addr: SocketA
     constant_time_eq(header_token, dev_repl_auth_token())
 }
 
-fn constant_time_eq(left: &str, right: &str) -> bool {
+pub(super) fn constant_time_eq(left: &str, right: &str) -> bool {
     if left.len() != right.len() {
         return false;
     }

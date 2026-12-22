@@ -184,8 +184,8 @@
                   "tree",
                   "vm"
                 ],
-                "description": "The engine to run a script on. Specs run on the tree-walker.",
-                "default": "tree"
+                "description": "Scripts and specs run on the Soli VM. The legacy tree option also uses the VM.",
+                "default": "vm"
               },
               "mode": {
                 "type": "string",

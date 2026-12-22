@@ -1210,22 +1210,40 @@ pub fn ensure_migrations_table() -> Result<(), String> {
     })
 }
 
-pub(crate) fn migration_name(version: &str) -> Result<Option<String>, String> {
+fn migration_row(r: &postgres::Row) -> Result<super::sql::MigrationRecord, postgres::Error> {
+    Ok(super::sql::MigrationRecord {
+        version: r.try_get("version")?,
+        name: r.try_get("name")?,
+        checksum: if r.columns().iter().any(|c| c.name() == "checksum") {
+            r.try_get("checksum")?
+        } else {
+            None
+        },
+    })
+}
+
+pub(crate) fn locked_migration(
+    version: &str,
+) -> Result<Option<super::sql::MigrationRecord>, String> {
     with_conn(|client| {
         client
             .batch_execute("LOCK TABLE _migrations IN SHARE ROW EXCLUSIVE MODE")
             .map_err(|e| pg_error("postgres lock migrations", &e))?;
         client
-            .query_opt(
-                "SELECT name FROM _migrations WHERE version = $1",
-                &[&version],
-            )
-            .map(|row| row.map(|r| r.get(0)))
+            .query_opt("SELECT * FROM _migrations WHERE version = $1", &[&version])
+            .and_then(|row| row.as_ref().map(migration_row).transpose())
             .map_err(|e| pg_error("postgres check migration", &e))
     })
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
+    Ok(migration_history()?
+        .into_iter()
+        .map(|m| (m.version, m.name))
+        .collect())
+}
+
+pub(crate) fn migration_history() -> Result<Vec<super::sql::MigrationRecord>, String> {
     // Rollback scans configured connections even when they have no files.
     // Reading their history must not install a migrations table.
     if !table_exists("_migrations")? {
@@ -1233,15 +1251,12 @@ pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
     }
     with_conn(|client| {
         let rows = client
-            .query(
-                "SELECT version, name FROM _migrations ORDER BY version",
-                &[],
-            )
+            .query("SELECT * FROM _migrations ORDER BY version", &[])
             .map_err(|e| pg_error("postgres list migrations", &e))?;
-        Ok(rows
-            .iter()
-            .map(|r| (r.get::<_, String>(0), r.get::<_, String>(1)))
-            .collect())
+        rows.iter()
+            .map(migration_row)
+            .collect::<Result<Vec<_>, postgres::Error>>()
+            .map_err(|e| pg_error("postgres migration history", &e))
     })
 }
 
@@ -1446,7 +1461,7 @@ pub fn ensure_doc_index(
 }
 
 pub fn dump_schema() -> Result<String, String> {
-    let versions = list_applied_migrations().unwrap_or_default();
+    let versions = migration_history()?;
     let tables: Vec<String> = with_conn(|client| {
         let rows = client
             .query(
@@ -1459,6 +1474,11 @@ pub fn dump_schema() -> Result<String, String> {
     })?;
     let mut stmts = Vec::new();
     for table in &tables {
+        // The generic dump drops defaults and primary keys. Let load_schema
+        // recreate the ledger with the canonical definition.
+        if table == "_migrations" {
+            continue;
+        }
         let raw = introspect_table(table)?;
         let mut cols = Vec::new();
         for (name, ty, _, nullable, _) in &raw.columns {
@@ -1485,7 +1505,7 @@ pub fn dump_schema() -> Result<String, String> {
         Ok(rows.into_iter().map(|r| r.get::<_, String>(0)).collect())
     })?;
     stmts.extend(indexes);
-    Ok(super::schema_dump::format_dump(
+    Ok(super::schema_dump::format_history(
         "postgres", &versions, &stmts,
     ))
 }

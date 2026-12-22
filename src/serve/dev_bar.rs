@@ -1629,7 +1629,7 @@ fn fmt_duration_us(us: u64) -> String {
 /// read `?` there. `proc_pidinfo` is the macOS equivalent and needs no child
 /// process — a `ps` fork per request would be visible in the very render time the
 /// bar is measuring. Windows uses `GetProcessMemoryInfo` (working set).
-fn read_rss_kb() -> Option<u64> {
+pub(super) fn read_rss_kb() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let status = std::fs::read_to_string("/proc/self/status").ok()?;

@@ -171,7 +171,16 @@ fn stdio_handshake_list_and_call() {
             "errors",
             "graph",
             "graph_note",
+            "ci",
             "verify",
+            "test_plan",
+            "inspect_tests",
+            "inspect_security",
+            "inspect_route",
+            "inspect_symbol",
+            "inspect_model",
+            "inspect_app",
+            "impact",
             "context",
             "doctor",
             "explain",
@@ -429,6 +438,8 @@ fn test_tool_requires_a_path_and_refuses_the_whole_suite() {
             .unwrap();
         assert_eq!(reply["result"]["isError"], true, "{args}");
     }
+    let response = agent.call_tool("ci", &json!({"base":"main"}));
+    assert!(response.is_some_and(|r| r.is_error && r.value.to_string().contains("confirm")));
     let response = agent.call_tool("verify", &json!({"changed":true}));
     assert!(response.is_some_and(|r| r.is_error && r.value.to_string().contains("confirm")));
     assert!(check_test_path(dir.path(), "tests/models").is_ok());

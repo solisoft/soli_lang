@@ -10,6 +10,41 @@ pub mod import;
 #[cfg(test)]
 mod integration_tests;
 
+/// Correlate a database span with the slow-query dashboard even when the
+/// detailed query log is disabled. Only dev flamegraphs need query text.
+pub(crate) fn trace_query(
+    query: &str,
+    dialect: crate::serve::slow_queries::Dialect,
+    started: web_time::Instant,
+    elapsed: web_time::Duration,
+) {
+    use crate::serve::{
+        slow_queries::{self, Dialect},
+        span_log,
+    };
+    if !span_log::is_enabled() {
+        return;
+    }
+    let prefix = match dialect {
+        Dialect::Sql => "sql",
+        Dialect::Sdbql => "sdbql",
+    };
+    let fingerprint = slow_queries::fingerprint(&slow_queries::normalize_query(query, dialect));
+    let key = format!("{prefix}:{fingerprint}");
+    let (name, meta) = if crate::interpreter::builtins::template::is_dev_mode() {
+        (query.chars().take(80).collect(), Some(key))
+    } else {
+        (key, None)
+    };
+    span_log::record(
+        &name,
+        span_log::SpanKind::Db,
+        started,
+        elapsed.as_micros() as u64,
+        meta,
+    );
+}
+
 /// Install `solilang`'s runtime hooks into `soli-db`. Idempotent (first call
 /// wins).
 pub fn install_hooks() {
@@ -30,17 +65,15 @@ pub fn install_hooks() {
                 render_binds,
             );
 
+            trace_query(
+                sql,
+                crate::serve::slow_queries::Dialect::Sql,
+                started,
+                elapsed,
+            );
             if !crate::interpreter::builtins::model::query_log::is_enabled() {
                 return;
             }
-            let span_name: String = sql.chars().take(80).collect();
-            crate::serve::span_log::record(
-                &span_name,
-                crate::serve::span_log::SpanKind::Db,
-                started,
-                (ms * 1000.0).max(0.0) as u64,
-                None,
-            );
             crate::interpreter::builtins::model::query_log::measured(
                 sql.to_string(),
                 render_binds(),

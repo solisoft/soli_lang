@@ -1238,7 +1238,7 @@ pub fn ensure_doc_index(
 }
 
 pub fn dump_schema() -> Result<String, String> {
-    let versions = list_applied_migrations().unwrap_or_default();
+    let versions = migration_history()?;
     let tables: Vec<String> = with_conn(|conn| {
         let names: Vec<String> = conn
             .query("SHOW TABLES")
@@ -1258,7 +1258,9 @@ pub fn dump_schema() -> Result<String, String> {
             stmts.push(create);
         }
     }
-    Ok(super::schema_dump::format_dump("mysql", &versions, &stmts))
+    Ok(super::schema_dump::format_history(
+        "mysql", &versions, &stmts,
+    ))
 }
 
 /// Run compiled DDL (migrations' column-table helpers).
@@ -1293,16 +1295,38 @@ pub fn ensure_migrations_table() -> Result<(), String> {
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
+    Ok(migration_history()?
+        .into_iter()
+        .map(|m| (m.version, m.name))
+        .collect())
+}
+
+pub(crate) fn migration_history() -> Result<Vec<super::sql::MigrationRecord>, String> {
+    use super::sql::MigrationRecord;
     // Rollback scans configured connections even when they have no files.
     // Reading their history must not install a migrations table.
     if !table_exists("_migrations")? {
         return Ok(Vec::new());
     }
     with_conn(|conn| {
-        let rows: Vec<(String, String)> = conn
-            .query("SELECT version, name FROM `_migrations` ORDER BY version")
+        let rows: Vec<mysql::Row> = conn
+            .query("SELECT * FROM `_migrations` ORDER BY version")
             .map_err(|e| my_error("mysql list migrations", &e))?;
-        Ok(rows)
+        rows.iter()
+            .map(|r| {
+                let text = |key: &str| {
+                    r.get_opt::<Option<String>, _>(key)
+                        .transpose()
+                        .map(|v| v.flatten())
+                        .map_err(|e| format!("mysql migration {key}: {e}"))
+                };
+                Ok(MigrationRecord {
+                    version: text("version")?.ok_or("missing migration version")?,
+                    name: text("name")?.ok_or("missing migration name")?,
+                    checksum: text("checksum")?,
+                })
+            })
+            .collect()
     })
 }
 

@@ -532,9 +532,222 @@ fn format_duration(duration: Duration) -> String {
     }
 }
 
+fn discover_tests(test_paths: &[PathBuf], app_dir: &Path, browser: bool) -> (Vec<PathBuf>, usize) {
+    let mut test_files: Vec<PathBuf> = Vec::new();
+    for p in test_paths {
+        if p.is_file() {
+            test_files.push(p.clone());
+        } else {
+            test_files.extend(
+                collect_test_files(p)
+                    .into_iter()
+                    .filter(|file| is_spec_file(file, app_dir)),
+            );
+        }
+    }
+    deduplicate_test_files(&mut test_files);
+
+    // Browser specs are opt-in. Without `--browser` they are set aside rather
+    // than run: they need a browser installed and cost seconds each, and a
+    // default `soli test` that suddenly required Chrome would be a bad trade
+    // for everyone whose suite has none.
+    let mut browser_specs_skipped = 0usize;
+    if !browser {
+        let before = test_files.len();
+        test_files.retain(|path| !is_browser_spec(path));
+        browser_specs_skipped = before - test_files.len();
+    }
+
+    (test_files, browser_specs_skipped)
+}
+
+#[derive(Default)]
+struct AffectedPlan {
+    revision: Option<String>,
+    eligible: usize,
+    fallback: Option<&'static str>,
+    details: Vec<String>,
+    reasons: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<String>>,
+}
+
+impl AffectedPlan {
+    fn summary(&self, count: usize) -> String {
+        match self.fallback {
+            Some(reason) => format!("--affected running full suite ({reason})"),
+            None => format!(
+                "--affected selected {count} of {} test files",
+                self.eligible
+            ),
+        }
+    }
+}
+
+fn affected_plan(
+    files: &mut Vec<PathBuf>,
+    root: &Path,
+    coverage_min: Option<f64>,
+    explain: bool,
+    base: Option<&str>,
+) -> AffectedPlan {
+    let mut plan = AffectedPlan {
+        eligible: files.len(),
+        ..Default::default()
+    };
+    let selection = if coverage_min.is_some() {
+        Err("coverage_min")
+    } else {
+        crate::cli::assist::affected_tests(base, explain, &mut plan.details, &mut plan.revision)
+    };
+    // Never apply only part of a plan, including when browser specs are disabled.
+    match selection {
+        Ok(selected) if !selected.is_empty() && selected.keys().all(|p| files.contains(p)) => {
+            files.retain(|p| selected.contains_key(p));
+            plan.reasons = selected;
+        }
+        Ok(selected) => {
+            if explain {
+                for path in selected.keys().filter(|p| !files.contains(p)) {
+                    plan.details.push(format!(
+                        "Spec outside the eligible suite {:?}",
+                        path.strip_prefix(root).unwrap_or(path)
+                    ));
+                }
+            }
+            plan.fallback = Some("selection_unavailable");
+        }
+        Err(reason) => {
+            if explain {
+                let detail = match reason {
+                    "coverage_min" => Some("--coverage-min applies to the full suite"),
+                    "no_changes" => Some("Git reported no changes in the selected range"),
+                    "missing_base" => Some(
+                        "Could not resolve the Git reference or find a common ancestor with HEAD",
+                    ),
+                    "git_unavailable" => Some("Could not read the Git working tree"),
+                    _ => None,
+                };
+                if let Some(detail) = detail {
+                    plan.details.push(detail.to_owned());
+                }
+            }
+            plan.fallback = Some(reason);
+        }
+    }
+    plan
+}
+
+fn preview_tests(
+    browser: bool,
+    coverage_min: Option<f64>,
+    explain: bool,
+    json: bool,
+    base: Option<&str>,
+) {
+    use serde_json::json;
+    let report=preview_report(browser,coverage_min,explain,base,false).unwrap_or_else(|reason|json!({
+        "schema":1,"scope":"test_plan","status":"incomplete","exit":2,"reason":reason,"dry_run":true
+    }));
+    if json {
+        println!("{report}");
+    } else {
+        println!("{report:#}");
+    }
+    if report["exit"] != 0 {
+        solilang::debug::session::exit(2);
+    }
+}
+
+pub(in crate::cli) fn preview_report(
+    browser: bool,
+    coverage_min: Option<f64>,
+    explain: bool,
+    base: Option<&str>,
+    full: bool,
+) -> Result<serde_json::Value, &'static str> {
+    use serde_json::json;
+    let root = std::env::current_dir().map_err(|_| "missing_project")?;
+    let paths = default_test_paths(&root);
+    // The regular runner permits linked fixtures. A read-only preview must
+    // never enumerate a linked tree or silently return a partial file list.
+    if root.join("app").is_symlink() {
+        return Err("linked_test_path");
+    }
+    for path in &paths {
+        if !path.exists() {
+            return Err("missing_test_path");
+        }
+        for entry in walkdir::WalkDir::new(path)
+            .follow_root_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                e.depth() == 0
+                    || !e.file_type().is_dir()
+                    || !e.file_name().to_string_lossy().starts_with(['.', '_'])
+            })
+        {
+            let entry = entry.map_err(|_| "unreadable_test_path")?;
+            if entry.file_type().is_symlink() {
+                return Err("linked_test_path");
+            }
+        }
+    }
+    let (mut files, skipped) = discover_tests(&paths, &root, browser);
+    let plan = if full {
+        AffectedPlan {
+            eligible: files.len(),
+            fallback: Some("strict_profile"),
+            details: vec!["The strict CI profile runs the full suite".into()],
+            ..Default::default()
+        }
+    } else {
+        affected_plan(&mut files, &root, coverage_min, explain, base)
+    };
+    let mut names = Vec::new();
+    let mut reasons = std::collections::BTreeMap::new();
+    for file in &files {
+        let name = file
+            .strip_prefix(&root)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or("invalid_path")?
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        if let Some(evidence) = plan.reasons.get(file).filter(|_| explain) {
+            reasons.insert(name.clone(), evidence);
+        }
+        names.push(name);
+    }
+    names.sort();
+    Ok(
+        json!({"schema":1,"scope":"test_plan","status":"ok","exit":0,"dry_run":true,
+            "base":base,"revision":plan.revision,
+            "mode":if plan.fallback.is_some(){"full"}else{"affected"},
+            "fallback_reason":plan.fallback,"details":plan.details,"test_files":names,"reasons":reasons,
+            "summary":{"eligible_files":plan.eligible,"selected_files":files.len(),"browser_specs_skipped":skipped}
+        }),
+    )
+}
+
+// The CI snapshot has no Git metadata. Apply the parent's plan to the
+// runner's own discovery, preserving the app root and browser exclusions.
+fn apply_ci_plan(files: &mut Vec<PathBuf>, manifest: &Path) -> bool {
+    let Ok(data) = fs::read(manifest) else {
+        return false;
+    };
+    let Ok(names) = serde_json::from_slice::<Vec<String>>(&data) else {
+        return false;
+    };
+    let Ok(root) = std::env::current_dir() else {
+        return false;
+    };
+    let wanted: std::collections::BTreeSet<_> = names.iter().map(|name| root.join(name)).collect();
+    files.retain(|file| wanted.contains(file));
+    !files.is_empty() && files.len() == names.len()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn run_test(
     paths: &[String],
+    selection: crate::cli::args::TestSelection,
     jobs: Option<usize>,
     coverage_formats: &[String],
     coverage_min: Option<f64>,
@@ -552,6 +765,16 @@ pub fn run_test(
     engine: crate::cli::args::TestEngine,
     known_failures: Option<&str>,
 ) {
+    use crate::cli::args::TestSelection;
+    if let TestSelection::Preview {
+        base,
+        json,
+        explain,
+    } = selection
+    {
+        preview_tests(browser, coverage_min, explain, json, base.as_deref());
+        return;
+    }
     let test_paths: Vec<PathBuf> = if paths.is_empty() {
         default_test_paths(&std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
     } else {
@@ -568,6 +791,30 @@ pub fn run_test(
     // The first target anchors app_dir resolution and the display root; we
     // assume all targets live within the same Soli project.
     let test_path = test_paths[0].clone();
+    let app_dir = resolve_app_dir(&test_path, test_path.is_file());
+    // Resolve Git changes and discovery before application boot can write files.
+    let (mut test_files, browser_specs_skipped) = discover_tests(&test_paths, &app_dir, browser);
+    if std::env::var("SOLI_VERIFY_RUN").as_deref() == Ok("1") {
+        if let Some(manifest) = std::env::var_os("SOLI_VERIFY_SELECTION") {
+            if !apply_ci_plan(&mut test_files, Path::new(&manifest)) {
+                eprintln!("The CI plan does not match the test files in the snapshot");
+                solilang::debug::session::exit(2);
+            }
+        }
+    }
+    if let TestSelection::Affected { base, explain } = selection {
+        let plan = affected_plan(
+            &mut test_files,
+            &app_dir,
+            coverage_min,
+            explain,
+            base.as_deref(),
+        );
+        eprintln!("{}", plan.summary(test_files.len()));
+        for line in plan.details.iter().chain(plan.reasons.values().flatten()) {
+            eprintln!("  {line}");
+        }
+    }
 
     // `--profile`: the specs run on worker threads; this one only waits.
     solilang::debug::profiler::detach_thread();
@@ -621,7 +868,6 @@ pub fn run_test(
             solilang::interpreter::builtins::browser::enable_headed();
         }
     }
-    let app_dir = resolve_app_dir(&test_path, test_path.is_file());
     let strict = strict.unwrap_or_else(|| strict_by_default(&app_dir));
     solilang::interpreter::builtins::test_progress::set_strict(strict);
     solilang::interpreter::builtins::test_progress::set_on_vm(
@@ -683,31 +929,6 @@ pub fn run_test(
     let views_dir = app_dir.join("app").join("views");
     if views_dir.is_dir() {
         solilang::interpreter::builtins::template::init_templates(views_dir);
-    }
-
-    let mut test_files: Vec<PathBuf> = Vec::new();
-    for p in &test_paths {
-        if p.is_file() {
-            test_files.push(p.clone());
-        } else {
-            test_files.extend(
-                collect_test_files(p)
-                    .into_iter()
-                    .filter(|file| is_spec_file(file, &app_dir)),
-            );
-        }
-    }
-    deduplicate_test_files(&mut test_files);
-
-    // Browser specs are opt-in. Without `--browser` they are set aside rather
-    // than run: they need a browser installed and cost seconds each, and a
-    // default `soli test` that suddenly required Chrome would be a bad trade
-    // for everyone whose suite has none.
-    let mut browser_specs_skipped = 0usize;
-    if !browser {
-        let before = test_files.len();
-        test_files.retain(|path| !is_browser_spec(path));
-        browser_specs_skipped = before - test_files.len();
     }
 
     if test_files.is_empty() {
@@ -1186,7 +1407,8 @@ pub fn run_test(
     // One suite is one accumulation. Nothing else resets these, so a second
     // run in the same process would otherwise keep counting from the first.
     solilang::interpreter::builtins::test_progress::reset();
-    if solilang::interpreter::builtins::test_report::requested().is_some() {
+    let ci_junit = std::env::var("SOLI_VERIFY_JUNIT").as_deref() == Ok("1");
+    if ci_junit || solilang::interpreter::builtins::test_report::requested().is_some() {
         solilang::interpreter::builtins::test_report::enable();
     }
     let progress = Arc::new(Mutex::new(ProgressState {
@@ -1971,9 +2193,13 @@ pub fn run_test(
     }
     // The parent verifier reads counters directly, never a spec's printed output.
     if std::env::var("SOLI_VERIFY_RUN").as_deref() == Ok("1") {
-        let summary = serde_json::json!({"tests":tests_run,"pending":live.tests_pending,
+        let mut summary = serde_json::json!({"tests":tests_run,"pending":live.tests_pending,
             "assertions":total_assertions_val,"empty":empty_tests,"failed":failed,
             "browser_skipped":browser_specs_skipped,"db_errors":database_errors.len(),"coverage":verified_coverage});
+        if ci_junit {
+            summary["cases"] =
+                serde_json::Value::Array(solilang::interpreter::builtins::test_report::ci_cases());
+        }
         if std::fs::File::create_new(".soli-verify-summary")
             .and_then(|file| serde_json::to_writer(file, &summary).map_err(std::io::Error::other))
             .is_err()

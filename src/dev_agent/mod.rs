@@ -240,7 +240,9 @@ impl Agent {
             }
             "graph" => self.graph(args),
             "graph_note" => self.graph_note(args),
-            "verify" | "doctor" | "explain" | "context" => self.assist(name, args),
+            "test_plan" | "inspect_tests" | "inspect_security" | "inspect_route"
+            | "inspect_symbol" | "inspect_model" | "inspect_app" | "impact" | "ci" | "verify"
+            | "doctor" | "explain" | "context" => self.assist(name, args),
             "test" => self.test(args),
             "repl" => self.repl(args),
             _ => return None,
@@ -402,12 +404,25 @@ impl Agent {
             return ToolOutcome::err("missing Soli binary");
         };
         let mut cmd = Command::new(exe);
-        cmd.arg(name)
-            .arg("--json")
+        if name == "test_plan" {
+            cmd.args(["test", "--affected", "--dry-run"]);
+        } else if let Some(scope) = name.strip_prefix("inspect_") {
+            cmd.args(["inspect", scope]);
+        } else {
+            cmd.arg(name);
+        }
+        cmd.arg("--json")
             .current_dir(&self.app_root)
             .env("SOLI_NO_PIN", "1")
             .stdin(Stdio::null());
         match name {
+            "ci" => {
+                if args["confirm"] != true {
+                    return ToolOutcome::err(
+                        "ci executes project tests and requires confirm: true",
+                    );
+                }
+            }
             "verify" => {
                 if args["confirm"] != true {
                     return ToolOutcome::err(
@@ -420,6 +435,118 @@ impl Agent {
             }
             "doctor" => {
                 cmd.arg("--ai");
+            }
+            "test_plan" => {
+                if args["explain"] == true {
+                    cmd.arg("--explain");
+                }
+                if args["browser"] == true {
+                    cmd.arg("--browser");
+                }
+            }
+            "inspect_tests" => {
+                let route = !args["method"].is_null() || !args["path"].is_null();
+                if [
+                    route,
+                    !args["model"].is_null(),
+                    !args["file"].is_null(),
+                    args["changed"] == true,
+                ]
+                .into_iter()
+                .filter(|v| *v)
+                .count()
+                    > 1
+                {
+                    return ToolOutcome::err("choose one test filter");
+                }
+                if route {
+                    let (Some(method), Some(path)) = (
+                        str_arg(args, "method")
+                            .filter(|s| s.chars().all(|c| c.is_ascii_alphabetic())),
+                        str_arg(args, "path").filter(|s| s.starts_with('/')),
+                    ) else {
+                        return ToolOutcome::err("expected method and route pattern");
+                    };
+                    cmd.args(["route", method, path]);
+                } else if args["changed"] == true {
+                    cmd.arg("--changed");
+                } else if let Some(key) =
+                    ["file", "model"].into_iter().find(|k| !args[*k].is_null())
+                {
+                    let Some(value) = str_arg(args, key).filter(|s| !s.starts_with('-')) else {
+                        return ToolOutcome::err("invalid test filter");
+                    };
+                    cmd.args([if key == "file" { "--file" } else { "model" }, value]);
+                } else if args["full"] != true {
+                    cmd.arg("--summary");
+                }
+            }
+            "inspect_security" => {
+                if args["full"] != true {
+                    cmd.arg("--summary");
+                }
+            }
+            "inspect_route" => {
+                let (Some(method), Some(path)) = (
+                    str_arg(args, "method").filter(|s| s.chars().all(|c| c.is_ascii_alphabetic())),
+                    str_arg(args, "path").filter(|s| s.starts_with('/')),
+                ) else {
+                    return ToolOutcome::err("expected method and route pattern");
+                };
+                cmd.args([method, path]);
+            }
+            "inspect_symbol" => {
+                let (Some(file), Some(line), Some(column)) = (
+                    str_arg(args, "file").filter(|s| !s.starts_with('-')),
+                    args["line"].as_u64(),
+                    args["column"].as_u64(),
+                ) else {
+                    return ToolOutcome::err("expected file, line and column");
+                };
+                cmd.arg(file).arg(line.to_string()).arg(column.to_string());
+                if !args["rename"].is_null() {
+                    let Some(name) =
+                        str_arg(args, "rename").filter(|n| crate::bindings::valid_identifier(n))
+                    else {
+                        return ToolOutcome::err("invalid name");
+                    };
+                    cmd.args(["--rename", name]);
+                }
+            }
+            "inspect_model" => {
+                let Some(model) = str_arg(args, "name").filter(|s| !s.starts_with('-')) else {
+                    return ToolOutcome::err("missing model name");
+                };
+                cmd.arg(model);
+            }
+            "inspect_app" => {
+                if let Some(file) = str_arg(args, "file").filter(|s| !s.starts_with('-')) {
+                    cmd.arg("--file").arg(file);
+                } else if !args["file"].is_null() {
+                    return ToolOutcome::err("invalid source path");
+                } else if args["full"] != true {
+                    cmd.arg("--summary");
+                }
+            }
+            "impact" if args["changed"] == true => {
+                if !args["file"].is_null() {
+                    return ToolOutcome::err("choose file or changed");
+                }
+                cmd.arg("--changed");
+                if !args["base"].is_null() {
+                    let Some(base) =
+                        str_arg(args, "base").filter(|s| !s.starts_with('-') && !s.is_empty())
+                    else {
+                        return ToolOutcome::err("invalid base");
+                    };
+                    cmd.arg("--base").arg(base);
+                }
+            }
+            "impact" if args["base"].is_null() => {
+                let Some(file) = str_arg(args, "file").filter(|s| !s.starts_with('-')) else {
+                    return ToolOutcome::err("missing source path");
+                };
+                cmd.arg(file);
             }
             "explain" | "context" => {
                 let Some(term) = str_arg(args, if name == "context" { "symbol" } else { "code" })
@@ -442,13 +569,23 @@ impl Agent {
             }
             _ => return ToolOutcome::err("unknown command"),
         }
+        if matches!(name, "test_plan" | "inspect_tests" | "ci") && !args["base"].is_null() {
+            if name == "inspect_tests" && args["changed"] != true {
+                return ToolOutcome::err("base requires changed");
+            }
+            let Some(base) = str_arg(args, "base").filter(|s| !s.starts_with('-') && !s.is_empty())
+            else {
+                return ToolOutcome::err("invalid base");
+            };
+            cmd.arg("--base").arg(base);
+        }
         let Ok(run) = run_with_timeout(cmd, self.test_timeout) else {
             return ToolOutcome::err("tool unavailable");
         };
         if run.timed_out {
             return ToolOutcome::err("tool timed out");
         }
-        match serde_json::from_str::<Value>(&run.output) {
+        match serde_json::from_str::<Value>(&run.stdout) {
             Ok(value) if value["schema"] == 1 => ToolOutcome {
                 value,
                 is_error: !run.success,
@@ -489,7 +626,9 @@ impl Agent {
                 self.test_timeout.as_secs()
             ));
         }
-        let report = summarize_test_output(&run.output, MAX_TEST_FAILURES, MAX_TEST_BYTES);
+        let mut output = run.stdout;
+        output.push_str(&run.stderr);
+        let report = summarize_test_output(&output, MAX_TEST_FAILURES, MAX_TEST_BYTES);
         let passed = run.success;
         ToolOutcome {
             value: json!({
@@ -592,7 +731,16 @@ pub fn tool_definitions() -> Value {
                 "required": ["text", "on"]
             }
         },
+        {"name":"ci","description":"Run formatting checks, lint, type checks and affected tests in a disposable copy of a trusted project. Pass base for branch changes. May run the full suite.","inputSchema":{"type":"object","properties":{"confirm":{"type":"boolean"},"base":{"type":"string"}},"required":["confirm"]}},
         {"name":"verify","description":"Run trusted project tests in a disposable copy. Explicit confirmation required.","inputSchema":{"type":"object","properties":{"confirm":{"type":"boolean"},"changed":{"type":"boolean"}},"required":["confirm"]}},
+        {"name":"test_plan","description":"Preview soli test --affected without executing the app or tests. Pass base for commits since the merge base with a Git ref. Includes full-suite fallback reasons. Set explain for selection evidence and browser to include browser specs.","inputSchema":{"type":"object","properties":{"base":{"type":"string"},"browser":{"type":"boolean"},"explain":{"type":"boolean"}}}},
+        {"name":"inspect_tests","description":"Find static test references, not measured coverage. Summary by default. Choose full, file, changed (optionally with base), model or method and route path.","inputSchema":{"type":"object","properties":{"base":{"type":"string"},"full":{"type":"boolean"},"file":{"type":"string"},"changed":{"type":"boolean"},"model":{"type":"string"},"method":{"type":"string"},"path":{"type":"string"}}}},
+        {"name":"inspect_security","description":"Inventory declared controls in local source. Set full to true for route evidence, middleware, policies and model protections. Does not verify enforcement.","inputSchema":{"type":"object","properties":{"full":{"type":"boolean"}}}},
+        {"name":"inspect_route","description":"Trace a declared route to its action, calls, views and data access. Use the literal path pattern, such as /users/:id.","inputSchema":{"type":"object","properties":{"method":{"type":"string"},"path":{"type":"string"}},"required":["method","path"]}},
+        {"name":"inspect_symbol","description":"Find a lexical declaration and all local references in a .sl file. One-based line and Unicode column. Optional rename checks the change without writing.","inputSchema":{"type":"object","properties":{"file":{"type":"string"},"line":{"type":"integer","minimum":1},"column":{"type":"integer","minimum":1},"rename":{"type":"string"}},"required":["file","line","column"]}},
+        {"name":"inspect_model","description":"Inspect a model by class name, including fields, validations, associations, callbacks and dependent routes.","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
+        {"name":"inspect_app","description":"Summarize application structure. Pass file for its direct neighbors or full for all symbols and relationships.","inputSchema":{"type":"object","properties":{"file":{"type":"string"},"full":{"type":"boolean"}}}},
+        {"name":"impact","description":"Trace dependents of a file or set changed to true for Git changes, optionally against a base revision.","inputSchema":{"type":"object","properties":{"file":{"type":"string"},"changed":{"type":"boolean"},"base":{"type":"string"}},"oneOf":[{"required":["file"]},{"required":["changed"]}]}},
         {"name":"context","description":"Find local definitions and callers within a byte budget.","inputSchema":{"type":"object","properties":{"symbol":{"type":"string"},"budget":{"type":"integer"}},"required":["symbol"]}},
         {"name":"doctor","description":"Review likely application mistakes without editing files.","inputSchema":{"type":"object","properties":{}}},
         {"name":"explain","description":"Explain a diagnostic with optional local source locations.","inputSchema":{"type":"object","properties":{"code":{"type":"string"},"file":{"type":"string"}},"required":["code"]}},
@@ -649,7 +797,8 @@ fn check_test_path(app_root: &Path, path: &str) -> Result<(), String> {
 }
 
 struct RunOutput {
-    output: String,
+    stdout: String,
+    stderr: String,
     success: bool,
     code: Option<i32>,
     timed_out: bool,
@@ -696,10 +845,9 @@ fn run_with_timeout(mut cmd: Command, timeout: Duration) -> Result<RunOutput, St
             Err(e) => return Err(format!("waiting on soli test failed: {e}")),
         }
     };
-    let mut output = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
-    output.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
     Ok(RunOutput {
-        output,
+        stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
+        stderr: String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned(),
         success: status.is_some_and(|s| s.success()) && !timed_out,
         code: status.and_then(|s| s.code()),
         timed_out,

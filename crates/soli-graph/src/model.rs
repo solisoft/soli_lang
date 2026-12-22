@@ -86,6 +86,9 @@ pub struct Edge {
 pub struct ProjectGraph {
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    /// Source files whose bodies could not be parsed.
+    #[serde(skip)]
+    pub parse_failures: Vec<String>,
     /// Call sites whose target could not be resolved to a node (reported, not
     /// stored as edges).
     #[serde(skip)]

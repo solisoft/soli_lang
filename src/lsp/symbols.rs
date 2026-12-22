@@ -32,6 +32,7 @@ pub struct ScopedSymbol {
 #[derive(Debug, Clone, Default)]
 pub struct SymbolTable {
     pub symbols: Vec<ScopedSymbol>,
+    pub bindings: std::sync::Arc<crate::bindings::Index>,
     pub scope_starts: Vec<usize>,
     pub scope_ends: Vec<usize>,
 }
@@ -59,7 +60,10 @@ pub fn build_symbol_table(source: &str) -> Option<SymbolTable> {
     let tokens = crate::lexer::Scanner::new(source).scan_tokens().ok()?;
     let program = crate::parser::Parser::as_written(tokens).parse().ok()?;
 
-    let mut table = SymbolTable::default();
+    let mut table = SymbolTable {
+        bindings: std::sync::Arc::new(crate::bindings::Index::build(source, &program)),
+        ..Default::default()
+    };
     let mut scope_level = 0;
 
     build_symbols_recursive(&program.statements, &mut table, &mut scope_level);

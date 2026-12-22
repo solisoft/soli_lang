@@ -42,7 +42,19 @@ pub fn run() {
             Command::Run { file } => Some(file.as_str()),
             _ => None,
         };
-        commands::start_profile(profile, &name, entry_file);
+        if profile.retained {
+            if matches!(options.command, Command::Test { .. }) {
+                eprintln!("--profile=retained requires a script or -e");
+                std::process::exit(64);
+            }
+            solilang::debug::retained::start();
+        } else {
+            if profile.max_cycles.is_some() {
+                eprintln!("--profile-max-cycles requires --profile=retained");
+                std::process::exit(64);
+            }
+            commands::start_profile(profile, &name, entry_file);
+        }
     }
 
     // These run or package an application, as `serve`, `test`, a script and
@@ -299,7 +311,7 @@ pub fn run() {
             server,
             proxy_url,
         } => commands::run_env(action, folder, server.as_deref(), proxy_url.as_deref()),
-        Command::Init => commands::run_init(),
+        Command::Init { ci } => commands::run_init(*ci),
         Command::Add {
             name,
             git,
@@ -335,6 +347,7 @@ pub fn run() {
         Command::Publish { registry } => commands::run_publish(registry.as_deref()),
         Command::Test {
             paths,
+            selection,
             jobs,
             coverage_formats,
             coverage_min,
@@ -363,6 +376,7 @@ pub fn run() {
             );
             commands::run_test(
                 paths,
+                selection.clone(),
                 *jobs,
                 coverage_formats,
                 *coverage_min,
@@ -517,6 +531,9 @@ pub fn run() {
     }
     // A command that returned normally; the ones that exit write it first.
     commands::finish_profile();
+    if let Some(profile) = options.profile.as_ref().filter(|p| p.retained) {
+        commands::finish_retained(profile);
+    }
 }
 
 /// `soli update-keygen` — a P-256 keypair for signing update manifests.

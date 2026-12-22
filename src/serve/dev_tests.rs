@@ -81,7 +81,7 @@ fn not_found() -> Response<ResponseBody> {
 }
 
 /// The application's folder: two up from its views.
-fn app_root() -> PathBuf {
+pub(super) fn app_root() -> PathBuf {
     crate::interpreter::builtins::template::get_template_cache()
         .ok()
         .and_then(|cache| Some(cache.views_dir().parent()?.parent()?.to_path_buf()))
@@ -297,6 +297,7 @@ fn record_of(
         return record;
     }
     TestRecord {
+        assertions: 0,
         file: group.file.clone(),
         suites: scenario.path[..scenario.path.len() - 1].to_vec(),
         name: scenario.path.last().cloned().unwrap_or_default(),
@@ -1049,7 +1050,7 @@ fn run_dir(root: &Path, id: &str) -> PathBuf {
 
 /// The names `.env` sets: the server read them into its environment, and a
 /// replay must start without them, as `soli test` in a terminal would.
-fn dotenv_keys(root: &Path) -> Vec<String> {
+pub(super) fn dotenv_keys(root: &Path) -> Vec<String> {
     std::fs::read_to_string(root.join(".env"))
         .unwrap_or_default()
         .lines()

@@ -18,15 +18,33 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">Speed up model scopes and record reads, and report only the closures that leak in <code>soli lint</code>.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Measure and limit HTTP queue waits, and give calls to external services a time budget.</p>
+        <h3 class="text-xl font-semibold text-white mb-3">HTTP server</h3>
+        <ul class="list-disc pl-6 space-y-3 text-gray-300 mb-8">
+            <li><strong>Queue timeout.</strong> Set <code>SOLI_HTTP_QUEUE_TIMEOUT_MS=250</code> to return 503 after 250 ms of waiting. The worker skips rejected requests. The limit is off by default. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#http-queue-timeout">Configure the queue</a></li>
+            <li><strong>Queue metrics.</strong> Scrape <code>/_metrics</code> for occupied slots, capacity, queue wait times, queue rejections and worker response timeouts. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/observability#metrics">HTTP metrics</a></li>
+            <li><strong>Production diagnostics.</strong> Run <code>soli perf --live 5011</code> to identify slow routes, queue pressure and failing dependencies. Compare saved scrapes with <code>--metrics after.prom --compare before.prom</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#production-latency">Diagnose latency</a></li>
+            <li><strong>Request traces.</strong> Use <code>soli perf --trace dev</code> or read a saved Chrome or OTLP JSON trace to link a handler to database fingerprints and HTTP dependencies. Overlapping spans count once in the request total. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#trace-diagnosis">Inspect a trace</a></li>
+            <li><strong>Release comparisons.</strong> Compare successive <code>soli perf --live</code> windows against a saved JSON report with <code>--baseline</code>. CI can flag mean and p95 latency regressions for matching handlers and HTTP dependencies. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#release-comparison">Compare releases</a></li>
+            <li><strong>Process limits.</strong> Track CPU usage and resident memory with <code>soli perf</code>. Use <code>--max-cpu-pct</code> and <code>--max-rss-mib</code> to enforce limits in CI. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#process-limits">Monitor CPU and memory</a></li>
+            <li><strong>HTTP retention.</strong> Set <code>SOLI_HTTP_RETENTION=1</code> to recheck surviving instances across HTTP requests. Check for cycles with <code>soli perf --live 5011 --max-cycles 0 --ci</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#http-retention">Check HTTP retention</a></li>
+        </ul>
+        <h3 class="text-xl font-semibold text-white mb-3">Developer tools</h3>
+        <ul class="list-disc pl-6 mb-6 space-y-2 text-gray-400">
+            <li><strong>Developer console.</strong> Open <code>/__soli/overview</code> under <code>--dev</code> for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add <code>--inspect</code> to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#developer-console">Developer console</a></li>
+            <li><strong>Function profiles.</strong> Rank functions by sampled wall time or bytes allocated with <code>soli perf --profile run.json</code>. Compare saved profiles with <code>--compare before.json --ci</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#function-profiles">Compare function profiles</a></li>
+            <li><strong>Retained instances.</strong> Run a script with <code>--profile=retained</code> to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with <code>--profile-max-cycles 0</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#retained-instances">Find retained instances</a></li>
+            <li><strong>Fewer false <code>smell/closure-cycle</code> warnings.</strong> Closures stored on an instance are reported only when they use <code>this</code>, so <code>@convert = fn(x) { x * rate }</code> passes. The rule now also sees a closure inside an array or hash literal. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#closure-cycle">Closure cycles</a></li>
+        </ul>
         <h3 class="text-xl font-semibold text-white mb-3">Models</h3>
         <ul class="list-disc pl-6 space-y-3 text-gray-300 mb-8">
             <li><strong>Faster scope calls.</strong> A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes</a></li>
             <li><strong>Cheaper reads on records.</strong> <code>record.nil?</code>, <code>present?</code>, <code>blank?</code> and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes</a></li>
         </ul>
-        <h3 class="text-xl font-semibold text-white mb-3">Developer tools</h3>
+        <h3 class="text-xl font-semibold text-white mb-3">HTTP client</h3>
         <ul class="list-disc pl-6 space-y-3 text-gray-300 mb-8">
-            <li><strong>Fewer false <code>smell/closure-cycle</code> warnings.</strong> Closures stored on an instance are reported only when they use <code>this</code>, so <code>@convert = fn(x) { x * rate }</code> passes. The rule now also sees a closure inside an array or hash literal. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#closure-cycle">Closure cycles</a></li>
+            <li><strong>Bounded retries.</strong> Give <code>HTTP.request</code> a total deadline, retry transient failures on bodyless GET and HEAD requests and share a circuit breaker across workers. <a class="text-cyan-400 hover:underline" href="/docs/builtins/http#http-resilience">HTTP resilience</a></li>
+            <li><strong>Outbound HTTP metrics.</strong> Set <code>SOLI_HTTP_DEPENDENCIES</code> to compare time to response headers with the duration of a complete <code>HTTP.request</code> call, including retries. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/observability#http-dependencies">Find slow dependencies</a></li>
         </ul>
     </section>
 

@@ -83,7 +83,9 @@ pub fn generate(spec: &Value) -> Result<String, String> {
                 let opt = if must { "" } else { "?" };
                 fields += &format!("{key}{opt}: {}; ", ty(&p["schema"]));
                 if group == "path" {
-                    prepare+=&format!("    path = path.replace({}, encodeURIComponent(String(args.path[{key}])));\n",quote(&format!("{{{name}}}")));
+                    prepare+=&format!("    path = path.split({}).join(encodeURIComponent(String(args.path[{key}])));\n",quote(&format!("{{{name}}}")));
+                } else if group == "query" && p["explode"] != false {
+                    prepare+=&format!("    {{\n      const value = args.query?.[{key}];\n      if (value !== undefined) {{\n        for (const item of Array.isArray(value) ? value : [value]) query.append({key}, String(item));\n      }}\n    }}\n");
                 } else {
                     let dest = if group == "query" { "query" } else { "headers" };
                     prepare+=&format!("    if (args.{group}?.[{key}] !== undefined) {dest}.set({key}, String(args.{group}[{key}]));\n");
@@ -129,7 +131,7 @@ pub fn generate(spec: &Value) -> Result<String, String> {
             "\n  async [{}](args: {{ {args}}}{default}): Promise<{returns}> {{\n{prepare}",
             quote(id)
         );
-        out+=&format!("    const response = await this.send(this.baseUrl + path + (query.size ? '?' + query : ''), {{ method: {method}, headers{body} }});\n");
+        out+=&format!("    const response = await this.send(this.baseUrl.replace(/\\/$/, '') + path + (query.size ? '?' + query : ''), {{ method: {method}, headers{body} }});\n");
         out += "    if (!response.ok) throw response;\n    const text = await response.text();\n";
         if types.contains("void") || types.contains("unknown") || types.is_empty() {
             out += "    if (!text) return undefined;\n";

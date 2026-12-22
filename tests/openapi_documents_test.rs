@@ -458,3 +458,50 @@ fn the_embedded_reference_escapes_document_titles() {
     assert!(page.contains("/openapi.json"));
     assert!(!page.contains("SOURCES_JSON"));
 }
+
+#[test]
+fn generated_soli_client_calls_the_documented_server() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    write_app(dir.path(), ROUTES);
+    let server = Server::start(dir.path(), Some("1"));
+    let client = tempfile::tempdir()?;
+    let root = client.path();
+    let spec = server.json("/openapi/v1.json");
+    std::fs::write(root.join("v1.json"), spec.to_string())?;
+    let generated = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .current_dir(root)
+        .env("SOLI_NO_PIN", "1")
+        .args(["openapi", "--soli", "v1.json"])
+        .output()?;
+    assert!(
+        generated.status.success(),
+        "{}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+    std::fs::write(root.join("client.sl"), generated.stdout)?;
+    let address = format!("127.0.0.1:{}", server.port);
+    std::fs::write(
+        root.join("main.sl"),
+        format!(
+            r#"import {{ SoliClient }} from "./client"
+api = SoliClient.new("http://{address}")
+post = api.get_posts_show({{"path": {{"id": 42}}}})
+print(JSON.stringify(post))
+"#
+        ),
+    )?;
+    let result = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .current_dir(root)
+        .env("SOLI_NO_PIN", "1")
+        .env("SOLI_HTTP_ALLOW_HOSTS", address)
+        .arg("main.sl")
+        .output()?;
+    assert!(
+        result.status.success(),
+        "{} {spec}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let post: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(post["id"], "42");
+    Ok(())
+}

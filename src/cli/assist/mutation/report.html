@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mutation report · Soli</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#17243a;--soft:#53647a;--line:#dde4ec;--blue:#354cce;--light:#eef1ff;--green:#108269;--orange:#b04a0c;--red:#b83052}
+body{margin:0;color:var(--ink);background:#f6f8fb;font:14px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1220px;margin:auto;padding:0 4%}
+header{background:white;border-bottom:1px solid var(--line)}
+header>div,.flex,.item,summary{display:flex;align-items:center;gap:12px}
+header>div{height:64px;color:var(--soft)}
+svg{color:var(--blue)}
+.brand{font-size:21px;letter-spacing:-.7px;color:var(--ink);margin-left:-5px}
+.right{margin-left:auto}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,4vw,36px);letter-spacing:-1.3px}
+h2{font-size:17px;letter-spacing:-.4px}
+p,small{color:var(--soft)}
+small{font-size:12px}
+.title{margin:30px 0 20px;flex-wrap:wrap}
+.tag{display:inline-block;font-size:12px;font-weight:650;padding:4px 10px;border-radius:20px;background:#edf0f6;color:var(--soft);text-transform:capitalize}
+.killed,.completed{color:var(--green);background:#e2f6ee}
+.survived{color:var(--orange);background:#fff0df}
+.inconclusive,.incomplete,.failed{color:var(--red);background:#ffe9ef}
+.panel{background:white;border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 3px #14294704;min-width:0}
+.stats{padding:24px;display:grid;grid-template-columns:1.55fr repeat(3,1fr);gap:20px}
+.stat{border-left:1px solid var(--line);padding-left:22px;color:var(--soft)}
+.stat:first-child{border:0;padding:0}
+.stat strong{display:block;color:var(--ink);font-size:32px;letter-spacing:-1px}
+.stat:first-child strong{color:var(--blue)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px}
+.track{display:flex;height:7px;border-radius:8px;overflow:hidden;background:#e6eaf2}
+.stats .track{grid-column:1/-1}
+.layout{display:grid;grid-template-columns:minmax(230px,28%) minmax(0,1fr);gap:20px;margin:22px 0 60px;align-items:start}
+aside{padding:16px 10px}
+aside h2{padding:0 10px 12px}
+button,input,select{font:inherit;color:inherit;background:white;border:1px solid var(--line);border-radius:8px;padding:8px 11px;min-width:0}
+button,summary,select{cursor:pointer}
+button:hover,summary:hover{background:#f6f8fb}
+:focus-visible{outline:3px solid #7188ff;outline-offset:1px}
+button[aria-pressed=true]{color:var(--blue);background:var(--light)}
+aside button{display:block;border:0;text-align:left;width:100%;margin-bottom:3px;padding:11px}
+aside span:first-child,.path,.detail{overflow-wrap:anywhere}
+aside .track{height:4px;margin-top:8px}
+aside small{display:block;margin:10px}
+.tools{padding:17px;flex-wrap:wrap;gap:10px}
+input{flex:1;min-width:130px}
+select{max-width:100%}
+#count{font-size:13px;font-weight:500;letter-spacing:0;color:var(--soft);margin-left:7px}
+.item,summary{padding:16px 18px;border-top:1px solid var(--line);flex-wrap:wrap}
+summary{list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";color:var(--blue);font-size:17px}
+details[open] summary:after{content:"−"}
+.path{flex:1 1 190px}
+code,.path{font:13px/1.6 ui-monospace,monospace}
+code{background:#f0f3f8;border-radius:5px;padding:3px 7px}
+.detail{margin:0 18px 16px;padding:14px 16px;background:#f5f7ff;border-left:3px solid #8896ef;border-radius:4px 9px 9px 4px}
+.detail strong{color:var(--blue)}
+.detail code{display:block;background:#1a2841;color:#e3f6ff;padding:10px 13px;margin:10px 0;white-space:pre-wrap}
+.detail p{margin:4px 0}
+#notice{color:var(--red);margin-top:8px}
+.empty{padding:36px 16px;text-align:center;border-top:1px solid var(--line)}
+#trend{margin-top:20px;padding:20px}
+#trend .flex{flex-wrap:wrap}
+.bars{display:flex;height:110px;align-items:end;gap:4px;margin:12px 0 6px;border-bottom:1px solid var(--line);background:repeating-linear-gradient(to top,transparent 0 calc(50% - 1px),var(--line) calc(50% - 1px) 50%)}
+.bars span{flex:1;max-width:60px;min-height:3px;background:var(--blue);border-radius:4px 4px 0 0}
+.bars span.drop{background:var(--red)}
+.historyRow{padding:12px 0;border-top:1px solid var(--line);margin-top:10px}
+.historyRow time{flex:1 1 200px;color:var(--soft)}
+.dropText{color:var(--red)}
+@media(max-width:800px){
+.layout{grid-template-columns:1fr}
+.stats{grid-template-columns:1fr 1fr;padding:16px;gap:12px}
+.stat:nth-child(3){border:0;padding:0}
+.stat strong{font-size:26px}
+.tools h2,.path{flex-basis:100%}
+.title{margin:18px 0}
+#files{max-height:210px;overflow:auto}
+.item,summary{gap:9px;padding:14px}
+}
+</style>
+</head>
+<body>
+<header><div>
+<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="currentColor"/><path d="M22 9H13a4 4 0 0 0 0 8h6a3 3 0 0 1 0 6H9" stroke="white" fill="none" stroke-width="3.5" stroke-linecap="round"/></svg>
+<b class="brand">Soli</b> / Testing <small class="right" id="scope"></small>
+</div></header>
+<main>
+<div class="flex title"><div><h1>Mutation report</h1><p id="meta"></p><p id="notice"></p></div><span class="right tag" id="status"></span></div>
+<section class="panel stats" aria-label="Run summary" id="stats"></section>
+<section hidden class="panel" id="trend"></section>
+<div class="layout">
+<aside class="panel"><h2>Score by file</h2><div id="files"></div><small>Scores use all selected mutations. A dash means the score is unavailable.</small></aside>
+<section class="panel">
+<div class="flex tools"><h2>Mutations<span id="count" aria-live="polite"></span></h2>
+<input type="search" id="search" placeholder="Search files or symbols" aria-label="Search files or symbols">
+<select id="filter" aria-label="Filter by outcome"><option value="">All outcomes</option></select></div>
+<div id="list"></div></section>
+</div>
+<noscript>Enable JavaScript to explore this offline report.</noscript>
+</main>
+{{SCRIPTS}}
+</body>
+</html>

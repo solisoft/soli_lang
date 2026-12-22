@@ -79,6 +79,7 @@ pub(crate) enum Section {
     Mailers,
     Components,
     Tests,
+    Developer(&'static super::dev_console::Screen),
 }
 
 impl Section {
@@ -94,6 +95,7 @@ impl Section {
             Section::Mailers => "/__soli/mailers",
             Section::Components => "/__soli/components",
             Section::Tests => "/__soli/tests",
+            Section::Developer(s) => s.path,
         }
     }
 
@@ -109,13 +111,18 @@ impl Section {
             Section::Mailers => "Mailers",
             Section::Components => "Components",
             Section::Tests => "Tests",
+            Section::Developer(s) => s.label,
         }
     }
 
     fn dev_only(self) -> bool {
         matches!(
             self,
-            Section::Inbox | Section::Mailers | Section::Components | Section::Tests
+            Section::Inbox
+                | Section::Mailers
+                | Section::Components
+                | Section::Tests
+                | Section::Developer(_)
         )
     }
 }
@@ -180,7 +187,10 @@ pub(crate) fn render(
 ) -> String {
     let mut nav = String::new();
     let mut added_dev_heading = false;
-    for item in SECTIONS {
+    for item in SECTIONS
+        .into_iter()
+        .chain(super::dev_console::SCREENS.iter().map(Section::Developer))
+    {
         if item.dev_only() {
             if !dev_mode {
                 continue;
@@ -189,6 +199,9 @@ pub(crate) fn render(
                 nav.push_str("<span class=\"nav-group\">Workbench</span>");
                 added_dev_heading = true;
             }
+        }
+        if item == Section::Developer(&super::dev_console::SCREENS[0]) {
+            nav.push_str(r#"<span class="nav-group">Development</span>"#);
         }
         let current = if item == section {
             " aria-current=\"page\""

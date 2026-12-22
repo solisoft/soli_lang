@@ -584,3 +584,71 @@ fn a_server_that_never_answers_times_out() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn http_resilience_retries_a_read_and_obeys_retry_after() -> TestResult {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let index = AtomicUsize::new(0);
+    let server = FaultServer::answering(move |stream| {
+        let mut reader = BufReader::new(&mut *stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if !matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+                return;
+            }
+            if line == "\r\n" {
+                break;
+            }
+            if line.to_ascii_lowercase().starts_with("resilience:") {
+                return;
+            }
+        }
+        let status = match index.fetch_add(1, Ordering::SeqCst) {
+            0 => "503 Unavailable",
+            1 => "200 OK",
+            _ => "429 Limited\r\nRetry-After: 120",
+        };
+        let _ = write!(
+            stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok"
+        );
+    })?;
+    let setup = format!(
+        r#"url = "http://127.0.0.1:{}/"
+policy = {{"resilience": {{"attempts": 3, "base_delay": 0, "deadline": 2}}}}"#,
+        server.port
+    );
+    let read = r#"HTTP.request("GET", url, policy)["status"]"#;
+    let lines = outcomes(&setup, &[read, read], "--vm", &[])?;
+    assert_eq!(lines, ["ANSWERED 0 200", "ANSWERED 1 429"]);
+    assert_eq!(server.connections(), 3);
+    Ok(())
+}
+
+#[test]
+fn http_resilience_caps_attempts_and_bounds_a_stalled_call() -> TestResult {
+    let busy = FaultServer::start(Fault::Html503)?;
+    let slow = FaultServer::start(Fault::Hang)?;
+    let setup = format!(
+        r#"busy = "http://127.0.0.1:{}/"
+slow = "http://127.0.0.1:{}/"
+policy = {{"resilience": {{"attempts": 3, "base_delay": 0, "deadline": 0.5}}}}"#,
+        busy.port, slow.port
+    );
+    let lines = outcomes(
+        &setup,
+        &[
+            r#"HTTP.request("GET", busy, policy)["status"]"#,
+            r#"HTTP.request("GET", slow, policy)["status"]"#,
+        ],
+        "--vm",
+        &[],
+    )?;
+    assert_eq!(lines[0], "ANSWERED 0 503");
+    assert!(lines[1].contains("deadline exceeded"), "{lines:?}");
+    assert_eq!(busy.connections(), 3);
+    assert_eq!(slow.connections(), 1);
+    Ok(())
+}

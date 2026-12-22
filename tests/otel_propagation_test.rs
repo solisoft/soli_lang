@@ -558,3 +558,83 @@ fn a_job_is_a_consumer_span_linked_to_the_request_that_enqueued_it() {
         "the link names an exported request span: {link} / {request_spans:#?}"
     );
 }
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn perf_trace_links_production_sql_and_http_without_detailed_logs() {
+    let sink = Sink::start();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "config/routes.sl",
+        "get(\"/ping\", \"home#ping\")\nget(\"/work\", \"home#work\")\n",
+    );
+    write(root, "app/models/item.sl", "class Item < Model\nend\n");
+    let origin = collector_env(&sink);
+    write(
+        root,
+        "app/controllers/home_controller.sl",
+        &r#"class HomeController < Controller
+  def ping(req)
+    return render_text("pong")
+  end
+  def work(req)
+    let row = Item.create({"name": "private-value"})
+    let count = Item.count()
+    let responses = HTTP.get_all(["ORIGIN/private-path","ORIGIN/private-path"])
+    return render_text("ok")
+  end
+end
+"#
+        .replace("ORIGIN", &origin),
+    );
+    let server = serve(
+        root,
+        sink.port,
+        &[
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", &origin),
+            ("SOLI_DB_ADAPTER", "sqlite"),
+            (
+                "DATABASE_URL",
+                &format!("sqlite://{}/app.sqlite3", root.display()),
+            ),
+            ("SOLI_LOG", "off"),
+        ],
+    );
+    let inbound = format!("00-{INBOUND_TRACE}-{INBOUND_PARENT}-01");
+    get(&server, "/work", Some(&inbound), None);
+    let (_, spans) = sink.wait_span(INBOUND_TRACE, |s| s["name"] == "home#work");
+    let payload = serde_json::json!({"resourceSpans":[{"scopeSpans":[{"spans":spans}]}]});
+    let text = payload.to_string();
+    assert!(!text.contains("private-value") && !text.contains("INSERT INTO"));
+    let file = root.join("sample.json");
+    std::fs::write(&file, text).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .current_dir(root)
+        .env("SOLI_HTTP_DEPENDENCIES", format!("catalog={origin}"))
+        .args([
+            "perf",
+            "--trace",
+            "sample.json",
+            "--trace-id",
+            INBOUND_TRACE,
+            "--json",
+            "--ci",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let request = &report["requests"][0];
+    assert_eq!(request["handler"], "home#work");
+    assert_eq!(request["status"], 200);
+    let groups = request["groups"].as_array().unwrap();
+    assert!(groups
+        .iter()
+        .any(|g| g["target"] == "GET catalog" && g["count"] == 2));
+    assert!(groups
+        .iter()
+        .any(|g| g["target"].as_str().is_some_and(|s| s.starts_with("sql:"))));
+    assert!(!report.to_string().contains("private-"));
+}

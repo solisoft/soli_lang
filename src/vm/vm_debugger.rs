@@ -9,6 +9,7 @@
 
 use std::collections::HashSet;
 
+use super::upvalue::Upvalue;
 use super::vm::Vm;
 use crate::debug::session::{normalize_path, Location};
 use crate::interpreter::executor::debugger::{self, FrameScope, FrameState};
@@ -125,7 +126,24 @@ impl Vm {
                     })
                     .collect();
                 values.sort_by(|a, b| a.0.cmp(&b.0));
+                let mut captures = proto
+                    .debug_names
+                    .capture_slots
+                    .iter()
+                    .zip(&frame.closure.upvalues)
+                    .filter(|(name, _)| !name.is_empty() && !name.starts_with("__"))
+                    .filter_map(|(name, cell)| {
+                        let value = match &*cell.try_borrow().ok()? {
+                            Upvalue::Open(slot) => self.stack.get(*slot)?,
+                            Upvalue::Closed(value) => value,
+                        }
+                        .clone();
+                        Some((name.to_string(), value))
+                    })
+                    .collect::<Vec<_>>();
+                captures.sort_by(|a, b| a.0.cmp(&b.0));
                 FrameState {
+                    captures,
                     name,
                     file: self.frame_file(index).unwrap_or_default(),
                     line,

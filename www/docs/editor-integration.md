@@ -49,9 +49,10 @@ kept current file by file: an open buffer on every change (a buffer that does
 not parse keeps its last good version), a file on save, and — when the editor
 supports watching files — a file changed, added or deleted outside the editor.
 
-**Limits.** Occurrences are matched by spelling, not by type: within a file,
-two variables called `count` in two functions count as one name, and across
-the application `post.title` counts for a `title` field even when `post` is a
+In a parsed `.sl` file, definition, references and rename follow local scope. Renaming `count` in one function leaves the parameter of another function alone. References inside closures and interpolations follow their declaration. Rename checks for name capture by parsing the proposed edit. Parameter edits include matching argument labels on direct calls to a unique top-level function in the same file. Review dynamic calls, methods and callers in other files separately.
+
+**Limits.** Project member searches can match by spelling. For example,
+`post.title` counts for a `title` field even when `post` is a
 hash. A name in a string — `permit(params, {"title": true})`,
 `has_many("comments")` — is not renamed. Chained member completion follows typed
 fields, `belongs_to`/`has_one`/`has_many` relations, and model scopes up to 8

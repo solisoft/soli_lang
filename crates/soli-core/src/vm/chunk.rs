@@ -103,6 +103,9 @@ pub struct FunctionProto {
 pub struct DebugNames {
     pub locals: Vec<std::sync::Arc<str>>,
     pub upvalues: Vec<std::sync::Arc<str>>,
+    /// DAP only. Unlike suggestion names, these map one-to-one to closure
+    /// cells, including internal slots that the Variables view hides.
+    pub capture_slots: Vec<std::sync::Arc<str>>,
 }
 
 impl FunctionProto {

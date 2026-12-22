@@ -30,6 +30,7 @@ pub(crate) struct FrameState {
     pub file: String,
     pub line: u32,
     pub scope: FrameScope,
+    pub captures: Vec<(String, Value)>,
 }
 
 /// The engine-specific part of a paused program: running code in it.
@@ -53,6 +54,7 @@ struct DebuggerState {
     /// By depth: `frames[0]` is the script's top level.
     frames: Vec<FrameState>,
     handles: Vec<Handle>,
+    handle_base: usize,
     /// Names the global scope held before the program ran: builtins, left
     /// out of the Globals scope.
     builtins: Option<HashSet<String>>,
@@ -70,6 +72,7 @@ thread_local! {
             last: None,
             frames: Vec::new(),
             handles: Vec::new(),
+            handle_base:1,
             builtins: None,
             evaluating: false,
             vm_globals: None,
@@ -107,6 +110,7 @@ fn serve_pause(target: &mut dyn Paused, depth: usize, reason: &'static str, desc
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         state.mode = mode;
+        state.handle_base += state.handles.len();
         state.handles.clear();
     });
     // The request's budget does not run while it is stopped.
@@ -117,7 +121,9 @@ fn describe_result(value: &Value) -> Json {
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         let (text, kind, reference) = describe(&mut state, value);
-        json!({"result": text, "type": kind, "variablesReference": reference})
+        let mut result = json!({"result": text, "type": kind, "variablesReference": reference});
+        child_counts(&mut result, value);
+        result
     })
 }
 
@@ -226,18 +232,13 @@ fn interpolate_log(
     out
 }
 
-/// Evaluate `source` against a VM frame read off the stack (the frame at
-/// `depth` of `frames`, and `globals`), on a scratch tree-walker.
+/// Evaluate the breakpoint expression with the innermost frame selected.
 pub(crate) fn evaluate_in_snapshot(
     frames: &[FrameState],
     globals: &[(String, Value)],
     source: &str,
 ) -> Result<Value, String> {
-    let locals = match frames.last().map(|f| &f.scope) {
-        Some(FrameScope::Values(values)) => values.as_slice(),
-        _ => &[],
-    };
-    evaluate_on_scratch_vm(locals, globals, source)
+    evaluate_on_scratch_vm(frames.last(), globals, source)
 }
 
 /// Run `source` on a scratch VM whose globals are `globals`, then `locals`
@@ -245,7 +246,7 @@ pub(crate) fn evaluate_in_snapshot(
 /// when that is an expression. An assignment changes the copy, not the
 /// program.
 fn evaluate_on_scratch_vm(
-    locals: &[(String, Value)],
+    frame: Option<&FrameState>,
     globals: &[(String, Value)],
     source: &str,
 ) -> Result<Value, String> {
@@ -276,8 +277,12 @@ fn evaluate_on_scratch_vm(
     for (name, value) in globals {
         vm.globals.insert(name.clone(), value.clone());
     }
-    for (name, value) in locals {
-        vm.globals.insert(name.clone(), value.clone());
+    if let Some(frame) = frame {
+        let FrameScope::Values(locals) = &frame.scope;
+        // A live local shadows a capture, which in turn shadows a global.
+        for (name, value) in frame.captures.iter().chain(locals) {
+            vm.globals.insert(name.clone(), value.clone());
+        }
     }
     vm.globals.insert(RESULT.to_string(), Value::Null);
     let module = crate::vm::Compiler::compile_with_globals(&program, vm.globals.keys().cloned())
@@ -327,7 +332,11 @@ pub(crate) fn vm_pause(
         state.vm_globals = Some(globals);
     });
     serve_pause(&mut SnapshotEvaluator, depth, reason, description);
-    STATE.with(|state| state.borrow_mut().vm_globals = None);
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        state.vm_globals = None;
+        state.frames.clear();
+    });
 }
 
 /// `evaluate` on a stopped VM: a scratch VM gets the VM's globals
@@ -337,133 +346,150 @@ struct SnapshotEvaluator;
 
 impl Paused for SnapshotEvaluator {
     fn evaluate(&mut self, source: &str, depth: Option<usize>) -> Result<Json, String> {
-        let (locals, globals) = STATE.with(|state| {
+        let (frame, globals) = STATE.with(|state| {
             let state = state.borrow();
             let frame = match depth {
                 Some(depth) => state.frames.get(depth),
                 None => state.frames.last(),
             };
-            let locals = match frame.map(|f| &f.scope) {
-                Some(FrameScope::Values(values)) => values.clone(),
-                _ => Vec::new(),
-            };
-            (locals, state.vm_globals.clone().unwrap_or_default())
+            (frame.cloned(), state.vm_globals.clone().unwrap_or_default())
         });
-        let value = evaluate_on_scratch_vm(&locals, &globals, source)?;
+        let frame = frame.ok_or("unknown stack frame")?;
+        let value = evaluate_on_scratch_vm(Some(&frame), &globals, source)?;
         Ok(describe_result(&value))
     }
 }
 
 // -- inspection, run inside `Command::Inspect` ------------------------------
 
-/// DAP `stackTrace`: innermost first; a frame's id is its depth.
+/// DAP stack pages use the innermost frame first. Its ID remains the
+/// original depth, independent of the requested page.
 pub fn stack_trace() -> Json {
-    {
-        STATE.with(|state| {
-            let state = state.borrow();
-            let frames: Vec<Json> = state
-                .frames
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(depth, frame)| {
-                    let name = std::path::Path::new(&frame.file)
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    json!({
-                        "id": depth,
-                        "name": frame.name,
-                        "line": frame.line,
-                        "column": 1,
-                        "source": {"name": name, "path": frame.file},
-                    })
+    stack_page(0, usize::MAX)
+}
+
+pub(crate) fn stack_page(start: usize, levels: usize) -> Json {
+    STATE.with(|state| {
+        let state = state.borrow();
+        let frames: Vec<Json> = state
+            .frames
+            .iter()
+            .enumerate()
+            .rev()
+            .skip(start)
+            .take(levels)
+            .map(|(depth, frame)| {
+                let name = std::path::Path::new(&frame.file)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                json!({
+                    "id": depth, "name": frame.name, "line": frame.line,
+                    "column": 1, "source": {"name": name, "path": frame.file},
                 })
-                .collect();
-            json!({"stackFrames": frames, "totalFrames": frames.len()})
-        })
-    }
+            })
+            .collect();
+        json!({"stackFrames": frames, "totalFrames": state.frames.len()})
+    })
 }
 
 /// DAP `scopes` for the frame at `depth`.
 pub fn scopes(depth: usize) -> Json {
-    {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            let Some(frame) = state.frames.get(depth).cloned() else {
-                return json!({"scopes": []});
-            };
-            let (locals, globals) = match &frame.scope {
-                FrameScope::Values(values) => (
-                    Handle::List(values.clone()),
-                    Handle::List(state.vm_globals.clone().unwrap_or_default()),
-                ),
-            };
-            let locals = push_handle(&mut state, locals);
-            let globals = push_handle(&mut state, globals);
-            json!({"scopes": [
-                {"name": "Locals", "presentationHint": "locals", "variablesReference": locals, "expensive": false},
-                {"name": "Globals", "variablesReference": globals, "expensive": false},
-            ]})
-        })
-    }
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(frame) = state.frames.get(depth).cloned() else {
+            return json!({"scopes": []});
+        };
+        let FrameScope::Values(locals) = frame.scope;
+        let globals=state.vm_globals.clone().unwrap_or_default();
+        let mut scope=|name:&str,values:Vec<(String,Value)>|{
+            let count=values.len();
+            let reference=push_handle(&mut state,Handle::List(values));
+            json!({"name":name,"variablesReference":reference,"namedVariables":count,"expensive":false})
+        };
+        let mut locals=scope("Locals",locals);
+        locals["presentationHint"]=json!("locals");
+        let mut scopes=vec![locals];
+        if !frame.captures.is_empty() {
+            scopes.push(scope("Captured",frame.captures));
+        }
+        scopes.push(scope("Globals",globals));
+        json!({"scopes": scopes})
+    })
 }
 
-/// DAP `variables` for a handle from `scopes` or an earlier `variables`.
 pub fn variables(reference: usize) -> Json {
-    {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            let Some(handle) = reference
-                .checked_sub(1)
-                .and_then(|i| state.handles.get(i))
-                .cloned()
-            else {
-                return json!({"variables": []});
-            };
-            let entries: Vec<(String, Value)> = match handle {
-                Handle::List(values) => values,
-                Handle::Value(value) => children(&value),
-            };
-            let variables: Vec<Json> = entries
-                .into_iter()
-                .map(|(name, value)| variable_json(&mut state, name, value))
-                .collect();
-            json!({"variables": variables})
-        })
-    }
+    variable_page(reference, 0, usize::MAX, None)
+}
+
+pub(crate) fn variable_page(
+    reference: usize,
+    start: usize,
+    count: usize,
+    indexed: Option<bool>,
+) -> Json {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let Some(handle) = reference
+            .checked_sub(state.handle_base)
+            .and_then(|i| state.handles.get(i))
+        else {
+            return json!({"variables":[]});
+        };
+        if indexed.is_some_and(|want| want != matches!(handle, Handle::Value(Value::Array(_)))) {
+            return json!({"variables":[]});
+        }
+        // Slice before cloning values or allocating child handles.
+        let entries: Vec<(String, Value)> = match handle {
+            Handle::List(values) => values.iter().skip(start).take(count).cloned().collect(),
+            Handle::Value(Value::Array(items)) => items
+                .borrow()
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(count)
+                .map(|(i, v)| (format!("[{i}]"), v.clone()))
+                .collect(),
+            Handle::Value(Value::Hash(pairs)) => pairs
+                .borrow()
+                .iter()
+                .skip(start)
+                .take(count)
+                .map(|(key, v)| (key.to_string(), v.clone()))
+                .collect(),
+            Handle::Value(Value::Instance(instance)) => {
+                let instance = instance.borrow();
+                let mut fields = instance.fields.iter().collect::<Vec<_>>();
+                fields.sort_by_key(|(name, _)| *name);
+                fields
+                    .into_iter()
+                    .skip(start)
+                    .take(count)
+                    .map(|(name, v)| (format!("@{name}"), v.clone()))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let variables: Vec<Json> = entries
+            .into_iter()
+            .map(|(name, value)| variable_json(&mut state, name, value))
+            .collect();
+        json!({"variables":variables})
+    })
 }
 
 fn push_handle(state: &mut DebuggerState, handle: Handle) -> usize {
+    let reference = state.handle_base + state.handles.len();
     state.handles.push(handle);
-    state.handles.len()
+    reference
 }
 
-/// The parts of a value the adapter can expand into.
-fn children(value: &Value) -> Vec<(String, Value)> {
+fn child_counts(out: &mut Json, value: &Value) {
     match value {
-        Value::Array(items) => items
-            .borrow()
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (format!("[{}]", i), v.clone()))
-            .collect(),
-        Value::Hash(pairs) => pairs
-            .borrow()
-            .iter()
-            .map(|(k, v)| (format!("{}", k), v.clone()))
-            .collect(),
-        Value::Instance(instance) => {
-            let mut fields: Vec<(String, Value)> = instance
-                .borrow()
-                .fields
-                .iter()
-                .map(|(k, v)| (format!("@{}", k), v.clone()))
-                .collect();
-            fields.sort_by(|a, b| a.0.cmp(&b.0));
-            fields
-        }
-        _ => Vec::new(),
+        Value::Array(items) => out["indexedVariables"] = json!(items.borrow().len()),
+        Value::Hash(pairs) => out["namedVariables"] = json!(pairs.borrow().len()),
+        Value::Instance(instance) => out["namedVariables"] = json!(instance.borrow().fields.len()),
+        _ => {}
     }
 }
 
@@ -499,5 +525,8 @@ fn variable_json(state: &mut DebuggerState, name: String, value: Value) -> Json 
         value
     };
     let (text, kind, reference) = describe(state, &shown);
-    json!({"name": name, "value": text, "type": kind, "variablesReference": reference})
+    let mut result =
+        json!({"name": name, "value": text, "type": kind, "variablesReference": reference});
+    child_counts(&mut result, &shown);
+    result
 }

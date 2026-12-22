@@ -200,6 +200,8 @@ struct GraphBuilder {
     /// it renders by name.
     walk_assigned: BTreeSet<String>,
     walk_rendered: Vec<String>,
+    /// File-local helpers forwarding their first argument directly to render.
+    render_helpers: BTreeSet<String>,
 }
 
 /// Build the code-graph for the Soli app rooted at `app_path`.
@@ -237,13 +239,42 @@ fn build_graph_inner(
         return Err(format!("Folder '{}' does not exist", app_path.display()));
     }
 
+    build_files(
+        app_path,
+        gather_source_files(app_path),
+        routes,
+        on_progress,
+        &mut |_, _, _| {},
+    )
+}
+
+/// Use only the caller's selected source files and literal routes. No directory
+/// traversal or route evaluation is performed by this entry point.
+pub fn build_graph_from_files(
+    app_path: &Path,
+    mut files: Vec<PathBuf>,
+    routes: &RouteSnapshot,
+    on_program: &mut dyn FnMut(&str, &str, &Program),
+) -> Result<ProjectGraph, String> {
+    files.sort();
+    files.dedup();
+    build_files(app_path, files, Some(routes), &mut |_, _| {}, on_program)
+}
+
+fn build_files(
+    app_path: &Path,
+    files: Vec<PathBuf>,
+    routes: Option<&RouteSnapshot>,
+    on_progress: &mut dyn FnMut(usize, usize),
+    on_program: &mut dyn FnMut(&str, &str, &Program),
+) -> Result<ProjectGraph, String> {
     let mut builder = GraphBuilder::default();
     let mut parsed: Vec<ParsedFile> = Vec::new();
     let mut file_hashes: HashMap<String, String> = HashMap::new();
 
     // Pass 1: nodes. `.slv` views are added inline; `.sl` files are parsed and
     // walked, then retained for the body pass.
-    let files = gather_source_files(app_path);
+    let mut parse_failures = Vec::new();
     let total = files.len();
     for (index, path) in files.into_iter().enumerate() {
         on_progress(index + 1, total);
@@ -252,7 +283,10 @@ fn build_graph_inner(
         let is_view = path.extension().and_then(|e| e.to_str()) == Some("slv");
         let source = match std::fs::read_to_string(&path) {
             Ok(s) => s,
-            Err(_) => continue,
+            Err(_) => {
+                parse_failures.push(relpath);
+                continue;
+            }
         };
         file_hashes.insert(relpath.clone(), md5_hex(&source));
         if is_view {
@@ -270,6 +304,7 @@ fn build_graph_inner(
         let program = match parsed_prog {
             Ok(p) => p,
             Err(e) => {
+                parse_failures.push(relpath.clone());
                 eprintln!("Warning: skipping {} (parse error: {})", relpath, e);
                 builder.ensure_file_node(&relpath, &role, &source);
                 continue;
@@ -287,6 +322,7 @@ fn build_graph_inner(
         for stmt in &program.statements {
             builder.extract_top_stmt(stmt, &relpath, &role, src, None);
         }
+        on_program(&relpath, &source, &program);
         parsed.push(ParsedFile { relpath, program });
     }
 
@@ -321,6 +357,7 @@ fn build_graph_inner(
     builder.resolve_redirects();
 
     Ok(ProjectGraph {
+        parse_failures,
         nodes: builder.nodes,
         edges: builder.edges,
         unresolved_calls: builder.unresolved_calls,
@@ -484,14 +521,14 @@ impl GraphBuilder {
         if !reads.is_empty() {
             self.view_reads.insert(id.clone(), reads);
         }
-        // Record partial("…") targets; resolved after every view is interned.
-        for (target, line) in scan_partial_calls(source) {
+        // Record literal include targets; resolved after every view is interned.
+        for (target, line) in scan_include_calls(source) {
             self.view_partials
                 .push((id.clone(), target, relpath.to_string(), line));
         }
     }
 
-    /// Emit view → partial `renders` edges for every recorded `partial("…")`.
+    /// Emit view → include `renders` edges once the targets are known.
     fn link_view_partials(&mut self) {
         let partials = std::mem::take(&mut self.view_partials);
         for (view_id, target, file, line) in partials {
@@ -849,8 +886,9 @@ impl GraphBuilder {
                 let Some(assoc) = first_string_or_symbol(arguments) else {
                     return;
                 };
-                let target = named_string_arg(arguments, "class_name")
-                    .unwrap_or_else(|| pascalize(&soli_core::inflect::singularize(&assoc)));
+                let Some(target) = association_target(&assoc, arguments) else {
+                    return;
+                };
                 self.relations.push((
                     class_id.to_string(),
                     target,
@@ -932,6 +970,20 @@ impl GraphBuilder {
             let ckey = controller_key_from_relpath(&relpath).unwrap_or_else(|| relpath.clone());
             let (unit_id, actions) = if let Some(classes) = self.file_class_actions.get(&relpath) {
                 if let Some((class_id, acts)) = classes.first() {
+                    // Runtime controller lookup treats both '/' and '_' as word
+                    // separators. Only alias a matching class, never a file of
+                    // functions or an unrelated class under the same directory.
+                    if ckey.contains('/') {
+                        let flat = ckey.replace('/', "_");
+                        if *class_id == format!("class:{}Controller", pascalize(&flat)) {
+                            self.controllers
+                                .entry(flat)
+                                .or_insert_with(|| ControllerUnit {
+                                    unit_id: class_id.clone(),
+                                    actions: acts.iter().cloned().collect(),
+                                });
+                        }
+                    }
                     (class_id.clone(), acts.iter().cloned().collect())
                 } else {
                     (format!("file:{}", relpath), HashMap::new())
@@ -949,6 +1001,11 @@ impl GraphBuilder {
     // ---- Pass 3: body walk -------------------------------------------------
 
     fn walk_bodies(&mut self, program: &Program, relpath: &str, render_prefix: Option<&str>) {
+        self.render_helpers.clear();
+        if render_prefix.is_some() {
+            self.render_helpers
+                .extend(program.statements.iter().filter_map(render_helper));
+        }
         for stmt in &program.statements {
             self.walk_top_for_bodies(stmt, relpath, render_prefix);
         }
@@ -1532,6 +1589,15 @@ impl GraphBuilder {
         }
     }
 
+    fn link_render(&mut self, arguments: &[Argument], line: u32, ctx: &WalkCtx) {
+        if let Some(view) = render_target(arguments, ctx.render_prefix.as_deref()) {
+            if let Some(to) = self.resolve_view_id(&view) {
+                self.push_edge(&ctx.caller_id, &to, "renders", "", &ctx.relpath, line);
+                self.walk_rendered.push(to);
+            }
+        }
+    }
+
     /// Resolve a single call site into a `calls` / `renders` / deferred
     /// `redirects` edge, when it is high-confidence. Everything else is left
     /// untouched.
@@ -1546,12 +1612,14 @@ impl GraphBuilder {
         match &callee.kind {
             // `render("view", ...)` / `partial("view", ...)` inside a controller.
             ExprKind::Variable(name) if name == "render" || name == "partial" => {
-                if let Some(view) = render_target(arguments, ctx.render_prefix.as_deref()) {
-                    if let Some(to) = self.resolve_view_id(&view) {
-                        self.push_edge(&ctx.caller_id, &to, "renders", "", &ctx.relpath, line);
-                        self.walk_rendered.push(to);
-                    }
-                }
+                self.link_render(arguments, line, ctx);
+            }
+            ExprKind::Variable(name)
+                if ctx.enclosing_class.is_none() && self.render_helpers.contains(name) =>
+            {
+                let helper = format!("function:{}#{}", ctx.relpath, name);
+                self.push_edge(&ctx.caller_id, &helper, "calls", "", &ctx.relpath, line);
+                self.link_render(arguments, line, ctx);
             }
             // `redirect("/path")` — deferred until routes are indexed.
             ExprKind::Variable(name) if name == "redirect" => {
@@ -1754,6 +1822,10 @@ impl GraphBuilder {
                     .actions
                     .get(action)
                     .cloned()
+                    .or_else(|| {
+                        let class = unit.unit_id.strip_prefix("class:")?;
+                        self.method_in_hierarchy(class, action)
+                    })
                     .unwrap_or_else(|| unit.unit_id.clone());
                 self.push_edge(&id, &target, "routes_to", "", routes_file, 0);
             }
@@ -1882,6 +1954,29 @@ fn view_logical_name(relpath: &str) -> String {
     }
 }
 
+/// Recognize a single render call with no intervening reassignment.
+fn render_helper(stmt: &Stmt) -> Option<String> {
+    let StmtKind::Function(decl) = &stmt.kind else {
+        return None;
+    };
+    let [only] = &decl.body[..] else {
+        return None;
+    };
+    let (StmtKind::Expression(expr) | StmtKind::Return(Some(expr))) = &only.kind else {
+        return None;
+    };
+    let ExprKind::Call { callee, arguments } = &expr.kind else {
+        return None;
+    };
+    let Argument::Positional(view) = arguments.first()? else {
+        return None;
+    };
+    let param = &decl.params.first()?.name;
+    (matches!(&callee.kind,ExprKind::Variable(name) if name=="render")
+        && matches!(&view.kind,ExprKind::Variable(name) if name==param))
+    .then(|| decl.name.clone())
+}
+
 /// Normalize a `render(...)` / `partial(...)` string argument into a view
 /// logical name (`posts/index`, `sessions/_form`).
 fn render_target(arguments: &[Argument], prefix: Option<&str>) -> Option<String> {
@@ -1937,18 +2032,21 @@ fn named_class_type(ann: &soli_syntax::ast::types::TypeAnnotation) -> Option<Str
     }
 }
 
-/// Scan a template/source string for `partial("…")` / `partial('…')` call sites.
+/// Scan literal partial and component includes.
 /// Line numbers are 1-based. Deliberately lightweight — no full template parse.
-fn scan_partial_calls(source: &str) -> Vec<(String, u32)> {
+fn scan_include_calls(source: &str) -> Vec<(String, u32)> {
     let mut out = Vec::new();
     let bytes = source.as_bytes();
-    let mut search_from = 0;
-    while let Some(rel) = source[search_from..].find("partial(") {
-        let abs = search_from + rel;
-        search_from = abs + "partial(".len();
-        // Require a word boundary before `partial` so a method or helper whose
-        // name merely ends in `partial(` (`render_partial(`, `my_partial(`)
-        // doesn't masquerade as the `partial(...)` builtin.
+    for (open, _) in source.match_indices('(') {
+        let (abs, component) = if source[..open].ends_with("partial") {
+            (open - "partial".len(), false)
+        } else if source[..open].ends_with("component") {
+            (open - "component".len(), true)
+        } else {
+            continue;
+        };
+        let search_from = open + 1;
+        // Exclude suffix matches such as render_partial or my_component.
         if abs > 0 {
             let prev = bytes[abs - 1];
             if prev == b'_' || prev.is_ascii_alphanumeric() {
@@ -1971,7 +2069,12 @@ fn scan_partial_calls(source: &str) -> Vec<(String, u32)> {
             if i < bytes.len() && bytes[i] == quote {
                 let name = &source[start..i];
                 if !name.is_empty() {
-                    out.push((name.to_string(), line));
+                    let target = if component && !name.contains(['/', '.']) {
+                        format!("components/{name}")
+                    } else {
+                        name.to_string()
+                    };
+                    out.push((target, line));
                 }
             }
         }
@@ -1990,17 +2093,45 @@ fn first_string_or_symbol(arguments: &[Argument]) -> Option<String> {
     }
 }
 
-fn named_string_arg(arguments: &[Argument], key: &str) -> Option<String> {
-    for arg in arguments {
-        if let Argument::Named(named) = arg {
-            if named.name == key {
-                if let ExprKind::StringLiteral(s) | ExprKind::Symbol(s) = &named.value.kind {
-                    return Some(s.clone());
+/// Literal DSL options may use named arguments or a positional hash.
+pub fn literal_options(arguments: &[Argument]) -> impl Iterator<Item = (&str, &Expr)> {
+    arguments.iter().flat_map(|arg| {
+        let mut options = Vec::new();
+        match arg {
+            Argument::Named(n) => options.push((n.name.as_str(), &n.value)),
+            Argument::Positional(expr) => {
+                if let ExprKind::Hash(entries) = &expr.kind {
+                    for (key, value) in entries {
+                        if let ExprKind::StringLiteral(name) | ExprKind::Symbol(name) = &key.kind {
+                            options.push((name.as_str(), value));
+                        }
+                    }
                 }
             }
+            _ => {}
         }
+        options
+    })
+}
+
+fn named_string_arg(arguments: &[Argument], key: &str) -> Option<String> {
+    literal_options(arguments).find_map(|(name, value)| match &value.kind {
+        ExprKind::StringLiteral(s) | ExprKind::Symbol(s) if name == key => Some(s.clone()),
+        _ => None,
+    })
+}
+
+/// Resolve only statically named association targets.
+pub fn association_target(name: &str, arguments: &[Argument]) -> Option<String> {
+    if literal_options(arguments).any(|(key, value)| {
+        key == "polymorphic" && !matches!(value.kind, ExprKind::BoolLiteral(false))
+    }) {
+        return None;
     }
-    None
+    if literal_options(arguments).any(|(key, _)| key == "class_name") {
+        return named_string_arg(arguments, "class_name");
+    }
+    Some(pascalize(&soli_core::inflect::singularize(name)))
 }
 
 /// The class name for `new X(...)` / `new Outer::Inner(...)`.
@@ -2660,8 +2791,8 @@ mod tests {
     }
 
     #[test]
-    fn scan_partial_calls_finds_quoted_names() {
-        let hits = scan_partial_calls("before\n<% partial(\"posts/form\") %>\npartial('x')");
+    fn scan_include_calls_finds_quoted_names() {
+        let hits = scan_include_calls("before\n<% partial(\"posts/form\") %>\npartial('x')");
         assert_eq!(hits.len(), 2);
         assert_eq!(hits[0].0, "posts/form");
         assert_eq!(hits[0].1, 2);
@@ -2669,9 +2800,19 @@ mod tests {
     }
 
     #[test]
-    fn scan_partial_calls_ignores_suffix_matches() {
+    fn scan_include_calls_resolves_component_paths() {
+        let hits =
+            scan_include_calls("component('card')\nmy_component('x')\ncomponent('docs/entry')");
+        assert_eq!(
+            hits,
+            vec![("components/card".into(), 1), ("docs/entry".into(), 3)]
+        );
+    }
+
+    #[test]
+    fn scan_include_calls_ignores_suffix_matches() {
         // `render_partial(` ends in `partial(` but is a different call.
-        let hits = scan_partial_calls("render_partial(\"x\")\npartial(\"y\")");
+        let hits = scan_include_calls("render_partial(\"x\")\npartial(\"y\")");
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "y");
     }

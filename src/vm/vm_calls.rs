@@ -2827,6 +2827,15 @@ impl Vm {
         instance: &Rc<RefCell<Instance>>,
         span: Span,
     ) -> Result<Option<Rc<ConstructPlan>>, RuntimeError> {
+        crate::debug::retained::observe(
+            instance,
+            &class.name,
+            self.frames
+                .last()
+                .and_then(|frame| frame.closure.proto.source_path.as_deref())
+                .map(|p| p.as_path()),
+            span.line,
+        );
         let cached = class.construct_plan.borrow().clone();
         let plan = match cached {
             Some(plan) => plan,

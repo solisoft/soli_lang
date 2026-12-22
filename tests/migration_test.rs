@@ -177,3 +177,58 @@ up(null)
         result.err()
     );
 }
+
+#[test]
+#[cfg(feature = "sqlite")]
+fn migration_verify_reports_all_discrepancies_without_running_files(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let files = root.join("db/migrations");
+    fs::create_dir_all(&files)?;
+    let source = "def up(db)\nend\ndef down(db)\nend\n";
+    for file in ["1_first.sl", "2_second.sl", "3_third.sl"] {
+        fs::write(files.join(file), source)?;
+    }
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_soli"))
+            .current_dir(root)
+            .env("SOLI_NO_PIN", "1")
+            .env("SOLI_DB_ADAPTER", "sqlite")
+            .env(
+                "DATABASE_URL",
+                format!("sqlite://{}", root.join("app.sqlite").display()),
+            )
+            .arg("db:migrate")
+            .args(args)
+            .output()
+    };
+    let output = run(&["up"])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let verify = || run(&["verify", "--json"]);
+    let clean = verify()?;
+    assert_eq!(clean.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&clean.stdout)?;
+    assert_eq!(json["entries"][0]["integrity"], "verified");
+    fs::write(files.join("1_first.sl"), "# private marker\n")?;
+    fs::rename(files.join("2_second.sl"), files.join("2_changed.sl"))?;
+    fs::remove_file(files.join("3_third.sl"))?;
+    fs::write(files.join("4_pending.sl"), "throw \"private marker\"")?;
+    let result = verify()?;
+    assert_eq!(result.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    assert_eq!(report["failures"], 3);
+    for (i, state) in ["modified", "renamed", "missing", "pending"]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(report["entries"][i]["integrity"], *state);
+    }
+    assert!(!report.to_string().contains("private marker"));
+    assert_eq!(result.stdout, verify()?.stdout);
+    Ok(())
+}

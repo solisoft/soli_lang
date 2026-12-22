@@ -3,6 +3,54 @@
 //! A dump is dialect SQL plus the list of applied migration versions, so a
 //! fresh database can be built without replaying every migration file.
 
+/// Preserve the original versions header for older loaders.
+#[cfg(any(feature = "postgres", feature = "sqlite", feature = "mysql"))]
+pub(crate) fn format_history(
+    adapter: &str,
+    history: &[super::sql::MigrationRecord],
+    stmts: &[String],
+) -> String {
+    let versions = history
+        .iter()
+        .map(|m| (m.version.clone(), m.name.clone()))
+        .collect::<Vec<_>>();
+    let mut dump = format_dump(adapter, &versions, stmts);
+    let checksums = history
+        .iter()
+        .filter_map(|m| m.checksum.as_ref().map(|sum| (&m.version, sum)))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if !checksums.is_empty() {
+        let header = format!("-- migration-checksums: {}\n", serde_json::json!(checksums));
+        if let Some(pos) = dump.find("-- versions:") {
+            dump.insert_str(pos, &header);
+        }
+    }
+    dump
+}
+
+pub(crate) fn parse_checksums(
+    dump: &str,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut checksums = None;
+    for line in dump.lines() {
+        if let Some(json) = line.trim().strip_prefix("-- migration-checksums:") {
+            if checksums.is_some() {
+                return Err("duplicate migration checksum header".into());
+            }
+            let values: std::collections::BTreeMap<String, String> =
+                serde_json::from_str(json).map_err(|_| "invalid migration checksum header")?;
+            if values
+                .values()
+                .any(|v| v.len() != 64 || !v.bytes().all(|c| c.is_ascii_hexdigit()))
+            {
+                return Err("invalid migration checksum".into());
+            }
+            checksums = Some(values);
+        }
+    }
+    Ok(checksums.unwrap_or_default())
+}
+
 /// Header + CREATE statements.
 pub fn format_dump(adapter: &str, versions: &[(String, String)], stmts: &[String]) -> String {
     let vers = versions

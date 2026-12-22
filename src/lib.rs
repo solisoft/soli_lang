@@ -24,6 +24,7 @@ extern crate soli_platform;
 
 pub use soli_lint::app_layout;
 pub use soli_syntax::ast;
+pub mod bindings;
 pub mod bundle;
 pub use soli_cdp as cdp;
 pub mod check;
@@ -2058,6 +2059,7 @@ fn report_test(
     status: interpreter::builtins::test_report::TestStatus,
     message: Option<&str>,
     started: std::time::Instant,
+    assertions_before: i64,
 ) {
     use interpreter::builtins::test_report;
     test_report::live_test_end(&status, message);
@@ -2083,6 +2085,9 @@ fn report_test(
         refs,
         status,
         message: message.map(str::to_string),
+        assertions: interpreter::builtins::assertions::assertion_count()
+            .saturating_sub(assertions_before)
+            .max(0) as u64,
         millis: started.elapsed().as_secs_f64() * 1000.0,
         steps,
         failure_png: interpreter::builtins::browser::artifacts::take_failure(),
@@ -2109,6 +2114,7 @@ fn report_suite_failure(runner: &SpecRunner, trail: &ReportTrail, what: &str, me
         refs: trail.refs.clone(),
         status: test_report::TestStatus::Failed,
         message: Some(message.to_string()),
+        assertions: 0,
         millis: 0.0,
         steps: Vec::new(),
         failure_png: None,
@@ -2375,6 +2381,7 @@ with commit or rollback"
                     TestStatus::NotRun(reason),
                     None,
                     started,
+                    assertions_before,
                 );
                 continue;
             }
@@ -2420,6 +2427,7 @@ skip(\"why\") / pending(\"why\")"
                             TestStatus::NotRun("known failure (--known-failures)".to_string()),
                             Some(text.as_str()),
                             started,
+                            assertions_before,
                         );
                         continue;
                     }
@@ -2447,7 +2455,15 @@ skip(\"why\") / pending(\"why\")"
             test_progress::record_test(failure.is_none());
             let server_errors = request_helpers::take_server_errors();
             if failure.is_none() {
-                report_test(runner, &trail, test, TestStatus::Passed, None, started);
+                report_test(
+                    runner,
+                    &trail,
+                    test,
+                    TestStatus::Passed,
+                    None,
+                    started,
+                    assertions_before,
+                );
             }
             if let Some(mut failure) = failure {
                 // Which sentence of the test it failed in, when it is written
@@ -2476,6 +2492,7 @@ skip(\"why\") / pending(\"why\")"
                     TestStatus::Failed,
                     Some(&reported),
                     started,
+                    assertions_before,
                 );
                 failed_tests.push(format!("{}: {}", test.name, failure));
             }

@@ -1,5 +1,7 @@
 //! Offline tools for the OpenAPI 3.1 documents served by Soli.
+mod normalize;
 mod references;
+mod soli;
 mod typescript;
 pub use references::References;
 use serde_json::{json, Value};
@@ -30,15 +32,16 @@ fn read(path: &str) -> Result<Value, String> {
     {
         return Err(format!("{path}: expected an OpenAPI 3 document"));
     }
-    Ok(spec)
+    normalize::document(&spec)
 }
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [cmd, file] if cmd == "--soli" => print!("{}", soli::generate(&read(file)?)?),
         [cmd, file] if cmd == "--typescript" => print!("{}", typescript::generate(&read(file)?)?),
         [cmd, base, current] if cmd == "--check" => compare(&read(base)?, &read(current)?)?,
         _ => {
             eprintln!(
-                "Usage: soli openapi --typescript SPEC.json | --check BASE.json CURRENT.json"
+                "Usage: soli openapi --soli SPEC.json | --typescript SPEC.json | --check BASE.json CURRENT.json"
             );
             if args != ["--help"] {
                 return Err("invalid arguments".into());
@@ -52,17 +55,21 @@ fn entries(v: &Value) -> impl Iterator<Item = (&String, &Value)> {
     v.as_object().into_iter().flat_map(|m| m.iter())
 }
 
+fn is_method(method: &str) -> bool {
+    matches!(
+        method,
+        "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
+    )
+}
+
 fn operations(spec: &Value) -> impl Iterator<Item = (&String, &String, &Value)> {
-    entries(&spec["paths"]).flat_map(|(path, item)| {
-        entries(item)
-            .filter(|(method, _)| {
-                matches!(
-                    method.as_str(),
-                    "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
-                )
-            })
-            .map(move |(method, op)| (path, method, op))
-    })
+    entries(&spec["paths"])
+        .filter(|(path, _)| !path.starts_with("x-"))
+        .flat_map(|(path, item)| {
+            entries(item)
+                .filter(|(method, _)| is_method(method))
+                .map(move |(method, op)| (path, method, op))
+        })
 }
 fn schema(payload: &Value) -> &Value {
     &payload["content"]["application/json"]["schema"]
@@ -94,7 +101,13 @@ fn shape(s: &Value) -> Value {
 fn params(op: &Value) -> Value {
     let mut result = json!({});
     for p in op["parameters"].as_array().into_iter().flatten() {
-        result[format!("{}:{}", p["in"], p["name"])] = json!([p["required"], shape(&p["schema"])]);
+        result[format!("{}:{}", p["in"], p["name"])] = json!([
+            p["required"],
+            shape(&p["schema"]),
+            p["style"],
+            p["explode"],
+            p["allowReserved"]
+        ]);
     }
     result
 }

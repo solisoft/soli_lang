@@ -87,6 +87,9 @@ mod csrf;
 mod dev_agent_api;
 pub mod dev_bar;
 mod dev_catalog;
+mod dev_console;
+#[cfg(not(target_arch = "wasm32"))]
+mod dev_debugger;
 mod dev_errors;
 mod dev_inbox;
 mod dev_jobs;
@@ -143,6 +146,7 @@ pub mod realtime;
 mod request_input;
 mod request_scope;
 mod response_cache;
+mod retention;
 pub mod route_listing;
 pub mod route_log;
 mod route_match;
@@ -488,10 +492,7 @@ pub(crate) struct RequestData {
     /// rotating `X-Forwarded-For` per request would mint a fresh
     /// rate-limit bucket each time and bypass the limiter entirely.
     pub(crate) peer_ip: String,
-    /// When request logging is active (`SOLI_LOG` / `SOLI_SLOW_REQUEST_MS`),
-    /// the instant the hyper handler enqueued this request — the worker
-    /// diffs it at handling time to expose queue wait. `None` when logging
-    /// is off so the no-logging hot path keeps zero clock reads.
+    /// Start of queue wait, captured for request logs or duration metrics.
     pub(crate) enqueued_at: Option<web_time::Instant>,
     /// True when this request is a dev-bar replay of a previously captured
     /// request (`POST /__solidev/replay/:id`). The worker skips the per-form
@@ -1364,7 +1365,7 @@ fn run_hyper_server_worker_pool(
         tokio_worker_threads,
         runtime: TenantRuntime {
             tenant: tenant::TenantId::PRIMARY,
-            request_tx: worker_queues.get_sender(),
+            request_tx: worker_queues.get_sender(server_constants::http_queue_timeout()),
             reload_tx: reload_tx.clone(),
             // Arc so a clone per connection and per request is a refcount
             // bump rather than a path copy.
@@ -1935,7 +1936,7 @@ fn warm_vm_handlers(worker_id: usize, vm: &crate::vm::Vm) {
 #[allow(clippy::too_many_arguments)]
 fn worker_loop(
     worker_id: usize,
-    work_rx: channel::Receiver<RequestData>,
+    work_rx: channel::Receiver<worker_pool::QueuedRequest>,
     _models_dir: PathBuf,
     middleware_dir: PathBuf,
     helpers_dir: PathBuf,
@@ -2372,7 +2373,9 @@ fn worker_loop(
                 match work_rx.try_recv() {
                     Ok(data) => {
                         // A slot just freed: wake a request waiting for one.
-                        pipeline::queue_slot_freed();
+                        let Some(data) = pipeline::claim(data) else {
+                            continue;
+                        };
                         large_body_seen |= data.has_large_body();
                         match scheduler.as_mut() {
                             Some(scheduler) => {
@@ -2428,7 +2431,9 @@ fn worker_loop(
                 let idx = oper.index();
                 if Some(idx) == work_idx {
                     if let Ok(data) = oper.recv(&work_rx) {
-                        pipeline::queue_slot_freed();
+                        let Some(data) = pipeline::claim(data) else {
+                            continue;
+                        };
                         // Check hot reload before handling: a parked worker
                         // serves this request before the loop-top version scan
                         // runs, so clear both the template AST cache and this
@@ -2638,7 +2643,9 @@ async fn handle_hyper_request(
 
     // Liveness, readiness and Prometheus metrics: answered from the path, the
     // headers and the peer, before any routing. See `probes`.
-    if let Some(response) = probes::handle(&path, &method, req.headers(), peer_addr.ip()) {
+    if let Some(response) =
+        probes::handle(&path, &method, req.headers(), peer_addr.ip(), request_tx)
+    {
         return Ok(response);
     }
 
@@ -2686,12 +2693,15 @@ async fn handle_hyper_request(
         return Ok(response);
     }
 
-    // The four sockets this binary upgrades to: live reload, an EUI session,
+    // The sockets this binary upgrades to: live reload, an EUI session,
     // a LiveView, and the application's own `websocket_routes`. This runs
     // *ungated* by the same-origin check above — that is what the
-    // `!is_upgrade_request` on it buys — and each of the four compensates with
+    // `!is_upgrade_request` on it buys — and each compensates with
     // its own `websocket_origin_allowed`. See `upgrade`.
     if hyper_tungstenite::is_upgrade_request(&req) {
+        if path == "/__soli/debugger/socket" {
+            return Ok(dev_debugger::upgrade(req, peer_addr.ip(), dev_mode));
+        }
         return upgrade::handle(
             req,
             &path,
@@ -4898,10 +4908,14 @@ fn dispatch_http_request(
     data: RequestData,
     dev_mode: bool,
 ) {
+    let tracking = retention::begin();
     respond_to_http_request(interpreter, vm, data, dev_mode);
     // A streaming block can still read request globals after headers are sent.
     // Wait for it to finish, including on the blob and caught-error paths.
     request_scope::release_bindings(interpreter, vm.as_mut());
+    if tracking {
+        retention::finish();
+    }
 }
 
 fn respond_to_http_request(
@@ -6148,8 +6162,7 @@ fn handle_request(
     let metrics_started = crate::metrics::metrics_enabled().then(Instant::now);
 
     // Queue wait: time between the hyper handler enqueueing the request and
-    // this worker picking it up. Only captured when logging is active (the
-    // enqueue timestamp is None otherwise).
+    // this worker picking it up.
     let queue_ms = match (data.enqueued_at, start_time) {
         (Some(enqueued), Some(start)) => {
             Some(start.saturating_duration_since(enqueued).as_secs_f64() * 1000.0)

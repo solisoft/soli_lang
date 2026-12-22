@@ -104,6 +104,46 @@ describe("HTTP") do
   end
 
   describe("request") do
+    test("counts one circuit failure per logical call and refuses writes while open") do
+      mock_http_route("/http-spec/busy", 503, "busy")
+      name = "http-spec-catalog"
+      CircuitBreaker.reset(name)
+      CircuitBreaker.configure(name, {"threshold": 2, "reset_after": 30})
+      opts = {"resilience": {"attempts": 3, "base_delay": 0, "circuit": name}}
+      assert_eq(HTTP.request("GET", url("busy"), opts)["status"], 503)
+      assert_eq(CircuitBreaker.state(name), "closed")
+      assert_eq(HTTP.request("GET", url("missing"), opts)["status"], 404)
+      assert_eq(HTTP.request("GET", url("busy"), opts)["status"], 503)
+      assert_eq(CircuitBreaker.state(name), "closed")
+      assert_eq(HTTP.request("GET", url("busy"), opts)["body"], "busy")
+      assert_eq(CircuitBreaker.state(name), "open")
+      assert_raises("is open") do
+        HTTP.request("POST", url("blocked-write"), {"resilience": {"circuit": name}}, "never")
+      end
+      assert_eq(mock_http_last_body("/http-spec/blocked-write"), null)
+      CircuitBreaker.reset(name)
+    end
+
+    test("refuses unsafe retries and invalid policies before sending") do
+      opts = {"resilience": {"attempts": 2}}
+      assert_raises("without a body") do
+        HTTP.request("POST", url("unsafe"), opts, "payload")
+      end
+      assert_raises("without a body") do
+        HTTP.request("GET", url("unsafe"), opts, "payload")
+      end
+      assert_eq(mock_http_last_body("/http-spec/unsafe"), null)
+      assert_raises("attempts") do
+        HTTP.request("GET", url("hello"), {"resilience": {"attempts": 6}})
+      end
+      assert_raises("deadline") do
+        HTTP.request("GET", url("hello"), {"resilience": {"deadline": 0}})
+      end
+      assert_raises("unknown resilience option") do
+        HTTP.request("GET", url("hello"), {"resilience": {"attemps": 3}})
+      end
+    end
+
     test("returns the whole response") do
       response = HTTP.request("GET", url("hello"))
       assert_eq(response["status"], 200)

@@ -61,9 +61,7 @@ Stops that are roles follow the viewer's dark mode like any role. Each
 distinct gradient is defined once per session, like a literal colour. A
 gradient's colours do not ease: a `transition` into or out of one changes
 them at once and fades only the opacity. A gradient is EUI protocol **6**; a
-client older than that is sent the first stop as a solid `bg`. (A list of
-pairs wants a space after its opening bracket — `[ ["accent.base", 26], …]` —
-because `[[` opens a raw string.)
+client older than that is sent the first stop as a solid `bg`.
 
 ## Transitions
 

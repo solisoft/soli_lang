@@ -253,3 +253,6 @@ src/vm/global_cache.rs NEXT_EPOCH
 # Optional builtin modules registered on first use: builtins, not request state
 src/interpreter/builtins/lazy.rs LOADED
 src/interpreter/builtins/lazy.rs INDEXING
+
+# Weak handles from the last HTTP completion, rechecked by the next on this worker.
+src/serve/retention.rs PREVIOUS

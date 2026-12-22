@@ -18,21 +18,29 @@ fn sources(root: &Path) -> Result<BTreeMap<String, String>> {
 }
 
 // Resolve literal route handlers without ever evaluating the project's router.
-fn routes(files: &BTreeMap<String, String>) -> Result<solilang::graph::RouteSnapshot> {
+pub(super) fn routes(source: &str) -> Result<solilang::graph::RouteSnapshot> {
+    routes_with_lines(source, &mut |_, _| {})
+}
+
+pub(super) fn routes_with_lines(
+    source: &str,
+    on_route: &mut dyn FnMut(&solilang::graph::RouteRef, usize),
+) -> Result<solilang::graph::RouteSnapshot> {
     let route = pattern(
-        r#"^\s*(get|post|put|delete|patch)\s*\(?\s*["']([/:_a-zA-Z0-9.-]+)["']\s*,\s*["']([a-zA-Z0-9_/]+#[a-zA-Z0-9_]+)["']"#,
+        r#"^\s*(get|post|put|delete|patch)\s*\(?\s*["']([/*:_a-zA-Z0-9.-]+)["']\s*,\s*["']([a-zA-Z0-9_/]+#[a-zA-Z0-9_]+)["']"#,
     )?;
-    let routes = files
-        .get("config/routes.sl")
-        .into_iter()
-        .flat_map(|s| s.lines())
-        .filter_map(|line| {
+    let routes = source
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| {
             let caps = route.captures(line)?;
-            Some(solilang::graph::RouteRef {
+            let entry = solilang::graph::RouteRef {
                 method: caps[1].to_uppercase(),
                 path: caps[2].to_owned(),
                 handler: caps[3].to_owned(),
-            })
+            };
+            on_route(&entry, index + 1);
+            Some(entry)
         })
         .collect();
     Ok(solilang::graph::RouteSnapshot {
@@ -63,7 +71,11 @@ pub fn context(args: &[&str]) -> Result<Value> {
     let tmp = tempfile::tempdir().map_err(redact("no_tempdir"))?;
     let root = tmp.path().join("sources");
     let files = sources(&root)?;
-    let graph = solilang::graph::build_graph_with_routes(&root, &routes(&files)?, &mut |_, _| {});
+    let graph = solilang::graph::build_graph_with_routes(
+        &root,
+        &routes(files.get("config/routes.sl").map_or("", String::as_str))?,
+        &mut |_, _| {},
+    );
     let mut ranked = Vec::new();
     let mut names = BTreeSet::new();
     if let Ok(ref g) = graph {

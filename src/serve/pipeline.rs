@@ -25,6 +25,7 @@ use crate::interpreter::value::SoliStr;
 
 use super::compression;
 use super::file_upload::parse_multipart_body;
+use super::worker_pool::QueuedRequest;
 use super::{
     add_header_checked, apply_form_method_override, finish_response, full, header_str, live_reload,
     parse_query_pairs, server_constants, RequestData, ResponseBody, UploadedFile, WorkerResponse,
@@ -545,9 +546,14 @@ pub(super) fn queue_slot_freed() {
 }
 
 fn queue_busy_response() -> EarlyResponse {
+    crate::metrics::Metrics::global()
+        .http_queue_rejections_total
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Box::new(
         Response::builder()
             .status(StatusCode::SERVICE_UNAVAILABLE)
+            .header("Retry-After", "1")
+            .header("Cache-Control", "no-store")
             .body(full(Bytes::from("Server busy")))
             .unwrap(),
     )
@@ -559,7 +565,64 @@ fn queue_busy_response() -> EarlyResponse {
 /// of this loop under a comment saying it mirrored this one.
 pub(super) async fn enqueue(
     request_tx: &WorkerSender,
-    data: RequestData,
+    mut data: RequestData,
+) -> Result<(), EarlyResponse> {
+    if crate::metrics::metrics_enabled() && data.path != "/up" {
+        data.enqueued_at.get_or_insert_with(Instant::now);
+    }
+    let Some(timeout) = request_tx.timeout else {
+        return send_to_queue(
+            request_tx,
+            QueuedRequest {
+                data,
+                admission: None,
+            },
+        )
+        .await;
+    };
+    let deadline = tokio::time::Instant::now() + timeout;
+    let (ack, mut accepted) = oneshot::channel();
+    send_to_queue(
+        request_tx,
+        QueuedRequest {
+            data,
+            admission: Some((deadline, ack)),
+        },
+    )
+    .await?;
+    match tokio::time::timeout_at(deadline, &mut accepted).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(_)) => Err(queue_busy_response()),
+        Err(_) => {
+            // Close before checking: an acknowledgement racing the timer
+            // either wins here or fails on the worker, which skips dispatch.
+            accepted.close();
+            accepted.try_recv().map_err(|_| queue_busy_response())
+        }
+    }
+}
+
+/// Both the batch drain and the parked worker must release the slot even
+/// when the client timed out or disconnected before admission.
+pub(super) fn claim(queued: QueuedRequest) -> Option<RequestData> {
+    queue_slot_freed();
+    if let Some((deadline, ack)) = queued.admission {
+        if tokio::time::Instant::now() >= deadline || ack.send(()).is_err() {
+            return None;
+        }
+    }
+    let data = queued.data;
+    if let Some(start) = data.enqueued_at {
+        if crate::metrics::metrics_enabled() && data.path != "/up" {
+            crate::metrics::Metrics::global().record_http_queue(start.elapsed());
+        }
+    }
+    Some(data)
+}
+
+async fn send_to_queue(
+    request_tx: &WorkerSender,
+    data: QueuedRequest,
 ) -> Result<(), EarlyResponse> {
     // Non-blocking send: try_send, and await room when the queue is full.
     // Blocking send() here would deadlock under high concurrency because:
@@ -577,8 +640,14 @@ pub(super) async fn enqueue(
         Err(crossbeam_channel::TrySendError::Disconnected(_)) => return Err(queue_busy_response()),
     };
 
-    let deadline =
-        tokio::time::Instant::now() + Duration::from_secs(server_constants::REQUEST_TIMEOUT_SECS);
+    let deadline = data
+        .admission
+        .as_ref()
+        .map(|(deadline, _)| *deadline)
+        .unwrap_or_else(|| {
+            tokio::time::Instant::now()
+                + Duration::from_secs(server_constants::REQUEST_TIMEOUT_SECS)
+        });
     let space = QUEUE_SPACE.read(|space| space.clone());
     let _waiting = QueueWaiter::register();
     loop {
@@ -640,6 +709,9 @@ pub(super) async fn await_worker(
     {
         Ok(Ok(worker_response)) => Ok(worker_response),
         Err(_) => {
+            crate::metrics::Metrics::global()
+                .http_worker_timeouts_total
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             eprintln!(
                 "[WARN] layer=lang_serve method={} path={} timeout_secs={} elapsed_ms={} \
                  worker response timed out; returning 504",
@@ -988,6 +1060,45 @@ mod enqueue_tests {
             .expect("test runtime")
     }
 
+    #[test]
+    fn http_queue_timeout_covers_both_queued_and_waiting_for_space() {
+        let queues = WorkerQueues::new(1, 1);
+        let sender = queues.get_sender(Some(Duration::from_millis(10)));
+        let receiver = queues.get_receiver(0);
+        runtime().block_on(async {
+            for _ in 0..2 {
+                let response = enqueue(&sender, request_data())
+                    .await
+                    .expect_err("worker busy");
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(response.headers()["retry-after"], "1");
+                assert_eq!(response.headers()["cache-control"], "no-store");
+                assert_eq!(sender.queue_stats(), (1, 1));
+            }
+            assert!(claim(receiver.try_recv().unwrap()).is_none());
+            assert!(receiver.is_empty());
+        });
+    }
+
+    #[test]
+    fn http_queue_claim_requires_a_live_waiter_and_unexpired_deadline() {
+        for (expired, cancelled) in [(true, false), (false, true), (false, false)] {
+            let (ack, mut accepted) = oneshot::channel();
+            if cancelled {
+                accepted.close();
+            }
+            let deadline =
+                tokio::time::Instant::now() + Duration::from_secs(if expired { 0 } else { 10 });
+            let request = claim(QueuedRequest {
+                data: request_data(),
+                admission: Some((deadline, ack)),
+            });
+            assert_eq!(request.is_some(), !expired && !cancelled);
+            accepted.close();
+            assert_eq!(accepted.try_recv().is_ok(), request.is_some());
+        }
+    }
+
     /// A request that finds the queue full is woken by the worker's dequeue
     /// signal, not by the recheck floor: on a single-threaded runtime the
     /// waiter completes as soon as it is scheduled after the signal, well
@@ -995,7 +1106,7 @@ mod enqueue_tests {
     #[test]
     fn a_full_queue_wakes_the_waiter_when_a_worker_dequeues() {
         let queues = WorkerQueues::new(1, 1);
-        let sender = queues.get_sender();
+        let sender = queues.get_sender(None);
         let receiver = queues.get_receiver(0);
         runtime().block_on(async move {
             assert!(
@@ -1033,7 +1144,7 @@ mod enqueue_tests {
     #[test]
     fn a_disconnected_queue_is_refused_immediately() {
         let queues = WorkerQueues::new(1, 1);
-        let sender = queues.get_sender();
+        let sender = queues.get_sender(None);
         drop(queues); // the last receiver
         let refused = runtime().block_on(enqueue(&sender, request_data()));
         let response = refused.expect_err("nobody is draining");

@@ -418,6 +418,21 @@ if [301, 302, 303, 307, 308].includes?(resp["status"])
 end</code></pre>
         </section>
 
+        <section id="http-resilience" class="scroll-mt-20 mb-6">
+            <h3 class="text-xl font-semibold text-white mb-3">Deadlines, retries and circuit breakers</h3>
+            <p class="text-gray-400 mb-3">On the native runtime, pass a <code>resilience</code> hash to <code>HTTP.request</code>. By default the client makes one attempt and uses no circuit. Put a literal header named <code>resilience</code> inside <code>headers</code>.</p>
+            <pre data-filename="Example"><code class="language-soli text-sm">CircuitBreaker.configure("catalog", {"threshold": 3, "reset_after": 15})
+response = HTTP.request("GET", catalog_url, {
+  "timeout": 0.6,
+  "resilience": {"attempts": 3, "base_delay": 0.1, "deadline": 2, "circuit": "catalog"}
+})
+println(response["status"])</code></pre>
+            <p class="text-gray-400 mb-3">The outer <code>timeout</code> limits each attempt. The inner <code>deadline</code> limits the whole exchange in seconds (default 30), including URL screening, retry pauses and reading the final body. A deadline expiry raises. A remote write may still complete after a timeout.</p>
+            <p class="text-gray-400 mb-3">Set <code>attempts</code> to an integer from 1 to 5, including the first call. Values above 1 require GET or HEAD without a body. The client retries connection failures, timeouts before response headers and HTTP 408, 429, 502, 503 or 504. Other responses return immediately. Body read errors raise without retry.</p>
+            <p class="text-gray-400 mb-3">The first pause is random between half and all of <code>base_delay</code> seconds (default 0.1). The range doubles on each retry. Both time settings in <code>resilience</code> accept fractional seconds up to 86400. Only <code>base_delay</code> may be zero. A <code>Retry-After</code> delay or HTTP date sets the minimum pause. An invalid value or a pause that would consume the remaining budget returns the last HTTP response, or raises the last transport error.</p>
+            <p class="text-gray-400 mb-3">Use a stable <code>circuit</code> name per dependency. The existing process-wide <code>CircuitBreaker</code> counts one final outcome per call. Transport or body errors, deadline expiry, 408, 429 and all 5xx count as failures. Other HTTP responses clear the failure count. An open circuit raises before contacting the service. After the cooldown it admits one probe with retries disabled.</p>
+        </section>
+
         <section id="def-http-stream" class="scroll-mt-20 mb-6">
             <a href="#def-http-stream" class="group flex items-center gap-2 mb-3">
                 <code class="text-lg font-mono text-amber-400">HTTP.stream(method, url, options?, body?)</code>

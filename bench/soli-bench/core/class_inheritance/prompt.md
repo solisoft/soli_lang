@@ -4,12 +4,12 @@ Implement a small class hierarchy with `super` and a polymorphic method.
 
 - `class Animal` has:
   - a `new(name: String)` constructor that stores `this.name`.
-  - a `greet()` method that returns `"hi, I'm \(this.name)"`.
+  - a `greet()` method that returns `"hi, I'm #{this.name}"`.
 
 - `class Dog extends Animal` has:
   - a `new(name: String, breed: String)` constructor that calls `super(name)` and
     stores `this.breed`.
-  - a `greet()` method that calls `super.greet()` and appends `" (a \(this.breed))"`.
+  - a `greet()` method that calls `super.greet()` and appends `" (a #{this.breed})"`.
 
 ```soli
 let a = new Animal("Alex");

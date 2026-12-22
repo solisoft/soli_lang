@@ -28,6 +28,16 @@ pub fn goto_definition(
     let offset = position_to_offset(source, position)?;
     let (word_start, word_end) = word_bounds(source, offset)?;
     let word = &source[word_start..word_end];
+    if let Some(binding) = table.and_then(|t| t.bindings.at(word_start)) {
+        return Some(GotoDefinitionResponse::Scalar(Location {
+            uri: uri.clone(),
+            range: range_of(
+                source,
+                binding.declaration,
+                binding.declaration + binding.name.len(),
+            ),
+        }));
+    }
     if let Some(declaration) =
         table.and_then(|table| local_declaration(table, source, word, word_start))
     {
@@ -65,7 +75,26 @@ pub(super) fn local_declaration<'a>(
     word: &str,
     word_start: usize,
 ) -> Option<&'a ScopedSymbol> {
+    if let Some(binding) = table.bindings.at(word_start) {
+        return table
+            .find_by_name(word)
+            .into_iter()
+            .filter(|s| {
+                matches!(
+                    s.symbol.kind,
+                    SymbolKind::Parameter | SymbolKind::Variable | SymbolKind::Constant
+                ) && s.symbol.span.start_usize() <= binding.declaration
+                    && binding.declaration < s.symbol.span.end_usize()
+            })
+            .min_by_key(|s| s.symbol.span.end_usize() - s.symbol.span.start_usize());
+    }
     let declaration = declaration_of(table, word, word_start)?;
+    if matches!(
+        declaration.symbol.kind,
+        SymbolKind::Variable | SymbolKind::Parameter
+    ) {
+        return None;
+    }
     let after_dot = source[..word_start].ends_with('.') || source[..word_start].ends_with('@');
     if after_dot
         && !matches!(
