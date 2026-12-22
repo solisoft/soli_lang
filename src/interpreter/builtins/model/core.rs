@@ -1991,7 +1991,7 @@ pub(super) fn apply_hash_to_instance(
 /// as given, a translated field into its column — which every locale without
 /// a translation reads — and, outside the default locale, into that locale's
 /// translation too (see `translated::seed_translation`).
-pub(super) fn seed_instance_attributes(
+pub(crate) fn seed_instance_attributes(
     inst: &Rc<RefCell<crate::interpreter::value::Instance>>,
     hash: &Value,
 ) -> Result<(), String> {

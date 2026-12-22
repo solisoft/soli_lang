@@ -374,7 +374,7 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
 
         let attrs = match arguments.first() {
             None => None,
-            Some(Value::Hash(h)) => Some(h.clone()),
+            Some(attrs @ Value::Hash(_)) => Some(attrs),
             Some(other) => {
                 return Err(RuntimeError::General {
                     message: format!(
@@ -387,23 +387,23 @@ persisted record (e.g. user.posts.create({...})) — use Model.create for plain 
             }
         };
 
-        let mut child = crate::interpreter::value::Instance::new(class);
+        let child = Rc::new(RefCell::new(crate::interpreter::value::Instance::new(
+            class,
+        )));
+        // As `Model.create` takes them: `attr_accessible` applied, each value
+        // cast to its attribute's type, no `_key` and no STI `type`.
         if let Some(attrs) = attrs {
-            use crate::interpreter::value::HashKey;
-            for (k, v) in attrs.borrow().iter() {
-                if let HashKey::String(key) = k {
-                    if !key.starts_with('_') {
-                        child.set(key.to_string(), v.clone());
-                    }
-                }
-            }
+            crate::interpreter::builtins::model::core::seed_instance_attributes(&child, attrs)
+                .map_err(|message| RuntimeError::General { message, span })?;
         }
         // The association seed wins over caller-supplied values.
         for (field, value) in &seed {
-            child.set(field.clone(), Value::String(value.as_str().into()));
+            child
+                .borrow_mut()
+                .set(field.clone(), Value::String(value.as_str().into()));
         }
 
-        let child_value = Value::Instance(Rc::new(RefCell::new(child)));
+        let child_value = Value::Instance(child);
         let result = self.save_model_instance(&child_value, span)?;
         // Match Model.create's contract: `_errors` is null on success (the
         // save path stamps an empty array) and an error array on failure.

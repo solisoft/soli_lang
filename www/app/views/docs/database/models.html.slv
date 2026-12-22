@@ -932,7 +932,7 @@ User.create({
     </div>
 
     <p class="text-gray-400 mb-4">
-        Filtering applies to every mass-assign path: <code>Model.create(hash)</code>, <code>Model.update(id, hash)</code>, <code>instance.update(hash)</code>, <code>instance.save(hash)</code>. Non-permitted keys are dropped <strong>before</strong> validation runs and <strong>before</strong> the document is written, so they cannot be probed via validation errors either.
+        Filtering applies to every mass-assign path: <code>Model.create(hash)</code>, <code>Model.update(id, hash)</code>, <code>instance.update(hash)</code>, <code>instance.save(hash)</code>, and <code>owner.relation.create(hash)</code>. Non-permitted keys are dropped <strong>before</strong> validation runs and <strong>before</strong> the document is written, so they cannot be probed via validation errors either.
     </p>
 
     <div class="my-6 p-4 rounded-lg bg-rose-500/10 border border-rose-500/20 mb-6">

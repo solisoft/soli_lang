@@ -906,7 +906,7 @@ User.create({
 });
 ```
 
-Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
+Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`, and `owner.relation.create(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
 
 **What a hash of attributes never sets, with or without a whitelist.** The record's key and the other `_`-prefixed fields (`_key`, `_id`, `_rev`, an edge's `_from` / `_to`), and on a single-table-inheritance model its `type`: `create`, `create_many`, `find_or_create_by`, `upsert`, `update(hash)` / `save(hash)` and `update_all` drop them. Nor is an `id` field read as the key — on the SQL adapters an insert is an upsert, and `Post.create(params)` with `{"id": "<another row's key>"}` replaced that row. Choose a key with the options hash: `Post.create(attrs, {"key": "…"})`.
 
