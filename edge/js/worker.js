@@ -24,6 +24,7 @@ let runCron = null;
 let bootError = null;
 // One request inside wasm at a time: a suspended stack still owns its part of
 // the shadow stack in linear memory, which a second request would overwrite.
+// One queue for the life of the isolate: `inWasm` is the only way in.
 let queue = Promise.resolve();
 
 const encoder = new TextEncoder();
@@ -65,7 +66,27 @@ function dropInstance(error) {
   wasm = null;
   handleRequest = runJob = runLive = runCron = null;
   bootError = null;
-  queue = Promise.resolve();
+}
+
+// Run `work` inside wasm, behind whatever is already in there. Its turn comes
+// with an instance to run on: the one before it may have panicked and taken
+// the instance along, and everything that had been waiting then failed on
+// `null`. The request's SQL connections close before the next one enters.
+function inWasm(env, ctx, work) {
+  const job = queue
+    .then(async () => {
+      ensureBooted(env);
+      if (bootError) throw new Error(`Soli failed to boot: ${bootError}`);
+      try {
+        return await work();
+      } catch (error) {
+        if (isTrap(error)) dropInstance(error);
+        throw error;
+      }
+    })
+    .finally(() => endSql(ctx));
+  queue = job.catch(() => {});
+  return job;
 }
 
 // Both ways, a frame: a little-endian u32 length, that many bytes of JSON head,
@@ -144,27 +165,28 @@ async function dispatchJob(message) {
 
 // One LiveView frame through wasm (`edge::live_frame`), behind any request
 // inside wasm: `{instance, messages, error?}`.
-function liveFrame(input, ctx) {
-  const job = queue
-    .then(async () => {
-      const bytes = encoder.encode(JSON.stringify(input));
-      const ptr = wasm.soli_alloc(bytes.length);
-      new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
-      const out = await runLive(ptr, bytes.length);
-      return JSON.parse(
-        decoder.decode(new Uint8Array(wasm.memory.buffer, out, wasm.soli_response_len())),
-      );
-    })
-    .finally(() => endSql(ctx));
-  queue = job.catch(() => {});
-  return job;
+function liveFrame(input, env, ctx) {
+  return inWasm(env, ctx, async () => {
+    const bytes = encoder.encode(JSON.stringify(input));
+    const ptr = wasm.soli_alloc(bytes.length);
+    new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+    const out = await runLive(ptr, bytes.length);
+    return JSON.parse(
+      decoder.decode(new Uint8Array(wasm.memory.buffer, out, wasm.soli_response_len())),
+    );
+  });
 }
+
+// How long an instance outlives its last socket, for a reload or a reconnect
+// to find it: `soli serve`'s grace (DETACHED_GRACE in src/live/view.rs).
+const DETACHED_GRACE_MS = 120_000;
 
 // A LiveView lives in a Durable Object: one object per instance (a session's,
 // or a room's), which holds the sockets and keeps the instance in its storage.
 // Sockets are accepted with the hibernation API, so the object — and its
 // isolate — can be evicted between events: each event reads the instance
-// back, runs one frame and stores the result.
+// back, runs one frame and stores the result. An alarm deletes the instance
+// once nobody has been connected to it for a while.
 //
 // wrangler.toml:
 //   [[durable_objects.bindings]]
@@ -189,16 +211,28 @@ export class SoliLiveObject extends DurableObject {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(meta);
 
-    await this.inTurn(async () => {
+    const joined = this.inTurn(async () => {
+      await this.ctx.storage.deleteAlarm();
       const stored = await this.ctx.storage.get("instance");
       if (stored) {
         // Already mounted (another tab, a reconnect, a room's next visitor):
-        // its current markup to this socket only.
+        // its current markup to this socket only, then `connect`, which every
+        // socket fires under `soli serve` too — this page may ask for another
+        // record, and the data or the template may have changed since.
         server.send(JSON.stringify({ type: "Render", html: stored.last_html, liveview_id: stored.id }));
+        const { session, room, query } = meta;
+        await this.frame({ op: "connect", instance: stored, session, room, query }, null);
       } else {
         await this.frame({ op: "mount", ...meta }, null);
       }
     });
+    try {
+      await joined;
+    } catch (error) {
+      // The upgrade fails, so this socket's close may never be reported.
+      await this.webSocketError(server);
+      throw error;
+    }
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -248,28 +282,50 @@ export class SoliLiveObject extends DurableObject {
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code);
     } catch {}
+    return this.inTurn(() => this.left(ws));
+  }
+
+  webSocketError(ws) {
+    return this.inTurn(() => this.left(ws));
+  }
+
+  // The sockets still open, without `gone`: one that is closing stays listed
+  // for a while, and a send to it throws.
+  sockets(gone) {
+    const CLOSING = 2;
+    return this.ctx.getWebSockets().filter((ws) => ws !== gone && ws.readyState < CLOSING);
+  }
+
+  // A socket went. After the last one the instance is kept for the grace, then
+  // deleted: each visitor without a cookie has an object of their own, and
+  // they were all kept forever.
+  async left(ws) {
+    if (this.sockets(ws).length === 0) {
+      await this.ctx.storage.setAlarm(Date.now() + DETACHED_GRACE_MS);
+    }
+  }
+
+  alarm() {
+    return this.inTurn(async () => {
+      if (this.sockets().length === 0) await this.ctx.storage.deleteAll();
+    });
   }
 
   // Run a frame, keep the instance, send its messages to every socket of this
   // LiveView (or report an error to the one that sent the event).
   async frame(input, from) {
     const started = Date.now();
-    let result;
-    try {
-      result = await liveFrame(input, this.ctx);
-    } catch (error) {
-      if (isTrap(error)) dropInstance(error);
-      throw error;
-    }
+    const result = await liveFrame(input, this.env, this.ctx);
     if (result.instance) await this.ctx.storage.put("instance", result.instance);
-    for (const socket of this.ctx.getWebSockets()) {
+    for (const socket of this.sockets()) {
       for (const message of result.messages || []) socket.send(message);
     }
     if (result.error) {
       console.error(`LiveView ${input.op}: ${result.error}`);
       if (from) from.send(JSON.stringify({ type: "Error", message: result.error }));
     }
-    console.log(`LiveView ${input.op} ${input.event || input.component}: ${Date.now() - started} ms`);
+    const what = input.event || input.component || input.instance?.component;
+    console.log(`LiveView ${input.op} ${what}: ${Date.now() - started} ms`);
   }
 }
 
@@ -314,12 +370,11 @@ async function liveSocket(request, env, ctx, url) {
   const component = decodeURIComponent(url.pathname.slice("/live/socket/".length));
   if (!/^[A-Za-z0-9_-]+$/.test(component)) return new Response("Bad component", { status: 400 });
   const room = url.searchParams.get("room");
-  const cookie = request.headers.get("cookie") || "";
-  const session =
-    /(?:^|;\s*)(?:__Host-)?session_id=([^;]+)/.exec(cookie)?.[1] || `sess-${crypto.randomUUID()}`;
-  // The instance id by the server's rules: a room only for a component
-  // `live_rooms` declared. One Durable Object per instance.
-  const { id: name } = await liveFrame({ op: "id", component, session, room: room || undefined }, ctx);
+  // The session and the instance id by the server's rules: `__Host-session_id`
+  // before a plain `session_id` (which a sibling subdomain can set), and a room
+  // only for a component `live_rooms` declared. One Durable Object per instance.
+  const cookie = request.headers.get("cookie") || undefined;
+  const { id: name, session } = await liveFrame({ op: "id", component, cookie, room: room || undefined }, env, ctx);
   const headers = new Headers(request.headers);
   headers.set("x-soli-live-component", component);
   headers.set("x-soli-live-session", session);
@@ -423,27 +478,12 @@ export default {
         headers: { "content-type": "text/plain; charset=utf-8" },
       });
     }
-    // The request's SQL connections close before the next request enters wasm.
-    const job = queue
-      .then(() =>
-        dispatch(
-          {
-            method: request.method,
-            path: url.pathname,
-            query: url.search.slice(1),
-            headers,
-          },
-          body,
-        ),
-      )
-      .finally(() => endSql(ctx));
-    queue = job.catch(() => {});
+    const head = { method: request.method, path: url.pathname, query: url.search.slice(1), headers };
     let result;
     try {
-      result = await job;
+      result = await inWasm(env, ctx, () => dispatch(head, body));
     } catch (error) {
       if (!isTrap(error)) throw error;
-      dropInstance(error);
       return new Response("Internal Server Error", { status: 500 });
     }
     const object = result.headers.find(([name]) => name.toLowerCase() === R2_OBJECT);
@@ -463,23 +503,13 @@ export default {
   async scheduled(controller, env, ctx) {
     ensureBooted(env);
     if (bootError) throw new Error(`Soli failed to boot: ${bootError}`);
-    const job = queue
-      .then(async () => {
-        const bytes = encoder.encode(JSON.stringify({ cron: controller.cron }));
-        const ptr = wasm.soli_alloc(bytes.length);
-        new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
-        const out = await runCron(ptr, bytes.length);
-        return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, out, wasm.soli_response_len())));
-      })
-      .finally(() => endSql(ctx));
-    queue = job.catch(() => {});
-    let report;
-    try {
-      report = await job;
-    } catch (error) {
-      if (isTrap(error)) dropInstance(error);
-      throw error;
-    }
+    const report = await inWasm(env, ctx, async () => {
+      const bytes = encoder.encode(JSON.stringify({ cron: controller.cron }));
+      const ptr = wasm.soli_alloc(bytes.length);
+      new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+      const out = await runCron(ptr, bytes.length);
+      return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, out, wasm.soli_response_len())));
+    });
     const ran = report.ran || [];
     if (ran.length === 0) console.warn(`cron ${controller.cron}: no static cron declares it`);
     for (const r of ran) {
@@ -502,16 +532,10 @@ export default {
       return;
     }
     for (const message of batch.messages) {
-      const job = queue.then(() => dispatchJob(message)).finally(() => endSql(ctx));
-      queue = job.catch(() => {});
       let report;
       try {
-        report = await job;
+        report = await inWasm(env, ctx, () => dispatchJob(message));
       } catch (error) {
-        if (isTrap(error)) {
-          dropInstance(error);
-          ensureBooted(env);
-        }
         report = { status: "retry", delay: 30, error: String(error) };
       }
       const name = report.job ? `${report.job.handler} ${report.job.id}` : "job";

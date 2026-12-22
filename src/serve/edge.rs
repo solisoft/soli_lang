@@ -526,10 +526,13 @@ fn text(status: u16, body: &str) -> EdgeResponse {
 /// a Durable Object that hibernates between events and holds the instance in
 /// its storage.
 ///
-/// `input` is `{"op": "id", "component", "session", "room"?}` (the instance
-/// id alone), `{"op": "mount", "component", "session", "room"?, "query"?}` or
+/// `input` is `{"op": "id", "component", "cookie", "room"?}` (which session
+/// that `Cookie` header names, and the instance id: `{"session", "id"}`),
+/// `{"op": "mount", "component", "session", "room"?, "query"?}`,
+/// `{"op": "connect", "instance", "session", "room"?, "query"?}` (a socket
+/// joining an instance already mounted) or
 /// `{"op": "event", "instance", "event", "params"?, "session"?}`, `instance`
-/// being what an earlier frame returned. The answer is
+/// being what an earlier frame returned. Otherwise the answer is
 /// `{"instance": {id, component, session_id, state, last_html},
 /// "messages": [<the JSON frames to send to the browser>], "error"?}`.
 ///
@@ -544,10 +547,15 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
     let text = |key: &str| input[key].as_str().unwrap_or_default().to_string();
     // `?room=` counts only for a component `live_rooms` declared, as in
     // `serve::upgrade`: anything else gets its session's own instance.
+    let op = text("op");
+    let named = match op.as_str() {
+        "connect" => input["instance"]["component"].as_str(),
+        _ => input["component"].as_str(),
+    };
     let room = input["room"]
         .as_str()
         .filter(|room| !room.is_empty())
-        .filter(|_| crate::live::socket::is_room_component(&text("component")))
+        .filter(|_| named.is_some_and(crate::live::socket::is_room_component))
         .map(str::to_string);
     let (tx, rx) = async_channel::unbounded();
     let sender = Arc::new(tx);
@@ -559,15 +567,19 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
     // `connect`'s params on a mount, as `soli serve` builds them: the mount
     // URL's query and the accepted room.
     let mut mount_params = None;
-    let (liveview_id, component, event) = match text("op").as_str() {
+    let (liveview_id, component, event) = match op.as_str() {
         // The instance a socket belongs to, by the rules `soli serve` applies:
         // `?room=` counts only for a component `live_rooms` declared. The
         // host names the Durable Object after it, so an undeclared room
-        // cannot make two visitors share one object.
+        // cannot make two visitors share one object. The cookie is read here
+        // and not by the host: which of two cookies counts, and what a client
+        // may not name itself, are one rule with `soli serve`'s sockets.
         "id" => {
+            let session = crate::live::socket::extract_session_id(input["cookie"].as_str());
             return serde_json::json!({
+                "session": session,
                 "id": crate::live::socket::liveview_instance_id(
-                    &text("session"),
+                    &session,
                     &text("component"),
                     room.as_deref(),
                 ),
@@ -592,7 +604,10 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
             ));
             (id, component, connect)
         }
-        "event" => {
+        // Every socket runs `connect`, whether it is the instance's first or
+        // not: the page it comes from may name another record in its query,
+        // the data may have changed, and a new deploy has a new template.
+        "event" | "connect" => {
             let stored = &input["instance"];
             let field = |key: &str| stored[key].as_str().unwrap_or_default().to_string();
             let (id, component) = (field("id"), field("component"));
@@ -606,11 +621,20 @@ pub fn live_frame(input: &serde_json::Value) -> serde_json::Value {
             instance.id = id.clone();
             instance.last_html = field("last_html");
             live_registry().register(instance);
-            (id, component, Some(text("event")))
+            let event = if op == "connect" {
+                mount_params = Some(crate::live::socket::connect_params(
+                    input["query"].as_str(),
+                    room.as_deref(),
+                ));
+                crate::live::socket::get_liveview_handler(&component).map(|_| op.clone())
+            } else {
+                Some(text("event"))
+            };
+            (id, component, event)
         }
         other => {
             return serde_json::json!({
-                "error": format!("unknown LiveView op {other:?}: use \"mount\" or \"event\""),
+                "error": format!("unknown LiveView op {other:?}: use \"mount\", \"connect\" or \"event\""),
             })
         }
     };
