@@ -629,6 +629,7 @@ pub fn register_array_class(env: &mut Environment) {
                     }
                     use rand::seq::SliceRandom;
                     use rand::thread_rng;
+                    soli_ctx::render_reads::note_outside();
                     let mut rng = thread_rng();
                     Ok(items.choose(&mut rng).cloned().unwrap_or(Value::Null))
                 }
@@ -649,6 +650,7 @@ pub fn register_array_class(env: &mut Environment) {
                     use rand::seq::SliceRandom;
                     use rand::thread_rng;
                     let mut result = arr.borrow().clone();
+                    soli_ctx::render_reads::note_outside();
                     let mut rng = thread_rng();
                     result.shuffle(&mut rng);
                     Ok(Value::Array(Rc::new(RefCell::new(result))))

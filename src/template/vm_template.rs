@@ -43,6 +43,21 @@ pub struct VmTemplate {
     plan: Arc<TemplatePlan>,
 }
 
+/// What `<%= yield %>` writes in a template that is not a layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Yields {
+    /// The `content` its data holds, escaped: a plain value, like any other
+    /// `<%= %>`. With none, an error.
+    #[default]
+    View,
+    /// Nothing: a partial or component whose caller passed no `content`. The
+    /// controller's `@content` is not one: it was written unescaped here,
+    /// whatever a visitor had put in it.
+    Nothing,
+    /// The body of its component block, which escaped its own output.
+    Body,
+}
+
 pub(super) type PlanSlot = std::sync::OnceLock<Result<Arc<TemplatePlan>, String>>;
 
 /// Bytecode and binding metadata only. Every worker creates its own
@@ -306,6 +321,10 @@ impl VmTemplate {
             _ => None,
         };
         let controller = inherited.map(|controller| controller.borrow());
+        // A name the data does not hold is the controller's to give, in this
+        // request or in the next.
+        let key_holds_ivars = crate::template::response_cache::take_key_holds_ivars();
+        let mut reads_ivars = false;
         let mut args = Vec::with_capacity(self.plan.params.len());
         for ((name, &free), &ivar_only) in self
             .plan
@@ -340,8 +359,10 @@ impl VmTemplate {
                 // failure, not nil.
                 Some(value.clone())
             } else if let Some(value) = controller.as_ref().and_then(|c| inherited_field(c, name)) {
+                reads_ivars = true;
                 Some(value)
             } else if ivar_only {
+                reads_ivars = true;
                 None
             } else {
                 // Past the view's scope, the app's classes (a service in
@@ -351,7 +372,10 @@ impl VmTemplate {
                 // `flash` too, and must stay nil, not the `flash` builtin.
                 bound(names, name).or_else(|| match globals.get(name) {
                     Some(class @ Value::Class(_)) => Some(class.clone()),
-                    _ => None,
+                    _ => {
+                        reads_ivars |= free;
+                        None
+                    }
                 })
             };
             match found {
@@ -359,6 +383,9 @@ impl VmTemplate {
                 None if strict && free => return Err(Unbound::Missing(name)),
                 None => args.push(Value::Null),
             }
+        }
+        if reads_ivars && controller.is_some() && !key_holds_ivars {
+            soli_ctx::render_reads::note_request();
         }
         // Forced once no borrow of the data or the controller is held.
         drop(hash);
@@ -596,6 +623,7 @@ fn lower_nodes(
             // it, as the renderer does (`render_component_block`). A named slot
             // (`c.slot("x") do … end`) is a `content_for` in the body.
             TemplateNode::Component { parts, body, .. } => {
+                out.push(call_stmt("__tpl_slots_start", vec![]));
                 out.push(call_stmt("__tpl_capture_start", vec![]));
                 out.extend(lower_nodes(body, in_for, assigned, all_assigned, saves)?);
                 let props = parts
@@ -610,9 +638,9 @@ fn lower_nodes(
                         call_expr("__tpl_capture_end", vec![]),
                     ],
                 ));
+                out.push(call_stmt("__tpl_slots_end", vec![]));
             }
-            // In a layout the page (`Vm::template_page`); elsewhere the
-            // `content` local, and `yield "x"` a slot.
+            // See [`Yields`].
             TemplateNode::Yield(None) => {
                 let locals = Expr::new(ExprKind::Variable("locals".to_string()), Span::default());
                 out.push(call_stmt("__tpl_yield", vec![locals]));
@@ -744,12 +772,12 @@ pub(crate) fn render_component_block(
     let rendering = RENDERING_CACHE.with(|c| c.get());
     if rendering.is_null() {
         return crate::interpreter::builtins::template::get_template_cache()?
-            .render_partial(&path, &data);
+            .render_component_body(&path, &data);
     }
     // SAFETY: set by `render_view` from a `&TemplateCache` that outlives the
     // render, cleared when it ends (`RenderingCache`), and read only on this
     // thread, inside that render.
-    unsafe { &*rendering }.render_partial(&path, &data)
+    unsafe { &*rendering }.render_component_body(&path, &data)
 }
 
 /// A component's compiled function and the arguments it is called with.
@@ -829,6 +857,7 @@ pub(crate) fn component_frame(
     let controller = crate::interpreter::builtins::template::current_controller_instance();
     let inherited = match controller {
         Some(controller) if entry.reads_data => {
+            soli_ctx::render_reads::note_request();
             crate::interpreter::builtins::template::inherit_controller_fields(
                 &mut map,
                 &controller.borrow(),
@@ -1057,7 +1086,20 @@ pub fn render_view(
     cache: &crate::template::TemplateCache,
     path: &std::path::Path,
 ) -> ViewRender {
-    render_on_vm(nodes, data, inherited, env, cache, path, None)
+    render_on_vm(nodes, data, inherited, env, cache, path, None, None)
+}
+
+/// [`render_view`] for a partial or a component, which `yields` that.
+pub fn render_included(
+    nodes: &Arc<Vec<TemplateNode>>,
+    data: &Value,
+    inherited: Option<&Rc<RefCell<Instance>>>,
+    env: &Rc<RefCell<crate::interpreter::environment::Environment>>,
+    cache: &crate::template::TemplateCache,
+    path: &std::path::Path,
+    yields: Yields,
+) -> ViewRender {
+    render_on_vm(nodes, data, inherited, env, cache, path, None, Some(yields))
 }
 
 /// [`render_view`] for a layout around `page`. It reads the names its view
@@ -1071,7 +1113,7 @@ pub fn render_layout(
     path: &std::path::Path,
     page: &mut String,
 ) -> ViewRender {
-    render_on_vm(nodes, data, None, env, cache, path, Some(page))
+    render_on_vm(nodes, data, None, env, cache, path, Some(page), None)
 }
 
 /// `nodes` compiled for this thread (once), or why it does not compile.
@@ -1082,6 +1124,22 @@ fn compiled_view(
     cache: &crate::template::TemplateCache,
 ) -> Result<Rc<VmTemplate>, String> {
     compiled_view_for(nodes, layout, None, path, cache)
+}
+
+/// The `@ivars` of `controller` that the template `nodes` names. `None` when
+/// it does not compile.
+pub(super) fn inherited_reads(
+    nodes: &Arc<Vec<TemplateNode>>,
+    path: &std::path::Path,
+    cache: &crate::template::TemplateCache,
+    controller: &Instance,
+) -> Option<Vec<(crate::interpreter::value::SoliStr, Value)>> {
+    // ignored: a view that does not compile says so when it renders
+    let compiled = compiled_view(nodes, false, path, cache).ok()?;
+    let named = compiled.plan.params.iter().filter_map(|name| {
+        inherited_field(controller, name).map(|value| (name.as_str().into(), value))
+    });
+    Some(named.collect())
 }
 
 /// The instance a component's view is rendered with: its data's `this`
@@ -1175,6 +1233,7 @@ fn compiled_view_for(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_on_vm(
     nodes: &Arc<Vec<TemplateNode>>,
     data: &Value,
@@ -1183,6 +1242,7 @@ fn render_on_vm(
     cache: &crate::template::TemplateCache,
     path: &std::path::Path,
     page: Option<&mut String>,
+    included: Option<Yields>,
 ) -> ViewRender {
     let layout = page.is_some();
     // A render does not suspend its request (`serve::coroutine`).
@@ -1252,6 +1312,9 @@ fn render_on_vm(
     };
     view_vm.vm.tree_walk_env = Some(env.clone());
     view_vm.vm.template_content_before = None;
+    view_vm.vm.template_yields = included.unwrap_or_default();
+    view_vm.vm.template_included = included.is_some();
+    let open_blocks = crate::template::content_store::depth();
     let mut page = page;
     view_vm.vm.template_page = page.as_mut().map(|page| std::mem::take(*page));
     let outcome = {
@@ -1270,6 +1333,9 @@ fn render_on_vm(
             crate::template::content_store::restore(before);
         }
     }
+    if outcome.is_err() {
+        crate::template::content_store::truncate(open_blocks);
+    }
     view_vm.put_back();
     match outcome {
         Ok(rendered) => ViewRender::Rendered(rendered),
@@ -1281,7 +1347,11 @@ fn render_on_vm(
 /// component's template).
 pub fn render_nodes_on_vm(nodes: &[TemplateNode], data: &Value) -> Result<String, String> {
     let compiled = VmTemplate::compile(nodes)?;
+    // The slots of its component blocks.
+    let _content_frame = crate::template::content_store::ensure_frame();
     let mut view_vm = ViewVm::take();
+    view_vm.vm.template_yields = Yields::View;
+    view_vm.vm.template_included = false;
     // The names a page resolves past its data (`t`, the view builtins, the
     // app's helpers): a worker's VM globals hold the app's functions but not
     // the template env, and a LiveView re-rendered on a worker read `t` as
@@ -1295,9 +1365,12 @@ pub fn render_nodes_on_vm(nodes: &[TemplateNode], data: &Value) -> Result<String
         false,
     );
     let rendered = match args {
-        Ok(args) => compiled
-            .run(&mut view_vm.vm, args)
-            .map_err(|e| e.to_string()),
+        Ok(args) => {
+            let _nested = crate::vm::ambient::nest_view(&mut view_vm.vm);
+            compiled
+                .run(&mut view_vm.vm, args)
+                .map_err(|e| e.to_string())
+        }
         Err(Unbound::Missing(name)) => Err(format!("Undefined variable: {name}")),
         Err(Unbound::Failed(message)) => Err(message),
     };

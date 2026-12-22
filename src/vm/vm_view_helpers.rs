@@ -71,6 +71,9 @@ impl ViewHelper {
                 .try_borrow()
                 .map_err(|_| format!("view helper '{}': its closure is in use", func.name))?;
             for (name, cell) in self.names.iter().zip(&self.closure.upvalues) {
+                if HELPER_REQUEST_NAMES.contains(&name.as_str()) {
+                    soli_ctx::render_reads::note_request();
+                }
                 let value = closure.get(name).unwrap_or(Value::Null);
                 *cell
                     .try_borrow_mut()

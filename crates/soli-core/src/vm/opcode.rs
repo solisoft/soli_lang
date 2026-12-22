@@ -406,14 +406,25 @@ pub enum Op {
     /// A `content_for` block: pops the captured body and the name and appends
     /// the body to that name's store. Pushes Null.
     TemplateContentFor,
-    /// `<%= yield %>` in a view, partial or component: pops the template's
-    /// `locals` and writes its `content` unescaped, or fails when it has none.
-    /// Pushes Null.
+    /// `<%= yield %>`: pops the template's `locals`. In a layout, writes the
+    /// page; in a component rendered with a block, the block's body, as is.
+    /// Elsewhere writes the `content` the template was passed, escaped, or
+    /// nothing in a partial or component that was passed none, and fails in a
+    /// view. Pushes Null.
     TemplateYield,
-    /// `<%= yield "name" %>` there: pops the name and writes that
-    /// `content_for` slot, or fails when nothing was captured for it. Pushes
+    /// `<%= yield "name" %>`: pops the name and writes that `content_for`
+    /// slot, nothing when it was not filled (a failure in a view). Pushes
     /// Null.
     TemplateYieldNamed,
+    /// A component block starts: the names its body captures are its own
+    /// slots (`content_store`). Pushes Null.
+    TemplateSlotsStart,
+    /// The component block's render is over, its slots go. Pushes Null.
+    TemplateSlotsEnd,
+    /// A jump leaves `n` captures and `m` component blocks unfinished: what
+    /// they captured is dropped and the page set aside resumes. Pushes
+    /// nothing.
+    TemplateUnwind(u16, u16),
 
     // --- Super-instructions (optimized compound ops) ---
     /// Increment a local integer by 1: local[slot] += 1

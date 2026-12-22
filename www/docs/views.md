@@ -1204,7 +1204,7 @@ Resolution rules:
 
 Data works exactly like partials: values are exposed as bare variables. Use `locals["key"]` only when the key collides with a builtin or reserved word. Components also inherit the controller's `@instance` variables (see [Inherited instance variables](#inherited-instance-variables)).
 
-The function-call form passes only a data hash — it has no captured body, so a `<%= yield %>` inside the component needs an explicit `"content"` (or `"body"`) key. To pass block content into the default slot, use the [block form](#block-syntax-and-slots).
+The function-call form passes only a data hash — it has no captured body, so a `<%= yield %>` inside the component writes the `"content"` key, escaped like any `<%= %>`, and nothing when the hash has none. It never writes the controller's `@content`. To pass markup into the default slot, use the [block form](#block-syntax-and-slots). A partial's `<%= yield %>` follows the same rules.
 
 ### Component files
 
@@ -1295,7 +1295,9 @@ variable that happens to be called `component`
 <%- end %>
 ```
 
-Inside the component template, use `<%= content %>` or `<%= yield %>` for the default slot:
+Inside the component template, use `<%= yield %>` for the default slot. The body is markup
+already, so `yield` writes it as it is; as a variable it is `content`, which you write with
+`<%- content %>`:
 
 ```erb
 <div class="card">
@@ -1336,11 +1338,18 @@ Either form feeds the same named `yield` in the component template:
 ```erb
 <div class="card">
   <header><%= yield "header" %></header>
-  <div class="body"><%= content %></div>
+  <div class="body"><%= yield %></div>
 </div>
 ```
 
-Named slots are great for things like headers, footers, or sidebars within a component.
+A named slot belongs to the component whose block fills it: the next component on the page
+does not see it. A slot the block left out is empty, and `content_for?("header")` says
+whether it was filled. What a block captures and its component does not `yield` goes on to
+the page, so a `content_for "head"` inside a component body still reaches the layout.
+
+Blocks nest freely: a component inside `form_with`, `content_for` or another component's
+slot, in a view, a partial or a layout. `next` or `break` inside a component block drops
+that component and goes on with the loop around it.
 
 ### Rendering a collection
 
@@ -1402,6 +1411,15 @@ not part of the key: a relation (`plan.features`) queries the database, and the 
 table keeps the features it was rendered with until `cache_ttl` runs out. Pass the related
 data in the hash when it should count. Data the key cannot be derived from, such as a
 query not run yet (`Plan.where(...)`), renders the component uncached.
+
+A derived key also follows the controller's `@ivars` the component reads. Every key, derived
+or named, includes the tenant.
+A component that reads the visitor's request (the session, a cookie, `req`, `params`, a
+slot of the page) is not kept, and neither is one where a partial or component it includes
+reads an `@ivar` or a prop it was not given: pass what it needs in the hash.
+
+A named key (`"cache": "site-footer"`) says that the HTML is the same for everybody: put in
+the name whatever makes it differ (`"cart-#{current_user.id}"`).
 
 Every key, derived or named, includes the active locale: a component that calls `t()`
 is kept once per language.

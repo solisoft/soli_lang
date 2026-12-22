@@ -996,6 +996,7 @@ pub fn set_current_session_id(session_id: Option<String>) {
 
 /// Get the current session ID for this request.
 pub fn get_current_session_id() -> Option<String> {
+    soli_ctx::render_reads::note_request();
     CURRENT_SESSION_ID.with(|id| id.borrow().clone())
 }
 

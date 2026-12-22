@@ -297,6 +297,11 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::TemplatePartial => out.push_str("TEMPLATE_PARTIAL"),
         Op::TemplateContentFor => out.push_str("TEMPLATE_CONTENT_FOR"),
         Op::TemplateYield => out.push_str("TEMPLATE_YIELD"),
+        Op::TemplateSlotsStart => out.push_str("TEMPLATE_SLOTS_START"),
+        Op::TemplateSlotsEnd => out.push_str("TEMPLATE_SLOTS_END"),
+        Op::TemplateUnwind(captures, slots) => {
+            out.push_str(&format!("TEMPLATE_UNWIND {:>5} {:>5}", captures, slots))
+        }
         Op::TemplateYieldNamed => out.push_str("TEMPLATE_YIELD_NAMED"),
         Op::TemplateWriteConst(idx) => {
             let text = constant_string(chunk, *idx);

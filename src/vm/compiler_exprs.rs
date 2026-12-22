@@ -787,6 +787,8 @@ impl Compiler {
                 ("__tpl_content_for", 2) => Some(Op::TemplateContentFor),
                 ("__tpl_yield", 1) => Some(Op::TemplateYield),
                 ("__tpl_yield_named", 1) => Some(Op::TemplateYieldNamed),
+                ("__tpl_slots_start", 0) => Some(Op::TemplateSlotsStart),
+                ("__tpl_slots_end", 0) => Some(Op::TemplateSlotsEnd),
                 _ => None,
             };
             if let Some(op) = template_op {
@@ -800,6 +802,14 @@ impl Compiler {
                         }
                     }
                     self.emit(op, line);
+                    match op {
+                        Op::TemplateCaptureStart => self.template_open.push(false),
+                        Op::TemplateSlotsStart => self.template_open.push(true),
+                        Op::TemplateCaptureEnd | Op::TemplateSlotsEnd => {
+                            self.template_open.pop();
+                        }
+                        _ => {}
+                    }
                     return Ok(());
                 }
             }

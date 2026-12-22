@@ -52,6 +52,7 @@ pub fn clear_current_request_host() {
 }
 
 fn get_current_request_host() -> Option<(String, String)> {
+    soli_ctx::render_reads::note_request();
     CURRENT_REQUEST_HOST.with(|c| c.borrow().clone())
 }
 

@@ -194,6 +194,11 @@ pub struct Compiler {
     /// inside a lambda nested in a `try` correctly sees an empty stack rather
     /// than the enclosing function's `finally`.
     pub try_stack: Vec<TryFrame>,
+    /// The captures (`false`) and component blocks (`true`) of a compiled
+    /// view open at the current emit point, outermost first. A `next`,
+    /// `break` or `return` that leaves some of them drops what they captured
+    /// (`emit_template_unwind`).
+    pub(super) template_open: Vec<bool>,
     /// First of three function-local slots for actions, error and failed flag.
     pub(super) defer_slot: Option<u16>,
     /// Globals this *program* declares, as opposed to ones that merely exist.
@@ -310,6 +315,8 @@ pub struct LoopContext {
     /// `try_stack.len()` on entry. Anything above this is a `try` the loop
     /// encloses, which `break`/`next` unwind on their way out.
     pub try_base: usize,
+    /// `template_open.len()` on entry, for the same purpose.
+    pub template_base: usize,
     /// Jumps emitted by `next`, patched to the loop's continue point.
     pub continue_patches: Vec<usize>,
     /// `locals.len()` at the point a `next` should unwind *to*.
@@ -349,6 +356,7 @@ impl Compiler {
             def_scope: None,
             stack_height: 0,
             defer_slot: None,
+            template_open: Vec::new(),
             try_stack: Vec::new(),
             program_globals: Rc::new(RefCell::new(HashSet::new())),
             program_variables: Rc::new(RefCell::new(HashSet::new())),
@@ -1386,6 +1394,7 @@ impl Compiler {
             locals_base: self.locals.len(),
             has_iterator,
             try_base: self.try_stack.len(),
+            template_base: self.template_open.len(),
             continue_patches: Vec::new(),
             // Overwritten by `for` once its loop variable is declared.
             continue_locals_base: self.locals.len(),
@@ -1416,10 +1425,12 @@ impl Compiler {
         let Some(ctx) = self.loop_context.as_ref() else {
             return false;
         };
-        let (base, try_base) = (ctx.continue_locals_base, ctx.try_base);
+        let (base, try_base, template_base) =
+            (ctx.continue_locals_base, ctx.try_base, ctx.template_base);
         if self.unwind_trys_to(try_base, line).is_err() {
             return false;
         }
+        self.emit_template_unwind(template_base, line);
 
         for idx in (base..self.locals.len()).rev() {
             if self.locals[idx].is_captured {
@@ -1465,6 +1476,7 @@ impl Compiler {
         if self.emit_return_finallys(line).is_err() {
             return false;
         }
+        self.emit_template_unwind(0, line);
         self.emit(Op::Return, line);
         true
     }
@@ -1507,8 +1519,29 @@ impl Compiler {
         if self.emit_return_finallys(line).is_err() {
             return false;
         }
+        self.emit_template_unwind(0, line);
         self.emit(Op::Return, line);
         true
+    }
+
+    /// Leave the captures and component blocks a jump goes past, down to
+    /// `base` of them. `template_open` stays: the code after the jump is still
+    /// inside them. Without it a `next` in a component block left the page in
+    /// hand on the captures stack, and what had been rendered so far was lost.
+    pub(super) fn emit_template_unwind(&mut self, base: usize, line: usize) {
+        let left = &self.template_open[base.min(self.template_open.len())..];
+        if left.is_empty() {
+            return;
+        }
+        let slots = left.iter().filter(|component| **component).count();
+        let captures = left.len() - slots;
+        // The parser nests 64 blocks at most.
+        match (u16::try_from(captures), u16::try_from(slots)) {
+            (Ok(captures), Ok(slots)) => {
+                self.emit(Op::TemplateUnwind(captures, slots), line);
+            }
+            _ => self.proto.chunk.exceeds("65535 nested blocks"),
+        }
     }
 
     /// The value of a `return` that gives none: `nil`, but in a constructor
@@ -1601,11 +1634,12 @@ impl Compiler {
         let Some(ctx) = self.loop_context.as_ref() else {
             return false;
         };
-        let (locals_base, has_iterator, try_base) =
-            (ctx.locals_base, ctx.has_iterator, ctx.try_base);
+        let (locals_base, has_iterator) = (ctx.locals_base, ctx.has_iterator);
+        let (try_base, template_base) = (ctx.try_base, ctx.template_base);
         if self.unwind_trys_to(try_base, line).is_err() {
             return false;
         }
+        self.emit_template_unwind(template_base, line);
 
         for idx in (locals_base..self.locals.len()).rev() {
             if self.locals[idx].is_captured {
@@ -1843,6 +1877,8 @@ fn stack_effect(op: Op) -> i32 {
         TemplatePartial => -1,
         TemplateContentFor => -1,
         TemplateYield | TemplateYieldNamed => 0,
+        TemplateSlotsStart | TemplateSlotsEnd => 1,
+        TemplateUnwind(..) => 0,
         // Peephole super-instructions, and the `Hash*Const` family, which the
         // compiler emits itself (`h["k"]`, `h["k"] = v`, `h.get("k")`,
         // `h.set("k", v)`) so the gate reads those values.
@@ -4606,6 +4642,12 @@ mod stack_effect_tests {
             (&[GetLocal(KEYS)], TemplateIter),
             (&[], TemplateCaptureStart),
             (&[TemplateCaptureStart, Pop], TemplateCaptureEnd),
+            (&[], TemplateSlotsStart),
+            (&[TemplateSlotsStart, Pop], TemplateSlotsEnd),
+            (
+                &[TemplateSlotsStart, Pop, TemplateCaptureStart, Pop],
+                TemplateUnwind(1, 1),
+            ),
         ];
 
         let mut wrong = Vec::new();

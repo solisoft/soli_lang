@@ -133,8 +133,17 @@ pub enum FrameReturn {
     /// instance (`Vm::push_field_defaults`), run before its constructor
     /// starts, or once the instance is the call's value.
     Discard,
-    /// Discard the result and count a completed component render.
+    /// Drops it: a component block's template, whose `yield` writes the
+    /// block's body and not the page of the layout it may be in.
+    Component,
+    /// `Component`, and counts a completed component render.
     TimedComponent,
+}
+
+impl FrameReturn {
+    fn is_component(self) -> bool {
+        matches!(self, FrameReturn::Component | FrameReturn::TimedComponent)
+    }
 }
 
 /// Whether a positional call of `argc` arguments binds `proto` without an
@@ -294,10 +303,17 @@ pub struct Vm {
     /// The page a compiled layout's `yield` writes; `None` in a view, a
     /// partial or a component.
     pub template_page: Option<String>,
+    /// What `yield` writes in the template this VM was given, when that is
+    /// not a layout. A component entered as a frame of the render
+    /// (`FrameReturn::Component`) yields its block's body instead.
+    pub template_yields: crate::template::vm_template::Yields,
+    /// Whether that template is a partial or a component, where a slot
+    /// nobody filled is empty, rather than a view, where it is a mistake.
+    pub template_included: bool,
     /// The `content_for` store as it was before this render first appended to
     /// it (`Op::TemplateContentFor`): what a failed render puts back. Taken
     /// only then, so a render with no `content_for` copies nothing.
-    pub template_content_before: Option<Option<std::collections::HashMap<String, String>>>,
+    pub template_content_before: Option<crate::template::content_store::Saved>,
     /// The scope of the view being rendered on this VM (its data and what
     /// it is given): `defined("title")` / `const_get` in a view answer from
     /// it before the globals.
@@ -918,6 +934,8 @@ impl Vm {
             template_captures: Vec::new(),
             component_starts: Vec::new(),
             template_page: None,
+            template_yields: Default::default(),
+            template_included: false,
             template_content_before: None,
             tree_walk_env: None,
             template_names: None,
@@ -2402,7 +2420,9 @@ impl Vm {
                     if on_return != FrameReturn::Value {
                         if matches!(
                             on_return,
-                            FrameReturn::Discard | FrameReturn::TimedComponent
+                            FrameReturn::Discard
+                                | FrameReturn::Component
+                                | FrameReturn::TimedComponent
                         ) {
                             if on_return == FrameReturn::TimedComponent {
                                 self.finish_component(depth_after);
@@ -4381,7 +4401,9 @@ impl Vm {
                         // The value goes nowhere. At the edge of a nested run
                         // the run's value is what the frame found beneath it:
                         // the instance whose field defaults it ran.
-                        FrameReturn::Discard | FrameReturn::TimedComponent => {
+                        FrameReturn::Discard
+                        | FrameReturn::Component
+                        | FrameReturn::TimedComponent => {
                             if frame.on_return == FrameReturn::TimedComponent {
                                 self.finish_component(depth);
                             }
@@ -6513,7 +6535,22 @@ impl Vm {
                     let captured = std::mem::replace(&mut self.template_out, page);
                     self.stack.push(Value::String(captured.into()));
                 }
+                Op::TemplateSlotsStart => {
+                    crate::template::content_store::open_block();
+                    self.stack.push(Value::Null);
+                }
+                Op::TemplateSlotsEnd => {
+                    crate::template::content_store::close_block();
+                    self.stack.push(Value::Null);
+                }
+                Op::TemplateUnwind(captures, blocks) => {
+                    for _ in 0..captures {
+                        self.template_out = self.template_captures.pop().unwrap_or_default();
+                    }
+                    crate::template::content_store::abandon_blocks(usize::from(blocks));
+                }
                 Op::TemplateComponent => {
+                    crate::template::content_store::enter_component();
                     let content = self.stack.pop().unwrap();
                     let props = self.stack.pop().unwrap();
                     let name = self.stack.pop().unwrap();
@@ -6543,16 +6580,19 @@ impl Vm {
                             self.time_component(start);
                             FrameReturn::TimedComponent
                         } else {
-                            FrameReturn::Discard
+                            FrameReturn::Component
                         };
                         self.frames.push(frame);
                         self.debug_entered();
                         continue;
                     }
-                    let html = crate::template::vm_template::render_component_block(
-                        &name, &props, content,
-                    )
-                    .map_err(|e| RuntimeError::new(e, span))?;
+                    let html = self
+                        .call_out(|| {
+                            crate::template::vm_template::render_component_block(
+                                &name, &props, content,
+                            )
+                        })
+                        .map_err(|e| RuntimeError::new(e, span))?;
                     self.template_out.push_str(&html);
                     crate::template::renderer::recycle_include_page(html);
                     self.stack.push(Value::Null);
@@ -6572,35 +6612,41 @@ impl Vm {
                     crate::template::renderer::recycle_include_page(html);
                     self.stack.push(Value::Null);
                 }
-                // The renderer's `YieldMode`: the page in a layout, else the
-                // default slot.
+                // The body of its block in a component, the page in a layout,
+                // else the `content` the template was passed. Only the first
+                // two are markup a template rendered: the last is a value,
+                // escaped as `<%= content %>` escapes it.
                 Op::TemplateYield => {
+                    use crate::template::vm_template::Yields;
                     let locals = self.stack.pop().unwrap();
-                    let slot = match &locals {
-                        _ if self.template_page.is_some() => None,
-                        Value::Hash(h) => h
-                            .borrow()
-                            .get(&crate::interpreter::value::HashKey::String(
-                                "content".into(),
-                            ))
-                            .cloned(),
+                    let yields = match self.frames.last() {
+                        Some(frame) if frame.on_return.is_component() => Yields::Body,
+                        _ => self.template_yields,
+                    };
+                    if let (Some(page), true) = (&self.template_page, yields != Yields::Body) {
+                        self.template_out.push_str(page);
+                        self.stack.push(Value::Null);
+                        continue;
+                    }
+                    let content = match &locals {
+                        Value::Hash(h) => h.borrow().get(&StrKey("content")).cloned(),
                         _ => None,
                     };
-                    match slot {
-                        Some(content) => crate::template::renderer::write_value_to_output(
-                            &content,
-                            false,
-                            &mut self.template_out,
-                        ),
-                        None => match &self.template_page {
-                            Some(page) => self.template_out.push_str(page),
-                            None => {
-                                return Err(RuntimeError::new(
-                                    "yield encountered outside of layout context",
-                                    self.current_span(),
-                                ))
-                            }
-                        },
+                    match (yields, content) {
+                        (Yields::Nothing, _) | (Yields::Body, None) => {}
+                        (Yields::View, None) => {
+                            return Err(RuntimeError::new(
+                                "yield encountered outside of layout context",
+                                self.current_span(),
+                            ))
+                        }
+                        (Yields::View | Yields::Body, Some(content)) => {
+                            crate::template::renderer::write_value_to_output(
+                                &content,
+                                yields != Yields::Body,
+                                &mut self.template_out,
+                            )
+                        }
                     }
                     self.stack.push(Value::Null);
                 }
@@ -6610,9 +6656,16 @@ impl Vm {
                         Value::String(n) => crate::template::content_store::get(n),
                         _ => None,
                     };
+                    let is_view = self.template_page.is_none()
+                        && !self.template_included
+                        && !self
+                            .frames
+                            .last()
+                            .is_some_and(|frame| frame.on_return.is_component());
                     match captured {
                         Some(html) => self.template_out.push_str(&html),
-                        None if self.template_page.is_some() => {}
+                        // A slot nobody filled is empty.
+                        None if !is_view => {}
                         None => {
                             return Err(RuntimeError::new(
                                 "yield encountered outside of layout context",

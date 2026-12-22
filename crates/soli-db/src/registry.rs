@@ -495,6 +495,7 @@ pub fn active_spec() -> Result<ConnectionSpec, String> {
 /// per tenant resolves to the current tenant's (see [`super::tenancy`]), and
 /// fails when no tenant is chosen.
 pub fn with_active_spec<R>(f: impl FnOnce(&ConnectionSpec) -> R) -> Result<R, String> {
+    soli_ctx::render_reads::note_outside();
     let reg = registry();
     // The thread-local borrow ends before `f` runs, so `f` may itself switch
     // connections with `with_connection`.
@@ -516,6 +517,7 @@ pub fn with_active_spec<R>(f: impl FnOnce(&ConnectionSpec) -> R) -> Result<R, St
 /// [`with_active_spec`] without resolving a tenant template: the connection
 /// as `database.toml` declares it, `{tenant}` and all.
 pub fn with_template_spec<R>(f: impl FnOnce(&ConnectionSpec) -> R) -> Result<R, String> {
+    soli_ctx::render_reads::note_outside();
     let reg = registry();
     let spec = ACTIVE.with(|c| reg.resolve(c.borrow().as_deref()))?;
     Ok(f(spec))
