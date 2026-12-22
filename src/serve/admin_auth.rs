@@ -8,6 +8,10 @@
 //! `SOLI_ADMIN_PASSWORD` / `SOLI_ADMIN_TOKEN` unlock every page, so an operator
 //! configures one set instead of one per page. With nothing configured the page
 //! answers 404, so production does not advertise that it exists.
+//!
+//! `/__soli/mobile` asks for more in production: it takes uploads and serves
+//! install links nobody signs in for, so only its own `SOLI_MOBILE_*` turn it
+//! on. The shared set opens it once it is on.
 
 use base64::Engine;
 use hyper::{header::HeaderMap, Response, StatusCode};
@@ -42,10 +46,26 @@ fn env_nonempty(name: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Pages the shared `SOLI_ADMIN_*` open but do not turn on in production.
+fn needs_its_own_credentials(prefix: &str) -> bool {
+    prefix == "MOBILE"
+}
+
 /// `SOLI_<prefix>_*` plus the shared `SOLI_ADMIN_*`.
-fn configured(prefix: &str) -> Credentials {
+fn configured(prefix: &str, dev_mode: bool) -> Credentials {
+    configured_from(prefix, dev_mode, env_nonempty)
+}
+
+fn configured_from(
+    prefix: &str,
+    dev_mode: bool,
+    env_nonempty: impl Fn(&str) -> Option<String>,
+) -> Credentials {
     let mut creds = Credentials::default();
     for scope in [prefix, "ADMIN"] {
+        if scope == "ADMIN" && !dev_mode && needs_its_own_credentials(prefix) && creds.is_empty() {
+            break;
+        }
         if let (Some(user), Some(password)) = (
             env_nonempty(&format!("SOLI_{scope}_USER")),
             env_nonempty(&format!("SOLI_{scope}_PASSWORD")),
@@ -75,9 +95,10 @@ fn parse_bearer(headers: &HeaderMap) -> Option<String> {
     raw.strip_prefix("Bearer ").map(|s| s.trim().to_string())
 }
 
-/// Is any credential set for the page (its own or the shared `SOLI_ADMIN_*`)?
-pub(super) fn is_configured(prefix: &str) -> bool {
-    !configured(prefix).is_empty()
+/// Does the page exist here: under `--dev`, or in production with the
+/// credentials that turn it on?
+pub(super) fn is_on(prefix: &str, dev_mode: bool) -> bool {
+    dev_mode || !configured(prefix, dev_mode).is_empty()
 }
 
 /// Decide a request to the page whose variables are `SOLI_<prefix>_*`.
@@ -96,7 +117,7 @@ pub(super) fn authorize(
     let dev_local = dev_mode
         && super::dev_routes::is_trusted_dev_peer(peer_ip)
         && super::dev_routes::is_local_dev_host_header(headers);
-    let creds = configured(prefix);
+    let creds = configured(prefix, dev_mode);
     // Guessing is bounded per address: past the limit, that address is
     // answered as if nothing matched until the window passes.
     if !dev_local && failures::locked_out(peer_ip) {
@@ -472,11 +493,40 @@ mod tests {
 
     #[test]
     fn a_page_is_configured_by_its_own_variables() {
-        assert!(!is_configured("AUTHTESTNONE"));
-        assert!(with_token("AUTHTESTSET", || is_configured("AUTHTESTSET")));
+        assert!(!is_on("AUTHTESTNONE", false));
+        assert!(is_on("AUTHTESTNONE", true));
+        assert!(with_token("AUTHTESTSET", || is_on("AUTHTESTSET", false)));
         assert!(Credentials::default().is_empty());
         assert!(!token("t").is_empty());
         assert!(!basic("u", "p").is_empty());
+    }
+
+    /// Credentials set to read the errors also opened an upload endpoint and
+    /// the public install links.
+    #[test]
+    fn the_shared_credentials_open_the_mobile_page_but_do_not_turn_it_on() {
+        let creds = |page: &str, dev_mode: bool, set: &[&str]| {
+            configured_from(page, dev_mode, |name| {
+                set.contains(&name).then(|| name.to_lowercase())
+            })
+        };
+        let shared = ["SOLI_ADMIN_USER", "SOLI_ADMIN_PASSWORD", "SOLI_ADMIN_TOKEN"];
+        assert!(creds("MOBILE", false, &shared).is_empty());
+        // `--dev` and every other page: as before.
+        assert_eq!(creds("MOBILE", true, &shared).tokens.len(), 1);
+        assert_eq!(creds("ERRORS", false, &shared).tokens.len(), 1);
+        // Half a Basic pair is no credential.
+        let half = ["SOLI_MOBILE_USER", "SOLI_ADMIN_TOKEN"];
+        assert!(creds("MOBILE", false, &half).is_empty());
+
+        for own in [
+            &["SOLI_MOBILE_TOKEN"][..],
+            &["SOLI_MOBILE_USER", "SOLI_MOBILE_PASSWORD"],
+        ] {
+            let on = creds("MOBILE", false, &[own, &shared[..]].concat());
+            assert!(on.tokens.contains(&"soli_admin_token".to_string()));
+            assert_eq!(on.basic.len() + on.tokens.len(), 3);
+        }
     }
 
     #[test]
@@ -559,7 +609,7 @@ mod tests {
             std::env::set_var("SOLI_AUTHTESTPAGE_TOKEN", "page-token");
             std::env::set_var("SOLI_AUTHTESTPAGE_USER", "u");
         }
-        let creds = configured("AUTHTESTPAGE");
+        let creds = configured("AUTHTESTPAGE", false);
         assert!(creds.tokens.contains(&"page-token".to_string()));
         // A user without a password is not a pair.
         assert!(!creds.basic.iter().any(|(u, _)| u == "u"));

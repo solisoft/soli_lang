@@ -181,6 +181,10 @@ pub(crate) fn render(
     let mut nav = String::new();
     let mut added_dev_heading = false;
     for item in SECTIONS {
+        // Off, the page answers 404: no link to it.
+        if item == Section::Mobile && !super::admin_auth::is_on("MOBILE", dev_mode) {
+            continue;
+        }
         if item.dev_only() {
             if !dev_mode {
                 continue;

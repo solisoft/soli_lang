@@ -4,9 +4,9 @@
 //! builds with QR codes, and each build gets a public-by-secret install link a
 //! phone can open without signing in.
 //!
-//! * The page and the upload are behind [`admin_auth`] (`SOLI_MOBILE_*`, or the
-//!   shared `SOLI_ADMIN_*`), and answer 404 when nothing is configured, so the
-//!   page is off in production unless an environment turns it on.
+//! * The page and the upload are behind [`admin_auth`], and answer 404 in
+//!   production unless `SOLI_MOBILE_*` credentials turn them on. The shared
+//!   `SOLI_ADMIN_*` open the page once it is on; alone they do not.
 //! * An upload is streamed to disk with a hard cap. It never reaches a worker,
 //!   whose buffered body path stops at 8 MiB, which is why [`dispatch`] owns
 //!   the request the way `dev_routes::dispatch` does.
@@ -110,11 +110,11 @@ fn public_install_on() -> bool {
     env_nonempty("SOLI_MOBILE_PUBLIC_INSTALL").as_deref() != Some("0")
 }
 
-/// Install links answer only where the page could exist: in `--dev`, or with
-/// a credential configured. A build left on disk after the credentials are
+/// Install links answer only where the page exists: in `--dev`, or with its
+/// own credentials configured. A build left on disk after the credentials are
 /// removed is not served.
 fn install_links_on(dev_mode: bool) -> bool {
-    public_install_on() && (dev_mode || admin_auth::is_configured("MOBILE"))
+    public_install_on() && admin_auth::is_on("MOBILE", dev_mode)
 }
 
 fn valid_id(id: &str) -> bool {

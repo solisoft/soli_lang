@@ -128,8 +128,8 @@ pub fn publish(opts: &PublishOptions<'_>) -> Result<Published, String> {
         ),
         401 => Err("401: the server refused SOLI_MOBILE_TOKEN".to_string()),
         404 => Err(format!(
-            "404: {} is not enabled there. Set SOLI_MOBILE_TOKEN (or SOLI_ADMIN_TOKEN) on the \
-             server, or run it with --dev",
+            "404: {} is not enabled there. Set SOLI_MOBILE_TOKEN on the server \
+             (SOLI_ADMIN_TOKEN alone does not enable it), or run it with --dev",
             upload_url(opts.url)
         )),
         413 => Err(format!("413: {}", field("error"))),
