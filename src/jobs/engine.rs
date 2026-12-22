@@ -38,21 +38,97 @@ pub fn set_capacity(slots: usize) {
     idle_slots().store(slots, Ordering::SeqCst);
 }
 
-/// Mark a job as started on this process (pool worker calls this).
-pub fn mark_started(job: &JobDoc) {
+/// A claimed job this process answers for: it occupies a worker slot, and the
+/// poller renews its lease. Dropping it gives both up, on every way out — the
+/// job ran, the pool refused it, its thread panicked or never came up.
+///
+/// Taken when the job is *dispatched*, not when a worker picks it up. The pool
+/// takes seconds to load the application, and a job waiting for it used to
+/// count as nothing: each poll found every slot free and claimed as many more,
+/// none of whose leases was renewed, so another process ran them too (#1381).
+#[derive(Debug)]
+pub struct HeldJob(Held);
+
+/// Hold `job` until the returned guard drops.
+pub fn hold(job: &JobDoc) -> HeldJob {
     idle_slots().fetch_sub(1, Ordering::SeqCst);
-    if let Ok(mut list) = in_flight().lock() {
-        let token = job.locked_by.clone().unwrap_or_default();
-        list.push((job.key.clone(), token));
+    let held = (job.key.clone(), job.locked_by.clone().unwrap_or_default());
+    held_jobs().push(held.clone());
+    HeldJob(held)
+}
+
+impl Drop for HeldJob {
+    fn drop(&mut self) {
+        let mut list = held_jobs();
+        // By token too: this process may have taken the job back from itself.
+        if let Some(at) = list.iter().position(|held| *held == self.0) {
+            list.swap_remove(at);
+        }
+        idle_slots().fetch_add(1, Ordering::SeqCst);
     }
 }
 
-/// Mark a job as finished on this process (pool worker calls this).
-pub fn mark_finished(job_id: &str) {
-    idle_slots().fetch_add(1, Ordering::SeqCst);
-    if let Ok(mut list) = in_flight().lock() {
-        list.retain(|(id, _)| id != job_id);
+fn held_jobs() -> std::sync::MutexGuard<'static, Vec<Held>> {
+    in_flight().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether `job` is still this process's to run, asked when a worker takes it
+/// off the pool's queue. Free while the lease its claim wrote lasts. After
+/// that the renewals should have kept it, but a process that was frozen, or cut
+/// from its database, renewed nothing: the lease is taken again, or found gone.
+pub fn still_held(job: &JobDoc) -> bool {
+    let now = super::now_iso();
+    if job
+        .locked_until
+        .as_deref()
+        .is_some_and(|until| until > now.as_str())
+    {
+        return true;
     }
+    let token = job.locked_by.as_deref().unwrap_or_default();
+    match store::renew_lease(&job.key, token, super::config().lease_secs) {
+        Ok(true) => true,
+        Ok(false) => {
+            eprintln!(
+                "[jobs] {} ({}) waited past its lease and another worker took it; not run here",
+                job.handler, job.key
+            );
+            false
+        }
+        Err(e) => {
+            eprintln!(
+                "[jobs] {} ({}) waited past its lease, which could not be checked; \
+                 not run here: {e}",
+                job.handler, job.key
+            );
+            false
+        }
+    }
+}
+
+/// Outcomes being written to the store.
+static RECORDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Marks an outcome as being recorded until it drops: a job gives up its slot
+/// before its outcome is written, and a process that stops in between would
+/// leave the job to be run again.
+#[derive(Debug)]
+pub struct Recording(());
+
+pub fn recording() -> Recording {
+    RECORDING.fetch_add(1, Ordering::SeqCst);
+    Recording(())
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        RECORDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How many jobs this process has claimed and not yet recorded the outcome of.
+pub fn unfinished() -> usize {
+    held_jobs().len() + RECORDING.load(Ordering::SeqCst)
 }
 
 /// Report the outcome of a job that ran on the pool. `error` is `None` on
@@ -765,9 +841,8 @@ fn dispatch_due() -> Result<(), String> {
             // re-claimed the in-flight job through the expired-lease branch and
             // ran `perform` a second time, concurrently.
             //
-            // Its own thread, bracketed by `mark_started`/`mark_finished`, keeps
-            // the slot accounting honest (so the next tick does not over-claim)
-            // and puts the job on the in-flight list that `renew_leases` walks.
+            // Its own thread, which holds the job (`hold`): the next tick does
+            // not over-claim, and `renew_leases` keeps its lease.
             spawn_webhook_delivery(job);
             continue;
         }
@@ -802,7 +877,7 @@ fn may_run(job: &JobDoc) -> bool {
 /// Deliver one webhook off the poller thread. Holds a worker slot for its
 /// duration and stays on the in-flight list so its lease keeps being renewed.
 fn spawn_webhook_delivery(job: JobDoc) {
-    mark_started(&job);
+    let held = hold(&job);
     // `job` moves into the closure, and a failed `spawn` drops it with the
     // closure — so keep a copy for the failure path below.
     let unspawned = job.clone();
@@ -813,16 +888,12 @@ fn spawn_webhook_delivery(job: JobDoc) {
             crate::serve::tenant::bind_current(tenant);
             let error = deliver_webhook(&job).err();
             report_outcome(&job, error.as_deref());
-            mark_finished(&job.key);
+            drop(held);
         });
     if let Err(e) = spawned {
         // Could not spawn: undo the claim so the job is retried rather than
-        // stranded in `running`. `mark_finished` is what does the undoing —
-        // returning the slot alone would leave the id on the in-flight list,
-        // where `renew_leases` extends its lease forever and nothing ever
-        // reclaims it.
+        // stranded in `running`. The closure went, and `held` with it.
         eprintln!("[jobs] could not spawn webhook thread: {e}");
-        mark_finished(&unspawned.key);
         if let Err(e) = release(&unspawned) {
             eprintln!("[jobs] failed to release {}: {e}", unspawned.key);
         }
@@ -1054,11 +1125,12 @@ mod tests {
         assert_eq!(RUNS.load(Ordering::SeqCst), 1);
     }
 
+    /// A slot is taken from the dispatch on, not from the start of the run, and
+    /// a job claimed twice here (its first lease ran out) is two entries: the
+    /// end of one leaves the other's lease renewed.
     #[test]
-    fn capacity_tracks_started_and_finished_jobs() {
-        set_capacity(2);
-        assert_eq!(idle_slots().load(Ordering::SeqCst), 2);
-        let job = |key: &str| {
+    fn a_job_holds_its_slot_and_its_lease_until_the_guard_drops() {
+        let claimed = |key: &str, token: &str| {
             let mut job = JobDoc::new(
                 "J",
                 serde_json::json!({}),
@@ -1066,19 +1138,26 @@ mod tests {
                 super::super::now_iso(),
             );
             job.key = key.to_string();
+            job.locked_by = Some(token.to_string());
             job
         };
-        mark_started(&job("a"));
-        assert_eq!(idle_slots().load(Ordering::SeqCst), 1);
-        mark_started(&job("b"));
-        assert_eq!(idle_slots().load(Ordering::SeqCst), 0);
+        let idle = || idle_slots().load(Ordering::SeqCst);
+        set_capacity(2);
+        let first = hold(&claimed("a", "one"));
+        assert_eq!(idle(), 1);
+        let second = hold(&claimed("a", "two"));
+        assert_eq!(idle(), 0);
         // A full pool claims nothing — that's what keeps leases off queued work.
         assert!(dispatch_due().is_ok());
-        mark_finished("a");
-        assert_eq!(idle_slots().load(Ordering::SeqCst), 1);
-        mark_finished("b");
-        assert_eq!(idle_slots().load(Ordering::SeqCst), 2);
-        assert!(in_flight().lock().unwrap().is_empty());
+        drop(first);
+        assert_eq!(idle(), 1);
+        assert_eq!(*held_jobs(), [("a".to_string(), "two".to_string())]);
+        let outcome = recording();
+        drop(second);
+        assert_eq!(idle(), 2);
+        assert_eq!(unfinished(), 1, "its outcome is not written yet");
+        drop(outcome);
+        assert_eq!(unfinished(), 0);
     }
 
     #[test]

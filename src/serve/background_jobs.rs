@@ -40,6 +40,9 @@ struct BackgroundJob {
     /// `None` for legacy fire-and-forget hand-offs, which have no row to
     /// update and therefore no retry.
     record: Option<crate::jobs::JobDoc>,
+    /// The slot and the lease of that row, from the hand-off to the end of
+    /// the run, or to wherever this value is dropped.
+    held: Option<crate::jobs::engine::HeldJob>,
     /// The tenant to run under: the row's, or the one the hand-off was made
     /// under.
     tenant: Option<crate::db::tenancy::Tenant>,
@@ -102,6 +105,7 @@ pub fn enqueue(class_name: String, args_json: String) -> bool {
         class_name,
         args_json,
         record: None,
+        held: None,
         tenant: crate::db::tenancy::current(),
         traceparent: super::otel_propagation::current_traceparent(),
     })
@@ -113,10 +117,12 @@ pub fn enqueue(class_name: String, args_json: String) -> bool {
 pub fn enqueue_with_id(class_name: String, args_json: String, record: crate::jobs::JobDoc) -> bool {
     let tenant = record.tenant.clone();
     let traceparent = record.traceparent.clone();
+    let held = Some(crate::jobs::engine::hold(&record));
     send(BackgroundJob {
         class_name,
         args_json,
         record: Some(record),
+        held,
         tenant,
         traceparent,
     })
@@ -328,19 +334,20 @@ fn worker_recv_loop(
     vm: &mut crate::vm::Vm,
     runner: Value,
 ) {
-    while let Ok(job) = rx.recv() {
+    while let Ok(mut job) = rx.recv() {
         // A job is a request as far as the per-request logs go: nothing else
         // empties them on a pool thread, so they grew for its whole life.
         super::request_scope::forget_request_logs(template::is_dev_mode());
         // A job writes and reads the primary (`db::roles`).
         crate::db::roles::clear();
+        // It may have waited for this thread to load the application.
         if let Some(record) = &job.record {
-            crate::jobs::engine::mark_started(record);
+            if !crate::jobs::engine::still_held(record) {
+                continue;
+            }
         }
-        // Every exit path below must clear the in-flight marker, or the poller
-        // keeps renewing a lease for work that already finished. The job runs
-        // under the tenant it was enqueued under, and the next one starts with
-        // none.
+        // The job runs under the tenant it was enqueued under, and the next
+        // one starts with none.
         // With tracing on, the job is a CONSUMER span of a trace of its own,
         // linked to the span that enqueued it.
         let trace = super::otel_jobs::begin(super::otel_jobs::JobInfo {
@@ -355,7 +362,9 @@ fn worker_recv_loop(
         });
         super::otel_jobs::finish(trace, outcome.as_deref());
         if let Some(record) = &job.record {
-            crate::jobs::engine::mark_finished(&record.key);
+            let _recording = crate::jobs::engine::recording();
+            // The slot first: the write wakes the poller, which claims for it.
+            drop(job.held.take());
             crate::jobs::engine::report_outcome(record, outcome.as_deref());
         } else if let Some(err) = &outcome {
             eprintln!("Background job {} error: {}", job.class_name, err);

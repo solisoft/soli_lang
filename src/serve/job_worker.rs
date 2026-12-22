@@ -77,6 +77,8 @@ pub fn run_worker(folder: &Path, cli_workers: Option<usize>) -> Result<(), Strin
     // so it always polls at the configured interval.
     crate::jobs::engine::start(workers, rt.handle().clone(), false);
 
+    #[cfg(unix)]
+    super::shutdown::take_over_signals();
     println!(
         "Job worker ready ({} slot{}, {}) — Ctrl-C to stop",
         workers,
@@ -89,12 +91,36 @@ pub fn run_worker(folder: &Path, cli_workers: Option<usize>) -> Result<(), Strin
     });
 
     super::shutdown::begin_drain();
-    println!("Job worker draining — in-flight work will finish its lease");
-    // Give in-flight jobs a moment to report; the poller keeps renewing
-    // leases while draining so they are not stolen mid-flight.
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    let grace = super::shutdown::grace_period();
+    println!(
+        "Job worker draining — running jobs have {}s to finish (a second signal stops now)",
+        grace.as_secs()
+    );
+    // The poller claims nothing more, and keeps renewing the leases of what
+    // runs here so that no other worker takes it meanwhile.
+    let finished = rt.block_on(async {
+        tokio::select! {
+            finished = tokio::time::timeout(grace, all_jobs_finished()) => finished.is_ok(),
+            () = shutdown_signal() => false,
+        }
+    });
+    if !finished {
+        let left = crate::jobs::engine::unfinished();
+        eprintln!("Job worker stopping with {left} job(s) unfinished; they run again once their lease ends");
+    }
     Ok(())
 }
+
+/// Returns when no job is claimed, running or being recorded here.
+#[cfg(not(target_arch = "wasm32"))]
+async fn all_jobs_finished() {
+    // A tick already under way may still dispatch what it has claimed.
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    while crate::jobs::engine::unfinished() > 0 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn run_worker(_folder: &Path, _cli_workers: Option<usize>) -> Result<(), String> {
     Err(crate::platform::unsupported_on_edge("run_worker"))

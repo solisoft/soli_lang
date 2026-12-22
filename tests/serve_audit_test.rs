@@ -1,0 +1,664 @@
+//! The serve audit of 2026-12 (cards #1368, #1381, #1382, #1383, #1385), each
+//! finding checked on a served application: production mode, SQLite, no other
+//! service.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
+type Outcome = Fallible<()>;
+
+const ROUTES: &str = r#"
+get("/up", "home#up")
+get("/trace", "home#trace")
+middleware("scoped_auth", -> { get("/scoped", "home#trace") })
+middleware("regular", -> { get("/twice", "home#trace") })
+get("/boom", "home#boom")
+get("/login", "home#login")
+get("/me", "home#me")
+post("/post", "home#me")
+get("/visit", "home#visit")
+post("/gz", "home#gz")
+get("/clients", "home#clients")
+get("/mklogo", "home#mklogo")
+get("/enqueue", "home#enqueue")
+uploads("logos", "pic")
+router_websocket("/ws/chat", "chat#handle")
+router_websocket("/ws/room/:room_id", "chat#room")
+router_websocket("/ws/room/lobby", "chat#lobby")
+"#;
+
+const HOME: &str = r#"class HomeController < Controller
+  static {
+    this.before_action(:boom, fn(req) { throw "secret-dsn postgres://u:pw@db/x" })
+  }
+
+  # GET /up
+  def up
+    render_text("ok")
+  end
+
+  # GET /trace
+  def trace
+    render_text(req["trace"] ?? "")
+  end
+
+  # GET /boom
+  def boom
+    render_text("not reached")
+  end
+
+  # GET /login
+  def login
+    session_set("user", "alice")
+    render_text("ok")
+  end
+
+  # GET /me
+  def me
+    render_text("user=" + str(session_get("user")) + " theme=" + str(cookies["theme"]))
+  end
+
+  # GET /visit
+  def visit
+    session_set("visits", (session_get("visits") ?? 0) + 1)
+    set_cookie("seen", "1")
+    render("home/visit", {}, {"layout": false})
+  end
+
+  # POST /gz
+  def gz
+    sleep(2)
+    render_json({"n": req["body"].length})
+  end
+
+  # GET /clients
+  def clients
+    render_text(str(Channel.count))
+  end
+
+  # GET /mklogo
+  def mklogo
+    render_text(str(Logo.create({"name": "x"}).id))
+  end
+
+  # GET /enqueue
+  def enqueue
+    params["n"].to_i.times { |i| Job.enqueue("SlowJob", {"n": i}) }
+    render_text("ok")
+  end
+end
+"#;
+
+const CHAT: &str = r#"def handle(event)
+  return { "join": "lobby" } if event["type"] == "connect"
+  return { "broadcast_room": event["message"] } if event["type"] == "message"
+  {}
+end
+
+def room(event)
+  return {} if event["type"] == "disconnect"
+  { "send": "room #{event["params"]["room_id"]} #{event["query"]["room_id"]} #{event["params"]["tab"]}" }
+end
+
+def lobby(event)
+  return {} if event["type"] == "disconnect"
+  { "send": "the lobby" }
+end
+"#;
+
+const MIDDLEWARE: &str = r#"# order: 20
+# scope_only: true
+def scoped_auth(req)
+  req["trace"] = (req["trace"] ?? "") + "auth "
+  req
+end
+
+# order: 30
+def regular(req)
+  req["trace"] = (req["trace"] ?? "") + "regular "
+  req
+end
+
+# order: 50
+# global_only: true
+def late_global(req)
+  req["trace"] = (req["trace"] ?? "") + "late "
+  req
+end
+"#;
+
+/// Each run leaves a file of its own, so a job run twice leaves two.
+const JOB: &str = r#"class SlowJob
+  static def perform(args)
+    File.write("runs/#{args["n"]}-start-#{UUID.v4()}", "")
+    sleep((getenv("JOB_SECS") ?? "0").to_i)
+    File.write("runs/#{args["n"]}-end-#{UUID.v4()}", "")
+  end
+end
+"#;
+
+fn write(root: &Path, path: &str, body: &str) -> Outcome {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+    std::fs::write(file, body)?;
+    Ok(())
+}
+
+fn app() -> Fallible<tempfile::TempDir> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    write(root, "config/routes.sl", ROUTES)?;
+    write(root, "app/controllers/home_controller.sl", HOME)?;
+    write(root, "app/controllers/chat_controller.sl", CHAT)?;
+    write(root, "app/middleware/trace.sl", MIDDLEWARE)?;
+    write(root, "app/views/home/visit.html.slv", "<h1>visit</h1>\n")?;
+    write(root, "app/jobs/slow_job.sl", JOB)?;
+    write(
+        root,
+        "app/services/slow_load.sl",
+        "sleep((getenv(\"LOAD_SECS\") ?? \"0\").to_i)\n",
+    )?;
+    write(
+        root,
+        "app/models/logo.sl",
+        "class Logo < Model\n  has_one_attached(\"pic\", {\"content_types\": \
+         [\"image/svg+xml\", \"image/png\"]})\nend\n",
+    )?;
+    std::fs::create_dir_all(root.join("runs"))?;
+    Ok(dir)
+}
+
+struct Process(std::process::Child, u16);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Process {
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.1)
+    }
+
+    #[cfg(unix)]
+    fn signal(&self, signal: &str) -> Outcome {
+        let sent = std::process::Command::new("kill")
+            .args([signal, &self.0.id().to_string()])
+            .status()?;
+        assert!(sent.success(), "kill {signal}");
+        Ok(())
+    }
+}
+
+fn soli(root: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Command {
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_soli"));
+    command
+        .args(args)
+        .current_dir(root)
+        .env("SOLI_HOST", "127.0.0.1")
+        .env("SOLI_DB_ADAPTER", "sqlite")
+        .env(
+            "DATABASE_URL",
+            format!("sqlite://{}/app.sqlite3", root.display()),
+        )
+        .env(
+            "SOLI_SESSION_SECRET",
+            "0123456789abcdef0123456789abcdef0123456789abcdef",
+        )
+        .envs(env.iter().copied());
+    command
+}
+
+fn log_file(root: &Path) -> Fallible<std::fs::File> {
+    Ok(std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("server.log"))?)
+}
+
+fn spawn(root: &Path, args: &[&str], env: &[(&str, &str)], port: u16) -> Fallible<Process> {
+    let child = soli(root, args, env)
+        .stdout(log_file(root)?)
+        .stderr(log_file(root)?)
+        .spawn()?;
+    Ok(Process(child, port))
+}
+
+fn serve(root: &Path, env: &[(&str, &str)]) -> Fallible<Process> {
+    let port = port_not_given_before()?;
+    let given = port.to_string();
+    let mut all = vec![("SOLI_JOB_WORKERS", "0")];
+    all.extend_from_slice(env);
+    let server = spawn(
+        root,
+        &["serve", ".", "--port", &given, "--workers", "8"],
+        &all,
+        port,
+    )?;
+    until(|| Ok(ureq::get(&server.url("/up")).call()?.status() == 200))?;
+    Ok(server)
+}
+
+/// A port is never given twice: the next test could get it before the first
+/// server binds it.
+fn port_not_given_before() -> Fallible<u16> {
+    use std::sync::Mutex;
+    static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    loop {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")?
+            .local_addr()?
+            .port();
+        let mut given = GIVEN.lock().map_err(|e| e.to_string())?;
+        if !given.contains(&port) {
+            given.push(port);
+            return Ok(port);
+        }
+    }
+}
+
+fn until(mut done: impl FnMut() -> Fallible<bool>) -> Outcome {
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while Instant::now() < deadline {
+        if done().unwrap_or(false) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Err("it did not happen in 40 s".into())
+}
+
+/// The answer whatever its status.
+fn answered(result: Result<ureq::Response, ureq::Error>) -> Fallible<ureq::Response> {
+    match result {
+        Ok(answer) | Err(ureq::Error::Status(_, answer)) => Ok(answer),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn body(server: &Process, path: &str) -> Fallible<String> {
+    Ok(answered(ureq::get(&server.url(path)).call())?.into_string()?)
+}
+
+// ---------- #1368: gzip bodies and the in-flight budget ----------
+
+#[test]
+fn concurrent_gzip_bodies_are_charged_for_what_they_inflate_to() -> Outcome {
+    const INFLATED: usize = 2_900_000;
+    let dir = app()?;
+    // Room for one inflated body at a time; the eight are 3 KB each on the wire.
+    let server = serve(
+        dir.path(),
+        &[
+            ("SOLI_MAX_INFLIGHT_BODY_BYTES", "4500000"),
+            ("SOLI_BODY_BUDGET_PER_IP_BYTES", "0"),
+            ("SOLI_MAX_INFLATED_BODY_SIZE", "3000000"),
+        ],
+    )?;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(&vec![b'a'; INFLATED])?;
+    let wire = encoder.finish()?;
+    let url = server.url("/gz");
+    let post = move |wire: Vec<u8>| -> Result<(u16, String), String> {
+        let sent = ureq::post(&url)
+            .set("Content-Encoding", "gzip")
+            .set("Content-Type", "text/plain")
+            .send_bytes(&wire);
+        let answer = answered(sent).map_err(|e| e.to_string())?;
+        let status = answer.status();
+        Ok((status, answer.into_string().map_err(|e| e.to_string())?))
+    };
+    let posts: Vec<_> = (0..8)
+        .map(|_| {
+            let (post, wire) = (post.clone(), wire.clone());
+            std::thread::spawn(move || post(wire))
+        })
+        .collect();
+    let mut accepted = 0;
+    let mut busy = 0;
+    for one in posts {
+        match one.join().map_err(|_| "a client panicked")?? {
+            (200, body) => {
+                assert!(body.contains(&INFLATED.to_string()), "{body}");
+                accepted += 1;
+            }
+            (503, _) => busy += 1,
+            other => return Err(format!("unexpected answer {other:?}").into()),
+        }
+    }
+    assert!(
+        accepted <= 2,
+        "{accepted} accepted, {busy} refused: more was held than the budget"
+    );
+    // The budget is back once they are answered.
+    assert_eq!(post(wire)?.0, 200);
+    Ok(())
+}
+
+// ---------- #1382 and the WebSocket path parameters ----------
+
+type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn socket(server: &Process, path: &str) -> Fallible<Socket> {
+    let (socket, _) = tungstenite::connect(format!("ws://127.0.0.1:{}{path}", server.1))?;
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    }
+    Ok(socket)
+}
+
+#[test]
+fn a_client_that_stops_reading_does_not_hold_the_broadcasts_of_a_room() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[("SOLI_WS_SLOW_CLIENT_SECS", "1")])?;
+    let stalled = socket(&server, "/ws/chat")?;
+    let mut reading = socket(&server, "/ws/chat")?;
+    until(|| Ok(body(&server, "/clients")? == "2"))?;
+    std::thread::sleep(Duration::from_millis(300));
+
+    let filler = "x".repeat(60_000);
+    // More than the kernel buffers and the connection's queue hold together.
+    for n in 0..400 {
+        let message = format!("{n} {filler}");
+        reading.send(tungstenite::Message::Text(message.clone()))?;
+        let got = reading
+            .read()
+            .map_err(|e| format!("broadcast {n} never came: {e}"))?;
+        assert!(
+            got.to_text()? == message,
+            "broadcast {n} lost or out of order"
+        );
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    // The one that does not read is let go of, and does not count any more.
+    until(|| Ok(body(&server, "/clients")? == "1"))?;
+    drop(stalled);
+    Ok(())
+}
+
+#[test]
+fn a_websocket_route_takes_path_parameters() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let mut room = socket(&server, "/ws/room/7?room_id=8&tab=2")?;
+    // The route's parameter wins over a query one of the same name.
+    assert_eq!(room.read()?.to_text()?, "room 7 8 2");
+    // A path written out wins over a pattern, declared first or not.
+    let mut lobby = socket(&server, "/ws/room/lobby")?;
+    assert_eq!(lobby.read()?.to_text()?, "the lobby");
+    assert!(socket(&server, "/ws/room/7/more").is_err());
+    Ok(())
+}
+
+// ---------- #1383: middleware order ----------
+
+#[test]
+fn scoped_middleware_keeps_its_order_and_runs_once() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    assert_eq!(body(&server, "/trace")?, "regular late ");
+    assert_eq!(body(&server, "/scoped")?, "auth regular late ");
+    assert_eq!(body(&server, "/twice")?, "regular late ");
+    Ok(())
+}
+
+// ---------- #1381: jobs ----------
+
+fn runs(root: &Path, kind: &str) -> Fallible<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(root.join("runs"))? {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.contains(kind) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn enqueue(root: &Path, count: usize) -> Outcome {
+    let server = serve(root, &[])?;
+    assert_eq!(body(&server, &format!("/enqueue?n={count}"))?, "ok");
+    Ok(())
+}
+
+fn jobs_in(root: &Path, state: &str) -> Fallible<usize> {
+    let output = soli(root, &["jobs", "list", "--state", state], &[]).output()?;
+    let said = String::from_utf8(output.stdout)?;
+    Ok(said.lines().filter(|l| l.contains("SlowJob")).count())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_still_loading_claims_no_more_than_its_slots() -> Outcome {
+    let dir = app()?;
+    let root = dir.path();
+    enqueue(root, 12)?;
+    let _worker = spawn(
+        root,
+        &["jobs", "--workers", "2"],
+        &[("LOAD_SECS", "6"), ("SOLI_JOBS_POLL_MS", "100")],
+        0,
+    )?;
+    until(|| Ok(jobs_in(root, "running")? > 0))?;
+    // Many polls later, none has started: the pool is loading.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(runs(root, "start")?.is_empty(), "the load was not slow");
+    assert_eq!(jobs_in(root, "running")?, 2);
+    until(|| Ok(runs(root, "end")?.len() == 12))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_job_taken_back_while_it_waited_for_the_pool_is_not_run_again() -> Outcome {
+    let dir = app()?;
+    let root = dir.path();
+    enqueue(root, 2)?;
+    let lease = [("SOLI_JOBS_LEASE_SECS", "5"), ("SOLI_JOBS_POLL_MS", "100")];
+    let mut slow = vec![("LOAD_SECS", "9")];
+    slow.extend_from_slice(&lease);
+    let frozen = spawn(root, &["jobs", "--workers", "2"], &slow, 0)?;
+    until(|| Ok(jobs_in(root, "running")? == 2))?;
+    frozen.signal("-STOP")?;
+    let _second = spawn(root, &["jobs", "--workers", "2"], &lease, 0)?;
+    until(|| Ok(runs(root, "end")?.len() == 2))?;
+    frozen.signal("-CONT")?;
+    std::thread::sleep(Duration::from_secs(8));
+    let ran = runs(root, "start")?;
+    assert_eq!(ran.len(), 2, "a job ran twice: {ran:?}");
+    let log = std::fs::read_to_string(root.join("server.log"))?;
+    assert!(log.contains("not run here"), "{log}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn soli_jobs_finishes_what_it_runs_before_it_stops() -> Outcome {
+    let dir = app()?;
+    let root = dir.path();
+    enqueue(root, 1)?;
+    let mut worker = spawn(
+        root,
+        &["jobs", "--workers", "1"],
+        &[("JOB_SECS", "4"), ("SOLI_JOBS_POLL_MS", "100")],
+        0,
+    )?;
+    until(|| Ok(runs(root, "start")?.len() == 1))?;
+    worker.signal("-TERM")?;
+    let status = worker.0.wait()?;
+    assert!(status.success(), "{status}");
+    let log = std::fs::read_to_string(root.join("server.log"))?;
+    let ended = runs(root, "end")?.len();
+    assert_eq!(ended, 1, "the running job was cut: {log}");
+    assert_eq!(jobs_in(root, "done")?, 1, "its outcome was not recorded");
+    Ok(())
+}
+
+// ---------- #1385: attachments ----------
+
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+fn attach(server: &Process, name: &str, content_type: &str, bytes: &[u8]) -> Fallible<String> {
+    let id = body(server, "/mklogo")?;
+    let mut form = format!(
+        "--edge\r\nContent-Disposition: form-data; name=\"pic\"; filename=\"{name}\"\r\n\
+         Content-Type: {content_type}\r\n\r\n"
+    )
+    .into_bytes();
+    form.extend_from_slice(bytes);
+    form.extend_from_slice(b"\r\n--edge--\r\n");
+    let path = format!("/logos/{id}/pic");
+    let answer = answered(
+        ureq::post(&server.url(&path))
+            .set("Content-Type", "multipart/form-data; boundary=edge")
+            .send_bytes(&form),
+    )?;
+    assert_eq!(answer.status(), 204, "{}", answer.into_string()?);
+    Ok(path)
+}
+
+#[test]
+fn an_svg_downloads_with_transform_parameters_too() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+    let path = attach(&server, "a.svg", "image/svg+xml", svg)?;
+    for query in ["", "?w=1", "?fmt=png", "?gray=1&q=50"] {
+        let answer = answered(ureq::get(&server.url(&format!("{path}{query}"))).call())?;
+        assert_eq!(answer.status(), 200, "{query}");
+        assert_eq!(
+            answer.header("content-disposition"),
+            Some("attachment"),
+            "{query}"
+        );
+    }
+    // Bytes that are no image, under an image's type: the transform fails and
+    // the original goes out, typed and disposed of as it is without one.
+    let path = attach(&server, "a.png", "image/png", b"not an image")?;
+    let answer = answered(ureq::get(&server.url(&format!("{path}?w=1"))).call())?;
+    assert_eq!(answer.header("content-disposition"), Some("inline"));
+    Ok(())
+}
+
+#[test]
+fn a_transformed_attachment_is_private_unless_the_operator_says_otherwise() -> Outcome {
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD.decode(PNG)?;
+    let dir = app()?;
+    for (env, expected) in [
+        (&[][..], "private, max-age=86400"),
+        (
+            &[("SOLI_ATTACHMENTS_PUBLIC_CACHE", "1")][..],
+            "public, max-age=86400",
+        ),
+    ] {
+        let server = serve(dir.path(), env)?;
+        let path = attach(&server, "a.png", "image/png", &png)?;
+        let answer = answered(ureq::get(&server.url(&format!("{path}?w=1"))).call())?;
+        assert_eq!(answer.status(), 200);
+        assert_eq!(answer.header("cache-control"), Some(expected));
+        assert_eq!(answer.header("content-disposition"), Some("inline"));
+    }
+    Ok(())
+}
+
+// ---------- #1385: responses ----------
+
+#[test]
+fn a_304_keeps_the_cookies_the_action_set() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[("SOLI_SESSION_DRIVER", "cookie")])?;
+    let first = answered(ureq::get(&server.url("/visit")).call())?;
+    let etag = first.header("etag").ok_or("no ETag")?.to_string();
+    let names = |answer: &ureq::Response| -> Vec<String> {
+        answer
+            .all("set-cookie")
+            .iter()
+            .filter_map(|c| c.split('=').next().map(str::to_string))
+            .collect()
+    };
+    let set = names(&first);
+    assert!(set.len() >= 2, "{set:?}");
+    let again = answered(
+        ureq::get(&server.url("/visit"))
+            .set("If-None-Match", &etag)
+            .call(),
+    )?;
+    assert_eq!(again.status(), 304);
+    assert_eq!(names(&again), set);
+    Ok(())
+}
+
+#[test]
+fn a_before_action_that_raises_is_logged_and_not_shown() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let answer = answered(ureq::get(&server.url("/boom")).call())?;
+    assert_eq!(answer.status(), 500);
+    let page = answer.into_string()?;
+    assert!(!page.contains("secret-dsn"), "{page}");
+    until(|| Ok(std::fs::read_to_string(dir.path().join("server.log"))?.contains("secret-dsn")))?;
+    Ok(())
+}
+
+#[test]
+fn http2_requests_have_their_cookies_and_their_host() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let login = answered(ureq::get(&server.url("/login")).call())?;
+    let session = login
+        .all("set-cookie")
+        .iter()
+        .find(|c| c.contains("session_id="))
+        .and_then(|c| c.split(';').next())
+        .ok_or("no session cookie")?
+        .to_string();
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .http2_prior_knowledge()
+            .no_proxy()
+            .build()?;
+        // One field per cookie, as an HTTP/2 client may send them.
+        for request in [
+            client.get(server.url("/me")),
+            client
+                .post(server.url("/post"))
+                .header("Origin", server.url("")),
+        ] {
+            let answer = request
+                .header("Cookie", "theme=dark")
+                .header("Cookie", &session)
+                .send()
+                .await?;
+            assert_eq!(answer.version(), reqwest::Version::HTTP_2);
+            let status = answer.status();
+            let text = answer.text().await?;
+            assert_eq!(status, 200, "{text}");
+            assert_eq!(text, "user=alice theme=dark");
+        }
+        Ok(())
+    })
+}
+
+/// A socket is refused its upgrade, not left hanging, on a path no route has.
+#[test]
+fn an_unknown_websocket_path_is_a_404() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", server.1))?;
+    write!(
+        stream,
+        "GET /ws/nothing HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\n\
+         Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Sec-WebSocket-Version: 13\r\n\r\n"
+    )?;
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head)?;
+    assert_eq!(&head, b"HTTP/1.1 404");
+    Ok(())
+}

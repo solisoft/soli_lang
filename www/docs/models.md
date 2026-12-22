@@ -1913,7 +1913,7 @@ the stored file's extension — `photo_url({"thumb": 200})` →
 `/contacts/42/photo.jpg?v=abc&thumb=200` — or in `fmt`'s when given
 (`/contacts/42/photo.webp?v=abc&w=200`; `/contacts/42/photos/<blob_id>.webp` for
 `multiple: true`), so a CDN such as Cloudflare, which caches by extension,
-caches the original and every variant. `attach_<field>` records the content
+can cache every variant (see *Caching* below). `attach_<field>` records the content
 type for this next to the blob id: `<field>_content_type`, or a
 `{blob_id: type}` hash in `<field>_content_types` for `multiple: true`. A record
 attached before this, a type with no settled extension, or a SQL
@@ -1924,8 +1924,16 @@ The route answers `photo.webp` exactly as it answers `photo?fmt=webp`, and the
 extension-less URLs keep working. The extension wins over a `fmt` in the
 query. One that names the stored format re-encodes nothing (`photo.jpg` of a
 JPEG is the stored bytes); one an image cannot be encoded to (`photo.pdf`,
-`photo.svg` of a PNG) is a `404`; a file that is not an image ignores it.
+`photo.svg` of a PNG) is a `404`; a file that is not an image ignores it, and
+so does an SVG, which always downloads as stored.
 `fmt=jpg` answers `image/jpeg` now, where it used to answer `image/jpg`.
+
+**Caching.** A transformed image answers `Cache-Control: private,
+max-age=86400`: the browser keeps it a day, a CDN does not, since the route may
+sit behind an auth middleware the CDN knows nothing of. When every attachment of
+the app is public, `SOLI_ATTACHMENTS_PUBLIC_CACHE=1` makes it `public`. The
+file as stored is always `private, max-age=300`, and an encrypted attachment is
+never `public`.
 
 #### Encrypted attachments
 

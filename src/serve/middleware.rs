@@ -195,6 +195,8 @@ pub fn has_middleware() -> bool {
 fn same_handler(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Function(x), Value::Function(y)) => Rc::ptr_eq(x, y),
+        // What a file of `app/middleware/` defines: app files load on the VM.
+        (Value::VmClosure(x), Value::VmClosure(y)) => Rc::ptr_eq(x, y),
         (Value::NativeFunction(x), Value::NativeFunction(y)) => x.name == y.name,
         _ => false,
     }

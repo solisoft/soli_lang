@@ -71,6 +71,27 @@ pub fn is_draining() -> bool {
     DRAINING.load(Ordering::Acquire)
 }
 
+/// Let tokio alone handle `SIGTERM` and `SIGINT` from here on. Call it right
+/// before the first `tokio::signal` listener of a process that drains.
+///
+/// `main.rs` installs a `sigaction` handler that calls `process::exit(0)`
+/// immediately. Tokio's signal driver *chains* to whatever handler it finds,
+/// so leaving it installed would exit before anything drained. Reset to the
+/// default disposition first — tokio does not chain to `SIG_DFL`, and the
+/// coverage flush that handler exists for is preserved, because a drain also
+/// ends in a normal exit.
+#[cfg(unix)]
+pub fn take_over_signals() {
+    use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
+    let default = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
+    for signal in [Signal::SIGTERM, Signal::SIGINT] {
+        // SAFETY: the default disposition runs no code of ours.
+        if let Err(e) = unsafe { sigaction(signal, &default) } {
+            eprintln!("[server] {signal} will stop the process without a drain: {e}");
+        }
+    }
+}
+
 /// Enter the draining state. Returns `false` if a drain was already underway,
 /// which is how a second `SIGTERM` is recognised as "stop waiting, exit now".
 pub fn begin_drain() -> bool {
