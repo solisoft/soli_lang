@@ -131,6 +131,8 @@ pub fn register_tenancy_builtins(env: &mut Environment) {
     env.define(
         "current_tenant".to_string(),
         Value::NativeFunction(NativeFunction::new("current_tenant", Some(0), |_| {
+            soli_ctx::render_reads::note_request();
+            soli_ctx::render_reads::note_outside();
             Ok(tenancy::current_key()
                 .map(|key| Value::String(key.into()))
                 .unwrap_or(Value::Null))

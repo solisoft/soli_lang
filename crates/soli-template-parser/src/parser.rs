@@ -630,62 +630,88 @@ fn parse_tokens(tokens: &[Token]) -> Result<Vec<TemplateNode>, String> {
     let mut i = 0;
 
     while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if let Some(rest) = code.strip_prefix("if ") {
-                    // Parse if block
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (if_node, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    nodes.push(if_node);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    // Parse unless block
-                    let (unless_node, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    nodes.push(unless_node);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    // Parse for loop
-                    let (for_node, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    nodes.push(for_node);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    // Parse content_for capture block
-                    let (cf_node, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    nodes.push(cf_node);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    // Parse form_with builder block
-                    let (fw_node, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    nodes.push(fw_node);
-                    i += consumed;
-                } else if component_block_parts(code).is_some() {
-                    // Parse component block with body as slot
-                    let (comp_node, consumed) = parse_component_block(&tokens[i..], *line)?;
-                    nodes.push(comp_node);
-                    i += consumed;
-                } else if code == "end" || code.starts_with("else") || code.starts_with("elsif ") {
-                    // These should be handled by their parent block parsers
-                    return Err(format!(
-                        "Unexpected '{}' outside of block at line {}",
-                        code, line
-                    ));
-                } else {
-                    // Parse through the core language parser for full language support
-                    let stmts = parse_core_code(code, *line)?;
-                    nodes.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                nodes.push(parse_output_token(token)?);
-                i += 1;
+        if let Token::Code(code, line) = &tokens[i] {
+            let code = code.trim();
+            if code == "end" || code.starts_with("else") || code.starts_with("elsif ") {
+                // These should be handled by their parent block parsers
+                return Err(format!(
+                    "Unexpected '{}' outside of block at line {}",
+                    code, line
+                ));
             }
         }
+        let (node, consumed) = parse_node(&tokens[i..], None)?;
+        nodes.push(node);
+        i += consumed;
     }
 
     Ok(nodes)
+}
+
+/// Parse the node at the start of `tokens`, a whole block when a tag opens
+/// one, and say how many tokens it took. Every body goes through here, so a
+/// block may stand inside any other. `slots` is the block variable of the
+/// component block around it (`|c|`), whose `c.slot("name") do` opens a slot.
+fn parse_node(tokens: &[Token], slots: Option<&str>) -> Result<(TemplateNode, usize), String> {
+    let Some(first) = tokens.first() else {
+        return Err("Unexpected end of template".to_string());
+    };
+    let Token::Code(code, line) = first else {
+        return Ok((parse_output_token(first)?, 1));
+    };
+    let code = code.trim();
+    let line = *line;
+    if let Some(rest) = code.strip_prefix("if ") {
+        let condition = parse_core_expr(rest.trim(), line)?;
+        parse_if_block(tokens, condition, line, slots)
+    } else if let Some(rest) = code.strip_prefix("unless ") {
+        parse_unless_block(tokens, rest, line, slots)
+    } else if code.starts_with("for ") {
+        parse_for_block(tokens, line, slots)
+    } else if is_content_for_code(code) {
+        parse_content_for_block(tokens, line, slots)
+    } else if form_with_block_parts(code).is_some() {
+        parse_form_with_block(tokens, line, slots)
+    } else if component_block_parts(code).is_some() {
+        parse_component_block(tokens, line)
+    } else if let Some(args) = slots.and_then(|var| slot_block_open(code, var)) {
+        // `c.slot("name") do … end` -> ContentFor capture (named slot).
+        parse_slot_block(
+            tokens,
+            parse_directive_name(args, "slot", line)?,
+            line,
+            slots,
+        )
+    } else {
+        // Parse through the core language parser for full language support
+        let stmts = parse_core_code(code, line)?;
+        Ok((TemplateNode::CoreCodeBlock { stmts, line }, 1))
+    }
+}
+
+/// The body of the block `tokens[0]` opens, up to its `end`, and how many
+/// tokens the block took. `what` names it in the error for a missing `end`.
+fn parse_block_body(
+    tokens: &[Token],
+    slots: Option<&str>,
+    what: &str,
+    open_line: usize,
+) -> Result<(Vec<TemplateNode>, usize), String> {
+    let mut body = Vec::new();
+    let mut i = 1; // Skip the opener token
+
+    while i < tokens.len() {
+        if matches!(&tokens[i], Token::Code(code, _) if code.trim() == "end") {
+            return Ok((body, i + 1));
+        }
+        let (node, consumed) = parse_node(&tokens[i..], slots)?;
+        body.push(node);
+        i += consumed;
+    }
+
+    Err(format!(
+        "Unclosed {what} block at line {open_line} - missing 'end'"
+    ))
 }
 
 /// Parse an if block starting at the given position.
@@ -694,8 +720,9 @@ fn parse_if_block(
     tokens: &[Token],
     condition: crate::ast::expr::Expr,
     if_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
-    parse_conditional_block(tokens, condition, if_line, "if")
+    parse_conditional_block(tokens, condition, if_line, "if", slots)
 }
 
 /// `<% unless cond %> … <% else %> … <% end %>`.
@@ -714,6 +741,7 @@ fn parse_unless_block(
     tokens: &[Token],
     rest: &str,
     unless_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     let condition = parse_core_expr(rest.trim(), unless_line)?;
     let span = condition.span;
@@ -724,7 +752,7 @@ fn parse_unless_block(
         },
         span,
     );
-    parse_conditional_block(tokens, negated, unless_line, "unless")
+    parse_conditional_block(tokens, negated, unless_line, "unless", slots)
 }
 
 /// The body of an `if` or an `unless`, up to its `end`. `keyword` is the one
@@ -735,9 +763,10 @@ fn parse_conditional_block(
     condition: crate::ast::expr::Expr,
     if_line: usize,
     keyword: &str,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     enter_template_block(if_line)?;
-    let result = parse_if_block_inner(tokens, condition, if_line, keyword);
+    let result = parse_if_block_inner(tokens, condition, if_line, keyword, slots);
     exit_template_block();
     result
 }
@@ -747,134 +776,58 @@ fn parse_if_block_inner(
     condition: crate::ast::expr::Expr,
     if_line: usize,
     keyword: &str,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     let mut body = Vec::new();
-    let mut else_body = None;
+    let mut else_body: Option<Vec<TemplateNode>> = None;
     let mut i = 1; // Skip the initial `if` token
-    let mut in_else = false;
 
     while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
+        if let Token::Code(code, line) = &tokens[i] {
+            let code = code.trim();
 
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::If {
-                            condition,
-                            body,
-                            else_body,
-                            line: if_line,
-                        },
-                        i + 1,
-                    ));
-                } else if code == "else" {
-                    in_else = true;
-                    else_body = Some(Vec::new());
-                    i += 1;
-                } else if let Some(rest) = code.strip_prefix("elsif ") {
-                    if keyword != "if" {
-                        return Err(format!(
-                            "'elsif' cannot follow 'unless' at line {} - use 'if' with the \
-                             condition written the other way round",
-                            line
-                        ));
-                    }
-                    // Handle elsif as nested if in else
-                    let elsif_condition = parse_core_expr(rest.trim(), *line)?;
-                    let (elsif_node, consumed) =
-                        parse_if_block(&tokens[i..], elsif_condition, *line)?;
-                    else_body = Some(vec![elsif_node]);
-                    // The elsif consumed tokens up to 'end', so we're done
-                    return Ok((
-                        TemplateNode::If {
-                            condition,
-                            body,
-                            else_body,
-                            line: if_line,
-                        },
-                        i + consumed,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    // Nested if
-                    let nested_condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) =
-                        parse_if_block(&tokens[i..], nested_condition, *line)?;
-                    if in_else {
-                        else_body.as_mut().unwrap().push(nested_if);
-                    } else {
-                        body.push(nested_if);
-                    }
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    // Nested unless. `in_else` and `else_body.is_some()` are
-                    // set together above, so the filter is what the `unwrap`
-                    // on the arms around this one asserts — without the
-                    // panic, which `scripts/lint_unwraps.sh` counts.
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    match else_body.as_mut().filter(|_| in_else) {
-                        Some(branch) => branch.push(nested_unless),
-                        None => body.push(nested_unless),
-                    }
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    // Nested for
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    if in_else {
-                        else_body.as_mut().unwrap().push(nested_for);
-                    } else {
-                        body.push(nested_for);
-                    }
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    // Nested content_for
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    if in_else {
-                        else_body.as_mut().unwrap().push(nested_cf);
-                    } else {
-                        body.push(nested_cf);
-                    }
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    // Nested form_with block
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    if in_else {
-                        else_body.as_mut().unwrap().push(nested_fw);
-                    } else {
-                        body.push(nested_fw);
-                    }
-                    i += consumed;
-                } else if component_block_parts(code).is_some() {
-                    // Nested component block
-                    let (nested_comp, consumed) = parse_component_block(&tokens[i..], *line)?;
-                    if in_else {
-                        else_body.as_mut().unwrap().push(nested_comp);
-                    } else {
-                        body.push(nested_comp);
-                    }
-                    i += consumed;
-                } else {
-                    // Other code block - parse through core parser
-                    let stmts = parse_core_code(code, *line)?;
-                    let node = TemplateNode::CoreCodeBlock { stmts, line: *line };
-                    if in_else {
-                        else_body.as_mut().unwrap().push(node);
-                    } else {
-                        body.push(node);
-                    }
-                    i += 1;
-                }
-            }
-            token => {
-                let node = parse_output_token(token)?;
-                if in_else {
-                    else_body.as_mut().unwrap().push(node);
-                } else {
-                    body.push(node);
-                }
+            if code == "end" {
+                return Ok((
+                    TemplateNode::If {
+                        condition,
+                        body,
+                        else_body,
+                        line: if_line,
+                    },
+                    i + 1,
+                ));
+            } else if code == "else" {
+                else_body = Some(Vec::new());
                 i += 1;
+                continue;
+            } else if let Some(rest) = code.strip_prefix("elsif ") {
+                if keyword != "if" {
+                    return Err(format!(
+                        "'elsif' cannot follow 'unless' at line {} - use 'if' with the \
+                         condition written the other way round",
+                        line
+                    ));
+                }
+                // Handle elsif as nested if in else
+                let elsif_condition = parse_core_expr(rest.trim(), *line)?;
+                let (elsif_node, consumed) =
+                    parse_if_block(&tokens[i..], elsif_condition, *line, slots)?;
+                else_body = Some(vec![elsif_node]);
+                // The elsif consumed tokens up to 'end', so we're done
+                return Ok((
+                    TemplateNode::If {
+                        condition,
+                        body,
+                        else_body,
+                        line: if_line,
+                    },
+                    i + consumed,
+                ));
             }
         }
+        let (node, consumed) = parse_node(&tokens[i..], slots)?;
+        else_body.as_mut().unwrap_or(&mut body).push(node);
+        i += consumed;
     }
 
     Err(format!(
@@ -885,9 +838,13 @@ fn parse_if_block_inner(
 
 /// Parse a for block starting at the given position.
 /// Returns the ForNode and the number of tokens consumed.
-fn parse_for_block(tokens: &[Token], for_line: usize) -> Result<(TemplateNode, usize), String> {
+fn parse_for_block(
+    tokens: &[Token],
+    for_line: usize,
+    slots: Option<&str>,
+) -> Result<(TemplateNode, usize), String> {
     enter_template_block(for_line)?;
-    let result = parse_for_block_inner(tokens, for_line);
+    let result = parse_for_block_inner(tokens, for_line, slots);
     exit_template_block();
     result
 }
@@ -895,6 +852,7 @@ fn parse_for_block(tokens: &[Token], for_line: usize) -> Result<(TemplateNode, u
 fn parse_for_block_inner(
     tokens: &[Token],
     for_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     // First token should be the `for` code
     let (var, index_var, iterable) = match &tokens[0] {
@@ -908,73 +866,16 @@ fn parse_for_block_inner(
         _ => return Err(format!("Expected 'for' statement at line {}", for_line)),
     };
 
-    let mut body = Vec::new();
-    let mut i = 1; // Skip the initial `for` token
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::For {
-                            var,
-                            index_var,
-                            iterable,
-                            body,
-                            line: for_line,
-                        },
-                        i + 1,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    // Nested if
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    body.push(nested_if);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    // Nested unless
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    body.push(nested_unless);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    // Nested for
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    body.push(nested_for);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    // Nested content_for
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    body.push(nested_cf);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    // Nested form_with block
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    body.push(nested_fw);
-                    i += consumed;
-                } else if component_block_parts(code).is_some() {
-                    // Nested component block
-                    let (nested_comp, consumed) = parse_component_block(&tokens[i..], *line)?;
-                    body.push(nested_comp);
-                    i += consumed;
-                } else {
-                    // Other code block - parse through core parser
-                    let stmts = parse_core_code(code, *line)?;
-                    body.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                body.push(parse_output_token(token)?);
-                i += 1;
-            }
-        }
-    }
-
-    Err(format!(
-        "Unclosed for block at line {} - missing 'end'",
-        for_line
+    let (body, consumed) = parse_block_body(tokens, slots, "for", for_line)?;
+    Ok((
+        TemplateNode::For {
+            var,
+            index_var,
+            iterable,
+            body,
+            line: for_line,
+        },
+        consumed,
     ))
 }
 
@@ -1180,9 +1081,10 @@ fn parse_yield_directive(expr: &str, line: usize) -> Option<Result<TemplateNode,
 fn parse_form_with_block(
     tokens: &[Token],
     open_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     enter_template_block(open_line)?;
-    let result = parse_form_with_block_inner(tokens, open_line);
+    let result = parse_form_with_block_inner(tokens, open_line, slots);
     exit_template_block();
     result
 }
@@ -1190,6 +1092,7 @@ fn parse_form_with_block(
 fn parse_form_with_block_inner(
     tokens: &[Token],
     open_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     let (head, var, wraps_output) = match &tokens[0] {
         Token::Code(code, _) => form_with_block_parts(code)
@@ -1212,65 +1115,19 @@ fn parse_form_with_block_inner(
         )
     };
 
-    let mut body = Vec::new();
-    let mut i = 1; // Skip the opener token
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::FormWith {
-                            parts: Box::new(FormWithParts {
-                                builder_expr,
-                                var,
-                                open_expr,
-                                close_expr,
-                            }),
-                            body,
-                            line: open_line,
-                        },
-                        i + 1,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    body.push(nested_if);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    body.push(nested_unless);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    body.push(nested_for);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    body.push(nested_cf);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    body.push(nested_fw);
-                    i += consumed;
-                } else {
-                    let stmts = parse_core_code(code, *line)?;
-                    body.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                body.push(parse_output_token(token)?);
-                i += 1;
-            }
-        }
-    }
-
-    Err(format!(
-        "Unclosed form_with block at line {} - missing 'end'",
-        open_line
+    let (body, consumed) = parse_block_body(tokens, slots, "form_with", open_line)?;
+    Ok((
+        TemplateNode::FormWith {
+            parts: Box::new(FormWithParts {
+                builder_expr,
+                var,
+                open_expr,
+                close_expr,
+            }),
+            body,
+            line: open_line,
+        },
+        consumed,
     ))
 }
 
@@ -1364,76 +1221,18 @@ fn parse_component_block_inner(
         }
     };
 
-    let mut body = Vec::new();
-    let mut i = 1; // Skip the opener token
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::Component {
-                            parts: Box::new(ComponentParts {
-                                name: name_expr,
-                                props: props_expr,
-                                var: block_var,
-                            }),
-                            body,
-                            line: open_line,
-                        },
-                        i + 1,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    body.push(nested_if);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    body.push(nested_unless);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    body.push(nested_for);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    body.push(nested_cf);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    body.push(nested_fw);
-                    i += consumed;
-                } else if component_block_parts(code).is_some() {
-                    let (nested_comp, consumed) = parse_component_block(&tokens[i..], *line)?;
-                    body.push(nested_comp);
-                    i += consumed;
-                } else if let Some(slot_args) =
-                    block_var.as_deref().and_then(|v| slot_block_open(code, v))
-                {
-                    // `c.slot("name") do … end` -> ContentFor capture (named slot).
-                    let slot_name = parse_directive_name(slot_args, "slot", *line)?;
-                    let (nested_slot, consumed) = parse_slot_block(&tokens[i..], slot_name, *line)?;
-                    body.push(nested_slot);
-                    i += consumed;
-                } else {
-                    let stmts = parse_core_code(code, *line)?;
-                    body.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                body.push(parse_output_token(token)?);
-                i += 1;
-            }
-        }
-    }
-
-    Err(format!(
-        "Unclosed component block at line {} - missing 'end'",
-        open_line
+    let (body, consumed) = parse_block_body(tokens, block_var.as_deref(), "component", open_line)?;
+    Ok((
+        TemplateNode::Component {
+            parts: Box::new(ComponentParts {
+                name: name_expr,
+                props: props_expr,
+                var: block_var,
+            }),
+            body,
+            line: open_line,
+        },
+        consumed,
     ))
 }
 
@@ -1445,61 +1244,19 @@ fn parse_slot_block(
     tokens: &[Token],
     slot_name: String,
     slot_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
-    let mut body = Vec::new();
-    let mut i = 1; // Skip the `c.slot(...) do` opener token
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::ContentFor {
-                            name: slot_name,
-                            body,
-                            line: slot_line,
-                        },
-                        i + 1,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    body.push(nested_if);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    body.push(nested_unless);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    body.push(nested_for);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    body.push(nested_cf);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    body.push(nested_fw);
-                    i += consumed;
-                } else {
-                    let stmts = parse_core_code(code, *line)?;
-                    body.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                body.push(parse_output_token(token)?);
-                i += 1;
-            }
-        }
-    }
-
-    Err(format!(
-        "Unclosed slot block at line {} - missing 'end'",
-        slot_line
+    enter_template_block(slot_line)?;
+    let body = parse_block_body(tokens, slots, "slot", slot_line);
+    exit_template_block();
+    let (body, consumed) = body?;
+    Ok((
+        TemplateNode::ContentFor {
+            name: slot_name,
+            body,
+            line: slot_line,
+        },
+        consumed,
     ))
 }
 
@@ -1528,9 +1285,10 @@ fn content_for_block_open(code: &str) -> Option<&str> {
 fn parse_content_for_block(
     tokens: &[Token],
     cf_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     enter_template_block(cf_line)?;
-    let result = parse_content_for_block_inner(tokens, cf_line);
+    let result = parse_content_for_block_inner(tokens, cf_line, slots);
     exit_template_block();
     result
 }
@@ -1538,6 +1296,7 @@ fn parse_content_for_block(
 fn parse_content_for_block_inner(
     tokens: &[Token],
     cf_line: usize,
+    slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
     let name = match &tokens[0] {
         Token::Code(code, _line) => match content_for_block_open(code.trim()) {
@@ -1557,60 +1316,14 @@ fn parse_content_for_block_inner(
         }
     };
 
-    let mut body = Vec::new();
-    let mut i = 1; // Skip the initial `content_for` token
-
-    while i < tokens.len() {
-        match &tokens[i] {
-            Token::Code(code, line) => {
-                let code = code.trim();
-
-                if code == "end" {
-                    return Ok((
-                        TemplateNode::ContentFor {
-                            name,
-                            body,
-                            line: cf_line,
-                        },
-                        i + 1,
-                    ));
-                } else if let Some(rest) = code.strip_prefix("if ") {
-                    let condition = parse_core_expr(rest.trim(), *line)?;
-                    let (nested_if, consumed) = parse_if_block(&tokens[i..], condition, *line)?;
-                    body.push(nested_if);
-                    i += consumed;
-                } else if let Some(rest) = code.strip_prefix("unless ") {
-                    let (nested_unless, consumed) = parse_unless_block(&tokens[i..], rest, *line)?;
-                    body.push(nested_unless);
-                    i += consumed;
-                } else if code.starts_with("for ") {
-                    let (nested_for, consumed) = parse_for_block(&tokens[i..], *line)?;
-                    body.push(nested_for);
-                    i += consumed;
-                } else if is_content_for_code(code) {
-                    let (nested_cf, consumed) = parse_content_for_block(&tokens[i..], *line)?;
-                    body.push(nested_cf);
-                    i += consumed;
-                } else if form_with_block_parts(code).is_some() {
-                    let (nested_fw, consumed) = parse_form_with_block(&tokens[i..], *line)?;
-                    body.push(nested_fw);
-                    i += consumed;
-                } else {
-                    let stmts = parse_core_code(code, *line)?;
-                    body.push(TemplateNode::CoreCodeBlock { stmts, line: *line });
-                    i += 1;
-                }
-            }
-            token => {
-                body.push(parse_output_token(token)?);
-                i += 1;
-            }
-        }
-    }
-
-    Err(format!(
-        "Unclosed content_for block at line {} - missing 'end'",
-        cf_line
+    let (body, consumed) = parse_block_body(tokens, slots, "content_for", cf_line)?;
+    Ok((
+        TemplateNode::ContentFor {
+            name,
+            body,
+            line: cf_line,
+        },
+        consumed,
     ))
 }
 
@@ -2458,5 +2171,49 @@ mod tests {
             crate::ast::expr::ExprKind::Hash(pairs) => assert_eq!(pairs.len(), 2),
             other => panic!("expected a hash literal, got {:?}", other),
         }
+    }
+
+    /// Every block may stand inside every other: a component block inside
+    /// `form_with`, `content_for` or a slot was read as a statement of the
+    /// language, and the page did not parse.
+    #[test]
+    fn every_block_nests_in_every_block() -> Result<(), String> {
+        let blocks = [
+            "<% if a %>",
+            "<% if a %>x<% else %>",
+            "<% unless a %>",
+            "<% for x in xs %>",
+            "<% content_for \"n\" do %>",
+            "<% form_with(r) do |f| %>",
+            "<% component \"card\" do %>",
+            "<% component \"card\" do |c| %><% c.slot(\"s\") do %>x<% end %>",
+        ];
+        for outer in blocks {
+            for inner in blocks {
+                let source = format!("{outer}{inner}body<% end %><% end %>after");
+                let nodes = parse_template(&source).map_err(|e| format!("{source}: {e}"))?;
+                assert_eq!(nodes.len(), 2, "{source}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_slot_opens_inside_the_other_blocks_of_its_component() -> Result<(), String> {
+        let source = "<% component \"card\" do |c| %><% if a %><% c.slot(\"s\") do %>\
+                      <% component \"icon\" do %>i<% end %><% end %><% end %><% end %>";
+        let nodes = parse_template(source)?;
+        let [TemplateNode::Component { body, .. }] = nodes.as_slice() else {
+            return Err(format!("{nodes:?}"));
+        };
+        let [TemplateNode::If { body, .. }] = body.as_slice() else {
+            return Err(format!("{body:?}"));
+        };
+        let [TemplateNode::ContentFor { name, body, .. }] = body.as_slice() else {
+            return Err(format!("{body:?}"));
+        };
+        assert_eq!(name, "s");
+        assert!(matches!(body.as_slice(), [TemplateNode::Component { .. }]));
+        Ok(())
     }
 }

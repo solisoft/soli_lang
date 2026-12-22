@@ -11,6 +11,12 @@ use super::chunk::Constant;
 use super::compiler::{CompileResult, Compiler, FunctionType, VariableAccess};
 use super::opcode::Op;
 
+/// How many values one array, hash or string literal hands its op at a time.
+/// Past it the literal is built in pieces: the count used to wrap at 65,536,
+/// so 70,000 elements made an array of 4,464 and left the others on the
+/// stack, under the locals of the code that followed.
+const LITERAL_PIECE: usize = u16::MAX as usize;
+
 impl Compiler {
     /// Compile an expression — the result is left on the stack.
     ///
@@ -781,6 +787,8 @@ impl Compiler {
                 ("__tpl_content_for", 2) => Some(Op::TemplateContentFor),
                 ("__tpl_yield", 1) => Some(Op::TemplateYield),
                 ("__tpl_yield_named", 1) => Some(Op::TemplateYieldNamed),
+                ("__tpl_slots_start", 0) => Some(Op::TemplateSlotsStart),
+                ("__tpl_slots_end", 0) => Some(Op::TemplateSlotsEnd),
                 _ => None,
             };
             if let Some(op) = template_op {
@@ -794,6 +802,14 @@ impl Compiler {
                         }
                     }
                     self.emit(op, line);
+                    match op {
+                        Op::TemplateCaptureStart => self.template_open.push(false),
+                        Op::TemplateSlotsStart => self.template_open.push(true),
+                        Op::TemplateCaptureEnd | Op::TemplateSlotsEnd => {
+                            self.template_open.pop();
+                        }
+                        _ => {}
+                    }
                     return Ok(());
                 }
             }
@@ -837,13 +853,10 @@ impl Compiler {
         // callee slot, per the method calling convention.
         if matches!(callee.kind, ExprKind::Super) {
             self.compile_this(line)?;
-            let mut argc = 0u8;
+            let argc = self.argc_operand(arguments.len(), line)?;
             for arg in arguments {
                 match arg {
-                    Argument::Positional(expr) => {
-                        self.compile_expr(expr)?;
-                        argc += 1;
-                    }
+                    Argument::Positional(expr) => self.compile_expr(expr)?,
                     _ => {
                         return Err(CompileError::new(
                             "super(...) supports positional arguments only",
@@ -858,13 +871,10 @@ impl Compiler {
         if let ExprKind::Member { object, name } = &callee.kind {
             if matches!(object.kind, ExprKind::Super) {
                 self.compile_this(line)?;
-                let mut argc = 0u8;
+                let argc = self.argc_operand(arguments.len(), line)?;
                 for arg in arguments {
                     match arg {
-                        Argument::Positional(expr) => {
-                            self.compile_expr(expr)?;
-                            argc += 1;
-                        }
+                        Argument::Positional(expr) => self.compile_expr(expr)?,
                         _ => {
                             return Err(CompileError::new(
                                 "super.method(...) supports positional arguments only",
@@ -1086,7 +1096,7 @@ impl Compiler {
                 }
             }
         }
-        let argc = labels.len() as u8;
+        let argc = self.argc_operand(labels.len(), 0)?;
         let idx = self.add_constant(Constant::ArgNames(std::sync::Arc::new(labels)));
         Ok((argc, idx))
     }
@@ -1166,13 +1176,10 @@ impl Compiler {
     }
 
     fn compile_print(&mut self, arguments: &[Argument], line: usize) -> CompileResult<()> {
-        let mut argc = 0u8;
+        let argc = self.argc_operand(arguments.len(), line)?;
         for arg in arguments {
             match arg {
-                Argument::Positional(expr) => {
-                    self.compile_expr(expr)?;
-                    argc += 1;
-                }
+                Argument::Positional(expr) => self.compile_expr(expr)?,
                 Argument::Named(_) => {
                     // Named args to print don't make sense, but compile them anyway
                     return self.compile_print_fallback(arguments, line);
@@ -1319,7 +1326,7 @@ impl Compiler {
             }
             block = matches!(argument, Argument::Block(_));
         }
-        let argc = leading + arguments.len() as u8;
+        let argc = self.argc_operand(usize::from(leading) + arguments.len(), line)?;
         let method_id = super::method_table::resolve_method_id(name);
         if method_id != super::method_table::METHOD_UNKNOWN {
             self.emit(Op::CallMethodById(name_idx, argc, method_id, block), line);
@@ -1385,10 +1392,20 @@ impl Compiler {
             .iter()
             .position(|elem| matches!(elem.kind, ExprKind::Spread(_)))
             .unwrap_or(elements.len());
-        for elem in &elements[..leading] {
+        // More of them than an operand counts are built in pieces, each
+        // appended to the first.
+        let (first, rest) = elements[..leading].split_at(leading.min(LITERAL_PIECE));
+        for elem in first {
             self.compile_expr(elem)?;
         }
-        self.emit(Op::Array(leading as u16), line);
+        self.emit(Op::Array(self.count_operand(first.len(), line)?), line);
+        for piece in rest.chunks(LITERAL_PIECE) {
+            for elem in piece {
+                self.compile_expr(elem)?;
+            }
+            self.emit(Op::Array(self.count_operand(piece.len(), line)?), line);
+            self.emit(Op::Spread, line);
+        }
         for elem in &elements[leading..] {
             match &elem.kind {
                 ExprKind::Spread(inner) => {
@@ -1411,22 +1428,60 @@ impl Compiler {
         // Only for distinct keys: `HashWithKeys` builds the entries without
         // looking for duplicates, so `{"a": 1, "a": 2}` takes the general path
         // below, where the last value wins at the first key's position.
-        if let Some(keys) = self.literal_hash_keys(pairs).filter(|keys| {
+        let as_constant = pairs.len() <= LITERAL_PIECE && self.proto.chunk.has_literal_room();
+        let literal_keys = match as_constant {
+            true => self.literal_hash_keys(pairs),
+            false => None,
+        };
+        if let Some(keys) = literal_keys.filter(|keys| {
             keys.iter().collect::<std::collections::HashSet<_>>().len() == keys.len()
         }) {
             let keys_idx = self.add_constant(Constant::HashKeys(std::sync::Arc::new(keys)));
             for (_, value) in pairs {
                 self.compile_expr(value)?;
             }
-            self.emit(Op::HashWithKeys(keys_idx, pairs.len() as u16), line);
+            let count = self.count_operand(pairs.len(), line)?;
+            self.emit(Op::HashWithKeys(keys_idx, count), line);
             return Ok(());
         }
-        for (key, value) in pairs {
+        // In pieces too, each one's entries set in the first.
+        let (first, rest) = pairs.split_at(pairs.len().min(LITERAL_PIECE));
+        for (key, value) in first {
             self.compile_expr(key)?;
             self.compile_expr(value)?;
         }
-        self.emit(Op::Hash(pairs.len() as u16), line);
+        self.emit(Op::Hash(self.count_operand(first.len(), line)?), line);
+        for piece in rest.chunks(LITERAL_PIECE) {
+            for (key, value) in piece {
+                self.compile_expr(key)?;
+                self.compile_expr(value)?;
+            }
+            self.emit(Op::Hash(self.count_operand(piece.len(), line)?), line);
+            self.emit(Op::Spread, line);
+        }
         Ok(())
+    }
+
+    /// `count` as the operand of an op that takes that many values.
+    pub(super) fn count_operand(&self, count: usize, line: usize) -> CompileResult<u16> {
+        // ignored: the conversion's error has nothing the message lacks
+        u16::try_from(count).map_err(|_| {
+            CompileError::new(
+                format!("more than {} values in one expression", u16::MAX),
+                crate::span::Span::new(0, 0, line, 0),
+            )
+        })
+    }
+
+    /// `argc` as the operand of a call.
+    pub(super) fn argc_operand(&self, argc: usize, line: usize) -> CompileResult<u8> {
+        // ignored: the conversion's error has nothing the message lacks
+        u8::try_from(argc).map_err(|_| {
+            CompileError::new(
+                "too many arguments in a single call",
+                crate::span::Span::new(0, 0, line, 0),
+            )
+        })
     }
 
     /// Returns Some(keys) if every key in `pairs` is a literal that can be
@@ -1728,6 +1783,11 @@ impl Compiler {
         let mut count = 0usize;
         let mut pending = String::new();
         for part in parts {
+            // What is built so far is the first part of the rest.
+            if count + 2 > LITERAL_PIECE {
+                self.emit(Op::BuildString(self.count_operand(count, line)?), line);
+                count = 1;
+            }
             match part {
                 InterpolatedPart::Literal(s) => pending.push_str(s),
                 InterpolatedPart::Expression(expr) => {
@@ -1747,7 +1807,7 @@ impl Compiler {
             count += 1;
         }
         if !only_literal {
-            self.emit(Op::BuildString(count as u16), line);
+            self.emit(Op::BuildString(self.count_operand(count, line)?), line);
         }
         Ok(())
     }

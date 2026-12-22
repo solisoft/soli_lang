@@ -179,6 +179,7 @@ where
     Fut: std::future::Future<Output = Result<T, String>> + Send + 'static,
     T: Send + 'static,
 {
+    soli_ctx::render_reads::note_outside();
     let rt = user_http_runtime();
     // A request on a coroutine hands its worker over while this waits.
     if crate::serve::coroutine::can_yield() {
@@ -214,6 +215,7 @@ fn block_on_user_http<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 
@@ -227,6 +229,7 @@ pub(crate) fn block_on_user_http_local<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     let rt = user_http_runtime();
     // Polled here either way, so a future holding `Value`s can suspend too.
     if crate::serve::coroutine::can_yield() {
@@ -261,6 +264,7 @@ pub(crate) fn block_on_user_http_local<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 
@@ -850,6 +854,7 @@ pub fn block_on_db<F>(future: F) -> F::Output
 where
     F: std::future::Future,
 {
+    soli_ctx::render_reads::note_outside();
     // A request on a coroutine hands its worker over while the query runs,
     // on the shared runtime this worker uses for all its DB I/O.
     if crate::serve::coroutine::can_yield() {
@@ -895,6 +900,7 @@ pub fn block_on_db<F>(future: F) -> F::Output
 where
     F: std::future::Future,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 

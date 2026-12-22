@@ -339,3 +339,76 @@ describe("Hash methods") do
     end
   end
 end
+
+describe("fetch with a block") do
+  test("the block gives the value of a missing key") do
+    prices = {"a": 1}
+    assert_eq(prices.fetch("zz") { |key| "no #{key}" }, "no zz")
+    assert_eq(prices.fetch("a") { |key| "no #{key}" }, 1)
+  end
+
+  test("a block without a parameter works too, and nil is a value") do
+    assert_eq({"a": nil}.fetch("a") { 2 }, nil)
+    assert_eq({}.fetch("a") { 2 }, 2)
+  end
+
+  test("a default that is not a block is the value") do
+    assert_eq({}.fetch("a", "b"), "b")
+  end
+end
+
+describe("a value that holds itself") do
+  test("inspect, join and to_s cut it short") do
+    list = [1]
+    list.push(list)
+    list.push(list)
+    assert_eq(list.inspect, "[1, <...>, <...>]")
+    assert_contains(list.join(","), "1,[1, <...>, <...>]")
+    assert_contains(list.to_s, "<...>")
+    table = {}
+    table["me"] = table
+    assert_eq(table.inspect, "{\"me\": <...>}")
+  end
+
+  test("the same value twice is not one inside itself") do
+    pair = [1, 2]
+    assert_eq([pair, pair].inspect, "[[1, 2], [1, 2]]")
+    assert_eq([pair, pair].join("|"), "[1, 2]|[1, 2]")
+  end
+end
+
+class AccentedUser
+  name: String
+
+  new(name)
+    @name = name
+  end
+end
+
+class SelfAdding
+  new(list)
+    @list = list
+  end
+
+  def to_s
+    @list.push("late")
+    "me"
+  end
+end
+
+describe("inspect of a nested instance") do
+  test("cuts a long accented field between two characters") do
+    shown = [new AccentedUser("a" * 25 + "é" * 9)].inspect
+    assert_contains(shown, "a" * 25 + "...")
+  end
+end
+
+describe("join with a to_s that changes the array") do
+  test("joins what the array held") do
+    list = []
+    list.push(new SelfAdding(list))
+    list.push("x")
+    assert_eq(list.join(","), "me,x")
+    assert_eq(list.length, 3)
+  end
+end

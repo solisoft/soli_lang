@@ -1641,3 +1641,17 @@ fn an_interpolation_marker_that_is_text_stays_text() {
     );
     assert_idempotent("a = %w[#{x} y #z]\n");
 }
+
+#[test]
+fn a_lambda_that_ends_a_method_round_trips() {
+    let source = "def adder(x)\n  fn(y) { x + y }\nend\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}
+
+#[test]
+fn a_brace_after_an_interpolation_round_trips() {
+    let source = "x = 1\nputs(\"#{x} { \\\"a\\\"\")\nputs(\"#{x} } {#{x}}\")\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}

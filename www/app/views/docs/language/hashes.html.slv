@@ -375,7 +375,7 @@ print(person.len);  # 0</code></pre>
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                         </svg>
                     </a>
-                    <p class="text-gray-400 mb-3">Get value with optional default. <code>.fetch()</code> raises an error if key not found and no default provided.</p>
+                    <p class="text-gray-400 mb-3">Get value with optional default. <code>.fetch()</code> raises an error if key not found and no default provided. A block gives the default of a missing key: <code>scores.fetch("Zoe") { |name| name.length }</code>.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">scores = {Alice: 90, Bob: 85}
 
 # get with default

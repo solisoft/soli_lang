@@ -23,6 +23,10 @@
 //!   (`clock`, `random_*`) trip [`mark_data_dirty`] for the same
 //!   reason — caching by data signature would be unsound when the
 //!   data changes between requests.
+//! * A render that itself reads the database, a file, the KV store, another
+//!   server or the clock (in a view or a helper it calls) is not kept: its
+//!   data does not hold what it read, and nothing would ever refresh the page
+//!   (`soli_ctx::render_reads`).
 //! * Both flags reset on the next call to [`reset_for_new_request`]
 //!   (wired into `handle_request`).
 //! * The active locale is part of the key. A view's `t()` calls read it
@@ -115,6 +119,27 @@ crate::request_local! {
 
     static DATA_DIRTY: RefCell<bool> = const { RefCell::new(false) };
     static RESPONSE_DIRTY: RefCell<bool> = const { RefCell::new(false) };
+
+    /// The next include's cache key holds the `@ivars` its template reads.
+    static KEY_HOLDS_IVARS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Say whether the next include's cache key holds the `@ivars` its template
+/// reads, so that reading them does not stop its HTML from being cached.
+pub(crate) fn key_holds_ivars(holds: bool) {
+    KEY_HOLDS_IVARS.with(|c| c.set(holds));
+}
+
+/// What [`key_holds_ivars`] said, for the include that starts: the includes
+/// inside it are not covered.
+pub(crate) fn take_key_holds_ivars() -> bool {
+    KEY_HOLDS_IVARS.with(|c| c.replace(false))
+}
+
+/// Remember that this render site read something its data does not hold (see
+/// `soli_ctx::render_reads`): its next requests skip the cache.
+pub(super) fn refuse(template_path: Arc<PathBuf>, layout: Option<&str>) {
+    mark_uncacheable(template_path, layout);
 }
 
 /// A `(template, layout)` pair, without the data signature. Identifies a

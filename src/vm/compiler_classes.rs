@@ -648,10 +648,12 @@ impl Compiler {
                             self.emit_constant(Constant::String(named.name.clone().into()), line);
                             self.compile_expr(&named.value)?;
                         }
-                        self.emit(Op::Hash(named_args.len() as u16), line);
+                        let named = self.count_operand(named_args.len(), line)?;
+                        self.emit(Op::Hash(named), line);
                         argc += 1;
                     }
-                    self.emit(Op::Call(argc as u8), line);
+                    let argc = self.argc_operand(argc, line)?;
+                    self.emit(Op::Call(argc), line);
                     self.emit(Op::Pop, line);
                     continue;
                 }

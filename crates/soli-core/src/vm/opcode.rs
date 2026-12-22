@@ -6,6 +6,9 @@ pub enum Op {
     // --- Constants & Literals ---
     /// Push a constant from the constant pool onto the stack.
     Constant(u16),
+    /// Push a literal of `Chunk::wide_constants`: one that did not fit the
+    /// first pool (a seed of tens of thousands of rows).
+    ConstantWide(u32),
     /// Push null.
     Null,
     /// Push `n` nulls in one dispatch: the slots of the bare-assigned locals
@@ -196,7 +199,9 @@ pub enum Op {
     /// Build a string from N parts on the stack (for interpolation).
     BuildString(u16),
     /// Append an array's elements to the array below it: [array, xs] ->
-    /// [array] (`[a, ...xs]`).
+    /// [array] (`[a, ...xs]`). Two hashes: the entries of the second are
+    /// set in the first, the way a hash literal too long for one `Hash` is
+    /// built.
     Spread,
 
     // --- Objects ---
@@ -401,14 +406,25 @@ pub enum Op {
     /// A `content_for` block: pops the captured body and the name and appends
     /// the body to that name's store. Pushes Null.
     TemplateContentFor,
-    /// `<%= yield %>` in a view, partial or component: pops the template's
-    /// `locals` and writes its `content` unescaped, or fails when it has none.
-    /// Pushes Null.
+    /// `<%= yield %>`: pops the template's `locals`. In a layout, writes the
+    /// page; in a component rendered with a block, the block's body, as is.
+    /// Elsewhere writes the `content` the template was passed, escaped, or
+    /// nothing in a partial or component that was passed none, and fails in a
+    /// view. Pushes Null.
     TemplateYield,
-    /// `<%= yield "name" %>` there: pops the name and writes that
-    /// `content_for` slot, or fails when nothing was captured for it. Pushes
+    /// `<%= yield "name" %>`: pops the name and writes that `content_for`
+    /// slot, nothing when it was not filled (a failure in a view). Pushes
     /// Null.
     TemplateYieldNamed,
+    /// A component block starts: the names its body captures are its own
+    /// slots (`content_store`). Pushes Null.
+    TemplateSlotsStart,
+    /// The component block's render is over, its slots go. Pushes Null.
+    TemplateSlotsEnd,
+    /// A jump leaves `n` captures and `m` component blocks unfinished: what
+    /// they captured is dropped and the page set aside resumes. Pushes
+    /// nothing.
+    TemplateUnwind(u16, u16),
 
     // --- Super-instructions (optimized compound ops) ---
     /// Increment a local integer by 1: local[slot] += 1

@@ -828,6 +828,7 @@ pub fn register_datetime_and_duration_classes(env: &mut Environment) {
             "DateTime.microtime",
             Some(0),
             |_args| {
+                soli_ctx::render_reads::note_outside();
                 let duration = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .map_err(|e| e.to_string())?;

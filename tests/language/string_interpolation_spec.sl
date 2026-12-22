@@ -177,3 +177,16 @@ describe("Raw strings") do
     assert_eq(r"", "")
   end
 end
+
+describe("a brace in the text after an interpolation") do
+  test("is a character like any other") do
+    name = "x"
+    assert_eq("#{name} {", "x " + "{")
+    assert_eq("#{name} { \"a\"\n", "x " + "{" + " \"a\"\n")
+    assert_eq("#{name} } {#{name}} {", "x } " + "{" + "x} " + "{")
+  end
+
+  test("braces in the code still balance") do
+    assert_eq("#{ {"a": {"b": 1}}["a"]["b"] } {", "1 " + "{")
+  end
+end

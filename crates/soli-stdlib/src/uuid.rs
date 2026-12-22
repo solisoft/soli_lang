@@ -12,10 +12,12 @@ use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{Class, NativeFunction, Value};
 
 fn make_v4(_args: &[Value]) -> Result<Value, String> {
+    soli_ctx::render_reads::note_outside();
     Ok(Value::String(Uuid::new_v4().to_string().into()))
 }
 
 fn make_v7(_args: &[Value]) -> Result<Value, String> {
+    soli_ctx::render_reads::note_outside();
     Ok(Value::String(Uuid::now_v7().to_string().into()))
 }
 

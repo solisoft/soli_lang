@@ -1181,7 +1181,7 @@ end</code></pre>
 
     <h3 class="text-xl font-semibold text-white mb-4">Block syntax and slots</h3>
     <p class="text-gray-400 mb-4">
-      Use the block form for default slot (body) content. The body is automatically captured and available as <code>content</code> or via <code>yield</code> inside the component template.
+      Use the block form for default slot (body) content. The body is captured, and <code>&lt;%= yield %&gt;</code> writes it inside the component template; as a variable it is <code>content</code>, written with <code>&lt;%- content %&gt;</code>. Called without a block, a component's <code>yield</code> writes the <code>"content"</code> key of its hash, escaped, and nothing when there is none.
       Only a call of <code>component</code> opens the block &mdash; <code>component(&hellip;) do</code> or <code>component "card"&hellip; do</code>; a variable that happens to be called <code>component</code> (<code>&lt;% component["items"].each do |x| %&gt;</code>) is an ordinary block.
     </p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
@@ -1211,6 +1211,9 @@ end</code></pre>
 
     <p class="text-gray-400 mb-4">
       For named slots, use <code>content_for "name" do</code> inside the block and <code>yield "name"</code> in the template. Or bind a <strong class="text-white">slot-builder</strong> with <code>do |c|</code> and call <code>c.slot("name")</code> at the top level of the block &mdash; it desugars to the same <code>content_for</code> capture:
+    </p>
+    <p class="text-gray-400 mb-4">
+      A named slot belongs to the component whose block fills it: the next component on the page does not see it. A slot the block left out is empty, and <code>content_for?("header")</code> says whether it was filled. What a block captures and its component does not <code>yield</code> goes on to the page, so a <code>content_for "head"</code> inside a component body still reaches the layout. <code>next</code> or <code>break</code> inside a component block drops that component and goes on with the loop around it.
     </p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
         <div class="p-4 overflow-x-auto">
@@ -1251,6 +1254,9 @@ end</code></pre>
     </p>
     <p class="text-gray-400 mb-4">
       A derived key follows the values in the data, and a record (any object) by its class and its fields: edit the plan and its table gets a new key. What the record's methods read is not part of the key: a relation (<code>plan.features</code>) queries the database, and the cached table keeps the features it was rendered with until <code>cache_ttl</code> runs out. Pass the related data in the hash when it should count. Data the key cannot be derived from, such as a query not run yet (<code>Plan.where(...)</code>), renders the component uncached. Every key, derived or named, includes the active locale: a component that calls <code>t()</code> is kept once per language.
+    </p>
+    <p class="text-gray-400 mb-4">
+      A derived key also follows the controller's <code>@ivars</code> the component reads. Every key, derived or named, includes the tenant. A component that reads the visitor's request (the session, a cookie, <code>req</code>, <code>params</code>, a slot of the page) is not kept, and neither is one where a partial or component it includes reads an <code>@ivar</code> or a prop it was not given: pass what it needs in the hash. A named key (<code>"cache": "site-footer"</code>) says that the HTML is the same for everybody: put in the name whatever makes it differ.
     </p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
         <div class="p-4 overflow-x-auto">

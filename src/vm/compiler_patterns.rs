@@ -290,7 +290,7 @@ impl Compiler {
                 // the length must match exactly; with it the named elements
                 // are a prefix. Same rule as the tree-walker. The count fits:
                 // `pattern_needs_interpreter` routes a longer pattern away.
-                let count = elements.len() as u16;
+                let count = self.count_operand(elements.len(), line)?;
                 self.emit(
                     Op::MatchArrayLen(slot, count, u8::from(rest.is_some())),
                     line,
@@ -348,7 +348,7 @@ impl Compiler {
                         let k = self.add_string_constant(field);
                         self.emit(Op::Constant(k), line);
                     }
-                    self.emit(Op::Array(fields.len() as u16), line);
+                    self.emit(Op::Array(self.count_operand(fields.len(), line)?), line);
                     let name_idx = self.add_string_constant("except");
                     let mid = super::method_table::resolve_method_id("except");
                     if mid != super::method_table::METHOD_UNKNOWN {
