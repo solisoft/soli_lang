@@ -43,6 +43,9 @@ stream = HTTP.stream("GET", "https://api.example.com/events")   # read line by l
             <p class="text-gray-300 text-sm">
                 Redirects are followed (up to 10 hops) by every <code class="text-amber-400">HTTP.*</code> call, <code class="text-amber-400">HTTP.request</code> included, and the SSRF check runs again on each hop: a 3xx whose <code class="text-amber-400">Location</code> points at a blocked address fails with <code class="text-amber-400">SSRF: redirect target rejected: &hellip;</code> instead of being followed. An 11th hop fails with <code class="text-amber-400">too many redirects (max 10)</code>. Pass <code class="text-amber-400">"follow_redirects": false</code> to get the 3xx itself back instead.
             </p>
+            <p class="text-gray-300 text-sm mt-3">
+                To call something private on purpose, name it in <code class="text-amber-400">SOLI_HTTP_ALLOW_HOSTS</code>, a comma-separated list of <code class="text-amber-400">host</code> or <code class="text-amber-400">host:port</code> entries. Only those are exempted, and matching is on the host in the URL, never on a resolved address. The host may be a name (<code class="text-amber-400">billing.internal:8080</code>): the request then connects to whatever address that name resolves to, private ones included, so list only names whose DNS you control.
+            </p>
         </div>
     </section>
 
@@ -249,7 +252,7 @@ HTTP.put("https://storage.example.com/reports/q3.pdf", pdf, {
         <ul class="list-disc list-inside text-gray-400 mb-4 space-y-1">
             <li>a String, number or bool is a text part;</li>
             <li>an Array is the same field repeated (<code class="text-amber-400">"tags[]": ["a", "b"]</code>); a <code class="text-amber-400">nil</code> value is skipped;</li>
-            <li>a Hash is a file part, with exactly one of <code class="text-amber-400">"path"</code> (read from disk; the filename defaults to its basename), <code class="text-amber-400">"bytes"</code> (a byte array) or <code class="text-amber-400">"content"</code> (a String), plus optional <code class="text-amber-400">"filename"</code> and <code class="text-amber-400">"content_type"</code> (default <code>application/octet-stream</code>).</li>
+            <li>a Hash is a file part, with exactly one of <code class="text-amber-400">"path"</code> (read from disk; the filename defaults to its basename), <code class="text-amber-400">"bytes"</code> (a byte array) or <code class="text-amber-400">"content"</code> (a String), plus optional <code class="text-amber-400">"filename"</code> and <code class="text-amber-400">"content_type"</code> (default <code>application/octet-stream</code>). A <code class="text-amber-400">"path"</code> follows the rules of <code class="text-amber-400">File.read</code>: under <code class="text-amber-400">soli serve</code> and in jobs it resolves under the app root, one that escapes it raises, and a symlink is not followed; a script reads any path.</li>
         </ul>
         <pre data-filename="Example"><code class="language-soli text-sm">HTTP.post("https://api.example.com/upload", {
   "title": "Q3",
@@ -613,7 +616,7 @@ if users.has_key("error") {
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Execute multiple requests of different methods in parallel. Each request hash accepts <code class="text-amber-400">method</code>, <code class="text-amber-400">url</code>, optional <code class="text-amber-400">headers</code>, optional <code class="text-amber-400">body</code>, an optional per-request <code class="text-amber-400">timeout</code> (seconds), an optional per-request <code class="text-amber-400">follow_redirects</code> (Bool) and an optional per-request <code class="text-amber-400">response</code> (see <a href="#section-response-bodies" class="text-amber-400 hover:underline">Response bodies</a>).</p>
+                <p class="text-gray-400 mb-3">Execute multiple requests of different methods in parallel. Each request hash accepts <code class="text-amber-400">method</code>, <code class="text-amber-400">url</code>, optional <code class="text-amber-400">headers</code>, optional <code class="text-amber-400">body</code> (both by the rules of <code class="text-amber-400">HTTP.request</code>, no <code>Content-Type</code> being implied; put <code class="text-amber-400">"multipart": true</code> in the request hash for a form), an optional per-request <code class="text-amber-400">timeout</code> (seconds), an optional per-request <code class="text-amber-400">follow_redirects</code> (Bool) and an optional per-request <code class="text-amber-400">response</code> (see <a href="#section-response-bodies" class="text-amber-400 hover:underline">Response bodies</a>).</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">responses = HTTP.parallel([
   { "method": "GET", "url": "https://api.example.com/users", "timeout": 5 },
   { "method": "POST", "url": "https://api.example.com/logs", "body": "{}" }

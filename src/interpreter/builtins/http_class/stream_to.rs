@@ -405,7 +405,7 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
     reader.outcome.status = Some(status.as_u16());
     with_entry(&spec.id, |entry| entry.status = Some(status.as_u16()));
 
-    let mut pending: Vec<u8> = Vec::new();
+    let mut pending = LineBuffer::default();
     let mut read = 0usize;
     loop {
         let chunk = tokio::select! {
@@ -428,8 +428,8 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
         };
         read += bytes.len();
         if !status.is_success() {
-            pending.extend_from_slice(&bytes);
-            if pending.len() >= ERROR_BODY_CAP {
+            pending.extend(&bytes);
+            if pending.bytes.len() >= ERROR_BODY_CAP {
                 break;
             }
             continue;
@@ -443,9 +443,9 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
                 ),
             );
         }
-        pending.extend_from_slice(&bytes);
+        pending.extend(&bytes);
         let mut over = false;
-        while let Some(line) = take_line(&mut pending) {
+        while let Some(line) = pending.take_text_line() {
             if reader.line(&line) {
                 over = true;
                 break;
@@ -457,8 +457,9 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
         }
     }
     if !status.is_success() {
-        pending.truncate(ERROR_BODY_CAP);
-        let body = String::from_utf8_lossy(&pending).into_owned();
+        let mut body = pending.take_all();
+        body.truncate(ERROR_BODY_CAP);
+        let body = String::from_utf8_lossy(&body).into_owned();
         let error = if body.trim().is_empty() {
             format!("HTTP {}", status.as_u16())
         } else {
@@ -466,7 +467,7 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
         };
         return fail(reader, error);
     }
-    reader.finish(&pending);
+    reader.finish(&pending.take_all());
     publish(spec, reader);
 }
 
@@ -840,14 +841,15 @@ mod tests {
 
     fn events(format: Format, raw: &str) -> Reader {
         let mut reader = Reader::new(format);
-        let mut pending = raw.as_bytes().to_vec();
-        while let Some(line) = take_line(&mut pending) {
+        let mut pending = LineBuffer::default();
+        pending.extend(raw.as_bytes());
+        while let Some(line) = pending.take_text_line() {
             if reader.line(&line) {
                 reader.take_fresh();
                 return reader;
             }
         }
-        reader.finish(&pending);
+        reader.finish(&pending.take_all());
         reader.take_fresh();
         reader
     }
