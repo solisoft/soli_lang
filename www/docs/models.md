@@ -376,8 +376,8 @@ If case behaviour matters, use `ilike` and get the same answer everywhere.
 a stored `10` and a stored `10.0` on every backend. A number against *text* is
 where they differ on document tables: `{ "v": "10" }` matches the number 10 on
 Postgres and MySQL, not on SQLite, D1 or SoliDB; `gt` / `lt` between a number and
-text that is not one matches nothing on SQLite and MySQL, orders by type on
-SoliDB, and is an error on Postgres. Store a field as one type if you filter on it.
+text that is not one matches nothing on SQLite, MySQL, D1 and Postgres, and
+orders by type on SoliDB. Store a field as one type if you filter on it.
 
 On SQLite document tables, numeric range filters only match JSON numbers. Strings, including quoted digits, and booleans are skipped. Integer comparisons retain 64-bit precision. SQLite document sums and averages skip nonnumeric cells and keep integer inputs at their original precision. SQLite compares large integers numerically with equal Floats and groups booleans separately from 0 and 1. Native SQLite uses a wider accumulator for integer sums and checks the final result against the Int range. Group keys and aggregate aliases must be distinct. To group by a field named `n`, choose a count alias with `.group_by("n").aggregate({"rows": ["count"]})`.
 
