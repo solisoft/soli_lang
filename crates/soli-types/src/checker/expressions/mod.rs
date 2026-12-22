@@ -14,35 +14,6 @@ use crate::type_repr::Type;
 
 use super::{TypeChecker, TypeResult};
 
-/// A flat literal whose entries have the same primitive type can be
-/// inferred without widening. Report its complete collection type and span.
-/// Mixed, nested and computed entries still need contextual checking.
-fn homogeneous_literal(expr: &Expr) -> bool {
-    fn same_scalar(first: &Expr, next: &Expr) -> bool {
-        matches!(
-            first.kind,
-            ExprKind::IntLiteral(_)
-                | ExprKind::FloatLiteral(_)
-                | ExprKind::StringLiteral(_)
-                | ExprKind::BoolLiteral(_)
-                | ExprKind::Symbol(_)
-                | ExprKind::DecimalLiteral(_)
-                | ExprKind::Null
-        ) && std::mem::discriminant(&first.kind) == std::mem::discriminant(&next.kind)
-    }
-    match &expr.kind {
-        ExprKind::Array(items) => items
-            .first()
-            .is_some_and(|first| items.iter().all(|item| same_scalar(first, item))),
-        ExprKind::Hash(pairs) => pairs.first().is_some_and(|(key, value)| {
-            pairs
-                .iter()
-                .all(|(k, v)| same_scalar(key, k) && same_scalar(value, v))
-        }),
-        _ => false,
-    }
-}
-
 impl TypeChecker {
     fn may_be_nil(&self, expr: &Expr, ty: &Type) -> bool {
         self.strict
@@ -88,9 +59,6 @@ impl TypeChecker {
     pub(crate) fn stored_as(&mut self, expr: &Expr, expected: &Type) -> TypeResult<Type> {
         // A nullable collection still constrains every entry of a non-nil literal.
         let shape = Self::non_nil_shape(expected);
-        if matches!(shape, Type::Array(_) | Type::Hash { .. }) && homogeneous_literal(expr) {
-            return self.check_stored(expr);
-        }
         match (&expr.without_parens().kind, shape) {
             (ExprKind::NullishCoalescing { left, right }, _)
                 if !matches!(

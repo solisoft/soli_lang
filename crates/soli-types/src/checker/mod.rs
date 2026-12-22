@@ -794,20 +794,6 @@ mod contract_tests {
     }
 
     #[test]
-    fn diagnostics_show_the_whole_homogeneous_argument() {
-        let errors = check("[[1], [2]].union([1])", true);
-        assert!(
-            errors[0]
-                .to_string()
-                .contains("expected Int[][], found Int[]"),
-            "{errors:?}"
-        );
-        let errors = check("{\"a\": [1]}.merge({\"b\": 1})", true);
-        assert!(errors[0].to_string().contains("Hash"), "{errors:?}");
-        code("let x: Int[][] = []\nx.push([1, \"bad\"])", &["E0401"]);
-    }
-
-    #[test]
     fn local_fallback_does_not_inherit_a_function_signature() {
         code(
             "def f(x: Int[]?) -> Int[]\n values = x ?? []\n values\nend",
@@ -818,18 +804,6 @@ mod contract_tests {
             &[],
         );
         code("let x: Int = 0\nx = nil ?? \"bad\"", &["E0401"]);
-    }
-
-    #[test]
-    fn diagnostics_show_the_whole_homogeneous_initializer() {
-        let errors = check("let xs: Array<Int> = [\"a\", \"b\"]", true);
-        assert!(
-            errors[0]
-                .to_string()
-                .contains("expected Int[], found String[]"),
-            "{errors:?}"
-        );
-        code("let xs: Array<Int> = [1, \"b\"]", &["E0401"]);
     }
 
     #[test]

@@ -45,14 +45,14 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **`soli verify` checks nested folders.** `app/models/vendor/` is read; each source left out is listed. (#1392) [Verification](https://soli.solisoft.net/docs/development-tools/ai-agents#verification)
 - **Bundles.** They are extracted to a new private directory that nobody can prepare in advance. (#1392) [Encrypted bundles](https://soli.solisoft.net/docs/development-tools/deploy#encrypted-bundles)
 - **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
-- **Dependency quoting.** `soli add` escapes quotes and backslashes in dependency paths and Git sources and checks TOML syntax before replacing a valid manifest.
-- **Manifest strings.** The manifest reader decodes quoted package fields and simple dependency strings using TOML and reports incomplete quotes as parse errors.
-- **Package metadata.** Manifest serialization escapes package metadata so quotes, newlines and backslashes survive a round trip.
-- **Locale comparison.** `soli i18n:missing` rejects an unknown or empty reference locale instead of reporting success for zero keys.
-- **Invalid locale files.** `soli i18n:missing` exits with an error when a catalog cannot be loaded, even if built-in translations cover all keys.
-- **Unreadable sources.** `soli check` reports unreadable files as errors and returns a failing status in both text and JSON modes.
-- **Overlapping CLI paths.** `check`, `lint` and `fmt` process a source only once when it is selected by multiple paths.
-- **Check output failures.** A closed output pipe now makes `soli check` exit cleanly with status 1 instead of panicking.
+- **Dependency quoting.** `soli add` escapes quotes and backslashes in dependency paths and Git sources and checks TOML syntax before replacing a valid manifest. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Manifest strings.** The manifest reader decodes quoted package fields and simple dependency strings using TOML and reports incomplete quotes as parse errors. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Package metadata.** Manifest serialization escapes package metadata so quotes, newlines and backslashes survive a round trip. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Locale comparison.** `soli i18n:missing` rejects an unknown or empty reference locale instead of reporting success for zero keys. [Translations](https://soli.solisoft.net/docs/core-concepts/i18n#overriding-messages)
+- **Invalid locale files.** `soli i18n:missing` exits with an error when a catalog cannot be loaded, even if built-in translations cover all keys. [Translations](https://soli.solisoft.net/docs/core-concepts/i18n#overriding-messages)
+- **Unreadable sources.** `soli check` reports unreadable files as errors and returns a failing status in both text and JSON modes. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+- **Overlapping CLI paths.** `check`, `lint` and `fmt` process a source only once when it is selected by multiple paths. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+- **Check output failures.** A closed output pipe now makes `soli check` exit cleanly with status 1 instead of panicking. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
 
 ### Language
 
@@ -62,9 +62,9 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Values that hold themselves.** `inspect`, `join` and `to_s` write `<...>`. `inspect` also cuts long accented text between characters. (#1389) [inspect](https://soli.solisoft.net/docs/language/strings#method-inspect)
 - **Parsing.** A brace after an interpolation is text. A method may end with `fn(y) { x + y }`. Line numbers are right after a multi-line `%w[…]`. A chain of more than 1,000 links is a parse error. (#1390) [String interpolation](https://soli.solisoft.net/docs/language/strings#string-interpolation)
 - **Smaller fixes.** `JSON.parse` reads the smallest integer, and `soli check` accepts any member on a class with `method_missing`. (#1389, #1390) [method_missing](https://soli.solisoft.net/docs/language/metaprogramming#section-method-missing)
-- **Geographic bounds.** `Geo.bounding_box` accounts for spherical curvature and keeps nearby points across the date line or a pole.
-- **URL port ordering.** `Url.build` normalizes the port against the final scheme regardless of key order.
-- **Incomplete expressions.** An unfinished call, array or grouping now reports the end of input instead of a misleading nesting error.
+- **Geographic bounds.** `Geo.bounding_box` accounts for spherical curvature and keeps nearby points across the date line or a pole. [Geolocation](https://soli.solisoft.net/docs/native/geolocation#geo)
+- **URL port ordering.** `Url.build` normalizes the port against the final scheme regardless of key order. [Url.build](https://soli.solisoft.net/docs/builtins/url#def-url-join-build)
+- **Incomplete expressions.** An unfinished call, array or grouping now reports the end of input instead of a misleading nesting error. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
 
 ### Views and attachments
 
@@ -83,11 +83,11 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Stopping `soli jobs`.** It finishes its running jobs on SIGTERM, up to `SOLI_SHUTDOWN_GRACE_SECS` (25). (#1385) [Standalone worker](https://soli.solisoft.net/docs/builtins/jobs#section-standalone-worker)
 - **Cookies and HTTP/2.** A `304` keeps the cookies the action set. HTTP/2 requests keep all their cookies and their host. (#1385) [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
 - **Several `X-Forwarded-For` lines.** They are read as one list, so a client cannot choose its own address. (#1385) [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
-- **Conditional controller responses.** A matching ETag no longer turns an error, redirect or write response into a 304.
-- **Gzip revalidation.** A 304 for a gzip representation keeps the weak ETag sent with the original compressed response.
-- **Conditional request lists.** ETag comparison recognizes weak validators, lists and wildcards across controller responses and assets. Commas within quoted tags stay intact.
-- **Repeated encoding fields.** Cached and fresh responses honor gzip preferences across repeated `Accept-Encoding` fields.
-- **SoliDB cron claims.** The scheduler skips a disabled or revised schedule even when its next run time still matches the poll snapshot.
+- **Conditional controller responses.** A matching ETag no longer turns an error, redirect or write response into a 304. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Gzip revalidation.** A 304 for a gzip representation keeps the weak ETag sent with the original compressed response. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Conditional request lists.** ETag comparison recognizes weak validators, lists and wildcards across controller responses and assets. Commas within quoted tags stay intact. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Repeated encoding fields.** Cached and fresh responses honor gzip preferences across repeated `Accept-Encoding` fields. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **SoliDB cron claims.** The scheduler skips a disabled or revised schedule even when its next run time still matches the poll snapshot. [Schedules](https://soli.solisoft.net/docs/builtins/jobs#section-cron-api)
 
 ### Models and databases
 
@@ -118,33 +118,31 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 
 ### Testing
 
-- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists 2,864 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s.
-- **A construct of the language without a case fails the run.** The `syntax::` tests of `tests/context_matrix_test.rs` read the constructs from the language's own source (every variant of the AST's expression, statement, operator, pattern, argument and interpolation enums, every keyword of the lexer, every template node) and fail on one that no case of the matrix uses and `tests/_context_matrix/uncovered.txt` does not list with a reason; a listed construct that a case now uses fails too, until its line goes. Covering what had no case found three bugs: a block expression is worth its first statement (#1331), a hash comprehension does not evaluate its key (#1332), a top-level constant of an app file is nil in a view (#1333).
-- **Coverage percentages.** Invalid coverage thresholds can no longer silently pass a test run.
-- **Coverage options.** Combining a coverage minimum with disabled coverage is a usage error. An explicit `--coverage` re-enables reporting after `--no-coverage`.
-- **Nested projects.** A parent folder named `tests` no longer removes application code from the coverage denominator.
-- **JSON test totals.** Coverage JSON reports actual passed, failed and pending tests from the run.
-- **XML coverage paths.** Cobertura output escapes XML metacharacters in package names and file paths.
-- **Cobertura hierarchy.** XML reports group source files under each package’s `classes` element for Cobertura readers.
-- **Cobertura counts.** Each package reports its own line and branch rates. XML includes recorded branch totals and omits non-executable lines.
-- **HTML coverage links.** Each file has its own source page even when several directories contain the same filename.
-- **Coverage failure cleanup.** Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics.
-- **Fractional coverage thresholds.** The console keeps decimal minima and distinguishes a near miss from an exact match.
+- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists about 2,900 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s. [Testing](https://soli.solisoft.net/docs/testing#section-coverage)
+- **A construct of the language without a case fails the run.** The `syntax::` tests of `tests/context_matrix_test.rs` read the constructs from the language's own source (every variant of the AST's expression, statement, operator, pattern, argument and interpolation enums, every keyword of the lexer, every template node) and fail on one that no case of the matrix uses and `tests/_context_matrix/uncovered.txt` does not list with a reason; a listed construct that a case now uses fails too, until its line goes. Covering what had no case found three bugs: a block expression is worth its first statement (#1331), a hash comprehension does not evaluate its key (#1332), a top-level constant of an app file is nil in a view (#1333). [Testing](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage percentages.** Invalid coverage thresholds can no longer silently pass a test run. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage options.** Combining a coverage minimum with disabled coverage is a usage error. An explicit `--coverage` re-enables reporting after `--no-coverage`. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Nested projects.** A parent folder named `tests` no longer removes application code from the coverage denominator. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **JSON test totals.** Coverage JSON reports actual passed, failed and pending tests from the run. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **XML coverage paths.** Cobertura output escapes XML metacharacters in package names and file paths. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Cobertura hierarchy.** XML reports group source files under each package’s `classes` element for Cobertura readers. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Cobertura counts.** Each package reports its own line and branch rates. XML includes recorded branch totals and omits non-executable lines. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **HTML coverage links.** Each file has its own source page even when several directories contain the same filename. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage failure cleanup.** Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Fractional coverage thresholds.** The console keeps decimal minima and distinguishes a near miss from an exact match. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
 
 ### Type checking
 
-- **Indexed assignments.** Compound assignments check the computed result against declared array and hash element types. Typed concatenations check both operands.
-- **Nullable aliases.** Strict mode keeps nullable results in inferred variables and follows combined guards into conditional branches.
-- **Function aliases.** Named arguments through local function aliases use the original parameter names and types.
-- **Nested collection writes.** Indexed writes into typed arrays and hashes validate each entry of the assigned literal before mixed values can widen to `Any`.
-- **Dynamic array writes.** Indexed assignment to an unannotated array accepts heterogeneous elements, just like `push`. Index expressions are still checked.
-- **Typed constants.** Collections declared with `const` retain their types when initialized, mutated or accessed through an alias.
-- **Nullable collections.** Nullable arrays and hashes accept nil while enforcing their declared entry types on non-nil values.
-- **Conditional expressions.** Assignments and calls with declared types check each ternary branch before mixed values can widen to `Any`.
-- **Nil fallback expressions.** Typed destinations check both the non-nil value and the fallback of `??`.
-- **Collection argument diagnostics.** A uniform literal passed to a method reports the full expected and actual collection types. Mixed literals still identify the incompatible entry.
-- **Local fallbacks.** A local variable shadowing a function no longer inherits its signature when assigned a ternary or nil fallback.
-- **Collection assignment diagnostics.** Declarations and assignments report the same complete collection types as calls for homogeneous literals.
+- **Indexed assignments.** Compound assignments check the computed result against declared array and hash element types. Typed concatenations check both operands. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nullable aliases.** Strict mode keeps nullable results in inferred variables and follows combined guards into conditional branches. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Function aliases.** Named arguments through local function aliases use the original parameter names and types. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nested collection writes.** Indexed writes into typed arrays and hashes validate each entry of the assigned literal before mixed values can widen to `Any`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Dynamic array writes.** Indexed assignment to an unannotated array accepts heterogeneous elements, just like `push`. Index expressions are still checked. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Typed constants.** Collections declared with `const` retain their types when initialized, mutated or accessed through an alias. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nullable collections.** Nullable arrays and hashes accept nil while enforcing their declared entry types on non-nil values. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Conditional expressions.** Assignments and calls with declared types check each ternary branch before mixed values can widen to `Any`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nil fallback expressions.** Typed destinations check both the non-nil value and the fallback of `??`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Local fallbacks.** A local variable shadowing a function no longer inherits its signature when assigned a ternary or nil fallback. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
 
 ## [3.7.5] - 2026-12-18
 

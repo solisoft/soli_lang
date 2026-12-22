@@ -651,6 +651,16 @@ def break_in_a_block_runs_finally # => 2
   ran
 end
 
+def defer_runs_after_the_body # => [body, deferred]
+  log = []
+  run = fn() {
+    defer log.push("deferred")
+    log.push("body")
+  }
+  run()
+  log
+end
+
 def match_type_test_pattern # => int 5 / text a
   pick = fn(value) {
     match value {
