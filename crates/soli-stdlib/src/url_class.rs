@@ -153,6 +153,9 @@ fn encode_pair(parts: &mut Vec<String>, key: &str, v: &Value, depth: usize) -> R
 /// `query` accepts either a string or a params hash; `null` clears it.
 pub fn build_from_hash(base: &url::Url, opts: &HashPairs) -> Result<String, String> {
     let mut u = base.clone();
+    // set_port normalizes away the current scheme's default immediately.
+    // Wait until the scheme has been applied, even when port came first.
+    let mut port = None;
     for (k, v) in opts.iter() {
         let key = match k {
             HashKey::String(s) | HashKey::Symbol(s) => s.as_str(),
@@ -177,21 +180,17 @@ pub fn build_from_hash(base: &url::Url, opts: &HashPairs) -> Result<String, Stri
                 }
                 _ => return Err("Url.build: \"host\" expects a string".to_string()),
             },
-            "port" => match v {
-                Value::Int(n) if *n > 0 && *n <= 65535 => {
-                    u.set_port(Some(*n as u16))
-                        .map_err(|e| format!("Url.build: bad port: {e:?}"))?;
-                }
-                Value::Null => {
-                    u.set_port(None)
-                        .map_err(|e| format!("Url.build: bad port: {e:?}"))?;
-                }
-                _ => {
-                    return Err(
-                        "Url.build: \"port\" expects an Int in 1..=65535 or null".to_string()
-                    )
-                }
-            },
+            "port" => {
+                port = Some(match v {
+                    Value::Int(n) if (1..=65535).contains(n) => Some(*n as u16),
+                    Value::Null => None,
+                    _ => {
+                        return Err(
+                            "Url.build: \"port\" expects an Int in 1..=65535 or null".to_string()
+                        )
+                    }
+                });
+            }
             "path" => match v {
                 Value::String(s) => u.set_path(s),
                 _ => return Err("Url.build: \"path\" expects a string".to_string()),
@@ -243,6 +242,10 @@ pub fn build_from_hash(base: &url::Url, opts: &HashPairs) -> Result<String, Stri
                 ))
             }
         }
+    }
+    if let Some(port) = port {
+        u.set_port(port)
+            .map_err(|e| format!("Url.build: bad port: {e:?}"))?;
     }
     Ok(u.to_string())
 }
@@ -646,6 +649,25 @@ mod tests {
             base.join("?page=2").unwrap().to_string(),
             "https://ex.com/a/b?page=2"
         );
+    }
+
+    #[test]
+    fn port_uses_the_final_scheme_in_either_order() {
+        let base = url::Url::parse("http://localhost/").unwrap();
+        for (port, expected) in [(80, "https://localhost:80/"), (443, "https://localhost/")] {
+            let mut entries = [
+                (HashKey::String("port".into()), Value::Int(port)),
+                (
+                    HashKey::String("scheme".into()),
+                    Value::String("https".into()),
+                ),
+            ];
+            for _ in 0..2 {
+                let opts = entries.iter().cloned().collect();
+                assert_eq!(build_from_hash(&base, &opts).unwrap(), expected);
+                entries.reverse();
+            }
+        }
     }
 
     #[test]

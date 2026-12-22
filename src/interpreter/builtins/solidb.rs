@@ -316,7 +316,7 @@ fn run_solidb_query(
         let enabled = query_log::is_enabled();
         let log_binds = if enabled { bind_vars.clone() } else { None };
         let started = enabled.then(web_time::Instant::now);
-        let result = client.query_observed(&sdbql, bind_vars, |json| {
+        let result = client.query_observed(&sdbql, bind_vars, enabled, |json| {
             if enabled {
                 crate::performance::Metrics::cursor(json, 0)
             } else {

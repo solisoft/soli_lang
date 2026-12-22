@@ -1726,6 +1726,7 @@ pub fn run_test(
     }
 
     write_test_reports(&app_dir);
+    let mut coverage_failed = false;
 
     if enable_coverage {
         // Fetch coverage from the subprocess test server (controllers,
@@ -1824,6 +1825,7 @@ pub fn run_test(
         if let Some(ref tracker_rc) = tracker {
             let coverage = tracker_rc.lock().unwrap().get_aggregated_coverage();
 
+            let coverage_root = fs::canonicalize(&app_dir).unwrap_or_else(|_| app_dir.clone());
             let app_coverage = AggregatedCoverage {
                 file_coverages: coverage
                     .file_coverages
@@ -1839,7 +1841,11 @@ pub fn run_test(
                             || path
                                 .file_name()
                                 .is_some_and(|name| name.to_string_lossy().starts_with('<'));
-                        !synthetic && !s.contains("/tests/") && !s.starts_with("tests/")
+                        let relative = path
+                            .strip_prefix(&coverage_root)
+                            .or_else(|_| path.strip_prefix(&app_dir))
+                            .unwrap_or(path);
+                        !synthetic && !relative.starts_with("tests")
                     })
                     // A file that says `# coverage: off` (the EUI catalogue
                     // `soli new --eui` writes) is code the app carries, not
@@ -1851,10 +1857,10 @@ pub fn run_test(
                     })
                     .map(|(path, cov)| (path.clone(), cov.clone()))
                     .collect(),
-                test_count: coverage.test_count,
-                passed_count: coverage.passed_count,
-                failed_count: coverage.failed_count,
-                pending_count: coverage.pending_count,
+                test_count: tests_run,
+                passed_count: live.tests_passed,
+                failed_count: live.tests_failed,
+                pending_count: live.tests_pending,
             };
 
             if app_coverage.file_coverages.is_empty() && coverage.total_lines() == 0 {
@@ -1873,35 +1879,27 @@ pub fn run_test(
                     root_dir: Some(app_dir.clone()),
                 };
                 let reporter = CoverageReporter::new(config);
+                // The console reporter prints the verdict. Defer the exit until
+                // worker databases and child servers have been cleaned up.
+                coverage_failed = coverage_min
+                    .is_some_and(|min| app_coverage.total_line_coverage_percent() < min);
                 if let Err(e) = reporter.generate_reports(&app_coverage) {
-                    super::finish_profile();
+                    coverage_failed = true;
                     eprintln!("\n❌ Coverage report not written: {e}");
-                    solilang::debug::session::exit(1);
-                }
-                for fmt in &output_formats {
-                    match fmt {
-                        OutputFormat::Html => {
-                            println!("  HTML coverage report: coverage/index.html");
+                } else {
+                    for fmt in &output_formats {
+                        match fmt {
+                            OutputFormat::Html => {
+                                println!("  HTML coverage report: coverage/index.html");
+                            }
+                            OutputFormat::Json => {
+                                println!("  JSON coverage report: coverage/coverage.json");
+                            }
+                            OutputFormat::Xml => {
+                                println!("  Cobertura XML report: coverage/cobertura.xml");
+                            }
+                            OutputFormat::Console => {}
                         }
-                        OutputFormat::Json => {
-                            println!("  JSON coverage report: coverage/coverage.json");
-                        }
-                        OutputFormat::Xml => {
-                            println!("  Cobertura XML report: coverage/cobertura.xml");
-                        }
-                        OutputFormat::Console => {}
-                    }
-                }
-
-                if let Some(min) = coverage_min {
-                    if app_coverage.total_line_coverage_percent() < min {
-                        super::finish_profile();
-                        eprintln!(
-                            "\n❌ Coverage {:.1}% is below threshold {:.0}%",
-                            app_coverage.total_line_coverage_percent(),
-                            min
-                        );
-                        solilang::debug::session::exit(1);
                     }
                 }
             }
@@ -1934,7 +1932,7 @@ pub fn run_test(
     // `--profile`: written before the exit below, which skips everything after.
     super::finish_profile();
 
-    let mut gate_failed = failed > 0;
+    let mut gate_failed = failed > 0 || coverage_failed;
     // Where a database is required (CI), one that cannot be reset is a failure:
     // the specs ran on rows they did not write, or on none.
     if solilang::platform::test_skip::is_required("solidb") {

@@ -285,6 +285,12 @@ end
 
 ## The Package Manager
 
+Pass the path as one shell argument. `soli add` handles TOML escaping for you, including quotes and Windows backslashes.
+
+Use double quotes for TOML escapes and single quotes for literal backslashes in package metadata and dependency paths.
+
+A generated `soli.toml` stores each package field on one line. Embedded line breaks are encoded as TOML escapes.
+
 Soli ships with a built-in package manager, no separate tool needed:
 
 ```bash

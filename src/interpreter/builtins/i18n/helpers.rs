@@ -139,13 +139,30 @@ pub fn load_locales_from_config_dir(config_dir: &Path) -> usize {
 /// without installing them. Touches no shared state, so a server parses them on
 /// a thread of its own while it loads the application (see `serve_folder`).
 pub fn parse_locales(config_dir: &Path) -> HashMap<String, serde_json::Value> {
+    parse_locales_reporting(config_dir, |message| eprintln!("Warning: {message}"))
+}
+
+/// The server can keep usable catalogs while the CLI needs to fail a
+/// comparison if any translation file was skipped.
+pub fn parse_locales_reporting(
+    config_dir: &Path,
+    mut report: impl FnMut(String),
+) -> HashMap<String, serde_json::Value> {
     let locales_dir = config_dir.join("locales");
     let mut store: HashMap<String, serde_json::Value> = HashMap::new();
 
     if crate::platform::fs::is_dir(&locales_dir) {
         match crate::platform::fs::read_dir(&locales_dir) {
             Ok(entries) => {
-                let mut paths: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+                let mut paths: Vec<_> = entries
+                    .filter_map(|entry| match entry {
+                        Ok(entry) => Some(entry.path()),
+                        Err(e) => {
+                            report(format!("failed to list {}: {e}", locales_dir.display()));
+                            None
+                        }
+                    })
+                    .collect();
                 paths.sort();
                 for path in paths {
                     let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
@@ -155,24 +172,24 @@ pub fn parse_locales(config_dir: &Path) -> HashMap<String, serde_json::Value> {
                     let body = match crate::platform::fs::read_to_string(&path) {
                         Ok(b) => b,
                         Err(e) => {
-                            eprintln!("Warning: failed to read {}: {}", path.display(), e);
+                            report(format!("failed to read {}: {}", path.display(), e));
                             continue;
                         }
                     };
                     let parsed = match soli_yaml::parse(&body) {
                         Ok(v) => v,
                         Err(e) => {
-                            eprintln!("Warning: invalid YAML in {}: {}", path.display(), e);
+                            report(format!("invalid YAML in {}: {}", path.display(), e));
                             continue;
                         }
                     };
                     let mapping = match parsed.as_object() {
                         Some(m) => m,
                         None => {
-                            eprintln!(
-                                "Warning: {} top-level YAML node is not a mapping; skipping",
+                            report(format!(
+                                "{} top-level YAML node is not a mapping",
                                 path.display()
-                            );
+                            ));
                             continue;
                         }
                     };
@@ -185,7 +202,7 @@ pub fn parse_locales(config_dir: &Path) -> HashMap<String, serde_json::Value> {
                 }
             }
             Err(e) => {
-                eprintln!("Warning: failed to read {}: {}", locales_dir.display(), e);
+                report(format!("failed to read {}: {}", locales_dir.display(), e));
             }
         }
     }

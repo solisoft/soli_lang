@@ -577,7 +577,7 @@ All `_under` assertions use **strictly less than**. A configured maximum allows 
 | `performance_warnings`, `budget_violations` | Findings and explicit limits that could not be met or verified. |
 | `endpoint`, `truncated` | Matched route pattern without request parameters, and whether details were shortened. |
 
-For a byte budget on SoliDB, start the **test server** with `SOLI_DB_DRIVER=0` to use the HTTP transport. The current native driver returns rows without exposing frame sizes. The current cursor API may omit scan counts. An unavailable value on any statement makes that request total unavailable. Individual measured values remain visible.
+For a byte budget on SoliDB, start the **test server** with `SOLI_DB_DRIVER=0` to use the HTTP transport. The current native driver returns rows without exposing frame sizes. With SoliDB 3.9, start the database with `--metrics`. Profiled HTTP queries request `profile: "counters"`. Some operations may omit scan counts. An unavailable value on any statement makes that request total unavailable. Individual measured values remain visible.
 
 ```soli
 # Only configure these gates on a transport that supplies the counters.

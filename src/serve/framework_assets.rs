@@ -37,7 +37,7 @@ pub(super) fn live_client(
     }
     let etag = crate::live::live_client_etag();
 
-    if if_none_match.is_some_and(|v| v.contains(etag)) {
+    if if_none_match.is_some_and(|v| crate::serve::blob_stream::if_none_match_hits(v, etag)) {
         return Some(
             Response::builder()
                 .status(StatusCode::NOT_MODIFIED)

@@ -8,7 +8,7 @@ use super::{TypeChecker, TypeResult};
 
 // Only a comparison with nil (or a truthy value) establishes a fact
 // about the same binding. Its lexical depth keeps shadows independent.
-pub(super) fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
+fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
     match &condition.without_parens().kind {
         ExprKind::Variable(name) => Some((name, true)),
         ExprKind::Unary {
@@ -40,6 +40,40 @@ pub(super) fn nil_guard(condition: &Expr) -> Option<(&str, bool)> {
     }
 }
 
+// Both operands must hold on the true path of && and the false path of ||.
+// Do not carry a fact past an assignment in the second operand.
+pub(super) fn nil_guards(condition: &Expr, truth: bool) -> Vec<&str> {
+    match &condition.without_parens().kind {
+        ExprKind::Unary {
+            operator: UnaryOp::Not,
+            operand,
+        } => nil_guards(operand, !truth),
+        ExprKind::LogicalAnd { left, right } | ExprKind::LogicalOr { left, right }
+            if matches!(condition.without_parens().kind, ExprKind::LogicalAnd { .. }) == truth =>
+        {
+            let mut facts = nil_guards(left, truth);
+            if !facts.is_empty() {
+                walk::walk_expr(right, &mut |_| {}, &mut |expr| {
+                    if let ExprKind::Assign { target, .. }
+                    | ExprKind::CompoundAssign { target, .. } = &expr.kind
+                    {
+                        if let ExprKind::Variable(name) = &target.without_parens().kind {
+                            facts.retain(|n| *n != name);
+                        }
+                    }
+                });
+            }
+            facts.extend(nil_guards(right, truth));
+            facts
+        }
+        _ => nil_guard(condition)
+            .filter(|(_, when)| *when == truth)
+            .map(|g| g.0)
+            .into_iter()
+            .collect(),
+    }
+}
+
 fn exits(stmt: &Stmt) -> bool {
     match &stmt.kind {
         StmtKind::Return(_) | StmtKind::Throw(_) => true,
@@ -59,8 +93,8 @@ fn exits(stmt: &Stmt) -> bool {
 }
 
 impl TypeChecker {
-    fn check_branch(&mut self, branch: &Stmt, tail: bool, guard: Option<&str>) {
-        if let Some(name) = guard {
+    fn check_branch(&mut self, branch: &Stmt, tail: bool, guards: Vec<&str>) {
+        for name in guards {
             self.non_nil
                 .insert((name.to_owned(), self.env.binding_depth(name)));
         }
@@ -95,9 +129,8 @@ impl TypeChecker {
             _ => return Ok(()),
         };
         self.check_expr(condition)?;
-        let guard = nil_guard(condition);
-        let yes_guard = guard.filter(|(_, when)| *when != unless).map(|g| g.0);
-        let no_guard = guard.filter(|(_, when)| *when == unless).map(|g| g.0);
+        let yes_guard = nil_guards(condition, !unless);
+        let no_guard = nil_guards(condition, unless);
         // Both arms start with the same facts. Only facts that survived
         // every path reaching the next statement may escape the conditional.
         let before = self.non_nil.clone();
@@ -109,7 +142,7 @@ impl TypeChecker {
             if tail {
                 self.check_nil_tail(stmt);
             }
-            if let Some(name) = no_guard {
+            for name in no_guard {
                 self.non_nil
                     .insert((name.to_owned(), self.env.binding_depth(name)));
             }
@@ -160,7 +193,7 @@ impl TypeChecker {
                     Some(if let Some(expected) = &declared_type {
                         self.stored_as(init, expected)?
                     } else {
-                        self.check_expr(init)?
+                        self.inferred_binding(init)?
                     })
                 } else {
                     None
@@ -188,6 +221,9 @@ impl TypeChecker {
                     (None, None) => Type::Unknown,
                 };
 
+                let origin = initializer
+                    .as_ref()
+                    .and_then(|init| self.function_source(init));
                 if type_annotation.is_some() {
                     self.env.define_annotated(name.clone(), var_type);
                 } else {
@@ -196,6 +232,9 @@ impl TypeChecker {
                         .and_then(|init| self.collection_binding(init));
                     self.env.define(name.clone(), var_type);
                     self.env.set_collection_alias(name, alias);
+                }
+                if origin.is_some() {
+                    self.env.set_function_origin(name, origin);
                 }
                 if type_annotation.is_none() {
                     self.note_constructed_class(name, initializer.as_ref());
@@ -209,7 +248,11 @@ impl TypeChecker {
                 initializer,
             } => {
                 let declared_type = type_annotation.as_ref().map(|t| self.resolve_type(t));
-                let init_type = self.check_expr(initializer)?;
+                let init_type = if let Some(expected) = &declared_type {
+                    self.stored_as(initializer, expected)?
+                } else {
+                    self.inferred_binding(initializer)?
+                };
 
                 let const_type = match declared_type {
                     Some(decl) => {

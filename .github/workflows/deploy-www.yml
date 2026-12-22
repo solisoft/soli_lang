@@ -22,6 +22,7 @@ on:
     paths:
       - 'www/**'
       - '.github/workflows/deploy-www.yml'
+      - 'scripts/ci/verify-site-release.sh'
   workflow_dispatch:
 
 # Two pushes close together must not interleave halfway through an rsync, and a
@@ -54,16 +55,24 @@ jobs:
       # knows `latest`.
       - name: Install the pinned soli
         working-directory: .
+        env:
+          SOLI_RELEASE_PUBKEY: ${{ vars.SOLI_RELEASE_PUBKEY }}
+          SOLI_WWW_ARCHIVE_PIN: ${{ vars.SOLI_WWW_ARCHIVE_PIN }}
         run: |
           set -euo pipefail
           tmp="$(mktemp -d)"
-          curl -fsSL "https://github.com/solisoft/soli_lang/releases/download/v$SOLI_VERSION/soli-linux-amd64.tar.gz" \
-            -o "$tmp/pkg.tar.gz"
-          tar -xzf "$tmp/pkg.tar.gz" -C "$tmp"
+          archive=soli-linux-amd64.tar.gz
+          url="https://github.com/solisoft/soli_lang/releases/download/v$SOLI_VERSION/$archive"
+          curl -fsSL "$url" -o "$tmp/$archive"
+          if [[ -n "$SOLI_RELEASE_PUBKEY" ]]; then
+            curl -fsSL "$url.sig" -o "$tmp/$archive.sig"
+          fi
+          bash scripts/ci/verify-site-release.sh "$tmp"
+          tar -xzf "$tmp/$archive" -C "$tmp"
           sudo install -m 0755 "$(find "$tmp" -type f -name soli -perm -u+x | head -1)" /usr/local/bin/soli
           rm -rf "$tmp"
-          got="$(soli --version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          [ "$got" = "$SOLI_VERSION" ] || { echo "soli $got installed, $SOLI_VERSION expected" >&2; exit 1; }
+          got="$(soli --version)"
+          [ "$got" = "Soli $SOLI_VERSION" ] || { echo "soli $got installed, $SOLI_VERSION expected" >&2; exit 1; }
           echo "soli $got"
 
       # The blog's playable Pocket Garden runs on copies of the game and of the
@@ -309,6 +318,16 @@ jobs:
           ./scripts/build-playground.sh
           ls -lh www/public/wasm/
 
+      - name: Require the tested Soli version before sync
+        if: steps.cfg.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          installed="$(ssh "$USER@$HOST" 'soli --version')"
+          if [[ "$installed" != "Soli $SOLI_VERSION" ]]; then
+            echo "::error::Server version differs from tested Soli $SOLI_VERSION. Nothing synced."
+            exit 1
+          fi
+
       - name: Sync the files
         if: steps.cfg.outputs.configured == 'true'
         run: |
@@ -326,22 +345,6 @@ jobs:
             --exclude='run/' \
             --exclude='sites/' \
             www/ "$USER@$HOST:$SITES_DIR/$SITE_DIR/"
-
-      # Advisory, not a gate. The version the server runs drifts on its own
-      # schedule — every release here moves it, without this pin moving — and
-      # the check sits after the rsync, so a mismatch left the site
-      # half-deployed: files already on the server, the switch never run. Drift
-      # is worth knowing about; it is not worth withholding a deployment over.
-      # (The same guard in soli-proxy was made advisory for the same reason.)
-      - name: Compare the server's Soli with the pinned one
-        if: steps.cfg.outputs.configured == 'true'
-        run: |
-          set -euo pipefail
-          installed="$(ssh "$USER@$HOST" 'soli --version' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          echo "server: $installed — pinned: $SOLI_VERSION"
-          if [ "$installed" != "$SOLI_VERSION" ]; then
-            echo "::warning title=Soli version drift::The server runs Soli $installed; this workflow verified $SOLI_VERSION. Deploying anyway — align SOLI_VERSION here, or update the server."
-          fi
 
       - name: Migrations
         if: steps.cfg.outputs.configured == 'true'

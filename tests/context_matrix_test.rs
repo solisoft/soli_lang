@@ -23,18 +23,85 @@
 //! Each served page is asked for twice: the second answer comes from code the
 //! worker already compiled.
 //!
-//! A case is `def name # => value` … `end`, with no parameters. The test
-//! reports every mismatch at once, named `context / case`.
+//! A case is `def name # => value` … `end`, with no parameters.
+//!
+//! The file has its own harness (`harness = false`, `libtest-mimic`): every
+//! case is one test per place, `script::name`, `spec::name`, `serve::name`,
+//! `serve_dev::name`, and every view `views::serve::name`,
+//! `views::serve_dev::name`, so the run lists each by name and
+//! `cargo test --test context_matrix_test next_ending` runs only those. A
+//! place's script, spec or server is run once, by the first of its tests, and
+//! only when one of them is selected. What a place says about no single case
+//! (a route answering nothing, `t` or the live state wrong) is its `_run`
+//! test.
+//!
+//! **A new construct of the language gets a case here.** The `syntax::` tests
+//! read the list of constructs from the language's own source: every variant
+//! of the AST's expression, statement, operator, pattern, argument and
+//! interpolation enums, every keyword of the lexer, and every template node.
+//! Each must appear in a case of the corpus (`cases_*.sl`, `fixtures.sl`,
+//! `views/`), or be listed in `tests/_context_matrix/uncovered.txt` with the
+//! reason it cannot. Adding a variant or a keyword without either fails the
+//! run; a listed construct that a case now uses fails it too, until its line
+//! goes. A new template node does not compile here until `template_node`
+//! names it.
 
+use libtest_mimic::{Arguments, Failed, Trial};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// What one place said: the mismatches of each case (or view), by name, and
+/// what concerns none in particular.
+#[derive(Default)]
+struct Outcome {
+    by_name: BTreeMap<String, Vec<String>>,
+    run: Vec<String>,
+}
+
+impl Outcome {
+    fn case(&mut self, name: &str, message: String) {
+        self.by_name
+            .entry(name.to_string())
+            .or_default()
+            .push(message);
+    }
+
+    /// The test of one case: passed when the place said nothing against it.
+    fn verdict(&self, name: &str) -> Result<(), Failed> {
+        match self.by_name.get(name) {
+            Some(messages) if !messages.is_empty() => Err(messages.join("\n").into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn run_verdict(&self) -> Result<(), Failed> {
+        if self.run.is_empty() {
+            Ok(())
+        } else {
+            Err(self.run.join("\n").into())
+        }
+    }
+}
+
+/// A place's outcome, computed once, by whichever of its tests comes first.
+type Shared = OnceLock<Result<Outcome, String>>;
+
+fn shared(
+    lock: &'static Shared,
+    compute: fn() -> TestResult<Outcome>,
+) -> Result<&'static Outcome, Failed> {
+    lock.get_or_init(|| compute().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|error| Failed::from(error.as_str()))
+}
 
 /// One case of the corpus.
 struct Case {
@@ -157,21 +224,16 @@ fn parse_lines(text: &str) -> BTreeMap<String, String> {
 /// What every answer starts with.
 const MARK: &str = "~~";
 
-/// Every `context / case` whose answer is not the expected value.
-fn compare(
-    context: &str,
-    cases: &[Case],
-    got: &BTreeMap<String, String>,
-    failures: &mut Vec<String>,
-) {
+/// Every case whose answer in `context` is not the expected value.
+fn compare(context: &str, cases: &[Case], got: &BTreeMap<String, String>, outcome: &mut Outcome) {
     for case in cases {
         match got.get(&case.name) {
             Some(value) if *value == case.expected => {}
-            Some(value) => failures.push(format!(
-                "{} — {context}: expected {:?}, got {value:?}",
-                case.name, case.expected
-            )),
-            None => failures.push(format!("{} — {context}: no answer", case.name)),
+            Some(value) => outcome.case(
+                &case.name,
+                format!("{context}: expected {:?}, got {value:?}", case.expected),
+            ),
+            None => outcome.case(&case.name, format!("{context}: no answer")),
         }
     }
 }
@@ -240,8 +302,7 @@ fn by_context(text: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     grouped
 }
 
-#[test]
-fn every_case_gives_its_value_in_a_script() -> TestResult {
+fn script_outcome() -> TestResult<Outcome> {
     let cases = corpus()?;
     let dir = tempfile::tempdir()?;
     write(
@@ -254,21 +315,20 @@ fn every_case_gives_its_value_in_a_script() -> TestResult {
         return Err(format!("the script failed:\n{err}").into());
     }
     let grouped = by_context(&out);
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for context in ["script", "script method", "script static", "script lambda"] {
         let empty = BTreeMap::new();
         compare(
             context,
             &cases,
             grouped.get(context).unwrap_or(&empty),
-            &mut failures,
+            &mut outcome,
         );
     }
-    report(&failures)
+    Ok(outcome)
 }
 
-#[test]
-fn every_case_gives_its_value_in_a_spec() -> TestResult {
+fn spec_outcome() -> TestResult<Outcome> {
     let cases = corpus()?;
     let dir = tempfile::tempdir()?;
     let mut spec = format!("{}\n", fixtures()?);
@@ -286,20 +346,49 @@ fn every_case_gives_its_value_in_a_spec() -> TestResult {
     write(dir.path(), ".env.test", "")?;
     // The matrix needs no database: CI's SOLI_REQUIRE_DB would turn the
     // runner's failed reset of the default test database into a failure.
+    let report_dir = dir.path().join("report");
     let (out, err, ok) = run(Command::new(soli())
         .current_dir(dir.path())
-        .args(["test", "tests/matrix_spec.sl", "--no-coverage"])
+        .args([
+            "test",
+            "tests/matrix_spec.sl",
+            "--no-coverage",
+            "--reporter=json",
+        ])
+        .arg(format!("--report-dir={}", report_dir.display()))
         .env_remove("SOLI_TEST_STRICT")
         .env_remove("SOLI_REQUIRE_DB")
         .env_remove("SOLI_REQUIRE"))?;
-    if !ok {
-        return Err(format!("the matrix spec failed:\n{out}\n{err}").into());
+    let report = std::fs::read_to_string(report_dir.join("report.json"))
+        .map_err(|e| format!("no JSON report ({e}); the run said:\n{out}\n{err}"))?;
+    let report: serde_json::Value = serde_json::from_str(&report)?;
+    let mut results = BTreeMap::new();
+    for test in report["tests"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let name = test["name"].as_str().unwrap_or("").to_string();
+        let status = test["status"].as_str().unwrap_or("").to_string();
+        let message = test["message"].as_str().unwrap_or("").to_string();
+        results.insert(name, (status, message));
     }
-    let wanted = format!("{} tests", cases.len());
-    if !out.contains(&wanted) {
-        return Err(format!("expected `{wanted}` in the run:\n{out}").into());
+    let mut outcome = Outcome::default();
+    for case in &cases {
+        match results.get(&case.name) {
+            Some((status, _)) if status == "passed" => {}
+            Some((status, message)) => {
+                outcome.case(&case.name, format!("spec: {status}: {message}"))
+            }
+            None => outcome.case(&case.name, "spec: not in the report".to_string()),
+        }
     }
-    Ok(())
+    if !ok && outcome.by_name.is_empty() {
+        outcome.run.push(format!(
+            "every spec passed, yet the run failed:\n{out}\n{err}"
+        ));
+    }
+    Ok(outcome)
 }
 
 // --- soli serve -----------------------------------------------------------
@@ -558,26 +647,25 @@ fn first_error_line(body: &str) -> String {
         .collect()
 }
 
-fn check_served(dev: bool) -> TestResult {
+fn served_outcome(dev: bool) -> TestResult<Outcome> {
     let cases = corpus()?;
     let app = tempfile::tempdir()?;
     served_app(app.path(), &cases)?;
     let server = Server::start(app.path(), dev)?;
     let mode = if dev { "serve --dev" } else { "serve" };
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for round in ["first request", "second request"] {
         for (route, context) in SERVED {
             let body = server.get(route)?;
             let got = parse_lines(&body);
             if got.is_empty() {
-                failures.push(format!(
+                outcome.run.push(format!(
                     "{mode} / {context} ({round}): no answer: {}",
                     body.chars().take(400).collect::<String>()
                 ));
-                continue;
             }
             if *route == "/helper_view" && got.get("__t").map(String::as_str) != Some("Hello") {
-                failures.push(format!(
+                outcome.run.push(format!(
                     "t(\"matrix.hello\") — {mode} / view ({round}): got {:?}",
                     got.get("__t")
                 ));
@@ -586,22 +674,12 @@ fn check_served(dev: bool) -> TestResult {
                 &format!("{mode} / {context} ({round})"),
                 &cases,
                 &got,
-                &mut failures,
+                &mut outcome,
             );
         }
-        check_live(&server, mode, &cases, &mut failures)?;
+        check_live(&server, mode, &cases, &mut outcome);
     }
-    report(&failures)
-}
-
-#[test]
-fn every_case_gives_its_value_under_serve() -> TestResult {
-    check_served(false)
-}
-
-#[test]
-fn every_case_gives_its_value_under_serve_dev() -> TestResult {
-    check_served(true)
+    Ok(outcome)
 }
 
 // --- LiveView -------------------------------------------------------------
@@ -735,17 +813,13 @@ fn live_renders(server: &Server) -> TestResult<(String, String)> {
     Ok((first_html, again["html"].as_str().unwrap_or("").to_string()))
 }
 
-fn check_live(
-    server: &Server,
-    mode: &str,
-    cases: &[Case],
-    failures: &mut Vec<String>,
-) -> TestResult {
+fn check_live(server: &Server, mode: &str, cases: &[Case], outcome: &mut Outcome) {
     let (first, after_event) = match live_renders(server) {
         Ok(renders) => renders,
         Err(error) => {
-            failures.push(format!("{mode} / live: {error}"));
-            return Ok(());
+            // Every case then has no answer: its test fails too.
+            outcome.run.push(format!("{mode} / live: {error}"));
+            (String::new(), String::new())
         }
     };
     for (html, round, turn) in [
@@ -759,7 +833,7 @@ fn check_live(
                 &format!("{mode} / {context} ({round})"),
                 cases,
                 grouped.get(context).unwrap_or(&empty),
-                failures,
+                outcome,
             );
         }
         let single = |context: &str, name: &str| {
@@ -769,19 +843,18 @@ fn check_live(
                 .cloned()
         };
         if single("live t", "hello").as_deref() != Some("Hello") {
-            failures.push(format!(
+            outcome.run.push(format!(
                 "t(\"matrix.hello\") — {mode} / live template ({round}): got {:?}",
                 single("live t", "hello")
             ));
         }
         if single("live turn", "turn").as_deref() != Some(turn) {
-            failures.push(format!(
+            outcome.run.push(format!(
                 "turn — {mode} / live state ({round}): expected {turn}, got {:?}",
                 single("live turn", "turn")
             ));
         }
     }
-    Ok(())
 }
 
 // --- views ---------------------------------------------------------------
@@ -923,56 +996,469 @@ fn page_text(body: &str) -> Option<String> {
     Some(squeeze(&strip_dev_comments(&body[start..end])))
 }
 
-fn check_views(dev: bool) -> TestResult {
+fn views_outcome(dev: bool) -> TestResult<Outcome> {
     let views = views()?;
     let app = tempfile::tempdir()?;
     view_app(app.path(), &views)?;
     let server = Server::start(app.path(), dev)?;
     let mode = if dev { "serve --dev" } else { "serve" };
-    let mut failures = Vec::new();
+    let mut outcome = Outcome::default();
     for round in ["first request", "second request"] {
         for view in &views {
             for (prefix, context) in [("/view/", "view"), ("/partial/", "partial in a loop")] {
                 let body = server.get(&format!("{prefix}{}", view.name))?;
                 match page_text(&body) {
                     Some(text) if text == view.expected => {}
-                    Some(text) => failures.push(format!(
-                        "{} — {mode} / {context} ({round}): expected {:?}, got {text:?}",
-                        view.name, view.expected
-                    )),
-                    None => failures.push(format!(
-                        "{} — {mode} / {context} ({round}): {}",
-                        view.name,
-                        body.chars().take(300).collect::<String>()
-                    )),
+                    Some(text) => outcome.case(
+                        &view.name,
+                        format!(
+                            "{mode} / {context} ({round}): expected {:?}, got {text:?}",
+                            view.expected
+                        ),
+                    ),
+                    None => outcome.case(
+                        &view.name,
+                        format!(
+                            "{mode} / {context} ({round}): {}",
+                            body.chars().take(300).collect::<String>()
+                        ),
+                    ),
                 }
             }
         }
     }
-    report(&failures)
+    Ok(outcome)
 }
 
-#[test]
-fn every_view_renders_its_text_under_serve() -> TestResult {
-    check_views(false)
+// --- syntax coverage -------------------------------------------------------
+
+/// The language's own source files the construct lists are read from.
+const AST_EXPR: &str = "crates/soli-syntax/src/ast/expr.rs";
+const AST_STMT: &str = "crates/soli-syntax/src/ast/stmt.rs";
+const LEXER_TOKENS: &str = "crates/soli-syntax/src/lexer/token.rs";
+const TEMPLATE_PARSER: &str = "crates/soli-template-parser/src/parser.rs";
+
+/// The enums whose every variant a case must use, and where they are written.
+const COVERED_ENUMS: &[(&str, &str)] = &[
+    (AST_EXPR, "ExprKind"),
+    (AST_EXPR, "BinaryOp"),
+    (AST_EXPR, "UnaryOp"),
+    (AST_EXPR, "CompoundOp"),
+    (AST_EXPR, "MatchPattern"),
+    (AST_EXPR, "InterpolatedPart"),
+    (AST_EXPR, "Argument"),
+    (AST_STMT, "StmtKind"),
+    (TEMPLATE_PARSER, "TemplateNode"),
+];
+
+fn source_file(rel: &str) -> TestResult<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(rel);
+    std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}").into())
 }
 
-#[test]
-fn every_view_renders_its_text_under_serve_dev() -> TestResult {
-    check_views(true)
-}
-
-/// Every failure, sorted so one case's contexts sit together.
-fn report(failures: &[String]) -> TestResult {
-    if failures.is_empty() {
-        return Ok(());
+/// The variants of `pub enum name { … }` in `source`: the lines indented by
+/// four spaces that start with a capital.
+fn enum_variants(source: &str, name: &str) -> TestResult<Vec<String>> {
+    let head = format!("pub enum {name} {{");
+    let start = source
+        .find(&head)
+        .ok_or_else(|| format!("`{head}` not found"))?;
+    let body = &source[start + head.len()..];
+    let end = body
+        .find("\n}")
+        .ok_or_else(|| format!("{name} has no end"))?;
+    let variants: Vec<String> = body[..end]
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|line| {
+            line.chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect()
+        })
+        .collect();
+    if variants.is_empty() {
+        return Err(format!("no variant read from {name}").into());
     }
-    let mut failures = failures.to_vec();
-    failures.sort();
-    Err(format!(
-        "{} answer(s) differ from the corpus:\n  {}",
-        failures.len(),
-        failures.join("\n  ")
-    )
-    .into())
+    Ok(variants)
+}
+
+/// The words `TokenKind::keyword` recognises, from its source.
+fn keywords(source: &str) -> TestResult<Vec<String>> {
+    let start = source
+        .find("pub fn keyword(")
+        .ok_or("`pub fn keyword(` not found")?;
+    let body = &source[start..];
+    let end = body
+        .find("_ => None")
+        .ok_or("keyword() has no `_ => None`")?;
+    let words: Vec<String> = body[..end]
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect();
+    if words.len() < 20 {
+        return Err(format!("only {} keywords read", words.len()).into());
+    }
+    Ok(words)
+}
+
+/// Every construct a case must use: `ExprKind::Match`, `keyword::unless`…
+fn required_constructs() -> TestResult<Vec<String>> {
+    let mut required = Vec::new();
+    for (file, name) in COVERED_ENUMS {
+        for variant in enum_variants(&source_file(file)?, name)? {
+            required.push(format!("{name}::{variant}"));
+        }
+    }
+    // The two kinds of output tag are two constructs.
+    required.retain(|item| item != "TemplateNode::CoreOutput");
+    required.push("TemplateNode::CoreOutput(escaped)".to_string());
+    required.push("TemplateNode::CoreOutput(raw)".to_string());
+    for word in keywords(&source_file(LEXER_TOKENS)?)? {
+        required.push(format!("keyword::{word}"));
+    }
+    Ok(required)
+}
+
+/// The variant a serialized enum value names: `"Null"` or `{"Match": …}`.
+fn variant_name(value: &serde_json::Value) -> Option<&str> {
+    match value {
+        serde_json::Value::String(name) => Some(name),
+        serde_json::Value::Object(map) if map.len() == 1 => map.keys().next().map(String::as_str),
+        _ => None,
+    }
+}
+
+type Seen = std::cell::RefCell<std::collections::BTreeSet<String>>;
+
+fn see_pattern(pattern: &serde_json::Value, seen: &Seen) {
+    let Some(name) = variant_name(pattern) else {
+        return;
+    };
+    seen.borrow_mut().insert(format!("MatchPattern::{name}"));
+    let inner = &pattern[name];
+    let nested: Vec<&serde_json::Value> = match name {
+        "Array" => inner["elements"].as_array().into_iter().flatten().collect(),
+        "Hash" => inner["fields"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|field| &field[1])
+            .collect(),
+        "EnumVariant" => inner["bindings"].as_array().into_iter().flatten().collect(),
+        _ => Vec::new(),
+    };
+    for pattern in nested {
+        see_pattern(pattern, seen);
+    }
+}
+
+/// The constructs one expression is, with its operator, arguments,
+/// interpolated parts and match patterns.
+fn see_expr(expr: &soli_syntax::ast::expr::Expr, seen: &Seen) {
+    let Ok(value) = serde_json::to_value(&expr.kind) else {
+        return;
+    };
+    let Some(name) = variant_name(&value) else {
+        return;
+    };
+    let mut seen_now = seen.borrow_mut();
+    seen_now.insert(format!("ExprKind::{name}"));
+    let inner = &value[name];
+    let mut each = |key: &str, enum_name: &str| {
+        for item in inner[key].as_array().into_iter().flatten() {
+            if let Some(variant) = variant_name(item) {
+                seen_now.insert(format!("{enum_name}::{variant}"));
+            }
+        }
+    };
+    match name {
+        "Call" => each("arguments", "Argument"),
+        "New" => each("arguments", "Argument"),
+        _ => {}
+    }
+    let operator = |enum_name: &str| {
+        variant_name(&inner["operator"]).map(|variant| format!("{enum_name}::{variant}"))
+    };
+    let extra = match name {
+        "Binary" => operator("BinaryOp"),
+        "Unary" => operator("UnaryOp"),
+        "CompoundAssign" => operator("CompoundOp"),
+        _ => None,
+    };
+    seen_now.extend(extra);
+    if name == "InterpolatedString" {
+        for part in inner.as_array().into_iter().flatten() {
+            if let Some(variant) = variant_name(part) {
+                seen_now.insert(format!("InterpolatedPart::{variant}"));
+            }
+        }
+    }
+    drop(seen_now);
+    if name == "Match" {
+        for arm in inner["arms"].as_array().into_iter().flatten() {
+            see_pattern(&arm["pattern"], seen);
+        }
+    }
+}
+
+fn see_stmts(stmts: &[soli_syntax::ast::stmt::Stmt], seen: &Seen) {
+    soli_syntax::ast::walk::walk_stmts(
+        stmts,
+        &mut |stmt| {
+            if let Some(name) = serde_json::to_value(&stmt.kind)
+                .ok()
+                .as_ref()
+                .and_then(variant_name)
+            {
+                seen.borrow_mut().insert(format!("StmtKind::{name}"));
+            }
+        },
+        &mut |expr| see_expr(expr, seen),
+    );
+}
+
+fn see_expr_tree(expr: &soli_syntax::ast::expr::Expr, seen: &Seen) {
+    soli_syntax::ast::walk::walk_expr(
+        expr,
+        &mut |stmt| {
+            if let Some(name) = serde_json::to_value(&stmt.kind)
+                .ok()
+                .as_ref()
+                .and_then(variant_name)
+            {
+                seen.borrow_mut().insert(format!("StmtKind::{name}"));
+            }
+        },
+        &mut |expr| see_expr(expr, seen),
+    );
+}
+
+/// The name of a template node, and the nodes and code inside it. Every
+/// variant is named: a new one does not compile until it is added here, and
+/// to the corpus.
+fn template_node(node: &soli_template_parser::parser::TemplateNode, seen: &Seen) {
+    use soli_template_parser::parser::TemplateNode;
+    let (name, bodies): (&str, Vec<&[TemplateNode]>) = match node {
+        TemplateNode::Literal(_) => ("Literal", Vec::new()),
+        TemplateNode::If {
+            condition,
+            body,
+            else_body,
+            ..
+        } => {
+            see_expr_tree(condition, seen);
+            let mut bodies = vec![body.as_slice()];
+            bodies.extend(else_body.as_deref());
+            ("If", bodies)
+        }
+        TemplateNode::For { iterable, body, .. } => {
+            see_expr_tree(iterable, seen);
+            ("For", vec![body.as_slice()])
+        }
+        TemplateNode::Yield(_) => ("Yield", Vec::new()),
+        TemplateNode::ContentFor { body, .. } => ("ContentFor", vec![body.as_slice()]),
+        TemplateNode::FormWith { body, .. } => ("FormWith", vec![body.as_slice()]),
+        TemplateNode::Component { body, .. } => ("Component", vec![body.as_slice()]),
+        TemplateNode::Partial { context, .. } => {
+            if let Some(context) = context {
+                see_expr_tree(context, seen);
+            }
+            ("Partial", Vec::new())
+        }
+        TemplateNode::CoreCodeBlock { stmts, .. } => {
+            see_stmts(stmts, seen);
+            ("CoreCodeBlock", Vec::new())
+        }
+        TemplateNode::CoreOutput { expr, escaped, .. } => {
+            see_expr_tree(expr, seen);
+            if *escaped {
+                ("CoreOutput(escaped)", Vec::new())
+            } else {
+                ("CoreOutput(raw)", Vec::new())
+            }
+        }
+    };
+    seen.borrow_mut().insert(format!("TemplateNode::{name}"));
+    for body in bodies {
+        for node in body {
+            template_node(node, seen);
+        }
+    }
+}
+
+/// Every construct the corpus uses: its `.sl` files parsed and walked, their
+/// keywords read from the lexer's tokens, and its views parsed as templates.
+fn seen_constructs() -> TestResult<std::collections::BTreeSet<String>> {
+    let seen = Seen::default();
+    let mut sources = vec![matrix_dir().join("fixtures.sl")];
+    for entry in std::fs::read_dir(matrix_dir())? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with("cases") && name.ends_with(".sl") {
+            sources.push(path);
+        }
+    }
+    for path in &sources {
+        let source = std::fs::read_to_string(path)?;
+        let tokens = soli_syntax::lexer::Scanner::new(&source)
+            .scan_tokens()
+            .map_err(|e| format!("{}: {e:?}", path.display()))?;
+        for token in &tokens {
+            let lexeme = source
+                .get(token.span.start as usize..token.span.end as usize)
+                .unwrap_or("");
+            if soli_syntax::lexer::TokenKind::keyword(lexeme).is_some() {
+                seen.borrow_mut().insert(format!("keyword::{lexeme}"));
+            }
+        }
+        let program = soli_syntax::parser::Parser::new(tokens)
+            .parse()
+            .map_err(|e| format!("{}: {e:?}", path.display()))?;
+        see_stmts(&program.statements, &seen);
+    }
+    for view in views()? {
+        let nodes = soli_template_parser::parser::parse_template(&view.source)
+            .map_err(|e| format!("views/{}: {e}", view.name))?;
+        for node in &nodes {
+            template_node(node, &seen);
+        }
+    }
+    Ok(seen.into_inner())
+}
+
+/// `tests/_context_matrix/uncovered.txt`: `Construct — why no case can use it`.
+fn uncovered_list() -> TestResult<BTreeMap<String, String>> {
+    let text = std::fs::read_to_string(matrix_dir().join("uncovered.txt"))?;
+    let mut listed = BTreeMap::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, reason) = line.split_once(" — ").unwrap_or((line, ""));
+        listed.insert(name.trim().to_string(), reason.trim().to_string());
+    }
+    Ok(listed)
+}
+
+static SYNTAX: OnceLock<Result<std::collections::BTreeSet<String>, String>> = OnceLock::new();
+
+fn seen_shared() -> Result<&'static std::collections::BTreeSet<String>, Failed> {
+    SYNTAX
+        .get_or_init(|| seen_constructs().map_err(|error| error.to_string()))
+        .as_ref()
+        .map_err(|error| Failed::from(error.as_str()))
+}
+
+/// One test per construct, and one that keeps `uncovered.txt` honest.
+fn syntax_trials() -> TestResult<Vec<Trial>> {
+    let required = required_constructs()?;
+    let listed = uncovered_list()?;
+    let mut trials = Vec::new();
+    for item in &required {
+        let name = format!("syntax::{item}");
+        if listed.contains_key(item) {
+            trials.push(Trial::test(name, || Ok(())).with_ignored_flag(true));
+            continue;
+        }
+        let item = item.clone();
+        trials.push(Trial::test(name, move || {
+            if seen_shared()?.contains(&item) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "no case of tests/_context_matrix uses {item}: add one to a \
+                     cases_*.sl file (or views/ for a template construct), or list \
+                     it in tests/_context_matrix/uncovered.txt with the reason"
+                )
+                .into())
+            }
+        }));
+    }
+    trials.push(Trial::test("syntax::_uncovered_list", move || {
+        let seen = seen_shared()?;
+        let mut wrong = Vec::new();
+        for (item, reason) in &listed {
+            if !required.contains(item) {
+                wrong.push(format!("{item}: no such construct (renamed or removed?)"));
+            } else if seen.contains(item) {
+                wrong.push(format!("{item}: a case uses it now; remove its line"));
+            } else if reason.is_empty() {
+                wrong.push(format!("{item}: say why, after ` — `"));
+            }
+        }
+        if wrong.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("uncovered.txt:\n  {}", wrong.join("\n  ")).into())
+        }
+    }));
+    Ok(trials)
+}
+
+// --- the harness -----------------------------------------------------------
+
+static SCRIPT: Shared = OnceLock::new();
+static SPEC: Shared = OnceLock::new();
+static SERVE: Shared = OnceLock::new();
+static SERVE_DEV: Shared = OnceLock::new();
+static VIEWS: Shared = OnceLock::new();
+static VIEWS_DEV: Shared = OnceLock::new();
+
+/// The places: the prefix of their tests, their outcome, how it is computed.
+type Place = (&'static str, &'static Shared, fn() -> TestResult<Outcome>);
+
+static CASE_PLACES: &[Place] = &[
+    ("script", &SCRIPT, script_outcome),
+    ("spec", &SPEC, spec_outcome),
+    ("serve", &SERVE, || served_outcome(false)),
+    ("serve_dev", &SERVE_DEV, || served_outcome(true)),
+];
+
+static VIEW_PLACES: &[Place] = &[
+    ("views::serve", &VIEWS, || views_outcome(false)),
+    ("views::serve_dev", &VIEWS_DEV, || views_outcome(true)),
+];
+
+fn trials() -> TestResult<Vec<Trial>> {
+    let cases = corpus()?;
+    let views = views()?;
+    let mut trials = syntax_trials()?;
+    for (places, names) in [
+        (
+            CASE_PLACES,
+            cases
+                .iter()
+                .map(|case| case.name.clone())
+                .collect::<Vec<_>>(),
+        ),
+        (
+            VIEW_PLACES,
+            views.iter().map(|view| view.name.clone()).collect(),
+        ),
+    ] {
+        for &(prefix, lock, compute) in places {
+            trials.push(Trial::test(format!("{prefix}::_run"), move || {
+                shared(lock, compute)?.run_verdict()
+            }));
+            for name in &names {
+                let name = name.clone();
+                trials.push(Trial::test(format!("{prefix}::{name}"), move || {
+                    shared(lock, compute)?.verdict(&name)
+                }));
+            }
+        }
+    }
+    Ok(trials)
+}
+
+fn main() {
+    let arguments = Arguments::from_args();
+    let trials = trials().unwrap_or_else(|error| {
+        let message = error.to_string();
+        vec![Trial::test("corpus", move || Err(message.as_str().into()))]
+    });
+    libtest_mimic::run(&arguments, trials).exit();
 }

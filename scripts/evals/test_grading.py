@@ -161,6 +161,13 @@ class Grading(unittest.TestCase):
     end
   end"""), "failed")
 
+    def test_guard_skips_present_query(self):
+        def always(app):
+            reference("unless-guard", app)
+            path = app / "app/controllers/orders_controller.sl"
+            path.write_text(path.read_text().replace('unless params["q"]', 'unless params["q"] && false'))
+        self.grade("unless-guard", always, "failed")
+
     def test_guard_must_run(self):
         def inactive(app):
             reference("unless-guard", app)
@@ -168,10 +175,28 @@ class Grading(unittest.TestCase):
             path.write_text(path.read_text().replace('unless params["q"]', 'unless params["q"] == nil'))
         self.grade("unless-guard", inactive, "failed")
 
+    def test_unreachable_stream(self):
+        self.grade("llm-stream", lambda app: add_action(app, """  def ask(req)
+    sse(req) do |out|
+      if false
+        out.llm_stream("Short", "Hello")
+      end
+    end
+  end"""), "failed")
+
     def test_stream_braces_and_block_binding(self):
         for receiver, verdict in [("sink", "passed"), ("req", "failed")]:
             self.grade("llm-stream", lambda app: add_action(app, '  def ask(req)\n    sse(req) { |sink| '
                        + receiver + '.llm_stream("Short", "Hello") }\n  end'), verdict)
+
+    def test_hidden_validation_errors(self):
+        for attr in ["hidden", 'style="display: none"', 'style="visibility:hidden"']:
+            def incomplete(app):
+                validation(app)
+                (app / "app/views/orders/new.html.slv").write_text(
+                    f'<form><input name="email"><div {attr}><span>Email is required</span></div></form>'
+                )
+            self.grade("validation", incomplete, "failed")
 
     def test_unrelated_help_is_not_an_error(self):
         def incomplete(app):

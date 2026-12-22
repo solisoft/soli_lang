@@ -1,4 +1,4 @@
-"""Contract tests against a simulated future SoliDB cursor. No installed DB needed."""
+"""Contract tests against a simulated SoliDB 3.9 cursor. No installed DB needed."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -29,7 +29,7 @@ class Cursor(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers.get("content-length", 0)))
-        if self.path.endswith("/cursor"):
+        if self.path.endswith("/cursor") and json.loads(data).get("profile") == "counters":
             self.send(COUNT if b"COLLECT" in data else FIRST)
         else:
             self.send(b'{"result":true}')

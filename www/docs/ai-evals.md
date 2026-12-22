@@ -60,6 +60,12 @@ Stage 2 (not this cycle): multi-step features across model + job + view.
 
 ## Grading
 
+The `unless-guard` probe checks both a missing query and a nonempty `q`. An unconditional early return fails.
+
+The `llm-stream` grader runs `ask` with an empty request and a local SSE stand-in. The action must reach `llm_stream` on the supplied emitter.
+
+For each missing or empty email submission the grader parses the returned HTML. It ignores hidden elements, templates, scripts and inline `display: none` or `visibility: hidden`. External stylesheets are not evaluated.
+
 For each run:
 
 1. Copy `evals/app` to a fresh worktree.

@@ -1091,3 +1091,29 @@ end
 def v_duration_seconds # => 7200
   Duration.hours(2).total_seconds
 end
+
+def v_decimal_literal_adds_exactly # => 20.00
+  price = 19.99D
+  price + 0.01D
+end
+
+def v_decimal_annotation # => 2.5
+  let price: Decimal = 2.50D
+  price
+end
+
+def v_symbol_literal # => :ready
+  :ready
+end
+
+def v_greater_equal # => [true, false, true]
+  [3 >= 2, 2 >= 3, 2 >= 2]
+end
+
+def v_postfix_increment_and_decrement # => 2
+  i = 1
+  i++
+  i++
+  i--
+  i
+end
