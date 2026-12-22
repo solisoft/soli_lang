@@ -3,7 +3,7 @@
 //! records what a SoliDB would have been asked.
 #![cfg(feature = "sqlite")]
 
-use std::io::Error;
+use std::io::{Error, Read, Write};
 use std::path::Path;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
@@ -67,5 +67,58 @@ print(Animal.find(pet._key).class, pet.name)
 "##,
     )?;
     assert_eq!(lines, ["null null", "t 13 null true", "Animal Rex"]);
+    Ok(())
+}
+
+/// `get_blob` put the id in the path as it came: `..` led to any document of
+/// the database, fetched with the app's credentials.
+#[test]
+fn a_blob_id_cannot_leave_its_path_segment() -> Outcome {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let host = format!("http://{}", listener.local_addr()?);
+    let server = std::thread::spawn(move || -> Result<Vec<String>, Error> {
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let (mut socket, _) = listener.accept()?;
+            let mut request = Vec::new();
+            let mut chunk = [0; 1024];
+            while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+                match socket.read(&mut chunk)? {
+                    0 => break,
+                    n => request.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let request = String::from_utf8_lossy(&request).to_string();
+            asked.push(request.lines().next().unwrap_or_default().to_string());
+            socket.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{\"results\":[]}",
+            )?;
+        }
+        Ok(asked)
+    });
+
+    let dir = tempfile::tempdir()?;
+    soli(
+        dir.path(),
+        &[],
+        &format!(
+            r##"
+db = Solidb("{host}", "app")
+db.get_blob("files", "../../../database/app/document/users/admin")
+"##
+        ),
+    )?;
+    let mut client = solilang::solidb_http::SoliDBClient::connect(&host)?;
+    client.set_database("app");
+    client.vector_search("docs", "../../../document/users", &[1.0], 1, None)?;
+
+    let asked = server.join().map_err(|_| "the stub panicked")??;
+    assert_eq!(
+        asked,
+        [
+            "GET /_api/blob/app/files/..%2F..%2F..%2Fdatabase%2Fapp%2Fdocument%2Fusers%2Fadmin HTTP/1.1",
+            "POST /_api/database/app/vector/docs/..%2F..%2F..%2Fdocument%2Fusers/search HTTP/1.1",
+        ]
+    );
     Ok(())
 }
