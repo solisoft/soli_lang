@@ -256,7 +256,7 @@ pub static LINT_RULES: &[LintRule] = &[
     LintRule { id: "smell/deep-nesting", summary: "More than four levels of nesting. Extract a method, or return early with a guard clause." },
     LintRule { id: "smell/undefined-local", summary: "A bare name is read but never assigned in this scope. `let` is optional, so a typo fails only at run time; this rule finds it statically and suggests the closest name. At run time the same mistake is E0301." },
     LintRule { id: "smell/dangerous-server-builtin", summary: "An injection sink (`db_query_raw`, `Trusted.*`, `System.shell`, backticks) called from a controller, middleware or view. Use the parameterised or jailed form the message names." },
-    LintRule { id: "smell/closure-cycle", summary: "A closure stored onto `this` captures the environment holding `this`, so the instance and the closure never free. Store a method name, or pass the closure per call." },
+    LintRule { id: "smell/closure-cycle", summary: "A closure stored onto `this` uses `this`, so the instance and the closure keep each other alive and never free. Store a method name, or pass the closure per call." },
     LintRule { id: "smell/shadowed-builtin", summary: "A local named after a builtin, in a scope that also calls that builtin: the call reaches the local. Rename the local." },
     LintRule { id: "idiom/nil-comparison", summary: "Write `x.nil?` / `!x.nil?` rather than `x == nil` / `x != nil` (or `null`)." },
     LintRule { id: "idiom/prefer-blank", summary: "Write `name.blank?` / `name.present?` rather than comparing to `\"\"` — it covers nil too." },

@@ -138,6 +138,8 @@ impl Linter {
                         target,
                         value,
                         expr.span,
+                        &self.instance_scope,
+                        &self.program_names,
                         &mut self.diagnostics,
                     );
                 }
@@ -186,7 +188,10 @@ impl Linter {
                     );
                 }
                 let class_level_this = std::mem::replace(&mut self.class_level_this, false);
+                let outer_scope = self.instance_scope.clone();
+                self.instance_scope.declare(params, body);
                 self.lint_body(body);
+                self.instance_scope = outer_scope;
                 self.class_level_this = class_level_this;
                 self.depth -= 1;
             }
@@ -266,6 +271,8 @@ impl Linter {
                         target,
                         value,
                         expr.span,
+                        &self.instance_scope,
+                        &self.program_names,
                         &mut self.diagnostics,
                     );
                 }

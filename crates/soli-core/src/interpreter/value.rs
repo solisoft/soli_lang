@@ -1750,13 +1750,6 @@ pub struct Function {
     /// The declared return type annotation, if any.
     /// Used for runtime return type enforcement.
     pub return_type: Option<TypeAnnotation>,
-    /// Single-slot cache of the lambda's call environment.
-    ///
-    /// Taken on entry to `call_function`, cleared, re-populated with the new
-    /// arguments, and put back on exit. Saves 2 HashMap + 1 Rc alloc per call.
-    /// Recursive calls observe `None` and transparently allocate a fresh env;
-    /// the outer call's restore wins, which is fine (re-caching is a hint).
-    pub cached_env: RefCell<Option<Rc<RefCell<Environment>>>>,
     /// Cached JIT-compiled FunctionProto — compiled once on first call,
     /// reused on subsequent calls.
     pub jit_cache: RefCell<Option<std::sync::Arc<crate::vm::chunk::FunctionProto>>>,
@@ -1792,7 +1785,6 @@ impl Default for Function {
             source_path: None,
             defining_superclass: None,
             return_type: None,
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,
@@ -1823,7 +1815,6 @@ impl Function {
             source_path,
             defining_superclass: None,
             return_type: decl.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,
@@ -1847,7 +1838,6 @@ impl Function {
             source_path,
             defining_superclass: None,
             return_type: decl.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,
@@ -2300,6 +2290,11 @@ pub fn interface_is_or_extends(name: &str, wanted: &str) -> bool {
     false
 }
 
+/// What a model's class remembers of the registry: the generation it was read
+/// at, the members a read resolves through the model, and whether the model
+/// declares a state machine.
+type ModelFacts = (u64, Rc<[String]>, bool);
+
 /// A class definition.
 #[derive(Debug, Clone)]
 pub struct Class {
@@ -2313,9 +2308,10 @@ pub struct Class {
     /// Instance field names declared as `const` (immutable after initialization).
     pub const_fields: RefCell<HashSet<String>>,
     /// A model's members that a read resolves through the model (relations,
-    /// translated fields), with the registry generation they were read at:
-    /// see [`Class::model_member_needs_resolution`].
-    pub model_resolved_members: RefCell<Option<(u64, Rc<[String]>)>>,
+    /// translated fields) and whether it declares a state machine, with the
+    /// registry generation they were read at: see
+    /// [`Class::model_member_needs_resolution`].
+    pub model_resolved_members: RefCell<Option<ModelFacts>>,
     /// Static field names declared as `const` (immutable after initialization).
     pub static_const_fields: RefCell<HashSet<String>>,
     /// Flattened native method cache for O(1) lookups.
@@ -2595,20 +2591,31 @@ impl Class {
     /// field hit used to take the registry lock and scan the relations every
     /// time, about twice the cost of a plain object's field read (#631).
     pub fn model_member_needs_resolution(&self, name: &str) -> bool {
-        if !self.is_model_subclass() {
-            return false;
-        }
+        self.is_model_subclass()
+            && self.with_model_facts(|members, _| members.iter().any(|member| member == name))
+    }
+
+    /// Whether this model declares a state machine. Asked on every read of a
+    /// member that is no field (`record.nil?`, an unset column, a relation):
+    /// the registry lock it used to take there bounced between workers.
+    pub fn model_has_state_machines(&self) -> bool {
+        self.is_model_subclass() && self.with_model_facts(|_, has_machines| has_machines)
+    }
+
+    /// `read` on what the registry says of this model, read from it once per
+    /// registry generation.
+    fn with_model_facts<R>(&self, read: impl FnOnce(&[String], bool) -> R) -> R {
         let generation = crate::hooks::model_registry_generation();
-        if let Some((cached_at, members)) = &*self.model_resolved_members.borrow() {
+        if let Some((cached_at, members, has_machines)) = &*self.model_resolved_members.borrow() {
             if *cached_at == generation {
-                return members.iter().any(|member| member == name);
+                return read(members, *has_machines);
             }
         }
-        let members: Rc<[String]> =
-            crate::hooks::model_members_needing_resolution(&self.name).into();
-        let needs = members.iter().any(|member| member == name);
-        *self.model_resolved_members.borrow_mut() = Some((generation, members));
-        needs
+        let (members, has_machines) = crate::hooks::model_members_needing_resolution(&self.name);
+        let result = read(&members, has_machines);
+        *self.model_resolved_members.borrow_mut() =
+            Some((generation, members.into(), has_machines));
+        result
     }
 }
 

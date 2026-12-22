@@ -39,9 +39,9 @@ pub fn register_type_builtins(env: &mut Environment) {
     // str(value) - Convert to string (auto-resolves Futures)
     env.define(
         "str".to_string(),
-        Value::NativeFunction(NativeFunction::new("str", Some(1), |args| {
-            let resolved = args[0].clone().resolve()?;
-            Ok(Value::String(format!("{}", resolved).into()))
+        Value::NativeFunction(NativeFunction::new("str", Some(1), |args| match &args[0] {
+            Value::Int(n) => Ok(Value::String(n.to_string().into())),
+            other => Ok(Value::String(other.clone().resolve()?.to_string().into())),
         })),
     );
 

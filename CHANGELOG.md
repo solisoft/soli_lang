@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Security and reliability fixes from a full review of the Rust code. Read the first list before you upgrade: these changes can ask something of your application.
+Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. Read the first list before you upgrade: these changes can ask something of your application.
 
 ### Before you upgrade
 
@@ -44,6 +44,7 @@ Security and reliability fixes from a full review of the Rust code. Read the fir
 - **`soli fmt` never changes a program.** It compares the two programs and leaves the file as it was when they differ. `x = begin … rescue … end` stays a block, and comments inside lists stay in place. (#1379) [Coverage and fallback](https://soli.solisoft.net/docs/development-tools/formatting#coverage-and-fallback)
 - **`soli verify` checks nested folders.** `app/models/vendor/` is read; each source left out is listed. (#1392) [Verification](https://soli.solisoft.net/docs/development-tools/ai-agents#verification)
 - **Bundles.** They are extracted to a new private directory that nobody can prepare in advance. (#1392) [Encrypted bundles](https://soli.solisoft.net/docs/development-tools/deploy#encrypted-bundles)
+- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
 
 ### Language
 
@@ -74,6 +75,8 @@ Security and reliability fixes from a full review of the Rust code. Read the fir
 
 ### Models and databases
 
+- **Faster scope calls.** A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
+- **Cheaper reads on records.** `record.nil?`, `present?`, `blank?` and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
 - **Transactions on SoliDB.** `increment`, `decrement` and counter caches are part of the open transaction. (#1387) [Transactions](https://soli.solisoft.net/docs/database/models#transactions)
 - **Bind names.** Reusing one with another value in `where`, `having`, `join` or `includes` raises before a query can reach the wrong rows. (#1387) [Chaining](https://soli.solisoft.net/docs/database/query-builder#query-builder-chaining)
 - **Relations.** A repeated `join` or `includes` keeps the other filters. Soft-deleted children are left out on SoliDB. A polymorphic SQL `join` compares the type. (#1387) [Filtered includes](https://soli.solisoft.net/docs/database/relationships#filtered-includes)

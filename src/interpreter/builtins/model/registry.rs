@@ -185,15 +185,18 @@ pub(crate) fn model_registry_generation() -> u64 {
 }
 
 /// The members of `class_name` that a read must resolve through the model
-/// (its relations and translated fields), not take from the raw field.
-pub(crate) fn members_needing_model_resolution(class_name: &str) -> Vec<String> {
+/// (its relations and translated fields), not take from the raw field, and
+/// whether it declares a state machine.
+pub(crate) fn members_needing_model_resolution(class_name: &str) -> (Vec<String>, bool) {
     MODEL_REGISTRY.read(|registry| {
-        registry.get(class_name).map_or_else(Vec::new, |m| {
-            m.relations
+        registry.get(class_name).map_or_else(Default::default, |m| {
+            let members = m
+                .relations
                 .iter()
                 .map(|r| r.name.clone())
                 .chain(m.translated_fields.iter().cloned())
-                .collect()
+                .collect();
+            (members, !m.state_machines.is_empty())
         })
     })
 }

@@ -226,6 +226,13 @@ impl Linter {
         // Instance code by default; the static block, `static def`s and the
         // class-level statements below see the class as `this`.
         let outer_class_level_this = std::mem::replace(&mut self.class_level_this, false);
+        let outer_scope = std::mem::take(&mut self.instance_scope);
+        self.instance_scope.methods = decl
+            .methods
+            .iter()
+            .filter(|m| !m.is_static)
+            .map(|m| m.name.clone())
+            .collect();
 
         // Lint field initializers
         for field in &decl.fields {
@@ -263,6 +270,8 @@ impl Linter {
                 &mut self.diagnostics,
             );
             self.class_level_this = method.is_static;
+            self.instance_scope.locals.clear();
+            self.instance_scope.declare(&method.params, &method.body);
             self.lint_body(&method.body);
             self.class_level_this = false;
         }
@@ -279,6 +288,8 @@ impl Linter {
                 self.test_file,
                 &mut self.diagnostics,
             );
+            self.instance_scope.locals.clear();
+            self.instance_scope.declare(&ctor.params, &ctor.body);
             self.lint_body(&ctor.body);
         }
 
@@ -315,5 +326,6 @@ impl Linter {
         }
 
         self.class_level_this = outer_class_level_this;
+        self.instance_scope = outer_scope;
     }
 }

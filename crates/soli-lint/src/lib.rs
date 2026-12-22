@@ -47,6 +47,9 @@ pub struct Linter {
     /// `smell/closure-cycle` does not apply. A lambda body resets it: its
     /// `this` is whatever the lambda is later called with.
     pub(crate) class_level_this: bool,
+    /// The names in scope around the code being linted, for
+    /// `smell/closure-cycle`.
+    pub(crate) instance_scope: rules::smell::InstanceScope,
     /// The file is a spec (`tests/`, `*_spec.sl`…): the test DSL's globals
     /// count as builtins for `smell/shadowed-builtin`. Set by `lint()`.
     pub(crate) test_file: bool,
@@ -65,6 +68,7 @@ impl Linter {
             depth: 0,
             program_names: std::collections::HashSet::new(),
             class_level_this: false,
+            instance_scope: Default::default(),
             test_file: false,
             known_names: None,
         }

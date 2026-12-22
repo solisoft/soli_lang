@@ -29,6 +29,16 @@ in the same audit that were not cycles at all.
   <figcaption style="text-align:center;color:#8b949e;font-size:0.875rem;margin-top:0.5rem;">A closure on <code>this</code> points back at <code>this</code>. A method name does not.</figcaption>
 </figure>
 
+> **Updated December 2026.** This post was written when functions ran on the
+> tree-walking interpreter, where a closure kept its whole environment. Since
+> 3.2.0 every function runs on the VM, where a closure keeps **only the variables
+> it uses**. The cycle is still real, but only for a closure that uses `this`:
+> `@on_paid = fn(order) { order }` is now freed, `@on_paid = fn(order) { @ping(order) }`
+> still leaks. On 3.7.5, 200,000 small instances peak at 137 MiB with the second
+> and 17 MiB with the first or with a method name. The lint rule follows the same
+> distinction in the next release. The figures and the runtime section below
+> describe the interpreter of the time.
+
 ## What reference counting cannot see
 
 When a request handler finishes, it drops its reference to the objects it built.
@@ -54,6 +64,9 @@ put an object inside its own field. A closure builds one for you, and you never
 see it.
 
 ## A closure takes the whole room
+
+*True of the tree-walker this post measured. The VM captures only the variables
+the body uses, so the formatter below no longer leaks.*
 
 A closure does not copy the names it uses. It keeps a reference to the entire
 **environment** it was created in, so it can read and write those variables later.
@@ -293,6 +306,11 @@ got the identical fix.
 
 ### The cycle every nested function makes
 
+*This trial deletion was removed with the tree-walker: a VM closure that is only
+local to a call does not hold the call's scope. One shape remains, a lambda that
+calls itself through its own variable (`walk = fn(n) { … walk(n - 1) }`). It
+holds itself, and leaks once per call that creates it: make it a method.*
+
 The more general version lived in the function call itself. A `def` or `fn`
 evaluated inside a function captures that function's environment and is bound
 back into it: `env → binding → function → closure → env`. So every call that
@@ -319,8 +337,8 @@ One gap turned up while measuring for this post. The trial deletion runs at the
 end of a function call and of a block, but not at the end of a constructor body.
 A closure that is merely local to `new()`, never stored anywhere, still leaked
 in our measurement: 200,000 instances peaked at 365 MiB, where the same local
-closure in an ordinary method stayed at 33 MiB. Until that is covered, keep
-helper closures out of constructors.
+closure in an ordinary method stayed at 33 MiB. (The VM closed this gap: on 3.7.5
+a closure local to `new()` is freed.)
 
 A smaller relative: each function keeps its last call environment parked for
 reuse, and that environment still held the last call's locals (a request's
@@ -373,7 +391,6 @@ the life of the worker. They are plain strings now.
 
 Reference counting gives Soli predictable, immediate cleanup with no collector
 pauses, and the price is that a cycle is yours to avoid. Most of the time you
-will never make one. The rule is there for the time you do, and the runtime has
-now stopped making them for you.
+will never make one. The rule is there for the time you do.
 
 Full reference: [Linting](/docs/development-tools/linting).

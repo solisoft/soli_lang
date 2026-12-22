@@ -404,6 +404,18 @@ impl Vm {
                     crate::interpreter::executor::access::member::is_universal_instance_member(
                         name,
                     );
+                // `record.nil?`, on nearly every record read: the resolver
+                // answers a constant, unless a state of that name does.
+                if universal
+                    && inst_ref.class.is_model_subclass()
+                    && !inst_ref.class.model_has_state_machines()
+                {
+                    match name {
+                        "nil?" | "blank?" => return Ok(Value::Bool(false)),
+                        "present?" => return Ok(Value::Bool(true)),
+                        _ => {}
+                    }
+                }
                 if inst_ref.class.is_model_subclass()
                     && (universal
                         || !inst_ref.fields.contains_key(name)

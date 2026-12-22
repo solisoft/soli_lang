@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Expr, ExprKind};
-use soli_syntax::ast::stmt::{ClassDecl, Stmt, StmtKind};
+use soli_syntax::ast::stmt::{ClassDecl, Parameter, Stmt, StmtKind};
+use soli_syntax::ast::walk::walk_expr;
 use soli_syntax::span::Span;
 
 pub fn check_unreachable_code(stmts: &[Stmt], diagnostics: &mut Vec<LintDiagnostic>) {
@@ -75,14 +76,33 @@ pub fn check_deep_nesting(depth: usize, span: Span, diagnostics: &mut Vec<LintDi
     }
 }
 
-/// `smell/closure-cycle`: a closure stored on `this` (`this.x = fn() {...}`,
-/// `@x = |y| ...`, `this.handlers["k"] = fn...`).
+/// What the bare names of an instance method can refer to, for
+/// [`check_closure_cycle`].
+#[derive(Debug, Clone, Default)]
+pub struct InstanceScope {
+    /// The instance methods the enclosing class declares.
+    pub methods: HashSet<String>,
+    /// Parameters and locals of the method, and of the lambdas around the
+    /// code being linted.
+    pub locals: HashSet<String>,
+}
+
+impl InstanceScope {
+    pub fn declare(&mut self, params: &[Parameter], body: &[Stmt]) {
+        self.locals.extend(params.iter().map(|p| p.name.clone()));
+        super::scope::collect_assigned_in_stmts(body, &mut self.locals);
+    }
+}
+
+/// `smell/closure-cycle`: a closure that captures `this`, stored on `this`
+/// (`this.x = fn() { @y }`, `@x = |y| @log(y)`, `this.handlers["k"] = fn...`,
+/// also inside an array or hash literal).
 ///
-/// A closure keeps the whole environment it was created in, and a method's
-/// environment binds `this`. Stored on the instance, the closure and the
-/// instance hold each other, and without a cycle collector neither is ever
-/// freed — per call, in a long-lived server. It does not matter whether the
-/// body mentions `this`: the captured environment holds it either way.
+/// A closure keeps the variables it uses alive. When `this` is one of them and
+/// the closure is stored on the instance, the two hold each other, and without
+/// a cycle collector neither is ever freed — per call, in a long-lived server.
+/// A closure that never uses `this` captures nothing of the instance and is
+/// not reported.
 ///
 /// The caller skips this check where `this` is the class rather than an
 /// instance (`static { this.before_action = fn(req) {…} }`, a `static def`,
@@ -92,26 +112,79 @@ pub fn check_closure_cycle(
     target: &Expr,
     value: &Expr,
     span: Span,
+    scope: &InstanceScope,
+    program_names: &HashSet<String>,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
-    if !is_rooted_at_this(target) {
-        return;
-    }
-    let mut value = value;
-    while let ExprKind::Grouping(inner) = &value.kind {
-        value = inner;
-    }
-    if matches!(value.kind, ExprKind::Lambda { .. }) {
+    if is_rooted_at_this(target) && holds_cyclic_closure(value, scope, program_names) {
         diagnostics.push(LintDiagnostic {
             rule: "smell/closure-cycle",
-            message: "a closure stored on `this` captures the method's environment, which \
-                      holds `this`: the instance and the closure keep each other alive and \
-                      are never freed; store a method name or pass the closure per call"
+            message: "a closure stored on `this` uses `this`: the instance and the closure keep \
+                      each other alive and are never freed; store a method name or pass the \
+                      closure per call"
                 .to_string(),
             span,
             severity: Severity::Warning,
         });
     }
+}
+
+fn holds_cyclic_closure(
+    value: &Expr,
+    scope: &InstanceScope,
+    program_names: &HashSet<String>,
+) -> bool {
+    let holds = |e: &Expr| holds_cyclic_closure(e, scope, program_names);
+    match &value.kind {
+        ExprKind::Grouping(inner) => holds(inner),
+        ExprKind::Array(items) => items.iter().any(holds),
+        ExprKind::Hash(pairs) => pairs.iter().any(|(_, v)| holds(v)),
+        ExprKind::Lambda { .. } => captures_this(value, scope, program_names),
+        _ => false,
+    }
+}
+
+/// Whether the VM gives `lambda` a reference to `this`: it names `this`
+/// (`@x` included) or `super`, or a bare name in it is a method of the
+/// instance (`log(x)` for `@log(x)`).
+fn captures_this(lambda: &Expr, scope: &InstanceScope, program_names: &HashSet<String>) -> bool {
+    let mut names_this = false;
+    let mut read: HashSet<String> = HashSet::new();
+    let mut called: HashSet<String> = HashSet::new();
+    let mut bound = InstanceScope::default();
+    walk_expr(lambda, &mut |_| {}, &mut |e| match &e.kind {
+        ExprKind::This | ExprKind::Super => names_this = true,
+        ExprKind::SdqlBlock { interpolations, .. } => {
+            names_this |= interpolations
+                .iter()
+                .any(|part| part.expr.contains('@') || part.expr.contains("this"));
+        }
+        ExprKind::Variable(name) => {
+            read.insert(name.clone());
+        }
+        ExprKind::Call { callee, .. } => {
+            if let ExprKind::Variable(name) = &callee.kind {
+                called.insert(name.clone());
+            }
+        }
+        ExprKind::Lambda { params, body, .. } => bound.declare(params, body),
+        _ => {}
+    });
+    let is_local = |name: &String| scope.locals.contains(name) || bound.locals.contains(name);
+    let is_global = |name: &String| {
+        program_names.contains(name)
+            || super::scope::is_likely_global(name)
+            || soli_types::hooks::is_runtime_global(name)
+    };
+    names_this
+        || read
+            .iter()
+            .any(|name| scope.methods.contains(name) && !is_local(name))
+        // `reads_undeclared_name` leaves call targets out: an inherited method.
+        || called
+            .iter()
+            .any(|name| !is_local(name) && !is_global(name))
+        || super::scope::reads_undeclared_name(lambda, &scope.locals, program_names)
 }
 
 fn is_rooted_at_this(expr: &Expr) -> bool {
@@ -131,14 +204,19 @@ mod closure_cycle_tests {
     use soli_syntax::lexer::Scanner;
     use soli_syntax::parser::Parser;
 
-    fn count(src: &str) -> usize {
+    fn lines(src: &str) -> Vec<u32> {
         let tokens = Scanner::new(src).scan_tokens().expect("lex");
         let program = Parser::new(tokens).parse().expect("parse");
         Linter::new(src)
             .lint(&program)
             .into_iter()
             .filter(|d| d.rule == "smell/closure-cycle")
-            .count()
+            .map(|d| d.span.line)
+            .collect()
+    }
+
+    fn count(src: &str) -> usize {
+        lines(src).len()
     }
 
     #[test]
@@ -147,8 +225,8 @@ mod closure_cycle_tests {
 class Counter {
     new() {
         this.on_tick = fn() { this.count = 1; };
-        @formatter = |x| { x * 2 };
-        this.handlers["k"] = (fn(y) y);
+        @formatter = |x| { x * @unit };
+        this.handlers["k"] = (fn(y) @total + y);
     }
 }
 "#;
@@ -192,11 +270,76 @@ class PostsController < Controller
   end
 
   def index(req)
-    @handler = fn(x) { x }
+    @handler = fn(x) { @layout }
   end
 end
 "#;
         assert_eq!(count(src), 1);
+    }
+
+    /// The VM captures the variables a closure uses, not its whole scope.
+    #[test]
+    fn a_closure_that_does_not_use_this_is_not_flagged() {
+        let src = r#"
+class Report
+  new(rate)
+    rows = [1, 2]
+    @convert = fn(x) { x * rate }
+    @all = |x| { rows.map { |r| r * x } }
+    @say = fn(x) { print(x) }
+    @lazy = [1].map { |x|
+      @last = fn() { x }
+      x
+    }
+  end
+end
+"#;
+        assert_eq!(count(src), 0);
+    }
+
+    /// `ping(x)` is `@ping(x)` when nothing else has the name: declared here,
+    /// private, or inherited.
+    #[test]
+    fn a_bare_call_to_a_method_uses_this() {
+        let src = r#"
+class Notifier < Base
+  new(ping)
+    @a = fn(x) { log(x) }
+    @b = fn(x) { _deliver(x) }
+    @c = fn(x) { inherited_method(x) }
+    @d = fn(x) { super.log(x) }
+    @e = fn(x) { ping(x) }
+    @f = fn(log) { log(1) }
+  end
+
+  def log(x)
+    x
+  end
+
+  def ping(x)
+    x
+  end
+
+  def _deliver(x)
+    x
+  end
+end
+"#;
+        assert_eq!(lines(src), [4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn a_closure_inside_a_stored_literal_is_flagged() {
+        let src = r#"
+class Notifier
+  new()
+    @list = [fn(x) { @log(x) }]
+    @table = {"a": {"b": fn(x) { @log(x) }}, "c": 1}
+    @plain = [fn(x) { x }]
+  end
+end
+"#;
+        assert_eq!(count(src), 2);
     }
 
     /// A lambda body inside a static block gets its `this` from whoever
@@ -208,7 +351,7 @@ end
 class PostsController < Controller
   static {
     this.before_action = fn(req) {
-      this.on_done = fn() { nil }
+      this.on_done = fn() { this }
       nil
     }
   }
@@ -216,7 +359,7 @@ end
 
 class Widget
   new()
-    @render = fn() { nil }
+    @render = fn() { this }
   end
 end
 "#;

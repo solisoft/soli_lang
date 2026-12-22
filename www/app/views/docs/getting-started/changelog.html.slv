@@ -18,7 +18,7 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">Security and reliability fixes from a full review of the Rust code. Read the first list before you upgrade: these changes can ask something of your application.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. Read the first list before you upgrade: these changes can ask something of your application.</p>
         <h3 id="unreleased-upgrade" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Before you upgrade</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Gzip request bodies.</strong> The default of <code>SOLI_MAX_INFLATED_BODY_SIZE</code> goes from 80 to 32 MiB. Set it if your application receives larger ones. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening">Request limits →</a></li>
@@ -59,6 +59,7 @@
             <li><strong class="text-white"><code>soli fmt</code> never changes a program.</strong> It compares the two programs and leaves the file as it was when they differ. <code>x = begin … rescue … end</code> stays a block, and comments inside lists stay in place. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#coverage-and-fallback">Coverage and fallback →</a></li>
             <li><strong class="text-white"><code>soli verify</code> checks nested folders.</strong> <code>app/models/vendor/</code> is read; each source left out is listed. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#verification">Verification →</a></li>
             <li><strong class="text-white">Bundles.</strong> They are extracted to a new private directory that nobody can prepare in advance. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/deploy#encrypted-bundles">Encrypted bundles →</a></li>
+            <li><strong class="text-white">Fewer false <code>smell/closure-cycle</code> warnings.</strong> Closures stored on an instance are reported only when they use <code>this</code>, so <code>@convert = fn(x) { x * rate }</code> passes. The rule now also sees a closure inside an array or hash literal. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#closure-cycle">Closure cycles →</a></li>
         </ul>
         <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
@@ -89,6 +90,8 @@
         </ul>
         <h3 id="unreleased-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Faster scope calls.</strong> A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes →</a></li>
+            <li><strong class="text-white">Cheaper reads on records.</strong> <code>record.nil?</code>, <code>present?</code>, <code>blank?</code> and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes →</a></li>
             <li><strong class="text-white">Transactions on SoliDB.</strong> <code>increment</code>, <code>decrement</code> and counter caches are part of the open transaction. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions →</a></li>
             <li><strong class="text-white">Bind names.</strong> Reusing one with another value in <code>where</code>, <code>having</code>, <code>join</code> or <code>includes</code> raises before a query can reach the wrong rows. <a class="text-cyan-400 hover:underline" href="/docs/database/query-builder#query-builder-chaining">Chaining →</a></li>
             <li><strong class="text-white">Relations.</strong> A repeated <code>join</code> or <code>includes</code> keeps the other filters. Soft-deleted children are left out on SoliDB. A polymorphic SQL <code>join</code> compares the type. <a class="text-cyan-400 hover:underline" href="/docs/database/relationships#filtered-includes">Filtered includes →</a></li>

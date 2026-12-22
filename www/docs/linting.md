@@ -124,7 +124,7 @@ class MyClass end
 | `smell/deep-nesting` | more than four levels |
 | `smell/undefined-local` | a bare name never assigned in this scope |
 | `smell/dangerous-server-builtin` | an injection sink reached from a request layer |
-| `smell/closure-cycle` | a closure stored onto `this` — the instance and the closure keep each other alive |
+| `smell/closure-cycle` | a closure that uses `this`, stored onto `this` — the instance and the closure keep each other alive |
 | `smell/shadowed-builtin` | a local named after a builtin, in a scope that also calls the builtin |
 
 `smell/undefined-local` exists because `let` is optional: `x = 1` declares `x`,
@@ -156,12 +156,13 @@ suggests renaming, and calling a `let`-shadowed name reports that the local
 shadows the builtin (`` `options` is a local String here, shadowing the builtin
 options(); rename it ``).
 
-`smell/closure-cycle` flags a closure assigned onto the instance —
-`this.x = fn(...) ...`, `@x = |y| ...`, `this.handlers["k"] = fn ...`. The closure
-captures the method's environment, which holds `this`; stored on `this`, it
-makes a reference cycle, so neither the instance nor anything it holds is ever
-freed. In a long-lived worker that is a leak per object. Store a method **name**
-and dispatch on it, or pass the closure in per call:
+`smell/closure-cycle` flags a closure that uses `this` and is assigned onto the
+instance — `this.x = fn(...) ...`, `@x = |y| ...`, `this.handlers["k"] = fn ...`,
+directly or inside an array or hash literal. A closure keeps the variables it
+uses alive; when one of them is `this`, storing it on `this` makes a reference
+cycle, so neither the instance nor anything it holds is ever freed. In a
+long-lived worker that is a leak per object. Store a method **name** and
+dispatch on it, or pass the closure in per call:
 
 ```soli
 # Leaks: the instance holds a closure that holds the instance
@@ -170,6 +171,12 @@ this.on_save = fn(record) { this.log(record) }
 # Instead: keep the name, call the method when needed
 this.on_save = "log"
 ```
+
+Using `this` means naming it, reading a field (`@total`), calling `super`, or
+calling a method of the instance by its bare name (`log(record)`). A closure that
+does none of these is freed with its instance and is not flagged:
+`@convert = fn(x) { x * rate }`. A closure stored through a local variable
+(`handler = fn…; @on_save = handler`) is not seen by the rule.
 
 The rule only watches instance code. Where `this` is the class — a
 `static { … }` block, a `static def`, class-level statements — a closure stored

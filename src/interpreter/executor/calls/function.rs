@@ -926,13 +926,10 @@ impl Interpreter {
         use crate::interpreter::builtins::model::state_machine as sm;
 
         let class = inst.borrow().class.clone();
-        if !class.is_model_subclass() {
+        if !class.is_model_subclass() || !class.model_has_state_machines() {
             return Ok(None);
         }
         let machines = sm::machines_for(&class.name);
-        if machines.is_empty() {
-            return Ok(None);
-        }
         // A real user-defined method of the same name always wins.
         if class.find_vm_method(name).is_some() {
             return Ok(None);
@@ -1083,20 +1080,19 @@ impl Interpreter {
         let closure = match closure {
             Value::Function(f) => f,
             Value::VmClosure(vm_closure) => {
+                let run =
+                    |vm: &mut crate::vm::Vm| vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
+                // The pooled VM has a worker's globals; outside a worker the
+                // hook reads the script's own.
+                if self.vm_globals.is_some() || crate::template::vm_template::has_worker_globals() {
+                    return self.on_vm(run);
+                }
                 let mut vm = crate::vm::Vm::new();
-                if let Some(globals) = self.vm_globals.clone() {
-                    vm.globals = (*globals).clone().into();
-                } else if let Some(worker_globals) =
-                    crate::template::vm_template::copy_worker_globals()
-                {
-                    vm.globals = worker_globals.into();
-                } else {
-                    for (name, value) in self.global_env().borrow().get_all_bindings() {
-                        vm.globals.insert(name, value);
-                    }
+                for (name, value) in self.global_env().borrow().get_all_bindings() {
+                    vm.globals.insert(name, value);
                 }
                 let _nested = crate::vm::ambient::nest(&mut vm);
-                return vm.run_sm_vm_closure(vm_closure.clone(), inst.clone());
+                return run(&mut vm);
             }
             other => {
                 return Err(RuntimeError::type_error(
@@ -1121,7 +1117,6 @@ impl Interpreter {
             source_path: closure.source_path.clone(),
             defining_superclass: None,
             return_type: closure.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,

@@ -24,7 +24,9 @@ pub struct CoreHooks {
     pub batch_force: fn(&Rc<RefCell<DeferredCell>>) -> Result<Value, String>,
     pub batch_flush_current: fn(),
     pub model_registry_generation: fn() -> u64,
-    pub model_members_needing_resolution: fn(&str) -> Vec<String>,
+    /// The members a read resolves through the model, and whether the model
+    /// declares a state machine.
+    pub model_members_needing_resolution: fn(&str) -> (Vec<String>, bool),
     pub known_primitive_methods: fn(&str) -> &'static [MethodDef],
     pub query_builder_display: fn(&OpaqueCell) -> String,
     pub image_plan_display: fn(&OpaqueCell) -> String,
@@ -110,7 +112,7 @@ pub(crate) fn model_registry_generation() -> u64 {
 }
 
 #[inline]
-pub(crate) fn model_members_needing_resolution(class_name: &str) -> Vec<String> {
+pub(crate) fn model_members_needing_resolution(class_name: &str) -> (Vec<String>, bool) {
     HOOKS
         .get()
         .map(|h| (h.model_members_needing_resolution)(class_name))
