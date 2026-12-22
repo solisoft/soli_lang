@@ -70,6 +70,85 @@ print(Animal.find(pet._key).class, pet.name)
     Ok(())
 }
 
+/// A SQL row has no `_id` to say which collection it is from: an event whose
+/// `type` was "User" loaded as a `User`, and could not be saved or deleted.
+#[test]
+fn a_type_field_does_not_turn_a_row_into_another_model() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class User < Model
+end
+class Event < Model
+end
+class Animal < Model
+end
+class Dog < Animal
+end
+event = Event.create({"type": "User", "name": "click"})
+found = Event.find(event._key)
+print(found.class)
+found.name = "changed"
+print(found.save, Event.where({"name": "changed"}).count, User.count)
+Event.where({"name": "changed"}).first.delete
+print(Event.count)
+Dog.create({"name": "Rex"})
+print(Animal.all.first.class)
+"##,
+    )?;
+    assert_eq!(lines, ["Event", "true 1 0", "0", "Dog"]);
+    Ok(())
+}
+
+/// `.join` on a `has_many as:` relation compared the key only: an article
+/// matched the comment of the video that has the same key.
+#[test]
+fn a_polymorphic_join_compares_the_type() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let db = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    db.execute_batch(
+        "CREATE TABLE col_articles (id INTEGER PRIMARY KEY, title TEXT);
+         CREATE TABLE col_notes (id INTEGER PRIMARY KEY, body TEXT,
+                                 notable_type TEXT, notable_id INTEGER);
+         INSERT INTO col_articles VALUES (1, 'a'), (2, 'b');
+         INSERT INTO col_notes VALUES (1, 'x', 'Video', 1), (2, 'x', 'ColArticle', 2);",
+    )?;
+    drop(db);
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class Comment < Model
+  belongs_to("commentable", {"polymorphic": true})
+end
+class Article < Model
+  has_many("comments", {"as": "commentable"})
+end
+class Video < Model
+  has_many("comments", {"as": "commentable"})
+end
+class ColNote < Model
+  table "col_notes"
+  belongs_to("notable", {"polymorphic": true})
+end
+class ColArticle < Model
+  table "col_articles"
+  has_many("col_notes", {"as": "notable"})
+end
+Article.create({"title": "a"}, {"key": "1"})
+video = Video.create({"title": "v"}, {"key": "1"})
+video.comments.create({"body": "x"})
+print(Article.join("comments").count, Video.join("comments").count)
+print(Article.join("comments", {"body": "x"}).count, Video.join("comments", {"body": "x"}).count)
+Article.join("comments").delete_all
+print(Article.count)
+print(ColArticle.join("col_notes").all.map { |a| a.title }.join(","))
+"##,
+    )?;
+    assert_eq!(lines, ["0 1", "0 1", "1", "b"]);
+    Ok(())
+}
+
 /// `get_blob` put the id in the path as it came: `..` led to any document of
 /// the database, fetched with the app's credentials.
 #[test]

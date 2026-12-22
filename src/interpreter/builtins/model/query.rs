@@ -2170,6 +2170,9 @@ fn exists_filters_from_qb(qb: &QueryBuilder) -> Result<Vec<crate::db::ExistsFilt
                 ));
             }
         }
+        if let Some((field, value)) = join.relation.type_guard() {
+            eq_filters.insert(field.to_string(), value.into());
+        }
         out.push(crate::db::ExistsFilter {
             table: join.relation.collection.clone(),
             foreign_key: join.relation.foreign_key.clone(),
