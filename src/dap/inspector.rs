@@ -11,9 +11,13 @@ use std::io::BufReader;
 use std::net::{SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::{read_message, send_stopped, Adapter, Wire};
 use crate::debug::session::{self, Command, Event};
+
+/// How long a connection may take to say something before it has attached.
+const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Compare two secrets without leaking where they differ.
 pub(super) fn constant_time_eq(left: &str, right: &str) -> bool {
@@ -87,14 +91,27 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
                 let Ok(writer) = stream.try_clone() else {
                     continue;
                 };
+                // One editor at a time: a connection that says nothing must
+                // not keep the next one out. Lifted once it has attached.
+                let waits = |limit| match stream.set_read_timeout(limit) {
+                    Ok(()) => true,
+                    Err(e) => {
+                        eprintln!("[inspect] cannot set a read timeout: {e}");
+                        false
+                    }
+                };
+                if !waits(Some(ATTACH_TIMEOUT)) {
+                    continue;
+                }
                 let wire = Wire {
                     out: Arc::new(Mutex::new(Box::new(writer))),
                     seq: Arc::new(AtomicI64::new(1)),
                 };
                 *current.lock().unwrap_or_else(|e| e.into_inner()) = Some(wire.clone());
+                let mut attached = false;
                 let mut adapter = Adapter::new(wire.clone(), commands.clone(), stopped.clone());
                 adapter.inspector_token = Some(token.clone());
-                let mut input = BufReader::new(stream);
+                let mut input = BufReader::new(&stream);
                 while let Some(request) = read_message(&mut input) {
                     if request["type"] != "request" {
                         continue;
@@ -104,6 +121,12 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
                     }
                     if adapter.closing {
                         break;
+                    }
+                    if adapter.authorized && !attached {
+                        attached = true;
+                        if !waits(None) {
+                            break;
+                        }
                     }
                 }
                 // The editor is gone: nothing stops any more, and a request
@@ -123,6 +146,22 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The length is read before the token, and used to be allocated as sent.
+    #[test]
+    fn a_length_or_a_header_no_editor_sends_ends_the_connection() {
+        let read = |sent: &str| read_message(&mut sent.as_bytes());
+        assert_eq!(
+            read("Content-Length: 7\r\n\r\n{\"a\":1}"),
+            Some(serde_json::json!({"a": 1}))
+        );
+        for length in ["18446744073709551615", "9223372036854775807", "16777217"] {
+            assert_eq!(read(&format!("Content-Length: {length}\r\n\r\n{{}}")), None);
+        }
+        // A header line that never ends is not collected without limit.
+        let mut endless = std::io::BufReader::new(std::io::repeat(b'a'));
+        assert_eq!(read_message(&mut endless), None);
+    }
 
     #[test]
     fn tokens_compare_whole_and_never_empty() {

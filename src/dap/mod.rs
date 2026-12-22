@@ -11,7 +11,7 @@
 //! The protocol owns stdout, so the program's own output is captured (fd 1
 //! is pointed at a pipe) and forwarded as `output` events.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -70,12 +70,21 @@ impl Wire {
     }
 }
 
-/// Read one `Content-Length`-framed message.
+/// The longest message, and header line, an editor may send. The largest it
+/// has are an expression to evaluate and a file's breakpoints.
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HEADER_BYTES: u64 = 8 * 1024;
+
+/// Read one `Content-Length`-framed message. `None` ends the connection: it
+/// closed, or sent something no editor does. The length is the sender's word,
+/// and under `--inspect` it is read before the token: it was allocated as
+/// given, and a huge one took the server down.
 fn read_message(input: &mut impl BufRead) -> Option<Json> {
     let mut length: Option<usize> = None;
     loop {
         let mut line = String::new();
-        if input.read_line(&mut line).ok()? == 0 {
+        let mut header = input.by_ref().take(MAX_HEADER_BYTES);
+        if header.read_line(&mut line).ok()? == 0 || !line.ends_with('\n') {
             return None;
         }
         let line = line.trim_end();
@@ -86,7 +95,7 @@ fn read_message(input: &mut impl BufRead) -> Option<Json> {
             length = value.trim().parse().ok();
         }
     }
-    let mut body = vec![0u8; length?];
+    let mut body = vec![0u8; length.filter(|n| *n <= MAX_MESSAGE_BYTES)?];
     input.read_exact(&mut body).ok()?;
     serde_json::from_slice(&body).ok()
 }
