@@ -790,7 +790,10 @@ pub fn register_jwt_builtins(env: &mut Environment) {
                 validation.required_spec_claims.insert("iss".to_string());
             }
             if let Some(subject) = expected_subject {
+                // jsonwebtoken compares `sub` only when the token has one: a
+                // token that names nobody passed a check for "alice".
                 validation.sub = Some(subject);
+                validation.required_spec_claims.insert("sub".to_string());
             }
             if let Some(secs) = leeway {
                 validation.leeway = secs;
@@ -1724,6 +1727,35 @@ mod tests {
             verify_opts,
         ])
         .expect_err("expected jwt_verify to raise")
+    }
+
+    /// A token that names nobody is not the subject the caller asked for:
+    /// a service token of the same key passed `{"subject": "alice"}`.
+    #[test]
+    fn jwt_verify_with_a_subject_refuses_a_token_without_one() -> Result<(), String> {
+        let verify = jwt_fn(&fresh_env(), "jwt_verify");
+        let wanted = |token: String| {
+            (verify.func)(&[
+                Value::String(token.into()),
+                Value::String(TEST_SECRET.into()),
+                opts(&[("subject", Value::String("alice".into()))]),
+            ])
+            .map(|claims| claims.to_string())
+        };
+        let lasting = [("expires_in", Value::Int(600))];
+        let anonymous = wanted(sign_with(&[("role", Value::String("x".into()))], &lasting))?;
+        assert!(
+            anonymous.contains("error") && anonymous.contains("Missing required claim: sub"),
+            "{anonymous}"
+        );
+        let bob = wanted(sign_with(&[("sub", Value::String("bob".into()))], &lasting))?;
+        assert!(bob.contains("InvalidSubject"), "{bob}");
+        let alice = wanted(sign_with(
+            &[("sub", Value::String("alice".into()))],
+            &lasting,
+        ))?;
+        assert!(!alice.contains("error"), "{alice}");
+        Ok(())
     }
 
     /// `{"aud": …, "iss": …}` are jwt_sign's names; jwt_verify skipped them,
