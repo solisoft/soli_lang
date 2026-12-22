@@ -103,6 +103,7 @@ proxy_url = "https://proxy.example.com"</code></pre>
             <li>SSH to the first server whose code synced</li>
             <li>Run <code class="text-amber-400">soli db:migrate up</code></li>
         </ul>
+        <p class="text-gray-400 text-sm mt-3">If it fails, the deploy stops there: no server is switched, the running release keeps serving, and <code class="text-amber-400">soli deploy</code> exits 1. An application with no <code class="text-amber-400">db/migrations/</code> skips this step.</p>
     </div>
 
     <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-12">
@@ -114,6 +115,19 @@ proxy_url = "https://proxy.example.com"</code></pre>
         </ul>
         <p class="text-gray-400 text-sm mt-3">A server whose sync failed is reported and left on its current release &mdash; it is not switched to a new slot.</p>
     </div>
+
+    <h2 id="local-mode" class="text-2xl font-bold text-white mb-6">Deploying a Local Folder</h2>
+    <p class="text-gray-400 mb-4"><code class="text-amber-400">mode = "local"</code> sends the folder you run <code class="text-amber-400">soli deploy</code> from with <code class="text-amber-400">rsync</code>, without git:</p>
+    <pre data-filename="deploy.toml"><code class="language-toml text-sm">mode           = "local"
+local_excludes = ["/reports", "*.bak"]</code></pre>
+    <p class="text-gray-400 mt-4 mb-4">A file you removed from the code is removed from the server. What the application writes there is neither deleted nor overwritten:</p>
+    <ul class="list-disc list-inside text-gray-400 space-y-2 mb-4">
+        <li><code class="text-amber-400">.env</code>, <code class="text-amber-400">.env.*</code>, <code class="text-amber-400">*.log</code>, and in the application's folder <code class="text-amber-400">sessions</code>, <code class="text-amber-400">storage</code>, <code class="text-amber-400">uploads</code> and <code class="text-amber-400">public/uploads</code></li>
+        <li>SQLite databases: <code class="text-amber-400">*.sqlite</code>, <code class="text-amber-400">*.sqlite3</code>, <code class="text-amber-400">*.db</code>, with their <code class="text-amber-400">-wal</code>, <code class="text-amber-400">-shm</code> and <code class="text-amber-400">-journal</code> files</li>
+        <li>The folders named by <code class="text-amber-400">SOLI_ATTACHMENTS_PATH</code>, <code class="text-amber-400">SOLI_TUS_DIR</code>, <code class="text-amber-400">SOLI_SESSION_PATH</code> and <code class="text-amber-400">SOLI_MOBILE_PATH</code>, and the SQLite files named by <code class="text-amber-400">DATABASE_URL</code> or <code class="text-amber-400">config/database.toml</code>, whatever their names. They are read from the environment files and <code class="text-amber-400">config/database.toml</code> of your copy <strong class="text-white">and of the server's</strong>, and the deploy lists them</li>
+    </ul>
+    <p class="text-gray-400 mb-4">If that configuration cannot be read, or <code class="text-amber-400">config/database.toml</code> uses a variable that is set nowhere for what may be a SQLite file, that server is not synced.</p>
+    <p class="text-gray-400 mb-12">List any other folder the application writes to in <code class="text-amber-400">local_excludes</code>, including one whose variable is set outside the environment files (in a systemd unit, say). A pattern that starts with <code class="text-amber-400">/</code> is matched from the application's folder; one without matches at any depth. An excluded file is not sent either: a SQLite file the code ships has to be copied by hand.</p>
 
     <div class="my-8 p-6 rounded-xl bg-amber-500/10 border border-amber-500/20 mb-12">
         <h4 class="text-lg font-semibold text-amber-300 mb-2">Asset cache during deploys</h4>

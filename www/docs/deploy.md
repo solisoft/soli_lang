@@ -77,12 +77,42 @@ Per-server keys, under `[[servers]]`:
 1. **Sync code — all servers in parallel.** SSH to `username@ip`, then `git clone` on the first
    deploy or `git pull` afterwards.
 2. **Migrations — first server only.** `soli db:migrate up`, on one host, so two servers cannot
-   race the same migration.
+   race the same migration. If it fails, the deploy stops there: no server is switched, the running
+   release keeps serving, and `soli deploy` exits 1. An application with no `db/migrations/` skips
+   this step.
 3. **Deploy — all servers in parallel.** `POST` to the soli-proxy deploy API, which health-checks
    the new slot and switches traffic.
 
 A server whose sync fails is reported and left on its current release: it is not switched to a
 new slot, and migrations run on the first server that did sync.
+
+### Deploying a local folder
+
+`mode = "local"` sends the folder you run `soli deploy` from with `rsync`, without git:
+
+```toml
+mode           = "local"
+local_excludes = ["/reports", "*.bak"]
+```
+
+A file you removed from the code is removed from the server. What the application writes there is
+neither deleted nor overwritten:
+
+- `.env`, `.env.*`, `*.log`, and in the application's folder `sessions`, `storage`, `uploads` and
+  `public/uploads`;
+- SQLite databases: `*.sqlite`, `*.sqlite3`, `*.db`, with their `-wal`, `-shm` and `-journal` files;
+- the folders named by `SOLI_ATTACHMENTS_PATH`, `SOLI_TUS_DIR`, `SOLI_SESSION_PATH` and
+  `SOLI_MOBILE_PATH`, and the SQLite files named by `DATABASE_URL` or `config/database.toml`,
+  whatever their names. They are read from the environment files and `config/database.toml` of your
+  copy **and of the server's**, and the deploy lists them.
+
+If that configuration cannot be read, or `config/database.toml` uses a variable that is set nowhere
+for what may be a SQLite file, that server is not synced.
+
+List any other folder the application writes to in `local_excludes`, including one whose variable is
+set outside the environment files (in a systemd unit, say). A pattern that starts with `/` is matched
+from the application's folder; one without matches at any depth. An excluded file is not sent either:
+a SQLite file the code ships has to be copied by hand.
 
 ### Requirements
 

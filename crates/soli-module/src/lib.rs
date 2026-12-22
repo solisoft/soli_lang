@@ -14,6 +14,8 @@ pub mod hooks;
 // build has no use for, and a build can drop it with the `ssh` feature.
 #[cfg(all(unix, feature = "ssh"))]
 pub mod deploy;
+#[cfg(all(unix, feature = "ssh"))]
+mod deploy_protect;
 // Reading deploy.toml is not: `soli cloud` and `soli env` take their target
 // server from it and build everywhere.
 pub mod deploy_config;
