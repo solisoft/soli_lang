@@ -376,8 +376,8 @@ If case behaviour matters, use `ilike` and get the same answer everywhere.
 a stored `10` and a stored `10.0` on every backend. A number against *text* is
 where they differ on document tables: `{ "v": "10" }` matches the number 10 on
 Postgres and MySQL, not on SQLite, D1 or SoliDB; `gt` / `lt` between a number and
-text that is not one matches nothing on SQLite and MySQL, orders by type on
-SoliDB, and is an error on Postgres. Store a field as one type if you filter on it.
+text that is not one matches nothing on SQLite, MySQL, D1 and Postgres, and
+orders by type on SoliDB. Store a field as one type if you filter on it.
 
 On SQLite document tables, numeric range filters only match JSON numbers. Strings, including quoted digits, and booleans are skipped. Integer comparisons retain 64-bit precision. SQLite document sums and averages skip nonnumeric cells and keep integer inputs at their original precision. SQLite compares large integers numerically with equal Floats and groups booleans separately from 0 and 1. Native SQLite uses a wider accumulator for integer sums and checks the final result against the Int range. Group keys and aggregate aliases must be distinct. To group by a field named `n`, choose a count alias with `.group_by("n").aggregate({"rows": ["count"]})`.
 
@@ -751,6 +751,12 @@ field or an aggregate alias).
 
 Vector ranking runs on reads. Calling `update_all` or `delete_all` after `.similar()` raises even when the query includes a `where` filter. Fetch matches with `.all` first and restrict the write to their keys. Skip the write if there are no matches.
 
+String filters share a bind map. Use distinct names such as `@min` and `@max` for different values across chained `where` and `having` calls. Repeating a name with the same value is allowed.
+
+Relation filters share binds with the parent query. Use distinct names such as `@author` and `@editor` for different values, even when filtering different models.
+
+Chaining `join("books").join("notes", {...}).join("books", {...})` filters both books and notes. A later filter on books replaces the books clause in place. The same rule applies to `includes`.
+
 On a soft-delete model, QueryBuilder writes target live rows by default. Use `only_deleted()` for archived rows or `with_deleted()` for both. The selected rows are permanently removed by `delete_all`. On a model without soft deletion, `only_deleted()` raises when used with `update_all` or `delete_all`.
 
 ## Query timeouts
@@ -900,7 +906,7 @@ User.create({
 });
 ```
 
-Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
+Filtering applies to every mass-assign path: `Model.create(hash)`, `Model.update(id, hash)`, `instance.update(hash)`, `instance.save(hash)`, and `owner.relation.create(hash)`. Non-permitted keys are dropped before validation runs and before the document is written, so they cannot be probed via validation errors either.
 
 **What a hash of attributes never sets, with or without a whitelist.** The record's key and the other `_`-prefixed fields (`_key`, `_id`, `_rev`, an edge's `_from` / `_to`), and on a single-table-inheritance model its `type`: `create`, `create_many`, `find_or_create_by`, `upsert`, `update(hash)` / `save(hash)` and `update_all` drop them. Nor is an `id` field read as the key — on the SQL adapters an insert is an upsert, and `Post.create(params)` with `{"id": "<another row's key>"}` replaced that row. Choose a key with the options hash: `Post.create(attrs, {"key": "…"})`.
 
@@ -1907,7 +1913,7 @@ the stored file's extension — `photo_url({"thumb": 200})` →
 `/contacts/42/photo.jpg?v=abc&thumb=200` — or in `fmt`'s when given
 (`/contacts/42/photo.webp?v=abc&w=200`; `/contacts/42/photos/<blob_id>.webp` for
 `multiple: true`), so a CDN such as Cloudflare, which caches by extension,
-caches the original and every variant. `attach_<field>` records the content
+can cache every variant (see *Caching* below). `attach_<field>` records the content
 type for this next to the blob id: `<field>_content_type`, or a
 `{blob_id: type}` hash in `<field>_content_types` for `multiple: true`. A record
 attached before this, a type with no settled extension, or a SQL
@@ -1918,8 +1924,16 @@ The route answers `photo.webp` exactly as it answers `photo?fmt=webp`, and the
 extension-less URLs keep working. The extension wins over a `fmt` in the
 query. One that names the stored format re-encodes nothing (`photo.jpg` of a
 JPEG is the stored bytes); one an image cannot be encoded to (`photo.pdf`,
-`photo.svg` of a PNG) is a `404`; a file that is not an image ignores it.
+`photo.svg` of a PNG) is a `404`; a file that is not an image ignores it, and
+so does an SVG, which always downloads as stored.
 `fmt=jpg` answers `image/jpeg` now, where it used to answer `image/jpg`.
+
+**Caching.** A transformed image answers `Cache-Control: private,
+max-age=86400`: the browser keeps it a day, a CDN does not, since the route may
+sit behind an auth middleware the CDN knows nothing of. When every attachment of
+the app is public, `SOLI_ATTACHMENTS_PUBLIC_CACHE=1` makes it `public`. The
+file as stored is always `private, max-age=300`, and an encrypted attachment is
+never `public`.
 
 #### Encrypted attachments
 
@@ -3071,7 +3085,7 @@ deleted = Post.only_deleted().all
 `Post.with_deleted` without parentheses is the function itself, not a query:
 `.all` on it raises `Cannot access property 'all' on Function`.
 
-On SQLite, `all`, `count` and SQL eager loads exclude soft-deleted records by default. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
+`all`, `count`, and the children `includes` and `includes_count` load exclude soft-deleted records by default, on SoliDB and on the SQL adapters. Use `with_deleted()` to include them in a direct query. A direct `find_by` can still return a deleted record. Use `where(...).first` for a scoped lookup.
 
 Interactions with other features: a soft `delete()` **does not run
 [`dependent:` cascades](#cascade-deletes)** (children survive, so `restore()`
@@ -3241,11 +3255,62 @@ If an encrypted string needs a key and none is configured, both `create` and `sa
 > only fields you store and read, not ones you filter on.
 
 A field written before `encrypts` was added (legacy plaintext) is returned
-as-is on load rather than erroring. Low-level/transaction writes that bypass
-`create`/`save` aren't auto-encrypted — use `Crypto.encrypt` directly there.
+as-is on load rather than erroring. `update_all` encrypts as `save` does. A write
+that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
+`tx.create`) is not encrypted: use `Crypto.encrypt_field(value, "users.ssn")` there, and
+`Crypto.decrypt_field` to read a stored value.
 
-`encrypts` builds on the standalone `Crypto.encrypt(plaintext, key?)` /
-`Crypto.decrypt(ciphertext, key?)` builtins, which you can also use on their
+#### A value opens only in its own field
+
+From the version after 3.7.5, a stored value starts with `soli2:` and is sealed for its table and its
+field (`users.ssn`). Copied in the database to another field or another table, it
+does not decrypt: the record then holds the stored text. Copied to another *row* of
+the same field, it still does.
+
+- **Older values** are still read, wherever they are, and are written in the new
+  form the next time the field is. To convert them all, use the script below.
+- **An older Soli** cannot read the new form. Upgrade every server that shares the
+  database before one of them writes, and expect to lose the fields written since if
+  you go back. A `VARCHAR(n)` column needs room for six more characters.
+- **Renaming** the field, the model or its table changes the name. Keep the one the
+  values were written for with `bound_as`:
+
+```soli
+class User < Model
+  encrypts(:tax_number, { "bound_as": "users.ssn" })
+end
+```
+
+#### Values already stored in clear, or by an older version
+
+Values written before `encrypts` was declared, or by `update_all` in 3.7.5 and
+earlier, stay in clear until the field is written again. A plain `save` writes only
+what changed: name the field, `save({ "ssn": … })`, to have it written, and so
+encrypted, as it is. The same run gives older encrypted values the new form. Check the key first: with a wrong one, a value that
+cannot be decrypted is loaded as it is stored, and the save would encrypt it a
+second time.
+
+```soli
+unreadable = 0
+User.find_each { |user|
+  unreadable += 1 if user.ssn.present? && Regex.matches("^(soli2:.*|[A-Za-z0-9+/]{38,}={0,2})$", user.ssn)
+}
+throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
+
+User.find_each { |user|
+  print("not saved", user.id, user._errors) unless user.ssn.nil? || user.save({ "ssn": user.ssn })
+}
+```
+
+The first pass counts the values that still look encrypted once loaded, and stops
+there if any does. If the field may hold such text itself (a long token without
+spaces or dashes), compare a few records by eye instead. On a model with `attr_accessible`, the field
+must be in the list for the time of the run: `save` ignores the others. Each save runs the
+validations and callbacks of the model, and moves `_updated_at`. Take a backup
+first, and run it while nothing else writes these records.
+
+Outside models, use the standalone `Crypto.encrypt(plaintext, key?)` /
+`Crypto.decrypt(ciphertext, key?)` builtins, which work on their
 own (key defaults to `SOLI_ENCRYPTION_KEY`).
 
 Files take `"encrypted": true` on `uploader` / `has_*_attached` instead — see
@@ -3723,6 +3788,14 @@ end
 Nested `transaction` calls **join** the outer transaction — only the outermost
 begins and commits/rolls back (SolidB has no savepoints), so a `throw` anywhere
 inside undoes every write in the whole nest.
+
+**On Postgres a refused write ends the transaction.** A `create` that breaks a
+unique index answers `_errors` and raises nothing, but Postgres then rolls the
+whole transaction back. The commit raises (`nothing was stored`) and
+`after_commit` does not run. Check for the duplicate before writing, or `throw`
+when `_errors` is set. SQLite and MySQL undo the refused statement only.
+
+`increment`, `decrement` and counter caches are part of the transaction too.
 
 > **Query writes go through the transaction too.** Besides document
 > operations — `create`, `save`, `update`, `delete` — a write made by a query

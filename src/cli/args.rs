@@ -446,7 +446,10 @@ pub enum Command {
     Remove {
         name: String,
     },
-    Install,
+    Install {
+        /// `--frozen`: only what soli.lock pins, and soli.lock is not written.
+        frozen: bool,
+    },
     /// `soli update` (the latest release) or `soli update 3.2.0` (that one).
     SelfUpdate {
         version: Option<String>,
@@ -916,7 +919,7 @@ pub fn print_usage() {
     eprintln!("  remove <name>        Remove a dependency");
     eprintln!("  login                Login to the package registry");
     eprintln!("  publish              Publish the current package to the registry");
-    eprintln!("  install              Install all dependencies from soli.toml");
+    eprintln!("  install [--frozen]   Install all dependencies from soli.toml (--frozen: exactly what soli.lock pins, for CI)");
     eprintln!(
         "  update [name]      Update a dependency (soli update = self-update to latest release; soli update 3.2.0 = that release)"
     );
@@ -2726,7 +2729,16 @@ pub fn parse_args() -> Options {
                 return options;
             }
             "install" => {
-                options.command = Command::Install;
+                let mut frozen = false;
+                for arg in &args[i + 1..] {
+                    if arg != "--frozen" {
+                        eprintln!("Unknown option for install: {}", arg);
+                        print_usage();
+                        process::exit(64);
+                    }
+                    frozen = true;
+                }
+                options.command = Command::Install { frozen };
                 return options;
             }
             "login" => {

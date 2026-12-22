@@ -151,7 +151,9 @@ return render_json({"error": "Passkey sign-in failed."}, 401) if result.nil?</co
                 <p class="text-gray-400 mb-3">
                     <code>expected</code> is the same as for registration plus the stored passkey: <code>public_key</code>
                     (required), <code>sign_count</code> (default 0) and optionally <code>credential_id</code>, which must then
-                    match the response. Verifies the signature over
+                    match the response, and <code>user_handle</code> (the <code>user_id</code> given at registration), which
+                    must match the one the authenticator names; a security key that stores no user names none, and the
+                    result&rsquo;s <code>user_handle</code> is <code>nil</code>. Verifies the signature over
                     <code>authenticatorData || SHA-256(clientDataJSON)</code>.
                 </p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Returns</h4>

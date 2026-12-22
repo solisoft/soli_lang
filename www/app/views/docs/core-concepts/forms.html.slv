@@ -22,7 +22,7 @@
                     </svg>
                 </div>
                 <div>
-                    <h2 class="text-2xl font-semibold text-white mb-3 mt-0 border-none">Forms that know your records</h2>
+                    <h2 id="form-builder" class="text-2xl font-semibold text-white mb-3 mt-0 border-none scroll-mt-24">Forms that know your records</h2>
                     <p class="text-gray-300 leading-relaxed mb-0">
                         <code class="text-amber-300">form_with(post)</code> POSTs a new record to <code class="text-amber-300">/posts</code> and PATCHes a persisted one to <code class="text-amber-300">/posts/&lt;key&gt;</code> — through the hidden <code class="text-amber-300">_method</code> field the server honors, since HTML forms can only express GET and POST. Every non-GET form embeds a per-session CSRF token that the server verifies with a constant-time compare.
                     </p>

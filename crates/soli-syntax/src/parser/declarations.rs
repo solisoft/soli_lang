@@ -12,7 +12,7 @@ impl Parser {
             self.import_declaration()
         } else if self.check(&TokenKind::Export) {
             self.export_declaration()
-        } else if self.check(&TokenKind::Fn) {
+        } else if self.check(&TokenKind::Fn) && !self.at_lambda() {
             self.function_declaration()
         } else if self.at_struct()
             || self.check(&TokenKind::Class)
@@ -31,6 +31,13 @@ impl Parser {
         } else {
             self.statement()
         }
+    }
+
+    /// `fn(x) { … }` where a statement starts: a lambda, the value of the
+    /// block it ends (`def adder(x) … fn(y) { x + y } … end`), not a
+    /// declaration that lacks its name.
+    pub(crate) fn at_lambda(&self) -> bool {
+        self.check(&TokenKind::Fn) && self.peek_nth(1).kind == TokenKind::LeftParen
     }
 
     /// Parse an import declaration.

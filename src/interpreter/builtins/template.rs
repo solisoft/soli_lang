@@ -294,6 +294,7 @@ pub fn clear_current_request() {
 
 /// Get the current request context if set.
 pub fn get_current_request() -> Option<Value> {
+    soli_ctx::render_reads::note_request();
     CURRENT_REQUEST.with(|ctx| ctx.borrow().clone())
 }
 
@@ -861,6 +862,7 @@ pub fn clear_current_headers() {
 
 /// One header of the request being answered, by its lowercase name.
 pub fn current_header(name: &str) -> Option<String> {
+    soli_ctx::render_reads::note_request();
     CURRENT_HEADERS.with(|h| {
         let borrowed = h.borrow();
         let Some(Value::Hash(map)) = borrowed.as_ref() else {
@@ -2126,19 +2128,28 @@ fn render_component_call(
     } else {
         data
     };
-    let cache_key = component_cache_key(name.as_str(), cache_opt.as_ref(), &data);
+    let cache_key = component_cache_key(cache, name, cache_opt.as_ref(), &data);
     if let Some(key) = &cache_key {
         if let Ok(Value::String(html)) = crate::interpreter::builtins::cache::cache_get_impl(key) {
             return Ok(Value::String(html));
         }
     }
 
-    match cache.render_component(name, &data) {
+    // A derived key holds the `@ivars` this component's own template reads,
+    // not what it reads of the request by any other way.
+    let derived = cache_key.is_some() && !matches!(cache_opt, Some(Value::String(_)));
+    let reads = soli_ctx::render_reads::Watch::start();
+    crate::template::response_cache::key_holds_ivars(derived);
+    let rendered = cache.render_component(name, &data);
+    crate::template::response_cache::key_holds_ivars(false);
+    match rendered {
         Ok(s) => {
             // Store only clean renders — a component that pulled clock/
-            // random or set a cookie/session must not be memoized.
+            // random or set a cookie/session must not be memoized, nor, under
+            // a derived key, one that read the visitor's session or request.
             if let Some(key) = &cache_key {
-                if !crate::template::response_cache::is_data_dirty()
+                if !(derived && reads.request())
+                    && !crate::template::response_cache::is_data_dirty()
                     && !crate::template::response_cache::is_response_dirty()
                 {
                     if let Err(e) = crate::interpreter::builtins::cache::cache_set_impl(
@@ -2354,15 +2365,57 @@ fn build_pagination_url(base: &str, page: i64, param_name: &str) -> String {
 /// Data it cannot hash (a query not yet run, a structure that contains
 /// itself) renders uncached.
 ///
+/// The controller's `@ivars` the component reads past its data are part of a
+/// derived key: without them one visitor's `@current_user` card was served to
+/// the next. What else a component reads of the request (the session,
+/// `params`, a nested partial's `@ivars`) is found as it renders, and that
+/// HTML is not kept: see `render_component_call`.
+///
 /// The active locale is part of every key, as it is of the page cache's: a
 /// component's `t()` reads it, so its HTML in `fr` must not answer an `en`
 /// request.
-fn component_cache_key(name: &str, cache_opt: Option<&Value>, data: &Value) -> Option<String> {
+fn component_cache_key(
+    cache: &crate::template::TemplateCache,
+    name: &SoliStr,
+    cache_opt: Option<&Value>,
+    data: &Value,
+) -> Option<String> {
+    let name_str: &str = name;
     let locale = crate::interpreter::builtins::i18n::helpers::get_locale();
     match cache_opt? {
-        Value::String(key) => Some(format!("component:{name}:{locale}:{key}")),
-        _ => crate::template::response_cache::content_signature(data)
-            .map(|signature| format!("component:{name}:{locale}:{signature}")),
+        // A named key says the HTML is everybody's: every visitor's of one
+        // tenant, whose data is all the component can read.
+        Value::String(key) => Some(match crate::db::tenancy::current_key() {
+            Some(tenant) => {
+                soli_ctx::render_reads::note_request();
+                format!("component:{name_str}:{locale}:{tenant}:{key}")
+            }
+            None => format!("component:{name_str}:{locale}:{key}"),
+        }),
+        _ => {
+            let ivars = cache.component_ivars(name, data)?;
+            let tenant = crate::db::tenancy::current_key();
+            let key = if ivars.is_empty() && tenant.is_none() {
+                crate::template::response_cache::content_signature(data)
+            } else {
+                // The cached HTML depends on the request: so does that of a
+                // cached component around this one.
+                soli_ctx::render_reads::note_request();
+                let ivars = ivars
+                    .into_iter()
+                    .map(|(name, value)| (HashKey::String(name), value))
+                    .collect::<HashPairs>();
+                let tenant = tenant.map_or(Value::Null, |key| Value::String(key.into()));
+                crate::template::response_cache::content_signature(&Value::Array(Rc::new(
+                    RefCell::new(vec![
+                        data.clone(),
+                        Value::Hash(Rc::new(RefCell::new(ivars))),
+                        tenant,
+                    ]),
+                )))
+            };
+            key.map(|signature| format!("component:{name_str}:{locale}:{signature}"))
+        }
     }
 }
 
@@ -4306,6 +4359,20 @@ mod tests {
         Ok(())
     }
 
+    /// An app with these components, each of static text.
+    fn components(
+        names: &[&str],
+    ) -> std::io::Result<(tempfile::TempDir, crate::template::TemplateCache)> {
+        let dir = tempfile::tempdir()?;
+        let views = dir.path().join("components");
+        std::fs::create_dir_all(&views)?;
+        for name in names {
+            std::fs::write(views.join(format!("{name}.html.slv")), "<p>text</p>")?;
+        }
+        let cache = crate::template::TemplateCache::new(dir.path());
+        Ok((dir, cache))
+    }
+
     /// `component(name, {..., "cache": true})` keys its KV entry on the data, a
     /// record by its class and fields. Two cards used to share one key (an
     /// object hashed by the length of its class name), and every card showed
@@ -4319,7 +4386,8 @@ mod tests {
         };
         let card = |title: &str| make_instance(&[("title", Value::String(title.into()))]);
         let derived = Value::Bool(true);
-        let key = |data: &Value| component_cache_key("card", Some(&derived), data);
+        let (_dir, cache) = components(&["card", "footer"]).expect("the components are written");
+        let key = |data: &Value| component_cache_key(&cache, &"card".into(), Some(&derived), data);
 
         let alpha = key(&data(card("alpha"))).expect("a record gets a key");
         assert!(alpha.starts_with("component:card:"), "{alpha}");
@@ -4338,10 +4406,13 @@ mod tests {
         let named = Value::String("site-footer".into());
         let locale = crate::interpreter::builtins::i18n::helpers::get_locale();
         assert_eq!(
-            component_cache_key("footer", Some(&named), &data(card("x"))),
+            component_cache_key(&cache, &"footer".into(), Some(&named), &data(card("x"))),
             Some(format!("component:footer:{locale}:site-footer"))
         );
-        assert_eq!(component_cache_key("card", None, &data(card("x"))), None);
+        assert_eq!(
+            component_cache_key(&cache, &"card".into(), None, &data(card("x"))),
+            None
+        );
     }
 
     /// A component's `t()` reads the active locale, so its cached HTML is
@@ -4353,10 +4424,11 @@ mod tests {
         let named = Value::String("site-footer".into());
         let derived = Value::Bool(true);
         let data = Value::Hash(Rc::new(RefCell::new(HashPairs::default())));
+        let (_dir, cache) = components(&["footer"]).expect("the component is written");
         let keys = |_: ()| {
             (
-                component_cache_key("footer", Some(&named), &data),
-                component_cache_key("footer", Some(&derived), &data),
+                component_cache_key(&cache, &"footer".into(), Some(&named), &data),
+                component_cache_key(&cache, &"footer".into(), Some(&derived), &data),
             )
         };
         set_locale("fr");

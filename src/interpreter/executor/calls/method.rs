@@ -958,6 +958,7 @@ impl Interpreter {
         }
         use rand::seq::SliceRandom;
         use rand::thread_rng;
+        soli_ctx::render_reads::note_outside();
         let mut rng = thread_rng();
         Ok(items.choose(&mut rng).cloned().unwrap_or(Value::Null))
     }
@@ -974,6 +975,7 @@ impl Interpreter {
         use rand::seq::SliceRandom;
         use rand::thread_rng;
         let mut result = items.to_vec();
+        soli_ctx::render_reads::note_outside();
         let mut rng = thread_rng();
         result.shuffle(&mut rng);
         Ok(Value::Array(Rc::new(RefCell::new(result))))

@@ -138,6 +138,15 @@ Spreadsheet.csv_write([{"name": "Ada"}], "exports/people.csv")
         "SOLI_SPREADSHEET_MAX_INFLATED_BYTES",
     );
     std::env::remove_var("SOLI_SPREADSHEET_MAX_INFLATED_BYTES");
+    std::env::set_var("SOLI_SPREADSHEET_MAX_CELLS", "3");
+    for reader in ["excel", "excel_sheets"] {
+        refused(
+            &format!("Spreadsheet.{reader}(\"exports/people.xlsx\")"),
+            Engine::Vm,
+            "SOLI_SPREADSHEET_MAX_CELLS",
+        );
+    }
+    std::env::remove_var("SOLI_SPREADSHEET_MAX_CELLS");
     run("Spreadsheet.excel(\"exports/people.xlsx\")", Engine::Vm)
         .expect("back under the default caps");
 

@@ -108,6 +108,20 @@ describe("JSON.stringify") do
   end
 end
 
+describe("JSON.parse of the integer limits") do
+  test("the smallest and the largest stay integers") do
+    smallest = JSON.parse("-9223372036854775808")
+    assert_eq(smallest.class, "int")
+    assert_eq(JSON.stringify(smallest), "-9223372036854775808")
+    assert_eq(JSON.parse("9223372036854775807").class, "int")
+  end
+
+  test("one past them is a float") do
+    assert_eq(JSON.parse("-9223372036854775809").class, "float")
+    assert_eq(JSON.parse("9223372036854775808").class, "float")
+  end
+end
+
 describe("to_json") do
   test("matches JSON.stringify") do
     data = {"a": [1]}

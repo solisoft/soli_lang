@@ -16,7 +16,10 @@ for (let i = source.indexOf("{", start); i < source.length; i++) {
 }
 if (start < 0 || end < 0) throw new Error("liveSocket not found in worker.js");
 
-const liveFrame = async () => ({ id: "instance" });
+const liveFrame = async (input, env) => {
+  if (!env.SOLI_LIVE) throw new Error("liveFrame needs the Worker's env, to boot");
+  return { id: "instance", session: `session of ${input.cookie}` };
+};
 const liveSocket = new Function("liveFrame", `${source.slice(start, end)}; return liveSocket;`)(liveFrame);
 
 let forwarded = null;
@@ -39,7 +42,8 @@ async function upgrade(headers, appHosts = "") {
   const request = new Request(url, { headers: { upgrade: "websocket", ...headers } });
   const response = await liveSocket(request, env(appHosts), {}, url);
   const room = forwarded ? forwarded.headers.get("x-soli-live-room") : "-";
-  return `${response.status} room=${room}`;
+  const session = forwarded ? forwarded.headers.get("x-soli-live-session") : "-";
+  return `${response.status} room=${room} session=${session}`;
 }
 
 const cases = [
@@ -49,6 +53,8 @@ const cases = [
   ["a malformed origin", { origin: "not a url" }],
   ["a declared second host", { origin: "https://www.example.com" }, "www.example.com, other.example.com"],
   ["no origin (not a browser)", {}],
+  ["the cookie goes to the server's rules", { cookie: "session_id=a; __Host-session_id=b" }],
+  ["a client-written session header", { "x-soli-live-session": "someone-elses" }],
   ["a client-written room header", { origin: "https://app.example.com", "x-soli-live-room": "someone-elses" }],
 ];
 for (const [name, headers, appHosts] of cases) {

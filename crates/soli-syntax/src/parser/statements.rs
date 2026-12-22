@@ -16,7 +16,7 @@ impl Parser {
     fn statement_inner(&mut self) -> ParseResult<Stmt> {
         if self.at_struct() || self.check(&TokenKind::Class) || self.check(&TokenKind::Module) {
             self.class_declaration()
-        } else if self.check(&TokenKind::Fn) {
+        } else if self.check(&TokenKind::Fn) && !self.at_lambda() {
             self.function_declaration()
         } else if self.check(&TokenKind::Let) {
             self.let_declaration()
@@ -217,6 +217,14 @@ impl Parser {
     }
 
     fn elsif_statement(&mut self) -> ParseResult<Stmt> {
+        self.measured(|parser| {
+            let elsif = parser.elsif_statement_inner()?;
+            parser.grow()?;
+            Ok(elsif)
+        })
+    }
+
+    fn elsif_statement_inner(&mut self) -> ParseResult<Stmt> {
         let start_span = self.current_span();
         self.expect(&TokenKind::Elsif)?;
 

@@ -71,6 +71,7 @@ mail = Pop3.new("127.0.0.1", "user", "pass", { "port": 110, "tls": false })</cod
             <div><code class="text-amber-400">mail.delete(id)</code> &mdash; marks a message for deletion; returns <code class="text-cyan-400">true</code>.</div>
             <div><code class="text-amber-400">mail.quit()</code> &mdash; commits deletions and closes the connection; returns <code class="text-cyan-400">true</code>.</div>
         </div>
+        <p class="text-gray-400 mt-4 text-sm">A server is not trusted: a reply that is too large (<code class="text-amber-400">SOLI_POP3_MAX_RESPONSE_BYTES</code>, 32&nbsp;MiB) or takes too long (<code class="text-amber-400">SOLI_MAIL_COMMAND_TIMEOUT</code>, 600 seconds) raises, and so does a connection that breaks. Either way the connection is closed, since what is left of that reply would be taken for the next one: later calls raise <code class="text-amber-400">Pop3 connection is closed</code>, and you connect again with <code class="text-amber-400">Pop3.new</code>. A refusal the server sent whole (<code class="text-amber-400">-ERR</code>) leaves the connection open.</p>
     </section>
 
     <!-- Message hash shape -->

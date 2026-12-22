@@ -20,6 +20,10 @@ impl Interpreter {
         span: Span,
     ) -> RuntimeResult<Value> {
         match method_name {
+            "fetch" if arguments.len() == 2 => {
+                let argc = crate::vm::vm_calls::block_argc(&arguments[1], 1);
+                self.on_vm(|vm| vm.invoke_callable(arguments[1].clone(), &arguments[..argc], span))
+            }
             "map" => self.hash_map(entries, arguments, span),
             "filter" => self.hash_filter(entries, arguments, span),
             "each" => self.hash_each(entries, arguments, span),

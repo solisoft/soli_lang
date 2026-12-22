@@ -397,6 +397,7 @@ fn call_vm_block(
             vm.globals.insert(name, value);
         }
     }
+    let _nested = crate::vm::ambient::nest(&mut vm);
     let span = closure.proto.decl_span;
     if closure.proto.arity == 0 {
         vm.call_value_direct(Value::VmClosure(closure.clone()), &[], span)?;

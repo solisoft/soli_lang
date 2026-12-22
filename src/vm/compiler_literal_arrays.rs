@@ -35,7 +35,7 @@ impl Compiler {
     /// with nothing emitted, for any other array literal (`[]` is a single
     /// `Array(0)` already).
     pub(super) fn try_compile_literal_array(&mut self, elements: &[Expr], line: usize) -> bool {
-        if elements.is_empty() {
+        if elements.is_empty() || !self.proto.chunk.has_literal_room() {
             return false;
         }
         let Some(list) = self.literal_list(elements) else {
@@ -66,7 +66,7 @@ impl Compiler {
         arguments: &[Argument],
         line: usize,
     ) -> CompileResult<bool> {
-        if !MEMBERSHIP_METHODS.contains(&name) {
+        if !MEMBERSHIP_METHODS.contains(&name) || !self.proto.chunk.has_literal_room() {
             return Ok(false);
         }
         let [Argument::Positional(needle)] = arguments else {

@@ -321,3 +321,88 @@ print(Sample.group_by("n").aggregate({"rows": ["count"]}).all[0]["n"])
         &["conflict", "red"],
     );
 }
+
+#[test]
+fn chained_filters_cannot_rebind_an_earlier_predicate() {
+    on_both_engines(
+        r##"
+class Entry < Model
+end
+Entry.create({"name":"B"})
+q = Entry.where("name == @v", {"v":"A"})
+q.where("name == @v", {"v":"A"})
+try {
+    q.where("name == @v", {"v":"B"}).delete_all
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    q.group_by("name").having("total > @v", {"v":2})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+print(Entry.where({"name":"B"}).count)
+"##,
+        &["true", "true", "1"],
+    );
+}
+
+#[test]
+fn relation_filters_cannot_change_parent_binds_in_either_order() {
+    on_both_engines(
+        r##"
+class Writer < Model
+  has_many("essays")
+end
+class Essay < Model
+  belongs_to("writer")
+end
+q = Writer.where("name == @v", {"v":"A"})
+try {
+    q.join("essays", "name == @v", {"v":"B"}).delete_all
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    q.includes("essays", "name == @v", {"v":"B"}).update_all({"flag":true})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+try {
+    Writer.join("essays", "name == @v", {"v":"B"}).where("name == @v", {"v":"A"})
+} catch e {
+    print(str(e).includes?("conflicting values for @v"))
+}
+q.join("essays", "name == @v", {"v":"A"})
+"##,
+        &["true", "true", "true"],
+    );
+}
+
+#[test]
+fn replacing_a_relation_keeps_other_sql_filters_in_place() {
+    on_both_engines(
+        r##"
+class Author < Model
+  has_many("books")
+  has_many("notes")
+end
+class Book < Model
+  belongs_to("author")
+end
+class Note < Model
+  belongs_to("author")
+end
+ada = Author.create({"name":"A"})
+Book.create({"author_id":ada._key,"title":"ok"})
+Note.create({"author_id":ada._key,"approved":true})
+q = Author.join("books").join("notes", {"approved":true}).join("books", {"title":"ok"})
+print(q.all.length)
+rows = Author.includes("books").includes("notes", {"approved":true}).includes("books", {"title":"ok"}).all
+print(rows[0].books.length)
+print(rows[0].notes.length)
+print(Author.join("books").join("notes", {"approved":false}).join("books", {"title":"ok"}).all.length)
+"##,
+        &["1", "1", "1", "0"],
+    );
+}

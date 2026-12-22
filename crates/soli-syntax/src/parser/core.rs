@@ -18,10 +18,25 @@ pub type ParseResult<T> = Result<T, ParserError>;
 /// nests well under half that.
 pub(crate) const MAX_PARSE_DEPTH: usize = 64;
 
+/// The tallest expression or `elsif` chain a program may hold. `1 + 1 + …`,
+/// `a.b.c…`, `a ? b : c ? …` and `elsif` nest one level of the tree per term
+/// though the source nests nothing, and every walk of the tree (types,
+/// compiler, formatter, its drop) recurses once per level: 5,000 terms
+/// overflowed an 8 MB stack, which aborts the process. A long list of pieces
+/// goes in an array (`parts.join`) and a long chain of tests in a `case` or a
+/// hash.
+pub(crate) const MAX_TREE_HEIGHT: usize = 1000;
+
 /// The parser for Solilang.
 pub struct Parser {
     /// Current construct-nesting depth, guarded by [`MAX_PARSE_DEPTH`].
     pub(crate) depth: usize,
+    /// How many links of a chain are being parsed inside one another, guarded
+    /// by [`MAX_TREE_HEIGHT`].
+    pub(crate) links: usize,
+    /// The height of the tallest tree parsed so far in the construct being
+    /// parsed (see [`Parser::measured`]).
+    pub(crate) height: usize,
     pub(crate) tokens: Vec<Token>,
     pub(crate) current: usize,
     /// When true, trailing `{` blocks are NOT consumed after call expressions.
@@ -63,6 +78,8 @@ impl Parser {
             tokens,
             current: 0,
             depth: 0,
+            links: 0,
+            height: 0,
             no_trailing_brace: false,
             condition_context: false,
             no_trailing_do: false,
@@ -103,6 +120,43 @@ impl Parser {
 
     pub(crate) fn exit_depth(&mut self) {
         self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Run `parse` with a height of its own, then keep the taller of its tree
+    /// and those parsed before it: siblings do not add up. `parse` calls
+    /// [`Parser::grow`] for each level it puts on top of what it parsed.
+    pub(crate) fn measured<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> ParseResult<T>,
+    ) -> ParseResult<T> {
+        if self.links >= MAX_TREE_HEIGHT {
+            return Err(self.too_tall());
+        }
+        self.links += 1;
+        let siblings = std::mem::take(&mut self.height);
+        let parsed = parse(self);
+        self.links -= 1;
+        self.height = self.height.max(siblings);
+        parsed
+    }
+
+    /// One more level on top of the tree just parsed.
+    pub(crate) fn grow(&mut self) -> ParseResult<()> {
+        self.height += 1;
+        if self.height > MAX_TREE_HEIGHT {
+            return Err(self.too_tall());
+        }
+        Ok(())
+    }
+
+    fn too_tall(&self) -> ParserError {
+        ParserError::general(
+            format!(
+                "expression or elsif chain too long (max {MAX_TREE_HEIGHT} links): \
+                 build it from an array, a hash or a `case`"
+            ),
+            self.current_span(),
+        )
     }
 
     /// Parse an expression with trailing brace blocks suppressed.

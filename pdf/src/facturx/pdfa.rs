@@ -17,8 +17,7 @@ static SRGB_ICC: &[u8] = include_bytes!("../../assets/sRGB-v2-micro.icc");
 /// If the document is already tagged (accessible), the output declares PDF/UA-1
 /// as well — one archival **and** accessible file.
 pub fn to_pdfa(pdf: &[u8], meta: &FacturxMetadata) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Pdfa(format!("could not parse rendered PDF: {e}")))?;
+    let mut doc = crate::graph::load(pdf, "pdfa")?;
     apply_pdfa_base(&mut doc, None, meta)?;
     let mut buf = Vec::new();
     doc.save_to(&mut buf)

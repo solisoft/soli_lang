@@ -72,7 +72,7 @@ SOLIKV_TOKEN=my-secret-token</code></pre>
                 <a href="#def-set" class="flex items-center gap-2 mb-3">
                     <code class="text-lg font-mono text-amber-400">KV.set(key, value, ttl?)</code>
                 </a>
-                <p class="text-gray-400 mb-3">Store a value. Optionally set TTL in seconds. Without TTL the key lives forever.</p>
+                <p class="text-gray-400 mb-3">Store a value. Optionally set TTL in seconds, a positive Int (anything else raises). Without TTL the key lives forever.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">KV.set("user:1", { "name": "Alice" })
 KV.set("temp:token", "abc123", 60)   # expires in 60 seconds</code></pre>
             </div>

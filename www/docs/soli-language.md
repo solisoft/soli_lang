@@ -5019,10 +5019,15 @@ math|https://github.com/user/math.sl|3f2a9c…|/home/me/.soli/packages/math/3f2a
 
 Commit it with the rest of `soli.lock`. The model is **trust on first use**:
 the hash is recorded the first time a given resolved revision is installed and
-checked on every install after that. A new commit — `soli update`, or a
-branch/tag that moved — is a new revision and records a new hash. Path
+checked on every install after that. `soli install` uses the commit in
+`soli.lock`, on this machine or another, even when the tag or branch has moved
+since; `soli update` resolves it again and records a new hash. Path
 dependencies are not hashed, and resolving an `import` at run time does not
 re-check; the check happens at install.
+
+In CI, run `soli install --frozen`: it installs exactly what `soli.lock` pins,
+fails when a dependency is missing from it, pinned to another version or without
+a recorded hash, and never writes `soli.lock`.
 
 When the installed files do not match, the install is refused:
 

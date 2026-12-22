@@ -10,9 +10,9 @@ it covers working *in this repository* and what has gone wrong here before.
 ## Map
 
 ```
-src/interpreter/                 tree-walker + builtins that need the interpreter
-src/vm/                          bytecode VM (second engine, must agree with the tree-walker)
-src/template/                    ERB engine: renders on the VM when it pays, else tree-walker
+src/interpreter/                 builtins, class/ORM runtime and operators the VM calls (no engine of its own)
+src/vm/                          bytecode compiler + VM: the only engine since 3.2
+src/template/                    ERB engine: every view is compiled for the VM
 src/serve/                       HTTP server, dev bar, /__soli/* pages, router, CSRF, caches
 src/scaffold/templates/          what `soli new` writes (embedded at build time)
 crates/soli-syntax               spans, AST, lexer, parser
@@ -24,7 +24,7 @@ pdf/  yaml/                      workspace members too (one root Cargo.lock)
 edge/  fuzz/  playground/        excluded from the workspace, each with its own Cargo.lock
 tests/*.rs                       Rust integration tests;  tests/**/*_spec.sl  Soli specs
 www/                             docs site (a Soli app), www/docs/*.md shipped into every app
-bench/engine-parity/             tree-walker vs VM sweeps (CI job `engine-parity`)
+bench/engine-parity/             VM vs the recorded answers of the removed tree-walker (CI job `engine-parity`)
 ```
 
 Workspace-wide commands need `--workspace` (clippy, `test --lib`) or `--all`
@@ -85,13 +85,15 @@ benchmark with `rbuild --faithful lang` or `scripts/bench.sh` (neither uses a pr
   build machine only: each mutant is a build.
 - **Served-app tests**: a port from binding `:0` can be handed to the next test before
   the first server binds it; use a helper that never returns a port twice.
-- **Two engines.** A change in the tree-walker, the VM, or a builtin must behave the same
-  on both (`bench/engine-parity/sweep.sh`). Templates pick an engine per view
-  (`worth_compiling`; `SOLI_ENGINE_LOG=1` shows which): test a template change with a
-  tiny view (tree-walker) **and** one with a loop (VM).
-  `SOLI_TREE_LOG=<file>` appends, once per process, each function body, view and
-  fallback the tree-walker still runs (`load` / `run` phase): the inventory of what
-  keeps it alive.
+- **One engine, several ways in.** The tree-walker was removed in 3.2 (`--tree` and
+  `SOLI_ENGINE=tree` only warn); comments that say "both engines" are history.
+  `bench/engine-parity/sweep.sh` compares the VM with the answers it left in
+  `expressions.expected`: a new line in the corpus needs its answer there.
+  What still runs two ways is a component block: a frame of the page's VM in production,
+  a VM of its own in `--dev`. Test a template change in both
+  (`src/template/compose_tests.rs` does). A native that calls back into Soli code may
+  land on another pooled VM: go through `vm::ambient`, which lends it the caller's open
+  variables and what is left of the frame limit.
 - **Performance claims need an end-to-end number.** Micro-benchmarks move ±40 % on
   untouched code between builds (code layout). Compare `dist` builds A/B/A/B with
   `scripts/bench.sh` (`BENCH_PATH=/route` for a DB route) before keeping an optimisation;

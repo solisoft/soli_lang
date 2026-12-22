@@ -1614,6 +1614,13 @@ fn load_pdf_source(s: &str) -> Result<Vec<u8>, String> {
         .map_err(|_| "a PDF source is neither a readable path nor valid base64".to_string())
 }
 
+/// Highest page number a range is expanded to. A page past the end of the
+/// document is ignored (or refused, by `extract_text`) whatever its number, so
+/// `"1-2000000000"` still means every page, without two billion entries.
+const MAX_PAGE_IN_RANGE: u32 = 1_000_000;
+/// Page numbers one selection may hold, all its parts together.
+const MAX_SELECTED_PAGES: usize = 2_000_000;
+
 /// Parse a page selection: a range string like `"1-3,7,9-11"` or an array of
 /// integers, into a list of 1-based page numbers.
 fn parse_page_selection(v: &Value) -> Result<Vec<u32>, String> {
@@ -1627,7 +1634,11 @@ fn parse_page_selection(v: &Value) -> Result<Vec<u32>, String> {
                 }
                 if let Some((a, b)) = part.split_once('-') {
                     match (a.trim().parse::<u32>(), b.trim().parse::<u32>()) {
-                        (Ok(a), Ok(b)) if a >= 1 && b >= a => out.extend(a..=b),
+                        (Ok(a), Ok(b)) if a >= 1 && b >= a => {
+                            // At least its first page: `extract_text` names it
+                            // in the error for a page that does not exist.
+                            out.extend(a..=b.min(MAX_PAGE_IN_RANGE).max(a));
+                        }
                         _ => return Err(format!("invalid page range '{part}'")),
                     }
                 } else {
@@ -1635,6 +1646,11 @@ fn parse_page_selection(v: &Value) -> Result<Vec<u32>, String> {
                         part.parse::<u32>()
                             .map_err(|_| format!("invalid page number '{part}'"))?,
                     );
+                }
+                if out.len() > MAX_SELECTED_PAGES {
+                    return Err(format!(
+                        "a page selection holds at most {MAX_SELECTED_PAGES} pages"
+                    ));
                 }
             }
             Ok(out)
@@ -1857,5 +1873,37 @@ mod class_tests {
         let err = (render.func)(&[]).expect_err("arity");
         assert!(err.contains("PDF.render()"), "{err}");
         assert!(!err.contains("pdf_render"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod page_selection_tests {
+    use super::*;
+
+    fn parse(selection: &str) -> Result<Vec<u32>, String> {
+        parse_page_selection(&Value::String(selection.into()))
+    }
+
+    #[test]
+    fn ranges_and_numbers_are_expanded_in_order() {
+        assert_eq!(parse("1-3, 7,9-9"), Ok(vec![1, 2, 3, 7, 9]));
+        assert!(parse("3-1").is_err());
+        assert!(parse("0-2").is_err());
+    }
+
+    /// Two billion entries took 7.6 GB, for a document of one page.
+    #[test]
+    fn an_open_ended_range_stays_small() {
+        for selection in ["1-2000000000", "2000000000-4000000000", "1-4294967295"] {
+            let pages = parse(selection).map(|pages| (pages.first().copied(), pages.len()));
+            let (first, len) = match pages {
+                Ok((Some(first), len)) => (first, len),
+                other => panic!("{selection}: {other:?}"),
+            };
+            assert!(selection.starts_with(&first.to_string()));
+            assert!(len <= MAX_PAGE_IN_RANGE as usize, "{selection}: {len}");
+        }
+        let repeated = vec!["1-2000000000"; 50].join(",");
+        assert!(parse(&repeated).is_err_and(|e| e.contains("at most")));
     }
 }

@@ -204,6 +204,10 @@ impl TypeChecker {
                     if class_def.has_members_elsewhere() {
                         return Ok(Type::Any);
                     }
+                    // It answers any name; what with, only the runtime knows.
+                    if class_def.find_method("method_missing").is_some() {
+                        return Ok(Type::Any);
+                    }
                 }
                 // Universal methods available on every value at runtime.
                 match name {
@@ -1284,6 +1288,19 @@ mod optional_arg_builtin_tests {
 
     fn refuses(source: &str) {
         assert!(check(source).is_err(), "{source:?} should be refused");
+    }
+
+    /// A class with `method_missing` answers any name; one without does not.
+    #[test]
+    fn a_class_with_method_missing_answers_any_member() {
+        let ghost = "class Ghost\n  def method_missing(name, args)\n    name\n  end\nend\n";
+        let user = "def f(g: Ghost)\n  print(g.anything)\n  print(g.other(1, 2))\nend\n";
+        accepts(&format!("{ghost}{user}"));
+        accepts(&format!(
+            "{ghost}class Child extends Ghost\nend\n{}",
+            user.replace("Ghost", "Child")
+        ));
+        refuses(&format!("class Ghost\nend\n{user}"));
     }
 
     #[test]

@@ -1911,6 +1911,63 @@ mod depth_limit_tests {
         assert!(err.contains("too deeply"), "unexpected error: {err}");
     }
 
+    /// A chain nests its tree one level per link, though the source nests
+    /// nothing: every walk of the tree after the parser recursed that deep.
+    #[test]
+    fn a_long_chain_errors_instead_of_overflowing() -> Result<(), String> {
+        type Chain = fn(usize) -> String;
+        let chains: [(&str, Chain); 7] = [
+            ("sum", |n| vec!["1"; n].join(" + ")),
+            ("calls", |n| format!("x{}", ".a()".repeat(n / 2))),
+            ("members", |n| format!("x{}", ".a".repeat(n))),
+            ("ternary", |n| format!("{}0", "a ? 1 : ".repeat(n))),
+            ("nested", |n| {
+                let chain = |first: &str| format!("({first}{})", " + 1".repeat(n / 4));
+                chain(&chain(&chain(&chain("1"))))
+            }),
+            ("elsif", |n| {
+                format!("if a\n  1\n{}end", "elsif b\n  2\n".repeat(n))
+            }),
+            ("interpolated", |n| {
+                format!("\"#{{{}}}\"", vec!["1"; n].join(" + "))
+            }),
+        ];
+        // The parser itself recurses for a ternary or an `elsif`, in a debug
+        // build with larger frames than a test thread's stack takes.
+        let checked = std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(move || {
+                for (name, chain) in chains {
+                    parse(&chain(900)).map_err(|e| format!("{name}: {e}"))?;
+                    match parse(&chain(5_000)) {
+                        Err(e) if e.contains("too long") => {}
+                        other => return Err(format!("{name}: {other:?}")),
+                    }
+                }
+                Ok(())
+            })
+            .map_err(|e| e.to_string())?;
+        checked
+            .join()
+            .map_err(|_| "the parser panicked".to_string())?
+    }
+
+    #[test]
+    fn many_statements_do_not_add_up() -> Result<(), String> {
+        parse(&"x = a.b.c(1 + 2) + 3\n".repeat(5_000))?;
+        parse(&format!(
+            "xs = [{}]\n",
+            vec!["a.b(1 + 2)"; 5_000].join(", ")
+        ))
+    }
+
+    #[test]
+    fn strings_nested_in_interpolations_error_past_the_limit() {
+        let source = format!("{}1{}", "\"#{".repeat(2_000), "}\"".repeat(2_000));
+        let err = parse(&source).expect_err("must refuse absurd nesting");
+        assert!(err.contains("too deeply"), "unexpected error: {err}");
+    }
+
     #[test]
     fn deep_array_literal_nesting_errors_instead_of_overflowing() {
         let source = format!("{}{}", "[".repeat(50_000), "]".repeat(50_000));

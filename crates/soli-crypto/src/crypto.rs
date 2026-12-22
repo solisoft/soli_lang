@@ -210,6 +210,15 @@ pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String
                 entries.push((hashkey_to_canonical_string(k), v));
             }
             entries.sort_by(|a, b| a.0.cmp(&b.0));
+            // `1` and `"1"` are two keys of a hash and one name in JSON:
+            // written twice, in insertion order, equal data hashed differently.
+            if let Some(pair) = entries.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+                return Err(format!(
+                    "Crypto.canonical_json(): two keys of a hash are both written {:?} in JSON \
+                     (such as 1 and \"1\"): keep one of them",
+                    pair[0].0
+                ));
+            }
             out.push('{');
             for (i, (k, v)) in entries.iter().enumerate() {
                 if i > 0 {
@@ -901,6 +910,13 @@ fn aes_encrypt(plaintext: &str, key: &[u8; 32]) -> Result<String, String> {
 }
 
 fn aes_decrypt(encoded: &str, key: &[u8; 32]) -> Result<String, String> {
+    if encoded.trim_start().starts_with(FIELD_PREFIX) {
+        return Err(
+            "this is the value of an `encrypts` field: use Crypto.decrypt_field(value, \
+             \"table.field\")"
+                .to_string(),
+        );
+    }
     let data = base64::engine::general_purpose::STANDARD
         .decode(encoded.trim())
         .map_err(|e| format!("invalid base64: {e}"))?;
@@ -908,14 +924,65 @@ fn aes_decrypt(encoded: &str, key: &[u8; 32]) -> Result<String, String> {
     String::from_utf8(plaintext).map_err(|e| format!("decrypted data is not UTF-8: {e}"))
 }
 
+/// What a value of an `encrypts` field starts with after 3.7.5. Before, it was
+/// what [`aes_encrypt`] returns, which opens in any field.
+const FIELD_PREFIX: &str = "soli2:";
+
 /// Encrypt a model field value using `SOLI_ENCRYPTION_KEY`. Used by `encrypts`.
-pub fn encrypt_field(plaintext: &str) -> Result<String, String> {
-    aes_encrypt(plaintext, &resolve_aes_key(None)?)
+/// It opens only as `bound_to`, the table and the field ("users.ssn"): copied
+/// to another field of the database, it does not decrypt.
+pub fn encrypt_field(plaintext: &str, bound_to: &str) -> Result<String, String> {
+    seal_field(plaintext, bound_to, &resolve_aes_key(None)?)
 }
 
 /// Decrypt a model field value using `SOLI_ENCRYPTION_KEY`. Used by `encrypts`.
-pub fn decrypt_field(ciphertext: &str) -> Result<String, String> {
-    aes_decrypt(ciphertext, &resolve_aes_key(None)?)
+/// A value written before [`FIELD_PREFIX`] is not bound to anything.
+pub fn decrypt_field(ciphertext: &str, bound_to: &str) -> Result<String, String> {
+    open_field(ciphertext, bound_to, &resolve_aes_key(None)?)
+}
+
+fn field_aad(bound_to: &str) -> Vec<u8> {
+    [b"soli:field:", bound_to.as_bytes()].concat()
+}
+
+fn seal_field(plaintext: &str, bound_to: &str, key: &[u8; 32]) -> Result<String, String> {
+    let sealed = aes_encrypt_bytes_aad(plaintext.as_bytes(), key, &field_aad(bound_to))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(sealed);
+    Ok(format!("{FIELD_PREFIX}{encoded}"))
+}
+
+fn open_field(ciphertext: &str, bound_to: &str, key: &[u8; 32]) -> Result<String, String> {
+    let Some(encoded) = ciphertext.trim().strip_prefix(FIELD_PREFIX) else {
+        return aes_decrypt(ciphertext, key);
+    };
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|e| format!("invalid base64: {e}"))?;
+    let plaintext = aes_decrypt_bytes_aad(&data, key, &field_aad(bound_to))
+        .map_err(|_| format!("decryption failed (wrong key, corrupt data, or not {bound_to:?})"))?;
+    String::from_utf8(plaintext).map_err(|e| format!("decrypted data is not UTF-8: {e}"))
+}
+
+type FieldCipher = fn(&str, &str, &[u8; 32]) -> Result<String, String>;
+
+/// `Crypto.encrypt_field(plaintext, "users.ssn", key?)` and its inverse.
+fn field_method(name: &'static str, run: FieldCipher) -> Rc<NativeFunction> {
+    let shape = CallShape::up_to(3);
+    Rc::new(NativeFunction::checked(name, shape, move |args| {
+        let text = |i: usize| match args.get(i) {
+            Some(Value::String(s)) => Ok(Some(s.to_string())),
+            None | Some(Value::Null) => Ok(None),
+            Some(other) => Err(format!(
+                "{name}(value, \"table.field\", key?) expects strings, got {}",
+                other.type_name()
+            )),
+        };
+        let (Some(value), Some(bound_to)) = (text(0)?, text(1)?) else {
+            return Err(format!("{name}(value, \"table.field\", key?) got nil"));
+        };
+        let key = resolve_aes_key(text(2)?.as_deref())?;
+        Ok(Value::String(run(&value, &bound_to, &key)?.into()))
+    }))
 }
 
 /// Register cryptographic functions and Crypto class in the given environment.
@@ -980,6 +1047,19 @@ pub fn register_crypto_builtins(env: &mut Environment) {
             },
         )),
     );
+
+    for (name, method) in [
+        (
+            "encrypt_field",
+            field_method("Crypto.encrypt_field", seal_field),
+        ),
+        (
+            "decrypt_field",
+            field_method("Crypto.decrypt_field", open_field),
+        ),
+    ] {
+        crypto_static_methods.insert(name.to_string(), method);
+    }
 
     // Crypto.sha256(data) -> String
     crypto_static_methods.insert(
@@ -2001,6 +2081,26 @@ mod tests {
             sa, sb,
             "same content, different key order → identical bytes"
         );
+    }
+
+    /// `1` and `"1"` are two keys and one JSON name: written twice, in
+    /// insertion order, the same content had two hashes.
+    #[test]
+    fn canonical_json_refuses_two_keys_of_one_name() {
+        let mut pairs = soli_core::interpreter::value::HashPairs::default();
+        pairs.insert(HashKey::Int(1), Value::String("a".into()));
+        pairs.insert(HashKey::String("1".into()), Value::String("b".into()));
+        let twice = Value::Hash(Rc::new(RefCell::new(pairs)));
+        let nested = hash_from_pairs([("rows", twice.clone())]);
+        for value in [twice, nested] {
+            let refused = canonical_json_into(&value, &mut String::new());
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|e| e.contains("two keys of a hash are both written \"1\"")),
+                "{refused:?}"
+            );
+        }
     }
 
     #[test]

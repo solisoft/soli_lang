@@ -17,6 +17,7 @@
 //! on a *worker* thread. Dispatching an event is a different concern from
 //! accepting the socket it arrives on.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -220,16 +221,14 @@ pub(super) async fn handle(
     }
 
     // Check if there's a WebSocket route for this path
-    let routes = crate::serve::websocket::get_websocket_routes();
-    let has_ws_route = routes.iter().any(|r| r.path_pattern == path);
-
-    if has_ws_route {
+    if let Some((_, path_params)) = crate::serve::websocket::match_websocket_route(path) {
         // Get the global WebSocket registry
         let ws_registry = crate::serve::websocket::get_ws_registry();
         handle_websocket_upgrade(
             req,
             ws_registry,
             path.to_string(),
+            path_params,
             ws_event_tx.clone(),
             peer_addr.ip(),
         )
@@ -259,14 +258,33 @@ async fn liveview_connection_loop(
     connect_params: serde_json::Value,
     lv_event_tx: channel::Sender<LiveViewEventData>,
 ) {
-    let stream = match websocket.await {
-        Ok(ws) => ws,
-        Err(e) => {
-            eprintln!("[LiveView] WebSocket handshake error: {}", e);
-            return;
+    match websocket.await {
+        Ok(stream) => {
+            liveview_session(
+                stream,
+                component,
+                session_id,
+                room,
+                connect_params,
+                lv_event_tx,
+            )
+            .await
         }
-    };
+        Err(e) => eprintln!("[LiveView] WebSocket handshake error: {}", e),
+    }
+}
 
+/// [`liveview_connection_loop`] once the socket is open.
+async fn liveview_session<S>(
+    mut stream: tokio_tungstenite::WebSocketStream<S>,
+    component: String,
+    session_id: String,
+    room: Option<String>,
+    connect_params: serde_json::Value,
+    lv_event_tx: channel::Sender<LiveViewEventData>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     // Create async channel for LiveView messages
     let (tx, rx) = async_channel::bounded::<Result<tungstenite::Message, tungstenite::Error>>(32);
     let tx_arc = Arc::new(tx);
@@ -283,16 +301,31 @@ async fn liveview_connection_loop(
     // initial state and request a tick interval. We fire-and-forget
     // here — the worker still posts a response, but no one needs to
     // await it (the receiver gets dropped).
+    //
+    // Queued for certain, or the socket is closed: a component whose
+    // `connect` never ran has none of the state its events count on, and the
+    // client's reconnection is what runs it.
     if crate::live::socket::get_liveview_handler(&component).is_some() {
         let (response_tx, _response_rx) = oneshot::channel();
-        let _ = lv_event_tx.try_send(LiveViewEventData {
+        let connect = LiveViewEventData {
             liveview_id: liveview_id.clone(),
             component: component.clone(),
             event: "connect".to_string(),
             params: connect_params,
             sender_session: Some(socket_session.clone()),
             response_tx,
-        });
+        };
+        if !enqueue_event(&lv_event_tx, connect).await {
+            eprintln!("[LiveView] realtime queue saturated, closing {liveview_id}");
+            detach_liveview(&liveview_id, &tx_arc);
+            let again = tungstenite::protocol::CloseFrame {
+                code: tungstenite::protocol::frame::coding::CloseCode::Again,
+                reason: "server busy".into(),
+            };
+            // ignored: the client may be gone already
+            let _ = stream.close(Some(again)).await;
+            return;
+        }
     }
 
     // Split the WebSocket stream
@@ -439,10 +472,20 @@ async fn liveview_connection_loop(
     }
 
     write_task.abort();
-    // Other tabs may still be attached to this instance.
-    if crate::live::view::live_registry().drop_sender(&liveview_id, &tx_arc) {
-        crate::live::socket::cancel_tick_task(&liveview_id);
-        crate::live::view::live_registry().detach(&liveview_id);
+    detach_liveview(&liveview_id, &tx_arc);
+}
+
+/// A LiveView socket is over. Other tabs may still be attached to its
+/// instance, which then goes on.
+fn detach_liveview(
+    liveview_id: &str,
+    sender: &Arc<async_channel::Sender<Result<tungstenite::Message, tungstenite::Error>>>,
+) {
+    if crate::live::view::live_registry().drop_sender(liveview_id, sender) {
+        crate::live::socket::cancel_tick_task(liveview_id);
+        // Asked again: a tab may have attached since, and its instance must
+        // not go to the reaper.
+        crate::live::view::live_registry().detach_unless_held(liveview_id);
     }
 }
 
@@ -451,6 +494,7 @@ async fn handle_websocket_upgrade(
     mut req: Request<Incoming>,
     ws_registry: Arc<WebSocketRegistry>,
     path: String,
+    path_params: HashMap<String, String>,
     ws_event_tx: channel::Sender<WebSocketEventData>,
     peer: std::net::IpAddr,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
@@ -473,6 +517,7 @@ async fn handle_websocket_upgrade(
     let ws_context = Arc::new(build_websocket_context(
         req.uri(),
         req.headers(),
+        path_params,
         &peer.to_string(),
     ));
 
@@ -533,9 +578,9 @@ async fn handle_websocket_upgrade(
         // Create connection in registry
         let (ws_tx, mut ws_rx) =
             tokio::sync::mpsc::channel::<Result<tungstenite::Message, tungstenite::Error>>(32);
-        let ws_tx_arc = Arc::new(ws_tx);
-        let connection = WebSocketConnection::new(ws_tx_arc.clone());
+        let connection = WebSocketConnection::new(Arc::new(ws_tx));
         let connection_id = connection.id;
+        let outbox = connection.outbox.clone();
 
         ws_registry.register(connection).await;
 
@@ -547,9 +592,9 @@ async fn handle_websocket_upgrade(
             message: None,
             channel: None,
             context: ws_context.clone(),
-            sender: ws_tx_arc.clone(),
+            outbox: outbox.clone(),
         };
-        if !enqueue_ws_event(&ws_event_tx, connect_event).await {
+        if !enqueue_event(&ws_event_tx, connect_event).await {
             eprintln!("[WS] realtime queue saturated, dropping connection {connection_id}");
             ws_registry.unregister(&connection_id).await;
             return;
@@ -572,7 +617,21 @@ async fn handle_websocket_upgrade(
         });
 
         // Handle incoming messages
-        while let Some(msg_result) = ws_read.next().await {
+        loop {
+            let msg_result = tokio::select! {
+                next = ws_read.next() => match next {
+                    Some(msg_result) => msg_result,
+                    None => break,
+                },
+                // No close frame: the peer is not reading, so it would only
+                // wait behind the rest. Dropping both halves of the stream
+                // closes the socket.
+                () = outbox.cut_off() => {
+                    eprintln!("[WS] connection {connection_id} is not reading, closing");
+                    write_task.abort();
+                    break;
+                }
+            };
             match msg_result {
                 Ok(msg) => {
                     if msg.is_close() {
@@ -595,9 +654,9 @@ async fn handle_websocket_upgrade(
                                 message: Some(text.to_string()),
                                 channel: None,
                                 context: ws_context.clone(),
-                                sender: ws_tx_arc.clone(),
+                                outbox: outbox.clone(),
                             };
-                            if !enqueue_ws_event(&ws_event_tx, msg_event).await {
+                            if !enqueue_event(&ws_event_tx, msg_event).await {
                                 eprintln!(
                                     "[WS] realtime queue saturated, closing connection {connection_id}"
                                 );
@@ -620,9 +679,9 @@ async fn handle_websocket_upgrade(
             message: None,
             channel: None,
             context: ws_context.clone(),
-            sender: ws_tx_arc.clone(),
+            outbox: outbox.clone(),
         };
-        enqueue_ws_event(&ws_event_tx, disconnect_event).await;
+        enqueue_event(&ws_event_tx, disconnect_event).await;
 
         ws_registry.unregister(&connection_id).await;
         write_task.abort();
@@ -637,6 +696,7 @@ async fn handle_websocket_upgrade(
 fn build_websocket_context(
     uri: &hyper::Uri,
     headers: &hyper::HeaderMap,
+    path_params: HashMap<String, String>,
     peer_ip: &str,
 ) -> WebSocketContext {
     let cookie_pairs = parse_cookie_pairs(header_str(headers, "cookie"));
@@ -652,15 +712,19 @@ fn build_websocket_context(
         })
         .collect();
 
-    let query = uri
+    let query: Vec<(String, String)> = uri
         .query()
         .map(crate::interpreter::builtins::server::parse_query_pairs)
         .unwrap_or_default();
+    // Later pairs win when these become a hash.
+    let mut params = query.clone();
+    params.extend(path_params);
 
     WebSocketContext {
         session_id,
         headers: header_pairs,
         query,
+        params,
         peer_ip: peer_ip.to_string(),
     }
 }
@@ -701,8 +765,8 @@ fn admit_websocket(
         })
 }
 
-/// Hand a WebSocket event to the realtime workers without ever blocking the
-/// calling tokio task.
+/// Hand a WebSocket or LiveView event to the realtime workers without ever
+/// blocking the calling tokio task. False when the queue stayed full.
 ///
 /// The blocking `send()` this replaces was a whole-server denial of service: a
 /// few sockets flooding a `/ws/*` route filled the bounded event channel, and
@@ -712,10 +776,7 @@ fn admit_websocket(
 /// nothing could make progress — accepts, HTTP requests and health checks
 /// included. `try_send` with an async sleep keeps the thread free; when the
 /// queue stays full past the deadline we shed the connection instead.
-async fn enqueue_ws_event(
-    tx: &channel::Sender<WebSocketEventData>,
-    event: WebSocketEventData,
-) -> bool {
+async fn enqueue_event<T>(tx: &channel::Sender<T>, event: T) -> bool {
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(server_constants::ws_enqueue_timeout_secs());
     let mut pending = Some(event);
@@ -799,6 +860,45 @@ fn start_liveview_reaper() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the realtime queue full for good, a LiveView socket is closed: it
+    /// used to stay open on a component whose `connect` never ran.
+    #[tokio::test(start_paused = true)]
+    async fn a_liveview_whose_connect_cannot_be_queued_is_closed() {
+        use tungstenite::protocol::Role;
+        crate::live::socket::register_liveview_route("queue-full", "counter#handle");
+        let (lv_event_tx, _lv_event_rx) = channel::bounded(0);
+        let (server, client) = tokio::io::duplex(1 << 16);
+        let server =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(server, Role::Server, None);
+        let session = liveview_session(
+            server.await,
+            "queue-full".to_string(),
+            "a-session".to_string(),
+            None,
+            serde_json::json!({}),
+            lv_event_tx,
+        );
+        let reading = async {
+            let mut client =
+                tokio_tungstenite::WebSocketStream::from_raw_socket(client, Role::Client, None)
+                    .await;
+            client.next().await
+        };
+        let both = async { tokio::join!(session, reading).1 };
+        let got = tokio::time::timeout(std::time::Duration::from_secs(60), both)
+            .await
+            .unwrap_or(None);
+        match got {
+            Some(Ok(tungstenite::Message::Close(Some(frame)))) => {
+                assert_eq!(u16::from(frame.code), 1013);
+            }
+            other => panic!("not closed: {other:?}"),
+        }
+        let id = liveview_instance_id("a-session", "queue-full", None);
+        let left = crate::live::view::live_registry().get(&id);
+        assert!(left.is_none_or(|instance| instance.senders.is_empty()));
+    }
 
     #[test]
     fn default_websocket_config_caps_message_and_frame_size() {

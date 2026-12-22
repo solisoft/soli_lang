@@ -206,6 +206,8 @@ pub fn is_trust_proxy_enabled() -> bool {
         if trusted.is_empty() {
             return true;
         }
+        soli_ctx::render_reads::note_request();
+        soli_ctx::render_reads::note_outside();
         CURRENT_PEER_IP.with(|c| match *c.borrow() {
             // No peer recorded: not an HTTP request path (a job, a script, a
             // test), where there are no inbound forwarded headers to distrust.

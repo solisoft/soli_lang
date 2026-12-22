@@ -12,6 +12,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use md5::{Digest, Md5};
 
 use crate::error::{PdfError, Result};
+use crate::graph::{self, Unreadable};
 
 /// One file to embed.
 #[derive(Debug, Clone)]
@@ -26,8 +27,7 @@ pub struct Attachment {
 /// Read every embedded file out of `pdf` — the reverse of [`apply_attachments`].
 /// Used to process an *incoming* document (e.g. a received Factur-X invoice).
 pub fn extract_attachments(pdf: &[u8]) -> Result<Vec<Attachment>> {
-    let doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("attachments: could not parse the PDF: {e}")))?;
+    let doc = graph::load(pdf, "attachments")?;
     let Ok(catalog) = doc.catalog() else {
         return Ok(Vec::new());
     };
@@ -41,7 +41,7 @@ pub fn extract_attachments(pdf: &[u8]) -> Result<Vec<Attachment>> {
         .and_then(|names| names.get(b"EmbeddedFiles").ok())
         .and_then(|o| deref_dict(&doc, o))
     {
-        collect_filespecs(&doc, ef, &mut filespec_ids);
+        filespec_ids = collect_filespecs(&doc, ef);
     }
     // Fallback: the `/AF` associated-files array (some producers omit the tree).
     if filespec_ids.is_empty() {
@@ -52,9 +52,12 @@ pub fn extract_attachments(pdf: &[u8]) -> Result<Vec<Attachment>> {
 
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
+    // Every entry may name the same stream, so the limit is on the total.
+    let mut budget = graph::max_inflated_bytes();
     for fid in filespec_ids {
         if seen.insert(fid) {
-            if let Some(att) = read_filespec(&doc, fid) {
+            if let Some(att) = read_filespec(&doc, fid, budget)? {
+                budget -= att.bytes.len();
                 out.push(att);
             }
         }
@@ -89,25 +92,45 @@ fn deref_dict<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Dictionary> 
     }
 }
 
-/// Recurse an EmbeddedFiles name tree, collecting filespec object ids.
-fn collect_filespecs(doc: &Document, node: &Dictionary, out: &mut Vec<ObjectId>) {
-    if let Ok(names) = node.get(b"Names").and_then(|o| o.as_array()) {
-        for pair in names.chunks(2) {
-            if let Some(Ok(id)) = pair.get(1).map(|v| v.as_reference()) {
-                out.push(id);
+/// The filespec object ids of an EmbeddedFiles name tree.
+fn collect_filespecs(doc: &Document, root: &Dictionary) -> Vec<ObjectId> {
+    let mut out = Vec::new();
+    graph::walk_kids(doc, &[Object::Dictionary(root.clone())], |_, node| {
+        if let Ok(names) = node.get(b"Names").and_then(|o| o.as_array()) {
+            for pair in names.chunks(2) {
+                if let Some(Ok(id)) = pair.get(1).map(|v| v.as_reference()) {
+                    out.push(id);
+                }
             }
         }
-    }
-    if let Ok(kids) = node.get(b"Kids").and_then(|o| o.as_array()) {
-        for kid in kids {
-            if let Some(kd) = deref_dict(doc, kid) {
-                collect_filespecs(doc, kd, out);
-            }
-        }
-    }
+    });
+    out
 }
 
-fn read_filespec(doc: &Document, fid: ObjectId) -> Option<Attachment> {
+/// The file `fid` describes, `None` when the entry is unusable. An error when
+/// it inflates to more than `budget` bytes.
+fn read_filespec(doc: &Document, fid: ObjectId, budget: usize) -> Result<Option<Attachment>> {
+    let Some((name, stream)) = filespec_stream(doc, fid) else {
+        return Ok(None);
+    };
+    let bytes = match graph::decoded(stream, budget) {
+        Ok(bytes) => bytes,
+        // A filter lopdf does not know: hand over the bytes as stored.
+        Err(Unreadable::Damaged) if stream.content.len() <= budget => stream.content.clone(),
+        Err(_) => return Err(graph::too_big("attachments", "its embedded files")),
+    };
+    let mime = stream
+        .dict
+        .get(b"Subtype")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .map(|n| String::from_utf8_lossy(n).into_owned())
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    Ok(Some(Attachment { name, mime, bytes }))
+}
+
+/// A filespec's file name and embedded stream.
+fn filespec_stream(doc: &Document, fid: ObjectId) -> Option<(String, &Stream)> {
     let fs = doc.get_object(fid).ok()?.as_dict().ok()?;
     let name = fs
         .get(b"UF")
@@ -123,20 +146,8 @@ fn read_filespec(doc: &Document, fid: ObjectId) -> Option<Attachment> {
         .ok()?
         .as_reference()
         .ok()?;
-    let Ok(Object::Stream(stream)) = doc.get_object(stream_ref) else {
-        return None;
-    };
-    let bytes = stream
-        .decompressed_content()
-        .unwrap_or_else(|_| stream.content.clone());
-    let mime = stream
-        .dict
-        .get(b"Subtype")
-        .ok()
-        .and_then(|o| o.as_name().ok())
-        .map(|n| String::from_utf8_lossy(n).into_owned())
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    Some(Attachment { name, mime, bytes })
+    let stream = doc.get_object(stream_ref).ok()?.as_stream().ok()?;
+    Some((name, stream))
 }
 
 /// Embed `attachments` into `pdf`, merging with any existing name-tree entries.
@@ -144,8 +155,7 @@ pub fn apply_attachments(pdf: &[u8], attachments: &[Attachment]) -> Result<Vec<u
     if attachments.is_empty() {
         return Ok(pdf.to_vec());
     }
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("attachments: could not parse the render: {e}")))?;
+    let mut doc = graph::load(pdf, "attachments")?;
 
     let mut new_entries: Vec<(String, lopdf::ObjectId)> = Vec::with_capacity(attachments.len());
     for att in attachments {

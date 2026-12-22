@@ -528,28 +528,91 @@ fn create_worktree(folder: &Path, env: &PreviewEnv) -> Result<(), String> {
             .map_err(|e| format!("Failed to create {}: {}", parent.display(), e))?;
     }
 
-    // `-B` so an existing local branch is reused rather than erroring, matching
-    // `task-orchestrator`'s worktree handling.
-    let mut command = std::process::Command::new("git");
-    command
-        .current_dir(folder)
-        .arg("worktree")
-        .arg("add")
-        .arg("-B")
-        .arg(&env.branch)
-        .arg(&env.worktree);
-
     // Prefer the remote ref when it exists so a preview tracks what was pushed,
     // not a stale local branch.
-    let remote_ref = format!("origin/{}", env.branch);
-    if git_ref_exists(folder, &remote_ref) {
-        command.arg(&remote_ref);
+    //
+    // Detached: the preview is a checkout of a commit, and never moves a branch
+    // of the user's. (`-B <branch> … origin/<branch>` reset the local branch
+    // and dropped the commits not pushed yet.)
+    let local = format!("refs/heads/{}", env.branch);
+    let remote = format!("refs/remotes/origin/{}", env.branch);
+    let start = if git_ref_exists(folder, &remote) {
+        note_unpushed_commits(folder, env, &local, &remote);
+        remote
+    } else if git_ref_exists(folder, &local) {
+        local
     } else {
-        command.arg(&env.branch);
-    }
+        return Err(format!(
+            "no branch '{}': neither a local branch nor origin/{} (fetch it first?)",
+            env.branch, env.branch
+        ));
+    };
 
-    run(&mut command, "git worktree add")?;
+    run(
+        std::process::Command::new("git")
+            .current_dir(folder)
+            .arg("worktree")
+            .arg("add")
+            .arg("--detach")
+            .arg(&env.worktree)
+            .arg(&start),
+        "git worktree add",
+    )?;
     println!("  worktree  {}", env.worktree.display());
+    Ok(())
+}
+
+/// Say when the local branch has commits the preview will not show.
+fn note_unpushed_commits(folder: &Path, env: &PreviewEnv, local: &str, remote: &str) {
+    if !git_ref_exists(folder, local) {
+        return;
+    }
+    match git_stdout(
+        folder,
+        &["rev-list", "--count", &format!("{remote}..{local}")],
+    ) {
+        Ok(count) if count == "0" => {}
+        Ok(count) => println!(
+            "  note      {} has {} commit(s) not on origin: the preview shows origin/{}. Push to \
+             preview them.",
+            env.branch, count, env.branch
+        ),
+        Err(e) => eprintln!(
+            "  note      could not compare {} with origin: {}",
+            env.branch, e
+        ),
+    }
+}
+
+/// What a git command prints, trimmed.
+fn git_stdout(folder: &Path, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .current_dir(folder)
+        .args(args)
+        .output()
+        .map_err(|e| format!("failed to run git: {}", e))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Keep the commits made inside a preview worktree. Its HEAD is detached, so
+/// removing it would leave them on no branch at all.
+fn keep_worktree_commits(env: &PreviewEnv) -> Result<(), String> {
+    let worktree = env.worktree.as_path();
+    // Not a git worktree any more (its repository moved or is gone): there is
+    // no commit to keep, and the directory is removed as before.
+    let Ok(head) = git_stdout(worktree, &["rev-parse", "HEAD"]) else {
+        return Ok(());
+    };
+    if !git_stdout(worktree, &["for-each-ref", "--contains", &head])?.is_empty() {
+        return Ok(());
+    }
+    let short: String = head.chars().take(12).collect();
+    let branch = format!("preview/{}-{}", env.slug, short);
+    git_stdout(worktree, &["branch", &branch, &head])?;
+    println!("  kept      commits made in the worktree, on branch {branch}");
     Ok(())
 }
 
@@ -660,7 +723,18 @@ pub fn down(
         println!("  unlinked  {}", env.site_link.display());
     }
 
-    if env.worktree.exists() {
+    let kept = if env.worktree.exists() {
+        keep_worktree_commits(env)
+    } else {
+        Ok(())
+    };
+    if let Err(e) = kept {
+        problems.push(format!(
+            "could not save the commits made in {}, so it was left in place: {}",
+            env.worktree.display(),
+            e
+        ));
+    } else if env.worktree.exists() {
         let removed = std::process::Command::new("git")
             .current_dir(&env.worktree)
             .arg("worktree")
@@ -881,6 +955,101 @@ pub fn list(folder: &Path, config: &PreviewConfig, remote: bool) -> Result<Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// git in `dir`, with no configuration but its own.
+    fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+        let output = std::process::Command::new("git")
+            .current_dir(dir)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// A clone on `main` whose branch `feat` has one commit origin lacks, and
+    /// the preview environment of `feat`: `(scratch, app, env)`.
+    fn app_with_unpushed_commit(
+    ) -> Result<(tempfile::TempDir, PathBuf, PreviewEnv), Box<dyn std::error::Error>> {
+        let scratch = tempfile::tempdir()?;
+        let (origin, app) = (scratch.path().join("origin"), scratch.path().join("app"));
+        std::fs::create_dir(&origin)?;
+        git(&origin, &["init", "-q", "-b", "main"])?;
+        git(&origin, &["commit", "-q", "--allow-empty", "-m", "first"])?;
+        git(&origin, &["branch", "feat"])?;
+        let (from, to) = (origin.display().to_string(), app.display().to_string());
+        git(scratch.path(), &["clone", "-q", &from, &to])?;
+        git(&app, &["checkout", "-q", "feat"])?;
+        git(&app, &["commit", "-q", "--allow-empty", "-m", "local"])?;
+        git(&app, &["checkout", "-q", "main"])?;
+        let config = PreviewConfig {
+            worktrees_dir: Some(scratch.path().join("previews")),
+            sites_dir: Some(scratch.path().join("sites")),
+            ..PreviewConfig::default()
+        };
+        let env = resolve(&app, "feat", &config, false)?;
+        Ok((scratch, app, env))
+    }
+
+    #[test]
+    fn a_preview_leaves_the_local_branch_alone() -> TestResult {
+        let (_scratch, app, env) = app_with_unpushed_commit()?;
+        let before = git(&app, &["rev-parse", "feat"])?;
+        create_worktree(&app, &env)?;
+        assert_eq!(git(&app, &["rev-parse", "feat"])?, before);
+        // The preview shows what was pushed, as it always did.
+        assert_eq!(
+            git(&env.worktree, &["rev-parse", "HEAD"])?,
+            git(&app, &["rev-parse", "origin/feat"])?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_branch_never_pushed_is_previewed_even_while_checked_out() -> TestResult {
+        let (_scratch, app, mut env) = app_with_unpushed_commit()?;
+        git(&app, &["checkout", "-q", "-b", "only-local"])?;
+        env.branch = "only-local".to_string();
+        create_worktree(&app, &env)?;
+        assert_eq!(
+            git(&env.worktree, &["rev-parse", "HEAD"])?,
+            git(&app, &["rev-parse", "only-local"])?
+        );
+        env.branch = "missing".to_string();
+        env.worktree = env.worktree.with_file_name("missing");
+        let error = create_worktree(&app, &env).err().unwrap_or_default();
+        assert!(error.contains("no branch 'missing'"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn commits_made_in_a_preview_survive_its_teardown() -> TestResult {
+        let (_scratch, app, env) = app_with_unpushed_commit()?;
+        create_worktree(&app, &env)?;
+        keep_worktree_commits(&env)?;
+        assert_eq!(git(&app, &["branch", "--list", "preview/*"])?, "");
+
+        git(
+            &env.worktree,
+            &["commit", "-q", "--allow-empty", "-m", "made here"],
+        )?;
+        let made = git(&env.worktree, &["rev-parse", "HEAD"])?;
+        // No proxy and no database: `down` reports both, and still removes the
+        // worktree.
+        let report = down(&PreviewConfig::default(), &env, None, true);
+        assert!(report.is_err());
+        assert!(!env.worktree.exists());
+        let kept = git(&app, &["for-each-ref", "--contains", &made])?;
+        assert!(kept.contains("refs/heads/preview/feat-"), "{kept}");
+        Ok(())
+    }
 
     #[test]
     fn slug_lowercases_and_replaces_illegal_characters() {

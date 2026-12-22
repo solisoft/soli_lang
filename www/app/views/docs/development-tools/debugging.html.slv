@@ -287,6 +287,12 @@ Click on any frame to see the source code.</code></pre>
             <p class="text-gray-300 text-sm mt-3">
                 <strong class="text-white">Local <code>Host</code> only.</strong> The REPL token, the dev-bar diagnostics, <code class="text-amber-300">/__dev/*</code>, the inbox and request replay answer only when the request's <code>Host</code> is local &mdash; <code>localhost</code>, <code>*.localhost</code>, an IP literal, or a host listed in <code class="text-amber-300">SOLI_APP_HOSTS</code> &mdash; so a DNS-rebinding page cannot drive them through your browser. A name such as <code>myapp.test</code> or <code>mymac.local</code> must be added to <code class="text-amber-300">SOLI_APP_HOSTS</code>; until it is, those endpoints 404 and error pages carry no REPL token. The inbox <em>clear</em> and <em>replay</em> POSTs also require a same-origin <code>Origin</code>/<code>Referer</code>, and the jobs dashboard is credential-free only from a loopback peer with a local <code>Host</code>.
             </p>
+            <p class="text-gray-300 text-sm mt-3">
+                <strong class="text-white">Behind a proxy or a tunnel.</strong> Through one running on your machine, every visitor arrives from loopback, and many proxies rewrite <code>Host</code> to <code>127.0.0.1</code>. So a request whose <code>X-Forwarded-For</code>, <code>X-Real-IP</code>, <code>CF-Connecting-IP</code> or <code>Forwarded</code> names any address but a loopback one is a remote visitor: no REPL token on its error pages, 404 on the dev endpoints, credentials on the operator pages. Your own browser through a local proxy (<code>X-Forwarded-For: 127.0.0.1</code>) stays local.
+            </p>
+            <p class="text-gray-300 text-sm mt-3">
+                <strong class="text-white">Warning:</strong> nginx's bare <code>proxy_pass</code> adds none of these headers, so its visitors cannot be told from you, and the REPL runs code on your machine. Before you publish a <code>--dev</code> server, make the proxy send <code>proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;</code> &mdash; or publish one started without <code>--dev</code>.
+            </p>
         </div>
 
         <h3 class="text-xl font-semibold text-white mb-4">Available Variables</h3>

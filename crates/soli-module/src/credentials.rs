@@ -15,6 +15,34 @@ pub struct Credentials {
     pub token: String,
 }
 
+impl Credentials {
+    /// The token, when `registry_url` is the registry that issued it and is
+    /// reached over https (or on this machine). Any other server would learn a
+    /// token it can publish with.
+    pub fn token_for(&self, registry_url: &str) -> Result<&str, String> {
+        if registry_key(registry_url)? != registry_key(&self.url)? {
+            return Err(format!(
+                "You are logged in to {}, not to {registry_url}: your token was not sent. Run \
+                 `soli login --registry {registry_url}` first.",
+                self.url
+            ));
+        }
+        soli_platform::credential_may_travel_to(registry_url, "soli publish")?;
+        Ok(&self.token)
+    }
+}
+
+/// What identifies a registry in its URL: scheme, host, port and path.
+fn registry_key(registry_url: &str) -> Result<String, String> {
+    let url = url::Url::parse(registry_url.trim())
+        .map_err(|e| format!("invalid registry URL '{registry_url}': {e}"))?;
+    Ok(format!(
+        "{}{}",
+        url.origin().ascii_serialization(),
+        url.path().trim_end_matches('/')
+    ))
+}
+
 /// Path to the credentials file (~/.soli/credentials).
 pub fn credentials_path() -> PathBuf {
     dirs::home_dir()
@@ -110,6 +138,38 @@ fn write_private(path: &std::path::Path, content: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_token_goes_only_to_the_registry_that_issued_it() {
+        let login = |url: &str| Credentials {
+            url: url.to_string(),
+            token: "secret".to_string(),
+        };
+        let public = login("https://ilos.solisoft.net");
+        for same in [
+            "https://ilos.solisoft.net",
+            "https://ilos.solisoft.net/",
+            "https://ILOS.solisoft.net:443",
+        ] {
+            assert_eq!(public.token_for(same), Ok("secret"), "{same}");
+        }
+        for other in [
+            "http://ilos.solisoft.net",
+            "http://127.0.0.1:8080",
+            "https://ilos.solisoft.net.example.invalid",
+            "https://ilos.solisoft.net@example.invalid",
+            "https://ilos.solisoft.net:8443",
+            "https://ilos.solisoft.net/other",
+            "not a url",
+        ] {
+            assert!(public.token_for(other).is_err(), "{other}");
+        }
+        assert!(login("http://127.0.0.1:8080")
+            .token_for("http://127.0.0.1:8080/")
+            .is_ok());
+        let clear = login("http://registry.example.invalid");
+        assert!(clear.token_for("http://registry.example.invalid").is_err());
+    }
 
     #[test]
     fn test_credentials_path() {

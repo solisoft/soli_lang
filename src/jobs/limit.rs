@@ -47,11 +47,7 @@ fn get_lock(id: &str) -> Result<Option<serde_json::Value>, String> {
     if crate::db::is_sql() {
         return crate::db::sql::get(LOCKS_COLLECTION, id);
     }
-    // A missing document is a normal answer here, not an error.
-    match crud::exec_get(LOCKS_COLLECTION, id) {
-        Ok(doc) if !doc.is_null() => Ok(Some(doc)),
-        _ => Ok(None),
-    }
+    crud::exec_find(LOCKS_COLLECTION, id)
 }
 
 /// Take the lock of `job`'s key for it. True when the job may run: it has no

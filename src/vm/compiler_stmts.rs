@@ -638,6 +638,7 @@ impl Compiler {
         if let Some(outer) = self.enclosing.as_ref().filter(|_| self.expr_wrapper) {
             self.emit(Op::ReturnFromTry(outer.locals.len() as u16), line);
         } else {
+            self.emit_template_unwind(0, line);
             self.emit(Op::Return, line);
         }
         Ok(())

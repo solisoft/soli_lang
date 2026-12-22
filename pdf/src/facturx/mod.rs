@@ -9,7 +9,7 @@ pub use pdfa::to_pdfa;
 
 use time::OffsetDateTime;
 
-use crate::error::{PdfError, Result};
+use crate::error::Result;
 
 /// A Factur-X profile. Determines the `/AFRelationship` and the XMP
 /// `fx:ConformanceLevel`, and (for callers generating XML) the BT-24 guideline
@@ -105,7 +105,6 @@ pub fn embed_facturx(
     profile: Profile,
     meta: &FacturxMetadata,
 ) -> Result<Vec<u8>> {
-    let doc = lopdf::Document::load_mem(pdf)
-        .map_err(|e| PdfError::Facturx(format!("could not parse rendered PDF: {e}")))?;
+    let doc = crate::graph::load(pdf, "facturx")?;
     embed::embed(doc, xml, profile, meta)
 }

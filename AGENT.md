@@ -368,7 +368,7 @@ post("/users", fn() {
 
 ## Execution
 
-Solilang uses a tree-walking interpreter for executing programs. The interpreter is simple, portable, and provides good performance for most use cases.
+Solilang compiles a program to bytecode and runs it on a stack-based VM, the only engine since 3.2 (scripts, `soli serve`, specs and the REPL).
 
 ## File Extension
 

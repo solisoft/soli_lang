@@ -11,7 +11,7 @@
     </div>
 
     <section>
-        <h2 class="text-2xl font-bold text-white mb-4">Already on by default (production)</h2>
+        <h2 id="on-by-default" class="text-2xl font-bold text-white mb-4 scroll-mt-24">Already on by default (production)</h2>
         <div class="overflow-x-auto rounded-xl border border-white/10">
             <table class="w-full text-sm">
                 <thead>
@@ -36,7 +36,7 @@
                     <tr><td class="py-3 px-4 text-white">Log redaction</td><td class="py-3 px-4">Credential-looking params, binds, locals (and the data passed to a failing <code>render()</code>), and HTTP URLs are redacted; <code>api_key</code>, <code>api-key</code> and <code>apiKey</code> are one name</td></tr>
                     <tr><td class="py-3 px-4 text-white">Jobs dashboard</td><td class="py-3 px-4">404 in production unless jobs credentials (or <code>SOLI_ADMIN_*</code>) are set</td></tr>
                     <tr><td class="py-3 px-4 text-white">Errors dashboard (<code>/__soli/errors</code>)</td><td class="py-3 px-4">404 in production unless errors credentials (or <code>SOLI_ADMIN_*</code>) are set; stored samples are redacted (auth and API-key headers, cookies, secret-named params and locals &mdash; including <code>render()</code> data &mdash; at any depth, raw body); the replay <code>curl</code> line never carries credential headers; at most 1000 groups per app, new fingerprints beyond that fold into one overflow group</td></tr>
-                    <tr><td class="py-3 px-4 text-white">Mobile builds (<code>/__soli/mobile</code>)</td><td class="py-3 px-4">404 unless <code>SOLI_MOBILE_USER</code>/<code>PASSWORD</code>, <code>SOLI_MOBILE_TOKEN</code> or <code>SOLI_ADMIN_*</code> is set (open to this machine under <code>--dev</code>); uploads take a Bearer token, are streamed to disk under a hard cap (<code>SOLI_MOBILE_MAX_SIZE</code>, 512 MiB) and never reach a worker; stored file names are generated, never the client's; install links are per-build random tokens, revoked by deleting the build, and off with <code>SOLI_MOBILE_PUBLIC_INSTALL=0</code>; the CLI reads its token only from the environment</td></tr>
+                    <tr><td class="py-3 px-4 text-white">Mobile builds (<code>/__soli/mobile</code>)</td><td class="py-3 px-4">404 unless <code>SOLI_MOBILE_USER</code>/<code>PASSWORD</code> or <code>SOLI_MOBILE_TOKEN</code> is set; <code>SOLI_ADMIN_*</code> alone does not turn it on (open to this machine under <code>--dev</code>); uploads take a Bearer token, are streamed to disk under a hard cap (<code>SOLI_MOBILE_MAX_SIZE</code>, 512 MiB) and never reach a worker; stored file names are generated, never the client's; install links are per-build random tokens, revoked by deleting the build, and off with <code>SOLI_MOBILE_PUBLIC_INSTALL=0</code>; the CLI reads its token only from the environment</td></tr>
                     <tr><td class="py-3 px-4 text-white">Spam dashboard (<code>/__soli/spam</code>)</td><td class="py-3 px-4">404 in production unless <code>SOLI_SPAM_USER</code>/<code>PASSWORD</code>, <code>SOLI_SPAM_TOKEN</code> or <code>SOLI_ADMIN_*</code> is set; posts are stored without their private-looking fields (password, token, card&hellip;) and cut to 2000 characters per field; at most 1000 posts per app</td></tr>
                     <tr><td class="py-3 px-4 text-white">Slow-queries dashboard (<code>/__soli/slow_queries</code>)</td><td class="py-3 px-4">404 in production unless slow-queries credentials (<code>SOLI_SLOW_QUERIES_USER</code>/<code>PASSWORD</code>, <code>SOLI_SLOW_QUERIES_TOKEN</code>) or <code>SOLI_ADMIN_*</code> are set; bind values under secret-looking names are redacted and long values cut (<code>SOLI_SLOW_QUERY_BINDS=off</code> stores none); at most 1000 shapes per app. The all-queries view stores shapes and totals only, never a bind value</td></tr>
                     <tr><td class="py-3 px-4 text-white">Notifications (<code>SOLI_NOTIFY_*</code>)</td><td class="py-3 px-4">Off until a destination is set; webhook URLs pass the same SSRF guard as <code>Webhook.enqueue</code>; JSON bodies signed with <code>X-Soli-Signature</code> when <code>SOLI_NOTIFY_SECRET</code> is set; the pages show destinations by product, never the webhook URL</td></tr>
@@ -61,7 +61,7 @@
     </section>
 
     <section>
-        <h2 class="text-2xl font-bold text-white mb-4">Under <code class="text-cyan-400">--dev</code></h2>
+        <h2 id="under-dev" class="text-2xl font-bold text-white mb-4 scroll-mt-24">Under <code class="text-cyan-400">--dev</code></h2>
         <p class="text-gray-400 mb-4">
             The dev server exposes powerful endpoints &mdash; dev-bar diagnostics, <code>/__dev/*</code>, the mail inbox, request replay, the error-page REPL.
             They answer only when the request's <code>Host</code> is local: <code>localhost</code>, <code>*.localhost</code>, an IP literal, or a host listed in

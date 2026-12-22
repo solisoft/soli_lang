@@ -1,1 +1,20 @@
-<non-success>
+shape blob square 3 square 2
+shape blob square 3 square 2 shape blob square 2
+0 9 4 8
+0 45 20
+15 [square 3, square 3] 3628800
+[14, 24]
+[s1s1, s2s2]
+42 Shape(square) hello ada from square
+x:blob y:square
+254
+11225
+null square 3
+defaulted: plain:square
+too few raised: Wrong number of arguments: expected 1, got 0 at 122:29
+too many raised: Wrong number of arguments: expected 1, got 2 at 123:30
+private raised: private method '_secret' called for an instance of Cube at 124:29
+missing: missing whatever [1, 2]
+send: 12
+deep raised: call stack too deep (256 frames) in "deep" — unbounded recursion? at 62:3
+8 square 2

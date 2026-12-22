@@ -368,7 +368,9 @@ impl S3Client {
         let resp = self
             .send(method, bucket, key, query, headers, payload)
             .await?;
-        resp.text().await.map_err(|e| format!("S3 read error: {e}"))
+        read_document(resp)
+            .await
+            .map_err(|e| format!("S3 read error: {e}"))
     }
 
     /// Sign and send one request; a non-2xx answer is an `Err` that starts
@@ -451,7 +453,8 @@ impl S3Client {
         if status.is_success() {
             return Ok(resp);
         }
-        let body = resp.text().await.unwrap_or_default();
+        // The status alone makes an error when the document cannot be read.
+        let body = read_document(resp).await.unwrap_or_default();
         Err(match xml_error(&body) {
             Some(err) => format!("S3 {} {}", status.as_u16(), err),
             None => format!(
@@ -461,6 +464,14 @@ impl S3Client {
             ),
         })
     }
+}
+
+/// An answer of the S3 API itself (a listing, an error), up to
+/// `SOLI_HTTP_MAX_RESPONSE_BYTES`. Objects are not read here: how large one
+/// may be is up to whoever stored it.
+async fn read_document(resp: reqwest::Response) -> Result<String, String> {
+    let bytes = crate::interpreter::builtins::http_class::read_capped_bytes_async(resp).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Run an S3 future to completion from synchronous builtin code: on the
