@@ -55,6 +55,8 @@ hash   = Geo.geohash(48.8566, 2.3522, 9)                   # "u09tvw0f6"
 Coordinates outside ±90 / ±180 raise rather than wrap — a wrapped coordinate produces an answer that
 looks plausible and is wrong.
 
+When the search reaches a pole or the ±180° meridian, the longitude range covers −180° to 180° so one ordered interval can include both sides. Apply `Geo.distance` to the candidates to enforce the exact radius.
+
 ## Finding what is nearby
 
 The important part, because the obvious version does not scale. **Distance is a trigonometric

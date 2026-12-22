@@ -136,7 +136,7 @@ end</code></pre>
             </div>
             <div class="p-4 rounded-xl bg-white/5 border border-white/10">
                 <code class="text-orange-300 font-bold">params</code>
-                <p class="text-sm text-gray-400 mt-2">Hash of dynamic route segments (e.g. <code>:room_id</code>).</p>
+                <p class="text-sm text-gray-400 mt-2">The query string&rsquo;s fields, then the dynamic route segments (e.g. <code>:room_id</code>), which win over a field of the same name.</p>
             </div>
             <div class="p-4 rounded-xl bg-white/5 border border-white/10">
                 <code class="text-orange-300 font-bold">query</code>
@@ -616,5 +616,18 @@ SOLIKV_TOKEN=…</code></pre>
                 <li>Pre-serialize broadcast payloads with <code>hash.to_json</code> once; don't recompute per recipient.</li>
             </ul>
         </div>
+
+        <h3 id="slow-clients" class="text-xl font-semibold text-white mt-10 mb-4">Clients that stop reading</h3>
+        <p class="text-gray-400 mb-4">
+            A broadcast never waits for a client. When one stops reading (a phone gone out of range, a suspended tab), what is
+            sent to it waits in memory, in order, while the others of its room go on receiving. The server closes that connection
+            when it has taken nothing for <code>SOLI_WS_SLOW_CLIENT_SECS</code> (10 by default), or at once when 1024 messages
+            or 8&nbsp;MB are waiting.
+        </p>
+        <p class="text-gray-400">
+            It is closed, never skipped: a client that is connected has missed nothing. The handler gets its
+            <code>"disconnect"</code>, and the browser an <code>onclose</code> without a close frame. Reconnect there, and send the
+            current state from <code>"connect"</code>.
+        </p>
     </section>
 </div>

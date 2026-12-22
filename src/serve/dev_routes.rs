@@ -82,7 +82,7 @@ pub(super) async fn dispatch(
         || path == "/__soli/inbox"
         || path.starts_with("/__soli/inbox/")
         || dev_tests::is_tests_path(path);
-    if dev_diagnostics_path && !is_trusted_dev_peer(peer_addr.ip()) {
+    if dev_diagnostics_path && !is_local_dev_peer(peer_addr.ip(), req.headers()) {
         return Ok(not_found());
     }
 
@@ -823,18 +823,78 @@ pub(super) fn is_trusted_dev_peer(ip: std::net::IpAddr) -> bool {
     }
 }
 
+/// Does this request come from the machine the server runs on?
+///
+/// The TCP peer alone does not say so: behind a proxy or a tunnel on this
+/// machine, everyone on the internet is a loopback peer, and a proxy that
+/// rewrites `Host` to its upstream (`127.0.0.1:5011`) passes the host check
+/// too. That visitor was handed the REPL token on the first error page, and
+/// with it the server. Every dev endpoint, the error page and the operator
+/// pages ask here.
+///
+/// A proxy that adds no forwarding header leaves nothing to tell its visitors
+/// by: the docs say to have it add one.
+pub(super) fn is_local_dev_peer(ip: std::net::IpAddr, headers: &hyper::HeaderMap) -> bool {
+    is_trusted_dev_peer(ip) && !relays_another_machine(headers)
+}
+
+/// The headers in which a proxy names the client it speaks for.
+const FORWARDED_FOR: [&str; 4] = [
+    "x-forwarded-for",
+    "x-real-ip",
+    "cf-connecting-ip",
+    "forwarded",
+];
+
+/// Does a forwarding header name anything but this machine? A local proxy
+/// serving the developer's own browser (`app.test` on port 443) names a
+/// loopback address, and stays local. Every hop must: a client can write the
+/// first ones itself. What cannot be read is another machine.
+fn relays_another_machine(headers: &hyper::HeaderMap) -> bool {
+    FORWARDED_FOR.iter().any(|name| {
+        headers.get_all(*name).iter().any(|value| {
+            let Ok(value) = value.to_str() else {
+                return true;
+            };
+            value.split(',').any(|hop| {
+                let hop = hop.trim();
+                if *name != "forwarded" {
+                    return !is_loopback_hop(hop);
+                }
+                // `for=127.0.0.1;proto=https` (RFC 7239).
+                !hop.split(';')
+                    .filter_map(|pair| pair.split_once('='))
+                    .find(|(key, _)| key.trim().eq_ignore_ascii_case("for"))
+                    .is_some_and(|(_, node)| is_loopback_hop(node.trim().trim_matches('"')))
+            })
+        })
+    })
+}
+
+/// An address of this machine, with or without a port: `::1`, `[::1]:80`,
+/// `127.0.0.1:80`.
+fn is_loopback_hop(hop: &str) -> bool {
+    hop.parse::<std::net::IpAddr>()
+        .or_else(|_| hop.parse::<SocketAddr>().map(|a| a.ip()))
+        .or_else(|_| {
+            hop.trim_start_matches('[')
+                .trim_end_matches(']')
+                .parse::<std::net::IpAddr>()
+        })
+        .is_ok_and(is_trusted_dev_peer)
+}
+
 /// String-keyed variant so callers that only hold `RequestData::peer_ip`
 /// (which is a pre-stringified IP, no port) don't need to re-parse a
 /// SocketAddr. A malformed string is treated as untrusted.
-pub(super) fn is_trusted_dev_peer_str(peer_ip: &str) -> bool {
+pub(super) fn is_local_dev_peer_str(peer_ip: &str, headers: &hyper::HeaderMap) -> bool {
     peer_ip
         .parse::<std::net::IpAddr>()
-        .map(is_trusted_dev_peer)
-        .unwrap_or(false)
+        .is_ok_and(|ip| is_local_dev_peer(ip, headers))
 }
 
 fn is_authorized_dev_repl_request(headers: &hyper::HeaderMap, peer_addr: SocketAddr) -> bool {
-    if !is_trusted_dev_peer(peer_addr.ip()) && !dev_repl_allows_remote() {
+    if !is_local_dev_peer(peer_addr.ip(), headers) && !dev_repl_allows_remote() {
         return false;
     }
 
@@ -950,9 +1010,66 @@ mod tests {
         }
     }
 
+    /// A proxy or a tunnel on this machine makes every visitor a loopback
+    /// peer; what it says of whom it speaks for decides.
+    #[test]
+    fn a_relayed_visitor_is_not_this_machine() -> Result<(), Box<dyn std::error::Error>> {
+        let loopback: std::net::IpAddr = "127.0.0.1".parse()?;
+        let sent = |name: &'static str,
+                    value: &str|
+         -> Result<hyper::HeaderMap, Box<dyn std::error::Error>> {
+            let mut headers = hyper::HeaderMap::new();
+            headers.insert("host", "127.0.0.1:5011".parse()?);
+            headers.insert("x-soli-dev-token", dev_repl_auth_token().parse()?);
+            headers.append(name, value.parse()?);
+            Ok(headers)
+        };
+        for (name, value) in [
+            ("x-forwarded-for", "203.0.113.9"),
+            ("x-forwarded-for", "127.0.0.1, 203.0.113.9"),
+            ("x-forwarded-for", "192.168.1.30"),
+            ("x-forwarded-for", "unknown"),
+            ("x-forwarded-for", ""),
+            ("x-real-ip", "203.0.113.9"),
+            ("cf-connecting-ip", "203.0.113.9"),
+            ("forwarded", "for=203.0.113.9;proto=https"),
+            ("forwarded", "for=127.0.0.1, for=203.0.113.9"),
+            ("forwarded", "proto=https"),
+        ] {
+            let headers = sent(name, value)?;
+            assert!(!is_local_dev_peer(loopback, &headers), "{name}: {value}");
+            assert!(
+                !is_local_dev_peer_str("127.0.0.1", &headers),
+                "{name}: {value}"
+            );
+            assert!(
+                !is_authorized_dev_repl_request(&headers, "127.0.0.1:40000".parse()?),
+                "{name}: {value}"
+            );
+        }
+        // The developer's own browser through a local proxy (`app.test`).
+        for (name, value) in [
+            ("x-forwarded-for", "127.0.0.1"),
+            ("x-forwarded-for", "::1, 127.0.0.1:52114"),
+            ("x-real-ip", "::ffff:127.0.0.1"),
+            ("forwarded", "for=\"[::1]:52114\";proto=https"),
+            ("forwarded", "For=127.0.0.1"),
+        ] {
+            let headers = sent(name, value)?;
+            assert!(is_local_dev_peer(loopback, &headers), "{name}: {value}");
+        }
+        // Two headers of one name are read both.
+        let mut twice = sent("x-forwarded-for", "127.0.0.1")?;
+        twice.append("x-forwarded-for", "203.0.113.9".parse()?);
+        assert!(!is_local_dev_peer(loopback, &twice));
+        Ok(())
+    }
+
     #[test]
     fn is_trusted_dev_peer_classifies_known_ranges() {
         use std::net::IpAddr;
+        let is_trusted_dev_peer_str =
+            |ip: &str| is_local_dev_peer_str(ip, &hyper::HeaderMap::new());
         // SEC-051: only loopback is trusted. Private/LAN ranges are NOT
         // trusted — a dev server on a shared network must not hand the REPL
         // execution credential to every peer (LAN-RCE). LAN access requires

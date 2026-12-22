@@ -184,6 +184,7 @@ where
     Fut: std::future::Future<Output = Result<T, String>> + Send + 'static,
     T: Send + 'static,
 {
+    soli_ctx::render_reads::note_outside();
     let rt = user_http_runtime();
     // A request on a coroutine hands its worker over while this waits.
     if crate::serve::coroutine::can_yield() {
@@ -219,6 +220,7 @@ fn block_on_user_http<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 
@@ -232,6 +234,7 @@ pub(crate) fn block_on_user_http_local<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     let rt = user_http_runtime();
     // Polled here either way, so a future holding `Value`s can suspend too.
     if crate::serve::coroutine::can_yield() {
@@ -266,6 +269,7 @@ pub(crate) fn block_on_user_http_local<Fut, T>(future: Fut) -> Result<T, String>
 where
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 
@@ -356,11 +360,7 @@ fn validate_url_for_ssrf_impl(url: &str, test_mode: bool) -> Result<(), String> 
         // Production/dev/staging — no matter what `APP_ENV` says —
         // stays blocked.
         // SEC-085: allow `SOLI_DEV_ALLOW_SSRF=1` for local development.
-        let dev_allowed = crate::platform::env::var("SOLI_DEV_ALLOW_SSRF")
-            .ok()
-            .and_then(|v| v.parse::<i32>().ok())
-            .map(|n| n != 0)
-            .unwrap_or(false);
+        let dev_allowed = dev_allows_ssrf();
         // A narrow allowance for a known sidecar, e.g. a control plane that
         // has to reach a proxy admin API on loopback. `SOLI_DEV_ALLOW_SSRF`
         // is the wrong tool for that: it disables the guard for *every*
@@ -376,6 +376,14 @@ fn validate_url_for_ssrf_impl(url: &str, test_mode: bool) -> Result<(), String> 
     Ok(())
 }
 
+/// `SOLI_DEV_ALLOW_SSRF=1`: the blocklist is off, for local development.
+fn dev_allows_ssrf() -> bool {
+    crate::platform::env::var("SOLI_DEV_ALLOW_SSRF")
+        .ok()
+        .and_then(|v| v.parse::<i32>().ok())
+        .is_some_and(|n| n != 0)
+}
+
 /// Whether this exact host (and port, when given) is named in
 /// `SOLI_HTTP_ALLOW_HOSTS`.
 ///
@@ -388,14 +396,21 @@ fn validate_url_for_ssrf_impl(url: &str, test_mode: bool) -> Result<(), String> 
 /// allowlisting by name and then resolving would let a DNS answer decide what
 /// is reachable, which is the rebinding attack the blocklist exists to stop.
 fn host_is_allowlisted(url: &reqwest::Url) -> bool {
-    let Ok(raw) = crate::platform::env::var("SOLI_HTTP_ALLOW_HOSTS") else {
-        return false;
-    };
     let Some(host) = url.host_str() else {
         return false;
     };
-    let host = host.to_ascii_lowercase();
     let port = url.port_or_known_default();
+    allowlist_names(host, |entry_port| Some(entry_port) == port)
+}
+
+/// Whether an entry of `SOLI_HTTP_ALLOW_HOSTS` names `host`, `port_matches`
+/// judging the entries that also give a port.
+fn allowlist_names(host: &str, port_matches: impl Fn(u16) -> bool) -> bool {
+    let Ok(raw) = crate::platform::env::var("SOLI_HTTP_ALLOW_HOSTS") else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    let host = host.trim_matches(|c| c == '[' || c == ']');
 
     raw.split(',')
         .map(str::trim)
@@ -406,14 +421,10 @@ fn host_is_allowlisted(url: &reqwest::Url) -> bool {
                 // `[::1]:9090` and bare IPv6 both contain ':'; only treat the
                 // tail as a port when it actually parses as one.
                 Some((entry_host, entry_port)) if entry_port.parse::<u16>().is_ok() => {
-                    let entry_host = entry_host.trim_matches(|c| c == '[' || c == ']');
-                    entry_host == host.trim_matches(|c| c == '[' || c == ']')
-                        && entry_port.parse::<u16>().ok() == port
+                    entry_host.trim_matches(|c| c == '[' || c == ']') == host
+                        && entry_port.parse::<u16>().is_ok_and(&port_matches)
                 }
-                _ => {
-                    entry.trim_matches(|c| c == '[' || c == ']')
-                        == host.trim_matches(|c| c == '[' || c == ']')
-                }
+                _ => entry.trim_matches(|c| c == '[' || c == ']') == host,
             }
         })
 }
@@ -647,6 +658,9 @@ static USER_HTTP_CLIENT_NO_REDIRECT: OnceLock<Client> = OnceLock::new();
 /// opening a textbook DNS-rebinding window where the first answer passes
 /// the check (public IP) and the second targets `127.0.0.1`.
 ///
+/// The exceptions of the up-front check hold here too, or a host it lets
+/// through would be refused at connect time ([`connects_to_blocked_ips`]).
+///
 /// Plugged into `get_user_http_client` (HTTP class / SOAP — URLs come from
 /// user code) only. The shared `get_http_client` used by Model queries and
 /// the SoliDB HTTP path keeps the default resolver: SOLIDB_HOST typically
@@ -654,6 +668,21 @@ static USER_HTTP_CLIENT_NO_REDIRECT: OnceLock<Client> = OnceLock::new();
 /// would refuse every Model.find() call in production.
 #[derive(Debug)]
 struct SsrfBlockingResolver;
+
+/// Whether a connection to the name `host` may reach a blocked address: under
+/// the test runner, with `SOLI_DEV_ALLOW_SSRF`, or when the operator named
+/// this host in `SOLI_HTTP_ALLOW_HOSTS`.
+///
+/// It is the *name asked for* that must be listed, never the address it
+/// resolved to: with `127.0.0.1` in the list, a stranger's name that points
+/// there is still refused. A resolver is not told the port, so an entry
+/// `host:port` counts for the host; the port was held to the entry by
+/// [`validate_url_for_ssrf`], which every request and every redirect goes
+/// through before it gets here.
+#[cfg(not(target_arch = "wasm32"))]
+fn connects_to_blocked_ips(host: &str) -> bool {
+    ssrf_test_mode() || dev_allows_ssrf() || allowlist_names(host, |_| true)
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl reqwest::dns::Resolve for SsrfBlockingResolver {
@@ -667,10 +696,10 @@ impl reqwest::dns::Resolve for SsrfBlockingResolver {
                 move || -> Result<Vec<std::net::SocketAddr>, std::io::Error> {
                     let raw: Vec<std::net::SocketAddr> =
                         (host.as_str(), 0u16).to_socket_addrs()?.collect();
-                    let allow_loopback = ssrf_test_mode();
+                    let allow_blocked = connects_to_blocked_ips(&host);
                     let safe: Vec<std::net::SocketAddr> = raw
                         .into_iter()
-                        .filter(|sa| allow_loopback || !is_blocked_ip(sa.ip()))
+                        .filter(|sa| allow_blocked || !is_blocked_ip(sa.ip()))
                         .collect();
                     if safe.is_empty() {
                         return Err(std::io::Error::new(
@@ -830,6 +859,7 @@ pub fn block_on_db<F>(future: F) -> F::Output
 where
     F: std::future::Future,
 {
+    soli_ctx::render_reads::note_outside();
     // A request on a coroutine hands its worker over while the query runs,
     // on the shared runtime this worker uses for all its DB I/O.
     if crate::serve::coroutine::can_yield() {
@@ -875,6 +905,7 @@ pub fn block_on_db<F>(future: F) -> F::Output
 where
     F: std::future::Future,
 {
+    soli_ctx::render_reads::note_outside();
     crate::platform::jspi::block_on(future)
 }
 
@@ -1842,6 +1873,23 @@ fn bytes_from_array(value: &Value, caller: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+/// The file of a multipart `{"path": "…"}` part, under the rules of
+/// `File.read`: inside the app root and through no symlink once a jail is
+/// installed (`soli serve`, the job worker). The hash may well come from a
+/// request parameter, and what is read here leaves for another server. A
+/// script has no jail and opens any path, symlinks included.
+fn read_part_file(path: &str, name: &str, caller: &str) -> Result<Vec<u8>, String> {
+    use crate::interpreter::builtins::file;
+    use std::io::Read;
+    // `resolve_readable_path` adds the parentheses to the name it is given.
+    let resolved = file::resolve_readable_path(path, caller.trim_end_matches("()"))?;
+    let mut bytes = Vec::new();
+    file::open_for_read(&resolved, file::jail_root().is_none())
+        .and_then(|mut opened| opened.read_to_end(&mut bytes))
+        .map_err(|e| format!("{caller}: multipart field \"{name}\" cannot read {path}: {e}"))?;
+    Ok(bytes)
+}
+
 /// One multipart field. A scalar is a text part; a Hash is a file part —
 /// `{"path": "…"}` reads the file, `{"bytes": [...]}` or `{"content": "…"}`
 /// carries it inline, with optional `filename` and `content_type`.
@@ -1866,9 +1914,7 @@ fn multipart_part(name: &str, value: &Value, caller: &str) -> Result<MultipartPa
             };
             let path = text("path")?;
             let bytes = match (&path, get("bytes"), text("content")?) {
-                (Some(path), None, None) => std::fs::read(path).map_err(|e| {
-                    format!("{caller}: multipart field \"{name}\" cannot read {path}: {e}")
-                })?,
+                (Some(path), None, None) => read_part_file(path, name, caller)?,
                 (None, Some(array), None) => bytes_from_array(&array, caller)?,
                 (None, None, Some(content)) => content.into_bytes(),
                 _ => {
@@ -3440,7 +3486,7 @@ struct RequestConfig {
     method: String,
     url: String,
     headers: Vec<(String, String)>,
-    body: Option<String>,
+    body: Option<OutgoingBody>,
     timeout: Option<std::time::Duration>,
     follow_redirects: bool,
     response: ResponseMode,
@@ -3468,7 +3514,7 @@ fn parse_request_config(value: &Value) -> Result<RequestConfig, String> {
             let hash = hash.borrow();
             let mut url = None;
             let mut method = "GET".to_string();
-            let mut headers = vec![];
+            let headers = extract_headers(Some(value))?;
             let mut body = None;
             let timeout = extract_timeout(Some(value))?;
             let follow_redirects = extract_follow_redirects(Some(value))?;
@@ -3487,20 +3533,15 @@ fn parse_request_config(value: &Value) -> Result<RequestConfig, String> {
                                 method = s.to_uppercase().to_string();
                             }
                         }
-                        "headers" => {
-                            if let Value::Hash(h) = v {
-                                for (hk, hv) in h.borrow().iter() {
-                                    if let (HashKey::String(k), Value::String(v)) = (hk, hv) {
-                                        headers.push((k.to_string(), v.to_string()));
-                                    }
+                        "body" => {
+                            body = match v {
+                                Value::Null => None,
+                                Value::String(_) | Value::Hash(_) | Value::Array(_) => {
+                                    Some(outgoing_body(v, Some(value), "HTTP.parallel()")?.0)
                                 }
+                                other => Some(OutgoingBody::Text(format!("{}", other))),
                             }
                         }
-                        "body" => match v {
-                            Value::String(s) => body = Some(s.clone()),
-                            Value::Hash(_) => body = Some(value_to_json(v)?.into()),
-                            _ => {}
-                        },
                         _ => {}
                     }
                 }
@@ -3511,7 +3552,7 @@ fn parse_request_config(value: &Value) -> Result<RequestConfig, String> {
                 method,
                 url: url.to_string(),
                 headers,
-                body: body.map(|s| s.to_string()),
+                body,
                 timeout,
                 follow_redirects,
                 response,
@@ -3843,7 +3884,7 @@ fn execute_request(config: RequestConfig) -> Result<HttpResponse, String> {
         }
 
         if let Some(body) = config.body {
-            request = request.body(body);
+            request = body.attach(request)?;
         }
 
         let request = apply_timeout(request, config.timeout);
@@ -3927,7 +3968,7 @@ const HTTP_STREAM_LONGEST: std::time::Duration = std::time::Duration::from_secs(
 #[cfg(not(target_arch = "wasm32"))]
 struct OpenStream {
     response: Option<reqwest::Response>,
-    pending: Vec<u8>,
+    pending: LineBuffer,
     read: usize,
     idle: std::time::Duration,
     /// The `response` option: a charset decodes `next_line`, `"base64"` makes
@@ -3948,23 +3989,50 @@ crate::request_local! {
     static NEXT_STREAM: std::cell::Cell<i64> = const { std::cell::Cell::new(1) };
 }
 
-/// The next line of `pending` (its `\n` and a `\r` before it taken off), and
-/// what stays after it; none while no `\n` has come.
+/// Bytes of a stream read and not yet given out, handed over line by line.
 #[cfg(not(target_arch = "wasm32"))]
-fn take_line(pending: &mut Vec<u8>) -> Option<String> {
-    take_line_bytes(pending).map(|line| String::from_utf8_lossy(&line).into_owned())
+#[derive(Default)]
+struct LineBuffer {
+    bytes: Vec<u8>,
+    /// How far `bytes` is known to hold no `\n`. Without it every chunk of a
+    /// body with no line end had the whole buffer searched again.
+    searched: usize,
 }
 
-/// [`take_line`] before any decoding: the line's bytes.
 #[cfg(not(target_arch = "wasm32"))]
-fn take_line_bytes(pending: &mut Vec<u8>) -> Option<Vec<u8>> {
-    let at = pending.iter().position(|b| *b == b'\n')?;
-    let mut line: Vec<u8> = pending.drain(..=at).collect();
-    line.pop();
-    if line.last() == Some(&b'\r') {
-        line.pop();
+impl LineBuffer {
+    fn extend(&mut self, chunk: &[u8]) {
+        self.bytes.extend_from_slice(chunk);
     }
-    Some(line)
+
+    /// The next line (its `\n` and a `\r` before it taken off); none while no
+    /// `\n` has come.
+    fn take_line(&mut self) -> Option<Vec<u8>> {
+        let unsearched = &self.bytes[self.searched..];
+        let Some(at) = unsearched.iter().position(|b| *b == b'\n') else {
+            self.searched = self.bytes.len();
+            return None;
+        };
+        let mut line: Vec<u8> = self.bytes.drain(..=self.searched + at).collect();
+        self.searched = 0;
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        Some(line)
+    }
+
+    /// [`take_line`](Self::take_line) as text, an invalid sequence as U+FFFD.
+    fn take_text_line(&mut self) -> Option<String> {
+        self.take_line()
+            .map(|line| String::from_utf8_lossy(&line).into_owned())
+    }
+
+    /// Everything left, line ends included.
+    fn take_all(&mut self) -> Vec<u8> {
+        self.searched = 0;
+        std::mem::take(&mut self.bytes)
+    }
 }
 
 /// A line of a stream as `next_line` gives it: decoded from the stream's
@@ -4135,7 +4203,7 @@ fn open_stream_as(
             id,
             OpenStream {
                 response: Some(response),
-                pending: Vec::new(),
+                pending: LineBuffer::default(),
                 read: 0,
                 idle,
                 mode,
@@ -4151,10 +4219,10 @@ fn open_stream_as(
 fn stream_next_line(id: i64) -> Result<Option<String>, String> {
     stream_next(id, |pending, mode, over| {
         if over {
-            let rest = std::mem::take(pending);
+            let rest = pending.take_all();
             return (!rest.is_empty()).then(|| decode_line(&rest, mode));
         }
-        take_line_bytes(pending).map(|line| decode_line(&line, mode))
+        pending.take_line().map(|line| decode_line(&line, mode))
     })
 }
 
@@ -4164,7 +4232,7 @@ fn stream_next_line(id: i64) -> Result<Option<String>, String> {
 #[cfg(not(target_arch = "wasm32"))]
 fn stream_next_chunk(id: i64) -> Result<Option<Vec<u8>>, String> {
     stream_next(id, |pending, _, _| {
-        (!pending.is_empty()).then(|| std::mem::take(pending))
+        Some(pending.take_all()).filter(|bytes| !bytes.is_empty())
     })
 }
 
@@ -4183,7 +4251,7 @@ fn stream_mode(id: i64) -> ResponseMode {
 #[cfg(not(target_arch = "wasm32"))]
 fn stream_next<T>(
     id: i64,
-    mut take: impl FnMut(&mut Vec<u8>, ResponseMode, bool) -> Option<T>,
+    mut take: impl FnMut(&mut LineBuffer, ResponseMode, bool) -> Option<T>,
 ) -> Result<Option<T>, String> {
     loop {
         let (response, idle) = {
@@ -4228,7 +4296,7 @@ fn stream_next<T>(
                         return false;
                     };
                     open.read += bytes.len();
-                    open.pending.extend_from_slice(&bytes);
+                    open.pending.extend(&bytes);
                     open.response = Some(response);
                     open.read > http_max_response_bytes()
                 });
@@ -4374,13 +4442,33 @@ mod http_stream_tests {
 
     #[test]
     fn lines_come_out_whole_their_ends_taken_off() {
-        let mut pending = b"data: one\r\ndata: tw".to_vec();
-        assert_eq!(take_line(&mut pending).as_deref(), Some("data: one"));
-        assert_eq!(take_line(&mut pending), None, "no end yet");
-        pending.extend_from_slice(b"o\n\n");
-        assert_eq!(take_line(&mut pending).as_deref(), Some("data: two"));
-        assert_eq!(take_line(&mut pending).as_deref(), Some(""));
-        assert!(pending.is_empty());
+        let mut pending = LineBuffer::default();
+        pending.extend(b"data: one\r\ndata: tw");
+        assert_eq!(pending.take_text_line().as_deref(), Some("data: one"));
+        assert_eq!(pending.take_text_line(), None, "no end yet");
+        assert_eq!(pending.searched, pending.bytes.len(), "searched once");
+        pending.extend(b"o\n\nrest");
+        assert_eq!(pending.take_text_line().as_deref(), Some("data: two"));
+        assert_eq!(pending.take_text_line().as_deref(), Some(""));
+        assert_eq!(pending.take_line(), None);
+        assert_eq!(pending.take_all(), b"rest");
+        // A buffer emptied that way is searched from its start again.
+        pending.extend(b"a\nb");
+        assert_eq!(pending.take_text_line().as_deref(), Some("a"));
+        assert_eq!(pending.take_all(), b"b");
+    }
+
+    /// 24 MB with no line end, in chunks of 1 KB: 300 GB of searching when
+    /// each chunk started over, some 24 MB now.
+    #[test]
+    fn a_body_with_no_line_end_is_searched_once() {
+        let started = std::time::Instant::now();
+        let mut pending = LineBuffer::default();
+        for _ in 0..24 * 1024 {
+            pending.extend(&[b'x'; 1024]);
+            assert!(pending.take_line().is_none());
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     /// A server that answers the headers, writes `parts` with `gap` between
@@ -4809,7 +4897,7 @@ mod parallel_logging_tests {
                 method: "POST".to_string(),
                 url: url("/p"),
                 headers: vec![],
-                body: Some("{}".to_string()),
+                body: Some(OutgoingBody::Text("{}".to_string())),
                 timeout: None,
                 follow_redirects: true,
                 response: ResponseMode::Text,
@@ -5247,7 +5335,7 @@ mod per_call_timeout_tests {
 
 #[cfg(test)]
 mod ssrf_allowlist_tests {
-    use super::validate_url_for_ssrf_impl;
+    use super::{allowlist_names, validate_url_for_ssrf_impl};
 
     /// Tests share one process environment, so they must not run concurrently.
     fn with_allowlist<T>(value: Option<&str>, body: impl FnOnce() -> T) -> T {
@@ -5286,6 +5374,23 @@ mod ssrf_allowlist_tests {
                 "allowlisting one port exposed another"
             );
         });
+    }
+
+    /// What the resolver asks when it connects: the name is listed, whatever
+    /// the port, and never because of an address in the list.
+    #[test]
+    fn the_resolver_lets_through_the_names_listed_and_no_other() {
+        with_allowlist(Some("Billing.internal:8080, 127.0.0.1, [::1]:80"), || {
+            let named = |host: &str| allowlist_names(host, |_| true);
+            assert!(named("billing.internal"));
+            assert!(named("127.0.0.1"));
+            assert!(named("::1"));
+            assert!(!named("rebind.example"), "a name pointing at 127.0.0.1");
+            assert!(!named("evil-billing.internal"));
+            assert!(!named("billing.internal.example"));
+            assert!(!named("internal"));
+        });
+        with_allowlist(None, || assert!(!allowlist_names("localhost", |_| true)));
     }
 
     #[test]

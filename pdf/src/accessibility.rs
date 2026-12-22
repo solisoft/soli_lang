@@ -213,8 +213,7 @@ fn materialize(
 /// Add the tagging structure to an already-marked PDF, driven by the structure
 /// leaves the backend emitted.
 pub fn apply_tags(pdf: &[u8], lang: Option<&str>, leaves: &[StructLeaf]) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("tagging: could not parse the render: {e}")))?;
+    let mut doc = crate::graph::load(pdf, "tagging")?;
 
     let pages: Vec<ObjectId> = doc.page_iter().collect();
 

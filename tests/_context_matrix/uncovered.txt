@@ -1,0 +1,21 @@
+# Constructs of the language no case of the matrix uses, one per line:
+# `Construct — why no case can use it`. tests/context_matrix_test.rs fails
+# on a construct missing from the corpus and from this list, and on a line
+# here whose construct a case now uses.
+
+ExprKind::Throw — no syntax builds it: the parser makes `throw` a statement (StmtKind::Throw, covered); only the class-constant rewrite names the expression form
+ExprKind::CommandSubstitution — runs a shell command: its output depends on the machine
+ExprKind::SdqlBlock — sends a query to SoliDB: the matrix runs without a database
+StmtKind::Import — needs a second file to import from; every context of the matrix is one file
+StmtKind::Export — needs a second file to import it; every context of the matrix is one file
+keyword::import — see StmtKind::Import
+keyword::export — see StmtKind::Export
+keyword::from — part of `import … from`, see StmtKind::Import
+keyword::as — part of `import … as`, see StmtKind::Import
+TemplateNode::Yield — a layout's tag: the matrix's views are pages, and the layout every served page goes through (view_app) uses it
+TemplateNode::ContentFor — fills a slot only a layout's `yield "name"` prints, see TemplateNode::Yield
+TemplateNode::FormWith — needs a model record to build its form
+TemplateNode::Component — needs a component class and its view in the app
+TemplateNode::Partial — `render "name"` needs a partial file next to the view
+ExprKind::Block — bug #1331: `{ let a = 1 … a + 5 }` is worth its first statement; the card holds the case to add
+ExprKind::HashComprehension — bug #1332: the key is not evaluated; the card holds the case to add

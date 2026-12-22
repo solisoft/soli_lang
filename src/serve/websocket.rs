@@ -89,25 +89,159 @@ pub struct PresenceDiff {
     pub leaves: HashMap<String, UserPresencePayload>,
 }
 
-/// A WebSocket connection with its sender.
+/// The queue a socket's writer task drains.
+pub type WsSender = Arc<tokio::sync::mpsc::Sender<Result<Message, tungstenite::Error>>>;
+
+/// How many messages, and how many bytes of them, may wait behind a full queue
+/// before the connection is given up. Room for a burst a client that reads
+/// absorbs in a moment; a bound on what one that does not read can cost.
+const BACKLOG_MESSAGES: usize = 1024;
+const BACKLOG_BYTES: usize = 8 * 1024 * 1024;
+
+/// What waits for room in a connection's queue, in the order it was sent.
+#[derive(Default)]
+struct Backlog {
+    waiting: std::collections::VecDeque<Message>,
+    bytes: usize,
+    /// A task is moving `waiting` into the queue. While it does, every message
+    /// goes through `waiting`: one sent straight to the queue would overtake.
+    draining: bool,
+}
+
+/// The way out to one client. Sending never waits for it.
+///
+/// A message goes into the queue its writer task drains, or, when that is
+/// full, into a bounded backlog behind it. A client that takes nothing for
+/// `SOLI_WS_SLOW_CLIENT_SECS`, or lets the backlog fill up, is cut off
+/// ([`Outbox::cut_off`]) rather than skipped: it would otherwise go on with a
+/// hole in its stream and no way to know, where a closed socket reconnects and
+/// starts from a fresh state.
+#[derive(Clone)]
+pub struct Outbox {
+    sender: WsSender,
+    backlog: Arc<std::sync::Mutex<Backlog>>,
+    cut: Arc<tokio::sync::Notify>,
+}
+
+impl Outbox {
+    fn new(sender: WsSender) -> Self {
+        Self {
+            sender,
+            backlog: Arc::default(),
+            cut: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    fn backlog(&self) -> std::sync::MutexGuard<'_, Backlog> {
+        self.backlog.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Send `message`, after everything sent before it. Runs in the server's
+    /// tokio runtime: a full queue is waited for by a task.
+    pub(super) fn send(&self, message: Message) {
+        use tokio::sync::mpsc::error::TrySendError;
+        let mut backlog = self.backlog();
+        let message = if backlog.draining {
+            message
+        } else {
+            match self.sender.try_send(Ok(message)) {
+                Err(TrySendError::Full(Ok(message))) => message,
+                // Taken, or the connection is closed.
+                _ => return,
+            }
+        };
+        let bytes = backlog.bytes.saturating_add(message.len());
+        // One message always fits, whatever its size.
+        let full = backlog.waiting.len() >= BACKLOG_MESSAGES
+            || (bytes > BACKLOG_BYTES && !backlog.waiting.is_empty());
+        if full {
+            backlog.waiting.clear();
+            backlog.bytes = 0;
+            self.cut.notify_one();
+            return;
+        }
+        backlog.bytes = bytes;
+        backlog.waiting.push_back(message);
+        if !backlog.draining {
+            backlog.draining = true;
+            tokio::spawn(self.clone().drain());
+        }
+    }
+
+    /// Move the backlog into the queue as room comes, until it is empty, the
+    /// connection is closed, or no room came for too long.
+    async fn drain(self) {
+        let patience =
+            std::time::Duration::from_secs(crate::serve::server_constants::ws_slow_client_secs());
+        loop {
+            let message = {
+                let mut backlog = self.backlog();
+                match backlog.waiting.pop_front() {
+                    Some(message) => {
+                        backlog.bytes = backlog.bytes.saturating_sub(message.len());
+                        message
+                    }
+                    None => {
+                        backlog.draining = false;
+                        return;
+                    }
+                }
+            };
+            match tokio::time::timeout(patience, self.sender.send(Ok(message))).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_closed)) => break,
+                Err(_no_room) => {
+                    self.cut.notify_one();
+                    break;
+                }
+            }
+        }
+        // The connection is over: `draining` stays set, so that nothing sent
+        // to it from here on starts another wait.
+        let mut backlog = self.backlog();
+        backlog.waiting.clear();
+        backlog.bytes = 0;
+    }
+
+    /// Send `message` if there is room for it now. False when there is not,
+    /// and the message is dropped.
+    fn offer(&self, message: Message) -> bool {
+        let backlog = self.backlog();
+        !backlog.draining
+            && !matches!(
+                self.sender.try_send(Ok(message)),
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_))
+            )
+    }
+
+    fn has_room(&self) -> bool {
+        !self.backlog().draining && self.sender.capacity() > 0
+    }
+
+    /// Returns once this client has been given up as not reading. The task
+    /// that owns the socket then closes it.
+    pub async fn cut_off(&self) {
+        self.cut.notified().await;
+    }
+}
+
+/// A WebSocket connection with its way out.
 #[derive(Clone)]
 pub struct WebSocketConnection {
     /// Unique identifier for this connection
     pub id: Uuid,
-    /// Channel sender for sending messages to this client
-    pub sender: Arc<tokio::sync::mpsc::Sender<Result<Message, tungstenite::Error>>>,
+    /// Where messages for this client go
+    pub outbox: Outbox,
     /// Channels this connection is subscribed to
     pub channels: Vec<String>,
 }
 
 impl WebSocketConnection {
     /// Create a new WebSocket connection.
-    pub fn new(
-        sender: Arc<tokio::sync::mpsc::Sender<Result<Message, tungstenite::Error>>>,
-    ) -> Self {
+    pub fn new(sender: WsSender) -> Self {
         Self {
             id: Uuid::new_v4(),
-            sender,
+            outbox: Outbox::new(sender),
             channels: Vec::new(),
         }
     }
@@ -430,82 +564,79 @@ impl WebSocketRegistry {
         }
     }
 
-    // NOTE on locking discipline for the send paths below: each
-    // per-connection `sender` is a *bounded* mpsc channel, so `send().await`
-    // can park until the peer's writer task drains a slot. Holding the
-    // `connections` mutex across that await would let one slow/stalled
-    // client block every other WS operation (joins, presence, other
-    // broadcasts). All senders are therefore cloned out under the lock
-    // (cheap `Arc` bump) and the actual sends happen lock-free.
+    // NOTE on the send paths below: none of them waits for a client. A
+    // message is queued or set aside by `Outbox::send`, so one client that
+    // stopped reading holds up neither the others of its room nor the task
+    // that broadcasts. The outboxes are still cloned out (an `Arc` bump each)
+    // rather than used under the `connections` lock, which every join, leave
+    // and broadcast needs.
 
     /// Send a message to a specific connection.
     #[allow(clippy::result_large_err)]
     pub async fn send_to(&self, id: &Uuid, message: &str) -> Result<(), tungstenite::Error> {
-        let sender = {
-            let connections = self.connections.lock().await;
-            connections.get(id).map(|conn| conn.sender.clone())
-        };
-        if let Some(sender) = sender {
-            let msg = Message::text(message);
-            if let Err(_e) = sender.send(Ok(msg)).await {
+        if let Some(outbox) = self.outbox(id).await {
+            if outbox.sender.is_closed() {
                 return Err(tungstenite::Error::ConnectionClosed);
             }
+            outbox.send(Message::text(message));
         }
         Ok(())
     }
 
+    async fn outbox(&self, id: &Uuid) -> Option<Outbox> {
+        let connections = self.connections.lock().await;
+        connections.get(id).map(|conn| conn.outbox.clone())
+    }
+
     /// Broadcast a message to all connections.
     pub async fn broadcast_all(&self, message: &str) {
-        let senders: Vec<_> = {
+        let outboxes: Vec<_> = {
             let connections = self.connections.lock().await;
-            connections.values().map(|c| c.sender.clone()).collect()
+            connections.values().map(|c| c.outbox.clone()).collect()
         };
         let msg = Message::text(message);
-        for sender in senders {
-            let _ = sender.send(Ok(msg.clone())).await;
+        for outbox in outboxes {
+            outbox.send(msg.clone());
         }
     }
 
     /// Broadcast a message to all connections in a channel.
     pub async fn broadcast_to_channel(&self, channel: &str, message: &str) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let senders: Vec<_> = {
+        let outboxes: Vec<_> = {
             let connections = self.connections.lock().await;
             channel_ids
                 .iter()
-                .filter_map(|id| connections.get(id).map(|c| c.sender.clone()))
+                .filter_map(|id| connections.get(id).map(|c| c.outbox.clone()))
                 .collect()
         };
         let msg = Message::text(message);
-        for sender in senders {
-            let _ = sender.send(Ok(msg.clone())).await;
+        for outbox in outboxes {
+            outbox.send(msg.clone());
         }
     }
 
     /// Offer a presence diff to a channel: [`broadcast_to_channel`]
-    /// (Self::broadcast_to_channel) that never waits for a connection, and
-    /// remembers the ones that missed it. For the diffs that come from other
-    /// nodes, sent from tasks that must go on: a client that stopped reading
-    /// would otherwise hold them, and everything behind. A diff says what
+    /// (Self::broadcast_to_channel) that sets nothing aside for a connection
+    /// with a full queue, and remembers the ones that missed it. For the diffs
+    /// that come from other nodes, which can be made up for. A diff says what
     /// changed; a client that did not get one has a
     /// list that stays wrong, since nothing later repeats it. It is owed the
     /// channel's whole state, sent by [`settle_presence_owed`]
     /// (Self::settle_presence_owed) once it reads again.
     pub async fn offer_presence_diff(&self, channel: &str, message: &str) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let senders: Vec<_> = {
+        let outboxes: Vec<_> = {
             let connections = self.connections.lock().await;
             channel_ids
                 .iter()
-                .filter_map(|id| connections.get(id).map(|c| (*id, c.sender.clone())))
+                .filter_map(|id| connections.get(id).map(|c| (*id, c.outbox.clone())))
                 .collect()
         };
         let msg = Message::text(message);
         let mut missed = Vec::new();
-        for (id, sender) in senders {
-            if let Err(tokio::sync::mpsc::error::TrySendError::Full(_)) =
-                sender.try_send(Ok(msg.clone()))
-            {
+        for (id, outbox) in outboxes {
+            if !outbox.offer(msg.clone()) {
                 missed.push(id);
             }
         }
@@ -530,20 +661,20 @@ impl WebSocketRegistry {
         };
         let mut still = Vec::new();
         for (id, channel) in owed {
-            let sender = {
+            let outbox = {
                 let connections = self.connections.lock().await;
                 connections
                     .get(&id)
                     .filter(|c| c.channels.contains(&channel))
-                    .map(|c| c.sender.clone())
+                    .map(|c| c.outbox.clone())
             };
             // Gone, or no longer in the channel: nothing is owed.
-            let Some(sender) = sender else {
+            let Some(outbox) = outbox else {
                 continue;
             };
             // No room yet: nothing is built for a connection that would
             // not take it.
-            if sender.capacity() == 0 {
+            if !outbox.has_room() {
                 still.push((id, channel));
                 continue;
             }
@@ -551,7 +682,7 @@ impl WebSocketRegistry {
             // between would otherwise reach the client first, and this
             // older state would then take it away again — for good, nothing
             // being owed any more. (Both locks: a remote update takes only
-            // the second. `try_send` never waits, so holding them is safe.)
+            // the second. `offer` never waits, so holding them is safe.)
             let full = {
                 let room_presence = self.room_presence.lock().await;
                 let remote = self.remote_presence.lock().await;
@@ -560,10 +691,7 @@ impl WebSocketRegistry {
                     &remote,
                     &channel,
                 ));
-                matches!(
-                    sender.try_send(Ok(Message::text(state))),
-                    Err(tokio::sync::mpsc::error::TrySendError::Full(_))
-                )
+                !outbox.offer(Message::text(state))
             };
             if full {
                 still.push((id, channel));
@@ -576,16 +704,12 @@ impl WebSocketRegistry {
 
     /// Close a specific connection.
     pub async fn close(&self, id: &Uuid, reason: &str) {
-        let sender = {
-            let connections = self.connections.lock().await;
-            connections.get(id).map(|conn| conn.sender.clone())
-        };
-        if let Some(sender) = sender {
+        if let Some(outbox) = self.outbox(id).await {
             let close_frame = tungstenite::protocol::CloseFrame {
                 code: tungstenite::protocol::frame::coding::CloseCode::Normal,
                 reason: std::borrow::Cow::Owned(reason.to_string()),
             };
-            let _ = sender.send(Ok(Message::Close(Some(close_frame)))).await;
+            outbox.send(Message::Close(Some(close_frame)));
         }
     }
 
@@ -1037,20 +1161,19 @@ impl WebSocketRegistry {
     }
 
     /// Broadcast a message to all connections in a channel except one.
-    /// Same clone-then-send locking discipline as `broadcast_to_channel`.
     pub async fn broadcast_to_channel_except(&self, channel: &str, message: &str, except: &Uuid) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let senders: Vec<_> = {
+        let outboxes: Vec<_> = {
             let connections = self.connections.lock().await;
             channel_ids
                 .iter()
                 .filter(|id| *id != except)
-                .filter_map(|id| connections.get(id).map(|c| c.sender.clone()))
+                .filter_map(|id| connections.get(id).map(|c| c.outbox.clone()))
                 .collect()
         };
         let msg = Message::text(message);
-        for sender in senders {
-            let _ = sender.send(Ok(msg.clone())).await;
+        for outbox in outboxes {
+            outbox.send(msg.clone());
         }
     }
 
@@ -1411,13 +1534,18 @@ pub fn get_websocket_routes() -> Vec<WebSocketRoute> {
     WEBSOCKET_ROUTES.read(|routes| routes.clone())
 }
 
-/// Match a path against WebSocket routes.
-pub fn match_websocket_route(path: &str) -> Option<WebSocketRoute> {
+/// Match a path against WebSocket routes, with what its `:name` and `*name`
+/// segments captured. A route that is this very path wins over a pattern, as
+/// among HTTP routes; between patterns, the first declared does.
+pub fn match_websocket_route(path: &str) -> Option<(WebSocketRoute, HashMap<String, String>)> {
+    use crate::interpreter::builtins::server::match_path;
     WEBSOCKET_ROUTES.read(|routes| {
+        if let Some(route) = routes.iter().find(|route| route.path_pattern == path) {
+            return Some((route.clone(), HashMap::new()));
+        }
         routes
             .iter()
-            .find(|route| route.path_pattern == path)
-            .cloned()
+            .find_map(|route| Some((route.clone(), match_path(&route.path_pattern, path)?)))
     })
 }
 
@@ -1975,7 +2103,7 @@ mod tests {
 
     /// A connection whose client stopped reading has a full buffer. What
     /// the server offers a channel of its own accord does not wait for it,
-    /// and still reaches the others; a plain broadcast would never return.
+    /// and still reaches the others.
     #[tokio::test]
     async fn a_presence_diff_offered_does_not_wait_for_a_full_connection() {
         let registry = WebSocketRegistry::new();
@@ -2004,15 +2132,122 @@ mod tests {
             got += 1;
         }
         assert_eq!(got, 5, "the reading connection missed offers");
+    }
 
-        // The waiting kind, for contrast: it is held by the same connection.
-        let waits = registry.broadcast_to_channel("lobby", "one more");
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(200), waits)
-                .await
-                .is_err(),
-            "the full connection did not hold a plain broadcast"
-        );
+    /// Two members of "lobby": one nobody reads from, with room for one
+    /// message, and one with room for many.
+    async fn a_stuck_and_a_reading_member() -> (
+        WebSocketRegistry,
+        Outbox,
+        tokio::sync::mpsc::Receiver<Result<Message, tungstenite::Error>>,
+        tokio::sync::mpsc::Receiver<Result<Message, tungstenite::Error>>,
+    ) {
+        let registry = WebSocketRegistry::new();
+        let (tx_stuck, rx_stuck) = tokio::sync::mpsc::channel(1);
+        let (tx_ok, rx_ok) = tokio::sync::mpsc::channel(4096);
+        let stuck = WebSocketConnection::new(Arc::new(tx_stuck));
+        let reading = WebSocketConnection::new(Arc::new(tx_ok));
+        let (id_stuck, id_ok, outbox) = (stuck.id, reading.id, stuck.outbox.clone());
+        registry.register(stuck).await;
+        registry.register(reading).await;
+        registry.join_channel(&id_stuck, "lobby").await;
+        registry.join_channel(&id_ok, "lobby").await;
+        (registry, outbox, rx_stuck, rx_ok)
+    }
+
+    fn text(message: Option<Result<Message, tungstenite::Error>>) -> Option<String> {
+        message?.ok()?.into_text().ok().map(|t| t.to_string())
+    }
+
+    /// No kind of broadcast waits for a client that does not read, and that
+    /// client is cut off once it has taken nothing for long enough (#1382).
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_stops_reading_is_cut_off_and_holds_nobody_up() {
+        let (registry, outbox, _rx_stuck, mut rx_ok) = a_stuck_and_a_reading_member().await;
+        let started = tokio::time::Instant::now();
+        for n in 0..50 {
+            registry
+                .broadcast_to_channel("lobby", &format!("room {n}"))
+                .await;
+            registry.broadcast_all(&format!("all {n}")).await;
+            registry
+                .broadcast_to_channel_except("lobby", &format!("but {n}"), &Uuid::nil())
+                .await;
+        }
+        assert_eq!(started.elapsed(), std::time::Duration::ZERO);
+        for n in 0..50 {
+            for kind in ["room", "all", "but"] {
+                assert_eq!(text(rx_ok.try_recv().ok()), Some(format!("{kind} {n}")));
+            }
+        }
+        let patience =
+            std::time::Duration::from_secs(crate::serve::server_constants::ws_slow_client_secs());
+        let cut = tokio::time::timeout(patience * 2, outbox.cut_off()).await;
+        assert!(cut.is_ok(), "the client that does not read was kept");
+        assert!(started.elapsed() >= patience, "it was given no time");
+        assert!(outbox.backlog().waiting.is_empty());
+    }
+
+    /// A client that falls behind and catches up misses nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_client_gets_every_message_in_order() {
+        let (registry, outbox, mut rx, _rx_ok) = a_stuck_and_a_reading_member().await;
+        for n in 0..20 {
+            registry.broadcast_to_channel("lobby", &n.to_string()).await;
+        }
+        for n in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            assert_eq!(text(rx.recv().await), Some(n.to_string()));
+            // Sent while others wait: it goes behind them.
+            if n < 20 {
+                registry
+                    .broadcast_to_channel("lobby", &(n + 20).to_string())
+                    .await;
+            }
+        }
+        let cut = tokio::time::timeout(std::time::Duration::from_secs(60), outbox.cut_off());
+        assert!(cut.await.is_err(), "a client that reads was cut off");
+        assert!(outbox.has_room());
+    }
+
+    /// What a client that does not read may keep in memory is bounded, in
+    /// messages and in bytes: past it, it is cut off at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_full_backlog_cuts_the_client_off_at_once() {
+        let large = "x".repeat(BACKLOG_BYTES / 4);
+        for (message, sent) in [("small", BACKLOG_MESSAGES + 3), (large.as_str(), 7)] {
+            let (registry, outbox, _rx_stuck, _rx_ok) = a_stuck_and_a_reading_member().await;
+            for _ in 0..sent {
+                registry.broadcast_to_channel("lobby", message).await;
+                assert!(outbox.backlog().bytes <= BACKLOG_BYTES);
+            }
+            let now = std::time::Duration::from_millis(1);
+            let cut = tokio::time::timeout(now, outbox.cut_off()).await;
+            assert!(cut.is_ok(), "{sent} messages were set aside");
+        }
+    }
+
+    #[test]
+    fn a_websocket_route_matches_its_parameters() {
+        let id = crate::serve::tenant::register(std::env::temp_dir().join("ws-routes"));
+        crate::serve::tenant::scoped(id, || {
+            register_websocket_route("/ws/room/:room_id", "chat#room");
+            register_websocket_route("/ws/room/lobby", "chat#lobby");
+            let matched = |path: &str| {
+                match_websocket_route(path).map(|(route, params)| (route.handler_name, params))
+            };
+            let seven = HashMap::from([("room_id".to_string(), "7".to_string())]);
+            assert_eq!(
+                matched("/ws/room/7"),
+                Some(("chat#room".to_string(), seven))
+            );
+            assert_eq!(
+                matched("/ws/room/lobby"),
+                Some(("chat#lobby".to_string(), HashMap::new()))
+            );
+            assert_eq!(matched("/ws/room"), None);
+            assert_eq!(matched("/ws/room/7/more"), None);
+        });
     }
 
     /// A connection that missed a presence diff is sent the channel's whole

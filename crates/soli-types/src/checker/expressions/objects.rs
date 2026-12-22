@@ -191,10 +191,9 @@ impl TypeChecker {
         match &expr.without_parens().kind {
             ExprKind::Variable(name) => {
                 self.env.has_contract(name)
-                    && matches!(
-                        self.env.get(name).map(Type::strip_nullable),
-                        Some(Type::Array(_) | Type::Hash { .. })
-                    )
+                    && self.env.get(name).is_some_and(|ty| {
+                        matches!(Self::non_nil_shape(&ty), Type::Array(_) | Type::Hash { .. })
+                    })
             }
             ExprKind::Index { object, .. } => self.declared_collection(object),
             ExprKind::Binary {
@@ -214,10 +213,25 @@ impl TypeChecker {
                 };
                 class
                     .and_then(|c| c.find_field_with_owner(name))
-                    .is_some_and(|(f, _)| matches!(f.ty, Type::Array(_) | Type::Hash { .. }))
+                    .is_some_and(|(f, _)| {
+                        matches!(
+                            Self::non_nil_shape(&f.ty),
+                            Type::Array(_) | Type::Hash { .. }
+                        )
+                    })
             }
             _ => false,
         }
+    }
+
+    pub(crate) fn function_source(&self, value: &Expr) -> Option<String> {
+        let ExprKind::Variable(source) = &value.without_parens().kind else {
+            return None;
+        };
+        let key = self.env.function_origin(source);
+        self.function_arities
+            .contains_key(key)
+            .then(|| key.to_owned())
     }
 
     /// Check assignment expression.
@@ -227,12 +241,24 @@ impl TypeChecker {
         target: &Expr,
         value: &Expr,
     ) -> TypeResult<Type> {
+        // Validate nested literals before inference can widen mixed entries to Any.
+        if let ExprKind::Index { object, .. } = &target.kind {
+            if self.declared_collection(object) {
+                let slot = self.check_expr_slot(target)?;
+                self.check_entry(value, &slot)?;
+                return Ok(slot);
+            }
+        }
         let value_type = if let ExprKind::Variable(name) = &target.kind {
             self.fresh_array = None;
-            if let Some(expected) = self.env.get(name).filter(|_| !self.env.is_widenable(name)) {
+            if let Some(expected) = self
+                .env
+                .get(name)
+                .filter(|_| self.env.is_variable(name) && !self.env.is_widenable(name))
+            {
                 self.stored_as(value, &expected)?
             } else {
-                self.check_expr(value)?
+                self.inferred_binding(value)?
             }
         } else {
             self.check_expr(value)?
@@ -287,10 +313,19 @@ impl TypeChecker {
                     ref other => other.clone(),
                 };
                 let alias = self.collection_binding(value);
+                let origin = self.function_source(value);
                 self.env.define(name.clone(), defined_type);
+                if origin.is_some() {
+                    self.env.set_function_origin(name, origin);
+                }
                 self.env.set_collection_alias(name, alias);
                 self.note_constructed_class(name, Some(value));
                 return Ok(value_type);
+            }
+            if matches!(value_type, Type::Function { .. }) || self.env.function_origin(name) != name
+            {
+                let origin = self.function_source(value);
+                self.env.set_function_origin(name, origin);
             }
             self.note_constructed_class(name, Some(value));
             if self.env.is_widenable(name) {
@@ -308,17 +343,20 @@ impl TypeChecker {
             }
         }
 
-        // Writing a key into a hash. The value type of a hash literal is a
-        // snapshot of what that literal happened to hold, not a declaration:
-        // `let e = {"timeout": 10}` followed by `e["Authorization"] = "Bearer …"`
-        // is ordinary Soli — a hash is a heterogeneous bag at run time — and
-        // reading the snapshot as a constraint rejected it as
-        // "expected Int, found String".
-        if let ExprKind::Index { object, .. } = &target.kind {
-            if !self.declared_collection(object)
-                && matches!(self.check_expr(object)?, Type::Hash { .. })
-            {
-                return Ok(value_type);
+        // A literal's initial contents do not constrain later writes. An
+        // array still needs an integer index, and both keys must be checked
+        // as expressions even when there is no declared element type.
+        if let ExprKind::Index { object, index } = &target.kind {
+            match self.check_expr(object)? {
+                Type::Hash { .. } => {
+                    self.check_expr(index)?;
+                    return Ok(value_type);
+                }
+                Type::Array(_) => {
+                    self.check_expr_slot(target)?;
+                    return Ok(value_type);
+                }
+                _ => {}
             }
         }
 

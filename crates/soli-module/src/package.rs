@@ -189,21 +189,29 @@ impl Package {
     }
 }
 
+// JSON string escapes are valid in single-line TOML basic strings.
+// TOML also requires escaping DEL.
+fn quoted(value: &str) -> String {
+    serde_json::Value::String(value.to_owned())
+        .to_string()
+        .replace('\u{7f}', "\\u007f")
+}
+
 /// `name = …` for `[dependencies]`.
 fn dependency_line(name: &str, dep: &Dependency) -> String {
     match dep {
-        Dependency::Path(p) => format!("{name} = {{ path = \"{p}\" }}\n"),
-        Dependency::Version(v) => format!("{name} = \"{v}\"\n"),
+        Dependency::Path(p) => format!("{name} = {{ path = {} }}\n", quoted(p)),
+        Dependency::Version(v) => format!("{name} = {}\n", quoted(v)),
         Dependency::Git {
             url,
             tag,
             branch,
             rev,
         } => {
-            let mut parts = vec![format!("git = \"{url}\"")];
+            let mut parts = vec![format!("git = {}", quoted(url))];
             for (key, value) in [("tag", tag), ("branch", branch), ("rev", rev)] {
                 if let Some(value) = value {
-                    parts.push(format!("{key} = \"{value}\""));
+                    parts.push(format!("{key} = {}", quoted(value)));
                 }
             }
             format!("{name} = {{ {} }}\n", parts.join(", "))
@@ -217,7 +225,16 @@ fn dependency_line(name: &str, dep: &Dependency) -> String {
 /// the pin was silently ignored.
 fn strip_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
+    let mut escaped = false;
     for (at, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if quote == Some('"') && c == '\\' {
+            escaped = true;
+            continue;
+        }
         match (quote, c) {
             (None, '#') => return &line[..at],
             (None, '"' | '\'') => quote = Some(c),
@@ -232,12 +249,16 @@ fn strip_comment(line: &str) -> &str {
 fn parse_string_value(value: &str) -> Result<String, PackageError> {
     let value = value.trim();
 
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        Ok(value[1..value.len() - 1].to_string())
+    if value.starts_with(['"', '\'']) {
+        #[derive(serde::Deserialize)]
+        struct Quoted {
+            text: String,
+        }
+        toml::from_str::<Quoted>(&format!("text = {value}"))
+            .map(|field| field.text)
+            .map_err(|error| PackageError::ParseError(error.to_string()))
     } else {
-        // Unquoted value
+        // Preserve legacy unquoted package fields.
         Ok(value.to_string())
     }
 }
@@ -247,14 +268,12 @@ fn parse_dependency(value: &str) -> Result<Dependency, PackageError> {
     let value = value.trim();
 
     // Simple string: "path/to/dep"
-    if (value.starts_with('"') && value.ends_with('"'))
-        || (value.starts_with('\'') && value.ends_with('\''))
-    {
-        let path = &value[1..value.len() - 1];
+    if value.starts_with(['"', '\'']) {
+        let path = parse_string_value(value)?;
         if path.starts_with('.') || path.starts_with('/') || path.contains('/') {
-            return Ok(Dependency::Path(path.to_string()));
+            return Ok(Dependency::Path(path));
         } else {
-            return Ok(Dependency::Version(path.to_string()));
+            return Ok(Dependency::Version(path));
         }
     }
 
@@ -294,6 +313,16 @@ fn parse_dependency(value: &str) -> Result<Dependency, PackageError> {
 
 /// Parse comma-separated key=value pairs from an inline table, respecting quoted values.
 fn parse_inline_table_pairs(inner: &str) -> Result<HashMap<String, String>, PackageError> {
+    // Delegate escaped strings to TOML. Keep accepting legacy bare values.
+    if inner.contains('\\') {
+        #[derive(serde::Deserialize)]
+        struct Inline {
+            dep: HashMap<String, String>,
+        }
+        return toml::from_str::<Inline>(&format!("dep = {{ {inner} }}"))
+            .map(|table| table.dep)
+            .map_err(|e| PackageError::ParseError(e.to_string()));
+    }
     let mut pairs = HashMap::new();
     let mut remaining = inner;
 
@@ -417,16 +446,16 @@ impl Package {
         let mut out = String::new();
 
         out.push_str("[package]\n");
-        out.push_str(&format!("name = \"{}\"\n", self.name));
-        out.push_str(&format!("version = \"{}\"\n", self.version));
+        out.push_str(&format!("name = {}\n", quoted(&self.name)));
+        out.push_str(&format!("version = {}\n", quoted(&self.version)));
         if let Some(ref v) = self.soli_version {
-            out.push_str(&format!("soli_version = \"{}\"\n", v));
+            out.push_str(&format!("soli_version = {}\n", quoted(v)));
         }
         if let Some(ref desc) = self.description {
-            out.push_str(&format!("description = \"{}\"\n", desc));
+            out.push_str(&format!("description = {}\n", quoted(desc)));
         }
         if self.main != "app.sl" {
-            out.push_str(&format!("main = \"{}\"\n", self.main));
+            out.push_str(&format!("main = {}\n", quoted(&self.main)));
         }
 
         out
@@ -571,6 +600,22 @@ pub fn is_valid_version(v: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
 }
 
+/// Whether a package name, or the version a dependency asks for, may name a
+/// directory of the package cache and a segment of the registry's URLs.
+///
+/// Both come from a dependency's own `soli.toml` too: without this a package
+/// named `../../elsewhere` is extracted outside `~/.soli/packages`.
+pub fn is_safe_package_segment(segment: &str) -> bool {
+    const MAX_LEN: usize = 128;
+
+    !segment.is_empty()
+        && segment.len() <= MAX_LEN
+        && !segment.starts_with(['.', '-'])
+        && segment
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+}
+
 /// Compare two dotted version strings (e.g. "1.9.0", "1.10.0-rc1") numerically,
 /// component by component. Each component's leading digits are parsed as a
 /// number, so `1.10.0` correctly sorts *after* `1.9.0` (a plain string compare
@@ -641,6 +686,67 @@ pub fn enforce_min_soli_version(start_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_strings_follow_toml_rules() {
+        for quote in ["\"", "'", "\"unfinished"] {
+            assert!(Package::parse(&format!("[package]\nname = {quote}")).is_err());
+            assert!(Package::parse(&format!(
+                "[package]\nname = app\n[dependencies]\nx = {quote}"
+            ))
+            .is_err());
+        }
+        let package = Package::parse(
+            r#"[package]
+name = app
+description = "a \"quoted\" # title"
+[dependencies]
+x = "..\u002fshared"
+y = '../raw\path'
+"#,
+        )
+        .unwrap();
+        assert_eq!(package.description.as_deref(), Some("a \"quoted\" # title"));
+        assert_eq!(
+            package.dependencies["x"],
+            Dependency::Path("../shared".into())
+        );
+        assert_eq!(
+            package.dependencies["y"],
+            Dependency::Path(r"../raw\path".into())
+        );
+    }
+
+    #[test]
+    fn package_header_survives_serialization() {
+        let mut pkg = Package::parse("[package]\nname = app").unwrap();
+        pkg.description = Some("a \"quoted\" title\nline two".into());
+        pkg.main = r"app\main.sl".into();
+        let text = pkg.to_toml();
+        let parsed = Package::parse(&text).unwrap();
+        assert_eq!(parsed.description, pkg.description);
+        assert_eq!(parsed.main, pkg.main);
+    }
+
+    #[test]
+    fn dependency_strings_round_trip_through_toml_and_soli() {
+        let manifest = "[package]\nname = \"app\"\n";
+        let mut pkg = Package::parse(manifest).unwrap();
+        for path in [r#"../my "shared" #1, folder"#, r"../network\utils", "a\nb"] {
+            pkg.dependencies
+                .insert("utils".into(), Dependency::Path(path.into()));
+            let text = pkg.write_dependencies(manifest);
+            assert_eq!(
+                text.parse::<toml::Table>().unwrap()["dependencies"]["utils"]["path"].as_str(),
+                Some(path)
+            );
+            assert_eq!(
+                Package::parse(&text).unwrap().dependencies,
+                pkg.dependencies
+            );
+            assert_eq!(pkg.write_dependencies(&text), text);
+        }
+    }
 
     #[test]
     fn test_parse_simple_package() {

@@ -106,6 +106,9 @@ pub type GlobalNames = Rc<HashSet<String>>;
 /// helper, and in every view).
 pub(crate) const COMPILED_BY_NAME: &[&str] = &["next", "debug"];
 
+/// The function a view, partial or layout is compiled to.
+pub(crate) const TEMPLATE_FUNCTION: &str = "__template";
+
 /// The compiler: transforms AST into bytecode.
 pub struct Compiler {
     /// Emit `Op::CoverLine` markers: a coverage tracker was installed when
@@ -191,6 +194,11 @@ pub struct Compiler {
     /// inside a lambda nested in a `try` correctly sees an empty stack rather
     /// than the enclosing function's `finally`.
     pub try_stack: Vec<TryFrame>,
+    /// The captures (`false`) and component blocks (`true`) of a compiled
+    /// view open at the current emit point, outermost first. A `next`,
+    /// `break` or `return` that leaves some of them drops what they captured
+    /// (`emit_template_unwind`).
+    pub(super) template_open: Vec<bool>,
     /// First of three function-local slots for actions, error and failed flag.
     pub(super) defer_slot: Option<u16>,
     /// Globals this *program* declares, as opposed to ones that merely exist.
@@ -307,6 +315,8 @@ pub struct LoopContext {
     /// `try_stack.len()` on entry. Anything above this is a `try` the loop
     /// encloses, which `break`/`next` unwind on their way out.
     pub try_base: usize,
+    /// `template_open.len()` on entry, for the same purpose.
+    pub template_base: usize,
     /// Jumps emitted by `next`, patched to the loop's continue point.
     pub continue_patches: Vec<usize>,
     /// `locals.len()` at the point a `next` should unwind *to*.
@@ -346,6 +356,7 @@ impl Compiler {
             def_scope: None,
             stack_height: 0,
             defer_slot: None,
+            template_open: Vec::new(),
             try_stack: Vec::new(),
             program_globals: Rc::new(RefCell::new(HashSet::new())),
             program_variables: Rc::new(RefCell::new(HashSet::new())),
@@ -646,7 +657,7 @@ impl Compiler {
 
         let mut proto = compiler.proto;
         proto.upvalue_descriptors = compiler.upvalues;
-        check_jump_offsets(&proto)?;
+        check_operand_limits(&proto)?;
 
         // Run peephole optimization on all functions
         peephole_optimize_proto(&mut proto);
@@ -696,8 +707,7 @@ impl Compiler {
         for param in func.params.iter() {
             compiler.add_local(param.name.clone(), false);
         }
-        compiler.proto.arity = func.params.iter().filter(|p| !has_default(p)).count() as u8;
-        compiler.proto.defaults = func.params.iter().filter(|p| has_default(p)).count() as u8;
+        compiler.count_params(&func.params);
         compiler.proto.param_names = func.params.iter().map(|p| p.name.clone()).collect();
         compiler.proto.block_param = block_param_index(&func.params);
         compiler.proto.defaults_mask = defaults_mask(&func.params);
@@ -729,7 +739,7 @@ impl Compiler {
             proto.set_return_type(func.return_type.clone());
             proto.decl_span = func.span.unwrap_or_default();
         }
-        check_jump_offsets(&proto)?;
+        check_operand_limits(&proto)?;
 
         peephole_optimize_proto(&mut proto);
 
@@ -781,8 +791,8 @@ impl Compiler {
     }
 
     pub fn emit_constant(&mut self, constant: Constant, line: usize) {
-        let idx = self.proto.chunk.add_constant(constant);
-        self.emit(Op::Constant(idx), line);
+        let op = self.proto.chunk.literal_op(constant);
+        self.emit(op, line);
     }
 
     pub fn current_offset(&self) -> usize {
@@ -906,6 +916,11 @@ impl Compiler {
                     start,
                     end: u32::MAX,
                 });
+        }
+        // Every slot number is a `u16` operand, the next one's included
+        // (a comprehension's result, a `for` counter).
+        if self.locals.len() >= usize::from(u16::MAX) {
+            self.proto.chunk.exceeds("65535 local variables");
         }
         self.locals.push(Local {
             name,
@@ -1150,7 +1165,10 @@ impl Compiler {
                 return i as u16;
             }
         }
-        let idx = self.upvalues.len() as u16;
+        let Ok(idx) = u16::try_from(self.upvalues.len()) else {
+            self.proto.chunk.exceeds("65535 captured variables");
+            return 0;
+        };
         self.upvalues.push(UpvalueDescriptor { is_local, index });
         if self.debugger {
             self.proto.debug_names.capture_slots.push(name.into());
@@ -1214,8 +1232,7 @@ impl Compiler {
         for param in params {
             new_compiler.add_local(param.name.clone(), false);
         }
-        new_compiler.proto.arity = params.iter().filter(|p| !has_default(p)).count() as u8;
-        new_compiler.proto.defaults = params.iter().filter(|p| has_default(p)).count() as u8;
+        new_compiler.count_params(params);
         new_compiler.proto.param_names = params.iter().map(|p| p.name.clone()).collect();
         new_compiler.proto.block_param = block_param_index(params);
         new_compiler.proto.defaults_mask = defaults_mask(params);
@@ -1278,6 +1295,28 @@ impl Compiler {
             self.patch_jump(jump);
         }
         Ok(())
+    }
+
+    /// Record how many parameters are required and how many have a default. A
+    /// call passes 255 values at most, so a longer list is refused. Not a
+    /// view's: its parameters are the names it reads, however many, and the
+    /// renderer passes them all without a call instruction.
+    fn count_params(&mut self, params: &[Parameter]) {
+        if self.template_mode && self.proto.name == TEMPLATE_FUNCTION {
+            self.proto.arity = u8::try_from(params.len()).unwrap_or(u8::MAX);
+            return;
+        }
+        let optional = params.iter().filter(|p| has_default(p)).count();
+        match (
+            u8::try_from(params.len() - optional),
+            u8::try_from(optional),
+        ) {
+            (Ok(arity), Ok(defaults)) if params.len() <= usize::from(u8::MAX) => {
+                self.proto.arity = arity;
+                self.proto.defaults = defaults;
+            }
+            _ => self.proto.chunk.exceeds("255 parameters"),
+        }
     }
 
     /// Finish compiling the current function, returning the proto and restoring the enclosing compiler.
@@ -1356,6 +1395,7 @@ impl Compiler {
             locals_base: self.locals.len(),
             has_iterator,
             try_base: self.try_stack.len(),
+            template_base: self.template_open.len(),
             continue_patches: Vec::new(),
             // Overwritten by `for` once its loop variable is declared.
             continue_locals_base: self.locals.len(),
@@ -1386,10 +1426,12 @@ impl Compiler {
         let Some(ctx) = self.loop_context.as_ref() else {
             return false;
         };
-        let (base, try_base) = (ctx.continue_locals_base, ctx.try_base);
+        let (base, try_base, template_base) =
+            (ctx.continue_locals_base, ctx.try_base, ctx.template_base);
         if self.unwind_trys_to(try_base, line).is_err() {
             return false;
         }
+        self.emit_template_unwind(template_base, line);
 
         for idx in (base..self.locals.len()).rev() {
             if self.locals[idx].is_captured {
@@ -1435,6 +1477,7 @@ impl Compiler {
         if self.emit_return_finallys(line).is_err() {
             return false;
         }
+        self.emit_template_unwind(0, line);
         self.emit(Op::Return, line);
         true
     }
@@ -1477,8 +1520,29 @@ impl Compiler {
         if self.emit_return_finallys(line).is_err() {
             return false;
         }
+        self.emit_template_unwind(0, line);
         self.emit(Op::Return, line);
         true
+    }
+
+    /// Leave the captures and component blocks a jump goes past, down to
+    /// `base` of them. `template_open` stays: the code after the jump is still
+    /// inside them. Without it a `next` in a component block left the page in
+    /// hand on the captures stack, and what had been rendered so far was lost.
+    pub(super) fn emit_template_unwind(&mut self, base: usize, line: usize) {
+        let left = &self.template_open[base.min(self.template_open.len())..];
+        if left.is_empty() {
+            return;
+        }
+        let slots = left.iter().filter(|component| **component).count();
+        let captures = left.len() - slots;
+        // The parser nests 64 blocks at most.
+        match (u16::try_from(captures), u16::try_from(slots)) {
+            (Ok(captures), Ok(slots)) => {
+                self.emit(Op::TemplateUnwind(captures, slots), line);
+            }
+            _ => self.proto.chunk.exceeds("65535 nested blocks"),
+        }
     }
 
     /// The value of a `return` that gives none: `nil`, but in a constructor
@@ -1571,11 +1635,12 @@ impl Compiler {
         let Some(ctx) = self.loop_context.as_ref() else {
             return false;
         };
-        let (locals_base, has_iterator, try_base) =
-            (ctx.locals_base, ctx.has_iterator, ctx.try_base);
+        let (locals_base, has_iterator) = (ctx.locals_base, ctx.has_iterator);
+        let (try_base, template_base) = (ctx.try_base, ctx.template_base);
         if self.unwind_trys_to(try_base, line).is_err() {
             return false;
         }
+        self.emit_template_unwind(template_base, line);
 
         for idx in (locals_base..self.locals.len()).rev() {
             if self.locals[idx].is_captured {
@@ -1617,30 +1682,37 @@ pub enum VariableAccess {
     Global(String),
 }
 
-/// Refuse `proto`, or a function nested in it, when one of its jump, loop or
-/// handler offsets did not fit its operand (`Chunk::offset_overflow`): a body
-/// of more than [`super::chunk::MAX_JUMP_OFFSET`] instructions. The error
-/// hands the code to the tree-walker, as any compile error does; bytecode
-/// with a truncated offset would jump to the wrong instruction. Runs before
+/// Refuse `proto`, or a function nested in it, when a number the bytecode
+/// needs does not fit its operand: a jump, loop or handler offset
+/// (`Chunk::offset_overflow`, a body of more than
+/// [`super::chunk::MAX_JUMP_OFFSET`] instructions), or the index of a
+/// constant, a local or a parameter (`Chunk::limit_exceeded`). A truncated
+/// one would jump to the wrong instruction or read another value. Runs before
 /// the peephole, whose fused offsets assume the originals fit.
-fn check_jump_offsets(proto: &FunctionProto) -> CompileResult<()> {
+fn check_operand_limits(proto: &FunctionProto) -> CompileResult<()> {
+    let name = if proto.name.is_empty() {
+        "the script"
+    } else {
+        proto.name.as_str()
+    };
+    if let Some(what) = proto.chunk.limit_exceeded {
+        return Err(CompileError::new(
+            format!("`{name}` is too big to compile: it has more than {what}"),
+            proto.decl_span,
+        ));
+    }
     if proto.chunk.offset_overflow {
-        let name = if proto.name.is_empty() {
-            "the script"
-        } else {
-            proto.name.as_str()
-        };
         return Err(CompileError::new(
             format!(
                 "`{name}` is too long for the VM: a jump spans more than {} instructions",
                 super::chunk::MAX_JUMP_OFFSET
             ),
-            Span::default(),
+            proto.decl_span,
         ));
     }
     for constant in &proto.chunk.constants {
         if let Constant::Function(nested) = constant {
-            check_jump_offsets(nested)?;
+            check_operand_limits(nested)?;
         }
     }
     Ok(())
@@ -1649,6 +1721,7 @@ fn check_jump_offsets(proto: &FunctionProto) -> CompileResult<()> {
 /// Peephole optimization: scan bytecode for common patterns and replace with super-instructions.
 /// This runs after compilation on a FunctionProto (recursively for nested functions).
 fn peephole_optimize_proto(proto: &mut FunctionProto) {
+    proto.chunk.finish();
     // First, optimize nested function protos in the constant pool
     for constant in &mut proto.chunk.constants {
         if let Constant::Function(func_arc) = constant {
@@ -1711,7 +1784,7 @@ fn stack_effect(op: Op) -> i32 {
     use Op::*;
     match op {
         // Constants / literals push one value.
-        Constant(_) | Null | True | False | Symbol(_) => 1,
+        Constant(_) | ConstantWide(_) | Null | True | False | Symbol(_) => 1,
         PushNulls(n) => n as i32,
         Dup => 1,
         Nip => -1,
@@ -1805,6 +1878,8 @@ fn stack_effect(op: Op) -> i32 {
         TemplatePartial => -1,
         TemplateContentFor => -1,
         TemplateYield | TemplateYieldNamed => 0,
+        TemplateSlotsStart | TemplateSlotsEnd => 1,
+        TemplateUnwind(..) => 0,
         // Peephole super-instructions, and the `Hash*Const` family, which the
         // compiler emits itself (`h["k"]`, `h["k"] = v`, `h.get("k")`,
         // `h.set("k", v)`) so the gate reads those values.
@@ -4344,6 +4419,7 @@ mod stack_effect_tests {
     fn height_after(code: &[Op]) -> usize {
         let mut proto = FunctionProto::new(String::new());
         proto.chunk.constants = constants();
+        proto.chunk.wide_constants = constants();
         for op in code {
             proto.chunk.emit(*op, 1);
         }
@@ -4392,6 +4468,7 @@ mod stack_effect_tests {
             (&[], Constant(INT)),
             // The fast tier declines a string constant; the general arm runs.
             (&[], Constant(STR)),
+            (&[], ConstantWide(0)),
             (&[], Null),
             (&[], True),
             (&[], False),
@@ -4566,6 +4643,12 @@ mod stack_effect_tests {
             (&[GetLocal(KEYS)], TemplateIter),
             (&[], TemplateCaptureStart),
             (&[TemplateCaptureStart, Pop], TemplateCaptureEnd),
+            (&[], TemplateSlotsStart),
+            (&[TemplateSlotsStart, Pop], TemplateSlotsEnd),
+            (
+                &[TemplateSlotsStart, Pop, TemplateCaptureStart, Pop],
+                TemplateUnwind(1, 1),
+            ),
         ];
 
         let mut wrong = Vec::new();

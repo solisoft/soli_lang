@@ -225,7 +225,7 @@ pub fn tick() -> Result<usize, String> {
         // would otherwise overlap the next, on another worker or process,
         // and the older one could write its result over the newer.
         job.concurrency_key = Some(format!("cron:{name}"));
-        if fire_slot(name, next_run_at, patch, job)? {
+        if fire_slot(name, next_run_at, &row, patch, job)? {
             fired += 1;
         }
     }
@@ -239,10 +239,25 @@ pub fn tick() -> Result<usize, String> {
     Ok(fired)
 }
 
+// The job payload comes from the poll snapshot. A fresh revision may
+// still have the same timestamp after a disable or a handler change.
+fn same_active_slot(
+    listed: &serde_json::Value,
+    current: &serde_json::Value,
+    expected: &str,
+) -> bool {
+    current.get("enabled").and_then(|v| v.as_bool()) != Some(false)
+        && current.get("next_run_at").and_then(|v| v.as_str()) == Some(expected)
+        && listed
+            .get("_rev")
+            .is_none_or(|rev| current.get("_rev") == Some(rev))
+}
+
 /// Persist one job per occurrence, even if a worker retries after a crash.
 fn fire_slot(
     name: &str,
     expected_next_run_at: &str,
+    listed: &serde_json::Value,
     patch: serde_json::Value,
     mut job: JobDoc,
 ) -> Result<bool, String> {
@@ -256,10 +271,7 @@ fn fire_slot(
     };
     // Re-check under the read we are about to CAS on: if the position already
     // moved, someone else fired this slot.
-    if current.get("next_run_at").and_then(|v| v.as_str()) != Some(expected_next_run_at) {
-        return Ok(false);
-    }
-    if current.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+    if !same_active_slot(listed, &current, expected_next_run_at) {
         return Ok(false);
     }
     // SoliDB's HTTP CAS covers a single document. Insert first with a
@@ -315,6 +327,19 @@ fn parse_iso(value: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_or_disabled_solidb_cron_is_not_claimed() {
+        let row = serde_json::json!({"next_run_at":"due", "_rev":"first", "enabled":true});
+        assert!(same_active_slot(&row, &row, "due"));
+        let mut current = row.clone();
+        current["enabled"] = false.into();
+        assert!(!same_active_slot(&row, &current, "due"));
+        current["enabled"] = true.into();
+        current["_rev"] = "changed".into();
+        assert!(!same_active_slot(&row, &current, "due"));
+        assert!(!same_active_slot(&row, &row, "next"));
+    }
 
     #[test]
     fn six_field_expressions_are_accepted() {

@@ -17,18 +17,20 @@ thiserror = "2"
 # serialization. html pulls heavy deps we don't need, so it stays off.
 #
 # Vendored (vendor/printpdf): a byte-for-byte copy of printpdf 0.9.1 with its
-# internal lopdf pin bumped 0.39 -> 0.43 to fix RUSTSEC-2026-0187. Upstream
+# internal lopdf pin bumped 0.39 -> 0.48 to fix RUSTSEC-2026-0187. Upstream
 # 0.9.1 (and master) pin lopdf ^0.39, so a crates.io dep can't be patched
 # across the caret. Drop the vendor dir and restore `version = "0.9"` once
 # upstream printpdf ships a release on lopdf >= 0.42. See vendor/printpdf/Cargo.toml.
 printpdf = { path = "vendor/printpdf", default-features = false, features = ["text_layout", "images"] }
-lopdf = "0.43"
+lopdf = "0.48"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 flate2 = "1"
+# LZW, only to measure a stream before lopdf inflates it; the version lopdf uses.
+weezl = "0.2"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
-# Floor 0.3.51: lopdf 0.43 uses time's FormatItem::StringLiteral (added in 0.3.5x),
+# Floor 0.3.51: lopdf uses time's FormatItem::StringLiteral (added in 0.3.5x),
 # so consumers must resolve a recent enough time.
 time = { version = "0.3.51", features = ["formatting", "macros"] }
 # `SystemTime` that also works on wasm32, where std's panics.

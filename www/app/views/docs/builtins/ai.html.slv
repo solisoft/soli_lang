@@ -199,6 +199,10 @@ top5 = rerank("hnsw index tuning", rows, { "field": "content", "limit": 5 })</co
                         <td class="py-3 px-4"><code class="text-amber-300">SOLI_LLM_MAX_TOKENS</code></td>
                         <td class="py-3 px-4 text-gray-400">optional (only sent when set)</td>
                     </tr>
+                    <tr>
+                        <td class="py-3 px-4"><code class="text-amber-300">SOLI_LLM_TIMEOUT_SECS</code></td>
+                        <td class="py-3 px-4 text-gray-400"><code>600</code> &mdash; wait for the answer, or between two chunks of a streamed one</td>
+                    </tr>
                 </tbody>
             </table>
         </div>

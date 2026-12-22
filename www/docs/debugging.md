@@ -255,6 +255,19 @@ is, those endpoints 404 and error pages carry no REPL token. The inbox *clear*
 and *replay* POSTs also require a same-origin `Origin`/`Referer`, and the jobs
 dashboard is credential-free only from a loopback peer with a local `Host`.
 
+**Behind a proxy or a tunnel.** Through one running on your machine, every visitor
+arrives from loopback, and many proxies rewrite `Host` to `127.0.0.1`. So a request
+whose `X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP` or `Forwarded` names any
+address but a loopback one is a remote visitor: no REPL token on its error pages,
+404 on the dev endpoints, credentials on the operator pages. Your own browser
+through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
+
+> **Warning.** nginx's bare `proxy_pass` adds none of these headers, so its
+> visitors cannot be told from you, and the REPL runs code on your machine. Before
+> you publish a `--dev` server, make the proxy send
+> `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` — or publish one
+> started without `--dev`.
+
 ## Developer console
 
 Run `SOLI_METRICS=1 soli serve . --dev` and open `/__soli/overview` from the Development sidebar. These sixteen pages require the dev diagnostics peer and Host checks. The operations overview stays at `/__soli/`. Use a trusted checkout and keep the dev server off public proxies.

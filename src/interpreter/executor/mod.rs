@@ -687,6 +687,7 @@ impl Interpreter {
             Some(globals) => {
                 let mut vm = crate::vm::Vm::new();
                 vm.globals = (*globals).clone().into();
+                let _nested = crate::vm::ambient::nest(&mut vm);
                 run(&mut vm)
             }
             None => crate::vm::ambient::with_vm(run),

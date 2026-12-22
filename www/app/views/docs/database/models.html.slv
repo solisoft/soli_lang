@@ -932,7 +932,7 @@ User.create({
     </div>
 
     <p class="text-gray-400 mb-4">
-        Filtering applies to every mass-assign path: <code>Model.create(hash)</code>, <code>Model.update(id, hash)</code>, <code>instance.update(hash)</code>, <code>instance.save(hash)</code>. Non-permitted keys are dropped <strong>before</strong> validation runs and <strong>before</strong> the document is written, so they cannot be probed via validation errors either.
+        Filtering applies to every mass-assign path: <code>Model.create(hash)</code>, <code>Model.update(id, hash)</code>, <code>instance.update(hash)</code>, <code>instance.save(hash)</code>, and <code>owner.relation.create(hash)</code>. Non-permitted keys are dropped <strong>before</strong> validation runs and <strong>before</strong> the document is written, so they cannot be probed via validation errors either.
     </p>
 
     <div class="my-6 p-4 rounded-lg bg-rose-500/10 border border-rose-500/20 mb-6">
@@ -1369,10 +1369,10 @@ end</code></pre>
     </div>
 
     <p class="text-gray-400 mb-6">
-        Every URL ends in an extension, so a CDN such as Cloudflare, which decides what to cache by extension, caches the original and each variant. Without <code>fmt</code> it is the stored file&rsquo;s (<code>photo.jpg</code> for a JPEG); with one, the requested format (<code>photo.webp</code>). <code>attach_&lt;field&gt;</code> records the content type next to the blob id for this &mdash; <code>&lt;field&gt;_content_type</code>, or a <code>{blob_id: type}</code> hash in <code>&lt;field&gt;_content_types</code> for <code>multiple: true</code>, whose URLs read <code>/contacts/42/photos/&lt;blob_id&gt;.jpg</code>. A record attached before this, a type with no settled extension, or a SQL <code>table "&hellip;"</code> model without that column gets no extension (add a <code>photo_content_type</code> column to have one).
+        Every URL ends in an extension, so a CDN such as Cloudflare, which decides what to cache by extension, can cache each variant (see <em>Caching</em> below). Without <code>fmt</code> it is the stored file&rsquo;s (<code>photo.jpg</code> for a JPEG); with one, the requested format (<code>photo.webp</code>). <code>attach_&lt;field&gt;</code> records the content type next to the blob id for this &mdash; <code>&lt;field&gt;_content_type</code>, or a <code>{blob_id: type}</code> hash in <code>&lt;field&gt;_content_types</code> for <code>multiple: true</code>, whose URLs read <code>/contacts/42/photos/&lt;blob_id&gt;.jpg</code>. A record attached before this, a type with no settled extension, or a SQL <code>table "&hellip;"</code> model without that column gets no extension (add a <code>photo_content_type</code> column to have one).
     </p>
     <p class="text-gray-400 mb-6">
-        The route answers <code>/photo.webp</code> exactly as it answers <code>/photo?fmt=webp</code>, and the extension-less URLs keep working. The extension wins over a <code>fmt</code> in the query; one naming the stored format re-encodes nothing (<code>photo.jpg</code> of a JPEG is the stored bytes); one an image cannot be encoded to is a <code>404</code>; a file that is not an image ignores it.
+        The route answers <code>/photo.webp</code> exactly as it answers <code>/photo?fmt=webp</code>, and the extension-less URLs keep working. The extension wins over a <code>fmt</code> in the query; one naming the stored format re-encodes nothing (<code>photo.jpg</code> of a JPEG is the stored bytes); one an image cannot be encoded to is a <code>404</code>; a file that is not an image ignores it, and so does an SVG, which always downloads as stored.
 </p>
 
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
@@ -1425,7 +1425,7 @@ contact.photo_url({ "w": 200, "h": 200, "fit": "cover" })
 
     <div class="my-6 p-4 rounded-lg bg-amber-500/10 border border-amber-500/20 mb-8">
         <p class="text-amber-200/80 text-sm">
-            <strong>Caching.</strong> Each unique combination of params is a different URL — browsers and CDNs cache them as separate entries. The cache buster (<code>?v=&lt;blob_id&gt;</code>) keeps single-mode URLs unique per blob, so replacing the photo invalidates every transformed variant at once. Transformed responses are served with <code>Cache-Control: public, max-age=86400</code>; the raw passthrough uses <code>private, max-age=300</code>.
+            <strong>Caching.</strong> Each unique combination of params is a different URL — caches keep them as separate entries. The cache buster (<code>?v=&lt;blob_id&gt;</code>) keeps single-mode URLs unique per blob, so replacing the photo invalidates every transformed variant at once. A transformed image answers <code>Cache-Control: private, max-age=86400</code>: the browser keeps it a day, a CDN does not, since the route may sit behind an auth middleware the CDN knows nothing of. When every attachment of the app is public, <code>SOLI_ATTACHMENTS_PUBLIC_CACHE=1</code> makes it <code>public</code>. The file as stored is always <code>private, max-age=300</code>, and an encrypted attachment is never <code>public</code>.
         </p>
     </div>
 
@@ -1517,8 +1517,40 @@ end</code></pre>
     </div>
 
     <div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 mb-12">
-        <p class="text-sm text-amber-200"><strong>Encrypted columns can't be queried by value.</strong> AES-GCM uses a random nonce, so the same plaintext encrypts differently each time &mdash; <code>where("ssn = @s", ...)</code> will never match. Encrypt only fields you store and read, not ones you filter on. Legacy plaintext written before <code>encrypts</code> was added is returned as-is; low-level/transaction writes that bypass <code>create</code>/<code>save</code> aren't auto-encrypted (use <code>Crypto.encrypt</code> there). The same <code>Crypto.encrypt</code> / <code>Crypto.decrypt</code> builtins are available standalone. On a column-aware model, each <code>encrypts</code> field must be a string/text column; boot fails if it is missing or not text. Files take <code>"encrypted": true</code> on <code>uploader</code> / <code>has_*_attached</code> instead &mdash; see <a href="#encrypted-attachments" class="text-amber-300 underline">Encrypted attachments</a>.</p>
+        <p class="text-sm text-amber-200"><strong>Encrypted columns can't be queried by value.</strong> AES-GCM uses a random nonce, so the same plaintext encrypts differently each time &mdash; <code>where("ssn = @s", ...)</code> will never match. Encrypt only fields you store and read, not ones you filter on. Legacy plaintext written before <code>encrypts</code> was added is returned as-is; <code>update_all</code> encrypts as <code>save</code> does. A write that does not go through a model (<code>db.query</code>, <code>@sdbql{}</code>, a transaction handle&rsquo;s <code>tx.create</code>) is not encrypted: use <code>Crypto.encrypt_field(value, "users.ssn")</code> there, and <code>Crypto.decrypt_field</code> to read a stored value. On a column-aware model, each <code>encrypts</code> field must be a string/text column; boot fails if it is missing or not text. Files take <code>"encrypted": true</code> on <code>uploader</code> / <code>has_*_attached</code> instead &mdash; see <a href="#encrypted-attachments" class="text-amber-300 underline">Encrypted attachments</a>.</p>
     </div>
+
+    <h3 id="encrypts-bound" class="text-xl font-semibold text-white mb-4">A value opens only in its own field</h3>
+    <p class="text-gray-400 mb-4">From the version after 3.7.5, a stored value starts with <code>soli2:</code> and is sealed for its table and its field (<code>users.ssn</code>). Copied in the database to another field or another table, it does not decrypt: the record then holds the stored text. Copied to another <em>row</em> of the same field, it still does.</p>
+    <ul class="list-disc list-inside text-gray-400 space-y-2 mb-4">
+        <li><strong class="text-white">Older values</strong> are still read, wherever they are, and are written in the new form the next time the field is. To convert them all, use the script below.</li>
+        <li><strong class="text-white">An older Soli</strong> cannot read the new form. Upgrade every server that shares the database before one of them writes, and expect to lose the fields written since if you go back. A <code>VARCHAR(n)</code> column needs room for six more characters.</li>
+        <li><strong class="text-white">Renaming</strong> the field, the model or its table changes the name. Keep the one the values were written for with <code>bound_as</code>:</li>
+    </ul>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+            <pre><code class="language-soli text-sm">class User &lt; Model
+  encrypts(:tax_number, { "bound_as": "users.ssn" })
+end</code></pre>
+        </div>
+    </div>
+
+    <h3 id="encrypts-stored-in-clear" class="text-xl font-semibold text-white mb-4">Values already stored in clear, or by an older version</h3>
+    <p class="text-gray-400 mb-4">Values written before <code>encrypts</code> was declared, or by <code>update_all</code> in 3.7.5 and earlier, stay in clear until the field is written again. A plain <code>save</code> writes only what changed: name the field, <code>save({ "ssn": &hellip; })</code>, to have it written, and so encrypted, as it is. The same run gives older encrypted values the new form. Check the key first: with a wrong one, a value that cannot be decrypted is loaded as it is stored, and the save would encrypt it a second time.</p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+        <div class="p-4 overflow-x-auto">
+            <pre><code class="language-soli text-sm">unreadable = 0
+User.find_each { |user|
+  unreadable += 1 if user.ssn.present? &amp;&amp; Regex.matches("^(soli2:.*|[A-Za-z0-9+/]{38,}={0,2})$", user.ssn)
+}
+throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
+
+User.find_each { |user|
+  print("not saved", user.id, user._errors) unless user.ssn.nil? || user.save({ "ssn": user.ssn })
+}</code></pre>
+        </div>
+    </div>
+    <p class="text-gray-400 mb-12">The first pass counts the values that still look encrypted once loaded, and stops there if any does. If the field may hold such text itself (a long token without spaces or dashes), compare a few records by eye instead. On a model with <code>attr_accessible</code>, the field must be in the list for the time of the run: <code>save</code> ignores the others. Each save runs the validations and callbacks of the model, and moves <code>_updated_at</code>. Take a backup first, and run it while nothing else writes these records.</p>
 
     <h2 id="audit-log" class="text-2xl font-bold text-white mb-6">Audit Log</h2>
 

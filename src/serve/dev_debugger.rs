@@ -34,7 +34,7 @@ pub(super) fn upgrade(
     };
     if !dev
         || super::server_constants::is_production_env()
-        || !dev_routes::is_trusted_dev_peer(peer)
+        || !dev_routes::is_local_dev_peer(peer, req.headers())
         || !dev_routes::is_local_dev_host_header(req.headers())
     {
         return refuse(StatusCode::NOT_FOUND);

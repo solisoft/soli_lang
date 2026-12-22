@@ -40,6 +40,8 @@ pub mod vm_view_helpers;
 
 #[cfg(test)]
 mod deadline_tests;
+#[cfg(test)]
+mod limits_tests;
 
 pub use chunk::{CompiledModule, FunctionProto};
 pub use compiler::Compiler;

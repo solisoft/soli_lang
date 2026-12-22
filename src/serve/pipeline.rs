@@ -21,6 +21,7 @@ use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use tokio::sync::oneshot;
 
+use crate::interpreter::builtins::body_limit::BodyReservation;
 use crate::interpreter::value::SoliStr;
 
 use super::compression;
@@ -56,7 +57,7 @@ pub(super) struct Intake {
     pub query: Vec<(String, String)>,
     pub headers: hyper::header::HeaderMap,
     pub body: SoliStr,
-    pub body_reservation: Option<crate::interpreter::builtins::body_limit::BodyReservation>,
+    pub body_reservation: Option<BodyReservation>,
     pub multipart_form: Option<Vec<(String, String)>>,
     pub multipart_files: Option<Vec<UploadedFile>>,
     /// The conditional-GET validator, kept because [`assemble`] needs it after
@@ -95,7 +96,11 @@ pub(super) async fn intake(
     // short-circuit to 304 when the controller's rendered ETag matches the
     // browser's cached copy. Read here because `headers` is about to become
     // the worker's.
-    let if_none_match = header_str(&headers, "if-none-match").map(|v| v.to_owned());
+    let if_none_match = if matches!(method.as_ref(), "GET" | "HEAD") {
+        super::if_none_match_list(&headers).map(Cow::into_owned)
+    } else {
+        None
+    };
 
     // Is this a browser speculative prefetch (hover-preload)? If so `assemble`
     // relaxes the HTML `Cache-Control` so the eventual click reuses the
@@ -107,7 +112,7 @@ pub(super) async fn intake(
     // Whether `assemble` may gzip the reply. See `compression`.
     let accepts_gzip = method != "HEAD"
         && super::compression::settings().is_some()
-        && header_str(&headers, "accept-encoding").is_some_and(super::compression::accepts_gzip);
+        && super::client_accepts_gzip(&headers);
 
     // Content headers used by the body-reading block below.
     let declared_content_length =
@@ -148,10 +153,7 @@ pub(super) async fn intake(
         // Charged to this client's share as well as to the whole, so one client
         // cannot hold the entire budget and 503 everyone else.
         let client = forwarded_client_ip(peer_ip, &headers);
-        match crate::interpreter::builtins::body_limit::BodyReservation::try_acquire_for(
-            want,
-            Some(client),
-        ) {
+        match BodyReservation::try_acquire_for(want, Some(client)) {
             Some(reservation) => body_reservation = Some(reservation),
             None => return Err(Box::new(server_busy_response())),
         }
@@ -215,11 +217,23 @@ pub(super) async fn intake(
         // this the bytes reached `body` through a lossy UTF-8 conversion, and
         // a compressed upload arrived destroyed.
         let body_bytes = if header_str(&headers, "content-encoding").is_some_and(is_gzip_coding) {
-            match inflate_gzip(
-                &body_bytes,
-                crate::interpreter::builtins::body_limit::get_max_inflated_body_size(),
-            ) {
-                Ok(inflated) => inflated,
+            // Decoding is CPU work, up to a second of it for the largest body:
+            // off the async runtime, whose threads every connection shares.
+            // The reservation goes with it, so the bytes stay charged even
+            // when the client leaves and this future is dropped.
+            let reservation = body_reservation.take();
+            let limit = crate::interpreter::builtins::body_limit::get_max_inflated_body_size();
+            let inflated =
+                tokio::task::spawn_blocking(move || inflate_gzip(body_bytes, limit, reservation))
+                    .await
+                    // The decoder panicked: the bytes are at fault.
+                    .unwrap_or(Err(InflateError::Invalid));
+            match inflated {
+                Ok((inflated, reservation)) => {
+                    body_reservation = reservation;
+                    inflated
+                }
+                Err(InflateError::Busy) => return Err(Box::new(server_busy_response())),
                 Err(InflateError::TooLarge) => {
                     return Err(Box::new(
                         Response::builder()
@@ -355,8 +369,16 @@ pub(super) fn forwarded_client_ip(
     if let Some(ip) = named {
         return ip;
     }
-    header_str(headers, "x-forwarded-for")
-        .and_then(|xff| xff.rsplit(',').map(str::trim).find(|s| !s.is_empty()))
+    // Every line of the header, last one first: a proxy may append its entry
+    // as a line of its own, and the first line is then the client's to write.
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .rev()
+        .filter_map(|line| line.to_str().ok())
+        .flat_map(|line| line.rsplit(','))
+        .map(str::trim)
+        .find(|entry| !entry.is_empty())
         .and_then(|ip| ip.parse().ok())
         .unwrap_or(peer_ip)
 }
@@ -386,6 +408,8 @@ enum BodyReadError {
 #[derive(Debug, PartialEq)]
 enum InflateError {
     TooLarge,
+    /// The in-flight budget could not cover the bytes that came out.
+    Busy,
     Invalid,
 }
 
@@ -395,20 +419,61 @@ fn is_gzip_coding(value: &str) -> bool {
     coding.eq_ignore_ascii_case("gzip") || coding.eq_ignore_ascii_case("x-gzip")
 }
 
+/// The output buffer grows by its own size, within these bounds: a small body
+/// takes a small buffer, a large one is never charged much more than it is.
+const INFLATE_STEP: std::ops::RangeInclusive<usize> = 64 * 1024..=1024 * 1024;
+
 /// Decode a gzip body (several members allowed), refusing more than `limit`
-/// decoded bytes. Reads at most `limit + 1` bytes, so a bomb stops early.
-fn inflate_gzip(compressed: &[u8], limit: usize) -> Result<Bytes, InflateError> {
+/// decoded bytes.
+///
+/// The buffer is charged to `reservation`, next to the compressed bytes it
+/// already covers, *before* it grows: 80 KB on the wire inflate to 80 MB, and
+/// charging the wire bytes alone let a dozen small requests take gigabytes
+/// under a 128 MiB budget. On success the reservation covers the decoded body
+/// alone. A budget too small for this body on an idle server is `TooLarge`,
+/// not `Busy`: sending it again would not help.
+fn inflate_gzip(
+    compressed: Bytes,
+    limit: usize,
+    mut reservation: Option<BodyReservation>,
+) -> Result<(Bytes, Option<BodyReservation>), InflateError> {
     use std::io::Read;
-    let mut decoder =
-        flate2::read::MultiGzDecoder::new(compressed).take(limit.saturating_add(1) as u64);
-    let mut out = Vec::new();
-    decoder
-        .read_to_end(&mut out)
-        .map_err(|_| InflateError::Invalid)?;
-    if out.len() > limit {
-        return Err(InflateError::TooLarge);
+    // One byte past the limit tells a body at it from one over it.
+    let ceiling = limit.saturating_add(1);
+    let mut decoder = flate2::read::MultiGzDecoder::new(&compressed[..]);
+    let mut out: Vec<u8> = Vec::new();
+    loop {
+        let filled = out.len();
+        let size = filled
+            .saturating_add(filled.clamp(*INFLATE_STEP.start(), *INFLATE_STEP.end()))
+            .min(ceiling);
+        if let Some(reservation) = reservation.as_mut() {
+            let wanted = compressed.len().saturating_add(size);
+            if !reservation.try_grow_to(wanted) {
+                return Err(if BodyReservation::could_ever_hold(wanted) {
+                    InflateError::Busy
+                } else {
+                    InflateError::TooLarge
+                });
+            }
+        }
+        out.reserve_exact(size - filled);
+        let read = (&mut decoder)
+            .take((size - filled) as u64)
+            .read_to_end(&mut out)
+            .map_err(|_| InflateError::Invalid)?;
+        if out.len() > limit {
+            return Err(InflateError::TooLarge);
+        }
+        if read < size - filled {
+            break;
+        }
     }
-    Ok(Bytes::from(out))
+    drop(compressed);
+    if let Some(reservation) = reservation.as_mut() {
+        reservation.shrink_to(out.capacity());
+    }
+    Ok((Bytes::from(out), reservation))
 }
 
 /// Decode straight into the string shared with the VM. Keep the fast UTF-8
@@ -431,7 +496,7 @@ pub(super) fn body_into_string(bytes: impl AsRef<[u8]>) -> SoliStr {
 async fn read_body<B>(
     mut body: B,
     max_body: usize,
-    reservation: &mut crate::interpreter::builtins::body_limit::BodyReservation,
+    reservation: &mut BodyReservation,
     idle: Duration,
     total: Duration,
 ) -> Result<Bytes, BodyReadError>
@@ -796,7 +861,7 @@ pub(super) fn assemble(
     // Skipped in --dev: the dev bar is injected after the ETag is
     // computed, so a 304 would replay an HTML snapshot with stale
     // bar contents (old timings, old query log, old req counter).
-    if !dev_mode {
+    if !dev_mode && resp_data.status == 200 {
         if let Some(client_etag) = if_none_match {
             if let Some(server_etag) = resp_data.headers.iter().find_map(|(k, v)| {
                 if k.eq_ignore_ascii_case("etag") {
@@ -805,25 +870,10 @@ pub(super) fn assemble(
                     None
                 }
             }) {
-                fn strip_weak(s: &str) -> &str {
-                    s.trim_start_matches("W/").trim()
-                }
-                if strip_weak(client_etag) == strip_weak(server_etag) {
+                if super::blob_stream::if_none_match_hits(client_etag, server_etag) {
                     let mut b304 = Response::builder()
                         .status(StatusCode::NOT_MODIFIED)
                         .header("Server", "soliMVC");
-                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
-                    // against and SHOULD include Cache-Control so the
-                    // browser knows the freshness semantics for the next
-                    // reuse.
-                    for (key, value) in &resp_data.headers {
-                        if key.eq_ignore_ascii_case("etag")
-                            || key.eq_ignore_ascii_case("cache-control")
-                            || key.eq_ignore_ascii_case("vary")
-                        {
-                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
-                        }
-                    }
                     // The `Vary` the 200 would have carried (see below).
                     let compressible = compression::settings().is_some_and(|s| {
                         compression::compressible(
@@ -833,6 +883,28 @@ pub(super) fn assemble(
                             s,
                         )
                     });
+                    // RFC 7232 §4.1: 304 MUST include the ETag it validated
+                    // against and SHOULD include Cache-Control so the
+                    // browser knows the freshness semantics for the next
+                    // reuse. `Set-Cookie` too: it is not about the
+                    // representation, and an action that wrote to the session
+                    // (the whole of it, under the cookie driver) did so
+                    // whether or not the page changed.
+                    for (key, value) in &resp_data.headers {
+                        if compressible
+                            && accepts_gzip
+                            && key.eq_ignore_ascii_case("etag")
+                            && !value.starts_with("W/")
+                        {
+                            b304 = add_header_checked(b304, key, &format!("W/{value}"));
+                        } else if key.eq_ignore_ascii_case("etag")
+                            || key.eq_ignore_ascii_case("set-cookie")
+                            || key.eq_ignore_ascii_case("cache-control")
+                            || key.eq_ignore_ascii_case("vary")
+                        {
+                            b304 = add_header_checked(b304, key.as_str(), value.as_str());
+                        }
+                    }
                     let varies = resp_data.headers.iter().any(|(k, v)| {
                         k.eq_ignore_ascii_case("vary") && compression::varies_on_encoding(v)
                     });
@@ -959,7 +1031,6 @@ pub(super) fn assemble(
 #[cfg(test)]
 mod read_body_tests {
     use super::*;
-    use crate::interpreter::builtins::body_limit::BodyReservation;
     use crate::interpreter::builtins::body_limit::BUDGET_LOCK;
     use futures_util::stream;
     use hyper::body::Frame;
@@ -1006,6 +1077,110 @@ mod read_body_tests {
         assert_eq!(&bytes[..], b"hello chunked world");
         assert!(reserved >= bytes.len());
         assert!(reserved <= 1024, "never more than the cap");
+    }
+
+    fn gzipped(bytes: &[u8]) -> std::io::Result<Bytes> {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(bytes)?;
+        Ok(Bytes::from(encoder.finish()?))
+    }
+
+    /// Many small bodies inflating at once hold no more than the budget, the
+    /// others are told to come back, and everything is returned (#1368).
+    #[test]
+    fn concurrent_gzip_bodies_stay_within_the_budget() -> std::io::Result<()> {
+        use crate::interpreter::builtins::body_limit::{
+            inflight_body_bytes, max_body_budget_per_ip,
+        };
+        let _serial = BUDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let before = inflight_body_bytes();
+        let client: std::net::IpAddr = std::net::Ipv4Addr::new(198, 51, 100, 68).into();
+        let share = max_body_budget_per_ip();
+        // Four of them fill the client's share; sixteen are sent.
+        let size = share / 5;
+        let wire = gzipped(&vec![0u8; size])?;
+        assert!(wire.len() * 100 < size, "a bomb is small on the wire");
+        let start = std::sync::Barrier::new(16);
+        let outcomes: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = (0..16)
+                .map(|_| {
+                    let (wire, start) = (wire.clone(), &start);
+                    scope.spawn(move || {
+                        let held = BodyReservation::try_acquire_for(wire.len(), Some(client));
+                        start.wait();
+                        // Kept until every other is done, as a queued request is.
+                        let outcome = inflate_gzip(wire, size, held);
+                        let held = inflight_body_bytes() - before;
+                        start.wait();
+                        (outcome.map(|(body, _)| body.len()), held)
+                    })
+                })
+                .collect();
+            running.into_iter().map(|thread| thread.join()).collect()
+        });
+        let mut accepted = 0;
+        for outcome in outcomes {
+            let (outcome, held) =
+                outcome.map_err(|_| std::io::Error::other("a thread panicked"))?;
+            assert!(held <= share, "{held} bytes held under a share of {share}");
+            match outcome {
+                Ok(len) => {
+                    assert_eq!(len, size);
+                    accepted += 1;
+                }
+                Err(e) => assert_eq!(e, InflateError::Busy),
+            }
+        }
+        assert!(accepted <= 5, "{accepted} accepted at once");
+        assert_eq!(inflight_body_bytes(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_gzip_body_is_charged_for_its_decoded_size_alone() -> std::io::Result<()> {
+        let _serial = BUDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let text = vec![b'x'; 300_000];
+        let wire = gzipped(&text)?;
+        let held = || BodyReservation::try_acquire(wire.len());
+        // At the limit it passes, one byte under it is refused.
+        let outcome = inflate_gzip(wire.clone(), text.len(), held());
+        let Ok((body, Some(reservation))) = outcome else {
+            return Err(std::io::Error::other("refused at the limit"));
+        };
+        assert_eq!(body, text);
+        assert!((text.len()..=text.len() * 2).contains(&reservation.bytes()));
+        let over = inflate_gzip(wire.clone(), text.len() - 1, held());
+        assert_eq!(over.err(), Some(InflateError::TooLarge));
+        let garbage = inflate_gzip(Bytes::from_static(b"not gzip"), 100, held());
+        assert_eq!(garbage.err(), Some(InflateError::Invalid));
+        // An empty body, and several members one after the other.
+        assert_eq!(
+            inflate_gzip(gzipped(b"")?, 10, None).ok().map(|o| o.0),
+            Some(Bytes::new())
+        );
+        let two = [gzipped(b"one ")?, gzipped(b"two")?].concat();
+        assert_eq!(
+            inflate_gzip(two.into(), 10, None).ok().map(|o| o.0),
+            Some(Bytes::from_static(b"one two"))
+        );
+        Ok(())
+    }
+
+    /// More than one client may ever hold is 413, not an endless 503.
+    #[test]
+    fn a_gzip_body_no_idle_server_could_hold_is_too_large() -> std::io::Result<()> {
+        use crate::interpreter::builtins::body_limit::max_body_budget_per_ip;
+        let _serial = BUDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let share = max_body_budget_per_ip();
+        let client: std::net::IpAddr = std::net::Ipv4Addr::new(198, 51, 100, 69).into();
+        let wire = gzipped(&vec![0u8; share + 1])?;
+        let held = BodyReservation::try_acquire_for(wire.len(), Some(client));
+        assert_eq!(
+            inflate_gzip(wire, usize::MAX, held).err(),
+            Some(InflateError::TooLarge)
+        );
+        Ok(())
     }
 
     #[test]
@@ -1196,6 +1371,15 @@ mod forwarded_client_ip_tests {
         assert_eq!(client, "203.0.113.9".parse::<std::net::IpAddr>().unwrap());
         assert_eq!(garbage, peer);
         assert_eq!(absent, peer);
+
+        // The proxy appended a line of its own: the first is the client's.
+        let mut two_lines = forwarded("1.1.1.1");
+        two_lines.append(
+            "x-forwarded-for",
+            hyper::header::HeaderValue::from_static("203.0.113.9"),
+        );
+        let client = with_trust_proxy(true, || forwarded_client_ip(peer, &two_lines));
+        assert_eq!(client, std::net::Ipv4Addr::new(203, 0, 113, 9));
     }
 }
 
@@ -1350,6 +1534,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn revalidation_uses_the_selected_representations_etag() {
+        compression_on();
+        let body = "page".repeat(100);
+        for (gzip, stored, expected) in [
+            (true, "\"v1\"", "W/\"v1\""),
+            (false, "\"v1\"", "\"v1\""),
+            (true, "W/\"v1\"", "W/\"v1\""),
+        ] {
+            let response = assemble(
+                buffered(
+                    200,
+                    &[("Content-Type", "text/html"), ("ETag", stored)],
+                    &body,
+                ),
+                Some("W/\"v1\""),
+                false,
+                false,
+                false,
+                gzip,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(header_of(&response, "etag").as_deref(), Some(expected));
+        }
+    }
+
     /// The 304 for a compressible page carries the Vary its 200 would have.
     #[tokio::test]
     async fn a_304_keeps_the_vary_of_a_compressible_page() {
@@ -1425,8 +1635,8 @@ mod tests {
         assert_eq!(body_of(response).await, "made");
     }
 
-    /// RFC 7232 §4.1: the 304 carries the validators and nothing else — no
-    /// body, and none of the other headers the 200 would have had.
+    /// RFC 7232 §4.1: the 304 carries the validators and the cookies the action
+    /// set, and nothing else — no body, no other header of the 200.
     #[tokio::test]
     async fn a_matching_etag_is_answered_304_with_only_the_validators() {
         let response = assemble(
@@ -1436,6 +1646,8 @@ mod tests {
                     ("ETag", "\"v1\""),
                     ("Cache-Control", "private, no-cache"),
                     ("Vary", "Accept-Encoding"),
+                    ("Set-Cookie", "session=2"),
+                    ("Set-Cookie", "seen=1"),
                     ("Content-Type", "text/html"),
                 ],
                 "<html><body>big</body></html>",
@@ -1457,7 +1669,53 @@ mod tests {
             Some("Accept-Encoding")
         );
         assert!(header_of(&response, "content-type").is_none());
+        let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
+        assert_eq!(cookies, ["session=2", "seen=1"]);
         assert_eq!(body_of(response).await, "");
+    }
+
+    #[test]
+    fn gzip_negotiation_reads_all_encoding_fields() {
+        for (first, second, allowed) in [("*", "gzip;q=0", false), ("br", "gzip", true)] {
+            let mut headers = hyper::HeaderMap::new();
+            headers.append("accept-encoding", first.parse().unwrap());
+            headers.append("accept-encoding", second.parse().unwrap());
+            assert_eq!(crate::serve::client_accepts_gzip(&headers), allowed);
+        }
+    }
+
+    #[test]
+    fn revalidation_checks_all_validator_lines_and_quoted_commas() {
+        let mut headers = hyper::HeaderMap::new();
+        headers.append("if-none-match", "\"stale\"".parse().unwrap());
+        headers.append("if-none-match", "W/\"a,b\"".parse().unwrap());
+        let validators = crate::serve::if_none_match_list(&headers);
+        for client in [validators.as_deref(), Some("*")] {
+            let response = assemble(
+                buffered(200, &[("ETag", "\"a,b\"")], "body"),
+                client,
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        }
+    }
+
+    #[test]
+    fn matching_etags_do_not_hide_non_ok_statuses() {
+        for status in [201, 302, 404, 500] {
+            let response = assemble(
+                buffered(status, &[("ETag", "\"v1\"")], "body"),
+                Some("\"v1\""),
+                false,
+                false,
+                false,
+                false,
+            );
+            assert_eq!(response.status().as_u16(), status);
+        }
     }
 
     /// A proxy in front may weaken either side's validator, so the comparison
@@ -1642,10 +1900,14 @@ mod inflate_tests {
         encoder.finish().unwrap()
     }
 
+    fn decoded(data: impl Into<Bytes>, limit: usize) -> Result<Bytes, InflateError> {
+        inflate_gzip(data.into(), limit, None).map(|(body, _)| body)
+    }
+
     #[test]
     fn a_gzip_body_decodes_to_its_bytes() {
         let json = "{\"clients\":[{\"raisonSociale\":\"MÉTALLIQUE\"}]}";
-        let inflated = inflate_gzip(&gzip(json.as_bytes()), 1024).unwrap();
+        let inflated = decoded(gzip(json.as_bytes()), 1024).unwrap();
         assert_eq!(&inflated[..], json.as_bytes());
     }
 
@@ -1653,23 +1915,20 @@ mod inflate_tests {
     fn two_members_decode_as_one_body() {
         let mut both = gzip(b"abc");
         both.extend(gzip(b"def"));
-        assert_eq!(&inflate_gzip(&both, 1024).unwrap()[..], b"abcdef");
+        assert_eq!(&decoded(both, 1024).unwrap()[..], b"abcdef");
     }
 
     #[test]
     fn a_body_past_the_inflated_cap_is_refused() {
         let big = vec![b'a'; 10_000];
-        assert_eq!(
-            inflate_gzip(&gzip(&big), 9_999),
-            Err(InflateError::TooLarge)
-        );
-        assert_eq!(inflate_gzip(&gzip(&big), 10_000).unwrap().len(), 10_000);
+        assert_eq!(decoded(gzip(&big), 9_999), Err(InflateError::TooLarge));
+        assert_eq!(decoded(gzip(&big), 10_000).unwrap().len(), 10_000);
     }
 
     #[test]
     fn bytes_that_are_not_gzip_are_refused() {
         assert_eq!(
-            inflate_gzip(b"not gzip at all", 1024),
+            decoded(&b"not gzip at all"[..], 1024),
             Err(InflateError::Invalid)
         );
     }

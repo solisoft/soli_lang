@@ -27,6 +27,22 @@ fn extract_int(args: &[Value], idx: usize, fn_name: &str, param: &str) -> Result
     }
 }
 
+/// `KV.set`'s ttl. Anything but a number of seconds used to be ignored, and the
+/// key never expired; a negative one became a date centuries away.
+fn ttl_seconds(value: Option<&Value>) -> Result<Option<u64>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Int(seconds)) if *seconds > 0 => Ok(Some(seconds.unsigned_abs())),
+        Some(Value::Int(seconds)) => Err(format!(
+            "KV.set() expects a positive ttl in seconds, got {seconds}"
+        )),
+        Some(other) => Err(format!(
+            "KV.set() expects an Int ttl in seconds, got {}",
+            other.type_name()
+        )),
+    }
+}
+
 /// SEC-037: Commands that wipe state, enumerate the entire keyspace, mutate
 /// server config, or run arbitrary Lua. Denied by default for `KV.cmd`,
 /// `KV.flushdb`, and `KV.keys` — opt back in with `SOLI_KV_ALLOW_ADMIN=1`
@@ -156,10 +172,7 @@ pub fn register_kv_builtins(env: &mut Environment) {
             }
             let key = extract_string(args, 0, "KV.set", "key")?;
             let value = &args[1];
-            let ttl = args.get(2).and_then(|v| match v {
-                Value::Int(i) => Some(*i as u64),
-                _ => None,
-            });
+            let ttl = ttl_seconds(args.get(2))?;
 
             let raw_str = value_to_raw(value);
 
@@ -1395,6 +1408,22 @@ mod tests {
     /// tests must not interleave. Cargo runs tests in this module in
     /// parallel by default — serialize them through this mutex.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// `KV.set("k", "v", "60")` stored a key that never expired.
+    #[test]
+    fn a_ttl_is_a_positive_int_or_refused() {
+        assert_eq!(ttl_seconds(None), Ok(None));
+        assert_eq!(ttl_seconds(Some(&Value::Null)), Ok(None));
+        assert_eq!(ttl_seconds(Some(&Value::Int(60))), Ok(Some(60)));
+        for bad in [
+            Value::Int(0),
+            Value::Int(-1),
+            Value::Float(1.5),
+            Value::String("60".into()),
+        ] {
+            assert!(ttl_seconds(Some(&bad)).is_err(), "{bad:?}");
+        }
+    }
 
     fn with_admin_env<F: FnOnce()>(value: Option<&str>, body: F) {
         let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());

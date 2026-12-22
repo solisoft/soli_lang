@@ -289,9 +289,7 @@ fn svg_pdf_to_xobject(pdf_bytes: &[u8], opacity: f32) -> Result<ExternalXObject>
         .next()
         .ok_or_else(|| PdfError::Backend("SVG Form: no page".into()))?;
 
-    let mut content = src
-        .get_page_content(page_id)
-        .map_err(|e| PdfError::Backend(format!("SVG Form: could not read content: {e}")))?;
+    let mut content = src.get_page_content(page_id);
     let bbox = page_media_box(&src, page_id).unwrap_or([0.0, 0.0, 1.0, 1.0]);
     let width = (bbox[2] - bbox[0]).abs().max(1.0);
     let height = (bbox[3] - bbox[1]).abs().max(1.0);
@@ -320,8 +318,8 @@ fn svg_pdf_to_xobject(pdf_bytes: &[u8], opacity: f32) -> Result<ExternalXObject>
             _ => Dictionary::new(),
         };
         let mut gs = Dictionary::new();
-        gs.set("ca", Object::Real(opacity));
-        gs.set("CA", Object::Real(opacity));
+        gs.set("ca", Object::from(opacity));
+        gs.set("CA", Object::from(opacity));
         let mut ext = Dictionary::new();
         ext.set("SoliCa", Object::Dictionary(gs));
         res.set("ExtGState", Object::Dictionary(ext));
@@ -340,17 +338,17 @@ fn svg_pdf_to_xobject(pdf_bytes: &[u8], opacity: f32) -> Result<ExternalXObject>
     dict.set("FormType", Object::Integer(1));
     dict.set(
         "BBox",
-        Object::Array(bbox.iter().copied().map(Object::Real).collect()),
+        Object::Array(bbox.iter().copied().map(Object::from).collect()),
     );
     dict.set(
         "Matrix",
         Object::Array(vec![
-            Object::Real(sx),
-            Object::Real(0.0),
-            Object::Real(0.0),
-            Object::Real(sy),
-            Object::Real(0.0),
-            Object::Real(0.0),
+            Object::from(sx),
+            Object::from(0.0),
+            Object::from(0.0),
+            Object::from(sy),
+            Object::from(0.0),
+            Object::from(0.0),
         ]),
     );
     dict.set("Resources", resources);
@@ -424,7 +422,7 @@ fn page_media_box(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> Option<[f3
     let num = |o: &lopdf::Object| -> Option<f32> {
         match o {
             lopdf::Object::Integer(i) => Some(*i as f32),
-            lopdf::Object::Real(r) => Some(*r),
+            lopdf::Object::Real(r) => Some(*r as f32),
             _ => None,
         }
     };

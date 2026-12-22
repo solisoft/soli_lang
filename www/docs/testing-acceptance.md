@@ -170,6 +170,7 @@ also in the dev bar's **tools** menu.
   environment, as in a terminal. Its page shows each step as it passes or fails, and the
   output of `soli test` when it ends. A browser spec's scenario can be replayed with the
   browser shown. One replay runs at a time: the runner resets the test database first.
+  The last 50 are kept.
 - **Diagram and edge cases** draws the feature in SVG (its scenarios coloured by their last
   result, their steps, its edge cases), lists its edge cases, and gives the same diagram in
   Mermaid, with a button that copies it.

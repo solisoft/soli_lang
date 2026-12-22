@@ -532,7 +532,9 @@ impl Vm {
                     }
                 };
                 if arr.borrow().iter().any(Value::has_user_to_s) {
-                    let items = self.items_as_text(&arr.borrow().clone())?;
+                    // A `to_s` may change the array it is joined from.
+                    let items = arr.borrow().clone();
+                    let items = self.items_as_text(&items)?;
                     return Ok(Value::String(
                         crate::interpreter::executor::calls::array_ops::join_values(&items, sep)
                             .into(),

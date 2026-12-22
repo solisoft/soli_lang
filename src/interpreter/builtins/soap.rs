@@ -344,10 +344,9 @@ fn spawn_soap_future(url: String, headers: Vec<(String, String)>, envelope: Stri
         {
             Ok(rt) => rt,
             Err(e) => {
-                let _ = tx.send(Ok(format!(
-                    "{{\"error\": \"Failed to build tokio runtime: {}\"}}",
-                    e
-                )));
+                let error = format!("Failed to build tokio runtime: {e}");
+                // ignored: nobody waits for the reply any more
+                let _ = tx.send(Ok(serde_json::json!({ "error": error }).to_string()));
                 return;
             }
         };
@@ -383,7 +382,7 @@ fn spawn_soap_future(url: String, headers: Vec<(String, String)>, envelope: Stri
                     result.insert(HashKey::String("body".into()), Value::String(body.into()));
                     result.insert(HashKey::String("parsed".into()), parsed);
 
-                    build_json_from_value(&Value::Hash(Rc::new(RefCell::new(result))))
+                    reply_json(result)
                 }
                 Err(e) => serde_json::json!({"error": e.to_string()}).to_string(),
             }
@@ -399,39 +398,11 @@ fn spawn_soap_future(url: String, headers: Vec<(String, String)>, envelope: Stri
     })))
 }
 
-fn build_json_from_value(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Int(i) => i.to_string(),
-        Value::Float(f) => f.to_string(),
-        Value::String(s) => format!("\"{}\"", s.replace("\"", "\\\"")),
-        Value::Array(arr) => {
-            let items: Vec<String> = arr.borrow().iter().map(build_json_from_value).collect();
-            format!("[{}]", items.join(", "))
-        }
-        Value::Hash(h) => {
-            let items: Vec<String> = h
-                .borrow()
-                .iter()
-                .map(|(k, v)| {
-                    let key = match k {
-                        HashKey::String(s) => format!("\"{}\"", s),
-                        HashKey::Symbol(s) => format!("\"{}\"", s),
-                        HashKey::Int(i) => i.to_string(),
-                        HashKey::FloatBits(bits) => f64::from_bits(*bits).to_string(),
-                        HashKey::Decimal(d) => d.to_string(),
-                        HashKey::Bool(b) => b.to_string(),
-                        HashKey::Null => "null".to_string(),
-                        HashKey::ValueObject(key) => format!("\"{}\"", key.to_value()),
-                    };
-                    format!("{}: {}", key, build_json_from_value(v))
-                })
-                .collect();
-            format!("{{{}}}", items.join(", "))
-        }
-        _ => "null".to_string(),
-    }
+/// The reply as JSON, which is how it crosses from the worker thread. The body
+/// is the server's: whatever it holds must come out as the same string.
+fn reply_json(reply: HashPairs) -> String {
+    crate::interpreter::value::stringify_to_string(&Value::Hash(Rc::new(RefCell::new(reply))))
+        .unwrap_or_else(|e| serde_json::json!({ "error": e }).to_string())
 }
 
 /// `SOAP.parse` and the reply of `SOAP.call` (both paths): the shared XML
@@ -687,6 +658,21 @@ mod tests {
             refused(&xml)?,
             "XML parsing error: element text exceeded 1048576 bytes (likely DoS payload)"
         );
+        Ok(())
+    }
+
+    /// The reply of the asynchronous path travels as JSON; a backslash or a
+    /// line end in the body made it no JSON at all.
+    #[test]
+    fn a_reply_crosses_threads_with_its_body_intact() -> TestResult {
+        let body = "<a path=\"C:\\dir\\\">l1\r\nl2\t\u{1}</a>";
+        let mut reply = HashPairs::default();
+        reply.insert(HashKey::String("status".into()), Value::Int(200));
+        reply.insert(HashKey::String("body".into()), Value::String(body.into()));
+        let read: serde_json::Value =
+            serde_json::from_str(&reply_json(reply)).map_err(|e| e.to_string())?;
+        assert_eq!(read["body"], body);
+        assert_eq!(read["status"], 200);
         Ok(())
     }
 

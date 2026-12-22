@@ -560,8 +560,8 @@ end</code></pre>
         Plain values are compared by what they hold: strings, numbers, <code>Decimal</code>, <code>DateTime</code>, arrays and hashes. <code>Post.pluck(:id, :title).all</code> returns hashes, so a page rendered from plucked rows is answered from the cache until the rows change.
     </p>
     <p class="text-gray-400 mb-12">
-        A view should take what it shows from its data. The cache does not see a view that reads the database, a file or the time itself (<code>&lt;%= Post.count %&gt;</code>, <code>DateTime.now</code>), and keeps the page as it was first rendered. Assign the value to an <code>@field</code> in the action instead.
-    </p>
+        A view should take what it shows from its data. A page whose view, layout, partial, component or helper reads the database, a file, the KV store, another server or the time itself (<code>&lt;%= Post.count %&gt;</code>, <code>DateTime.now</code>) is not kept: it is rendered on every request. Assign the value to an <code>@field</code> in the action, and the page is kept while the value stays.
+      </p>
 
     <h2 class="text-2xl font-bold text-white mb-6">Request-Context Helpers in Views</h2>
     <p class="text-gray-400 mb-4">

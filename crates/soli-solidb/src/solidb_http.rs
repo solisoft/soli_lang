@@ -645,7 +645,7 @@ impl SoliDBClient {
         sdbql: &str,
         bind_vars: Option<HashMap<String, Value>>,
     ) -> Result<Vec<Value>, SoliDBError> {
-        self.query_observed(sdbql, bind_vars, |_| ())
+        self.query_observed(sdbql, bind_vars, false, |_| ())
             .map(|(rows, _, _)| rows)
     }
 
@@ -655,6 +655,7 @@ impl SoliDBClient {
         &self,
         sdbql: &str,
         bind_vars: Option<HashMap<String, Value>>,
+        profile: bool,
         observe: impl FnOnce(&Value) -> T,
     ) -> Result<(Vec<Value>, T, usize), SoliDBError> {
         fn take_rows(response: &mut Value) -> Vec<Value> {
@@ -668,6 +669,9 @@ impl SoliDBClient {
         let mut payload = serde_json::json!({
             "query": sdbql
         });
+        if profile {
+            payload["profile"] = serde_json::json!("counters");
+        }
         if let Some(bv) = bind_vars {
             payload["bindVars"] = serde_json::json!(bv);
         }
@@ -854,7 +858,9 @@ impl SoliDBClient {
         }
         let path = format!(
             "/_api/database/{}/vector/{}/{}/search",
-            db, collection, index
+            seg(db)?,
+            seg(collection)?,
+            seg(index)?
         );
         let response: Value = self.request(reqwest::Method::POST, &path, Some(&body))?;
         Ok(response
@@ -1147,11 +1153,12 @@ impl SoliDBClient {
     /// (`GET /_api/blob/{db}/{collection}/{key}`). Returns the unencoded bytes
     /// the browser (or any client) can use directly.
     pub fn get_blob(&self, collection: &str, blob_id: &str) -> Result<Vec<u8>, SoliDBError> {
-        let db = self.get_db()?.to_string();
-        let blob_id = blob_id.to_string();
         let url = format!(
             "{}/_api/blob/{}/{}/{}",
-            self.base_url, db, collection, blob_id
+            self.base_url,
+            seg(self.get_db()?)?,
+            seg(collection)?,
+            seg(blob_id)?
         );
         let client = crate::hooks::db_http_client();
 

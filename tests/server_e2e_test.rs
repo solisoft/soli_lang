@@ -4297,6 +4297,18 @@ end
     };
     assert!(connect("https://foreign.example").is_err());
     assert!(connect("").is_err());
+    // A visitor a proxy on this machine relays is not this machine.
+    let mut relayed = format!("ws://127.0.0.1:{}/__soli/debugger/socket", server.port)
+        .into_client_request()
+        .unwrap();
+    let headers = relayed.headers_mut();
+    headers.insert("Origin", server.url("").parse().unwrap());
+    headers.insert("X-Forwarded-For", "203.0.113.7".parse().unwrap());
+    let refused = tungstenite::connect(relayed);
+    assert!(
+        matches!(&refused, Err(tungstenite::Error::Http(r)) if r.status() == 404),
+        "{refused:?}"
+    );
     let open = |token: &str| {
         let (mut socket, _) = connect(&server.url("")).unwrap();
         if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {

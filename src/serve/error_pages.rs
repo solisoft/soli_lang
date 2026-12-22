@@ -187,7 +187,8 @@ pub(super) fn render_error_page(
     // can still evaluate snippets that touch `req.body`. The
     // trusted-peer check mirrors the REPL auth: same network shape is
     // treated as same trust boundary across both endpoints.
-    let peer_trusted = super::dev_routes::is_trusted_dev_peer_str(&request_data.peer_ip);
+    let peer_trusted =
+        super::dev_routes::is_local_dev_peer_str(&request_data.peer_ip, &request_data.headers);
     let request_data_json = build_redacted_request_data_json(
         request_data,
         super::dev_routes::dev_repl_allows_remote() && !peer_trusted,

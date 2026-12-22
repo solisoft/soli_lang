@@ -1091,6 +1091,7 @@ impl Interpreter {
                 for (name, value) in self.global_env().borrow().get_all_bindings() {
                     vm.globals.insert(name, value);
                 }
+                let _nested = crate::vm::ambient::nest(&mut vm);
                 return run(&mut vm);
             }
             other => {

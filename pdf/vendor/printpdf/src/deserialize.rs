@@ -2614,7 +2614,7 @@ fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
             .iter()
             .map(|o| match o {
                 Object::Integer(i) => Ok(*i as f32),
-                Object::Real(r) => Ok(*r),
+                Object::Real(r) => Ok(*r as f32),
                 _ => Err("Rectangle element is not a number".to_string()),
             })
             .collect();
@@ -2641,7 +2641,7 @@ fn parse_rect(obj: &Object) -> Result<crate::graphics::Rect, String> {
 fn to_f32(obj: &Object) -> f32 {
     match obj {
         Object::Integer(i) => *i as f32,
-        Object::Real(r) => *r,
+        Object::Real(r) => *r as f32,
         _ => 0.0,
     }
 }
@@ -3299,7 +3299,7 @@ mod extgstate {
     /// Helper: Convert a PDF Object into an f32, if possible.
     fn parse_f32(obj: &Object) -> Option<f32> {
         match obj {
-            Object::Real(r) => Some(*r),
+            Object::Real(r) => Some(*r as f32),
             Object::Integer(i) => Some(*i as f32),
             _ => None,
         }

@@ -92,6 +92,12 @@ impl Vm {
             return Err(RuntimeError::wrong_arity(0, args.len(), span));
         }
         match name {
+            // The missing key with a block: `hash_method_borrowed` answered
+            // the others.
+            "fetch" if args.len() == 2 => {
+                let argc = crate::vm::vm_calls::block_argc(&args[1], 1);
+                self.invoke_callable(args[1].clone(), &args[..argc], span)
+            }
             // --- Mutating methods ---
             "set" => {
                 if args.len() != 2 {

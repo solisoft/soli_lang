@@ -285,6 +285,12 @@ end
 
 ## The Package Manager
 
+Pass the path as one shell argument. `soli add` handles TOML escaping for you, including quotes and Windows backslashes.
+
+Use double quotes for TOML escapes and single quotes for literal backslashes in package metadata and dependency paths.
+
+A generated `soli.toml` stores each package field on one line. Embedded line breaks are encoded as TOML escapes.
+
 Soli ships with a built-in package manager, no separate tool needed:
 
 ```bash
@@ -296,6 +302,13 @@ soli add soli-math --version 1.0.0
 soli install                    # install everything from soli.toml
 soli publish                    # publish your package to a registry
 ```
+
+`soli publish` sends the files git tracks or would track (`.gitignore` is followed; without a
+repository, every file), and prints the list. Hidden files (`.env`), keys, credential files,
+`deploy.toml`, SQLite databases, symbolic links and what a running application writes (`storage/`,
+`uploads/`, `log/`…) are left out even when they are committed. The token saved by `soli login` goes
+only to the registry it was issued for, over `https` (or on the loopback): to publish somewhere else,
+run `soli login --registry URL` first.
 
 The manifest also declares which interpreter the project runs on, in `[package]`.
 `soli_version = "1.16.0"` is a **minimum** — `soli serve`/`test`/`run` refuse to

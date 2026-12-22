@@ -492,3 +492,14 @@ class MxMoney < ValueObject
     @with(cents: @cents + other.cents)
   end
 end
+
+# `extends`, `public`, a `-> Void` method and a top-level constant: the
+# constructs only a declaration spells. No case reads MX_LIMIT yet: a view
+# sees it nil (card #1333, which holds the case to put back).
+const MX_LIMIT = 3
+
+class MxCat extends MxAnimal
+  public def purr -> Void
+    nil
+  end
+end

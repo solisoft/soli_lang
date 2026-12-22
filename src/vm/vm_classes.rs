@@ -1150,7 +1150,9 @@ impl Vm {
         // already carry their receiver in the closure.
         if let Value::NativeFunction(func) = &val {
             if func.is_auto_invocable || func.arity == Some(0) {
-                return (func.func)(&[]).map_err(|msg| RuntimeError::from_native(msg, span));
+                return self
+                    .call_out(|| (func.func)(&[]))
+                    .map_err(|msg| RuntimeError::from_native(msg, span));
             }
             return Ok(val);
         }

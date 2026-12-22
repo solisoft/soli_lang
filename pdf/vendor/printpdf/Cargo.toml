@@ -3,17 +3,20 @@
 # WHY VENDORED: upstream printpdf 0.9.1 (the only published release, and current
 # `master`) pins `lopdf = "0.39.0"`, which carries RUSTSEC-2026-0187 (a stack
 # overflow when *parsing* deeply-nested PDFs). The only change here versus the
-# published manifest is bumping that pin to `lopdf = "0.43"` (the fixed line),
-# which also unifies the lopdf version with soli-pdf's own `lopdf = "0.43"`.
+# published manifest is bumping that pin to `lopdf = "0.48"` (the fixed line),
+# which also unifies the lopdf version with soli-pdf's own `lopdf = "0.48"`.
 #
 # Trimmed for use as a path dependency: example/test/bench targets and their
 # dev-dependencies are dropped (cargo never builds a dependency's non-lib
 # targets), and the lib is built as an rlib only (no cdylib). The src/, defaultfonts/
-# and src/res/ trees are byte-for-byte copies of the published crate, with one
-# exception: two `#[allow(unused_variables)]` in src/wasm/structs.rs. Since the
+# and src/res/ trees are byte-for-byte copies of the published crate, with two
+# exceptions. First: two `#[allow(unused_variables)]` in src/wasm/structs.rs. Since the
 # 2026-11 workspace split this crate is a workspace member (cargo makes every
 # path dependency under the root one, `exclude` notwithstanding), so clippy
 # lints it with `-D warnings`; the attributes silence upstream's no-`html` stubs.
+# Second exception: lopdf 0.48 holds a real as `f64`. `Object::from(f32)` stands
+# for `Real(f32)` when writing, which keeps the same digits, and `as f32` for
+# reading.
 # Its unit tests read example fonts this copy does not carry: CI passes
 # `--exclude printpdf` to `cargo test` / `clippy --workspace`.
 #
@@ -184,9 +187,9 @@ optional = true
 default-features = false
 
 # Bumped from upstream's "0.39.0" to fix RUSTSEC-2026-0187 (PDF-parse stack
-# overflow). lopdf 0.43 keeps the `time` feature, so this is a drop-in bump.
+# overflow). lopdf 0.48 keeps the `time` feature, so this is a drop-in bump.
 [dependencies.lopdf]
-version = "0.43"
+version = "0.48"
 features = ["time"]
 default-features = false
 

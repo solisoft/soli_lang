@@ -26,10 +26,10 @@ impl TypeChecker {
             ExprKind::Variable(name)
                 if self
                     .function_arities
-                    .get(name)
+                    .get(self.env.function_origin(name))
                     .is_some_and(|(_, _, declared, _)| declared == ty) =>
             {
-                name.clone()
+                self.env.function_origin(name).to_owned()
             }
             ExprKind::Member { object, name } | ExprKind::SafeMember { object, name } => {
                 let class_name = match &object.kind {

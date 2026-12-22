@@ -994,6 +994,17 @@ pub fn verify_authentication(
         }
         Some(_) => return Err("userHandle must be a string".to_string()),
     };
+    // §7.2 step 6: a user identified before the ceremony must be the one the
+    // authenticator names. A security key that stores no user sends no handle,
+    // and the stored credential's key has already said whose it is.
+    if let Some(wanted) = expected_json.get("user_handle") {
+        let wanted = wanted
+            .as_str()
+            .ok_or("expected user_handle must be a string (the user_id given at registration)")?;
+        if user_handle.as_str().is_some_and(|named| named != wanted) {
+            return Err("user handle does not match the expected user".to_string());
+        }
+    }
 
     // §7.2 step 22: a counter that does not move forward may mean a cloned
     // authenticator. Both zero means the authenticator has no counter.
@@ -1466,6 +1477,29 @@ mod tests {
 
     /// What a signed-in user handle of `handle` (base64url) reads as.
     fn user_handle(handle: Json) -> Result<Json, String> {
+        signed_in(handle, json!({}))
+    }
+
+    /// `expected.user_handle` was an accepted key that nothing read.
+    #[test]
+    fn an_expected_user_handle_is_compared() -> Result<(), String> {
+        let theirs = || json!(b64url_encode(b"user-1"));
+        let expecting = |handle: Json, who: Json| signed_in(handle, json!({"user_handle": who}));
+        assert_eq!(expecting(theirs(), json!("user-1"))?, json!("user-1"));
+        assert_err(
+            expecting(theirs(), json!("user-2")),
+            "user handle does not match",
+        );
+        assert_err(expecting(theirs(), json!(1)), "must be a string");
+        // A security key that keeps no user names none: the stored credential
+        // says whose it is.
+        assert_eq!(expecting(Json::Null, json!("user-1"))?, Json::Null);
+        Ok(())
+    }
+
+    /// Sign in with a user handle of `handle`, against the stored credential
+    /// and what else the caller expects.
+    fn signed_in(handle: Json, also: Json) -> Result<Json, String> {
         let a = authenticator();
         let auth = a.auth_data(RP_ID, UP_UV, 1, false);
         let client = client_data("webauthn.get", CHALLENGE, ORIGIN);
@@ -1482,7 +1516,10 @@ mod tests {
                 "userHandle": handle,
             },
         });
-        let stored = json!({"public_key": b64url_encode(&a.cose_key()), "sign_count": 0});
+        let mut stored = json!({"public_key": b64url_encode(&a.cose_key()), "sign_count": 0});
+        if let Some(who) = also.get("user_handle") {
+            stored["user_handle"] = who.clone();
+        }
         verify_authentication(&credential, &expected(CHALLENGE), &stored)
             .map(|verified| verified["user_handle"].clone())
     }

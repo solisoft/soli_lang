@@ -638,6 +638,7 @@ pub fn run(
         if record {
             fingerprint = history::fingerprint(&work, &files)?;
         }
+        omitted.extend(left_out()?);
         for file in &files {
             let source = fs::read_to_string(work.join(file)).map_err(redact("invalid_source"))?;
             for (i, line) in source.lines().enumerate() {

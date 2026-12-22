@@ -544,17 +544,17 @@ fn a_key_is_the_one_given_or_the_one_of_the_environment() -> Outcome {
         for missing in [None, Some("")] {
             assert!(resolve_aes_key(missing).is_err(), "{missing:?}");
         }
-        assert!(encrypt_field("x").is_err());
-        assert!(decrypt_field("x").is_err());
+        assert!(encrypt_field("x", "a.b").is_err());
+        assert!(decrypt_field("x", "a.b").is_err());
         return Ok(());
     }
     let key = derive_aes_key(b"of-the-environment");
     assert_eq!(resolve_aes_key(None)?, key);
     assert_eq!(resolve_aes_key(Some(""))?, key);
-    let sealed = encrypt_field("secret")?;
-    assert_eq!(decrypt_field(&sealed)?, "secret");
-    assert_eq!(aes_decrypt(&sealed, &key)?, "secret");
-    assert!(aes_decrypt(&sealed, &derive_aes_key(b"given")).is_err());
+    let sealed = encrypt_field("secret", "users.ssn")?;
+    assert_eq!(decrypt_field(&sealed, "users.ssn")?, "secret");
+    assert_eq!(open_field(&sealed, "users.ssn", &key)?, "secret");
+    assert!(open_field(&sealed, "users.ssn", &derive_aes_key(b"given")).is_err());
     Ok(())
 }
 
@@ -598,4 +598,24 @@ fn a_code_that_is_not_six_digits_matches_no_step() {
         assert_eq!(do_totp_step("!", code, 60, 30), Ok(None), "{code}");
     }
     assert!(do_totp_step("!", "123456", 60, 30).is_err());
+}
+
+/// Copied to another field or table, a value does not open; one written by
+/// 3.7.5 or earlier opens anywhere, as it did.
+#[test]
+fn a_field_value_opens_only_where_it_was_written() -> Result<(), String> {
+    let key = derive_aes_key(b"k");
+    let sealed = seal_field("secret", "users.ssn", &key)?;
+    assert!(sealed.starts_with("soli2:"), "{sealed}");
+    assert_eq!(open_field(&sealed, "users.ssn", &key)?, "secret");
+    for elsewhere in ["users.bio", "admins.ssn", "users.ssn ", ""] {
+        assert!(open_field(&sealed, elsewhere, &key).is_err(), "{elsewhere}");
+    }
+    // Without its prefix it is not taken for an old value.
+    assert!(open_field(&sealed["soli2:".len()..], "users.ssn", &key).is_err());
+    let told = aes_decrypt(&sealed, &key).err().unwrap_or_default();
+    assert!(told.contains("Crypto.decrypt_field"), "{told}");
+    let old = aes_encrypt("secret", &key)?;
+    assert_eq!(open_field(&old, "users.bio", &key)?, "secret");
+    Ok(())
 }

@@ -2,7 +2,38 @@
 
 ## [Unreleased]
 
-Measure and limit HTTP queue waits, and give calls to external services a time budget.
+Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. HTTP queues and calls to external services can be measured and limited. Read the first list before you upgrade: these changes can ask something of your application.
+
+### Before you upgrade
+
+- **Gzip request bodies.** The default of `SOLI_MAX_INFLATED_BODY_SIZE` goes from 80 to 32 MiB. Set it if your application receives larger ones. (#1368) [Request limits](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
+- **Multipart files.** Under `soli serve` and in jobs, a `{"path": …}` part must be inside the application root. Copy the file in, or pass `"bytes"`. (#1388) [Request bodies](https://soli.solisoft.net/docs/builtins/http#section-request-bodies)
+- **Failed statements on Postgres.** A `transaction` in which a statement failed now raises at the commit. It returned normally while Postgres had rolled everything back. (#1376) [Transactions](https://soli.solisoft.net/docs/database/models#transactions)
+- **Creating through a relation.** `owner.posts.create(params)` ignores the keys left out of `attr_accessible`, as `Post.create(params)` does. Assign those fields yourself. (#1373) [Mass assignment](https://soli.solisoft.net/docs/database/models#mass-assignment)
+- **Image variants and CDNs.** They are sent as `Cache-Control: private`. When every attachment is public, set `SOLI_ATTACHMENTS_PUBLIC_CACHE=1` to let a CDN keep them. (#1385) [Image transforms](https://soli.solisoft.net/docs/database/models#image-transforms-via-url)
+- **Mobile builds in production.** `/__soli/mobile`, its uploads and its install links answer 404 until `SOLI_MOBILE_TOKEN`, or `SOLI_MOBILE_USER` and `SOLI_MOBILE_PASSWORD`, is set. `SOLI_ADMIN_*` alone no longer turns them on. (#1393) [Distributing a build](https://soli.solisoft.net/docs/native/clients#distribute)
+- **`KV.set` and its ttl.** A ttl that is not a positive Int raises, `"3600"` included. The key was stored without an expiry. (#1387) [KV.set](https://soli.solisoft.net/docs/builtins/kv#def-set)
+- **JWT subject.** `JWT.verify(token, key, {"subject": "alice"})` refuses a token without `sub`. (#1386) [JWT.verify](https://soli.solisoft.net/docs/builtins/jwt#def-jwt-verify)
+- **Migrations and deploys.** A failed migration stops `soli deploy` before any server is switched. It printed a warning and went live. (#1380) [Local mode](https://soli.solisoft.net/docs/development-tools/deploy#local-mode)
+- **Page cache.** A page whose view reads the database, a file, the KV store or the time is rendered every time. The response cache kept its first render. (#1390) [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+
+### Security
+
+- **`yield` in partials and components.** It wrote the controller's `@content` as markup when no block was given, so stored text became HTML. It now writes only the `content` it was passed, escaped. (#1372) [Components](https://soli.solisoft.net/docs/core-concepts/views#components)
+- **Cached components.** `"cache": true` could serve one visitor's HTML to another. The key now follows the `@ivars` a component reads and the tenant; one that reads the request is not kept. (#1390) [Components](https://soli.solisoft.net/docs/core-concepts/views#components)
+- **Gzip and memory.** Decoded bytes count towards the upload budgets as they are produced. A few small gzip requests could take gigabytes; now they answer `503` when no room is left. (#1368) [Request limits](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
+- **Relation filters with `OR` on SoliDB.** `includes("comments", "a = 1 OR b = 2")` and `join` keep to the owner's records. The condition after `OR` matched every owner's. (#1387) [Filtered includes](https://soli.solisoft.net/docs/database/relationships#filtered-includes)
+- **Blob ids.** An id holding `..` given to `db.get_blob` could read any document of the database. (#1374) [Raw queries](https://soli.solisoft.net/docs/database/advanced#section-raw-queries)
+- **`encrypts` binds a value to its field.** Copied to another field or table of the database, it no longer decrypts. Older values are still read; an older Soli cannot read the new ones. `bound_as` keeps them readable after a rename, and `Crypto.encrypt_field` / `Crypto.decrypt_field` serve direct access. (#1387) [A value opens only in its own field](https://soli.solisoft.net/docs/database/models#encrypts-bound)
+- **`encrypts` and `update_all`.** `update_all` encrypts the declared fields. It stored them in clear, and values it already wrote stay so until the field is written again. (#1387) [Encrypt them](https://soli.solisoft.net/docs/database/models#encrypts-stored-in-clear)
+- **SVG attachments.** An SVG always downloads. With a transform parameter it was shown inline, scripts included. (#1385) [Image transforms](https://soli.solisoft.net/docs/database/models#image-transforms-via-url)
+- **Declared hosts.** A `Host` such as `app.example.com:x@evil.example` no longer passes `SOLI_APP_HOSTS` and into `*_url` links. (#1386) [Secure defaults](https://soli.solisoft.net/docs/security/defaults#on-by-default)
+- **`--dev` behind a proxy.** A visitor whose address the proxy announces is remote for the console, the error page and the operator pages. A proxy that sends no address header must be told to. (#1391) [Under --dev](https://soli.solisoft.net/docs/security/defaults#under-dev)
+- **Errors in `before_action`.** Production answers the logged 500 page instead of the error message. (#1385) [Hooks](https://soli.solisoft.net/docs/core-concepts/controllers#hook-engine)
+- **`WebAuthn.verify_authentication`.** It compares `user_handle` when `expected` carries it. The key was ignored. (#1386) [Verification](https://soli.solisoft.net/docs/builtins/webauthn#def-webauthn-verify-authentication)
+- **Operator pages.** Opening the overview with one page's credentials no longer locks you out. Behind a trusted proxy, wrong guesses count against the visitor, not the proxy. (#1391) [Overview](https://soli.solisoft.net/docs/development-tools/observability#overview)
+- **Remote debugger.** An oversized message, or ten silent seconds before `attach`, closes the connection. (#1391) [Inspect](https://soli.solisoft.net/docs/development-tools/debugging#inspect)
+- **Dependencies.** `pasetors` 0.8.2 and `orion` 0.18.2 (RUSTSEC-2026-0705, RUSTSEC-2026-0710). Soli uses none of the affected code. (#1386) [Secure defaults](https://soli.solisoft.net/docs/security/defaults#on-by-default)
 
 ### HTTP server
 
@@ -19,17 +50,120 @@ Measure and limit HTTP queue waits, and give calls to external services a time b
 - **Developer console.** Open `/__soli/overview` under `--dev` for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add `--inspect` to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
 - **Function profiles.** Rank functions by sampled wall time or bytes allocated with `soli perf --profile run.json`. Compare saved profiles with `--compare before.json --ci`. [Compare function profiles](https://soli.solisoft.net/docs/development-tools/debugging#function-profiles)
 - **Retained instances.** Run a script with `--profile=retained` to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with `--profile-max-cycles 0`. [Find retained instances](https://soli.solisoft.net/docs/development-tools/debugging#retained-instances)
-- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
 
-### Models
+### Deploy, packages and tools
+
+- **`soli deploy` keeps production's data.** With `mode = "local"`, uploads, sessions, SQLite databases and the storage folders your configuration names are neither deleted nor overwritten. Files removed from the code still are. (#1367) [Local mode](https://soli.solisoft.net/docs/development-tools/deploy#local-mode)
+- **`soli env up` leaves your branch alone.** The preview is a detached checkout. Commits made in it are kept on a `preview/…` branch by `soli env down`. (#1378) [Preview environments](https://soli.solisoft.net/docs/development-tools/deploy#preview-environments)
+- **`soli publish` leaves secrets out.** It follows `.gitignore`, never sends keys, databases or hidden files, and prints the list. The registry token goes only to the registry that issued it, over https. (#1375) [Packages](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **`soli install` follows the lock file.** A new machine gets the locked commit even if the tag moved. `--frozen` installs only what `soli.lock` pins. Names that would leave the packages folder are refused. (#1392) [Lock file](https://soli.solisoft.net/docs/language/modules#section-lockfile-integrity)
+- **`soli fmt` never changes a program.** It compares the two programs and leaves the file as it was when they differ. `x = begin … rescue … end` stays a block, and comments inside lists stay in place. (#1379) [Coverage and fallback](https://soli.solisoft.net/docs/development-tools/formatting#coverage-and-fallback)
+- **`soli verify` checks nested folders.** `app/models/vendor/` is read; each source left out is listed. (#1392) [Verification](https://soli.solisoft.net/docs/development-tools/ai-agents#verification)
+- **Bundles.** They are extracted to a new private directory that nobody can prepare in advance. (#1392) [Encrypted bundles](https://soli.solisoft.net/docs/development-tools/deploy#encrypted-bundles)
+- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
+- **Dependency quoting.** `soli add` escapes quotes and backslashes in dependency paths and Git sources and checks TOML syntax before replacing a valid manifest. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Manifest strings.** The manifest reader decodes quoted package fields and simple dependency strings using TOML and reports incomplete quotes as parse errors. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Package metadata.** Manifest serialization escapes package metadata so quotes, newlines and backslashes survive a round trip. [Package configuration](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Locale comparison.** `soli i18n:missing` rejects an unknown or empty reference locale instead of reporting success for zero keys. [Translations](https://soli.solisoft.net/docs/core-concepts/i18n#overriding-messages)
+- **Invalid locale files.** `soli i18n:missing` exits with an error when a catalog cannot be loaded, even if built-in translations cover all keys. [Translations](https://soli.solisoft.net/docs/core-concepts/i18n#overriding-messages)
+- **Unreadable sources.** `soli check` reports unreadable files as errors and returns a failing status in both text and JSON modes. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+- **Overlapping CLI paths.** `check`, `lint` and `fmt` process a source only once when it is selected by multiple paths. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+- **Check output failures.** A closed output pipe now makes `soli check` exit cleanly with status 1 instead of panicking. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+
+### Language
+
+- **Literals of any size.** An array, hash or script with more than 65,536 constants silently read other values than its own. What cannot be numbered, such as more than 255 arguments, is a compile error. (#1377) [Hash literals](https://soli.solisoft.net/docs/language/hashes#hash-literals)
+- **`fetch` with a block.** `h.fetch("key") { |k| … }` calls the block. It returned it. (#1389) [Hash#fetch](https://soli.solisoft.net/docs/language/hashes#method-get-fetch)
+- **Blocks run by callbacks.** A block that a validation, a callback or an event runs keeps its own method's variables. Endless recursion through them is an error, not a crash. (#1389) [Depth limits](https://soli.solisoft.net/docs/language/error-handling#section-depth-limits)
+- **Values that hold themselves.** `inspect`, `join` and `to_s` write `<...>`. `inspect` also cuts long accented text between characters. (#1389) [inspect](https://soli.solisoft.net/docs/language/strings#method-inspect)
+- **Parsing.** A brace after an interpolation is text. A method may end with `fn(y) { x + y }`. Line numbers are right after a multi-line `%w[…]`. A chain of more than 1,000 links is a parse error. (#1390) [String interpolation](https://soli.solisoft.net/docs/language/strings#string-interpolation)
+- **Smaller fixes.** `JSON.parse` reads the smallest integer, and `soli check` accepts any member on a class with `method_missing`. (#1389, #1390) [method_missing](https://soli.solisoft.net/docs/language/metaprogramming#section-method-missing)
+- **Geographic bounds.** `Geo.bounding_box` accounts for spherical curvature and keeps nearby points across the date line or a pole. [Geolocation](https://soli.solisoft.net/docs/native/geolocation#geo)
+- **URL port ordering.** `Url.build` normalizes the port against the final scheme regardless of key order. [Url.build](https://soli.solisoft.net/docs/builtins/url#def-url-join-build)
+- **Incomplete expressions.** An unfinished call, array or grouping now reports the end of input instead of a misleading nesting error. [Checking code](https://soli.solisoft.net/docs/development-tools/linting#section-type-check)
+
+### Views and attachments
+
+- **Component blocks in a layout.** They write their own body. In production they wrote the whole page. (#1384) [Components](https://soli.solisoft.net/docs/core-concepts/views#components)
+- **Named slots.** A slot belongs to its component, and one left empty is empty instead of a 500. (#1390) [Components](https://soli.solisoft.net/docs/core-concepts/views#components)
+- **`next`, `break` and nesting.** Leaving a component block early keeps the page. Component blocks nest in `form_with`, `content_for` and slots. (#1390) [Components](https://soli.solisoft.net/docs/core-concepts/views#components)
+- **Multiple selects.** `f.select("tags", choices, {"multiple": true})` marks every value the record holds. (#1390) [Forms](https://soli.solisoft.net/docs/core-concepts/forms#form-builder)
+
+### Server, realtime and jobs
+
+- **Scoped middleware.** It runs in its declared order, and once. (#1383) [Order](https://soli.solisoft.net/docs/core-concepts/middleware#order)
+- **Slow WebSocket clients.** A client that stops reading no longer holds up a broadcast. It is disconnected after `SOLI_WS_SLOW_CLIENT_SECS` (10), or once 1,024 messages or 8 MB wait for it. (#1382) [Slow clients](https://soli.solisoft.net/docs/core-concepts/websockets#slow-clients)
+- **WebSocket path parameters.** `router_websocket("/ws/room/:room_id", …)` matches, and `event["params"]["room_id"]` holds the segment. (#1385) [The event object](https://soli.solisoft.net/docs/core-concepts/websockets#how-it-works)
+- **LiveView.** An event never reads from a replica because of an earlier request. A socket whose `connect` cannot be queued is closed so that it reconnects. A tab opened as the last one closes keeps its state. (#1385) [Current limitations](https://soli.solisoft.net/docs/core-concepts/liveview#current-limitations)
+- **Jobs run once.** A worker that is still loading claims no more jobs than it has slots, and `concurrency_key` holds when SoliDB fails to answer. (#1381, #1385) [One job at a time](https://soli.solisoft.net/docs/builtins/jobs#section-concurrency)
+- **Stopping `soli jobs`.** It finishes its running jobs on SIGTERM, up to `SOLI_SHUTDOWN_GRACE_SECS` (25). (#1385) [Standalone worker](https://soli.solisoft.net/docs/builtins/jobs#section-standalone-worker)
+- **Cookies and HTTP/2.** A `304` keeps the cookies the action set. HTTP/2 requests keep all their cookies and their host. (#1385) [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Several `X-Forwarded-For` lines.** They are read as one list, so a client cannot choose its own address. (#1385) [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
+- **Conditional controller responses.** A matching ETag no longer turns an error, redirect or write response into a 304. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Gzip revalidation.** A 304 for a gzip representation keeps the weak ETag sent with the original compressed response. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Conditional request lists.** ETag comparison recognizes weak validators, lists and wildcards across controller responses and assets. Commas within quoted tags stay intact. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **Repeated encoding fields.** Cached and fresh responses honor gzip preferences across repeated `Accept-Encoding` fields. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
+- **SoliDB cron claims.** The scheduler skips a disabled or revised schedule even when its next run time still matches the poll snapshot. [Schedules](https://soli.solisoft.net/docs/builtins/jobs#section-cron-api)
+
+### Models and databases
 
 - **Faster scope calls.** A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
 - **Cheaper reads on records.** `record.nil?`, `present?`, `blank?` and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. [Scopes](https://soli.solisoft.net/docs/database/advanced#scopes)
+- **Transactions on SoliDB.** `increment`, `decrement` and counter caches are part of the open transaction. (#1387) [Transactions](https://soli.solisoft.net/docs/database/models#transactions)
+- **Bind names.** Reusing one with another value in `where`, `having`, `join` or `includes` raises before a query can reach the wrong rows. (#1387) [Chaining](https://soli.solisoft.net/docs/database/query-builder#query-builder-chaining)
+- **Relations.** A repeated `join` or `includes` keeps the other filters. Soft-deleted children are left out on SoliDB. A polymorphic SQL `join` compares the type. (#1387) [Filtered includes](https://soli.solisoft.net/docs/database/relationships#filtered-includes)
+- **Filters.** SoliDB keeps accents and operators inside quoted values. Postgres ranges skip values that are not numbers and compare large integers exactly. A row whose `type` names another model can be saved. (#1387) [Filter operators](https://soli.solisoft.net/docs/database/query-builder#filter-operators)
+- **Resources.** The write-ahead log of tenant SQLite databases is checkpointed as it grows. An unused `Solidb(host, db)` frees its state, and a worker retries the SoliDB driver after 10 seconds. (#1387) [Tenant databases](https://soli.solisoft.net/docs/database/models#tenant-owned)
+- **SoliDB 3.9 counters.** Start SoliDB with `--metrics` and use the HTTP transport to measure the documents scanned by profiled queries. Missing counters remain unknown. [Request performance](https://soli.solisoft.net/docs/testing#request-performance)
 
 ### HTTP client
 
 - **Bounded retries.** Give `HTTP.request` a total deadline, retry transient failures on bodyless GET and HEAD requests and share a circuit breaker across workers. [HTTP resilience](https://soli.solisoft.net/docs/builtins/http#http-resilience)
 - **Outbound HTTP metrics.** Set `SOLI_HTTP_DEPENDENCIES` to compare time to response headers with the duration of a complete `HTTP.request` call, including retries. [Find slow dependencies](https://soli.solisoft.net/docs/development-tools/observability#http-dependencies)
+
+### PDF, spreadsheets, mail and HTTP
+
+- **PDF.** A file whose trees loop no longer stops the server or hangs it. `SOLI_PDF_MAX_INFLATED_BYTES` (256 MiB) limits what one may inflate to, encrypted files included. (#1369, #1370) [Untrusted files](https://soli.solisoft.net/docs/builtins/pdf#def-pdf-untrusted)
+- **Spreadsheets.** One call builds at most `SOLI_SPREADSHEET_MAX_CELLS` cells (ten million, blank ones included). (#1371) [Untrusted files](https://soli.solisoft.net/docs/builtins/spreadsheet#section-untrusted)
+- **Mail.** `Pop3` reads mail that is not UTF-8. `Pop3` and `Imap` limit the size and duration of an answer: `SOLI_IMAP_MAX_RESPONSE_BYTES`, `SOLI_POP3_MAX_RESPONSE_BYTES` and `SOLI_MAIL_COMMAND_TIMEOUT` (600). (#1388) [Imap](https://soli.solisoft.net/docs/builtins/imap#imap-new)
+- **`HTTP.parallel`.** It takes headers, byte arrays and multipart bodies as `HTTP.request` does; the body used to be sent empty. (#1388) [HTTP.parallel](https://soli.solisoft.net/docs/builtins/http#def-http-parallel)
+- **Allowed hosts.** `SOLI_HTTP_ALLOW_HOSTS` works for names such as `billing.internal`. (#1388) [SSRF protection](https://soli.solisoft.net/docs/builtins/http#section-ssrf)
+- **Language models.** A call gives up after `SOLI_LLM_TIMEOUT_SECS` (600). It waited for ever. (#1388) [Configuration](https://soli.solisoft.net/docs/builtins/ai#section-config)
+- **Text and XML.** `html_unescape` decodes one level. `SOAP.call` keeps a body with backslashes intact. `Crypto.canonical_json` raises on a hash holding both `1` and `"1"`. (#1386, #1388) [html_unescape](https://soli.solisoft.net/docs/language/strings#def-html-unescape)
+
+### EUI and edge
+
+- **Two EUI tabs.** Closing one leaves the other working, and each has its own upload folder. (#1391) [A socket that breaks](https://soli.solisoft.net/docs/eui/overview#a-socket-that-breaks)
+- **Edge LiveView.** `connect` runs for every socket, and an instance is deleted two minutes after its last one closes. Keep in the database what must last. (#1391) [LiveView](https://soli.solisoft.net/docs/development-tools/edge#liveview)
+- **After a panic.** Requests waiting in the queue are served instead of failing. (#1391) [Troubleshooting](https://soli.solisoft.net/docs/development-tools/edge#troubleshooting)
+
+### Testing
+
+- **The context matrix is one test per case and place.** `tests/context_matrix_test.rs` (the matrix of 3.3.2) gets its own harness: the run lists about 2,900 tests by name (`script::…`, `spec::next_ending_a_catch`, `serve::…`, `serve_dev::…`, `views::serve::…`, `views::serve_dev::…`) instead of six, `cargo test --test context_matrix_test next_ending` runs one case in every place, and a failure names each context and the value it gave. The places run in parallel: 8 s instead of 98 s. [Testing](https://soli.solisoft.net/docs/testing#section-coverage)
+- **A construct of the language without a case fails the run.** The `syntax::` tests of `tests/context_matrix_test.rs` read the constructs from the language's own source (every variant of the AST's expression, statement, operator, pattern, argument and interpolation enums, every keyword of the lexer, every template node) and fail on one that no case of the matrix uses and `tests/_context_matrix/uncovered.txt` does not list with a reason; a listed construct that a case now uses fails too, until its line goes. Covering what had no case found three bugs: a block expression is worth its first statement (#1331), a hash comprehension does not evaluate its key (#1332), a top-level constant of an app file is nil in a view (#1333). [Testing](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage percentages.** Invalid coverage thresholds can no longer silently pass a test run. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage options.** Combining a coverage minimum with disabled coverage is a usage error. An explicit `--coverage` re-enables reporting after `--no-coverage`. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Nested projects.** A parent folder named `tests` no longer removes application code from the coverage denominator. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **JSON test totals.** Coverage JSON reports actual passed, failed and pending tests from the run. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **XML coverage paths.** Cobertura output escapes XML metacharacters in package names and file paths. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Cobertura hierarchy.** XML reports group source files under each package’s `classes` element for Cobertura readers. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Cobertura counts.** Each package reports its own line and branch rates. XML includes recorded branch totals and omits non-executable lines. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **HTML coverage links.** Each file has its own source page even when several directories contain the same filename. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Coverage failure cleanup.** Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+- **Fractional coverage thresholds.** The console keeps decimal minima and distinguishes a near miss from an exact match. [Coverage](https://soli.solisoft.net/docs/testing#section-coverage)
+
+### Type checking
+
+- **Indexed assignments.** Compound assignments check the computed result against declared array and hash element types. Typed concatenations check both operands. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nullable aliases.** Strict mode keeps nullable results in inferred variables and follows combined guards into conditional branches. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Function aliases.** Named arguments through local function aliases use the original parameter names and types. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nested collection writes.** Indexed writes into typed arrays and hashes validate each entry of the assigned literal before mixed values can widen to `Any`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Dynamic array writes.** Indexed assignment to an unannotated array accepts heterogeneous elements, just like `push`. Index expressions are still checked. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Typed constants.** Collections declared with `const` retain their types when initialized, mutated or accessed through an alias. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nullable collections.** Nullable arrays and hashes accept nil while enforcing their declared entry types on non-nil values. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Conditional expressions.** Assignments and calls with declared types check each ternary branch before mixed values can widen to `Any`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Nil fallback expressions.** Typed destinations check both the non-nil value and the fallback of `??`. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
+- **Local fallbacks.** A local variable shadowing a function no longer inherits its signature when assigned a ternary or nil fallback. [Type annotations](https://soli.solisoft.net/docs/language/variables-types#section-type-annotations)
 
 ## [3.7.5] - 2026-12-18
 

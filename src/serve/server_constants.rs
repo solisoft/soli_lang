@@ -304,6 +304,12 @@ pub fn ws_max_connections() -> usize {
     env_usize("SOLI_WS_MAX_CONNECTIONS", 10_000)
 }
 
+/// How long a WebSocket client may take nothing at all, with messages waiting
+/// for it, before it is disconnected. `SOLI_WS_SLOW_CLIENT_SECS`, at least 1.
+pub fn ws_slow_client_secs() -> u64 {
+    env_u64("SOLI_WS_SLOW_CLIENT_SECS", 10).max(1)
+}
+
 /// Maximum simultaneous WebSocket connections from one peer IP.
 /// `SOLI_WS_MAX_CONNECTIONS_PER_IP`; `0` disables the per-IP cap.
 pub fn ws_max_connections_per_ip() -> usize {

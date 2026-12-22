@@ -12,7 +12,6 @@
 
 use lopdf::encryption::crypt_filters::{Aes128CryptFilter, CryptFilter};
 use lopdf::encryption::{EncryptionState, EncryptionVersion, Permissions};
-use lopdf::Document;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -33,8 +32,7 @@ pub struct EncryptOptions {
 
 /// Encrypt `pdf` per `opts`, returning the protected bytes.
 pub fn apply_encryption(pdf: &[u8], opts: &EncryptOptions) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("encrypt: could not parse the render: {e}")))?;
+    let mut doc = crate::graph::load(pdf, "encrypt")?;
 
     let owner = if opts.owner_password.is_empty() {
         opts.user_password.as_str()

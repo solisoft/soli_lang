@@ -8,10 +8,11 @@
 //! - `<% content_for "name" do %>...<% end %>` / `<%= yield "name" %>` - Named content blocks
 //! - `<%= render 'partial' %>` - Partial rendering
 
+#[cfg(test)]
+mod compose_tests;
 pub mod content_store;
 pub mod core_eval;
 pub use soli_template_parser::declared_props;
-pub mod helpers;
 pub use soli_template_parser::ivars;
 #[cfg(test)]
 mod layout;
@@ -26,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use web_time::Instant;
 
-use crate::interpreter::value::{SoliStr, Value};
+use crate::interpreter::value::{SoliStr, StrKey, Value};
 use crate::serve::{vfs_exists, vfs_read_to_string};
 use parser::parse_template;
 use std::rc::Rc;
@@ -115,10 +116,11 @@ pub(crate) struct IncludeEntry {
 }
 
 /// Whether a template reads its data hash as a whole rather than name by
-/// name: `locals` (or `@locals`), or a default `<%= yield %>`, which writes
-/// the data's `content`. An include whose template does gets the
+/// name: `locals` (or `@locals`). An include whose template does gets the
 /// controller's `@ivars` as entries of a copy of its data, as every include
-/// used to; any other reads them through its scope, with nothing copied.
+/// used to; any other reads them through its scope, with nothing copied. A
+/// default `<%= yield %>` is not such a read: it writes the block's body or
+/// the `content` the caller passed, never the controller's `@content`.
 fn reads_its_data(nodes: &[parser::TemplateNode]) -> bool {
     use crate::ast::expr::{Expr, ExprKind};
     use parser::TemplateNode;
@@ -138,8 +140,7 @@ fn reads_its_data(nodes: &[parser::TemplateNode]) -> bool {
         }
     }
     nodes.iter().any(|node| match node {
-        TemplateNode::Literal(_) | TemplateNode::Yield(Some(_)) => false,
-        TemplateNode::Yield(None) => true,
+        TemplateNode::Literal(_) | TemplateNode::Yield(_) => false,
         TemplateNode::If {
             condition,
             body,
@@ -340,8 +341,13 @@ impl TemplateCache {
         {
             return Ok(cached.body.to_string());
         }
+        let reads = soli_ctx::render_reads::Watch::start();
         let body =
             self.render_uncached(template_name, data, layout, &template_path, layout_name)?;
+        if reads.outside() {
+            response_cache::refuse(template_path, layout_name);
+            return Ok(body);
+        }
         // Store the freshly-rendered body. On the next identical
         // request the cache lookup above short-circuits to this body.
         response_cache::put(
@@ -384,8 +390,13 @@ impl TemplateCache {
         {
             return Ok(html_response_parts(cached.body, cached.etag, status));
         }
+        let reads = soli_ctx::render_reads::Watch::start();
         let body =
             self.render_uncached(template_name, data, layout, &template_path, layout_name)?;
+        if reads.outside() {
+            response_cache::refuse(template_path, layout_name);
+            return Ok(html_response(body, status));
+        }
         let (body, etag) = finish_html(body);
         let (body, etag) = (SoliStr::from(body), SoliStr::from(etag));
         response_cache::put(
@@ -535,14 +546,21 @@ impl TemplateCache {
     /// Render a partial template (no layout). Partials live at `_name` (or
     /// `dir/_name`), *except* `components/` paths which stay clean.
     pub fn render_partial(&self, name: &str, data: &Value) -> Result<String, String> {
-        self.render_include(name, data, IncludeKind::Partial)
+        self.render_include(name, data, IncludeKind::Partial, false)
+    }
+
+    /// Render the component `name` for a component block: `data` holds the
+    /// block's body as `content`, markup the component's `yield` writes as it
+    /// is.
+    pub(crate) fn render_component_body(&self, name: &str, data: &Value) -> Result<String, String> {
+        self.render_include(name, data, IncludeKind::Partial, true)
     }
 
     /// Render a component template (no layout). Components are looked up under
     /// `components/` (or an explicit `/`- or `.`-bearing path) and do NOT get a
     /// leading `_` prefix (unlike partials).
     pub fn render_component(&self, name: &str, data: &Value) -> Result<String, String> {
-        self.render_include(name, data, IncludeKind::Component)
+        self.render_include(name, data, IncludeKind::Component, false)
     }
 
     /// Shared implementation behind [`render_partial`] and [`render_component`].
@@ -554,6 +572,7 @@ impl TemplateCache {
         name: &str,
         data: &Value,
         kind: IncludeKind,
+        body: bool,
     ) -> Result<String, String> {
         // Guard against include cycles (`_self.slv` rendering itself) — stack
         // overflows abort rather than unwind, so containment can't save us.
@@ -567,7 +586,7 @@ impl TemplateCache {
                 "partials/components nested too deeply (max depth {MAX_INCLUDE_DEPTH}) at \"{name}\""
             ));
         }
-        let result = self.render_include_inner(name, data, kind);
+        let result = self.render_include_inner(name, data, kind, body);
         INCLUDE_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
         result
     }
@@ -577,7 +596,9 @@ impl TemplateCache {
         name: &str,
         data: &Value,
         kind: IncludeKind,
+        body: bool,
     ) -> Result<String, String> {
+        let key_holds_ivars = response_cache::take_key_holds_ivars();
         let entry = self.include_entry(name, kind)?;
         let is_component = entry.component_class.is_some();
         let (span_kind, marker) = if is_component {
@@ -625,6 +646,16 @@ impl TemplateCache {
             None => data,
         };
 
+        // What its `yield` writes, from the caller's own data: before the
+        // controller's `@ivars` join it.
+        let yields = match data {
+            _ if body => vm_template::Yields::Body,
+            Value::Hash(locals) if locals.borrow().get(&StrKey("content")).is_some() => {
+                vm_template::Yields::View
+            }
+            _ => vm_template::Yields::Nothing,
+        };
+
         // The current controller's `@ivars` reach the include (Rails-style),
         // as they reach the view: explicit locals win, framework fields
         // (req/params/session/headers) stay out, and outside a class
@@ -632,14 +663,16 @@ impl TemplateCache {
         // used to be copied into the include's data, which was the caller's own
         // hash, at ~55 ns a field per include; now a name the data lacks reads
         // the controller's field, on both engines. A template that reads its
-        // data whole (`locals`, a default `yield`) still gets them as entries,
-        // of a copy.
+        // data whole (`locals`) still gets them as entries, of a copy.
         let with_fields;
         let mut inherited = None;
         let data = match data {
             Value::Hash(locals) => {
                 match crate::interpreter::builtins::template::current_controller_instance() {
                     Some(controller) if entry.reads_data => {
+                        if !key_holds_ivars {
+                            soli_ctx::render_reads::note_request();
+                        }
                         let mut pairs = locals.borrow().clone();
                         crate::interpreter::builtins::template::inherit_controller_fields(
                             &mut pairs,
@@ -666,13 +699,15 @@ impl TemplateCache {
 
         // On the VM like a view (`vm_template`).
         let interpreter = core_eval::template_interpreter(data, inherited.clone());
-        let content = match vm_template::render_view(
+        response_cache::key_holds_ivars(key_holds_ivars);
+        let content = match vm_template::render_included(
             nodes,
             data,
             inherited.as_ref(),
             &interpreter.environment,
             self,
             template_path,
+            yields,
         ) {
             ViewRender::Rendered(rendered) => rendered.html,
             ViewRender::Failed(message) => return Err(message),
@@ -737,6 +772,50 @@ impl TemplateCache {
             crate::metrics::Metrics::global().record_template_render(render_start.elapsed());
         }
         Ok(result)
+    }
+
+    /// The controller's `@ivars` the component `name` may read past `data`,
+    /// for its cache key, by name. `None` when they cannot be told, and the
+    /// component must not be cached.
+    pub(crate) fn component_ivars(
+        &self,
+        name: &str,
+        data: &Value,
+    ) -> Option<Vec<(SoliStr, Value)>> {
+        let Some(controller) =
+            crate::interpreter::builtins::template::current_controller_instance()
+        else {
+            return Some(Vec::new());
+        };
+        // ignored: a component that cannot be read says so when it renders
+        let entry = self.include_entry(name, IncludeKind::Component).ok()?;
+        let has_class = entry.component_class.as_deref().is_some_and(|class| {
+            matches!(
+                crate::interpreter::builtins::template::get_view_helper(class),
+                Some(Value::Class(_))
+            )
+        });
+        let passed = |name: &str| match data {
+            Value::Hash(map) => map.borrow().get(&StrKey(name)).is_some(),
+            _ => false,
+        };
+        let controller = controller.borrow();
+        let mut ivars: Vec<(SoliStr, Value)> = if entry.reads_data || has_class {
+            controller
+                .fields
+                .iter()
+                .filter(|(name, _)| crate::interpreter::environment::is_inherited_field(name))
+                .filter(|(name, _)| !passed(name))
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
+        } else {
+            vm_template::inherited_reads(&entry.nodes, &entry.path, self, &controller)?
+                .into_iter()
+                .filter(|(name, _)| !passed(name))
+                .collect()
+        };
+        ivars.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+        Some(ivars)
     }
 
     /// Resolve an include once per thread: name, path, parsed nodes and the
@@ -3016,7 +3095,8 @@ mod tests {
     /// locals and before the helpers, on the tree-walker and on the VM, and
     /// nothing is written into the hash the caller passed. `partial()` used to
     /// copy every view helper and every controller field into that hash, at
-    /// ~60 ns each per include; a page printed `opts.length` as 4 here.
+    /// ~60 ns each per include; a page printed `opts.length` as 4 here. One
+    /// name is not read: `yield` never writes `@content`.
     #[test]
     fn an_include_reads_the_controller_ivars_without_copying_them(
     ) -> Result<(), Box<dyn std::error::Error>> {
@@ -3070,8 +3150,7 @@ mod tests {
 
         let cache = TemplateCache::new(&views);
         let row_out = "[passed|Posts|Posts|X!|true|private]";
-        let expected =
-            format!("{row_out}{row_out}{row_out}{{Posts|true|4}}(b Posts)<p>from @content</p>|1");
+        let expected = format!("{row_out}{row_out}{row_out}{{Posts|true|4}}(b Posts)<p></p>|1");
         // A different `n` each time: the response cache never answers.
         for n in 0..2 {
             let data = hash_of(&[

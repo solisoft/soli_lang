@@ -356,9 +356,10 @@ pub fn adopt_row_fields(
     // The stored row holds ciphertext; the in-memory instance must match a
     // subsequent find() so save/create do not leak the ciphertext to callers.
     let (encrypted_fields, attribute_types) = super::attributes::load_transforms(&inst.class.name);
-    for field in encrypted_fields {
+    for (field, bound_to) in encrypted_fields {
         if let Some(Value::String(ciphertext)) = inst.get(&field) {
-            if let Ok(plaintext) = crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
+            if let Ok(plaintext) =
+                crate::interpreter::builtins::crypto::decrypt_field(&ciphertext, &bound_to)
             {
                 inst.set(field, Value::String(plaintext.into()));
             }
@@ -668,6 +669,9 @@ fn col_exists_from_qb(
             }
             None
         });
+        if let Some((field, value)) = join.relation.type_guard() {
+            eq.insert(field.to_string(), value.into());
+        }
         out.push(crate::db::sql_columns_compile::ColExistsFilter {
             table: child.table.clone(),
             foreign_key: join.relation.foreign_key.clone(),

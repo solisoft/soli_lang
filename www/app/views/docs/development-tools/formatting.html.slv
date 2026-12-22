@@ -18,7 +18,7 @@
             <div>
                 <h4 class="text-lg font-semibold text-green-400 mb-1">AST-driven, never lossy</h4>
                 <p class="text-green-200/80 text-sm">
-                    The formatter parses your file, then re-emits the AST. Output is guaranteed to be the same program — only the whitespace and keyword spelling change.
+                    The formatter parses your file, then re-emits the AST. The result is parsed again and compared with your source: if it is not the same program, <code>soli fmt</code> prints <code>not formatted: &hellip;</code>, leaves the file as it was and exits with status 1.
                 </p>
             </div>
         </div>
@@ -67,7 +67,7 @@ soli fmt --stdin &lt; in.sl &gt; out.sl</code></pre>
                 <tr><td class="px-4 py-3 text-white">Classes</td><td class="px-4 py-3"><code>class X &lt; Y ... end</code></td></tr>
                 <tr><td class="px-4 py-3 text-white">Control flow</td><td class="px-4 py-3"><code>if cond ... end</code>, <code>while cond ... end</code>, etc.</td></tr>
                 <tr><td class="px-4 py-3 text-white">Operators</td><td class="px-4 py-3">Normalized spacing — <code>a + b</code>, <code>a == b</code>, <code>a &amp;&amp; b</code></td></tr>
-                <tr><td class="px-4 py-3 text-white">Comments</td><td class="px-4 py-3">Preserved at their original line positions</td></tr>
+                <tr><td class="px-4 py-3 text-white">Comments</td><td class="px-4 py-3">Preserved at their original line positions. A comment between the items of an array, a hash or an argument list keeps the list on several lines, one item per line</td></tr>
                 <tr><td class="px-4 py-3 text-white">Comment marker</td><td class="px-4 py-3"><code>//</code> line comments are normalized to <code>#</code></td></tr>
                 <tr><td class="px-4 py-3 text-white">Blank lines</td><td class="px-4 py-3">Multiple consecutive blank lines collapse to one</td></tr>
                 <tr><td class="px-4 py-3 text-white">Guard clauses</td><td class="px-4 py-3"><code>if cond return … end</code> with no <code>else</code> gets a trailing blank line</td></tr>
@@ -76,7 +76,7 @@ soli fmt --stdin &lt; in.sl &gt; out.sl</code></pre>
                 <tr><td class="px-4 py-3 text-white">Early returns</td><td class="px-4 py-3">A <code>return</code> is followed by a blank line, unless the next statement is another <code>return</code> or the block's <code>end</code> follows</td></tr>
                 <tr><td class="px-4 py-3 text-white">Raw strings</td><td class="px-4 py-3"><code>""" … """</code> and <code>r"…"</code> are copied from source verbatim — never re-escaped</td></tr>
                 <tr><td class="px-4 py-3 text-white">Escapes</td><td class="px-4 py-3">A <code>"…"</code> literal written with <code>\u</code>, <code>\e</code> or <code>\0</code> is kept as written; elsewhere, control and invisible characters (NBSP, zero-width, bidi) are written as <code>\e</code>, <code>\0</code> or <code>\u{…}</code>, never as raw bytes</td></tr>
-                <tr><td class="px-4 py-3 text-white"><code>begin</code>/<code>rescue</code></td><td class="px-4 py-3">Canonicalized to the <code>try</code>/<code>catch</code> synonym</td></tr>
+                <tr><td class="px-4 py-3 text-white"><code>begin</code>/<code>rescue</code></td><td class="px-4 py-3">As a statement, canonicalized to the <code>try</code>/<code>catch</code> synonym; used as a value (<code>x = begin &hellip; end</code>), kept as written</td></tr>
                 <tr><td class="px-4 py-3 text-white">Parameter annotations</td><td class="px-4 py-3">Explicit <code>: Any</code> is preserved. An unannotated parameter stays unannotated.</td></tr>
                 <tr><td class="px-4 py-3 text-white">Nil comparisons</td><td class="px-4 py-3">Comparisons with <code>nil</code> or <code>null</code> keep their operator. A hash can define its own <code>nil?</code> key, so <code>h.nil?</code> can differ from <code>h == nil</code>.</td></tr>
             </tbody>
@@ -145,7 +145,7 @@ end</code></pre>
         It exits non-zero on the first unformatted file it sees, listing each one as <code>would reformat: &lt;path&gt;</code>. Pair with <code class="text-amber-300">soli lint</code> for a complete style gate.
     </p>
 
-    <h2 class="text-2xl font-bold text-white mb-6">Coverage &amp; Fallback</h2>
+    <h2 id="coverage-and-fallback" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Coverage &amp; Fallback</h2>
     <p class="text-gray-400 mb-6">
         A handful of advanced grammar forms aren't canonicalized yet — <code>@sdbql{ … }</code> query blocks, list/hash comprehensions, and some complex match patterns. For these nodes the formatter copies the original source bytes verbatim via the AST span: semantics are preserved, the surrounding code is still formatted, and the body of the un-modeled node is left exactly as you wrote it.
     </p>

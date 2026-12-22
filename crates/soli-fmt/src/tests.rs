@@ -1576,3 +1576,82 @@ fn defer_preserves_the_two_forms_and_existing_calls() {
     assert_fmt(source, source);
     assert_idempotent(source);
 }
+
+#[test]
+fn begin_as_a_value_stays_a_begin_block() {
+    // It came out as `fn() { … }`, never called.
+    for src in [
+        "x = begin\n  1 / 0\nrescue\n  9\nend\nprint(x)\n",
+        "print(begin\n  1 / 0\nrescue\n  9\nend)\n",
+        "h = {\"a\": begin\n  1 / 0\nrescue\n  9\nend}\n",
+        "def f\n  return begin\n    1 / 0\n  rescue\n    9\n  end\nend\n",
+        "f = fn(x) { return begin\n  1 / x\nrescue\n  9\nend }\n",
+        "f = fn(x) { return try\n  1 / x\ncatch e\n  9\nend }\n",
+    ] {
+        let out = format_source(src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        assert!(!out.contains("fn()"), "{out}");
+        assert_eq!(out.contains("begin"), src.contains("begin"), "{out}");
+        assert_idempotent(src);
+    }
+}
+
+#[test]
+fn a_negated_negative_keeps_its_parentheses() {
+    assert_fmt("x = - -1\n", "x = -(-1)\n");
+    assert_fmt("x = - - y\n", "x = -(-y)\n");
+    assert_fmt("x = -(-1)\n", "x = -(-1)\n");
+    assert_fmt("x = a - -1\n", "x = a - -1\n");
+    assert_fmt("x = !!a\n", "x = !!a\n");
+    assert_idempotent("x = - -1\n");
+}
+
+#[test]
+fn comments_stay_inside_a_literal_or_an_argument_list() {
+    for src in [
+        "x = [\n  1,  # one\n  # before two\n  2  # two\n]\ny = 1\n",
+        "x = [  # the list\n  1,\n  2\n  # the end\n]\ny = 1\n",
+        "h = {\n  # the key\n  \"a\": 1,  # one\n  \"b\": [\n    2  # nested\n  ]\n}\ny = 1\n",
+        "f(\n  a,  # first\n  # then\n  key: 2  # (named)\n)\ny = 1\n",
+        "f(\n  a,  # first\n  b\n) do |x|\n  # in the block\n  x\nend\ny = 1\n",
+        "x = new Point(\n  1,  # x\n  2  # y\n)\ny = 1\n",
+        "x = []  # none\ny = 1\n",
+        "x = [1, 2]  # two\ny = 1\n",
+        "x = [\n  \"#{f([1, 2])}\",  # nested text\n  3\n]\n",
+    ] {
+        assert_fmt(src, src);
+    }
+    assert_fmt(
+        "f(a, // first\n  b)\ny = 1\n",
+        "f(\n  a,  # first\n  b\n)\ny = 1\n",
+    );
+}
+
+#[test]
+fn a_comment_in_a_lambda_argument_does_not_break_the_list() {
+    let src = "xs = map(items, fn(x) {\n  # double\n  y = x\n  y * 2\n})\n";
+    assert_fmt(src, src);
+}
+
+#[test]
+fn an_interpolation_marker_that_is_text_stays_text() {
+    // `["#{x}", "y"]` would interpolate `x`.
+    assert_fmt(
+        "a = %w[#{x} y #z]\n",
+        "a = [\"\\u{23}{x}\", \"y\", \"#z\"]\n",
+    );
+    assert_idempotent("a = %w[#{x} y #z]\n");
+}
+
+#[test]
+fn a_lambda_that_ends_a_method_round_trips() {
+    let source = "def adder(x)\n  fn(y) { x + y }\nend\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}
+
+#[test]
+fn a_brace_after_an_interpolation_round_trips() {
+    let source = "x = 1\nputs(\"#{x} { \\\"a\\\"\")\nputs(\"#{x} } {#{x}}\")\n";
+    assert_round_trip(source);
+    assert_idempotent(source);
+}

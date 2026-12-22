@@ -4,8 +4,11 @@ pub mod eui;
 pub mod i18n;
 pub mod mobile;
 mod progress;
+mod publish;
 mod test_runner;
 pub(super) use test_runner::preview_report;
+
+pub use publish::run_publish;
 
 use std::env;
 #[cfg(unix)]
@@ -836,13 +839,11 @@ pub(crate) fn serve_bundle_bytes(
 fn plain_extraction_dir(base: &Path) -> Result<std::path::PathBuf, String> {
     sweep_stale_extractions(base);
 
-    let dir = base.join(format!("soli_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to create temp dir: {}", e))?;
+    let dir = new_extraction_dir(base)?;
     Ok(dir.canonicalize().unwrap_or(dir))
 }
 
-/// Pick the extraction directory for a DECRYPTED bundle: `/dev/shm/soli_<pid>`
+/// Pick the extraction directory for a DECRYPTED bundle, in `/dev/shm`
 /// (RAM-backed tmpfs) with mode 0700. Without /dev/shm the boot is refused —
 /// silently writing decrypted source to persistent disk would defeat the
 /// encryption without the operator knowing. `SOLI_BUNDLE_ALLOW_DISK=1` is the
@@ -879,23 +880,27 @@ fn encrypted_extraction_dir() -> Result<std::path::PathBuf, String> {
 
     sweep_stale_extractions(&base);
 
-    let dir = base.join(format!("soli_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    create_private_dir(&dir)?;
+    new_extraction_dir(&base)
+}
+
+/// A new directory under `base`, for this server and its owner only.
+///
+/// `/tmp` and `/dev/shm` belong to every user of the machine. A name that can
+/// be guessed can be taken first, by a directory (or a link) whose owner then
+/// reads the application's source and replaces the code it runs: the name is
+/// random, and one that exists is refused, never reused.
+fn new_extraction_dir(base: &Path) -> Result<std::path::PathBuf, String> {
+    let dir = base.join(format!(
+        "soli_{}_{}",
+        std::process::id(),
+        uuid::Uuid::new_v4().simple()
+    ));
+    solilang::platform::dirs::create_private_dir(&dir)?;
     Ok(dir)
 }
 
-/// Create a directory with mode 0700 (owner-only) on unix.
-fn create_private_dir(dir: &Path) -> Result<(), String> {
-    // Delegates to the platform layer, which applies owner-only permissions at
-    // creation on both Unix (mode 0700) and Windows (a protected DACL). The
-    // non-unix branch here used to be a bare `create_dir_all` with no hardening
-    // at all — decrypted application source in a world-readable directory.
-    solilang::platform::dirs::create_private_dir(dir)
-}
-
-/// Best-effort removal of `soli_<pid>` extraction dirs left behind by dead
-/// processes (`kill -9`, crash). Never touches a dir whose pid is alive.
+/// Best-effort removal of the `soli_<pid>_<random>` extraction dirs (and the
+/// `soli_<pid>` of older versions) left behind by dead processes (`kill -9`, crash). Never touches a dir whose pid is alive.
 fn sweep_stale_extractions(base: &Path) {
     let Ok(entries) = std::fs::read_dir(base) else {
         return;
@@ -910,7 +915,8 @@ fn sweep_stale_extractions(base: &Path) {
         else {
             continue;
         };
-        let Ok(pid) = pid_str.parse::<u32>() else {
+        let pid = pid_str.split('_').next().unwrap_or_default();
+        let Ok(pid) = pid.parse::<u32>() else {
             continue;
         };
         if pid == own_pid {
@@ -1529,14 +1535,21 @@ pub fn run_lsp() {
     std::process::exit(1);
 }
 
+// Keep the first spelling and order for diagnostics when CLI targets overlap.
+fn unique_paths(paths: &mut Vec<std::path::PathBuf>) {
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())));
+}
+
 pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     // Translation tables are data, not code — walking into them yields
     // hundreds of unactionable style hits. A file named explicitly on the
@@ -1560,6 +1573,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
             // Still one JSON document: a CI step parsing stdout must not
@@ -1724,18 +1738,7 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
                 files_with_issues += 1;
                 total_issues += 1;
                 if format == OutputFormat::Json {
-                    json_findings.push(serde_json::json!({
-                        "severity": "error",
-                        "code": "io/error",
-                        "name": null,
-                        "message": format!("error reading file: {e}"),
-                        "file": file.display().to_string(),
-                        "line": 1,
-                        "column": 1,
-                        "hint": null,
-                        "secondary": [],
-                        "notes": [],
-                    }));
+                    json_findings.push(read_error_json(file, &e));
                 } else {
                     println!(
                         "{}:1:1 - [io/error] error reading file: {}",
@@ -1877,6 +1880,21 @@ pub enum OutputFormat {
     Json,
 }
 
+fn read_error_json(file: &Path, error: &dyn std::fmt::Display) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "error",
+        "code": "io/error",
+        "name": null,
+        "message": format!("error reading file: {error}"),
+        "file": file.display().to_string(),
+        "line": 1,
+        "column": 1,
+        "hint": null,
+        "secondary": [],
+        "notes": [],
+    })
+}
+
 /// A diagnostic as a JSON object, its `file` falling back to the file being
 /// checked when the diagnostic has no location of its own.
 fn diagnostic_json(
@@ -1897,13 +1915,29 @@ pub fn run_check(
     level: Option<solilang::check::Level>,
     views: bool,
 ) {
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    if let Err(error) = write_check(paths, format, level, views, std::io::stdout()) {
+        if error.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("Cannot write check results: {error}");
+        }
+        process::exit(1);
+    }
+}
+
+fn write_check(
+    paths: &[String],
+    format: OutputFormat,
+    level: Option<solilang::check::Level>,
+    views: bool,
+    mut output: impl std::io::Write,
+) -> std::io::Result<()> {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -1922,9 +1956,11 @@ pub fn run_check(
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         if format == OutputFormat::Json {
-            println!(
+            writeln!(
+                output,
                 "{}",
                 serde_json::json!({
                     "files_checked": 0,
@@ -1932,11 +1968,11 @@ pub fn run_check(
                     "warnings": 0,
                     "diagnostics": [],
                 })
-            );
-            return;
+            )?;
+            return Ok(());
         }
-        println!("No .sl files found.");
-        return;
+        writeln!(output, "No .sl files found.")?;
+        return Ok(());
     }
 
     // Project mode. A running server loads every auto-loaded directory into one
@@ -1971,7 +2007,13 @@ pub fn run_check(
         let report = match checked {
             Ok(report) => report,
             Err(e) => {
-                eprintln!("{}: error reading file: {}", file.display(), e);
+                files_with_errors += 1;
+                total_errors += 1;
+                if format == OutputFormat::Json {
+                    json_diagnostics.push(read_error_json(file, &e));
+                } else {
+                    eprintln!("{}: error reading file: {}", file.display(), e);
+                }
                 continue;
             }
         };
@@ -1997,11 +2039,12 @@ pub fn run_check(
                     report.errors.iter().map(|e| e.to_string()).collect()
                 };
                 for (line, diagnostic) in lines.iter().zip(&diagnostics) {
-                    println!("{}: {}", file.display(), line);
-                    print!(
+                    writeln!(output, "{}: {}", file.display(), line)?;
+                    write!(
+                        output,
                         "{}",
                         solilang::error::render::frame(diagnostic, &report.sources, render_options)
-                    );
+                    )?;
                 }
             }
         }
@@ -2014,19 +2057,21 @@ pub fn run_check(
             "warnings": total_warnings,
             "diagnostics": json_diagnostics,
         });
-        println!(
+        writeln!(
+            output,
             "{}",
             serde_json::to_string_pretty(&summary).unwrap_or_default()
-        );
+        )?;
         if total_errors > 0 {
             process::exit(1);
         }
-        return;
+        return Ok(());
     }
 
     if total_errors > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "{} error(s){} in {} of {} file(s)",
             total_errors,
             if total_warnings > 0 {
@@ -2036,20 +2081,22 @@ pub fn run_check(
             },
             files_with_errors,
             checked
-        );
+        )?;
         process::exit(1);
     }
 
     if total_warnings > 0 {
-        println!();
-        println!(
+        writeln!(output)?;
+        writeln!(
+            output,
             "No type errors, {} warning(s). Checked {} file(s).",
             total_warnings, checked
-        );
-        return;
+        )?;
+        return Ok(());
     }
 
-    println!("No type errors. Checked {} file(s).", checked);
+    writeln!(output, "No type errors. Checked {} file(s).", checked)?;
+    Ok(())
 }
 
 use solilang::module::replace_project_file;
@@ -2075,13 +2122,14 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         return;
     }
 
-    let targets: Vec<std::path::PathBuf> = if paths.is_empty() {
+    let mut targets: Vec<std::path::PathBuf> = if paths.is_empty() {
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         vec![cwd]
     } else {
         paths.iter().map(std::path::PathBuf::from).collect()
     };
 
+    unique_paths(&mut targets);
     let mut files: Vec<std::path::PathBuf> = Vec::new();
     for t in &targets {
         if !t.exists() {
@@ -2095,6 +2143,7 @@ pub fn run_fmt(paths: &[String], check: bool, stdin: bool, migrate_raw_strings: 
         }
     }
 
+    unique_paths(&mut files);
     if files.is_empty() {
         println!("No .sl files found.");
         return;
@@ -2713,7 +2762,13 @@ pub fn run_add(
 /// Write the package's dependencies into its `soli.toml`, the rest as it was.
 fn write_dependencies(manifest: &Path, package: &solilang::module::Package) -> std::io::Result<()> {
     let text = fs::read_to_string(manifest)?;
-    replace_project_file(manifest, &text, &package.write_dependencies(&text))
+    let updated = package.write_dependencies(&text);
+    if text.parse::<toml::Table>().is_ok() {
+        updated
+            .parse::<toml::Table>()
+            .map_err(std::io::Error::other)?;
+    }
+    replace_project_file(manifest, &text, &updated)
 }
 
 pub fn run_remove(name: &str) {
@@ -2757,7 +2812,7 @@ pub fn run_remove(name: &str) {
     println!();
 }
 
-pub fn run_install() {
+pub fn run_install(frozen: bool) {
     use solilang::module::{installer, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
@@ -2798,7 +2853,12 @@ pub fn run_install() {
     println!("  \x1b[1mInstalling dependencies...\x1b[0m");
     println!();
 
-    if let Err(e) = installer::install_all(&pkg, &mut lock, &lock_path) {
+    let installed = if frozen {
+        installer::install_frozen(&pkg, &mut lock)
+    } else {
+        installer::install_all(&pkg, &mut lock, &lock_path)
+    };
+    if let Err(e) = installed {
         eprintln!("  \x1b[31mError:\x1b[0m {}", e);
         process::exit(1);
     }
@@ -3401,125 +3461,6 @@ pub fn run_login(registry: Option<&str>, token: Option<&str>) {
     println!();
     println!("  \x1b[32m\x1b[1m✓\x1b[0m Logged in to {}", registry_url);
     println!();
-}
-
-pub fn run_publish(registry: Option<&str>) {
-    use solilang::module::credentials::load_credentials;
-    use solilang::module::registry::{self, DEFAULT_REGISTRY};
-    use solilang::module::Package;
-
-    let toml_path = match Package::find(Path::new(".")) {
-        Some(p) => p,
-        None => {
-            eprintln!("No soli.toml found. Run 'soli init' first.");
-            process::exit(1);
-        }
-    };
-
-    let pkg = Package::load(&toml_path).unwrap_or_else(|e| {
-        eprintln!("Error: Failed to load soli.toml: {}", e);
-        process::exit(1);
-    });
-
-    if pkg.name.is_empty() {
-        eprintln!("Error: package.name is required in soli.toml");
-        process::exit(1);
-    }
-    if pkg.version.is_empty() {
-        eprintln!("Error: package.version is required in soli.toml");
-        process::exit(1);
-    }
-
-    let creds = load_credentials().unwrap_or_else(|| {
-        eprintln!("Error: Not logged in. Run 'soli login' first.");
-        process::exit(1);
-    });
-
-    let registry_url = match registry {
-        Some(url) => url.to_string(),
-        None if !creds.url.is_empty() => creds.url.clone(),
-        None => DEFAULT_REGISTRY.to_string(),
-    };
-
-    let project_dir = toml_path.parent().unwrap_or(Path::new("."));
-    let description = pkg.description.as_deref().unwrap_or("");
-
-    println!();
-    println!("  \x1b[1mPackaging {}@{}...\x1b[0m", pkg.name, pkg.version);
-
-    let tarball_path = std::env::temp_dir().join(format!("{}-{}.tar.gz", pkg.name, pkg.version));
-    create_tarball(project_dir, &tarball_path).unwrap_or_else(|e| {
-        eprintln!("Error: Failed to create tarball: {}", e);
-        process::exit(1);
-    });
-
-    println!("  \x1b[1mPublishing to {}...\x1b[0m", registry_url);
-
-    registry::publish_package(
-        &registry_url,
-        &creds.token,
-        &pkg.name,
-        &pkg.version,
-        description,
-        &tarball_path,
-    )
-    .unwrap_or_else(|e| {
-        let _ = fs::remove_file(&tarball_path);
-        eprintln!("  \x1b[31mError:\x1b[0m {}", e);
-        process::exit(1);
-    });
-
-    let _ = fs::remove_file(&tarball_path);
-
-    println!();
-    println!(
-        "  \x1b[32m\x1b[1m✓\x1b[0m Published {}@{}",
-        pkg.name, pkg.version
-    );
-    println!();
-}
-
-fn create_tarball(project_dir: &Path, dest: &std::path::Path) -> Result<(), String> {
-    use flate2::write::GzEncoder;
-    use flate2::Compression;
-    use walkdir::WalkDir;
-
-    let file = fs::File::create(dest).map_err(|e| format!("Failed to create tarball: {}", e))?;
-    let encoder = GzEncoder::new(file, Compression::default());
-    let mut archive = tar::Builder::new(encoder);
-
-    let skip_dirs = [".git", "node_modules", "target", ".soli"];
-
-    for entry in WalkDir::new(project_dir).into_iter().filter_entry(|e| {
-        let name = e.file_name().to_string_lossy();
-        !skip_dirs.iter().any(|d| name == *d)
-    }) {
-        let entry = entry.map_err(|e| format!("Failed to walk directory: {}", e))?;
-        let path = entry.path();
-        let relative = path
-            .strip_prefix(project_dir)
-            .map_err(|e| format!("Failed to compute relative path: {}", e))?;
-
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-
-        if path.is_file() {
-            archive
-                .append_path_with_name(path, relative)
-                .map_err(|e| format!("Failed to add file to tarball: {}", e))?;
-        } else if path.is_dir() {
-            archive
-                .append_dir(relative, path)
-                .map_err(|e| format!("Failed to add directory to tarball: {}", e))?;
-        }
-    }
-
-    archive
-        .finish()
-        .map_err(|e| format!("Failed to finalize tarball: {}", e))?;
-
-    Ok(())
 }
 
 /// `soli db:schema:dump` / `soli db:schema:load`.
@@ -4932,6 +4873,30 @@ mod tests {
         );
     }
 
+    /// Anyone may write in `/tmp`: a directory waiting at the name the server
+    /// used to take is neither reused nor written to.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_made_beforehand_is_not_used() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        let trap = base.path().join(format!("soli_{}", std::process::id()));
+        std::os::unix::fs::symlink(elsewhere.path(), &trap)?;
+
+        let first = super::plain_extraction_dir(base.path())?;
+        let second = super::plain_extraction_dir(base.path())?;
+
+        assert_ne!(first, second);
+        for dir in [first, second] {
+            assert_eq!(dir.parent(), Some(base.path().canonicalize()?.as_path()));
+            assert_ne!(dir, elsewhere.path().canonicalize()?);
+            let mode = std::fs::metadata(&dir)?.permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        Ok(())
+    }
+
     /// A server killed outright runs no exit hook: the next boot removes the
     /// tree it left, and only that one.
     #[cfg(unix)]
@@ -4947,13 +4912,15 @@ mod tests {
             .path()
             .join(format!("soli_{}", std::os::unix::process::parent_id()));
         let other = base.path().join("soli_notes");
-        for dir in [&dead, &live, &other] {
+        let dead_too = base.path().join(format!("soli_{}_0a1b", child.id()));
+        for dir in [&dead, &dead_too, &live, &other] {
             std::fs::create_dir(dir)?;
         }
 
         let extracted = super::plain_extraction_dir(base.path())?;
 
         assert!(!dead.exists(), "the dead server's tree is still there");
+        assert!(!dead_too.exists(), "the dead server's tree is still there");
         assert!(live.exists(), "a running server's tree was removed");
         assert!(other.exists(), "a directory that is no tree was removed");
         assert!(extracted.is_dir());

@@ -1124,36 +1124,19 @@ impl Value {
                 }
             }
             Value::Null => 4,
-            Value::Array(arr) => {
+            Value::Array(arr) => inside(Rc::as_ptr(arr) as usize, CUT_SHORT.len(), || {
                 let arr = arr.borrow();
-                if arr.is_empty() {
-                    return 2;
-                }
-                let mut len = 1;
-                for (i, v) in arr.iter().enumerate() {
-                    len += v.display_len();
-                    if i > 0 {
-                        len += 2;
-                    }
-                }
-                len + 1
-            }
-            Value::Hash(hash) => {
+                let separators = arr.len().saturating_sub(1) * 2;
+                2 + separators + arr.iter().map(Value::display_len).sum::<usize>()
+            }),
+            Value::Hash(hash) => inside(Rc::as_ptr(hash) as usize, CUT_SHORT.len(), || {
                 let hash = hash.borrow();
-                if hash.is_empty() {
-                    return 2;
-                }
-                let mut len = 1;
-                for (i, (k, v)) in hash.iter().enumerate() {
-                    len += k.to_value().display_len();
-                    len += 4;
-                    len += v.display_len();
-                    if i > 0 {
-                        len += 2;
-                    }
-                }
-                len + 1
-            }
+                let separators = hash.len().saturating_sub(1) * 2;
+                let entries = hash
+                    .iter()
+                    .map(|(k, v)| k.to_value().display_len() + 4 + v.display_len());
+                2 + separators + entries.sum::<usize>()
+            }),
             Value::Function(func) => func.name.len() + 5,
             Value::NativeFunction(func) => func.name.len() + 13,
             Value::Class(class) => class.name.len() + 8,
@@ -1193,28 +1176,38 @@ impl Value {
             Value::Bool(b) => s.push_str(if *b { "true" } else { "false" }),
             Value::Null => s.push_str("null"),
             Value::Array(arr) => {
-                s.push('[');
-                let arr = arr.borrow();
-                for (i, v) in arr.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
+                let address = Rc::as_ptr(arr) as usize;
+                if !inside(address, false, || {
+                    s.push('[');
+                    for (i, v) in arr.borrow().iter().enumerate() {
+                        if i > 0 {
+                            s.push_str(", ");
+                        }
+                        v.write_to_string(s);
                     }
-                    v.write_to_string(s);
+                    s.push(']');
+                    true
+                }) {
+                    s.push_str(CUT_SHORT);
                 }
-                s.push(']');
             }
             Value::Hash(hash) => {
-                s.push('{');
-                let hash = hash.borrow();
-                for (i, (k, v)) in hash.iter().enumerate() {
-                    if i > 0 {
-                        s.push_str(", ");
+                let address = Rc::as_ptr(hash) as usize;
+                if !inside(address, false, || {
+                    s.push('{');
+                    for (i, (k, v)) in hash.borrow().iter().enumerate() {
+                        if i > 0 {
+                            s.push_str(", ");
+                        }
+                        k.to_value().write_to_string(s);
+                        s.push_str(" => ");
+                        v.write_to_string(s);
                     }
-                    k.to_value().write_to_string(s);
-                    s.push_str(" => ");
-                    v.write_to_string(s);
+                    s.push('}');
+                    true
+                }) {
+                    s.push_str(CUT_SHORT);
                 }
-                s.push('}');
             }
             Value::Function(func) => {
                 s.push_str("<fn ");
@@ -1402,6 +1395,39 @@ thread_local! {
 
     /// Same, for structural equality.
     static EQ_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+
+    /// The containers being written, outermost first: see [`inside`].
+    static WRITING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// What stands for a container met again inside itself, or nested too deep.
+pub const CUT_SHORT: &str = "<...>";
+
+/// Run `body`, which walks the container at `address`, or answer `cut_short`
+/// when the walk is inside that container already, or [`MAX_DISPLAY_DEPTH`]
+/// containers deep: without it `a.push(a); a.join(",")` overflowed the native
+/// stack, which aborts the process.
+pub fn inside<T>(address: usize, cut_short: T, body: impl FnOnce() -> T) -> T {
+    /// Leaves the container, on a panic too.
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            WRITING.with(|path| path.borrow_mut().pop());
+        }
+    }
+    let entered = WRITING.with(|path| {
+        let mut path = path.borrow_mut();
+        let enters = path.len() < MAX_DISPLAY_DEPTH && !path.contains(&address);
+        if enters {
+            path.push(address);
+        }
+        enters
+    });
+    if !entered {
+        return cut_short;
+    }
+    let _leave = Leave;
+    body()
 }
 
 /// Depth at which `Display` stops descending and prints a marker.
@@ -1422,6 +1448,7 @@ pub fn formatting_in_progress() -> bool {
     DISPLAY_DEPTH.with(|d| d.get() > 0)
         || EQ_DEPTH.with(|d| d.get() > 0)
         || SERIALIZE_DEPTH.with(|d| d.get() > 0)
+        || WRITING.with(|path| !path.borrow().is_empty())
 }
 
 fn with_depth<T>(
@@ -4020,23 +4047,6 @@ pub fn stringify_hash_entries_to_string(entries: &[(HashKey, Value)]) -> Result<
     crate::interpreter::value_stringify::stringify_hash_entries_to_string(entries)
 }
 
-/// Fixed-seed hasher for JSON object maps.
-///
-/// `RandomState::default()` draws entropy (or a thread-local random counter)
-/// on every construction. A JSON payload with N objects used to pay that cost
-/// N times. Fixed seeds are fine here: the keys are untrusted data, not a
-/// HashDoS target with a long-lived global map — these maps are per-document
-/// and short-lived.
-#[inline(always)]
-fn json_hasher() -> AHasher {
-    AHasher::with_seeds(
-        0x0123_4567_89AB_CDEF,
-        0xFEDC_BA98_7654_3210,
-        0x0F1E_2D3C_4B5A_6978,
-        0x8877_6655_4433_2211,
-    )
-}
-
 /// Fast i64 parse of a digit slice (optional leading `-` already stripped from
 /// `digits`). `neg` applies the sign. Digit counts ≤ 18 always fit in i64
 /// (10^18 − 1 < 2^63), so we skip checked arithmetic on the common path.
@@ -4049,10 +4059,12 @@ fn fast_parse_i64_digits(digits: &[u8], neg: bool) -> Value {
         }
         return Value::Int(if neg { -n } else { n });
     }
-    // 19+ digits: checked path (and overflow → f64).
+    // 19+ digits: checked path (and overflow → f64), accumulated on the side
+    // of the sign: -2^63 has no positive counterpart.
     let mut n: i64 = 0;
     for &d in digits {
         let d = (d - b'0') as i64;
+        let d = if neg { -d } else { d };
         match n.checked_mul(10).and_then(|n| n.checked_add(d)) {
             Some(v) => n = v,
             None => {
@@ -4066,16 +4078,7 @@ fn fast_parse_i64_digits(digits: &[u8], neg: bool) -> Value {
             }
         }
     }
-    // i64::MIN is the only negative that needs the positive magnitude to
-    // overflow; handle via checked_neg.
-    if neg {
-        match n.checked_neg() {
-            Some(v) => Value::Int(v),
-            None => Value::Float(-(n as f64)),
-        }
-    } else {
-        Value::Int(n)
-    }
+    Value::Int(n)
 }
 
 /// Parse a JSON string into a Soli [`Value`].
@@ -4406,12 +4409,10 @@ fn parse_object(b: &[u8], pos: &mut usize, depth: usize) -> Result<Value, String
     *pos += 1; // skip '{'
     if peek(b, pos)? == b'}' {
         *pos += 1;
-        return Ok(Value::Hash(Rc::new(RefCell::new(HashPairs::with_hasher(
-            json_hasher(),
-        )))));
+        return Ok(Value::Hash(Rc::new(RefCell::new(HashPairs::default()))));
     }
     // Pre-allocate for typical API objects (id + a handful of fields).
-    let mut pairs = HashPairs::with_capacity_and_hasher(8, json_hasher());
+    let mut pairs = HashPairs::with_capacity_and_hasher(8, AHasher::default());
     loop {
         if peek(b, pos)? != b'"' {
             return Err(format!("Expected string key at position {}", *pos));

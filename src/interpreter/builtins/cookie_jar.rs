@@ -286,6 +286,7 @@ pub fn install_request_cookie_header(header: Option<&str>) {
 }
 
 fn incoming_cookie(name: &str) -> Option<String> {
+    soli_ctx::render_reads::note_request();
     REQUEST_COOKIE_HEADER.with(|h| {
         h.borrow()
             .as_deref()

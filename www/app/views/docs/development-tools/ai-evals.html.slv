@@ -52,6 +52,9 @@
     </div>
 
     <h2 class="text-2xl font-bold text-white mb-4">Grading</h2>
+    <p class="text-gray-400 mb-4">The <code class="text-cyan-400">unless-guard</code> probe checks both a missing query and a nonempty <code class="text-cyan-400">q</code>. An unconditional early return fails.</p>
+    <p class="text-gray-400 mb-4">The <code class="text-cyan-400">llm-stream</code> grader runs <code class="text-cyan-400">ask</code> with an empty request and a local SSE stand-in. The action must reach <code class="text-cyan-400">llm_stream</code> on the supplied emitter.</p>
+    <p class="text-gray-400 mb-4">For each missing or empty email submission the grader parses the returned HTML. It ignores hidden elements, templates, scripts and inline <code class="text-cyan-400">display: none</code> or <code class="text-cyan-400">visibility: hidden</code>. External stylesheets are not evaluated.</p>
     <ol class="list-decimal pl-6 text-gray-400 space-y-2 mb-8">
         <li>Copy <code>evals/app</code> to a fresh worktree.</li>
         <li>Apply <code>prompt.md</code> with a single-shot coding agent.</li>

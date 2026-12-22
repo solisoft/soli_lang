@@ -580,9 +580,10 @@ Plain values are compared by what they hold: strings, numbers, `Decimal`, `DateT
 arrays and hashes. `Post.pluck(:id, :title).all` returns hashes, so a page rendered from
 plucked rows is answered from the cache until the rows change.
 
-A view should take what it shows from its data. The cache does not see a view that reads
-the database, a file or the time itself (`<%= Post.count %>`, `DateTime.now`), and keeps
-the page as it was first rendered. Assign the value to an `@field` in the action instead.
+A view should take what it shows from its data. A page whose view, layout, partial,
+component or helper reads the database, a file, the KV store, another server or the time
+itself (`<%= Post.count %>`, `DateTime.now`) is not kept: it is rendered on every request.
+Assign the value to an `@field` in the action, and the page is kept while the value stays.
 
 ### Redirect
 

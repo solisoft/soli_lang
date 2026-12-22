@@ -241,6 +241,17 @@ pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String
     )
 }
 
+/// How a Postgres transaction is committed. Once a statement in it has failed,
+/// Postgres answers a bare `COMMIT` with a rollback and no error, and the
+/// writes of the block were lost while the app was told they were stored. A
+/// query in front of it, in the same round trip, is refused in that state.
+pub(crate) const PG_COMMIT: &str = "SELECT 1; COMMIT";
+
+/// What the commit of a transaction Postgres gave up on raises.
+pub(crate) const PG_ABORTED: &str = "postgres COMMIT: nothing was stored. A statement failed \
+     inside the transaction (a constraint reported in `_errors`, or an error the block \
+     rescued) and Postgres rolls the whole transaction back";
+
 pub fn commit_transaction() -> Result<(), String> {
     // Route by whichever adapter HOLDS the tx, not the active spec — the tx
     // may live on a named connection while the ambient default is something

@@ -16,12 +16,12 @@ use std::collections::HashMap;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 
 use crate::error::{PdfError, Result};
+use crate::graph;
 
 /// Fill the form fields named in `values`. `flatten` bakes the values into
 /// static appearances and makes the fields read-only.
 pub fn fill_form(pdf: &[u8], values: &[(String, String)], flatten: bool) -> Result<Vec<u8>> {
-    let mut doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("forms: could not parse the PDF: {e}")))?;
+    let mut doc = graph::load(pdf, "forms")?;
     let map: HashMap<&str, &str> = values
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
@@ -83,32 +83,16 @@ fn acroform_id(doc: &mut Document) -> Option<ObjectId> {
 /// Every named field reachable from the AcroForm, descending `/Kids`.
 fn collect_field_ids(doc: &Document, acroform_id: ObjectId) -> Vec<ObjectId> {
     let mut out = Vec::new();
-    let fields = doc
-        .get_object(acroform_id)
-        .ok()
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|d| d.get(b"Fields").ok())
-        .and_then(|o| o.as_array().ok())
-        .cloned()
-        .unwrap_or_default();
-    let mut stack: Vec<ObjectId> = fields
-        .iter()
-        .filter_map(|o| o.as_reference().ok())
-        .collect();
-    while let Some(id) = stack.pop() {
-        let Ok(d) = doc.get_object(id).and_then(|o| o.as_dict()) else {
-            continue;
-        };
-        if d.get(b"T").is_ok() {
-            out.push(id);
-        }
-        if let Ok(kids) = d.get(b"Kids").and_then(|o| o.as_array()) {
-            for k in kids {
-                if let Ok(kid) = k.as_reference() {
-                    stack.push(kid);
-                }
+    if let Ok(fields) = doc
+        .get_dictionary(acroform_id)
+        .and_then(|d| d.get(b"Fields"))
+        .and_then(Object::as_array)
+    {
+        graph::walk_kids(doc, fields, |id, field| {
+            if field.get(b"T").is_ok() {
+                out.extend(id);
             }
-        }
+        });
     }
     out
 }
@@ -122,18 +106,11 @@ fn field_info(doc: &Document, id: ObjectId) -> Option<(String, String)> {
         .as_str()
         .ok()
         .map(|s| String::from_utf8_lossy(s).into_owned())?;
-    let ft = field_type(doc, d).unwrap_or_default();
+    let ft = graph::inherited(doc, d, b"FT")
+        .and_then(|o| o.as_name().ok())
+        .map(|ft| String::from_utf8_lossy(ft).into_owned())
+        .unwrap_or_default();
     Some((name, ft))
-}
-
-fn field_type(doc: &Document, d: &Dictionary) -> Option<String> {
-    if let Ok(ft) = d.get(b"FT").and_then(|o| o.as_name()) {
-        return Some(String::from_utf8_lossy(ft).into_owned());
-    }
-    // Inherited from the parent field.
-    let parent = d.get(b"Parent").ok()?.as_reference().ok()?;
-    let pd = doc.get_object(parent).ok()?.as_dict().ok()?;
-    field_type(doc, pd)
 }
 
 fn fill_text(
@@ -237,10 +214,10 @@ fn generate_text_appearance(
     dict.set(
         "BBox",
         Object::Array(vec![
-            Object::Real(0.0),
-            Object::Real(0.0),
-            Object::Real(w),
-            Object::Real(h),
+            Object::from(0.0),
+            Object::from(0.0),
+            Object::from(w),
+            Object::from(h),
         ]),
     );
     dict.set("Resources", Object::Dictionary(resources));

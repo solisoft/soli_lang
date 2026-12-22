@@ -1048,6 +1048,33 @@ fn run_dir(root: &Path, id: &str) -> PathBuf {
     root.join("tmp/test-report/runs").join(id)
 }
 
+/// How many replays keep their report. Each is read again on every load of
+/// the page, for the newest result of each test.
+const KEPT_RUNS: usize = 50;
+
+/// Delete the oldest replays past [`KEPT_RUNS`]. Their id is the instant they
+/// started, in hex. Called with none running.
+fn prune_runs(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root.join("tmp/test-report/runs")) else {
+        return; // none yet
+    };
+    let mut runs: Vec<(u128, PathBuf)> = entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let id = entry.file_name().into_string().ok()?;
+            let started = u128::from_str_radix(&id, 16).ok()?;
+            Some((started, entry.path()))
+        })
+        .collect();
+    runs.sort_unstable();
+    let old = runs.len().saturating_sub(KEPT_RUNS);
+    for (_, dir) in runs.drain(..old) {
+        if let Err(e) = std::fs::remove_dir_all(&dir) {
+            eprintln!("[tests] could not delete {}: {e}", dir.display());
+        }
+    }
+}
+
 /// The names `.env` sets: the server read them into its environment, and a
 /// replay must start without them, as `soli test` in a terminal would.
 pub(super) fn dotenv_keys(root: &Path) -> Vec<String> {
@@ -1105,6 +1132,7 @@ fn start_run(root: &Path, file: &str, only: &str, headed: bool) -> Response<Resp
     let dir = run_dir(root, &id);
     let started = (|| -> Result<std::process::Child, String> {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        prune_runs(root);
         let meta = serde_json::json!({"file": file, "only": only, "headed": headed});
         std::fs::write(dir.join("meta.json"), meta.to_string()).map_err(|e| e.to_string())?;
         let log = std::fs::File::create(dir.join("output.log")).map_err(|e| e.to_string())?;
@@ -1387,6 +1415,25 @@ mod tests {
             dotenv_keys(dir.path()),
             vec!["SOLIDB_DATABASE", "SOLIDB_HOST"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_newest_replays_are_kept() -> Result<(), String> {
+        let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let runs = dir.path().join("tmp/test-report/runs");
+        // Ids are instants in hex: `ff0` is older than `1000`, which sorts
+        // before it as text.
+        let started = 0xff0..0xff0 + KEPT_RUNS as u32 + 20;
+        for at in started.clone() {
+            std::fs::create_dir_all(runs.join(format!("{at:x}"))).map_err(|e| e.to_string())?;
+        }
+        std::fs::create_dir_all(runs.join("not-a-run")).map_err(|e| e.to_string())?;
+        prune_runs(dir.path());
+        for (n, at) in started.enumerate() {
+            assert_eq!(runs.join(format!("{at:x}")).exists(), n >= 20, "{at:x}");
+        }
+        assert!(runs.join("not-a-run").exists());
         Ok(())
     }
 

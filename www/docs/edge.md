@@ -569,6 +569,10 @@ socket between requests, so each LiveView instance gets a
   can be evicted between events; the next event wakes it, reads the instance
   back, runs one frame (handler, render, diff) and stores the result. Every
   socket of the instance gets the patch.
+- `connect` runs for every socket, with that page's query, as under `soli serve`.
+  The instance is deleted two minutes after its last socket closes: a reload finds
+  its state, a shared room left empty starts over. Keep what must last in the
+  database.
 - `soli edge build` adds the binding to the `wrangler.toml` it writes when
   `config/routes.sl` declares `router_live`; an existing `wrangler.toml` gets a
   warning naming it:

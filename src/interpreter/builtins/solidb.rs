@@ -316,7 +316,7 @@ fn run_solidb_query(
         let enabled = query_log::is_enabled();
         let log_binds = if enabled { bind_vars.clone() } else { None };
         let started = enabled.then(web_time::Instant::now);
-        let result = client.query_observed(&sdbql, bind_vars, |json| {
+        let result = client.query_observed(&sdbql, bind_vars, enabled, |json| {
             if enabled {
                 crate::performance::Metrics::cursor(json, 0)
             } else {
@@ -349,12 +349,38 @@ static SOLIDB_STATES: LazyLock<RwLock<HashMap<usize, SolidbState>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 static SOLIDB_NEXT_ID: AtomicUsize = AtomicUsize::new(1);
 
+/// The field that ties the state above to its instance.
+const STATE_FIELD: &str = "_state";
+
+/// Drops a client's state, credentials included, with the last reference to its
+/// instance. Only `close()` did, and a client built per request was kept for
+/// the life of the process.
+struct StateGuard(usize);
+
+impl StateGuard {
+    /// A method: a closure that read the field would capture the number alone,
+    /// and the guard would be dropped at once.
+    fn is_open(&self) -> Result<bool, String> {
+        let states = SOLIDB_STATES.read().map_err(|e| e.to_string())?;
+        Ok(states.contains_key(&self.0))
+    }
+}
+
+impl Drop for StateGuard {
+    fn drop(&mut self) {
+        SOLIDB_STATES
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
 struct SolidbState {
     host: String,
     database: String,
     auth_username: Option<String>,
     // SEC-073: auth_password is retained for the lifetime of the Solidb
-    // instance (until close() is called). Each DB operation clones the
+    // instance (or until close() is called). Each DB operation clones the
     // password and passes it to with_basic_auth(). There is no JWT or
     // short-lived token — the raw credentials stay in memory. This is
     // acceptable for process-resident credentials but means memory dumps
@@ -1760,6 +1786,15 @@ fn register_solidb_class(env: &mut Environment) {
 
             let mut inner = Instance::new(solidb_class.clone());
             inner.set("_id", Value::Int(instance_id as i64));
+            // An instance holds only values: the guard rides in a native
+            // function, dropped with the instance's fields.
+            let guard = StateGuard(instance_id);
+            inner.set(
+                STATE_FIELD,
+                Value::NativeFunction(NativeFunction::new("Solidb.state", Some(0), move |_| {
+                    guard.is_open().map(Value::Bool)
+                })),
+            );
             let instance = Rc::new(RefCell::new(inner));
 
             Ok(Value::Instance(instance))
@@ -1776,6 +1811,33 @@ mod tests {
 
     fn secs(v: Value) -> Result<f64, String> {
         parse_positive_secs(&v, "timeout()")
+    }
+
+    /// A client no longer referenced leaves nothing behind, `close()` or not.
+    #[test]
+    fn a_dropped_client_drops_its_state() -> Result<(), String> {
+        let mut env = Environment::new();
+        register_solidb_builtins(&mut env);
+        let Some(Value::NativeFunction(solidb)) = env.get("Solidb") else {
+            return Err("no Solidb".to_string());
+        };
+        let held = |id: usize| SOLIDB_STATES.read().map(|s| s.contains_key(&id));
+        let client = (solidb.func)(&[
+            Value::String("http://127.0.0.1:1".into()),
+            Value::String("app".into()),
+        ])?;
+        let Value::Instance(instance) = &client else {
+            return Err("not an instance".to_string());
+        };
+        let Some(Value::Int(id)) = instance.borrow().get("_id") else {
+            return Err("no _id".to_string());
+        };
+        let other = client.clone();
+        drop(client);
+        assert!(held(id as usize).map_err(|e| e.to_string())?);
+        drop(other);
+        assert!(!held(id as usize).map_err(|e| e.to_string())?);
+        Ok(())
     }
 
     #[test]

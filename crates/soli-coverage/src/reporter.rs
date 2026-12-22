@@ -83,7 +83,7 @@ impl CoverageReporter {
             covered_lines,
             total_lines,
             if let Some(threshold) = self.config.threshold {
-                format!(", threshold: {:.0}%", threshold)
+                format!(", threshold: {threshold}%")
             } else {
                 String::new()
             },
@@ -170,9 +170,14 @@ impl CoverageReporter {
 
         if let Some(threshold) = self.config.threshold {
             if total_percent < threshold {
+                let rounded = format!("{total_percent:.1}");
+                let measured = if rounded.parse::<f64>().is_ok_and(|value| value >= threshold) {
+                    total_percent.to_string()
+                } else {
+                    rounded
+                };
                 output.push_str(&format!(
-                    "\n❌ Coverage {:.1}% is below threshold {:.0}%\n",
-                    total_percent, threshold
+                    "\n❌ Coverage {measured}% is below threshold {threshold}%\n"
                 ));
             }
         }
@@ -202,18 +207,31 @@ impl CoverageReporter {
         let output_dir = &self.config.output_dir;
         fs::create_dir_all(output_dir)?;
 
-        let html = self.html_dashboard(coverage);
+        let mut file_data: Vec<(&PathBuf, &FileCoverage)> =
+            coverage.file_coverages.iter().collect();
+        file_data.sort_by(|a, b| {
+            b.1.combined_coverage_percent()
+                .partial_cmp(&a.1.combined_coverage_percent())
+                .unwrap()
+                .then_with(|| a.0.cmp(b.0))
+        });
+
+        let html = self.html_dashboard(coverage, &file_data);
         fs::write(output_dir.join("index.html"), html)?;
 
         let assets_dir = output_dir.join("assets");
         fs::create_dir_all(&assets_dir)?;
 
         self.write_html_assets(&assets_dir)?;
-        self.write_html_source_files(coverage, output_dir)?;
+        self.write_html_source_files(&file_data, output_dir)?;
         self.write_html_breakdown_json(coverage, output_dir)
     }
 
-    fn html_dashboard(&self, coverage: &AggregatedCoverage) -> String {
+    fn html_dashboard(
+        &self,
+        coverage: &AggregatedCoverage,
+        file_data: &[(&PathBuf, &FileCoverage)],
+    ) -> String {
         let total_percent = coverage.total_line_coverage_percent();
         let _pie_data = format!(
             "{{\"labels\": [\"Covered\", \"Uncovered\"], \"data\": [{}, {}]}}",
@@ -222,19 +240,10 @@ impl CoverageReporter {
         );
 
         let mut file_rows = String::new();
-        let mut file_data: Vec<(&PathBuf, &FileCoverage)> =
-            coverage.file_coverages.iter().collect();
-        file_data.sort_by(|a, b| {
-            b.1.combined_coverage_percent()
-                .partial_cmp(&a.1.combined_coverage_percent())
-                .unwrap()
-        });
-
-        for (path, file_cov) in &file_data {
+        for (page, (path, file_cov)) in file_data.iter().enumerate() {
             let percent = file_cov.combined_coverage_percent();
             let color = self.html_coverage_color(percent);
-            let display_path = path.to_string_lossy();
-            let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+            let display_path = escape_html(&path.to_string_lossy());
 
             file_rows.push_str(&format!(
                 r#"<tr class="clickable-row" data-href="src/{}.html">
@@ -243,7 +252,7 @@ impl CoverageReporter {
                     <td>{}/{}</td>
                     <td>{:.1}%</td>
                 </tr>"#,
-                file_name,
+                page,
                 color,
                 percent,
                 display_path,
@@ -386,20 +395,15 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
 
     fn write_html_source_files(
         &self,
-        coverage: &AggregatedCoverage,
+        file_data: &[(&PathBuf, &FileCoverage)],
         output_dir: &Path,
     ) -> io::Result<()> {
         let src_dir = output_dir.join("src");
         fs::create_dir_all(&src_dir)?;
 
-        for (path, file_cov) in &coverage.file_coverages {
+        for (page, (path, file_cov)) in file_data.iter().enumerate() {
             let source_html = self.html_source_file(path, file_cov);
-            if let Some(file_name) = path.file_name() {
-                fs::write(
-                    src_dir.join(format!("{}.html", file_name.to_string_lossy())),
-                    source_html,
-                )?;
-            }
+            fs::write(src_dir.join(format!("{page}.html")), source_html)?;
         }
         Ok(())
     }
@@ -441,7 +445,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             ));
         }
 
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy();
+        let file_name = escape_html(&path.to_string_lossy());
 
         format!(
             r#"<!DOCTYPE html>
@@ -523,7 +527,8 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                 "total_files": coverage.file_coverages.len(),
                 "test_count": coverage.test_count,
                 "passed_count": coverage.passed_count,
-                "failed_count": coverage.failed_count
+                "failed_count": coverage.failed_count,
+                "pending_count": coverage.pending_count
             },
             "files": files
         });
@@ -551,25 +556,42 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             }
         }
 
+        let rate = |covered: u64, total: u64| {
+            if total == 0 {
+                1.0
+            } else {
+                covered as f64 / total as f64
+            }
+        };
+        let (mut branches, mut covered_branches) = (0u64, 0u64);
         for (dir_path, files) in file_groups {
+            let (mut lines, mut covered, mut edges, mut taken) = (0u64, 0u64, 0u64, 0u64);
             let mut classes = String::new();
             for file_cov in files {
+                lines += u64::from(file_cov.total_lines);
+                covered += u64::from(file_cov.covered_lines);
+                edges += u64::from(file_cov.total_branches);
+                taken += u64::from(file_cov.covered_branches);
                 let file_name = file_cov
                     .path
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy();
                 classes.push_str(&format!(
-                    r#"    <class name="{}" filename="{}" line-rate="{:.3}" branch-rate="{:.3}">
+                    r#"    <class name="{}" filename="{}" line-rate="{:.3}" branch-rate="{:.3}" complexity="0">
+        <methods/>
         <lines>
 "#,
-                    file_name,
-                    file_cov.path.to_string_lossy(),
+                    escape_html(&file_name),
+                    escape_html(&file_cov.path.to_string_lossy()),
                     file_cov.line_coverage_percent() / 100.0,
                     file_cov.branch_coverage_percent() / 100.0
                 ));
 
                 for (line_num, line_cov) in &file_cov.lines {
+                    if !line_cov.is_executable {
+                        continue;
+                    }
                     classes.push_str(&format!(
                         r#"            <line number="{}" hits="{}"/>
 "#,
@@ -580,21 +602,25 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
                 classes.push_str("        </lines>\n    </class>\n");
             }
 
+            branches += edges;
+            covered_branches += taken;
             packages.push_str(&format!(
-                r#"  <package name="{}" line-rate="{:.3}" branch-rate="{:.3}">
+                r#"  <package name="{}" line-rate="{:.3}" branch-rate="{:.3}" complexity="0">
+    <classes>
 {}
+    </classes>
   </package>
 "#,
-                dir_path,
-                coverage.total_line_coverage_percent() / 100.0,
-                coverage.total_branch_coverage_percent() / 100.0,
+                escape_html(&dir_path),
+                rate(covered, lines),
+                rate(taken, edges),
                 classes
             ));
         }
 
         format!(
             r#"<?xml version="1.0" ?>
-<coverage version="5.5" timestamp="{}" lines-valid="{}" lines-covered="{}" line-rate="{:.3}" branches-covered="0" branches-valid="0" branch-rate="0" complexity="0">
+<coverage version="5.5" timestamp="{}" lines-valid="{}" lines-covered="{}" line-rate="{:.3}" branches-covered="{covered_branches}" branches-valid="{branches}" branch-rate="{:.3}" complexity="0">
   <packages>
 {}
   </packages>
@@ -603,6 +629,7 @@ th { background: #f1f5f9; font-weight: 600; font-size: 14px; }
             coverage.total_lines(),
             coverage.covered_lines(),
             coverage.total_line_coverage_percent() / 100.0,
+            rate(covered_branches, branches),
             packages
         )
     }
@@ -759,5 +786,105 @@ fn token_class(kind: &crate::lexer::token::TokenKind) -> &'static str {
             }
         }
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn xml_escapes_paths() {
+        let mut coverage = AggregatedCoverage::new();
+        let path = PathBuf::from("a&b/\"test\".sl");
+        coverage
+            .file_coverages
+            .insert(path.clone(), FileCoverage::new(path));
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        assert!(xml.contains(r#"package name="a&amp;b""#));
+        assert!(xml.contains(
+            r#"class name="&quot;test&quot;.sl" filename="a&amp;b/&quot;test&quot;.sl""#
+        ));
+    }
+
+    #[test]
+    fn xml_groups_files_under_classes() {
+        let mut coverage = AggregatedCoverage::new();
+        let path = PathBuf::from("app/test.sl");
+        coverage
+            .file_coverages
+            .insert(path.clone(), FileCoverage::new(path));
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        let compact = xml.split_whitespace().collect::<String>();
+        assert!(compact.contains("><classes><classname="));
+        assert!(compact.contains("><methods/><lines>"));
+        assert!(compact.contains("</class></classes></package>"));
+    }
+
+    #[test]
+    fn xml_uses_local_rates_and_recorded_branch_totals() {
+        let mut coverage = AggregatedCoverage::new();
+        for (name, hits) in [("app/a.sl", 1), ("lib/b.sl", 0)] {
+            let mut file = FileCoverage::new(name.into());
+            file.total_lines = 1;
+            file.covered_lines = hits;
+            file.total_branches = 2;
+            file.covered_branches = hits;
+            file.lines.insert(
+                2,
+                LineCoverage {
+                    line_number: 2,
+                    hits: 0,
+                    is_executable: false,
+                    source_code: String::new(),
+                },
+            );
+            coverage.file_coverages.insert(file.path.clone(), file);
+        }
+        let xml = CoverageReporter::new(CoverageConfig::new()).generate_xml_output(&coverage);
+        assert!(xml.contains(r#"branches-covered="1" branches-valid="4" branch-rate="0.250""#));
+        assert!(xml.contains(r#"package name="app" line-rate="1.000" branch-rate="0.500""#));
+        assert!(xml.contains(r#"package name="lib" line-rate="0.000" branch-rate="0.000""#));
+        assert!(!xml.contains(r#"line number="2""#));
+    }
+
+    #[test]
+    fn html_distinguishes_files_with_the_same_name() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut config = CoverageConfig::new();
+        config.output_dir = dir.path().join("coverage");
+        let mut coverage = AggregatedCoverage::new();
+        for name in ["a&b", "other"] {
+            let path = dir.path().join(name).join("test.sl");
+            fs::create_dir_all(dir.path().join(name))?;
+            fs::write(&path, "1")?;
+            coverage
+                .file_coverages
+                .insert(path.clone(), FileCoverage::new(path));
+        }
+        CoverageReporter::new(config).generate_html_report(&coverage)?;
+        let index = fs::read_to_string(dir.path().join("coverage/index.html"))?;
+        for (page, name) in ["a&amp;b", "other"].iter().enumerate() {
+            let link = format!("src/{page}.html");
+            assert!(index.contains(&link));
+            let source = fs::read_to_string(dir.path().join("coverage").join(link))?;
+            assert!(source.contains(name));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn fractional_threshold_is_not_rounded_away() {
+        let mut config = CoverageConfig::new();
+        config.threshold = Some(66.7);
+        let mut coverage = AggregatedCoverage::new();
+        let mut file = FileCoverage::new("app/test.sl".into());
+        file.total_lines = 3;
+        file.covered_lines = 2;
+        coverage.file_coverages.insert(file.path.clone(), file);
+        let text = CoverageReporter::new(config).generate_console_report(&coverage);
+        assert!(text.contains("threshold: 66.7%"));
+        assert!(text.contains("below threshold 66.7%"));
+        assert!(!text.contains("66.7% is below"));
     }
 }

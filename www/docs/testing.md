@@ -1341,6 +1341,8 @@ N did not run.
 
 ## Choosing the Engine
 
+Use `--vm` for scripts or `--engine vm` for tests to select the default explicitly. The legacy `--tree` flag prints a warning and runs on the same VM.
+
 Specs run on the bytecode VM, the engine `soli serve` uses in development and production: the
 app's files, each spec file and the `before_each`, `test` and `after_each` blocks. The
 tree-walking interpreter was removed in 3.2; `--engine tree` says so and runs on the VM.
@@ -1379,20 +1381,36 @@ soli test --coverage=xml              # Cobertura XML
 soli test --coverage-min=90          # Exit 1 below 90% (without it, no verdict)
 ```
 
-### Coverage Features
+### Enforcing a minimum
 
-- **Tests excluded**: The `tests/` directory is automatically excluded from coverage reports
-- **Relative paths**: Coverage reports display relative paths for easier reading
-- **Global tracker**: HTTP request coverage tracking via global coverage tracker for test server
+Use a finite percentage between 0 and 100 inclusive for `--coverage-min`. Both `--coverage-min 82.5` and `--coverage-min=82.5` are accepted. Invalid values exit with status 64.
+
+A minimum requires coverage collection. If the last coverage switch is `--no-coverage`, adding `--coverage-min` exits with status 64 regardless of option order.
+
+The comparison uses the unrounded percentage. For example, covering two of three lines falls short of `--coverage-min=66.7` even though the summary rounds the result to 66.7%.
+
+If coverage falls below the requested minimum or the reporter cannot write a file, the runner cleans up its workers and exits with status 1. Failed runs retain test server logs.
+
+### Reading reports
+
+The runner excludes the project’s own `tests/` directory. A checkout under `tests/my-app/` still measures application code.
+
+The `summary` in `coverage/coverage.json` includes `test_count`, `passed_count`, `failed_count` and `pending_count`, matching the test runner.
+
+Open `coverage/index.html` to navigate to a source file by path. Page numbers under `coverage/src/` are specific to the current run.
+
+Read XML files at `coverage/packages/package/classes/class`. Each class contains an empty method list and line hit counts.
+
+The XML root totals cover all files. Each package rate divides covered lines or branches by the corresponding total in that directory.
+
+Paths containing characters such as `&` and double quotes remain readable by XML tools in `coverage/cobertura.xml`.
 
 ### Coverage Output
 
 ```
-Coverage: 87.5% (1250/1428 lines) ✓
-
-src/controllers/users.sl     ▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  94.2%
-src/models/user.sl           ▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░  91.1%
-src/controllers/posts.sl     ▓▓▓▓▓▓░░░░░░░░░░░░░░░  78.5%
+Coverage: 87.5% (7/8, threshold: 80%) ✓
+  app/controllers/users.sl                 ▓▓▓▓▓▓▓▓▓▓  100.0%
+  app/models/user.sl                       ▓▓▓▓▓▓▓░░░   75.0%
 ```
 
 ### Route coverage

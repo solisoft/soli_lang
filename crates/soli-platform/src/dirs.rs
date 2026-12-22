@@ -9,6 +9,9 @@ use std::path::Path;
 
 /// Create `dir` (and parents) restricted to the current user.
 ///
+/// A `dir` that exists is an error, a link included: whoever made it owns it,
+/// and could read or replace what is written there.
+///
 /// The permissions are applied *at creation*, so there is no window in which
 /// the directory exists with default access.
 pub fn create_private_dir(dir: &Path) -> Result<(), String> {
@@ -18,8 +21,11 @@ pub fn create_private_dir(dir: &Path) -> Result<(), String> {
 #[cfg(unix)]
 fn create_private_dir_impl(dir: &Path) -> Result<(), String> {
     use std::os::unix::fs::DirBuilderExt;
+    if let Some(parent) = dir.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
+    }
     std::fs::DirBuilder::new()
-        .recursive(true)
         .mode(0o700)
         .create(dir)
         .map_err(|e| format!("cannot create {}: {}", dir.display(), e))
@@ -40,9 +46,6 @@ fn create_private_dir_impl(dir: &Path) -> Result<(), String> {
     if let Some(parent) = dir.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create {}: {}", parent.display(), e))?;
-    }
-    if dir.is_dir() {
-        return Ok(());
     }
 
     // D:PAI(A;OICI;FA;;;OW) — a protected DACL granting full access to the
@@ -114,6 +117,21 @@ mod tests {
         let dir = base.path().join("private");
         create_private_dir(&dir).expect("create");
         assert!(dir.is_dir());
+    }
+
+    #[test]
+    fn a_directory_that_exists_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+        let base = tempfile::tempdir()?;
+        let dir = base.path().join("private");
+        std::fs::create_dir(&dir)?;
+        assert!(create_private_dir(&dir).is_err());
+        #[cfg(unix)]
+        {
+            let link = base.path().join("link");
+            std::os::unix::fs::symlink(&dir, &link)?;
+            assert!(create_private_dir(&link).is_err());
+        }
+        Ok(())
     }
 
     /// On Windows the equivalent assertion would mean reading back the DACL,

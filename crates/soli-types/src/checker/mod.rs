@@ -679,6 +679,134 @@ mod contract_tests {
     }
 
     #[test]
+    fn compound_index_writes_and_typed_concatenations() {
+        code("let a: Int[] = [1]\na[0] += \"x\"", &["E0401"]);
+        code(
+            "let h: Hash<String, Int> = {\"a\": 1}\nlet b = h\nb[\"a\"] += \"x\"",
+            &["E0401"],
+        );
+        code("let a: Int[] = [1]\na[0] *= 1.5", &["E0401"]);
+        code("let a: Int[] = [1] + [2] + [3, \"x\"]", &["E0401"]);
+        code(
+            "let a: Int[] = [1] + [2]\na[0] += 2\nlet b = [1]\nb[0] += \"x\"",
+            &[],
+        );
+    }
+
+    #[test]
+    fn inferred_nullable_bindings_and_combined_guards() {
+        code(
+            "def f() -> String?\n nil\nend\na = f()\nprint(a.upcase)",
+            &["E0406"],
+        );
+        code(
+            "def f() -> String?\n nil\nend\nlet a = f()\nlet b = a\nprint(b.upcase)",
+            &["E0406"],
+        );
+        code("def f(s: String?) -> String\n if s != nil && s.length > 0\n return s.upcase\n end\n \"\"\nend", &[]);
+        code(
+            "def f(s: String?) -> String\n if s != nil || true\n return s.upcase\n end\n \"\"\nend",
+            &["E0406"],
+        );
+        code("def f(s: String?) -> String\n return \"\" if s == nil || s.length == 0\n s.upcase\nend", &[]);
+    }
+
+    #[test]
+    fn named_calls_follow_function_aliases() {
+        let defs = "def accept(n: Int) -> String\n \"ok\"\nend\ndef other(k: Int) -> String\n \"ok\"\nend\nlet cb = accept\n";
+        code(&format!("{defs}cb(n: \"oops\")"), &["E0401"]);
+        code(&format!("{defs}next_cb = cb\nnext_cb(k: 1)"), &["E0405"]);
+        code(&format!("{defs}cb(n: 1)\ncb = other\ncb(k: 1)"), &[]);
+    }
+
+    #[test]
+    fn indexed_writes_check_nested_literals() {
+        code("let a: Int[][] = [[1]]\na[0] = [1, \"x\"]", &["E0401"]);
+        code(
+            "let h: Hash<String, Int[]> = {\"a\": [1]}\nlet b = h\nb[\"a\"] = [2, \"x\"]",
+            &["E0401"],
+        );
+        code(
+            "let h: Hash<String, Int[]> = {\"a\": [1]}\nh[\"a\"] = [2, 3]",
+            &[],
+        );
+        code(
+            "def f() -> String?\n nil\nend\nlet a: String[] = [\"a\"]\na[0] = f()",
+            &["E0406"],
+        );
+    }
+
+    #[test]
+    fn literal_array_writes_keep_index_checks() {
+        code("let a = [1]\na[0] = \"text\"", &[]);
+        code("let a = [1]\na[true] = \"text\"", &["E0401"]);
+        code("let a: Int[] = [1]\na[0] = \"text\"", &["E0401"]);
+        code("let h = {\"a\": 1}\nh[4] = \"text\"", &[]);
+    }
+
+    #[test]
+    fn constant_collection_contracts() {
+        code("const A: Int[] = [1, \"bad\"]", &["E0401"]);
+        code("const A: Int[] = [1]\nA.push(\"bad\")", &["E0401"]);
+        code(
+            "const H: Hash<String, Int> = {\"a\": 1}\nlet h = H\nh[\"b\"] = \"bad\"",
+            &["E0401"],
+        );
+        code(
+            "let a: Int[] = [1]\nconst B = a\nB[0] = \"bad\"",
+            &["E0401"],
+        );
+        code("const A = [1]\nA.push(\"ok\")", &[]);
+    }
+
+    #[test]
+    fn nullable_collection_entries_are_checked() {
+        code("let a: Int[]? = [1, \"bad\"]", &["E0401"]);
+        code(
+            "let h: Hash<String, Int>? = {\"a\": 1, \"b\": \"bad\"}",
+            &["E0401"],
+        );
+        code(
+            "let a: Int[]? = [1]\nif a\n a.push(\"bad\")\nend",
+            &["E0401"],
+        );
+        code("let a: Int[]? = nil\na = [1,2]", &[]);
+        code("let a: Int[]? = [1]\na = nil", &[]);
+    }
+
+    #[test]
+    fn typed_ternaries_validate_each_branch() {
+        code("let a: Int[] = true ? [1, \"bad\"] : [2]", &["E0401"]);
+        code("let a: Int = false ? 1 : \"bad\"", &["E0401"]);
+        code("let x: Int? = nil\nlet a: Int = x != nil ? x : 0", &[]);
+        code("let x: Int? = nil\nlet a: Int = x == nil ? 0 : x", &[]);
+        code("let x: Int[]? = false ? [1] : nil", &[]);
+        code("let a = true ? [1, \"ok\"] : [2]", &[]);
+    }
+
+    #[test]
+    fn coalescing_checks_the_value_that_survives() {
+        code("let x: String? = \"bad\"\nlet a: Int = x ?? 1", &["E0401"]);
+        code("let a: Int[] = nil ?? [1, \"bad\"]", &["E0401"]);
+        code("let x: Int? = nil\nlet a: Int = x ?? 0", &[]);
+        code("let x: Int? = nil\nlet a: Int? = x ?? nil", &[]);
+        code("let a = \"ok\" ?? 1", &[]);
+    }
+
+    #[test]
+    fn local_fallback_does_not_inherit_a_function_signature() {
+        code(
+            "def f(x: Int[]?) -> Int[]\n values = x ?? []\n values\nend",
+            &[],
+        );
+        code(
+            "def f(x: String?) -> String\n field = x ?? \"name\"\n field\nend",
+            &[],
+        );
+        code("let x: Int = 0\nx = nil ?? \"bad\"", &["E0401"]);
+    }
+
+    #[test]
     fn typed_array_operators_and_argument_shapes() {
         for write in [
             r#"a << "x""#,

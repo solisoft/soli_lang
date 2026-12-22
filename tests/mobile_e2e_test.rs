@@ -29,6 +29,15 @@ struct Server {
 impl Server {
     /// `token`: `SOLI_MOBILE_TOKEN`, or `None` for an unconfigured server.
     fn start(storage: &Path, token: Option<&str>) -> Server {
+        let set: Vec<_> = token
+            .map(|t| ("SOLI_MOBILE_TOKEN", t))
+            .into_iter()
+            .collect();
+        Server::start_with(storage, &set)
+    }
+
+    /// `credentials`: the only operator variables the server sees.
+    fn start_with(storage: &Path, credentials: &[(&str, &str)]) -> Server {
         let binary = PathBuf::from(env!("CARGO_BIN_EXE_soli"));
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/_e2e_app");
         let port = pick_port();
@@ -47,11 +56,11 @@ impl Server {
             .env_remove("SOLI_ADMIN_USER")
             .env_remove("SOLI_ADMIN_PASSWORD")
             .env_remove("SOLI_MOBILE_TOKEN")
+            .env_remove("SOLI_MOBILE_USER")
+            .env_remove("SOLI_MOBILE_PASSWORD")
+            .envs(credentials.iter().copied())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(token) = token {
-            command.env("SOLI_MOBILE_TOKEN", token);
-        }
         let server = Server {
             child: command.spawn().expect("spawn soli serve"),
             port,
@@ -112,6 +121,46 @@ fn unconfigured_server_hides_the_page() {
     assert_eq!(page.status(), StatusCode::NOT_FOUND);
     let posted = upload(&server, Some(TOKEN), apk_bytes(10));
     assert_eq!(posted.status(), StatusCode::NOT_FOUND);
+}
+
+/// `SOLI_ADMIN_*`, set to read the errors, also accepted 512 MiB uploads and
+/// served install links.
+#[test]
+fn the_shared_credentials_alone_do_not_turn_the_page_on() {
+    const ADMIN: &str = "shared-admin-token";
+    let storage = tempfile::tempdir().unwrap();
+    let get = |server: &Server, path: &str| {
+        let request = client().get(server.url(path)).bearer_auth(ADMIN);
+        request.send().expect("get")
+    };
+    let link = "href=\"/__soli/mobile\"";
+
+    // On: both sets open it, and the menu links to it (read on the overview,
+    // which answers without a database).
+    let both = [("SOLI_MOBILE_TOKEN", TOKEN), ("SOLI_ADMIN_TOKEN", ADMIN)];
+    let server = Server::start_with(storage.path(), &both);
+    let stored = upload(&server, Some(TOKEN), apk_bytes(64));
+    assert_eq!(stored.status(), StatusCode::CREATED);
+    let body: serde_json::Value = stored.json().unwrap();
+    let install = body["install_url"].as_str().unwrap();
+    let install = &install[install.find("/__soli/").unwrap()..];
+    assert_eq!(get(&server, "/__soli/mobile").status(), StatusCode::OK);
+    assert_eq!(get(&server, install).status(), StatusCode::OK);
+    assert!(get(&server, "/__soli/").text().unwrap().contains(link));
+    drop(server);
+
+    // The same builds on disk, the shared credentials alone.
+    let server = Server::start_with(storage.path(), &both[1..]);
+    assert_eq!(
+        get(&server, "/__soli/mobile").status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(get(&server, install).status(), StatusCode::NOT_FOUND);
+    let refused = upload(&server, Some(ADMIN), apk_bytes(64));
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+    let overview = get(&server, "/__soli/");
+    assert_eq!(overview.status(), StatusCode::OK);
+    assert!(!overview.text().unwrap().contains(link));
 }
 
 #[test]

@@ -120,13 +120,20 @@ pub(crate) fn dispatch(
     if !is_overview_path(method, path) {
         return None;
     }
-    Some(serve(
+    let response = serve(
         query,
-        |prefix| admin_auth::authorize(headers, dev_mode, peer_ip, prefix),
+        // Not `authorize`: six gates are asked about one request, and
+        // credentials that open one page only counted as five wrong guesses —
+        // four visits locked their operator out.
+        |prefix| admin_auth::decide(headers, dev_mode, peer_ip, prefix),
         &fetch_live,
         chrono::Utc::now().timestamp(),
         dev_mode,
-    ))
+    );
+    if response.status() == hyper::StatusCode::UNAUTHORIZED {
+        admin_auth::record_refusal(headers, peer_ip);
+    }
+    Some(response)
 }
 
 type Fetch<'a> = &'a dyn Fn(&Allowed, Range) -> Sources;

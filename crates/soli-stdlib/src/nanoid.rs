@@ -32,6 +32,7 @@ const SAFE: &[char; 64] = &[
 /// seeded a fresh `StdRng` from the OS for every id.
 fn generate(alphabet: &[char], size: usize) -> String {
     let mask = alphabet.len().next_power_of_two() - 1;
+    soli_ctx::render_reads::note_outside();
     let mut rng = rand::thread_rng();
     let mut id = String::with_capacity(size);
     let mut count = 0;

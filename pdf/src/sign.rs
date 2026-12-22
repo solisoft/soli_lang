@@ -32,6 +32,7 @@ use std::io::Write as _;
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, StringFormat};
 
 use crate::error::{PdfError, Result};
+use crate::graph;
 
 /// Default reserved size in bytes for the CMS blob (the hex placeholder is
 /// twice this). 16 KiB comfortably holds a signer certificate plus a couple of
@@ -290,10 +291,10 @@ fn build_appearance(
     dict.set(
         "BBox",
         Object::Array(vec![
-            Object::Real(0.0),
-            Object::Real(0.0),
-            Object::Real(w),
-            Object::Real(h),
+            Object::from(0.0),
+            Object::from(0.0),
+            Object::from(w),
+            Object::from(h),
         ]),
     );
     dict.set("Resources", Object::Dictionary(res));
@@ -333,24 +334,15 @@ fn walk_fields(doc: &Document) -> (Vec<SigField>, HashSet<String>) {
     else {
         return (sigs, names);
     };
-    let roots = match acro.get(b"Fields") {
-        Ok(Object::Array(a)) => a.clone(),
-        Ok(Object::Reference(id)) => doc
-            .get_object(*id)
-            .and_then(|o| o.as_array().cloned())
-            .unwrap_or_default(),
-        _ => Vec::new(),
+    let Ok(roots) = acro
+        .get_deref(b"Fields", doc)
+        .and_then(|fields| fields.as_array())
+    else {
+        return (sigs, names);
     };
-    let mut stack: Vec<(Object, usize)> = roots.into_iter().map(|o| (o, 0)).collect();
-    let mut seen = HashSet::new();
-    while let Some((obj, depth)) = stack.pop() {
-        let Object::Reference(id) = obj else { continue };
-        if depth > 16 || !seen.insert(id) {
-            continue;
-        }
-        let Some(f) = doc.get_object(id).ok().and_then(|o| o.as_dict().ok()) else {
-            continue;
-        };
+    graph::walk_kids(doc, roots, |id, f| {
+        // Only a numbered object can be pointed at a signature.
+        let Some(id) = id else { return };
         let name = f
             .get(b"T")
             .ok()
@@ -368,10 +360,7 @@ fn walk_fields(doc: &Document) -> (Vec<SigField>, HashSet<String>) {
                 });
             }
         }
-        if let Ok(Object::Array(kids)) = f.get(b"Kids") {
-            stack.extend(kids.iter().cloned().map(|k| (k, depth + 1)));
-        }
-    }
+    });
     (sigs, names)
 }
 
@@ -584,7 +573,7 @@ fn add_signature_objects(
     field.set("FT", Object::Name(b"Sig".to_vec()));
     field.set(
         "Rect",
-        Object::Array(rect.iter().map(|v| Object::Real(*v)).collect()),
+        Object::Array(rect.iter().map(|v| Object::from(*v)).collect()),
     );
     field.set("T", lit(&name));
     field.set("V", Object::Reference(sig_id));
@@ -638,7 +627,7 @@ fn add_stamps(doc: &mut Document, meta: &SignMeta, image: Option<&[u8]>) -> Resu
                     stamp.y + stamp.height,
                 ]
                 .iter()
-                .map(|v| Object::Real(*v))
+                .map(|v| Object::from(*v))
                 .collect(),
             ),
         );
@@ -774,8 +763,7 @@ pub fn prepare_signature(
     // lopdf reads offsets relative to the `%PDF-` header; keep ours aligned.
     let head = pdf.windows(5).position(|w| w == b"%PDF-").unwrap_or(0);
     let pdf = &pdf[head..];
-    let prev = Document::load_mem(pdf)
-        .map_err(|e| backend(format!("sign: could not parse the PDF: {e}")))?;
+    let prev = graph::load(pdf, "sign")?;
     if prev.trailer.get(b"Encrypt").is_ok() {
         return Err(backend(
             "sign: the PDF is encrypted; a signed PDF must not be — sign the unencrypted original",
@@ -964,8 +952,7 @@ fn hex_value(digit: u8) -> u8 {
 /// Extract every signature field's covered bytes + CMS from an existing PDF, so
 /// the CMS can be cryptographically verified (crypto lives in the caller).
 pub fn extract_signatures(pdf: &[u8]) -> Result<Vec<ExtractedSignature>> {
-    let doc = Document::load_mem(pdf)
-        .map_err(|e| PdfError::Backend(format!("verify: could not parse the PDF: {e}")))?;
+    let doc = graph::load(pdf, "verify")?;
     let mut out = Vec::new();
     let Ok(catalog) = doc.catalog() else {
         return Ok(out);

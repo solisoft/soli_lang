@@ -353,7 +353,7 @@ class AttachmentsController < Controller
             query = this._apply_path_format(query, ct, ctx["ext"])
             return halt(404, "Not found") if query.nil?
 
-            unless ct.starts_with("image/") && this._has_image_transforms(query)
+            unless this._wants_transform(ct, query)
                 return __soli_attachment_blob_response(config, blob_id, req, {
                     "Content-Type":           ct,
                     "Content-Disposition":    this._disposition(ct),
@@ -384,7 +384,7 @@ class AttachmentsController < Controller
             # the file. HEAD gets the headers alone.
             # An encrypted blob streams too: the server opens it segment by
             # segment, and a `Range` costs the segments it touches.
-            unless ct.starts_with("image/") && this._has_image_transforms(query)
+            unless this._wants_transform(ct, query)
                 return solidb_blob_response(client, config["collection"], blob_id, req, {
                     "Content-Type":           ct,
                     "Content-Disposition":    this._disposition(ct),
@@ -404,13 +404,13 @@ class AttachmentsController < Controller
         # for re-transformation. Disabled if the stored content-type isn't
         # an image — we just stream the raw bytes back.
         ct       = meta["content_type"] ?? "application/octet-stream"
-        wants_xf = ct.starts_with("image/") && this._has_image_transforms(query)
+        wants_xf = this._wants_transform(ct, query)
         # The edge Worker carries no image codecs, and an encrypted R2 file
         # cannot go to Cloudflare Images: it is served as stored, as an image
         # is there without an Images binding.
         wants_xf = false if __soli_edge() && config["encrypted"]
         if wants_xf
-            return this._render_transformed(b64, ct, query)
+            return this._render_transformed(b64, ct, query, config["encrypted"] == true)
         end
 
         {
@@ -445,7 +445,7 @@ class AttachmentsController < Controller
         return halt(404, "Not found") if query.nil?
 
         image = nil
-        image = this._cf_image(query, ct) if ct.starts_with("image/") && this._has_image_transforms(query)
+        image = this._cf_image(query, ct) if this._wants_transform(ct, query)
         {
             "status":  200,
             "headers": {
@@ -535,13 +535,14 @@ class AttachmentsController < Controller
     # forced to download.
     #
     # Inline: images, except `image/svg+xml`, which counts as executable — it
-    # can carry script — not as an image. And audio/video, so a podcast plays
+    # can carry script — not as an image, like any other XML a browser would
+    # open as a document. And audio/video, so a podcast plays
     # in the page's `<audio>` and in the browser's own player: a browser hands
     # those to its media pipeline, which decodes and never runs script, and
     # with `nosniff` an upload that lies about being `audio/mpeg` is refused
     # as media rather than rendered as HTML.
     def _disposition(ct)
-        return "inline" if ct.starts_with("image/") && ct != "image/svg+xml"
+        return "inline" if this._is_picture(ct)
         return "inline" if ct.starts_with("audio/") || ct.starts_with("video/")
         "attachment"
     end
@@ -631,6 +632,20 @@ class AttachmentsController < Controller
         record["#{field}_blob_id"]
     end
 
+    # Whether this request transforms the file: an image, of a type the image
+    # library decodes, and a transform asked for. An SVG is a document, not
+    # pixels: it is sent as stored whatever the query says.
+    def _wants_transform(ct, query)
+        this._is_picture(ct) && this._has_image_transforms(query)
+    end
+
+    # An image that is only pixels. Browsers read a type in any case, and with
+    # parameters (`image/SVG+XML; charset=utf-8`).
+    def _is_picture(ct)
+        type = ct.downcase
+        type.starts_with("image/") && !type.contains("xml") && !type.contains("svg")
+    end
+
     # Truthy if any of the recognised image-transform query keys are set.
     # The list mirrors what `upload_url(...)` accepts in its options hash.
     def _has_image_transforms(query)
@@ -665,7 +680,7 @@ class AttachmentsController < Controller
     #   3. resize   — thumb / fit-cover / fit-contain / exact / square-thumb.
     #   4. effects  — blur, bright, contrast, hue, invert, gray.
     #   5. encode   — fmt + quality.
-    def _render_transformed(b64, original_ct, query)
+    def _render_transformed(b64, original_ct, query, encrypted)
         try
             img = Image.from_buffer(b64)
 
@@ -764,8 +779,9 @@ class AttachmentsController < Controller
                 "status":  200,
                 "headers": {
                     "Content-Type":           out_ct,
+                    "Content-Disposition":    this._disposition(out_ct),
                     "X-Content-Type-Options": "nosniff",
-                    "Cache-Control":          "public, max-age=86400"
+                    "Cache-Control":          this._variant_cache_control(encrypted)
                 },
                 "body_base64": img.to_buffer()
             }
@@ -777,12 +793,23 @@ class AttachmentsController < Controller
                 "status":  200,
                 "headers": {
                     "Content-Type":           original_ct,
+                    "Content-Disposition":    this._disposition(original_ct),
                     "X-Content-Type-Options": "nosniff",
                     "Cache-Control":          "private, max-age=60"
                 },
                 "body_base64": b64
             }
         end
+    end
+
+    # A variant is kept a day by the browser, and by nobody else: the route may
+    # sit behind an auth middleware, and a shared cache that kept the file
+    # would serve it to anyone with the URL. An app whose attachments are all
+    # public sets `SOLI_ATTACHMENTS_PUBLIC_CACHE=1` for its CDN to keep them.
+    # Never an encrypted one.
+    def _variant_cache_control(encrypted)
+        open = ["1", "true"].contains((getenv("SOLI_ATTACHMENTS_PUBLIC_CACHE") ?? "").trim())
+        open && !encrypted ? "public, max-age=86400" : "private, max-age=86400"
     end
 
     # `fit=cover`: scale until the box is fully covered, then center-crop the
@@ -985,7 +1012,8 @@ mod tests {
 __c = AttachmentsController.new()
 __dispositions = [
     "audio/mpeg", "audio/mp4", "video/mp4", "image/png",
-    "image/svg+xml", "text/html", "application/pdf"
+    "image/svg+xml", "text/html", "application/pdf",
+    "image/svg+xml; charset=utf-8", "image/SVG+XML"
 ].map(fn(ct) __c._disposition(ct)).join(",")
 "#,
         )
@@ -993,7 +1021,10 @@ __dispositions = [
         let got = interpreter.global_env().borrow().get("__dispositions");
         assert_eq!(
             got.map(|v| v.to_string()).as_deref(),
-            Some("inline,inline,inline,inline,attachment,attachment,attachment")
+            Some(
+                "inline,inline,inline,inline,attachment,attachment,attachment,\
+                 attachment,attachment"
+            )
         );
     }
 

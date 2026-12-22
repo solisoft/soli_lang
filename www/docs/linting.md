@@ -563,6 +563,36 @@ Strict mode checks both results of a final `if` or `unless`. A missing branch yi
 
 A negated nil test reverses which branch is safe. For example, `!s.nil? && s.upcase == "A"` checks the value before calling `upcase`. With `||` instead, the call can run on nil and strict mode reports `E0406`.
 
+For an `Int[]`, `a[0] += "x"` would store a string and is rejected. Concatenating literal arrays into a typed slot checks every part. Untyped literals remain dynamic.
+
+After `let a = f()` where `f` returns `String?`, guard `a` before using it. In `if a != nil && a.length > 0`, the body can use `a` safely.
+
+With `let cb = accept`, a call like `cb(n: "oops")` is checked against the declared type of `accept`’s parameter `n`. Rebinding the alias changes which labels are accepted.
+
+### Collection types and writes
+
+An array inferred from `let a = [1]` allows `a[0] = "text"`. Use an explicit `Int[]` to constrain future writes. Indices must still be integers.
+
+For `let rows: Int[][] = [[1]]`, assigning `rows[0] = [2, "x"]` raises `E0401`. The same check applies when an array is stored under a typed hash key.
+
+For `const A: Int[] = [1]`, the checker rejects a string in the initializer, in `A.push("x")` or in an indexed write. An unannotated constant bound to an existing typed collection preserves that contract.
+
+For `Int[]?`, the collection may be nil. Every item must still be an integer. To allow nil items use `Array<Int?>`.
+
+### Conditional values and local variables
+
+Both alternatives in `let xs: Int[] = flag ? [1] : [2, "x"]` must satisfy `Int[]`. A guard such as `x != nil ? x : 0` still narrows a nullable value inside its branch.
+
+In `let count: Int = value ?? 0`, a nil left operand selects zero. A string on the left still fails the type check.
+
+Inside a method, a fresh local such as `field = params["field"] ?? "name"` takes its type from the expression. Explicitly annotated variables retain their declared type.
+
+### Reading type mismatches
+
+For `[[1], [2]].union([1])`, the diagnostic compares `Int[][]` with `Int[]` and points to the argument. Mixed literals are checked entry by entry.
+
+An initializer such as `let xs: Array<Int> = ["a"]` reports `expected Int[], found String[]`. A mixed initializer still points to the incompatible element.
+
 Strict mode can prove some literal lookup failures. For example, an immediate read of `labels[3]` after `let labels: String[] = ["a"]` reports `E0502`. If a function only returns `row["cost"]` as a non-nullable value, passing a literal hash with only a price key reports `E0406`. Dynamic keys, later mutations and arbitrary control flow still need runtime checks.
 
 ### What it does not report
@@ -596,6 +626,30 @@ The in-repo corpus — the docs site, `examples/`, and what `soli new`,
 `soli new --eui`, `soli generate auth` (with and without `--passkeys`) and
 `soli generate scaffold` write — checks with **zero** errors, and a test keeps
 it there (`tests/check_corpus_test.rs`, a ratchet that may only go down).
+
+### Paths and diagnostics
+
+Passing both a directory and an individual file under it produces one set of diagnostics. The first path encountered determines how that file is displayed.
+
+When a source cannot be read as UTF-8, `soli check --format json` includes an `io/error` diagnostic for that path. The checker continues with the remaining files and exits 1.
+
+When a file ends after an opening parenthesis or bracket, `soli check` reports the missing expression at EOF.
+
+When piping text or JSON diagnostics to another process, read the complete output. If the reader closes early and a write fails, `soli check` returns 1.
+
+### Checking the Soli repository
+
+The repository’s `scripts/check-examples.sh` checks the syntax of shipped examples, including paths containing whitespace.
+
+The example check exits 1 on syntax errors and 2 when no file was checked or the checker could not run. Type errors alone do not fail this syntax check.
+
+The repository’s `bench/engine-parity/checkscan.sh` compares type checking with runtime arity. Exit 2 means the scan could not run correctly.
+
+A known invalid argument label stops execution before a surrounding `try` runs. The parity suite uses `--no-type-check` to exercise the runtime error path separately.
+
+A corpus supplied on standard input to the engine comparison scripts may end directly after its final expression.
+
+Set `SOLI` to the path of a single binary when running the comparison scripts. Paths containing spaces are supported.
 
 ## Editor integration
 

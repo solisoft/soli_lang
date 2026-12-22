@@ -1145,12 +1145,12 @@ impl Default for ExtendedGraphicsState {
 pub fn extgstate_to_dict(val: &ExtendedGraphicsState) -> LoDictionary {
     use std::string::String;
 
-    use lopdf::Object::*;
+    use lopdf::Object::{self, *};
 
     let mut gs_operations = Vec::<(String, lopdf::Object)>::new();
 
     if val.changed_fields.contains(&ChangedField::LineWidth) {
-        gs_operations.push(("LW".to_string(), Real(val.line_width)));
+        gs_operations.push(("LW".to_string(), Object::from(val.line_width)));
     }
 
     if val.changed_fields.contains(&ChangedField::LineCap) {
@@ -1162,14 +1162,14 @@ pub fn extgstate_to_dict(val: &ExtendedGraphicsState) -> LoDictionary {
     }
 
     if val.changed_fields.contains(&ChangedField::MiterLimit) {
-        gs_operations.push(("ML".to_string(), Real(val.miter_limit)));
+        gs_operations.push(("ML".to_string(), Object::from(val.miter_limit)));
     }
 
     if val
         .changed_fields
         .contains(&ChangedField::FlatnessTolerance)
     {
-        gs_operations.push(("FL".to_string(), Real(val.flatness_tolerance)));
+        gs_operations.push(("FL".to_string(), Object::from(val.flatness_tolerance)));
     }
 
     if val.changed_fields.contains(&ChangedField::RenderingIntent) {
@@ -1193,14 +1193,14 @@ pub fn extgstate_to_dict(val: &ExtendedGraphicsState) -> LoDictionary {
     }
 
     if val.changed_fields.contains(&ChangedField::CurrentFillAlpha) {
-        gs_operations.push(("CA".to_string(), Real(val.current_fill_alpha)));
+        gs_operations.push(("CA".to_string(), Object::from(val.current_fill_alpha)));
     }
 
     if val
         .changed_fields
         .contains(&ChangedField::CurrentStrokeAlpha)
     {
-        gs_operations.push(("ca".to_string(), Real(val.current_stroke_alpha)));
+        gs_operations.push(("ca".to_string(), Object::from(val.current_stroke_alpha)));
     }
 
     if val.changed_fields.contains(&ChangedField::BlendMode) {

@@ -244,9 +244,9 @@ impl DictItem {
                 Object::String(data.clone(), StringFormat::Hexadecimal)
             }
             DictItem::Bool(b) => Object::Boolean(*b),
-            DictItem::Float(f) => Object::Real(*f),
+            DictItem::Float(f) => Object::from(*f),
             DictItem::Int(i) => Object::Integer(*i),
-            DictItem::Real(f) => Object::Real(*f),
+            DictItem::Real(f) => Object::from(*f),
             DictItem::Name(name) => Object::Name(name.clone()),
             DictItem::Ref { obj, gen } => Object::Reference((*obj, *gen)),
             DictItem::Dict { map } => {
@@ -270,7 +270,7 @@ impl DictItem {
             Object::Null => DictItem::Null,
             Object::Boolean(t) => DictItem::Bool(*t),
             Object::Integer(i) => DictItem::Int(*i),
-            Object::Real(r) => DictItem::Real(*r),
+            Object::Real(r) => DictItem::Real(*r as f32),
             Object::Name(items) => DictItem::Name(items.clone()),
             Object::String(items, string_format) => DictItem::String {
                 data: items.clone(),
@@ -437,7 +437,13 @@ fn form_xobject_to_stream(f: &FormXObject, doc: &mut lopdf::Document) -> lopdf::
     if let Some(matrix) = f.matrix.as_ref() {
         dict.set(
             "Matrix",
-            Array(matrix.as_array().into_iter().map(Real).collect()),
+            Array(
+                matrix
+                    .as_array()
+                    .into_iter()
+                    .map(lopdf::Object::from)
+                    .collect(),
+            ),
         );
     }
 

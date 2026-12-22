@@ -154,11 +154,12 @@ pub fn enqueue(doc: &JobDoc) -> Result<String, String> {
 
 /// Fetch one job row, or `None` when the id is unknown.
 pub fn get(id: &str) -> Result<Option<JobDoc>, String> {
+    // A failed read is not a missing row: `limit::acquire` would take it for
+    // a holder that is gone, and run two jobs of one key side by side.
     let raw = if db::is_sql() {
         db::sql::get(JOBS_COLLECTION, id)?
     } else {
-        // A missing document is a normal answer here, not an error.
-        crud::exec_get(JOBS_COLLECTION, id).ok()
+        crud::exec_find(JOBS_COLLECTION, id)?
     };
     match raw {
         Some(json) => Ok(Some(JobDoc::from_json(json)?)),
@@ -195,9 +196,8 @@ fn patch_job_if(
     // worker's own lease renewal, a claim attempt's bookkeeping) changes the
     // revision without touching `field`. Read again and decide on the field.
     for _ in 0..PATCH_IF_ATTEMPTS {
-        let current = match crud::exec_get(JOBS_COLLECTION, id) {
-            Ok(doc) if !doc.is_null() => doc,
-            _ => return Ok(false),
+        let Some(current) = crud::exec_find(JOBS_COLLECTION, id)? else {
+            return Ok(false);
         };
         let value = current.get(field).and_then(|v| v.as_str()).unwrap_or("");
         if !allowed.contains(&value) {

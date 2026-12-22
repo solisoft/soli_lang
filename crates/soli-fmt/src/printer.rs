@@ -51,6 +51,9 @@ pub struct Printer<'a> {
     pub(super) no_brace_blocks: bool,
     /// How many one-line brace blocks have been kept so far.
     pub(super) brace_blocks_kept: usize,
+    /// Set while the expression of a `#{…}` is printed: its spans count from
+    /// the start of its own text, so no comment's offset compares with them.
+    pub(super) in_interpolation: bool,
 }
 
 /// Where the printer stood before a statement, to print it again from there.
@@ -84,6 +87,7 @@ impl<'a> Printer<'a> {
             suppress_do_block: false,
             no_brace_blocks: false,
             brace_blocks_kept: 0,
+            in_interpolation: false,
         }
     }
 
@@ -436,13 +440,7 @@ impl<'a> Printer<'a> {
         }
         match c.kind {
             CommentKind::Line => {
-                // Normalize `//` line comments to `#` per project style.
-                let normalized = if let Some(rest) = c.text.strip_prefix("//") {
-                    format!("#{}", rest)
-                } else {
-                    c.text.clone()
-                };
-                self.write(&normalized);
+                self.write(&line_comment_text(&c.text));
                 self.newline();
             }
             CommentKind::Block => {
@@ -453,6 +451,119 @@ impl<'a> Printer<'a> {
             }
         }
         self.last_emitted_line = c.line;
+    }
+
+    // ---------- comments inside a bracketed list ----------
+
+    /// Whether a comment still to print sits between the items of the list
+    /// written in `bounds` (byte offsets) — not inside one of the `items`,
+    /// which print their own.
+    pub(super) fn has_comment_between(
+        &self,
+        bounds: (usize, usize),
+        items: &[(usize, usize)],
+    ) -> bool {
+        !self.in_interpolation
+            && self.comments[self.comment_cursor..]
+                .iter()
+                .take_while(|c| c.offset < bounds.1)
+                .any(|c| {
+                    !c.text.is_empty()
+                        && c.offset >= bounds.0
+                        && !items
+                            .iter()
+                            .any(|(start, end)| (*start..*end).contains(&c.offset))
+                })
+    }
+
+    /// Print a bracketed list one item per line, each comment written between
+    /// the items kept where it is: at the end of its line, or on a line of its
+    /// own above the item it precedes. On one line, a list has no place for a
+    /// `#` comment, and it used to come out after the whole statement.
+    pub(super) fn print_list_with_comments(
+        &mut self,
+        (open, close): (&str, &str),
+        bounds: (usize, usize),
+        items: &[(usize, usize)],
+        mut print_item: impl FnMut(&mut Self, usize),
+    ) {
+        self.write(open);
+        let mut line = self.source_line_at(bounds.0);
+        self.with_indent(|p| {
+            for (i, (start, end)) in items.iter().enumerate() {
+                p.flush_list_comments(*start, line);
+                if !p.at_line_start {
+                    p.newline();
+                }
+                print_item(p, i);
+                if i + 1 < items.len() {
+                    p.write(",");
+                }
+                line = p.source_line_at(*end);
+            }
+            p.flush_list_comments(bounds.1, line);
+        });
+        if !self.at_line_start {
+            self.newline();
+        }
+        self.write(close);
+    }
+
+    /// Print the comments that start before `limit`. One on `line`, the source
+    /// line of what was just printed, stays at the end of that line.
+    fn flush_list_comments(&mut self, limit: usize, line: usize) {
+        while let Some(comment) = self.comments.get(self.comment_cursor) {
+            if comment.offset >= limit {
+                break;
+            }
+            let comment = comment.clone();
+            self.comment_cursor += 1;
+            if comment.text.is_empty() {
+                continue;
+            }
+            if !self.at_line_start {
+                if comment.line == line {
+                    self.write("  ");
+                } else {
+                    self.newline();
+                }
+            }
+            match comment.kind {
+                CommentKind::Line => self.write(&line_comment_text(&comment.text)),
+                CommentKind::Block => self.write(&comment.text),
+            }
+            self.newline();
+            self.record_emitted_line(comment.line);
+        }
+    }
+
+    /// The source line (from 1) of the byte at `offset`.
+    pub(super) fn source_line_at(&self, offset: usize) -> usize {
+        let end = offset.min(self.source.len());
+        1 + self.source.as_bytes()[..end]
+            .iter()
+            .filter(|b| **b == b'\n')
+            .count()
+    }
+
+    /// The offset of the first `)` at or after `from` that no comment holds.
+    pub(super) fn closing_paren_from(&self, from: usize) -> usize {
+        let bytes = self.source.as_bytes();
+        let mut at = from;
+        while at < bytes.len() {
+            if let Some(comment) = self.comments[self.comment_cursor..]
+                .iter()
+                .find(|c| c.offset == at)
+            {
+                at += comment.text.len().max(1);
+                continue;
+            }
+            if bytes[at] == b')' {
+                return at;
+            }
+            at += 1;
+        }
+        bytes.len()
     }
 
     // ---------- top-level dispatch ----------
@@ -576,6 +687,14 @@ impl<'a> Printer<'a> {
                 p.flush_comments_before(line);
             }
         });
+    }
+}
+
+/// A line comment as printed: `//` becomes `#`, the project's style.
+fn line_comment_text(text: &str) -> String {
+    match text.strip_prefix("//") {
+        Some(rest) => format!("#{rest}"),
+        None => text.to_string(),
     }
 }
 

@@ -597,6 +597,14 @@ mod smtp {
         }
     }
 
+    /// The three-digit code a reply line starts with. The line is the server's:
+    /// it may be short, or hold a character across the third byte.
+    pub(super) fn reply_code(line: &str) -> Result<u16, String> {
+        line.get(..3)
+            .and_then(|code| code.parse().ok())
+            .ok_or_else(|| format!("malformed SMTP reply: {line}"))
+    }
+
     /// Read one SMTP reply (handling `250-` multiline continuations) and return its
     /// status code.
     fn read_reply(stream: &mut SmtpStream) -> Result<u16, String> {
@@ -609,12 +617,7 @@ mod smtp {
                 return Err("SMTP connection closed by server".to_string());
             }
             let trimmed = line.trim_end_matches(['\r', '\n']);
-            if trimmed.len() < 3 {
-                return Err(format!("malformed SMTP reply: {trimmed}"));
-            }
-            let code: u16 = trimmed[..3]
-                .parse()
-                .map_err(|_| format!("malformed SMTP reply: {trimmed}"))?;
+            let code = reply_code(trimmed)?;
             // A space after the code marks the final line; '-' means more follow.
             if trimmed.as_bytes().get(3) != Some(&b'-') {
                 return Ok(code);
@@ -1175,7 +1178,12 @@ fn send_http(url: &str, headers: &[(String, String)], body: String) -> Result<()
     let (status, text) = http_class::block_on_user_http_local(async move {
         let response = request.send().await.map_err(|e| e.to_string())?;
         let status = response.status().as_u16();
-        let text = response.text().await.unwrap_or_default();
+        // The mail was taken or not by the status; the body only illustrates an
+        // error, so one that is too large or broken is no error of its own.
+        let text = http_class::read_capped_bytes_async(response)
+            .await
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
         Ok::<_, String>((status, text))
     })
     .map_err(|e| format!("mail POST {shown}: {e}"))?;
@@ -1701,6 +1709,16 @@ mod tests {
         let mime = build_mime(&mail).unwrap();
         assert!(mime.contains("the text"), "{mime}");
         MAILER_CONFIG.write(|c| c.delivery_method = DeliveryMethod::Smtp);
+    }
+
+    /// `é` lies across the third byte, where the line used to be cut.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_reply_that_is_no_smtp_is_an_error() {
+        assert_eq!(smtp::reply_code("250-SIZE 1000"), Ok(250));
+        for line in ["25\u{e9} hello", "\u{fffd}\u{fffd}", "25", ""] {
+            assert!(smtp::reply_code(line).is_err(), "{line:?}");
+        }
     }
 
     #[test]

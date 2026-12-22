@@ -538,6 +538,28 @@ pub(crate) fn header_str<'a>(headers: &'a hyper::header::HeaderMap, name: &str) 
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
+/// List-valued headers may arrive in several fields. Borrow the common
+/// single-line case, joining only when there are additional values.
+fn header_list<'a>(headers: &'a hyper::HeaderMap, name: &'static str) -> Option<Cow<'a, str>> {
+    let mut fields = headers.get_all(name).iter().filter_map(|v| v.to_str().ok());
+    let mut value = Cow::Borrowed(fields.next()?);
+    for field in fields {
+        value.to_mut().push(',');
+        value.to_mut().push_str(field);
+    }
+    Some(value)
+}
+
+fn if_none_match_list(headers: &hyper::HeaderMap) -> Option<Cow<'_, str>> {
+    header_list(headers, "if-none-match")
+}
+
+fn client_accepts_gzip(headers: &hyper::HeaderMap) -> bool {
+    header_list(headers, "accept-encoding")
+        .as_deref()
+        .is_some_and(compression::accepts_gzip)
+}
+
 /// Response data from interpreter thread
 #[derive(Clone, Debug)]
 pub(crate) struct ResponseData {
@@ -2510,10 +2532,10 @@ struct WebSocketEventData {
     /// promised `headers`, `params` and `query` on the event and none were
     /// delivered.
     context: Arc<WebSocketContext>,
-    /// This socket's own outbound queue, so a handler's `send` reaches it
+    /// This socket's own way out, so a handler's `send` reaches it
     /// without a registry lookup — see the send action in
     /// `handle_websocket_event`.
-    sender: Arc<tokio::sync::mpsc::Sender<Result<tungstenite::Message, tungstenite::Error>>>,
+    outbox: websocket::Outbox,
 }
 
 /// What the HTTP upgrade knew about a socket, kept for the life of the
@@ -2526,6 +2548,10 @@ struct WebSocketContext {
     headers: Vec<(String, String)>,
     /// Parsed query string of the upgrade URL.
     query: Vec<(String, String)>,
+    /// The query, then what the route's `:name` segments captured, which win
+    /// over a query field of the same name: a route's parameter is what the
+    /// route says it is.
+    params: Vec<(String, String)>,
     /// Peer address of the socket.
     peer_ip: String,
 }
@@ -2651,13 +2677,9 @@ async fn handle_hyper_request(
 
     // The built-in LiveView client. Before the same-origin gate, where it has
     // always been. See `framework_assets`.
-    if let Some(response) = framework_assets::live_client(
-        &path,
-        &method,
-        req.headers()
-            .get("if-none-match")
-            .and_then(|v| v.to_str().ok()),
-    ) {
+    if let Some(response) =
+        framework_assets::live_client(&path, &method, if_none_match_list(req.headers()).as_deref())
+    {
         return Ok(response);
     }
 
@@ -2735,9 +2757,7 @@ async fn handle_hyper_request(
     if let Some(response) = framework_assets::bundled(
         &path,
         &method,
-        req.headers()
-            .get("if-none-match")
-            .and_then(|v| v.to_str().ok()),
+        if_none_match_list(req.headers()).as_deref(),
         raw_query.as_deref(),
     ) {
         return Ok(response);
@@ -2909,10 +2929,9 @@ async fn handle_hyper_request(
             usage::record_cache_hit(request_start, slot, kept.status);
         }
         let headers = req.headers();
-        let if_none_match = header_str(headers, "if-none-match").map(str::to_owned);
+        let if_none_match = if_none_match_list(headers);
         let is_prefetch = prefetch::is_prefetch_request(|name| header_str(headers, name));
-        let accepts_gzip = compression::settings().is_some()
-            && header_str(headers, "accept-encoding").is_some_and(compression::accepts_gzip);
+        let accepts_gzip = compression::settings().is_some() && client_accepts_gzip(headers);
         return Ok(pipeline::assemble(
             WorkerResponse::Buffered(kept),
             if_none_match.as_deref(),
@@ -3239,10 +3258,8 @@ fn handle_websocket_event(
     }
 
     // Find the WebSocket route for this path
-    let routes = crate::serve::websocket::get_websocket_routes();
-    let route = match routes.iter().find(|r| r.path_pattern == data.path) {
-        Some(r) => r,
-        None => return,
+    let Some((route, _)) = crate::serve::websocket::match_websocket_route(&data.path) else {
+        return;
     };
 
     // Look up the handler from CONTROLLERS registry using the handler_name
@@ -3322,7 +3339,7 @@ fn handle_websocket_event(
     );
     event_map.insert(
         HashKey::String("params".into()),
-        string_pairs_to_hash(&data.context.query),
+        string_pairs_to_hash(&data.context.params),
     );
     event_map.insert(
         HashKey::String("peer_ip".into()),
@@ -3373,27 +3390,15 @@ fn handle_websocket_event(
                 crate::serve::realtime::fanout(crate::serve::realtime::Target::WsAll, msg, false);
             }
 
-            // Process send action. The reply goes straight into this socket's
-            // own queue: it used to spawn a task per message that took the
+            // Process send action. The reply goes straight to this socket's
+            // outbox: it used to spawn a task per message that took the
             // registry's global lock to look the sender up again, so every
             // echo paid a spawn, a contended lock and a second wake — and two
-            // replies in a row raced each other through separate tasks. Only
-            // a full queue (a client not reading) falls back to an awaited
-            // send, which applies backpressure without blocking this worker.
+            // replies in a row raced each other through separate tasks.
             if let Some(ref msg) = action.send {
-                use tokio::sync::mpsc::error::TrySendError;
-                match data
-                    .sender
-                    .try_send(Ok(tungstenite::Message::text(msg.clone())))
-                {
-                    Ok(()) | Err(TrySendError::Closed(_)) => {}
-                    Err(TrySendError::Full(pending)) => {
-                        let sender = data.sender.clone();
-                        runtime_handle.spawn(async move {
-                            let _ = sender.send(pending).await;
-                        });
-                    }
-                }
+                // `Outbox::send` spawns when the queue is full.
+                let _runtime = runtime_handle.enter();
+                data.outbox.send(tungstenite::Message::text(msg.clone()));
             }
 
             // Process broadcast_room action: fan the payload out to everyone in
@@ -3844,6 +3849,10 @@ fn handle_liveview_event(
 ) -> Result<(), String> {
     use crate::interpreter::value::Value;
     use crate::live::view::live_registry;
+
+    // A frame writes and reads the primary, whatever the `GET` this worker
+    // answered before it was allowed to read (`db::roles`).
+    crate::db::roles::clear();
 
     // Run the handler as the socket's user. `set_current_session_id` was only
     // called on the HTTP path, so `session_get` and `get_current_user()`
@@ -4712,18 +4721,7 @@ fn reload_locales_if_changed(
 fn spawn_drain_on_signal() {
     use tokio::signal::unix::{signal, SignalKind};
 
-    // `main.rs` installs a `sigaction` handler that calls `process::exit(0)`
-    // immediately. Tokio's signal driver *chains* to whatever handler it finds,
-    // so leaving it installed would exit before a single connection drained.
-    // Reset to the default disposition first — tokio does not chain to
-    // `SIG_DFL`, and the coverage flush is preserved because the drain path
-    // below also ends in `process::exit(0)`.
-    unsafe {
-        use nix::sys::signal::{sigaction, SaFlags, SigAction, SigHandler, SigSet, Signal};
-        let dfl = SigAction::new(SigHandler::SigDfl, SaFlags::empty(), SigSet::empty());
-        let _ = sigaction(Signal::SIGTERM, &dfl);
-        let _ = sigaction(Signal::SIGINT, &dfl);
-    }
+    shutdown::take_over_signals();
 
     tokio::spawn(async move {
         let mut term = match signal(SignalKind::terminate()) {
@@ -5367,7 +5365,12 @@ fn call_oop_controller_action(
         if let Some(before_response) =
             execute_before_actions(vm.as_deref_mut(), info, action_name, request_hash.clone())
         {
-            return Some(before_response);
+            return Some(match before_response {
+                HookStop::Response(response) => response,
+                HookStop::Raised(error, context) => {
+                    handler_error_response(interpreter, request_data, dev_mode, &error, context)
+                }
+            });
         }
     }
 
@@ -5422,36 +5425,15 @@ fn call_oop_controller_action(
             }
         }
         Err(e) => {
-            if let Some(resp) = raised_response(&e) {
-                resp
-            } else {
-                // What the VM held when the action raised; a failure of the
-                // auto-render that follows has no VM frames of its own.
-                let (stack_trace, env_json) = match failure_context.take() {
-                    Some((stack, env)) => (stack, Some(env)),
-                    None => (
-                        e.breakpoint_stack_trace()
-                            .map(|st| st.to_vec())
-                            .unwrap_or_else(|| interpreter.get_stack_trace()),
-                        e.breakpoint_env_json()
-                            .map(|s| s.to_string())
-                            .or_else(|| Some(interpreter.serialize_environment_for_debug())),
-                    ),
-                };
-                let request_id = Uuid::new_v4().to_string();
-                error_response::handler_failure(
-                    dev_mode,
-                    interpreter,
-                    request_data,
-                    &e.to_string(),
-                    &stack_trace,
-                    env_json.as_deref(),
-                    &request_id,
-                    e.is_breakpoint(),
-                    Some(&e.exception_type()),
-                    e.code(),
-                )
-            }
+            // What the VM held when the action raised; a failure of the
+            // auto-render that follows has no VM frames of its own.
+            handler_error_response(
+                interpreter,
+                request_data,
+                dev_mode,
+                &e,
+                failure_context.take(),
+            )
         }
     };
 
@@ -5479,6 +5461,59 @@ fn call_class_method(
     request_hash: &Value,
 ) -> Result<Value, RuntimeError> {
     call_class_method_traced(vm, class, instance, method_name, request_hash).map_err(|(e, _)| e)
+}
+
+/// The response to an error an action or its `before_action` raised: the one
+/// the error asks for (a 404, a 403, a `DomainError`'s), else the 500 page,
+/// logged, which shows the message in `--dev` only.
+fn handler_error_response(
+    interpreter: &Interpreter,
+    request_data: &RequestData,
+    dev_mode: bool,
+    error: &RuntimeError,
+    context: FailureContext,
+) -> ResponseData {
+    if let Some(response) = raised_response(error) {
+        return response;
+    }
+    let (stack_trace, env_json) = match context {
+        Some((stack, env)) => (stack, env),
+        None => (
+            error
+                .breakpoint_stack_trace()
+                .map(|st| st.to_vec())
+                .unwrap_or_else(|| interpreter.get_stack_trace()),
+            error
+                .breakpoint_env_json()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| interpreter.serialize_environment_for_debug()),
+        ),
+    };
+    error_response::handler_failure(
+        dev_mode,
+        interpreter,
+        request_data,
+        &error.to_string(),
+        &stack_trace,
+        Some(&env_json),
+        &Uuid::new_v4().to_string(),
+        error.is_breakpoint(),
+        Some(&error.exception_type()),
+        error.code(),
+    )
+}
+
+/// What the VM held when `error` was raised. Read before `vm.reset()`.
+fn vm_failure_context(vm: &crate::vm::Vm, error: &RuntimeError) -> FailureContext {
+    let stack = error
+        .breakpoint_stack_trace()
+        .map(|st| st.to_vec())
+        .unwrap_or_else(|| vm.debug_stack_trace());
+    let env = error
+        .breakpoint_env_json()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| vm.serialize_environment_for_debug());
+    Some((stack, env))
 }
 
 /// The stack (`Class#method at file:line`, innermost first) and the locals
@@ -5529,15 +5564,8 @@ fn call_class_method_traced(
         let result = vm
             .call_vm_method(closure, defining, receiver.clone(), args)
             .map_err(|err| {
-                let stack = err
-                    .breakpoint_stack_trace()
-                    .map(|st| st.to_vec())
-                    .unwrap_or_else(|| vm.debug_stack_trace());
-                let env = err
-                    .breakpoint_env_json()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| vm.serialize_environment_for_debug());
-                (err, Some((stack, env)))
+                let context = vm_failure_context(vm, &err);
+                (err, context)
             });
         vm.reset();
         return result;
@@ -5571,21 +5599,26 @@ fn run_hook_on_vm(
     source: &str,
     source_line: usize,
     args: &[Value],
-) -> Result<Value, RuntimeError> {
+) -> Result<Value, (RuntimeError, FailureContext)> {
     use crate::interpreter::builtins::controller::registry;
     use crate::interpreter::builtins::model::crud;
     let hook = registry::hook_function(source, source_line).ok_or_else(|| {
-        RuntimeError::new(
-            "a before_action / after_action hook is one fn(req) { … }",
-            Span::default(),
-        )
+        let message = "a before_action / after_action hook is one fn(req) { … }";
+        (RuntimeError::new(message, Span::default()), None)
     })?;
-    let instance = registry::get_current_controller()
-        .ok_or_else(|| RuntimeError::new("no controller for the hook", Span::default()))?;
+    let instance = registry::get_current_controller().ok_or_else(|| {
+        let message = "no controller for the hook";
+        (RuntimeError::new(message, Span::default()), None)
+    })?;
     crud::clear_durable_commit();
     let args = &args[..args.len().min(hook.params.len())];
     let run = |vm: &mut crate::vm::Vm| {
-        let result = vm.call_method_bound_args(&hook, instance.clone(), args, Span::default());
+        let result = vm
+            .call_method_bound_args(&hook, instance.clone(), args, Span::default())
+            .map_err(|err| {
+                let context = vm_failure_context(vm, &err);
+                (err, context)
+            });
         vm.reset();
         result
     };
@@ -5595,13 +5628,19 @@ fn run_hook_on_vm(
     }
 }
 
+/// Why a `before_action` ends the request: it answered, or it raised.
+enum HookStop {
+    Response(ResponseData),
+    Raised(RuntimeError, FailureContext),
+}
+
 /// Execute before_action hooks for a controller action.
 fn execute_before_actions(
     mut vm: Option<&mut crate::vm::Vm>,
     controller_info: &ControllerInfo,
     action_name: &str,
     req: Value,
-) -> Option<ResponseData> {
+) -> Option<HookStop> {
     for before_action in &controller_info.before_actions {
         // Check if this before_action applies to this action
         if !before_action.actions.is_empty()
@@ -5626,19 +5665,10 @@ fn execute_before_actions(
             Ok(result) => {
                 // Check if the handler returned a response (short-circuit)
                 if let Some(response) = check_for_response(&result) {
-                    return Some(response);
+                    return Some(HookStop::Response(response));
                 }
             }
-            Err(e) => {
-                if let Some(resp) = raised_response(&e) {
-                    return Some(resp);
-                }
-                return Some(ResponseData {
-                    status: 500,
-                    headers: vec![],
-                    body: format!("Before action error: Handler execution error: {}", e).into(),
-                });
-            }
+            Err((e, context)) => return Some(HookStop::Raised(e, context)),
         }
     }
     None
@@ -5712,7 +5742,7 @@ fn execute_after_actions(
                     return updated;
                 }
             }
-            Err(e) => {
+            Err((e, _)) => {
                 eprintln!("After action error: After handler execution error: {}", e);
             }
         }
@@ -6542,6 +6572,28 @@ pub(crate) fn html_ok(html: String) -> Response<ResponseBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `GET` may leave its worker reading a replica; the socket frame that
+    /// runs there next must not.
+    #[test]
+    fn a_liveview_frame_does_not_inherit_the_reading_role() {
+        use crate::db::roles::{current, scoped, Role};
+        let (response_tx, _response_rx) = oneshot::channel();
+        let frame = LiveViewEventData {
+            liveview_id: "no-such-view".to_string(),
+            component: "none".to_string(),
+            event: "click".to_string(),
+            params: serde_json::json!({}),
+            sender_session: None,
+            response_tx,
+        };
+        scoped(Role::Reading, || {
+            assert_eq!(current(), Role::Reading);
+            let outcome = handle_liveview_event(&mut Interpreter::new(), &frame);
+            assert!(outcome.is_err(), "there is no such view");
+            assert_eq!(current(), Role::Writing);
+        });
+    }
 
     /// A panicking handler must become a `500` rather than take the worker with
     /// it, and the panic must be counted so `/_metrics` can surface it.

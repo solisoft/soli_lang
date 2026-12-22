@@ -29,7 +29,7 @@ skipped=0
 failed=0
 checked=0
 
-for f in $(find examples -name '*.sl' | sort); do
+while IFS= read -r -d '' f; do
   for s in "${SKIP[@]}"; do
     if [ "$f" = "$s" ]; then
       skipped=$((skipped + 1))
@@ -40,7 +40,8 @@ for f in $(find examples -name '*.sl' | sort); do
   # Only syntax counts. An example may legitimately fail `soli check` on types
   # — a controller helper like `render` is documented as doing exactly that —
   # so type errors are not a failure here, but a Parser or Lexer error is.
-  out=$("$SOLI" check "$f" 2>&1)
+  status=0
+  out=$("$SOLI" check "$f" 2>&1) || status=$?
   if printf '%s' "$out" | grep -q "Unknown option"; then
     echo "the check invocation itself is wrong: $out" >&2
     exit 2
@@ -49,8 +50,16 @@ for f in $(find examples -name '*.sl' | sort); do
   if [ -n "$err" ]; then
     failed=$((failed + 1))
     printf 'BROKEN  %-40s %s\n' "$f" "$err"
+  elif (( status != 0 )) && { (( status != 1 )) || [[ "$out" != *": Type error:"* ]]; }; then
+    printf 'Could not check %s (exit %s)\n%s\n' "$f" "$status" "$out" >&2
+    exit 2
   fi
-done
+done < <(find examples -type f -name '*.sl' -print0)
+
+if (( checked == 0 )); then
+  echo "No examples checked" >&2
+  exit 2
+fi
 
 echo "--- $checked example(s) parsed, $failed broken, $skipped skipped ---"
 [ "$failed" -eq 0 ]

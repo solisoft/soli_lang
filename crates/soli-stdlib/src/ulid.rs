@@ -31,6 +31,7 @@ fn ulid_string() -> String {
 }
 
 fn make_ulid(_args: &[Value]) -> Result<Value, String> {
+    soli_ctx::render_reads::note_outside();
     Ok(Value::String(ulid_string().into()))
 }
 

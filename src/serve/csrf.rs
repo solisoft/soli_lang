@@ -225,23 +225,61 @@ pub fn is_declared_host(candidate: &str) -> bool {
     }
 }
 
+/// Split `host[:port]` into its host and its port, or `None` when it is
+/// anything else.
+///
+/// An `Origin` is written by a browser and is well formed; a `Host` header is
+/// whatever bytes the client sent. `app.example.com:x@evil.example` starts
+/// with a declared host and a colon, and a browser that follows a link built
+/// from it opens `evil.example`: what comes after the host must be a port,
+/// and nothing that ends or re-reads an authority may appear in it.
+fn split_authority(authority: &str) -> Option<(&str, Option<&str>)> {
+    let (host, port) = if authority.starts_with('[') {
+        let end = authority.find(']')?;
+        let (host, rest) = authority.split_at(end + 1);
+        let inner = &host[1..end];
+        if inner.parse::<std::net::Ipv6Addr>().is_err() {
+            return None;
+        }
+        match rest {
+            "" => (host, None),
+            _ => (host, Some(rest.strip_prefix(':')?)),
+        }
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        };
+        // A name, whatever its script; of ASCII's punctuation, only what a
+        // host name is written with.
+        let written_as_a_name =
+            |c: char| !c.is_ascii() || c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+        if host.is_empty()
+            || !host.chars().all(written_as_a_name)
+            || host.contains(char::is_whitespace)
+        {
+            return None;
+        }
+        (host, port)
+    };
+    let is_port =
+        |port: &str| (1..=5).contains(&port.len()) && port.bytes().all(|b| b.is_ascii_digit());
+    match port {
+        Some(port) if !is_port(port) => None,
+        _ => Some((host, port)),
+    }
+}
+
 /// A host name only this machine or its own network answers to.
 fn is_local_host(authority: &str) -> bool {
-    let authority = authority.trim();
     // `[::1]:5011` → `::1`; `localhost:5011` → `localhost`.
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or(""),
-        None => authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, port)| {
-                if port.bytes().all(|b| b.is_ascii_digit()) {
-                    host
-                } else {
-                    authority
-                }
-            }),
+    let Some((host, _)) = split_authority(authority.trim()) else {
+        return false;
     };
-    let host = host.to_ascii_lowercase();
+    let host = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".test") {
         return true;
     }
@@ -253,6 +291,9 @@ fn is_local_host(authority: &str) -> bool {
 }
 
 fn host_matches_declared(raw: &str, origin_auth: &str) -> bool {
+    let Some((bare, port)) = split_authority(origin_auth) else {
+        return false;
+    };
     raw.split(',')
         .map(|host| host.trim())
         .filter(|host| !host.is_empty())
@@ -262,9 +303,7 @@ fn host_matches_declared(raw: &str, origin_auth: &str) -> bool {
             // `app.example.com` matches an Origin of `app.example.com:443`
             // without the operator having to think about it.
             host.eq_ignore_ascii_case(origin_auth)
-                || origin_auth
-                    .split_once(':')
-                    .is_some_and(|(bare, _)| host.eq_ignore_ascii_case(bare))
+                || (port.is_some() && host.eq_ignore_ascii_case(bare))
         })
 }
 
@@ -789,6 +828,54 @@ mod app_host_validation_tests {
             assert!(is_declared_host("app.example.com:443"));
             assert!(!is_declared_host("evil.example"));
             assert!(!is_declared_host("app.example.com.evil.example"));
+        });
+    }
+
+    /// What follows the declared host is a port or the header is refused: the
+    /// raw value goes into `*_url` links, and a browser reads
+    /// `app.example.com:x@evil.example` as the host `evil.example`.
+    #[test]
+    fn a_declared_host_followed_by_anything_but_a_port_is_refused() {
+        with_hosts(Some("app.example.com,[2001:db8::1]"), || {
+            for forged in [
+                "app.example.com:x@evil.example",
+                "app.example.com:443@evil.example",
+                "app.example.com:@evil.example",
+                "app.example.com:",
+                "app.example.com:443/x",
+                "app.example.com:443?x",
+                "app.example.com:443#x",
+                "app.example.com:443\\x",
+                "app.example.com: 443",
+                "app.example.com:123456",
+                "app.example.com@evil.example",
+                "[2001:db8::1]@evil.example",
+                "[2001:db8::1]:x@evil.example",
+            ] {
+                assert!(!is_declared_host(forged), "{forged}");
+                assert!(!origin_matches_declared_host(forged), "{forged}");
+            }
+            assert!(is_declared_host("app.example.com:65535"));
+            assert!(is_declared_host("[2001:db8::1]:8443"));
+        });
+    }
+
+    /// The same bytes against the local names of an unconfigured server.
+    #[test]
+    fn a_local_name_with_another_host_inside_is_refused() {
+        with_hosts(None, || {
+            for forged in [
+                "[::1]@evil.example",
+                "[::1].evil.example",
+                "evil.example/.localhost",
+                "evil.example?.test",
+                "evil.example#.localhost:80",
+                "x@evil.example:80",
+                "localhost:80@evil.example",
+                "evil.example\\.localhost",
+            ] {
+                assert!(!is_declared_host(forged), "{forged}");
+            }
         });
     }
 

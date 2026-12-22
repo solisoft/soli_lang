@@ -38,18 +38,23 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-struct SqManager(Target);
+struct SqManager {
+    target: Target,
+    /// A `{tenant}` database: it has no checkpointer thread, so its commits
+    /// checkpoint.
+    tenant: bool,
+}
 
 impl Manager for SqManager {
     type Conn = rusqlite::Connection;
 
     fn connect(&self) -> Result<rusqlite::Connection, String> {
-        let mut conn = match &self.0 {
+        let mut conn = match &self.target {
             Target::File(path) => rusqlite::Connection::open(path),
             Target::Memory => rusqlite::Connection::open_in_memory(),
         }
         .map_err(|e| e.to_string())?;
-        init_conn(&mut conn).map_err(|e| e.to_string())?;
+        init_conn(&mut conn, self.tenant).map_err(|e| e.to_string())?;
         Ok(conn)
     }
 
@@ -233,7 +238,7 @@ fn document_sum(expr: String) -> String {
 
 /// Per-connection setup. WAL gives concurrent readers during a write, and the
 /// busy handler turns writer contention into a wait rather than an error.
-fn init_conn(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+fn init_conn(conn: &mut rusqlite::Connection, tenant: bool) -> rusqlite::Result<()> {
     conn.busy_handler(Some(busy_wait))?;
     conn.create_aggregate_function(
         "soli_int_sum",
@@ -247,7 +252,7 @@ fn init_conn(conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
     // A memory database has no journal to switch; ignore the answer either way.
     let _: Result<String, _> = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0));
     // Replaces the auto-checkpoint, which is itself a WAL hook.
-    conn.wal_hook(Some(wal_grew))?;
+    conn.wal_hook(Some(if tenant { tenant_wal_grew } else { wal_grew }))?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;",
     )
@@ -330,12 +335,7 @@ static CHECKPOINT: CheckpointSignal = CheckpointSignal {
 /// three atomic reads.
 fn wal_grew(_wal: &mut rusqlite::hooks::Wal, pages: std::ffi::c_int) -> rusqlite::Result<()> {
     use std::sync::atomic::Ordering::Relaxed;
-    if COMMITS.waiting.load(Relaxed) > 0 {
-        *COMMITS.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-        // One: the lock is free for one writer, and waking them all made the
-        // others lose the race again and wait once more.
-        COMMITS.committed.notify_one();
-    }
+    wake_a_writer();
     let pages = i64::from(pages);
     let woken_at = CHECKPOINT.woken_at.load(Relaxed);
     if pages < woken_at {
@@ -354,6 +354,33 @@ fn wal_grew(_wal: &mut rusqlite::hooks::Wal, pages: std::ffi::c_int) -> rusqlite
     *rounds += 1;
     CHECKPOINT.wake.notify_all();
     Ok(())
+}
+
+/// The WAL hook of a tenant database: what SQLite's automatic checkpoint, which
+/// a hook replaces, would do. Without it the WAL grew with every write until
+/// the pool closed.
+fn tenant_wal_grew(wal: &mut rusqlite::hooks::Wal, pages: std::ffi::c_int) -> rusqlite::Result<()> {
+    wake_a_writer();
+    if i64::from(pages) >= CHECKPOINT_PAGES {
+        if let Err(e) = wal.checkpoint_v2(rusqlite::wal::CheckpointMode::PASSIVE) {
+            // The commit is done: an error here would be reported as its own.
+            // Another connection checkpointing is not one, the next commit
+            // tries again.
+            if e.sqlite_error_code() != Some(rusqlite::ErrorCode::DatabaseBusy) {
+                eprintln!("[soli] sqlite checkpoint of a tenant database failed: {e}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The write lock is free: wake one writer [`busy_wait`] has waiting. One only,
+/// as waking them all made the others lose the race again and wait once more.
+fn wake_a_writer() {
+    if COMMITS.waiting.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        *COMMITS.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        COMMITS.committed.notify_one();
+    }
 }
 
 /// The checkpointer of one database file: a thread with a connection of its
@@ -481,7 +508,7 @@ fn pool_for_active_uncached() -> Result<SqPool, String> {
             }
             // The checkpointer is a thread per file for the life of the
             // process: one per tenant would grow without bound. A tenant
-            // database relies on SQLite's own automatic checkpoints.
+            // database is checkpointed by its commits (`tenant_wal_grew`).
             if !super::tenancy::active_is_template() {
                 spawn_checkpointer(path.clone());
             }
@@ -492,7 +519,11 @@ fn pool_for_active_uncached() -> Result<SqPool, String> {
         // never pinged, never reported broken, and never expires.
         Target::Memory => 1,
     };
-    let pool = Pool::new(SqManager(target), max, Duration::from_secs(10), None);
+    let manager = SqManager {
+        target,
+        tenant: super::tenancy::active_is_template(),
+    };
+    let pool = Pool::new(manager, max, Duration::from_secs(10), None);
     // Open the first connection now, so a bad path fails here rather than on
     // the first query (and a memory database exists from the start).
     drop(
@@ -688,8 +719,15 @@ fn in_write_tx<T>(
         .map_err(|e| lite_error("sqlite BEGIN IMMEDIATE", &e))?;
     match f(conn) {
         Ok(value) => {
-            conn.execute_batch("COMMIT")
-                .map_err(|e| lite_error("sqlite COMMIT", &e))?;
+            if let Err(e) = conn.execute_batch("COMMIT") {
+                // A refused commit (a full disk, a lock) leaves the transaction
+                // open, and the pool would hand the connection out with it.
+                let error = lite_error("sqlite COMMIT", &e);
+                return Err(match conn.execute_batch("ROLLBACK") {
+                    Err(e) if !conn.is_autocommit() => format!("{error}, rollback failed: {e}"),
+                    _ => error,
+                });
+            }
             Ok(value)
         }
         Err(e) => {
@@ -2518,6 +2556,28 @@ mod tests {
             delete(table, "k1").expect("delete");
             assert!(get(table, "k1").unwrap().is_none());
             assert!(get(table, "k2").unwrap().is_some());
+        });
+    }
+
+    /// A deferred foreign key is checked by `COMMIT`, which then leaves the
+    /// transaction open.
+    #[test]
+    fn a_refused_commit_does_not_leave_its_transaction_open() {
+        with_sqlite("commit", || {
+            let refused = with_conn(|conn| {
+                conn.execute_batch(
+                    "CREATE TABLE p (id INTEGER PRIMARY KEY); \
+                     CREATE TABLE c (p REFERENCES p(id) DEFERRABLE INITIALLY DEFERRED)",
+                )
+                .map_err(|e| e.to_string())?;
+                let committed = in_write_tx(conn, |conn| {
+                    conn.execute_batch("INSERT INTO c VALUES (9)")
+                        .map_err(|e| e.to_string())
+                });
+                assert!(conn.is_autocommit(), "still in the transaction");
+                Ok(committed)
+            });
+            assert!(matches!(refused, Ok(Err(_))), "{refused:?}");
         });
     }
 

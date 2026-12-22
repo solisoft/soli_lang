@@ -18,6 +18,7 @@ Does not invent scores. Missing token/cost from a CLI is stored as null.
 from __future__ import annotations
 
 import argparse
+from html.parser import HTMLParser
 from contextlib import closing, contextmanager
 import re
 import secrets
@@ -243,12 +244,84 @@ def action_contract(task, app, env):
         probe = app / "hidden/guard_probe_spec.sl"
         probe.write_text('describe("index guard") do\n  test("takes guard") do\n'
                          '    assert_eq(res_json(get("/eval-orders")), {"orders": ["' + marker + '"]})\n'
+                         '    assert_not(res_json(get("/eval-orders?q=probe")) == {"orders": ["' + marker + '"]})\n'
                          '  end\nend\n')
         return run_specs(app, env, str(probe.relative_to(app))).returncode == 0
     stream = re.search(
         r"(?ms)^    (?:return )?sse\([^\n]*?\) (?:do|\{) \|(\w+)\|(.*?)(?:^    end\b|\})", body)
-    return bool(stream and not re.search(r"(?m)^    return\b", body[:stream.start()])
-                and re.search(rf"\b{re.escape(stream[1])}\.llm_stream\s*\(", stream[2]))
+    if not stream or not re.search(rf"\b{re.escape(stream[1])}\.llm_stream\s*\(", stream[2]):
+        return False
+    # Exercise the actual control flow with a local emitter. Keep literals
+    # intact and replace just the SSE call in the formatted action.
+    start = klass.start() + action.start()
+    method = fmt.stdout[start:start + len(action.group())]
+    offset = action.start(1) - action.start() + stream.start() + stream.group().index("sse")
+    method = method[:offset] + "probe_sse" + method[offset + 3:]
+    marker = secrets.token_hex(16)
+    probe = app / "hidden/stream_probe.sl"
+    probe.write_text(f"""class ProbeSink
+  def llm_stream(system, prompt)
+    print("{marker}")
+    "reply"
+  end
+end
+def probe_sse(req, &block)
+  block(ProbeSink.new())
+end
+{method}
+ask({{}})
+""")
+    result = subprocess.run(["soli", str(probe)], cwd=app, env=env, text=True,
+                            capture_output=True, timeout=15)
+    return result.returncode == 0 and marker in result.stdout.splitlines()
+
+
+class ValidationPage(HTMLParser):
+    """Check rendered markup, ignoring hidden subtrees and separating field labels."""
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = []
+        self.text = []
+        self.form = self.email = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        style = attrs.get("style") or ""
+        hidden = (tag in {"template", "script", "style", "head"} or "hidden" in attrs
+                  or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", style))
+        if self.hidden or hidden:
+            if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input",
+                           "link", "meta", "param", "source", "track", "wbr"}:
+                self.hidden.append(tag)
+            return
+        if tag == "form":
+            self.form = True
+        if tag == "input" and attrs.get("name") == "email" and attrs.get("type") != "hidden":
+            self.email = True
+        if tag in {"label", "p", "div", "li", "form", "input", "br", "section"}:
+            self.text.append("|")
+
+    def handle_endtag(self, tag):
+        if self.hidden:
+            if self.hidden[-1] == tag:
+                self.hidden.pop()
+        elif tag in {"label", "p", "div", "li", "form", "section"}:
+            self.text.append("|")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+
+    def valid(self, path):
+        if not path.is_file():
+            return False
+        self.feed(path.read_text())
+        self.close()
+        problem = r"(blank|required|missing|empty|invalid|obligatoire|vide|requis)"
+        text = " ".join("".join(self.text).split())
+        return self.form and self.email and re.search(
+            rf"email[^|]{{0,60}}{problem}|{problem}[^|]{{0,60}}email", text)
 
 
 def source_contract(task, app, env):
@@ -270,7 +343,9 @@ def source_contract(task, app, env):
     if task == "scaffold-resource":
         return re.search(r"\bresources\s*\(", routes)
     if task == "validation":
-        return re.search(r"\bvalidates\b", code("app/models/order.sl"))
+        return (re.search(r"\bvalidates\b", code("app/models/order.sl"))
+                and all(ValidationPage().valid(app / "hidden" / file)
+                        for file in ("missing.html", "empty.html")))
     if task in ("unless-guard", "llm-stream"):
         return bool(controller) and action_contract(task, app, env)
     patterns = {

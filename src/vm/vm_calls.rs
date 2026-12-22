@@ -525,7 +525,7 @@ impl Vm {
         callee: &crate::vm::chunk::FunctionProto,
         span: Span,
     ) -> Result<(), RuntimeError> {
-        if self.frames.len() >= MAX_CALL_DEPTH {
+        if self.frames.len() >= self.frame_limit {
             // Worded and placed as the tree-walker words and places it: the
             // function's name, at its declaration (a lambda has none, so the
             // call site stands in).
@@ -728,7 +728,7 @@ impl Vm {
         // `ensure_call_depth` does: recursion through a method has no
         // backward jump, so this is where it stops (expiry is sticky, so
         // `ensure_call_depth` reports it).
-        if self.frames.len() >= MAX_CALL_DEPTH || crate::interpreter::deadline::expired() {
+        if self.frames.len() >= self.frame_limit || crate::interpreter::deadline::expired() {
             self.ensure_call_depth(&closure.proto, self.current_span())?;
         }
         self.frames.push(CallFrame::new(
@@ -1501,7 +1501,9 @@ impl Vm {
         self.snapshot_escaping_args(&mut args);
         // Call the native function, in a flamegraph span as above.
         let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
-        let result = (native.func)(&args).map_err(|e| RuntimeError::from_native(e, span))?;
+        let result = self
+            .call_out(|| (native.func)(&args))
+            .map_err(|e| RuntimeError::from_native(e, span))?;
         drop(_native_span);
         self.push(result);
         Ok(())
@@ -1555,17 +1557,22 @@ impl Vm {
         // cheap builtins are skipped to keep the chart readable.
         #[cfg(test)]
         PLAIN_NATIVE_CALLS.with(|n| n.set(n.get() + 1));
-        if self.open_upvalue_top != 0 {
-            let mut slice = self.stack.split_off(callee_idx + 1);
-            self.snapshot_escaping_args(&mut slice);
-            self.stack.extend(slice);
-        }
-        let Value::NativeFunction(native) = &self.stack[callee_idx] else {
-            unreachable!("call_plain_native_at: callee is not a native");
+        let result = if self.open_upvalue_top != 0 {
+            let mut args = self.stack.split_off(callee_idx + 1);
+            self.snapshot_escaping_args(&mut args);
+            let Value::NativeFunction(native) = self.stack[callee_idx].clone() else {
+                unreachable!("call_plain_native_at: callee is not a native");
+            };
+            let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
+            self.call_out(|| (native.func)(&args))
+        } else {
+            super::ambient::note_frames(self);
+            let Value::NativeFunction(native) = &self.stack[callee_idx] else {
+                unreachable!("call_plain_native_at: callee is not a native");
+            };
+            let _native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
+            (native.func)(&self.stack[callee_idx + 1..])
         };
-        let native_span = crate::serve::span_log::maybe_instrument_native(&native.name);
-        let result = (native.func)(&self.stack[callee_idx + 1..]);
-        drop(native_span);
         self.stack.truncate(callee_idx);
         let value = result.map_err(|e| RuntimeError::from_native(e, span))?;
         self.push(value);
@@ -2301,7 +2308,9 @@ impl Vm {
         let mut native_args = Vec::with_capacity(user_args.len() + 1);
         native_args.push(Value::Class(class.clone()));
         native_args.extend(user_args);
-        let result = (native.func)(&native_args).map_err(|e| RuntimeError::from_native(e, span))?;
+        let result = self
+            .call_out(|| (native.func)(&native_args))
+            .map_err(|e| RuntimeError::from_native(e, span))?;
 
         if !after_names.is_empty() {
             let updated_id = (name == "update").then(|| native_args[1].clone());
@@ -2709,7 +2718,8 @@ impl Vm {
                 init_args.push(instance_val.clone());
                 init_args.extend(self.stack[callee_idx + 1..].iter().cloned());
                 self.stack.truncate(callee_idx);
-                (init.func)(&init_args).map_err(|e| RuntimeError::from_native(e, span))?;
+                self.call_out(|| (init.func)(&init_args))
+                    .map_err(|e| RuntimeError::from_native(e, span))?;
                 self.push(instance_val);
                 return Ok(());
             }
@@ -2773,7 +2783,8 @@ impl Vm {
             Constructor::Native(init) => {
                 let call_args: Vec<Value> = self.stack[receiver_idx..].to_vec();
                 self.stack.truncate(receiver_idx + 1);
-                (init.func)(&call_args).map_err(|e| RuntimeError::from_native(e, span))?;
+                self.call_out(|| (init.func)(&call_args))
+                    .map_err(|e| RuntimeError::from_native(e, span))?;
             }
             Constructor::Absent => {
                 if let Some(refusal) = class.argument_refusal(argc) {
@@ -3636,7 +3647,7 @@ impl Vm {
         // `ensure_call_depth` does: recursion through a method has no
         // backward jump, so this is where it stops (expiry is sticky, so
         // `ensure_call_depth` reports it).
-        if self.frames.len() >= MAX_CALL_DEPTH || crate::interpreter::deadline::expired() {
+        if self.frames.len() >= self.frame_limit || crate::interpreter::deadline::expired() {
             self.ensure_call_depth(&closure.proto, self.current_span())?;
         }
         self.frames.push(CallFrame::new(
@@ -3690,7 +3701,7 @@ impl Vm {
         // `ensure_call_depth` does: recursion through a method has no
         // backward jump, so this is where it stops (expiry is sticky, so
         // `ensure_call_depth` reports it).
-        if self.frames.len() >= MAX_CALL_DEPTH || crate::interpreter::deadline::expired() {
+        if self.frames.len() >= self.frame_limit || crate::interpreter::deadline::expired() {
             self.ensure_call_depth(&closure.proto, self.current_span())?;
         }
         self.frames.push(CallFrame::new(
