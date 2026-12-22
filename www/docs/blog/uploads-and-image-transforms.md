@@ -127,7 +127,7 @@ bytes are stored as-is so a transform hiccup never blocks an upload.
 
 ## What ships, what doesn't
 
-**No server-side caching of transformed bytes.** Browser cache (`Cache-Control: public, max-age=86400`) and CDN handle the hot path. Cold cache misses re-run the transform pipeline — 50–200 ms for typical thumbnails on the Image class's pure-Rust pipeline. We considered persisting variants to disk under `<app_root>/.soli/cache/uploads/`, but the operational cost (eviction, multi-process coordination, disk monitoring) isn't worth it before there's evidence the transform pipeline is the bottleneck. If it ever is, that's a config flag away.
+**No server-side caching of transformed bytes.** The browser cache (`Cache-Control: private, max-age=86400`) handles the hot path, and a CDN too once `SOLI_ATTACHMENTS_PUBLIC_CACHE=1` says every attachment is public. Cold cache misses re-run the transform pipeline — 50–200 ms for typical thumbnails on the Image class's pure-Rust pipeline. We considered persisting variants to disk under `<app_root>/.soli/cache/uploads/`, but the operational cost (eviction, multi-process coordination, disk monitoring) isn't worth it before there's evidence the transform pipeline is the bottleneck. If it ever is, that's a config flag away.
 
 **No focal-point/smart crop** — `Image.crop` is rectangular. Face detection is a much bigger feature.
 

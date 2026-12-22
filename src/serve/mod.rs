@@ -5336,7 +5336,12 @@ fn call_oop_controller_action(
         if let Some(before_response) =
             execute_before_actions(vm.as_deref_mut(), info, action_name, request_hash.clone())
         {
-            return Some(before_response);
+            return Some(match before_response {
+                HookStop::Response(response) => response,
+                HookStop::Raised(error, context) => {
+                    handler_error_response(interpreter, request_data, dev_mode, &error, context)
+                }
+            });
         }
     }
 
@@ -5391,36 +5396,15 @@ fn call_oop_controller_action(
             }
         }
         Err(e) => {
-            if let Some(resp) = raised_response(&e) {
-                resp
-            } else {
-                // What the VM held when the action raised; a failure of the
-                // auto-render that follows has no VM frames of its own.
-                let (stack_trace, env_json) = match failure_context.take() {
-                    Some((stack, env)) => (stack, Some(env)),
-                    None => (
-                        e.breakpoint_stack_trace()
-                            .map(|st| st.to_vec())
-                            .unwrap_or_else(|| interpreter.get_stack_trace()),
-                        e.breakpoint_env_json()
-                            .map(|s| s.to_string())
-                            .or_else(|| Some(interpreter.serialize_environment_for_debug())),
-                    ),
-                };
-                let request_id = Uuid::new_v4().to_string();
-                error_response::handler_failure(
-                    dev_mode,
-                    interpreter,
-                    request_data,
-                    &e.to_string(),
-                    &stack_trace,
-                    env_json.as_deref(),
-                    &request_id,
-                    e.is_breakpoint(),
-                    Some(&e.exception_type()),
-                    e.code(),
-                )
-            }
+            // What the VM held when the action raised; a failure of the
+            // auto-render that follows has no VM frames of its own.
+            handler_error_response(
+                interpreter,
+                request_data,
+                dev_mode,
+                &e,
+                failure_context.take(),
+            )
         }
     };
 
@@ -5448,6 +5432,59 @@ fn call_class_method(
     request_hash: &Value,
 ) -> Result<Value, RuntimeError> {
     call_class_method_traced(vm, class, instance, method_name, request_hash).map_err(|(e, _)| e)
+}
+
+/// The response to an error an action or its `before_action` raised: the one
+/// the error asks for (a 404, a 403, a `DomainError`'s), else the 500 page,
+/// logged, which shows the message in `--dev` only.
+fn handler_error_response(
+    interpreter: &Interpreter,
+    request_data: &RequestData,
+    dev_mode: bool,
+    error: &RuntimeError,
+    context: FailureContext,
+) -> ResponseData {
+    if let Some(response) = raised_response(error) {
+        return response;
+    }
+    let (stack_trace, env_json) = match context {
+        Some((stack, env)) => (stack, env),
+        None => (
+            error
+                .breakpoint_stack_trace()
+                .map(|st| st.to_vec())
+                .unwrap_or_else(|| interpreter.get_stack_trace()),
+            error
+                .breakpoint_env_json()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| interpreter.serialize_environment_for_debug()),
+        ),
+    };
+    error_response::handler_failure(
+        dev_mode,
+        interpreter,
+        request_data,
+        &error.to_string(),
+        &stack_trace,
+        Some(&env_json),
+        &Uuid::new_v4().to_string(),
+        error.is_breakpoint(),
+        Some(&error.exception_type()),
+        error.code(),
+    )
+}
+
+/// What the VM held when `error` was raised. Read before `vm.reset()`.
+fn vm_failure_context(vm: &crate::vm::Vm, error: &RuntimeError) -> FailureContext {
+    let stack = error
+        .breakpoint_stack_trace()
+        .map(|st| st.to_vec())
+        .unwrap_or_else(|| vm.debug_stack_trace());
+    let env = error
+        .breakpoint_env_json()
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| vm.serialize_environment_for_debug());
+    Some((stack, env))
 }
 
 /// The stack (`Class#method at file:line`, innermost first) and the locals
@@ -5498,15 +5535,8 @@ fn call_class_method_traced(
         let result = vm
             .call_vm_method(closure, defining, receiver.clone(), args)
             .map_err(|err| {
-                let stack = err
-                    .breakpoint_stack_trace()
-                    .map(|st| st.to_vec())
-                    .unwrap_or_else(|| vm.debug_stack_trace());
-                let env = err
-                    .breakpoint_env_json()
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| vm.serialize_environment_for_debug());
-                (err, Some((stack, env)))
+                let context = vm_failure_context(vm, &err);
+                (err, context)
             });
         vm.reset();
         return result;
@@ -5540,21 +5570,26 @@ fn run_hook_on_vm(
     source: &str,
     source_line: usize,
     args: &[Value],
-) -> Result<Value, RuntimeError> {
+) -> Result<Value, (RuntimeError, FailureContext)> {
     use crate::interpreter::builtins::controller::registry;
     use crate::interpreter::builtins::model::crud;
     let hook = registry::hook_function(source, source_line).ok_or_else(|| {
-        RuntimeError::new(
-            "a before_action / after_action hook is one fn(req) { … }",
-            Span::default(),
-        )
+        let message = "a before_action / after_action hook is one fn(req) { … }";
+        (RuntimeError::new(message, Span::default()), None)
     })?;
-    let instance = registry::get_current_controller()
-        .ok_or_else(|| RuntimeError::new("no controller for the hook", Span::default()))?;
+    let instance = registry::get_current_controller().ok_or_else(|| {
+        let message = "no controller for the hook";
+        (RuntimeError::new(message, Span::default()), None)
+    })?;
     crud::clear_durable_commit();
     let args = &args[..args.len().min(hook.params.len())];
     let run = |vm: &mut crate::vm::Vm| {
-        let result = vm.call_method_bound_args(&hook, instance.clone(), args, Span::default());
+        let result = vm
+            .call_method_bound_args(&hook, instance.clone(), args, Span::default())
+            .map_err(|err| {
+                let context = vm_failure_context(vm, &err);
+                (err, context)
+            });
         vm.reset();
         result
     };
@@ -5564,13 +5599,19 @@ fn run_hook_on_vm(
     }
 }
 
+/// Why a `before_action` ends the request: it answered, or it raised.
+enum HookStop {
+    Response(ResponseData),
+    Raised(RuntimeError, FailureContext),
+}
+
 /// Execute before_action hooks for a controller action.
 fn execute_before_actions(
     mut vm: Option<&mut crate::vm::Vm>,
     controller_info: &ControllerInfo,
     action_name: &str,
     req: Value,
-) -> Option<ResponseData> {
+) -> Option<HookStop> {
     for before_action in &controller_info.before_actions {
         // Check if this before_action applies to this action
         if !before_action.actions.is_empty()
@@ -5595,19 +5636,10 @@ fn execute_before_actions(
             Ok(result) => {
                 // Check if the handler returned a response (short-circuit)
                 if let Some(response) = check_for_response(&result) {
-                    return Some(response);
+                    return Some(HookStop::Response(response));
                 }
             }
-            Err(e) => {
-                if let Some(resp) = raised_response(&e) {
-                    return Some(resp);
-                }
-                return Some(ResponseData {
-                    status: 500,
-                    headers: vec![],
-                    body: format!("Before action error: Handler execution error: {}", e).into(),
-                });
-            }
+            Err((e, context)) => return Some(HookStop::Raised(e, context)),
         }
     }
     None
@@ -5681,7 +5713,7 @@ fn execute_after_actions(
                     return updated;
                 }
             }
-            Err(e) => {
+            Err((e, _)) => {
                 eprintln!("After action error: After handler execution error: {}", e);
             }
         }

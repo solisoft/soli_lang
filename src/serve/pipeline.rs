@@ -364,8 +364,16 @@ pub(super) fn forwarded_client_ip(
     if let Some(ip) = named {
         return ip;
     }
-    header_str(headers, "x-forwarded-for")
-        .and_then(|xff| xff.rsplit(',').map(str::trim).find(|s| !s.is_empty()))
+    // Every line of the header, last one first: a proxy may append its entry
+    // as a line of its own, and the first line is then the client's to write.
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .rev()
+        .filter_map(|line| line.to_str().ok())
+        .flat_map(|line| line.rsplit(','))
+        .map(str::trim)
+        .find(|entry| !entry.is_empty())
         .and_then(|ip| ip.parse().ok())
         .unwrap_or(peer_ip)
 }
@@ -796,9 +804,13 @@ pub(super) fn assemble(
                     // RFC 7232 §4.1: 304 MUST include the ETag it validated
                     // against and SHOULD include Cache-Control so the
                     // browser knows the freshness semantics for the next
-                    // reuse.
+                    // reuse. `Set-Cookie` too: it is not about the
+                    // representation, and an action that wrote to the session
+                    // (the whole of it, under the cookie driver) did so
+                    // whether or not the page changed.
                     for (key, value) in &resp_data.headers {
                         if key.eq_ignore_ascii_case("etag")
+                            || key.eq_ignore_ascii_case("set-cookie")
                             || key.eq_ignore_ascii_case("cache-control")
                             || key.eq_ignore_ascii_case("vary")
                         {
@@ -1241,6 +1253,15 @@ mod forwarded_client_ip_tests {
         assert_eq!(client, "203.0.113.9".parse::<std::net::IpAddr>().unwrap());
         assert_eq!(garbage, peer);
         assert_eq!(absent, peer);
+
+        // The proxy appended a line of its own: the first is the client's.
+        let mut two_lines = forwarded("1.1.1.1");
+        two_lines.append(
+            "x-forwarded-for",
+            hyper::header::HeaderValue::from_static("203.0.113.9"),
+        );
+        let client = with_trust_proxy(true, || forwarded_client_ip(peer, &two_lines));
+        assert_eq!(client, std::net::Ipv4Addr::new(203, 0, 113, 9));
     }
 }
 
@@ -1470,8 +1491,8 @@ mod tests {
         assert_eq!(body_of(response).await, "made");
     }
 
-    /// RFC 7232 §4.1: the 304 carries the validators and nothing else — no
-    /// body, and none of the other headers the 200 would have had.
+    /// RFC 7232 §4.1: the 304 carries the validators and the cookies the action
+    /// set, and nothing else — no body, no other header of the 200.
     #[tokio::test]
     async fn a_matching_etag_is_answered_304_with_only_the_validators() {
         let response = assemble(
@@ -1481,6 +1502,8 @@ mod tests {
                     ("ETag", "\"v1\""),
                     ("Cache-Control", "private, no-cache"),
                     ("Vary", "Accept-Encoding"),
+                    ("Set-Cookie", "session=2"),
+                    ("Set-Cookie", "seen=1"),
                     ("Content-Type", "text/html"),
                 ],
                 "<html><body>big</body></html>",
@@ -1502,6 +1525,8 @@ mod tests {
             Some("Accept-Encoding")
         );
         assert!(header_of(&response, "content-type").is_none());
+        let cookies: Vec<_> = response.headers().get_all("set-cookie").iter().collect();
+        assert_eq!(cookies, ["session=2", "seen=1"]);
         assert_eq!(body_of(response).await, "");
     }
 
