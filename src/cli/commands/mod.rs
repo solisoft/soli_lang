@@ -2628,7 +2628,7 @@ pub fn run_remove(name: &str) {
     println!();
 }
 
-pub fn run_install() {
+pub fn run_install(frozen: bool) {
     use solilang::module::{installer, Package};
 
     let toml_path = match Package::find(Path::new(".")) {
@@ -2669,7 +2669,12 @@ pub fn run_install() {
     println!("  \x1b[1mInstalling dependencies...\x1b[0m");
     println!();
 
-    if let Err(e) = installer::install_all(&pkg, &mut lock, &lock_path) {
+    let installed = if frozen {
+        installer::install_frozen(&pkg, &mut lock)
+    } else {
+        installer::install_all(&pkg, &mut lock, &lock_path)
+    };
+    if let Err(e) = installed {
         eprintln!("  \x1b[31mError:\x1b[0m {}", e);
         process::exit(1);
     }

@@ -310,7 +310,7 @@ pub fn run() {
             version,
         } => commands::run_add(name, git, path, tag, branch, rev, version),
         Command::Remove { name } => commands::run_remove(name),
-        Command::Install => commands::run_install(),
+        Command::Install { frozen } => commands::run_install(*frozen),
         Command::Update { name } => commands::run_update(name.as_deref()),
         Command::UpdateDocs { folder } => commands::run_update_docs(folder),
         Command::UpdateKeygen => {

@@ -64,11 +64,34 @@ impl LockFile {
     /// Load a lock file from disk.
     pub fn load(path: &Path) -> Result<Self, String> {
         match fs::read_to_string(path) {
-            Ok(content) => Self::parse(&content),
+            Ok(content) => {
+                let mut lock = Self::parse(&content)?;
+                lock.use_local_cache(&super::installer::cache_dir());
+                Ok(lock)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => {
                 Ok(Self::default())
             }
             Err(e) => Err(format!("Failed to read lock file: {e}")),
+        }
+    }
+
+    /// The path of a cached package is the one of the machine that wrote the
+    /// lock file. When that path is not here, look for the same package in
+    /// `cache`, this machine's: a lock file committed by a colleague then needs
+    /// neither a new download nor a rewrite.
+    fn use_local_cache(&mut self, cache: &Path) {
+        for entry in self.packages.values_mut() {
+            if entry.cache_path.exists() {
+                continue;
+            }
+            let Some(directory) = entry.cache_path.file_name() else {
+                continue;
+            };
+            let here = cache.join(directory);
+            if here.is_dir() {
+                entry.cache_path = here;
+            }
         }
     }
 
@@ -214,17 +237,23 @@ impl LockFile {
         content
     }
 
-    /// Check if a lock entry satisfies the given dependency.
+    /// Check if a lock entry satisfies the given dependency, its files here.
     pub fn is_satisfied(&self, name: &str, dep: &Dependency) -> bool {
+        self.pins(name, dep)
+            && self
+                .packages
+                .get(name)
+                .is_some_and(|entry| entry.cache_path.exists())
+    }
+
+    /// Whether the lock file settles the revision of this dependency: it has an
+    /// entry for the same source and the same tag, branch or version, whether
+    /// or not the files were ever downloaded on this machine.
+    pub fn pins(&self, name: &str, dep: &Dependency) -> bool {
         let entry = match self.packages.get(name) {
             Some(e) => e,
             None => return false,
         };
-
-        // Check that the cache directory exists
-        if !entry.cache_path.exists() {
-            return false;
-        }
 
         match dep {
             Dependency::Git {
@@ -261,6 +290,37 @@ impl LockFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lock_file_from_another_machine_finds_this_machines_cache(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let cache = tempfile::tempdir()?;
+        fs::create_dir(cache.path().join("math-abc123"))?;
+        let mut lock = LockFile::parse(
+            "math|https://github.com/u/math|abc123|/nowhere/.soli/packages/math-abc123|v1\n\
+             text|https://github.com/u/text|def456|/nowhere/.soli/packages/text-def456|v2\n",
+        )?;
+        lock.use_local_cache(cache.path());
+        assert_eq!(
+            lock.packages["math"].cache_path,
+            cache.path().join("math-abc123")
+        );
+        assert_eq!(
+            lock.packages["text"].cache_path,
+            Path::new("/nowhere/.soli/packages/text-def456")
+        );
+        // Not downloaded here, and pinned all the same.
+        let text = |tag: &str| Dependency::Git {
+            url: "https://github.com/u/text".to_string(),
+            tag: Some(tag.to_string()),
+            branch: None,
+            rev: None,
+        };
+        assert!(lock.pins("text", &text("v2")));
+        assert!(!lock.is_satisfied("text", &text("v2")));
+        assert!(!lock.pins("text", &text("v3")));
+        Ok(())
+    }
 
     #[test]
     fn test_lock_file_roundtrip() {

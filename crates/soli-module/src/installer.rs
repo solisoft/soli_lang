@@ -13,7 +13,7 @@ use super::tar_extract;
 use super::tree_hash;
 
 /// Cache directory for downloaded packages (~/.soli/packages/).
-fn cache_dir() -> PathBuf {
+pub(crate) fn cache_dir() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".soli")
@@ -246,6 +246,55 @@ fn verify_cached_entry(name: &str, lock: &mut LockFile) -> Result<(), String> {
     verify_or_record_integrity(name, &resolved_rev, &cache_path, lock, false)
 }
 
+/// Refuse a name or a version that would leave the package cache once joined
+/// to it. A dependency's own `soli.toml` chooses those of its dependencies.
+fn check_segment(what: &str, value: &str) -> Result<(), String> {
+    if super::package::is_safe_package_segment(value) {
+        return Ok(());
+    }
+    Err(format!(
+        "Invalid {what} {value:?}: only letters, digits, `_`, `-`, `.` and `+` are allowed"
+    ))
+}
+
+/// The commit soli.lock settles for `dep`. A tag or a branch can be moved by
+/// whoever controls the repository; the lock file says which commit was
+/// reviewed, on this machine or another.
+fn locked_commit(name: &str, dep: &Dependency, lock: &LockFile) -> Result<Option<String>, String> {
+    if !lock.pins(name, dep) {
+        return Ok(None);
+    }
+    let Some(entry) = lock.packages.get(name) else {
+        return Ok(None);
+    };
+    let commit = &entry.resolved_rev;
+    if commit.len() < 7 || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!(
+            "soli.lock pins '{name}' to {commit:?}, which is not a commit"
+        ));
+    }
+    Ok(Some(commit.clone()))
+}
+
+/// With `--frozen`, what the lock file does not settle stops the install:
+/// `dep` must be pinned, and the content of the pinned revision recorded.
+fn check_frozen(name: &str, dep: &Dependency, lock: &LockFile) -> Result<(), String> {
+    let missing = match lock.packages.get(name) {
+        Some(entry) if lock.pins(name, dep) => {
+            if lock.integrity_for(name, &entry.resolved_rev).is_some() {
+                return Ok(());
+            }
+            "has no content hash for it"
+        }
+        Some(_) => "pins another version of it",
+        None => "does not have it",
+    };
+    Err(format!(
+        "--frozen: '{name}' cannot be installed as locked, soli.lock {missing}. Run \
+         `soli install` and commit soli.lock."
+    ))
+}
+
 /// Install a single git dependency.
 fn install_git_dep(
     name: &str,
@@ -254,7 +303,9 @@ fn install_git_dep(
     branch: &Option<String>,
     rev: &Option<String>,
     lock: &mut LockFile,
+    frozen: bool,
 ) -> Result<(), String> {
+    check_segment("package name", name)?;
     // Check if already satisfied
     let dep = Dependency::Git {
         url: url.to_string(),
@@ -262,6 +313,9 @@ fn install_git_dep(
         branch: branch.clone(),
         rev: rev.clone(),
     };
+    if frozen {
+        check_frozen(name, &dep, lock)?;
+    }
     if lock.is_satisfied(name, &dep) {
         verify_cached_entry(name, lock)?;
         println!("  {} (cached)", name);
@@ -283,10 +337,14 @@ fn install_git_dep(
 
     let ref_spec = tag.as_ref().or(branch.as_ref()).cloned();
 
-    println!("  {} (resolving {}...)", name, git_ref);
-
-    // Resolve to full SHA
-    let sha = resolve_ref(&host, &git_ref)?;
+    // The locked commit, else what the ref names today, as a full SHA.
+    let sha = match locked_commit(name, &dep, lock)? {
+        Some(commit) => commit,
+        None => {
+            println!("  {} (resolving {}...)", name, git_ref);
+            resolve_ref(&host, &git_ref)?
+        }
+    };
     let short_sha = &sha[..12.min(sha.len())];
 
     // Check if we already have this exact SHA cached
@@ -332,7 +390,9 @@ fn install_git_dep(
                 rev: sub_rev,
             } = sub_dep
             {
-                install_git_dep(sub_name, sub_url, sub_tag, sub_branch, sub_rev, lock)?;
+                install_git_dep(
+                    sub_name, sub_url, sub_tag, sub_branch, sub_rev, lock, frozen,
+                )?;
             }
         }
     }
@@ -341,10 +401,20 @@ fn install_git_dep(
 }
 
 /// Install a single version-based dependency from the registry.
-fn install_version_dep(name: &str, version: &str, lock: &mut LockFile) -> Result<(), String> {
+fn install_version_dep(
+    name: &str,
+    version: &str,
+    lock: &mut LockFile,
+    frozen: bool,
+) -> Result<(), String> {
     use super::registry;
 
+    check_segment("package name", name)?;
+    check_segment("version", version)?;
     let dep = Dependency::Version(version.to_string());
+    if frozen {
+        check_frozen(name, &dep, lock)?;
+    }
     if lock.is_satisfied(name, &dep) {
         verify_cached_entry(name, lock)?;
         println!("  {} (cached)", name);
@@ -397,10 +467,12 @@ fn install_version_dep(name: &str, version: &str, lock: &mut LockFile) -> Result
                     branch: sub_branch,
                     rev: sub_rev,
                 } => {
-                    install_git_dep(sub_name, sub_url, sub_tag, sub_branch, sub_rev, lock)?;
+                    install_git_dep(
+                        sub_name, sub_url, sub_tag, sub_branch, sub_rev, lock, frozen,
+                    )?;
                 }
                 Dependency::Version(sub_ver) => {
-                    install_version_dep(sub_name, sub_ver, lock)?;
+                    install_version_dep(sub_name, sub_ver, lock, frozen)?;
                 }
                 _ => {}
             }
@@ -412,6 +484,20 @@ fn install_version_dep(name: &str, version: &str, lock: &mut LockFile) -> Result
 
 /// Install all dependencies from a package, writing the lock file.
 pub fn install_all(pkg: &Package, lock: &mut LockFile, lock_path: &Path) -> Result<(), String> {
+    if install_dependencies(pkg, lock, false)? {
+        lock.save(lock_path)?;
+    }
+    Ok(())
+}
+
+/// Install exactly what the lock file says, or fail: `soli install --frozen`.
+/// The lock file is not written.
+pub fn install_frozen(pkg: &Package, lock: &mut LockFile) -> Result<(), String> {
+    install_dependencies(pkg, lock, true).map(|_| ())
+}
+
+/// Whether there was anything to install.
+fn install_dependencies(pkg: &Package, lock: &mut LockFile, frozen: bool) -> Result<bool, String> {
     let mut any_installed = false;
 
     for (name, dep) in &pkg.dependencies {
@@ -422,24 +508,20 @@ pub fn install_all(pkg: &Package, lock: &mut LockFile, lock_path: &Path) -> Resu
                 branch,
                 rev,
             } => {
-                install_git_dep(name, url, tag, branch, rev, lock)?;
+                install_git_dep(name, url, tag, branch, rev, lock, frozen)?;
                 any_installed = true;
             }
             Dependency::Path(_) => {
                 // Path dependencies don't need installation
             }
             Dependency::Version(ver) => {
-                install_version_dep(name, ver, lock)?;
+                install_version_dep(name, ver, lock, frozen)?;
                 any_installed = true;
             }
         }
     }
 
-    if any_installed {
-        lock.save(lock_path)?;
-    }
-
-    Ok(())
+    Ok(any_installed)
 }
 
 /// Update a specific package (re-resolve, ignoring lock).
@@ -463,7 +545,7 @@ pub fn update_package(
         } => {
             // Remove existing lock entry to force re-resolve
             lock.packages.remove(name);
-            install_git_dep(name, url, tag, branch, rev, lock)?;
+            install_git_dep(name, url, tag, branch, rev, lock, false)?;
             lock.save(lock_path)?;
         }
         Dependency::Path(_) => {
@@ -471,7 +553,7 @@ pub fn update_package(
         }
         Dependency::Version(ver) => {
             lock.packages.remove(name);
-            install_version_dep(name, ver, lock)?;
+            install_version_dep(name, ver, lock, false)?;
             lock.save(lock_path)?;
         }
     }
@@ -533,6 +615,87 @@ pub fn installed_summary(lock: &LockFile) -> Vec<(String, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tagged(tag: &str) -> Dependency {
+        Dependency::Git {
+            url: "https://github.com/user/math".to_string(),
+            tag: Some(tag.to_string()),
+            branch: None,
+            rev: None,
+        }
+    }
+
+    /// A lock file written on another machine: its cache path is not here.
+    fn foreign_lock(rev: &str) -> LockFile {
+        let mut lock = LockFile::default();
+        lock.packages.insert(
+            "math".to_string(),
+            LockEntry {
+                name: "math".to_string(),
+                url: "https://github.com/user/math".to_string(),
+                resolved_rev: rev.to_string(),
+                cache_path: PathBuf::from("/nowhere/.soli/packages/math-0123456789ab"),
+                ref_spec: Some("v1".to_string()),
+            },
+        );
+        lock
+    }
+
+    const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn a_tag_locked_on_another_machine_keeps_its_commit() {
+        let lock = foreign_lock(COMMIT);
+        assert_eq!(
+            locked_commit("math", &tagged("v1"), &lock),
+            Ok(Some(COMMIT.to_string()))
+        );
+        // Another tag than the locked one is resolved again.
+        assert_eq!(locked_commit("math", &tagged("v2"), &lock), Ok(None));
+        // The revision becomes part of a path and of a URL.
+        assert!(locked_commit("math", &tagged("v1"), &foreign_lock("../../x")).is_err());
+    }
+
+    #[test]
+    fn frozen_refuses_what_the_lock_file_does_not_settle() {
+        let mut lock = foreign_lock(COMMIT);
+        let refusal = |lock: &LockFile, tag: &str| {
+            check_frozen("math", &tagged(tag), lock)
+                .err()
+                .unwrap_or_default()
+        };
+        assert!(refusal(&lock, "v1").contains("no content hash"));
+        assert!(refusal(&lock, "v2").contains("another version"));
+        assert!(refusal(&LockFile::default(), "v1").contains("does not have it"));
+        lock.set_integrity("math", COMMIT, "sha256-00");
+        assert_eq!(check_frozen("math", &tagged("v1"), &lock), Ok(()));
+    }
+
+    #[test]
+    fn a_name_or_a_version_cannot_leave_the_cache() {
+        let mut lock = LockFile::default();
+        for bad in ["../evil", "a/b", "..", "", ".hidden", "a\\b", "a?b", "-rf"] {
+            for result in [
+                install_git_dep(
+                    bad,
+                    "https://github.com/user/math",
+                    &None,
+                    &None,
+                    &None,
+                    &mut lock,
+                    false,
+                ),
+                install_version_dep(bad, "1.0.0", &mut lock, false),
+                install_version_dep("math", bad, &mut lock, false),
+            ] {
+                let error = result.err().unwrap_or_default();
+                assert!(error.starts_with("Invalid "), "{bad:?}: {error}");
+            }
+        }
+        for good in ["math", "soli-math_2", "1.0.0-rc1+build", "Maths.é"] {
+            assert_eq!(check_segment("package name", good), Ok(()));
+        }
+    }
 
     #[test]
     fn test_parse_github_url() {
