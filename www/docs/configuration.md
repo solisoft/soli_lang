@@ -508,6 +508,13 @@ These knobs control how the request edge handles untrusted input. See the
 | `SOLI_WS_ENQUEUE_TIMEOUT_SECS` | How long a WebSocket frame waits for room in the realtime worker queue before the socket is closed with 1013. | `5` |
 | `SOLI_IMAP_MAX_LITERAL_BYTES` | Maximum IMAP literal (`{N}`) accepted from a server. The size is server-supplied and allocated up front. | `33554432` (32 MiB) |
 | `SOLI_POP3_MAX_RESPONSE_BYTES` | Maximum size of a dot-terminated POP3 multiline response, which has no declared length. | `33554432` (32 MiB) |
+| `SOLI_IMAP_MAX_RESPONSE_BYTES` | Most one IMAP command's whole reply may add up to, message bodies included (`fetch_all()` is one command). A byte of response text counts for 8 and a line for 128 more, for the values they become; message bytes count for 1. Past it the call raises and the connection is closed. | `536870912` (512 MiB), or twice `SOLI_IMAP_MAX_LITERAL_BYTES` when that is more |
+| `SOLI_MAIL_COMMAND_TIMEOUT` | Longest a `Pop3` / `Imap` command and its whole reply may take, in seconds. A silence of 30 seconds ends it whatever this says. | `600` |
+| `SOLI_LLM_TIMEOUT_SECS` | Longest wait for the `SOLI_LLM_URL` endpoint, in seconds: for the whole answer of `llm_generate` and `rag`, for the next bytes of `out.llm_stream`. `0` is the default. | `600` |
+| `SOLI_SPREADSHEET_MAX_BYTES` | Largest workbook file `Spreadsheet.excel` and `excel_sheets` open. See [Spreadsheet](/docs/builtins/spreadsheet#section-untrusted). | `52428800` (50 MiB) |
+| `SOLI_SPREADSHEET_MAX_INFLATED_BYTES` | Most the parts of one workbook may declare once inflated. | `536870912` (512 MiB) |
+| `SOLI_SPREADSHEET_MAX_CELLS` | Most cells one `excel` / `excel_sheets` call builds: rows times columns, blank cells included, over every sheet it reads. | `10000000` |
+| `SOLI_PDF_MAX_INFLATED_BYTES` | Most the compressed streams of one PDF given to `PDF.*` may inflate to: its object streams while it is opened, then the attachments read out of it. | `268435456` (256 MiB) |
 
 ## Database
 
