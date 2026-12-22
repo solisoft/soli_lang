@@ -13,12 +13,15 @@ fn trace(doc: Value, args: &[&str], code: i32) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
+    // A bad flag or baseline is refused before stdin is read.
+    if let Err(error) = child
         .stdin
         .take()
         .unwrap()
         .write_all(doc.to_string().as_bytes())
-        .unwrap();
+    {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
     let result = child.wait_with_output().unwrap();
     assert_eq!(result.status.code(), Some(code), "{result:?}");
     let text = String::from_utf8(result.stdout).unwrap();

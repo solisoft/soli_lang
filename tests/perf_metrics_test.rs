@@ -18,12 +18,10 @@ fn input(text: &str, args: &[&str], success: bool) -> String {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(text.as_bytes())
-        .unwrap();
+    // A bad flag or baseline is refused before stdin is read.
+    if let Err(error) = child.stdin.take().unwrap().write_all(text.as_bytes()) {
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
     let result = child.wait_with_output().unwrap();
     let output = format!(
         "{}{}",
