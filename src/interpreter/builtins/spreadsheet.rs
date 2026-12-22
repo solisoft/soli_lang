@@ -16,12 +16,12 @@ use std::fs::File;
 use std::io::BufReader;
 use std::rc::Rc;
 
-use calamine::{Reader, Xlsx};
+use calamine::{Data, DataRef, Reader, Xlsx, XlsxError};
 use csv::ReaderBuilder;
 use std::io::Write;
 
 use crate::interpreter::environment::Environment;
-use crate::interpreter::value::{Class, HashPairs, NativeFunction, Value};
+use crate::interpreter::value::{Class, HashKey, HashPairs, NativeFunction, SoliStr, Value};
 
 fn parse_csv_content(content: &str) -> Result<Value, String> {
     read_csv(content.as_bytes(), "Spreadsheet.csv")
@@ -119,15 +119,27 @@ fn parse_excel_file(path: &str, sheet: Option<&str>) -> Result<Value, String> {
             .cloned()
             .ok_or_else(|| "Spreadsheet.excel() file has no sheets".to_string())?,
     };
-    read_sheet(&mut workbook, &sheet_name, "Spreadsheet.excel")
+    let mut cells_left = max_workbook_cells();
+    read_sheet(
+        &mut workbook,
+        &sheet_name,
+        "Spreadsheet.excel",
+        &mut cells_left,
+    )
 }
 
 /// Every sheet of the workbook, in workbook order: name => rows.
 fn parse_excel_sheets(path: &str) -> Result<Value, String> {
     let mut workbook = open_xlsx(path, "Spreadsheet.excel_sheets")?;
     let mut sheets = HashPairs::default();
+    let mut cells_left = max_workbook_cells();
     for name in workbook.sheet_names() {
-        let rows = read_sheet(&mut workbook, &name, "Spreadsheet.excel_sheets")?;
+        let rows = read_sheet(
+            &mut workbook,
+            &name,
+            "Spreadsheet.excel_sheets",
+            &mut cells_left,
+        )?;
         sheets.insert(
             crate::interpreter::value::HashKey::String(name.into()),
             rows,
@@ -160,6 +172,8 @@ fn open_xlsx(path: &str, op: &str) -> Result<Xlsx<BufReader<File>>, String> {
 
 /// Default cap on a workbook file read by `Spreadsheet.excel*`: 50 MiB.
 const DEFAULT_MAX_WORKBOOK_BYTES: u64 = 50 * 1024 * 1024;
+/// Default cap on the cells one call builds: ten million.
+const DEFAULT_MAX_WORKBOOK_CELLS: u64 = 10_000_000;
 /// Default cap on the inflated size of a workbook's parts: 512 MiB.
 const DEFAULT_MAX_INFLATED_WORKBOOK_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -182,6 +196,12 @@ fn max_inflated_workbook_bytes() -> u64 {
         "SOLI_SPREADSHEET_MAX_INFLATED_BYTES",
         DEFAULT_MAX_INFLATED_WORKBOOK_BYTES,
     )
+}
+
+/// `SOLI_SPREADSHEET_MAX_CELLS`, default ten million: rows times columns, blank
+/// cells included, over every sheet the call reads.
+fn max_workbook_cells() -> u64 {
+    env_bytes("SOLI_SPREADSHEET_MAX_CELLS", DEFAULT_MAX_WORKBOOK_CELLS)
 }
 
 /// Refuse a workbook larger than the caps before it is parsed, then rewind.
@@ -233,52 +253,139 @@ fn guard_parser<T>(op: &str, parse: impl FnOnce() -> Result<T, String>) -> Resul
     })
 }
 
-/// One sheet as an array of hashes keyed by its first row.
+/// A cell with something in it, `(row, column)` first.
+type FilledCell<'a> = ((u32, u32), DataRef<'a>);
+
+/// The filled cells of a sheet, in reading order; `None` when there are more
+/// than `limit`. A sheet that is no worksheet (a chart) has none.
+fn filled_cells<'a>(
+    workbook: &'a mut Xlsx<BufReader<File>>,
+    sheet_name: &str,
+    limit: u64,
+) -> Result<Option<Vec<FilledCell<'a>>>, XlsxError> {
+    let mut reader = match workbook.worksheet_cells_reader(sheet_name) {
+        Ok(reader) => reader,
+        Err(XlsxError::NotAWorksheet(_)) => return Ok(Some(Vec::new())),
+        Err(e) => return Err(e),
+    };
+    let mut cells = Vec::new();
+    while let Some(cell) = reader.next_cell()? {
+        if matches!(cell.get_value(), DataRef::Empty) {
+            continue;
+        }
+        if cells.len() as u64 == limit {
+            return Ok(None);
+        }
+        cells.push((cell.get_position(), cell.get_value().clone()));
+    }
+    // Files are free to list cells in any order. Stable: of two cells at one
+    // place, the one listed last wins.
+    cells.sort_by_key(|(position, _)| *position);
+    Ok(Some(cells))
+}
+
+/// One sheet as an array of hashes keyed by its first row, taking its cells
+/// from `cells_left`.
+///
+/// Read cell by cell. calamine's own `worksheet_range` allocates the rectangle
+/// between the first and the last filled cell before anything can look at it,
+/// and two cells are enough to make that the 17 billion of a full sheet.
 fn read_sheet(
     workbook: &mut Xlsx<BufReader<File>>,
     sheet_name: &str,
     caller: &str,
+    cells_left: &mut u64,
 ) -> Result<Value, String> {
-    let range = guard_parser(caller, || {
-        workbook
-            .worksheet_range(sheet_name)
+    let too_large = || {
+        format!(
+            "{caller}() sheet \"{sheet_name}\" takes the workbook over the {} cell limit, \
+             blank cells included (SOLI_SPREADSHEET_MAX_CELLS)",
+            max_workbook_cells()
+        )
+    };
+    let limit = *cells_left;
+    let cells = guard_parser(caller, || {
+        filled_cells(workbook, sheet_name, limit)
             .map_err(|e| format!("{}() error reading sheet: {}", caller, e))
-    })?;
+    })?
+    .ok_or_else(too_large)?;
 
-    let mut rows: Vec<Value> = Vec::new();
-    let mut headers: Vec<String> = Vec::new();
+    let (Some(((first_row, _), _)), Some(((last_row, _), _))) = (cells.first(), cells.last())
+    else {
+        return Ok(Value::Array(Rc::new(RefCell::new(Vec::new()))));
+    };
+    let (first_row, last_row) = (*first_row, *last_row);
+    let columns = cells.iter().map(|((_, column), _)| *column);
+    let (first_column, last_column) = columns.fold((u32::MAX, 0), |(low, high), column| {
+        (low.min(column), high.max(column))
+    });
+    let width = u64::from(last_column - first_column) + 1;
+    let height = u64::from(last_row - first_row) + 1;
+    *cells_left = width
+        .checked_mul(height)
+        .and_then(|size| cells_left.checked_sub(size))
+        .ok_or_else(too_large)?;
 
-    for (row_idx, row) in range.rows().enumerate() {
-        if row_idx == 0 {
-            headers = row.iter().map(|c| c.to_string()).collect();
-            validate_headers(&headers, caller)?;
-            continue;
+    let mut texts = SharedTexts::default();
+    let mut cells = cells.into_iter().peekable();
+    // The next row, as wide as the sheet.
+    let mut read_row = |row: u32| -> Vec<DataRef<'_>> {
+        let mut line = vec![DataRef::Empty; width as usize];
+        while let Some(((_, column), cell)) = cells.next_if(|((at, _), _)| *at == row) {
+            line[(column - first_column) as usize] = cell;
         }
+        line
+    };
 
-        let hash_pairs = headers
+    let headers: Vec<String> = read_row(first_row)
+        .into_iter()
+        .map(|cell| Data::from(cell).to_string())
+        .collect();
+    validate_headers(&headers, caller)?;
+    let keys: Vec<HashKey> = headers
+        .into_iter()
+        .map(|header| HashKey::String(header.into()))
+        .collect();
+
+    let mut rows: Vec<Value> = Vec::with_capacity((last_row - first_row) as usize);
+    for row in first_row..last_row {
+        let pairs = keys
             .iter()
-            .zip(row.iter())
-            .map(|(k, v)| {
-                let key = crate::interpreter::value::HashKey::String(k.clone().into());
-                let value = match v {
-                    calamine::Data::Empty => Value::Null,
-                    calamine::Data::String(s) => Value::String(s.clone().into()),
-                    calamine::Data::Float(f) => Value::Float(*f),
-                    calamine::Data::Int(i) => Value::Int(*i),
-                    calamine::Data::Bool(b) => Value::Bool(*b),
-                    calamine::Data::DateTime(dt) => Value::String(dt.to_string().into()),
-                    calamine::Data::Error(e) => Value::String(format!("<error: {:?}>", e).into()),
-                    calamine::Data::DateTimeIso(s) => Value::String(s.clone().into()),
-                    calamine::Data::DurationIso(s) => Value::String(s.clone().into()),
-                };
-                (key, value)
-            })
+            .cloned()
+            .zip(read_row(row + 1).into_iter().map(|cell| texts.value(cell)))
             .collect::<HashPairs>();
-
-        rows.push(Value::Hash(Rc::new(RefCell::new(hash_pairs))));
+        rows.push(Value::Hash(Rc::new(RefCell::new(pairs))));
     }
-
     Ok(Value::Array(Rc::new(RefCell::new(rows))))
+}
+
+/// The texts of a workbook's shared table already made into Soli strings, by
+/// the place of the text. A long one is stored once in the file however many
+/// cells show it; a copy for each cell made gigabytes of a small upload.
+#[derive(Default)]
+struct SharedTexts(HashMap<*const u8, SoliStr>);
+
+impl SharedTexts {
+    fn value(&mut self, cell: DataRef<'_>) -> Value {
+        match cell {
+            DataRef::Empty => Value::Null,
+            DataRef::SharedString("") => Value::String(SoliStr::new()),
+            DataRef::SharedString(text) => Value::String(
+                self.0
+                    .entry(text.as_ptr())
+                    .or_insert_with(|| text.into())
+                    .clone(),
+            ),
+            DataRef::String(s) | DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => {
+                Value::String(s.into())
+            }
+            DataRef::Float(f) => Value::Float(f),
+            DataRef::Int(i) => Value::Int(i),
+            DataRef::Bool(b) => Value::Bool(b),
+            DataRef::DateTime(dt) => Value::String(dt.to_string().into()),
+            DataRef::Error(e) => Value::String(format!("<error: {:?}>", e).into()),
+        }
+    }
 }
 
 fn value_to_string(value: &Value) -> String {
@@ -1031,10 +1138,99 @@ pub fn register_spreadsheet_builtins(env: &mut Environment) {
 mod tests {
     use super::*;
     use crate::interpreter::value::hash_from_pairs;
-    use calamine::{Data, Reader};
 
     fn row(pairs: &[(&str, Value)]) -> Value {
         hash_from_pairs(pairs.iter().map(|(k, v)| (k.to_string(), v.clone())))
+    }
+
+    /// A workbook of one sheet, its rows given as XML, read with a budget of
+    /// `cells`. Its shared table holds one text, `shared`.
+    fn read_rows(name: &str, rows: &str, cells: u64) -> Result<Value, String> {
+        let text = |e: &dyn std::fmt::Display| e.to_string();
+        let path = std::env::temp_dir().join(format!("soli_{}_{name}.xlsx", std::process::id()));
+        let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let relations = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let package = "http://schemas.openxmlformats.org/package/2006/relationships";
+        let mut archive = zip::ZipWriter::new(File::create(&path).map_err(|e| text(&e))?);
+        for (part, content) in [
+            (
+                "_rels/.rels",
+                format!(
+                    r#"<Relationships xmlns="{package}"><Relationship Id="rId1" Type="{relations}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+                ),
+            ),
+            (
+                "xl/workbook.xml",
+                format!(
+                    r#"<workbook xmlns="{main}" xmlns:r="{relations}"><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+                ),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                format!(
+                    r#"<Relationships xmlns="{package}"><Relationship Id="rId1" Type="{relations}/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#
+                ),
+            ),
+            (
+                "xl/sharedStrings.xml",
+                format!(r#"<sst xmlns="{main}"><si><t>shared text, long enough</t></si></sst>"#),
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                format!(r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData></worksheet>"#),
+            ),
+        ] {
+            archive
+                .start_file(part, zip::write::SimpleFileOptions::default())
+                .map_err(|e| text(&e))?;
+            archive
+                .write_all(content.as_bytes())
+                .map_err(|e| text(&e))?;
+        }
+        archive.finish().map_err(|e| text(&e))?;
+        let read = open_xlsx(&path.display().to_string(), "excel")
+            .and_then(|mut workbook| read_sheet(&mut workbook, "S", "excel", &mut { cells }));
+        std::fs::remove_file(&path).map_err(|e| text(&e))?;
+        read
+    }
+
+    /// Two cells at the corners of a sheet: 17 billion cells if the rectangle
+    /// between them is allocated, which ended the process.
+    #[test]
+    fn a_sheet_of_two_far_cells_is_refused_before_it_is_laid_out() {
+        let corners = r#"<row r="1"><c r="A1"><v>1</v></c></row>
+            <row r="1048576"><c r="XFD1048576"><v>1</v></c></row>"#;
+        let error = read_rows("corners", corners, DEFAULT_MAX_WORKBOOK_CELLS).unwrap_err();
+        assert!(error.contains("SOLI_SPREADSHEET_MAX_CELLS"), "{error}");
+        // One place listed over and over is a small sheet and a long list.
+        let again = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#.repeat(50);
+        let error = read_rows("again", &again, 20).unwrap_err();
+        assert!(error.contains("SOLI_SPREADSHEET_MAX_CELLS"), "{error}");
+    }
+
+    /// Rows and cells out of order, a gap of a row and of a column, a text of
+    /// the shared table, a place listed twice; first column B, first row 2.
+    #[test]
+    fn a_sheet_is_read_from_its_first_filled_cell() -> Result<(), String> {
+        let rows = r#"
+            <row r="5"><c r="C5" t="s"><v>0</v></c><c r="B5" t="b"><v>1</v></c></row>
+            <row r="2"><c r="B2" t="inlineStr"><is><t>a</t></is></c><c r="C2" t="inlineStr"><is><t>b</t></is></c><c r="D2" t="inlineStr"><is><t>c</t></is></c></row>
+            <row r="3"><c r="B3"><v>1</v></c><c r="B3"><v>2.5</v></c><c r="C3" t="s"><v>0</v></c></row>"#;
+        let shared = || Value::String("shared text, long enough".into());
+        let nil = || Value::Null;
+        let expected = Value::Array(Rc::new(RefCell::new(vec![
+            row(&[("a", Value::Float(2.5)), ("b", shared()), ("c", nil())]),
+            row(&[("a", nil()), ("b", nil()), ("c", nil())]),
+            row(&[("a", Value::Bool(true)), ("b", shared()), ("c", nil())]),
+        ])));
+        // Four rows of three: twelve cells, and no fewer.
+        assert_eq!(read_rows("order", rows, 12)?, expected);
+        assert!(read_rows("order", rows, 11).is_err());
+        assert_eq!(
+            read_rows("empty", "", 1)?,
+            Value::Array(Rc::new(RefCell::new(Vec::new())))
+        );
+        Ok(())
     }
 
     #[test]

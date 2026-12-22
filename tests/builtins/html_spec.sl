@@ -32,6 +32,8 @@ describe("html_unescape") do
 
   test("unescapes one level only") do
     assert_eq(html_unescape("&amp;amp;"), "&amp;")
+    assert_eq(html_unescape("&amp;lt;script&amp;gt;"), "&lt;script&gt;")
+    assert_eq(html_unescape("&amp;#39;&amp;nbsp;"), "&#39;&nbsp;")
   end
 
   test("round-trips html_escape") do

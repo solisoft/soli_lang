@@ -655,6 +655,7 @@ Unescapes HTML entities.
 **Example:**
 ```soli
 html_unescape("&lt;p&gt;")  # "<p>"
+html_unescape("&amp;lt;")   # "&lt;" (one level)
 ```
 
 #### qr_svg(text, size?)
@@ -888,7 +889,10 @@ this class-based API.
 > app that also handles webhooks turns into an SSRF pivot. Naming the port
 > matters: `127.0.0.1:9090` reaches the admin API without also exposing the
 > database on `127.0.0.1:6745`. Matching is on the literal host in the URL, never
-> on a resolved address, so a DNS answer cannot decide what is reachable.
+> on a resolved address, so a DNS answer cannot decide what is reachable. The
+> host may be a name (`billing.internal:8080`): the request then connects to
+> whatever address that name resolves to, private ones included, so list only
+> names whose DNS you control.
 
 **Connections are pooled and reused** across calls, per host, for 15 seconds of
 idle time — a second request to an API you just called skips the TCP and TLS
@@ -1120,7 +1124,9 @@ form part:
 - a Hash is a file part, with exactly one of `"path"` (read from disk; the
   filename defaults to its basename), `"bytes"` (a byte Array) or `"content"`
   (a String), plus optional `"filename"` and `"content_type"` (default
-  `application/octet-stream`).
+  `application/octet-stream`). A `"path"` follows the rules of `File.read`:
+  under `soli serve` and in jobs it resolves under the app root, one that
+  escapes it raises, and a symlink is not followed; a script reads any path.
 
 ```soli
 HTTP.post("https://api.example.com/upload", {
@@ -1511,7 +1517,9 @@ Performs multiple custom requests in parallel.
 
 **Parameters:**
 - `requests` (Array) - Array of request hashes with `method`, `url`, optional
-  `headers`, optional `body`, an optional per-request `timeout` (Int|Float
+  `headers`, optional `body` (both by the rules of `HTTP.request`, no
+  `Content-Type` being implied; put `"multipart": true` in the request hash for
+  a form), an optional per-request `timeout` (Int|Float
   seconds), an optional per-request `follow_redirects` (Bool, see
   `HTTP.get`) and an optional per-request `response` (see
   [Response bodies](#response-bodies-text-bytes-base64-charset))
@@ -1717,6 +1725,14 @@ mail = Pop3.new("127.0.0.1", "user", "pass", { "port": 110, "tls": false })
 `fetch_all()` is capped at 200 messages by default; raise it with the
 `SOLI_POP3_MAX_MESSAGES` environment variable.
 
+A server is not trusted: a reply that is too large (`SOLI_POP3_MAX_RESPONSE_BYTES`,
+32 MiB) or takes too long
+(`SOLI_MAIL_COMMAND_TIMEOUT`, 600 seconds) raises, and so does a connection
+that breaks. Either way the connection is closed, since what is left of that
+reply would be taken for the next one: later calls raise `Pop3 connection is
+closed`, and you connect again with `Pop3.new`. A refusal the server sent whole
+(`-ERR`) leaves the connection open.
+
 ### Message hash shape
 
 ```soli
@@ -1833,6 +1849,14 @@ A refusal comes back as `IMAP authentication failed: XOAUTH2 refused (NO): ...`.
 default; raise it with the `SOLI_IMAP_MAX_MESSAGES` environment variable.
 `fetch`/`fetch_uid` use `BODY.PEEK[]`, so reading a message does **not** mark it
 `\Seen` — call `mark_seen()` explicitly if you want that.
+
+A server is not trusted: a reply that is too large (`SOLI_IMAP_MAX_RESPONSE_BYTES`,
+512 MiB; one message, `SOLI_IMAP_MAX_LITERAL_BYTES`, 32 MiB) or takes too long
+(`SOLI_MAIL_COMMAND_TIMEOUT`, 600 seconds) raises, and so does a connection
+that breaks. Either way the connection is closed, since what is left of that
+reply would be taken for the next one: later calls raise `Imap connection is
+closed`, and you connect again with `Imap.new`. A refusal the server sent whole
+(`NO`, `BAD`) leaves the connection open.
 
 ### Listing without downloading
 
@@ -2069,7 +2093,9 @@ Chat completion via an OpenAI-compatible `chat/completions` endpoint.
 `https://api.openai.com/v1/chat/completions`), `SOLI_LLM_API_KEY` (optional —
 omitted from the request when unset, for keyless local servers), `SOLI_LLM_MODEL`
 (default `gpt-4o-mini`), `SOLI_LLM_TEMPERATURE` and `SOLI_LLM_MAX_TOKENS`
-(optional — only sent when set). Raises if the call fails.
+(optional — only sent when set), `SOLI_LLM_TIMEOUT_SECS` (default `600`: how
+long to wait for the answer, or between two chunks of a streamed one). Raises if
+the call fails or times out.
 
 **Example:**
 ```soli
@@ -7911,7 +7937,11 @@ test runner install no jail, as for `File`.
 A workbook a user uploaded is untrusted input. Before parsing one,
 `excel` and `excel_sheets` refuse a file over `SOLI_SPREADSHEET_MAX_BYTES`
 (default 50 MiB) and one whose parts declare more than
-`SOLI_SPREADSHEET_MAX_INFLATED_BYTES` once inflated (default 512 MiB); a file
+`SOLI_SPREADSHEET_MAX_INFLATED_BYTES` once inflated (default 512 MiB). They
+also refuse to build more than `SOLI_SPREADSHEET_MAX_CELLS` cells (default ten
+million) in one call: rows times columns from the first to the last filled cell,
+blank ones included, over every sheet read — a file of a few kilobytes with one
+cell at each corner of the sheet describes 17 billion. A file
 the parser cannot read — or panics on — raises an error of that call. The
 reader is calamine 0.38, which fixes RUSTSEC-2026-0436 (a panic and an
 unbounded allocation in the OLE2 parser every `.xlsx` goes through). These

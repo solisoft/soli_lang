@@ -286,6 +286,8 @@ pub mod pdf;
 #[cfg(feature = "pdf")]
 pub mod pdf_markdown;
 pub use soli_stdlib::permit;
+#[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
+mod mail_wire;
 pub mod policy;
 #[cfg(all(feature = "mail", not(target_arch = "wasm32")))]
 pub mod pop3;
