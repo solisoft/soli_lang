@@ -271,8 +271,19 @@ mod tests {
         Ok(())
     }
 
+    /// On a worker's stack: the 2 MiB libtest gives a test, which no Soli code
+    /// runs on, ends before the frame limit in a debug build on Windows.
     #[test]
     fn recursion_through_other_vms_is_an_error() -> Result<(), String> {
+        std::thread::Builder::new()
+            .stack_size(crate::serve::server_constants::worker_stack_bytes())
+            .spawn(recurse_through_other_vms)
+            .map_err(|e| e.to_string())?
+            .join()
+            .map_err(|_| "the thread panicked".to_string())?
+    }
+
+    fn recurse_through_other_vms() -> Result<(), String> {
         let result = run(r##"
             result = nil
             try
