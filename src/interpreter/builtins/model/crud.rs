@@ -723,7 +723,8 @@ pub(super) fn hydrate_documents(class: &Rc<Class>, rows: Vec<serde_json::Value>)
 
 struct RowLoader {
     class: Rc<Class>,
-    encrypted: Vec<String>,
+    /// Each with what its values are sealed for.
+    encrypted: Vec<(String, String)>,
     types: Option<super::attributes::AttributeTypes>,
     enums: Vec<(String, Rc<Class>)>,
     values: Vec<(String, String)>,
@@ -759,10 +760,10 @@ impl RowLoader {
         // Decrypt declared `encrypts` fields. Best-effort: a value that isn't valid
         // ciphertext (e.g. legacy plaintext written before `encrypts` was added) is
         // left untouched rather than erroring the whole read.
-        for field in &self.encrypted {
+        for (field, bound_to) in &self.encrypted {
             if let Some(Value::String(ciphertext)) = instance.get(field) {
                 if let Ok(plaintext) =
-                    crate::interpreter::builtins::crypto::decrypt_field(&ciphertext)
+                    crate::interpreter::builtins::crypto::decrypt_field(&ciphertext, bound_to)
                 {
                     instance.set(field.as_str(), Value::String(plaintext.into()));
                 }

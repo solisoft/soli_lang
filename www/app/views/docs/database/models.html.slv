@@ -1517,16 +1517,31 @@ end</code></pre>
     </div>
 
     <div class="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 mb-12">
-        <p class="text-sm text-amber-200"><strong>Encrypted columns can't be queried by value.</strong> AES-GCM uses a random nonce, so the same plaintext encrypts differently each time &mdash; <code>where("ssn = @s", ...)</code> will never match. Encrypt only fields you store and read, not ones you filter on. Legacy plaintext written before <code>encrypts</code> was added is returned as-is; <code>update_all</code> encrypts as <code>save</code> does. A write that does not go through a model (<code>db.query</code>, <code>@sdbql{}</code>, a transaction handle&rsquo;s <code>tx.create</code>) is not encrypted: use <code>Crypto.encrypt</code> there. The same <code>Crypto.encrypt</code> / <code>Crypto.decrypt</code> builtins are available standalone. On a column-aware model, each <code>encrypts</code> field must be a string/text column; boot fails if it is missing or not text. Files take <code>"encrypted": true</code> on <code>uploader</code> / <code>has_*_attached</code> instead &mdash; see <a href="#encrypted-attachments" class="text-amber-300 underline">Encrypted attachments</a>.</p>
+        <p class="text-sm text-amber-200"><strong>Encrypted columns can't be queried by value.</strong> AES-GCM uses a random nonce, so the same plaintext encrypts differently each time &mdash; <code>where("ssn = @s", ...)</code> will never match. Encrypt only fields you store and read, not ones you filter on. Legacy plaintext written before <code>encrypts</code> was added is returned as-is; <code>update_all</code> encrypts as <code>save</code> does. A write that does not go through a model (<code>db.query</code>, <code>@sdbql{}</code>, a transaction handle&rsquo;s <code>tx.create</code>) is not encrypted: use <code>Crypto.encrypt_field(value, "users.ssn")</code> there, and <code>Crypto.decrypt_field</code> to read a stored value. On a column-aware model, each <code>encrypts</code> field must be a string/text column; boot fails if it is missing or not text. Files take <code>"encrypted": true</code> on <code>uploader</code> / <code>has_*_attached</code> instead &mdash; see <a href="#encrypted-attachments" class="text-amber-300 underline">Encrypted attachments</a>.</p>
     </div>
 
-    <h3 id="encrypts-stored-in-clear" class="text-xl font-semibold text-white mb-4">Values already stored in clear</h3>
-    <p class="text-gray-400 mb-4">Values written before <code>encrypts</code> was declared, or by <code>update_all</code> in 3.7.5 and earlier, stay in clear until the field is written again. A plain <code>save</code> writes only what changed: name the field, <code>save({ "ssn": &hellip; })</code>, to have it written, and so encrypted, as it is. Check the key first: with a wrong one, a value that cannot be decrypted is loaded as it is stored, and the save would encrypt it a second time.</p>
+    <h3 id="encrypts-bound" class="text-xl font-semibold text-white mb-4">A value opens only in its own field</h3>
+    <p class="text-gray-400 mb-4">From the version after 3.7.5, a stored value starts with <code>soli2:</code> and is sealed for its table and its field (<code>users.ssn</code>). Copied in the database to another field or another table, it does not decrypt: the record then holds the stored text. Copied to another <em>row</em> of the same field, it still does.</p>
+    <ul class="list-disc list-inside text-gray-400 space-y-2 mb-4">
+        <li><strong class="text-white">Older values</strong> are still read, wherever they are, and are written in the new form the next time the field is. To convert them all, use the script below.</li>
+        <li><strong class="text-white">An older Soli</strong> cannot read the new form. Upgrade every server that shares the database before one of them writes, and expect to lose the fields written since if you go back. A <code>VARCHAR(n)</code> column needs room for six more characters.</li>
+        <li><strong class="text-white">Renaming</strong> the field, the model or its table changes the name. Keep the one the values were written for with <code>bound_as</code>:</li>
+    </ul>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-8">
+        <div class="p-4 overflow-x-auto">
+            <pre><code class="language-soli text-sm">class User &lt; Model
+  encrypts(:tax_number, { "bound_as": "users.ssn" })
+end</code></pre>
+        </div>
+    </div>
+
+    <h3 id="encrypts-stored-in-clear" class="text-xl font-semibold text-white mb-4">Values already stored in clear, or by an older version</h3>
+    <p class="text-gray-400 mb-4">Values written before <code>encrypts</code> was declared, or by <code>update_all</code> in 3.7.5 and earlier, stay in clear until the field is written again. A plain <code>save</code> writes only what changed: name the field, <code>save({ "ssn": &hellip; })</code>, to have it written, and so encrypted, as it is. The same run gives older encrypted values the new form. Check the key first: with a wrong one, a value that cannot be decrypted is loaded as it is stored, and the save would encrypt it a second time.</p>
     <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
         <div class="p-4 overflow-x-auto">
             <pre><code class="language-soli text-sm">unreadable = 0
 User.find_each { |user|
-  unreadable += 1 if user.ssn.present? &amp;&amp; Regex.matches("^[A-Za-z0-9+/]{38,}={0,2}$", user.ssn)
+  unreadable += 1 if user.ssn.present? &amp;&amp; Regex.matches("^(soli2:.*|[A-Za-z0-9+/]{38,}={0,2})$", user.ssn)
 }
 throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
 

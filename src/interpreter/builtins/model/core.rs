@@ -3672,8 +3672,36 @@ pub fn register_model_builtins(env: &mut Environment) {
         Value::NativeFunction(NativeFunction::new("encrypts", None, |args| {
             let class_name = get_class_name_from_class(args)?;
             let collection = class_name_to_collection(&class_name);
-            for arg in args.iter().skip(1) {
-                let field = match arg {
+            let (options, names): (Vec<&Value>, Vec<&Value>) = args[1..]
+                .iter()
+                .partition(|arg| matches!(arg, Value::Hash(_)));
+            let mut bound_as = None;
+            for option in options {
+                let Value::Hash(pairs) = option else { continue };
+                for (key, value) in pairs.borrow().iter() {
+                    let crate::interpreter::value::HashKey::String(key) = key else {
+                        continue;
+                    };
+                    match (key.as_str(), value) {
+                        ("bound_as", Value::String(s)) if s.contains('.') => {
+                            bound_as = Some(s.to_string());
+                        }
+                        ("bound_as", _) => {
+                            return Err(
+                                "encrypts: bound_as is the table and the field the values were \
+                                 written for, like \"patients.ssn\""
+                                    .to_string(),
+                            )
+                        }
+                        (other, _) => return Err(format!("encrypts: unknown option '{other}'")),
+                    }
+                }
+            }
+            if bound_as.is_some() && names.len() != 1 {
+                return Err("encrypts: bound_as goes with one field".to_string());
+            }
+            for name in names {
+                let name = match name {
                     Value::String(s) => s.to_string(),
                     Value::Symbol(s) => s.to_string(),
                     other => {
@@ -3683,7 +3711,12 @@ pub fn register_model_builtins(env: &mut Environment) {
                         ))
                     }
                 };
-                super::registry::register_encryption(&class_name, &collection, &field);
+                let field = super::registry::EncryptedField {
+                    name,
+                    collection: collection.clone(),
+                    bound_as: bound_as.clone(),
+                };
+                super::registry::register_encryption(&class_name, field);
             }
             Ok(Value::Null)
         })),

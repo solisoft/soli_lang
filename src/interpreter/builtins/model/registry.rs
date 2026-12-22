@@ -84,6 +84,28 @@ pub struct SecondaryIndexDef {
     pub unique: bool,
 }
 
+/// A field declared with `encrypts`.
+#[derive(Debug, Clone)]
+pub struct EncryptedField {
+    pub name: String,
+    /// The collection of the model that declared it.
+    pub collection: String,
+    /// `encrypts(:ssn, {"bound_as": "patients.ssn"})`.
+    pub bound_as: Option<String>,
+}
+
+impl EncryptedField {
+    /// What its values are sealed for: the table and the field. Two models on
+    /// one table read each other's.
+    pub fn bound_to(&self) -> String {
+        self.bound_as.clone().unwrap_or_else(|| {
+            let table = get_table_mapping(&self.collection);
+            let table = table.as_ref().unwrap_or(&self.collection);
+            format!("{table}.{}", self.name)
+        })
+    }
+}
+
 /// Metadata for a model class (validations, callbacks).
 #[derive(Debug, Clone, Default)]
 pub struct ModelMetadata {
@@ -98,7 +120,7 @@ pub struct ModelMetadata {
     /// assignment and on read.
     pub attribute_types: super::attributes::AttributeTypes,
     /// Fields encrypted at rest via the `encrypts` DSL (AES-256-GCM).
-    pub encrypted_fields: Vec<String>,
+    pub encrypted_fields: Vec<EncryptedField>,
     pub uploaders: Vec<UploaderConfig>,
     /// `attr_accessible` whitelist. `None` = not declared (legacy/unsafe
     /// passthrough); `Some([])` = nothing is mass-assignable; `Some(list)` =
@@ -178,7 +200,7 @@ pub(crate) fn members_needing_model_resolution(class_name: &str) -> Vec<String> 
 
 /// Collection name -> encrypted field names. Keyed by collection so the DB
 /// write layer (exec_insert/exec_update) can encrypt without a class handle.
-static ENCRYPTED_COLLECTIONS: TenantValue<HashMap<String, Vec<String>>> =
+static ENCRYPTED_COLLECTIONS: TenantValue<HashMap<String, Vec<EncryptedField>>> =
     TenantValue::new(HashMap::new);
 
 /// Collection name -> SolidB collection type ("edge", "timeseries", ...).
@@ -258,7 +280,7 @@ pub fn all_column_models() -> Vec<ColumnModelDecl> {
                 Some(ColumnModelDecl {
                     class_name: class_name.clone(),
                     soft_delete: metadata.soft_delete,
-                    encrypted_fields: metadata.encrypted_fields.clone(),
+                    encrypted_fields: names(&metadata.encrypted_fields),
                     is_sti_subclass: is_sti_subclass(class_name),
                     collection_type: types.get(&collection).cloned(),
                     collection,
@@ -305,19 +327,23 @@ pub fn get_collection_type(collection: &str) -> Option<String> {
 }
 
 /// Register an encrypted field for a model (by class) and its collection.
-pub fn register_encryption(class_name: &str, collection: &str, field: &str) {
+pub fn register_encryption(class_name: &str, field: EncryptedField) {
+    fn declare(fields: &mut Vec<EncryptedField>, field: EncryptedField) {
+        match fields.iter_mut().find(|known| known.name == field.name) {
+            Some(known) => *known = field,
+            None => fields.push(field),
+        }
+    }
+    let collection = field.collection.clone();
     write_model_registry(|registry| {
         let metadata = registry.entry(class_name.to_string()).or_default();
-        if !metadata.encrypted_fields.iter().any(|s| s == field) {
-            metadata.encrypted_fields.push(field.to_string());
-        }
+        declare(&mut metadata.encrypted_fields, field.clone());
     });
-    ENCRYPTED_COLLECTIONS.write(|cols| {
-        let fields = cols.entry(collection.to_string()).or_default();
-        if !fields.iter().any(|s| s == field) {
-            fields.push(field.to_string());
-        }
-    });
+    ENCRYPTED_COLLECTIONS.write(|cols| declare(cols.entry(collection).or_default(), field));
+}
+
+fn names(fields: &[EncryptedField]) -> Vec<String> {
+    fields.iter().map(|field| field.name.clone()).collect()
 }
 
 /// Encrypted field names for a model class (used to decrypt on load).
@@ -325,7 +351,7 @@ pub fn get_encrypted_fields(class_name: &str) -> Vec<String> {
     MODEL_REGISTRY.read(|registry| {
         registry
             .get(class_name)
-            .map(|m| m.encrypted_fields.clone())
+            .map(|m| names(&m.encrypted_fields))
             .unwrap_or_default()
     })
 }
@@ -342,9 +368,12 @@ pub fn encrypt_document_fields(
     };
     if let Some(obj) = document.as_object_mut() {
         for field in &fields {
-            if let Some(serde_json::Value::String(plaintext)) = obj.get(field) {
-                let ciphertext = crate::interpreter::builtins::crypto::encrypt_field(plaintext)?;
-                obj.insert(field.clone(), serde_json::Value::String(ciphertext));
+            if let Some(serde_json::Value::String(plaintext)) = obj.get(&field.name) {
+                let ciphertext = crate::interpreter::builtins::crypto::encrypt_field(
+                    plaintext,
+                    &field.bound_to(),
+                )?;
+                obj.insert(field.name.clone(), serde_json::Value::String(ciphertext));
             }
         }
     }
@@ -893,10 +922,19 @@ pub fn clear_all_model_registries() {
 mod encryption_tests {
     use super::*;
 
+    fn declare(class: &str, collection: &str, field: &str, bound_as: Option<&str>) {
+        let field = EncryptedField {
+            name: field.to_string(),
+            collection: collection.to_string(),
+            bound_as: bound_as.map(str::to_string),
+        };
+        register_encryption(class, field);
+    }
+
     #[test]
     fn registers_encrypts_and_round_trips_a_document() {
         std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
-        register_encryption("EncTestUser", "enc_test_users", "ssn");
+        declare("EncTestUser", "enc_test_users", "ssn", None);
         assert_eq!(get_encrypted_fields("EncTestUser"), vec!["ssn".to_string()]);
 
         let mut doc = serde_json::json!({ "ssn": "123-45-6789", "name": "Bob" });
@@ -906,7 +944,9 @@ mod encryption_tests {
         assert_ne!(stored, "123-45-6789", "ssn should be encrypted at rest");
         assert_eq!(doc["name"], "Bob", "non-encrypted field is untouched");
 
-        let decrypted = crate::interpreter::builtins::crypto::decrypt_field(stored).unwrap();
+        let decrypted =
+            crate::interpreter::builtins::crypto::decrypt_field(stored, "enc_test_users.ssn")
+                .unwrap();
         assert_eq!(decrypted, "123-45-6789", "decrypts back to plaintext");
     }
 
@@ -917,7 +957,7 @@ mod encryption_tests {
         use crate::interpreter::builtins::crypto::decrypt_field;
         std::env::set_var("SOLI_ENCRYPTION_KEY", "unit-test-key-please-rotate");
         for field in ["ssn", "iban", "ssn", "iban"] {
-            register_encryption("EncTestTwice", "enc_test_twice", field);
+            declare("EncTestTwice", "enc_test_twice", field, None);
         }
         assert_eq!(get_encrypted_fields("EncTestTwice"), ["ssn", "iban"]);
 
@@ -926,7 +966,10 @@ mod encryption_tests {
         for (field, plain) in [("ssn", "123"), ("iban", "FR76")] {
             let stored = doc[field].as_str().ok_or("not a string")?;
             assert_ne!(stored, plain);
-            assert_eq!(decrypt_field(stored)?, plain);
+            assert_eq!(
+                decrypt_field(stored, &format!("enc_test_twice.{field}"))?,
+                plain
+            );
         }
         assert_eq!(doc["age"], 4);
         Ok(())

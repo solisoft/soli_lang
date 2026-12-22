@@ -214,7 +214,7 @@ end
         r##"
 unreadable = 0
 MODEL.find_each { |row|
-  unreadable += 1 if row.ssn.present? && Regex.matches("^[A-Za-z0-9+/]{38,}={0,2}$", row.ssn)
+  unreadable += 1 if row.ssn.present? && Regex.matches("^(soli2:.*|[A-Za-z0-9+/]{38,}={0,2})$", row.ssn)
 }
 throw "wrong SOLI_ENCRYPTION_KEY? #{unreadable} values cannot be read" if unreadable > 0
 
@@ -262,6 +262,85 @@ MODEL.find_each { |row|
     let said = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(said.contains("1 values cannot be read"), "{said}");
     assert_eq!(stored()?, (document, column));
+    Ok(())
+}
+
+/// A value copied in the database to another field or table does not decrypt
+/// there. What an older version wrote still does, and `bound_as` keeps the
+/// values of a field that was renamed.
+#[test]
+fn an_encrypted_value_opens_only_in_its_own_field() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let db = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    db.execute_batch("CREATE TABLE people (id INTEGER PRIMARY KEY, ssn TEXT, bio TEXT)")?;
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class Patient < Model
+  encrypts(:ssn, :bio)
+end
+class Admin < Model
+  encrypts(:ssn)
+end
+class Doctor < Patient
+end
+class Person < Model
+  table "people"
+  encrypts(:ssn, :bio)
+end
+class Human < Model
+  table "people"
+  encrypts(:ssn)
+end
+Patient.create({"ssn": "111", "bio": "b"})
+Doctor.create({"ssn": "222"})
+Admin.create({"ssn": "a"})
+Person.create({"ssn": "333", "bio": "c"})
+print(Patient.all.map { |p| p.ssn }.sort, Doctor.all.first.ssn, Admin.all.first.ssn)
+print(Person.all.first.ssn, Person.all.first.bio, Human.all.first.ssn)
+print(Crypto.encrypt("old"))
+"##,
+    )?;
+    assert_eq!(lines[..2], ["[111, 222] 222 a", "333 c 333"]);
+    let old = &lines[2];
+
+    db.execute_batch(&format!(
+        "UPDATE admins SET doc = json_set(doc, '$.ssn',
+           (SELECT doc ->> '$.ssn' FROM patients WHERE doc ->> '$.bio' IS NOT NULL));
+         UPDATE patients SET doc = json_set(doc, '$.bio', doc ->> '$.ssn', '$.tax', doc ->> '$.ssn');
+         UPDATE people SET bio = ssn, ssn = '{old}';"
+    ))?;
+    let lines = on_sqlite(
+        dir.path(),
+        r##"
+class Patient < Model
+  encrypts(:ssn, :bio)
+  encrypts(:tax, {"bound_as": "patients.ssn"})
+end
+class Admin < Model
+  encrypts(:ssn)
+end
+class Person < Model
+  table "people"
+  encrypts(:ssn, :bio)
+end
+row = Patient.all.first
+print(row.ssn, row.bio.starts_with?("soli2:"), row.tax, Admin.all.first.ssn.starts_with?("soli2:"))
+print(Person.all.first.ssn, Person.all.first.bio.starts_with?("soli2:"))
+person = Person.all.first
+person.save({"ssn": person.ssn})
+sealed = Crypto.encrypt_field("x", "people.ssn")
+print(Crypto.decrypt_field(sealed, "people.ssn"))
+try
+  Crypto.decrypt_field(sealed, "people.bio")
+catch e
+  print(e.to_s.includes?("people.bio"))
+end
+"##,
+    )?;
+    assert_eq!(lines, ["111 true 111 true", "old true", "x", "true"]);
+    let stored: String = db.query_row("SELECT ssn FROM people", [], |row| row.get(0))?;
+    assert!(stored.starts_with("soli2:"), "{stored}");
     Ok(())
 }
 
