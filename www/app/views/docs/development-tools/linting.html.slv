@@ -343,14 +343,15 @@ end</code></pre>
                 <p class="text-gray-400 mt-2">Only a scope that uses the builtin is reported: a local <code>post</code>, <code>json</code> or <code>stream</code> in an action that never calls <code>post(...)</code> is ordinary Soli. Not reported either: <code>let options = &hellip;</code> (the documented way to shadow a function on purpose), a lambda assigned to the name, an unannotated parameter the body calls (a callback), and a name the app itself declares. <code>soli check</code> names the builtin in the same situation instead of printing a bare type mismatch.</p>
             </div>
 
-            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+            <div id="closure-cycle" class="scroll-mt-20 rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-amber-400 font-mono text-sm">smell/closure-cycle</code>
-                <p class="text-gray-400 mt-2">A closure assigned onto the instance &mdash; <code>this.x = fn(...) ...</code>, <code>@x = |y| ...</code>, <code>this.handlers["k"] = fn ...</code>. The closure captures the method's environment, which holds <code>this</code>; stored on <code>this</code>, the two keep each other alive forever, so the instance and everything it holds leak in a long-lived worker. Store a method <strong class="text-white">name</strong> and dispatch on it, or pass the closure in per call.</p>
+                <p class="text-gray-400 mt-2">A closure that uses <code>this</code>, assigned onto the instance &mdash; <code>this.x = fn(...) ...</code>, <code>@x = |y| ...</code>, <code>this.handlers["k"] = fn ...</code>, directly or inside an array or hash literal. A closure keeps the variables it uses alive; when one of them is <code>this</code>, the two keep each other alive forever, so the instance and everything it holds leak in a long-lived worker. Store a method <strong class="text-white">name</strong> and dispatch on it, or pass the closure in per call.</p>
                 <pre><code class="language-soli text-sm"># Leaks: the instance holds a closure that holds the instance
 this.on_save = fn(record) { this.log(record) }
 
 # Instead: keep the name, call the method when needed
 this.on_save = "log"</code></pre>
+                <p class="text-gray-400 mt-2">Using <code>this</code> means naming it, reading a field (<code>@total</code>), calling <code>super</code>, or calling a method of the instance by its bare name (<code>log(record)</code>). A closure that does none of these is freed with its instance and is not flagged: <code>@convert = fn(x) { x * rate }</code>. A closure stored through a local variable (<code>handler = fn&hellip;; @on_save = handler</code>) is not seen by the rule.</p>
                 <p class="text-gray-400 mt-2">Only instance code is checked. Where <code>this</code> is the class &mdash; a <code>static { &hellip; }</code> block, a <code>static def</code>, class-level statements &mdash; the closure is held by a class that lives as long as the process, so the documented controller hooks (<code>this.before_action = fn(req) { &hellip; }</code>, <code>this.after_action = fn(req, response) { &hellip; }</code>) are not flagged. The body of such a lambda is instance code again: a closure it stores on <code>this</code> is flagged.</p>
             </div>
 

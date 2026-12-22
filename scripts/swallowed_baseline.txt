@@ -1,6 +1,6 @@
 crates/soli-ai/src 1
 crates/soli-cdp/src 13
-crates/soli-core/src 9
+crates/soli-core/src 8
 crates/soli-coverage/src 1
 crates/soli-crypto/src 20
 crates/soli-ctx/src 2

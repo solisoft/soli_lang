@@ -1723,13 +1723,6 @@ pub struct Function {
     /// The declared return type annotation, if any.
     /// Used for runtime return type enforcement.
     pub return_type: Option<TypeAnnotation>,
-    /// Single-slot cache of the lambda's call environment.
-    ///
-    /// Taken on entry to `call_function`, cleared, re-populated with the new
-    /// arguments, and put back on exit. Saves 2 HashMap + 1 Rc alloc per call.
-    /// Recursive calls observe `None` and transparently allocate a fresh env;
-    /// the outer call's restore wins, which is fine (re-caching is a hint).
-    pub cached_env: RefCell<Option<Rc<RefCell<Environment>>>>,
     /// Cached JIT-compiled FunctionProto — compiled once on first call,
     /// reused on subsequent calls.
     pub jit_cache: RefCell<Option<std::sync::Arc<crate::vm::chunk::FunctionProto>>>,
@@ -1765,7 +1758,6 @@ impl Default for Function {
             source_path: None,
             defining_superclass: None,
             return_type: None,
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,
@@ -1796,7 +1788,6 @@ impl Function {
             source_path,
             defining_superclass: None,
             return_type: decl.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,
@@ -1820,7 +1811,6 @@ impl Function {
             source_path,
             defining_superclass: None,
             return_type: decl.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,

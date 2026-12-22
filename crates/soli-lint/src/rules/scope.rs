@@ -445,6 +445,25 @@ pub fn check_undefined_locals(
     }
 }
 
+/// Whether `expr` reads a bare name that nothing declares: not in `defined`,
+/// not at the program's top level, not a global. In an instance method such a
+/// name can only be a method of `this`, often an inherited one.
+pub fn reads_undeclared_name(
+    expr: &Expr,
+    defined: &HashSet<String>,
+    program_names: &HashSet<String>,
+) -> bool {
+    let mut found = Vec::new();
+    check_expr(
+        expr,
+        defined,
+        program_names,
+        &mut found,
+        &mut HashSet::new(),
+    );
+    !found.is_empty()
+}
+
 /// Whether the rule will let a bare read of `name` pass without declaring it.
 ///
 /// Public because it is the question

@@ -1120,7 +1120,6 @@ impl Interpreter {
             source_path: closure.source_path.clone(),
             defining_superclass: None,
             return_type: closure.return_type.clone(),
-            cached_env: RefCell::new(None),
             jit_cache: RefCell::new(None),
             jit_closure: RefCell::new(None),
             binds_this: false,

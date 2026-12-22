@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+Report only the closures that leak in `soli lint`.
+
+### Developer tools
+
+- **Fewer false `smell/closure-cycle` warnings.** Closures stored on an instance are reported only when they use `this`, so `@convert = fn(x) { x * rate }` passes. The rule now also sees a closure inside an array or hash literal. [Closure cycles](https://soli.solisoft.net/docs/development-tools/linting#closure-cycle)
+
 ## [3.7.5] - 2026-12-18
 
 Catch expensive database reads in tests, keep parallel requests moving on a shared session and speed up collection loops.
