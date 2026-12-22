@@ -45,6 +45,14 @@ fn disassemble_chunk(chunk: &Chunk, out: &mut String) {
 
 fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
     match op {
+        Op::ConstantWide(idx) => {
+            let val = chunk.wide_constants.get(*idx as usize);
+            out.push_str(&format!(
+                "CONSTANT_WIDE {:>5}  ; {}",
+                idx,
+                format_constant(val)
+            ));
+        }
         Op::Constant(idx) => {
             let val = chunk.constants.get(*idx as usize);
             out.push_str(&format!("CONSTANT {:>5} ({})", idx, format_constant(val)));

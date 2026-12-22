@@ -6,6 +6,9 @@ pub enum Op {
     // --- Constants & Literals ---
     /// Push a constant from the constant pool onto the stack.
     Constant(u16),
+    /// Push a literal of `Chunk::wide_constants`: one that did not fit the
+    /// first pool (a seed of tens of thousands of rows).
+    ConstantWide(u32),
     /// Push null.
     Null,
     /// Push `n` nulls in one dispatch: the slots of the bare-assigned locals
@@ -196,7 +199,9 @@ pub enum Op {
     /// Build a string from N parts on the stack (for interpolation).
     BuildString(u16),
     /// Append an array's elements to the array below it: [array, xs] ->
-    /// [array] (`[a, ...xs]`).
+    /// [array] (`[a, ...xs]`). Two hashes: the entries of the second are
+    /// set in the first, the way a hash literal too long for one `Hash` is
+    /// built.
     Spread,
 
     // --- Objects ---

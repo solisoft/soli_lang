@@ -106,6 +106,9 @@ pub type GlobalNames = Rc<HashSet<String>>;
 /// helper, and in every view).
 pub(crate) const COMPILED_BY_NAME: &[&str] = &["next", "debug"];
 
+/// The function a view, partial or layout is compiled to.
+pub(crate) const TEMPLATE_FUNCTION: &str = "__template";
+
 /// The compiler: transforms AST into bytecode.
 pub struct Compiler {
     /// Emit `Op::CoverLine` markers: a coverage tracker was installed when
@@ -646,7 +649,7 @@ impl Compiler {
 
         let mut proto = compiler.proto;
         proto.upvalue_descriptors = compiler.upvalues;
-        check_jump_offsets(&proto)?;
+        check_operand_limits(&proto)?;
 
         // Run peephole optimization on all functions
         peephole_optimize_proto(&mut proto);
@@ -696,8 +699,7 @@ impl Compiler {
         for param in func.params.iter() {
             compiler.add_local(param.name.clone(), false);
         }
-        compiler.proto.arity = func.params.iter().filter(|p| !has_default(p)).count() as u8;
-        compiler.proto.defaults = func.params.iter().filter(|p| has_default(p)).count() as u8;
+        compiler.count_params(&func.params);
         compiler.proto.param_names = func.params.iter().map(|p| p.name.clone()).collect();
         compiler.proto.block_param = block_param_index(&func.params);
         compiler.proto.defaults_mask = defaults_mask(&func.params);
@@ -729,7 +731,7 @@ impl Compiler {
             proto.set_return_type(func.return_type.clone());
             proto.decl_span = func.span.unwrap_or_default();
         }
-        check_jump_offsets(&proto)?;
+        check_operand_limits(&proto)?;
 
         peephole_optimize_proto(&mut proto);
 
@@ -781,8 +783,8 @@ impl Compiler {
     }
 
     pub fn emit_constant(&mut self, constant: Constant, line: usize) {
-        let idx = self.proto.chunk.add_constant(constant);
-        self.emit(Op::Constant(idx), line);
+        let op = self.proto.chunk.literal_op(constant);
+        self.emit(op, line);
     }
 
     pub fn current_offset(&self) -> usize {
@@ -906,6 +908,11 @@ impl Compiler {
                     start,
                     end: u32::MAX,
                 });
+        }
+        // Every slot number is a `u16` operand, the next one's included
+        // (a comprehension's result, a `for` counter).
+        if self.locals.len() >= usize::from(u16::MAX) {
+            self.proto.chunk.exceeds("65535 local variables");
         }
         self.locals.push(Local {
             name,
@@ -1152,7 +1159,10 @@ impl Compiler {
                 return i as u16;
             }
         }
-        let idx = self.upvalues.len() as u16;
+        let Ok(idx) = u16::try_from(self.upvalues.len()) else {
+            self.proto.chunk.exceeds("65535 captured variables");
+            return 0;
+        };
         self.upvalues.push(UpvalueDescriptor { is_local, index });
         idx
     }
@@ -1213,8 +1223,7 @@ impl Compiler {
         for param in params {
             new_compiler.add_local(param.name.clone(), false);
         }
-        new_compiler.proto.arity = params.iter().filter(|p| !has_default(p)).count() as u8;
-        new_compiler.proto.defaults = params.iter().filter(|p| has_default(p)).count() as u8;
+        new_compiler.count_params(params);
         new_compiler.proto.param_names = params.iter().map(|p| p.name.clone()).collect();
         new_compiler.proto.block_param = block_param_index(params);
         new_compiler.proto.defaults_mask = defaults_mask(params);
@@ -1277,6 +1286,28 @@ impl Compiler {
             self.patch_jump(jump);
         }
         Ok(())
+    }
+
+    /// Record how many parameters are required and how many have a default. A
+    /// call passes 255 values at most, so a longer list is refused. Not a
+    /// view's: its parameters are the names it reads, however many, and the
+    /// renderer passes them all without a call instruction.
+    fn count_params(&mut self, params: &[Parameter]) {
+        if self.template_mode && self.proto.name == TEMPLATE_FUNCTION {
+            self.proto.arity = u8::try_from(params.len()).unwrap_or(u8::MAX);
+            return;
+        }
+        let optional = params.iter().filter(|p| has_default(p)).count();
+        match (
+            u8::try_from(params.len() - optional),
+            u8::try_from(optional),
+        ) {
+            (Ok(arity), Ok(defaults)) if params.len() <= usize::from(u8::MAX) => {
+                self.proto.arity = arity;
+                self.proto.defaults = defaults;
+            }
+            _ => self.proto.chunk.exceeds("255 parameters"),
+        }
     }
 
     /// Finish compiling the current function, returning the proto and restoring the enclosing compiler.
@@ -1616,30 +1647,37 @@ pub enum VariableAccess {
     Global(String),
 }
 
-/// Refuse `proto`, or a function nested in it, when one of its jump, loop or
-/// handler offsets did not fit its operand (`Chunk::offset_overflow`): a body
-/// of more than [`super::chunk::MAX_JUMP_OFFSET`] instructions. The error
-/// hands the code to the tree-walker, as any compile error does; bytecode
-/// with a truncated offset would jump to the wrong instruction. Runs before
+/// Refuse `proto`, or a function nested in it, when a number the bytecode
+/// needs does not fit its operand: a jump, loop or handler offset
+/// (`Chunk::offset_overflow`, a body of more than
+/// [`super::chunk::MAX_JUMP_OFFSET`] instructions), or the index of a
+/// constant, a local or a parameter (`Chunk::limit_exceeded`). A truncated
+/// one would jump to the wrong instruction or read another value. Runs before
 /// the peephole, whose fused offsets assume the originals fit.
-fn check_jump_offsets(proto: &FunctionProto) -> CompileResult<()> {
+fn check_operand_limits(proto: &FunctionProto) -> CompileResult<()> {
+    let name = if proto.name.is_empty() {
+        "the script"
+    } else {
+        proto.name.as_str()
+    };
+    if let Some(what) = proto.chunk.limit_exceeded {
+        return Err(CompileError::new(
+            format!("`{name}` is too big to compile: it has more than {what}"),
+            proto.decl_span,
+        ));
+    }
     if proto.chunk.offset_overflow {
-        let name = if proto.name.is_empty() {
-            "the script"
-        } else {
-            proto.name.as_str()
-        };
         return Err(CompileError::new(
             format!(
                 "`{name}` is too long for the VM: a jump spans more than {} instructions",
                 super::chunk::MAX_JUMP_OFFSET
             ),
-            Span::default(),
+            proto.decl_span,
         ));
     }
     for constant in &proto.chunk.constants {
         if let Constant::Function(nested) = constant {
-            check_jump_offsets(nested)?;
+            check_operand_limits(nested)?;
         }
     }
     Ok(())
@@ -1648,6 +1686,7 @@ fn check_jump_offsets(proto: &FunctionProto) -> CompileResult<()> {
 /// Peephole optimization: scan bytecode for common patterns and replace with super-instructions.
 /// This runs after compilation on a FunctionProto (recursively for nested functions).
 fn peephole_optimize_proto(proto: &mut FunctionProto) {
+    proto.chunk.finish();
     // First, optimize nested function protos in the constant pool
     for constant in &mut proto.chunk.constants {
         if let Constant::Function(func_arc) = constant {
@@ -1710,7 +1749,7 @@ fn stack_effect(op: Op) -> i32 {
     use Op::*;
     match op {
         // Constants / literals push one value.
-        Constant(_) | Null | True | False | Symbol(_) => 1,
+        Constant(_) | ConstantWide(_) | Null | True | False | Symbol(_) => 1,
         PushNulls(n) => n as i32,
         Dup => 1,
         Nip => -1,
@@ -4343,6 +4382,7 @@ mod stack_effect_tests {
     fn height_after(code: &[Op]) -> usize {
         let mut proto = FunctionProto::new(String::new());
         proto.chunk.constants = constants();
+        proto.chunk.wide_constants = constants();
         for op in code {
             proto.chunk.emit(*op, 1);
         }
@@ -4391,6 +4431,7 @@ mod stack_effect_tests {
             (&[], Constant(INT)),
             // The fast tier declines a string constant; the general arm runs.
             (&[], Constant(STR)),
+            (&[], ConstantWide(0)),
             (&[], Null),
             (&[], True),
             (&[], False),

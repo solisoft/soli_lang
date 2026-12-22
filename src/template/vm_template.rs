@@ -472,7 +472,7 @@ fn compile_function(
     let span = Span::default();
     let decl = FunctionDecl {
         type_params: Vec::new(),
-        name: "__template".to_string(),
+        name: crate::vm::compiler::TEMPLATE_FUNCTION.to_string(),
         params: params
             .iter()
             .map(|name| Parameter {

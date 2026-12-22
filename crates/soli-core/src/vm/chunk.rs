@@ -1,5 +1,6 @@
 //! Bytecode chunk and function prototype types.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::opcode::Op;
@@ -146,12 +147,22 @@ pub struct Chunk {
     pub lines: Vec<usize>,
     /// Source columns, parallel to `code` (0 where unknown).
     pub columns: Vec<u32>,
-    /// Constant pool.
+    /// Constant pool, addressed by the `u16` operands of most ops.
     pub constants: Vec<Constant>,
+    /// The literals of a chunk whose pool is half full
+    /// ([`LITERAL_POOL_MAX`]), addressed by `Op::ConstantWide`'s `u32`: a big
+    /// seed or fixture takes these, and leaves the first pool to the names
+    /// the code around it reads.
+    pub wide_constants: Vec<Constant>,
+    /// Where each constant already is, while the chunk is being compiled.
+    lookup: Option<Box<ConstantLookup>>,
+    /// The first operand limit the chunk went past, other than a jump's: more
+    /// constants, locals or parameters than an operand can number. The
+    /// compiler refuses such a chunk (`check_operand_limits`).
+    pub limit_exceeded: Option<&'static str>,
     /// Set when a jump, loop or handler offset did not fit its 16-bit
     /// operand ([`Chunk::jump_operand`]). The compiler refuses such a chunk
-    /// (`Compiler::check_jump_offsets`), so the code runs on the tree-walker
-    /// instead of jumping to a truncated target.
+    /// (`check_operand_limits`) rather than jump to a truncated target.
     pub offset_overflow: bool,
     /// The step debugger's names for the stack slots: which local a slot
     /// holds over which instructions. Recorded only when a debugging
@@ -177,6 +188,46 @@ pub struct DebugLocal {
 /// offsets.
 pub const MAX_JUMP_OFFSET: usize = u16::MAX as usize - 2;
 
+/// Literals go to [`Chunk::wide_constants`] once the first pool holds this
+/// many constants: the other half stays free for names, functions and the
+/// constants only a `u16` operand reaches.
+pub const LITERAL_POOL_MAX: usize = 1 << 15;
+
+/// Below this many constants a scan of the pool is as quick as a map.
+const LOOKUP_FROM: usize = 32;
+
+/// The position of each string and key list in a chunk's pools. Without it
+/// every string added was compared with all those before: 80,000 of them
+/// took 4.7 s.
+#[derive(Debug, Clone, Default)]
+struct ConstantLookup {
+    strings: HashMap<crate::interpreter::value::SoliStr, u16>,
+    keys: HashMap<Arc<Vec<crate::interpreter::value::HashKey>>, u16>,
+    wide_strings: HashMap<crate::interpreter::value::SoliStr, u32>,
+    /// How many of `constants` are in the maps above.
+    seen: usize,
+}
+
+impl ConstantLookup {
+    fn catch_up(&mut self, constants: &[Constant]) {
+        for (i, constant) in constants.iter().enumerate().skip(self.seen) {
+            let Ok(i) = u16::try_from(i) else {
+                break;
+            };
+            match constant {
+                Constant::String(s) => {
+                    self.strings.entry(s.clone()).or_insert(i);
+                }
+                Constant::HashKeys(keys) => {
+                    self.keys.entry(keys.clone()).or_insert(i);
+                }
+                _ => {}
+            }
+        }
+        self.seen = constants.len();
+    }
+}
+
 impl Chunk {
     pub fn new() -> Self {
         Self {
@@ -184,6 +235,9 @@ impl Chunk {
             lines: Vec::new(),
             columns: Vec::new(),
             constants: Vec::new(),
+            wide_constants: Vec::new(),
+            lookup: None,
+            limit_exceeded: None,
             offset_overflow: false,
             debug_locals: Vec::new(),
         }
@@ -217,21 +271,100 @@ impl Chunk {
         offset
     }
 
-    /// Add a constant to the pool and return its index.
+    /// Add a constant to the pool and return its index. A string or a key
+    /// list already there is shared. Past the last index a `u16` holds, the
+    /// chunk is marked ([`Chunk::limit_exceeded`]) and the compiler refuses
+    /// it: the index used to wrap, and the code read another constant.
     pub fn add_constant(&mut self, constant: Constant) -> u16 {
-        // Check for duplicate string constants
-        if let Constant::String(ref s) = constant {
-            for (i, c) in self.constants.iter().enumerate() {
-                if let Constant::String(existing) = c {
-                    if existing == s {
-                        return i as u16;
-                    }
-                }
-            }
+        if let Some(idx) = self.find_constant(&constant) {
+            return idx;
         }
-        let idx = self.constants.len();
+        let Ok(idx) = u16::try_from(self.constants.len()) else {
+            self.exceeds("65536 names, functions and other constants");
+            return 0;
+        };
         self.constants.push(constant);
-        idx as u16
+        idx
+    }
+
+    /// The op that pushes the literal `constant`: from the first pool, or
+    /// from [`Chunk::wide_constants`] once that one is half full.
+    pub fn literal_op(&mut self, constant: Constant) -> Op {
+        if self.constants.len() < LITERAL_POOL_MAX {
+            return Op::Constant(self.add_constant(constant));
+        }
+        if let Some(idx) = self.find_constant(&constant) {
+            return Op::Constant(idx);
+        }
+        let known = match &constant {
+            Constant::String(s) => self.lookup().wide_strings.get(s).copied(),
+            _ => None,
+        };
+        if let Some(idx) = known {
+            return Op::ConstantWide(idx);
+        }
+        let Ok(idx) = u32::try_from(self.wide_constants.len()) else {
+            self.exceeds("4294967295 literals");
+            return Op::Null;
+        };
+        if let Constant::String(s) = &constant {
+            let s = s.clone();
+            self.lookup().wide_strings.insert(s, idx);
+        }
+        self.wide_constants.push(constant);
+        Op::ConstantWide(idx)
+    }
+
+    /// Whether literals still go to the first pool. An array literal made of
+    /// one constant takes a slot there, and is built element by element
+    /// once they do not.
+    pub fn has_literal_room(&self) -> bool {
+        self.constants.len() < LITERAL_POOL_MAX
+    }
+
+    /// Note that the chunk needs more `what` than its operands can number.
+    pub fn exceeds(&mut self, what: &'static str) {
+        self.limit_exceeded.get_or_insert(what);
+    }
+
+    /// Free what only compiling needs.
+    pub fn finish(&mut self) {
+        self.lookup = None;
+    }
+
+    fn lookup(&mut self) -> &mut ConstantLookup {
+        let lookup = self.lookup.get_or_insert_with(Box::default);
+        lookup.catch_up(&self.constants);
+        lookup
+    }
+
+    fn find_constant(&mut self, constant: &Constant) -> Option<u16> {
+        use crate::interpreter::value::HashKey;
+        match constant {
+            Constant::String(_) => {}
+            // `1.5D` and `1.50D` are equal keys that print differently.
+            Constant::HashKeys(keys)
+                if !keys
+                    .iter()
+                    .any(|key| matches!(key, HashKey::Decimal(_) | HashKey::ValueObject(_))) => {}
+            _ => return None,
+        }
+        if self.constants.len() >= LOOKUP_FROM {
+            let lookup = self.lookup();
+            return match constant {
+                Constant::String(s) => lookup.strings.get(s).copied(),
+                Constant::HashKeys(keys) => lookup.keys.get(keys).copied(),
+                _ => None,
+            };
+        }
+        self.constants
+            .iter()
+            .position(|known| match (known, constant) {
+                (Constant::String(a), Constant::String(b)) => a == b,
+                (Constant::HashKeys(a), Constant::HashKeys(b)) => a == b,
+                _ => false,
+            })
+            .and_then(|i| u16::try_from(i).ok())
     }
 
     /// Get the current offset (next instruction index).

@@ -2874,6 +2874,11 @@ impl Vm {
             // self is now fully available for mutation
 
             match op {
+                Op::ConstantWide(idx) => {
+                    let frame = self.frames.last().unwrap();
+                    let constant = &frame.closure.proto.chunk.wide_constants[idx as usize];
+                    self.stack.push(constant_to_value(constant));
+                }
                 Op::Constant(idx) => {
                     let frame = self.frames.last().unwrap();
                     let constant = &frame.closure.proto.chunk.constants[idx as usize];
@@ -4607,6 +4612,16 @@ impl Vm {
                     // `[..., ...xs]`: append xs's elements to the array being
                     // built below it. Stack: [..., array, xs] -> [..., array].
                     let spread = self.stack.pop().unwrap();
+                    // A long hash literal's next piece.
+                    if let (Value::Hash(next), Some(Value::Hash(whole))) =
+                        (&spread, self.stack.last())
+                    {
+                        let mut whole = whole.borrow_mut();
+                        for (key, value) in next.borrow().iter() {
+                            whole.insert(key.clone(), value.clone());
+                        }
+                        continue;
+                    }
                     let Value::Array(items) = spread else {
                         return Err(RuntimeError::type_error(
                             "cannot spread non-array value",
