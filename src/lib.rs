@@ -4,7 +4,10 @@
 //!
 //! # Execution
 //!
-//! Solilang uses a tree-walking interpreter for executing programs.
+//! Programs are compiled to bytecode and run on the VM ([`vm`]), the only
+//! engine: the tree-walking interpreter was removed in 3.2. What remains in
+//! [`interpreter`] is the builtins, method dispatch on native values, and the
+//! state they share.
 
 // The edge (wasm32) build compiles the whole library but reaches only the
 // interpreter and the request path; the server, CLI and dev-tool code it leaves

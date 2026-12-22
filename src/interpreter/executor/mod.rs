@@ -1,4 +1,6 @@
-//! Tree-walking interpreter for Solilang.
+//! The `Interpreter`: the environment and state builtins share, and method
+//! dispatch on native values. It evaluates no AST: Soli code runs on the VM
+//! (`crate::vm`), the tree-walking evaluator having been removed in 3.2.
 
 pub mod debugger;
 mod expressions;

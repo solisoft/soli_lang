@@ -1,7 +1,6 @@
 //! Bytecode VM for Soli — compiles AST to bytecode and executes via a stack-based VM.
 //!
-//! Used as the default execution engine in `soli serve` production mode.
-//! Tree-walking interpreter remains for `--dev` mode and REPL.
+//! The only engine since 3.2: scripts, `soli serve`, `--dev`, specs and the REPL.
 
 pub use soli_core::vm::chunk;
 pub(crate) mod ambient;

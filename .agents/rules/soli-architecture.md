@@ -7,9 +7,9 @@ description: Soli Lang architecture, real DSLs, tooling ratchets, and convention
 Soli is a Rust-implemented MVC web framework paired with its own interpreted/bytecode-VM language (terse, Ruby-inspired syntax, **not** Ruby/Rails).
 
 ## Workspace Layout
-- `src/vm/` — Primary bytecode VM (default for `soli serve`, `--dev`, `soli test`, jobs, `runner`, `db:seed`, `db:migrate`, REPL). Must stay in parity with tree-walker (`bench/engine-parity/sweep.sh`).
-- `src/interpreter/` — Tree-walker + builtins needing interpreter state (`builtins/model/`, `builtins/router.rs`, `builtins/named_routes.rs`, `events.rs`).
-- `src/template/` — `.slv` ERB-like templates (VM + tree-walker fallback for tiny views).
+- `src/vm/` — Bytecode compiler and VM, the only engine since 3.2 (`soli serve`, `--dev`, `soli test`, jobs, `runner`, `db:seed`, `db:migrate`, REPL). `bench/engine-parity/sweep.sh` compares it with the recorded answers of the removed tree-walker.
+- `src/interpreter/` — No engine of its own: builtins needing interpreter state (`builtins/model/`, `builtins/router.rs`, `builtins/named_routes.rs`, `events.rs`).
+- `src/template/` — `.slv` ERB-like templates (every view is compiled for the VM).
 - `src/serve/` — Hyper async HTTP server, stackful `corosensei` coroutines (`SOLI_COROUTINES` on by default in prod, off in `--dev`), router, dev bar, `/__soli/*` console, CSRF, sessions, caches.
 - `src/lsp/` & `src/dap/` — Language Server (`soli lsp`) and Debug Adapter (`soli dap`).
 - `src/scaffold/templates/` — Files embedded for `soli new`.

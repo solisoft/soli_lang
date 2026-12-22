@@ -536,8 +536,7 @@ pub enum Command {
         script: String,
         output: Option<String>,
         target: Option<String>,
-        /// `auto` (the VM, or the tree-walker when the script needs it), `vm`
-        /// or `tree`.
+        /// `auto` or `vm`: both run on the VM, the only engine.
         engine: String,
         type_check: bool,
         /// A few-KB file run by the installed soli (`#!/usr/bin/env soli`)
@@ -798,8 +797,8 @@ pub struct Options {
     pub profile: Option<ProfileArgs>,
     pub command: Command,
     pub no_type_check: bool,
-    /// Which engine runs a script or `-e`: `--tree`, `--vm`, or `SOLI_ENGINE`;
-    /// otherwise `Auto` (the VM, falling back to the tree-walker).
+    /// What `--vm` or `SOLI_ENGINE` named for a script or `-e`, otherwise
+    /// `Auto`: the VM either way. `--tree` warns that its engine is gone.
     pub engine: solilang::Engine,
 }
 
@@ -865,7 +864,7 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--performance] [--fail-on-overfetch] [--fail-on-performance-budget] [--performance-report=json] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine tree|vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--performance] [--fail-on-overfetch] [--fail-on-performance-budget] [--performance-report=json] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
     eprintln!("       soli openapi --typescript SPEC.json | --check BASE.json CURRENT.json");
@@ -876,7 +875,7 @@ pub fn print_usage() {
     eprintln!("       soli check [--level off|loose|standard|strict] [--no-views] [paths...]");
     eprintln!("       soli lsp");
     eprintln!("  soli build <folder> [-o <file>] [--encrypt] [--protect] [--standalone] [--target PLATFORM]");
-    eprintln!("  soli build <script.sl> [-o <file>] [--thin] [--target PLATFORM] [--vm|--tree]");
+    eprintln!("  soli build <script.sl> [-o <file>] [--thin] [--target PLATFORM] [--vm]");
     eprintln!("  soli deploy [--folder <path>]");
     eprintln!("  soli serve <folder> [--strict-port]   (fail instead of scanning for a free port)");
     eprintln!(
@@ -1030,8 +1029,7 @@ pub fn print_usage() {
     eprintln!();
     eprintln!("Options:");
     eprintln!("  --no-type-check Skip type checking");
-    eprintln!("  --tree          Run a script on the tree-walking interpreter instead of the VM");
-    eprintln!("  --vm            Run a script on the VM, with no fallback to the interpreter");
+    eprintln!("  --vm            Run a script on the bytecode VM (the default and only engine)");
     eprintln!("  --no-native     Run typed numeric functions interpreted, not as native code");
     eprintln!("  --profile       Sample a script, -e or soli test; print the hottest functions");
     eprintln!("  --profile-out F Write the profile to F (*.json: speedscope; else folded stacks)");
@@ -1123,7 +1121,6 @@ pub fn print_usage() {
     eprintln!("  soli test --require-assertions  Fail any test that makes no assertion");
     eprintln!("  soli test --strict            Fail a run that passes without checking anything");
     eprintln!("  soli test --max-pending N     Fail when more than N tests did not run");
-    eprintln!("  soli test --engine tree       Run tests on the tree-walker instead of the VM");
     eprintln!("  soli test --watch             Rerun the suite whenever a .sl/.slv file changes");
     eprintln!("  soli test --browser           Also run browser specs (needs Chrome)");
     eprintln!("  soli test --profile           Profile the specs; hottest functions on stderr");
