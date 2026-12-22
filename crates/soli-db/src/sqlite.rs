@@ -1310,12 +1310,26 @@ pub fn ensure_migrations_table() -> Result<(), String> {
     })
 }
 
-pub(crate) fn migration_name(version: &str) -> Result<Option<String>, String> {
+fn migration_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<super::sql::MigrationRecord> {
+    Ok(super::sql::MigrationRecord {
+        version: r.get("version")?,
+        name: r.get("name")?,
+        checksum: if r.as_ref().column_index("checksum").is_ok() {
+            r.get("checksum")?
+        } else {
+            None
+        },
+    })
+}
+
+pub(crate) fn locked_migration(
+    version: &str,
+) -> Result<Option<super::sql::MigrationRecord>, String> {
     with_conn(|conn| {
         conn.query_row(
-            "SELECT name FROM _migrations WHERE version = ?1",
+            "SELECT * FROM _migrations WHERE version = ?1",
             [version],
-            |r| r.get(0),
+            migration_row,
         )
         .optional()
         .map_err(|e| lite_error("sqlite check migration", &e))
@@ -1323,6 +1337,13 @@ pub(crate) fn migration_name(version: &str) -> Result<Option<String>, String> {
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
+    Ok(migration_history()?
+        .into_iter()
+        .map(|m| (m.version, m.name))
+        .collect())
+}
+
+pub(crate) fn migration_history() -> Result<Vec<super::sql::MigrationRecord>, String> {
     // Rollback scans configured connections even when they have no files.
     // Reading their history must not install a migrations table.
     if !table_exists("_migrations")? {
@@ -1330,10 +1351,10 @@ pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
     }
     with_conn(|conn| {
         let mut stmt = conn
-            .prepare("SELECT version, name FROM \"_migrations\" ORDER BY version")
+            .prepare("SELECT * FROM \"_migrations\" ORDER BY version")
             .map_err(|e| lite_error("sqlite list migrations", &e))?;
         let rows = stmt
-            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .query_map([], migration_row)
             .map_err(|e| lite_error("sqlite list migrations", &e))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|e| lite_error("sqlite list migrations row", &e))
@@ -1522,7 +1543,7 @@ pub fn ensure_doc_index(
 
 /// Full `CREATE` text for user tables and indexes, plus applied versions.
 pub fn dump_schema() -> Result<String, String> {
-    let versions = list_applied_migrations().unwrap_or_default();
+    let versions = migration_history()?;
     let stmts = with_conn(|conn| {
         let mut stmt = conn
             .prepare(
@@ -1543,7 +1564,9 @@ pub fn dump_schema() -> Result<String, String> {
         }
         Ok(out)
     })?;
-    Ok(super::schema_dump::format_dump("sqlite", &versions, &stmts))
+    Ok(super::schema_dump::format_history(
+        "sqlite", &versions, &stmts,
+    ))
 }
 
 /// Run compiled DDL (used by migrations and by the column-mode test harness).
@@ -3760,6 +3783,8 @@ mod tests {
             insert("people", Some("k1"), serde_json::json!({"name": "Ada"})).expect("insert");
             ensure_migrations_table().expect("migrations");
             record_migration("20260813000001", "create_people").expect("record");
+            crate::sql::record_checked_migration("20260813000002", "add_email", &"a".repeat(64))
+                .expect("checked");
 
             let dump = dump_schema().expect("dump");
             assert!(dump.contains("-- adapter: sqlite"), "{dump}");
@@ -3770,6 +3795,9 @@ mod tests {
                 .expect("wipe");
             crate::sql::load_schema(&dump).expect("load");
             assert!(table_exists("people").expect("exists"));
+            let history = migration_history().expect("loaded ledger");
+            assert_eq!(history[0].checksum, None);
+            assert_eq!(history[1].checksum, Some("a".repeat(64)));
             let versions = list_applied_migrations().expect("versions");
             assert!(
                 versions

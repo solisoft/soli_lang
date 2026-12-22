@@ -48,7 +48,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::db::sql::MigrationRecord;
 use crate::solidb_http::SoliDBClient;
+use sha2::{Digest, Sha256};
+
+fn migration_checksum(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source.as_bytes()))
+}
 
 /// Load a single .env file, setting variables that aren't already set
 fn load_single_env_file(path: &Path) {
@@ -173,6 +179,7 @@ pub struct Migration {
     /// or one that is not the first non-comment statement). Discovery fails
     /// the run rather than guessing a target.
     pub connection_error: Option<String>,
+    pub checksum: String,
 }
 
 // Versions are digit strings of arbitrary width. Preserve their spelling as
@@ -203,11 +210,15 @@ impl Migration {
 
         // Read the declaration now: the runner must know the target before it
         // can look up which migrations that database has already applied.
+        let mut checksum = String::new();
         let (connection, connection_error) = match fs::read_to_string(path) {
-            Ok(src) => match scan_connection(&src) {
-                Ok(name) => (name, None),
-                Err(e) => (None, Some(e)),
-            },
+            Ok(src) => {
+                checksum = migration_checksum(&src);
+                match scan_connection(&src) {
+                    Ok(name) => (name, None),
+                    Err(e) => (None, Some(e)),
+                }
+            }
             Err(e) => (None, Some(format!("cannot be read: {e}"))),
         };
 
@@ -217,6 +228,7 @@ impl Migration {
             path: path.to_path_buf(),
             connection,
             connection_error,
+            checksum,
         })
     }
 
@@ -338,6 +350,32 @@ struct MigrationState {
     name: String,
     file: Option<Migration>,
     applied: bool,
+    integrity: Integrity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Integrity {
+    Verified,
+    Pending,
+    Missing,
+    Unverified,
+    Renamed,
+    Modified,
+}
+
+#[derive(serde::Serialize)]
+pub struct MigrationCheck {
+    pub connection: String,
+    pub version: String,
+    pub name: String,
+    pub integrity: Integrity,
+}
+
+impl MigrationCheck {
+    pub fn passes(&self) -> bool {
+        matches!(self.integrity, Integrity::Verified | Integrity::Pending)
+    }
 }
 
 /// Migration runner that handles up/down/status operations
@@ -469,7 +507,7 @@ impl MigrationRunner {
     /// One history per resolved connection, shared by explicit and implicit targets.
     fn is_applied(
         &self,
-        cache: &mut HashMap<String, HashMap<String, String>>,
+        cache: &mut HashMap<String, HashMap<String, MigrationRecord>>,
         migration: &Migration,
     ) -> Result<bool, String> {
         let connection = self.connection_of(migration);
@@ -477,16 +515,16 @@ impl MigrationRunner {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
                 let rows = self.run_on(Some(&connection), || {
-                    self.ensure_database()?;
-                    self.history(true)
+                    self.ensure_adapter()?;
+                    self.history(false)
                 })?;
-                e.insert(rows.into_iter().collect())
+                e.insert(rows.into_iter().map(|r| (r.version.clone(), r)).collect())
             }
         };
-        let Some(name) = history.get(&migration.version) else {
+        let Some(record) = history.get(&migration.version) else {
             return Ok(false);
         };
-        Self::verify_name(migration, &connection, name)?;
+        Self::verify_record(migration, &connection, record)?;
         Ok(true)
     }
 
@@ -495,12 +533,24 @@ impl MigrationRunner {
             .unwrap_or_else(crate::db::active_connection_name)
     }
 
-    fn verify_name(migration: &Migration, connection: &str, name: &str) -> Result<(), String> {
+    fn verify_record(
+        migration: &Migration,
+        connection: &str,
+        record: &MigrationRecord,
+    ) -> Result<(), String> {
+        let name = record.name.as_str();
         if migration.name != name {
             return Err(format!(
                 "Migration {} on {connection} was recorded as {name}, but the file is {}. Restore {}_{name}.sl.",
                 migration.version, migration.full_name(), migration.version
             ));
+        }
+        if record
+            .checksum
+            .as_ref()
+            .is_some_and(|sum| sum != &migration.checksum)
+        {
+            return Err(format!("Migration {} on {connection} has a checksum mismatch. Restore {}.sl from the applied revision and create a new migration for changes.", migration.full_name(),migration.full_name()));
         }
         Ok(())
     }
@@ -528,7 +578,7 @@ impl MigrationRunner {
         self.ensure_adapter()?;
         if crate::db::is_sql() {
             // DATABASE_URL already names the target database; ensure version table.
-            return crate::db::sql::ensure_migrations_table();
+            return crate::db::sql::ensure_migration_checksums();
         }
         let config = self.solidb_config()?;
         let mut client =
@@ -623,13 +673,13 @@ impl MigrationRunner {
         Ok(self
             .history(true)?
             .into_iter()
-            .map(|(version, _)| version)
+            .map(|row| row.version)
             .collect())
     }
 
-    fn history(&self, bootstrap: bool) -> Result<Vec<(String, String)>, String> {
+    fn history(&self, bootstrap: bool) -> Result<Vec<MigrationRecord>, String> {
         if crate::db::is_sql() {
-            return crate::db::sql::list_applied_migrations();
+            return crate::db::sql::migration_history();
         }
         let config = self.solidb_config()?;
 
@@ -668,7 +718,7 @@ impl MigrationRunner {
         Self::solidb_history(&client)
     }
 
-    fn solidb_history(client: &SoliDBClient) -> Result<Vec<(String, String)>, String> {
+    fn solidb_history(client: &SoliDBClient) -> Result<Vec<MigrationRecord>, String> {
         let query = "FOR m IN _migrations SORT m.version ASC RETURN m";
         let results = client
             .query(query, None)
@@ -684,7 +734,16 @@ impl MigrationRunner {
                 let name = item.get("name").and_then(|v| v.as_str()).ok_or_else(|| {
                     format!("Invalid migration history: missing name for {version}")
                 })?;
-                Ok((version.to_string(), name.to_string()))
+                let checksum = match item.get("checksum") {
+                    None | Some(serde_json::Value::Null) => None,
+                    Some(serde_json::Value::String(value)) => Some(value.clone()),
+                    _ => return Err(format!("Invalid migration checksum for {version}")),
+                };
+                Ok(MigrationRecord {
+                    version: version.into(),
+                    name: name.into(),
+                    checksum,
+                })
             })
             .collect()
     }
@@ -695,7 +754,11 @@ impl MigrationRunner {
         if crate::db::is_sql() {
             crate::db::sql::check_migration_state(&migration.version, None)?;
             self.execute_migration(migration, "up")?;
-            return crate::db::sql::record_migration(&migration.version, &migration.name);
+            return crate::db::sql::record_checked_migration(
+                &migration.version,
+                &migration.name,
+                &migration.checksum,
+            );
         }
         let config = self.solidb_config()?;
         let version = migration.version.clone();
@@ -741,6 +804,7 @@ impl MigrationRunner {
             "version": version,
             "name": name,
             "batch": batch,
+            "checksum":migration.checksum,
             "executed_at": chrono::Utc::now().to_rfc3339()
         });
 
@@ -780,6 +844,12 @@ impl MigrationRunner {
         // discovery time; neutralize it so it is not executed as a statement.
         let source = fs::read_to_string(&migration.path)
             .map_err(|e| format!("Failed to read migration file: {}", e))?;
+        if migration_checksum(&source) != migration.checksum {
+            return Err(format!(
+                "Migration {} changed after discovery. Retry the command.",
+                migration.full_name()
+            ));
+        }
         let source = strip_connection_declaration(&source);
 
         if crate::db::is_sql() {
@@ -1123,6 +1193,7 @@ let db = MigrationDb();
         let mut applied_migrations = Vec::new();
         let mut skipped = 0usize;
         let mut other_tenancy = 0usize;
+        let mut pending = Vec::new();
 
         for migration in &migrations {
             if self.filtered_out(migration) {
@@ -1133,10 +1204,18 @@ let db = MigrationDb();
                 other_tenancy += 1;
                 continue;
             }
-            if self.is_applied(&mut cache, migration)? {
-                continue;
+            if !self.is_applied(&mut cache, migration)? {
+                pending.push(migration);
             }
+        }
 
+        // Check all selected histories before running even an earlier pending file.
+        let mut ready = std::collections::HashSet::new();
+        for migration in pending {
+            let target = self.connection_of(migration);
+            if ready.insert(target.clone()) {
+                self.run_on(Some(&target), || self.ensure_database())?;
+            }
             if !self.quiet {
                 match &migration.connection {
                     Some(name) => println!(
@@ -1148,14 +1227,9 @@ let db = MigrationDb();
                 }
             }
 
-            let target = self.connection_of(migration);
             self.run_on(Some(&target), || {
                 crate::db::sql::run_migration(|| self.apply_migration(migration))
             })?;
-            cache
-                .entry(target)
-                .or_default()
-                .insert(migration.version.clone(), migration.name.clone());
 
             if !self.quiet {
                 println!("  \x1b[32m   Applied\x1b[0m {}", migration.full_name());
@@ -1185,6 +1259,24 @@ let db = MigrationDb();
     /// Join files with history in both directions. Read each database
     /// once, even when the last file targeting it has been removed.
     fn inventory(&self) -> Result<Vec<MigrationState>, String> {
+        self.read_inventory(true)
+    }
+
+    /// Audit every selected version, including discrepancies after the first.
+    pub fn verify(&self) -> Result<Vec<MigrationCheck>, String> {
+        Ok(self
+            .read_inventory(false)?
+            .into_iter()
+            .map(|row| MigrationCheck {
+                connection: row.connection,
+                version: row.version,
+                name: row.name,
+                integrity: row.integrity,
+            })
+            .collect())
+    }
+
+    fn read_inventory(&self, strict: bool) -> Result<Vec<MigrationState>, String> {
         let migrations = self.get_migrations()?;
         self.ensure_adapter()?;
         let owners = self.history_owners()?;
@@ -1206,20 +1298,30 @@ let db = MigrationDb();
             let history = self
                 .run_on(Some(connection), || self.history(false))
                 .map_err(|e| format!("Cannot read migration history on {connection}: {e}"))?;
-            for (version, name) in history {
+            for record in history {
+                let version = record.version.clone();
                 let file = files.remove(&(connection.clone(), version.clone()));
                 let connection = file
                     .as_ref()
                     .map(|m| self.connection_of(m))
                     .unwrap_or_else(|| connection.clone());
-                if let Some(m) = &file {
-                    Self::verify_name(m, &connection, &name)?;
-                }
+                let integrity = match &file {
+                    None => Integrity::Missing,
+                    Some(m) => match Self::verify_record(m, &connection, &record) {
+                        Err(e) if strict => return Err(e),
+                        Err(_) if m.name != record.name => Integrity::Renamed,
+                        // ignored: the status is what the error says
+                        Err(_) => Integrity::Modified,
+                        Ok(()) if record.checksum.is_none() => Integrity::Unverified,
+                        Ok(()) => Integrity::Verified,
+                    },
+                };
                 rows.push(MigrationState {
                     connection,
                     version,
-                    name,
+                    name: record.name,
                     file,
+                    integrity,
                     applied: true,
                 });
             }
@@ -1230,6 +1332,7 @@ let db = MigrationDb();
             name: m.name.clone(),
             file: Some(m),
             applied: false,
+            integrity: Integrity::Pending,
         }));
         rows.sort_by(|a, b| {
             version_key(&a.version)
@@ -1292,8 +1395,15 @@ let db = MigrationDb();
         };
         let target = self.connection_of(&m);
         self.run_on(Some(&target), || {
+            if crate::db::is_sql() {
+                crate::db::sql::ensure_migration_checksums()?;
+            }
             crate::db::sql::run_migration(|| {
-                crate::db::sql::check_migration_state(&m.version, Some(&m.name))?;
+                crate::db::sql::check_migration_checksum(
+                    &m.version,
+                    Some(&m.name),
+                    Some(&m.checksum),
+                )?;
                 self.execute_migration(&m, "down")?;
                 self.remove_migration_record(&m)?;
                 self.apply_migration(&m)
@@ -1318,7 +1428,11 @@ let db = MigrationDb();
         let target = self.target_of(migration);
         self.run_on(target.as_deref(), || {
             crate::db::sql::run_migration(|| {
-                crate::db::sql::check_migration_state(&migration.version, Some(&migration.name))?;
+                crate::db::sql::check_migration_checksum(
+                    &migration.version,
+                    Some(&migration.name),
+                    Some(&migration.checksum),
+                )?;
                 self.execute_migration(migration, "down")?;
                 self.remove_migration_record(migration)
             })
@@ -1377,6 +1491,7 @@ let db = MigrationDb();
                     name: row.name,
                     applied: row.applied,
                     missing,
+                    verified: row.integrity == Integrity::Verified,
                     connection: match row.file {
                         Some(m) => m.connection,
                         None => Some(row.connection),
@@ -1415,6 +1530,7 @@ pub struct MigrationStatusEntry {
     pub name: String,
     pub applied: bool,
     pub missing: bool,
+    pub verified: bool,
     /// Connection declared in the file, when it declares one.
     pub connection: Option<String>,
 }
@@ -1561,6 +1677,8 @@ pub fn print_status(status: &MigrationStatus) {
     for entry in &status.entries {
         let status_str = if entry.missing {
             "\x1b[31mup (missing file)\x1b[0m"
+        } else if entry.applied && !entry.verified {
+            "\x1b[33mup (unverified)\x1b[0m"
         } else if entry.applied {
             "\x1b[32m   up   \x1b[0m"
         } else {
@@ -1689,6 +1807,7 @@ mod tests {
             path: PathBuf::from("db/migrations/20260812000001_create_orders.sl"),
             connection: connection.map(str::to_string),
             connection_error: None,
+            checksum: String::new(),
         };
         let runner = |filter: Option<&str>| {
             MigrationRunner::new(
@@ -2143,6 +2262,95 @@ end
         const EMPTY_MIGRATION: &str = "def up(db)\nend\ndef down(db)\nend\n";
 
         #[test]
+        fn checksum_drift_blocks_pending_work_and_rollback() {
+            with_sqlite_app(&["drift"], |app| {
+                write_migration(app, "2_base.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                r.migrate_up().expect("apply original");
+                let record = crate::db::sql::migration_history()
+                    .expect("ledger")
+                    .remove(0);
+                assert_eq!(record.checksum, Some(migration_checksum(EMPTY_MIGRATION)));
+                assert!(r.status().is_ok_and(|s| s.entries[0].verified));
+                write_migration(app, "1_pending.sl", EMPTY_MIGRATION);
+                write_migration(app, "2_base.sl", &format!("{EMPTY_MIGRATION}# comment\n"));
+                for outcome in [
+                    r.migrate_up(),
+                    r.migrate_down(),
+                    r.migrate_redo(),
+                    r.migrate_down_steps(None),
+                ] {
+                    assert!(
+                        outcome.is_err_and(
+                            |e| e.contains("checksum mismatch") && e.contains("2_base.sl")
+                        )
+                    );
+                }
+                assert!(r.status().is_err_and(|e| e.contains("checksum mismatch")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["2"]));
+                write_migration(app, "2_base.sl", EMPTY_MIGRATION);
+                assert!(r.migrate_up().is_ok_and(|r| r.applied == ["1_pending"]));
+            });
+        }
+
+        #[test]
+        fn legacy_ledgers_stay_unverified_until_reapplied() {
+            with_sqlite_app(&["legacy_history"], |app| {
+                let r = runner(app);
+                write_migration(app, "01_old.sl", EMPTY_MIGRATION);
+                crate::db::sql::execute_raw("CREATE TABLE _migrations (version TEXT PRIMARY KEY, name TEXT NOT NULL); INSERT INTO _migrations VALUES ('01','old')").expect("old ledger");
+                assert!(r.status().is_ok_and(|s| !s.entries[0].verified));
+                assert!(
+                    crate::db::sql::query_raw("SELECT checksum FROM _migrations", &[]).is_err()
+                );
+                write_migration(app, "2_new.sl", EMPTY_MIGRATION);
+                assert!(r.migrate_up().is_ok_and(|r| r.applied == ["2_new"]));
+                let history = crate::db::sql::migration_history().expect("upgraded ledger");
+                assert_eq!(history[0].checksum, None);
+                assert_eq!(
+                    history[1].checksum,
+                    Some(migration_checksum(EMPTY_MIGRATION))
+                );
+                r.migrate_down().expect("remove new");
+                r.migrate_redo().expect("reapply legacy");
+                assert!(r.status().is_ok_and(|s| s.entries[0].verified));
+            });
+        }
+
+        #[test]
+        fn stale_checksum_is_rechecked_under_lock() {
+            with_sqlite_app(&["stale_sum"], |app| {
+                write_migration(app, "1_original.sl", EMPTY_MIGRATION);
+                let r = runner(app);
+                r.migrate_up().expect("apply");
+                let m = r.rollback_plan(None, None).expect("plan").remove(0);
+                crate::db::sql::execute_raw("UPDATE _migrations SET checksum = 'changed'")
+                    .expect("replace record");
+                assert!(r
+                    .revert(&m)
+                    .is_err_and(|e| e.contains("changed concurrently")));
+                assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
+            });
+        }
+
+        #[test]
+        fn changes_after_discovery_are_rejected() {
+            with_sqlite_app(&["stale_file"], |app| {
+                let r = runner(app);
+                write_migration(app, "1_changed.sl", EMPTY_MIGRATION);
+                let m = r.get_migrations().expect("discover").remove(0);
+                write_migration(
+                    app,
+                    "1_changed.sl",
+                    "def up(db)\n  throw \"unexpected\"\nend\n",
+                );
+                assert!(r
+                    .execute_migration(&m, "up")
+                    .is_err_and(|e| e.contains("changed after discovery")));
+            });
+        }
+
+        #[test]
         fn redo_runs_only_the_last_applied_file() {
             with_sqlite_app(&["redo"], |app| {
                 write_migration(app, "1_base.sl", EMPTY_MIGRATION);
@@ -2207,7 +2415,8 @@ end
                 assert!(r.get_applied_migrations().is_ok_and(|v| v.is_empty()));
                 write_migration(app, "1_probe.sl", &source.replace("throw \"stop\"", ""));
                 assert!(r.migrate_up().is_ok());
-                write_migration(app, "1_probe.sl", source);
+                // Fail the re-insert without changing the already applied file.
+                assert!(crate::db::sql::execute_raw("CREATE TRIGGER reject_insert BEFORE INSERT ON _migrations BEGIN SELECT RAISE(ABORT, 'stop'); END").is_ok());
                 assert!(r.migrate_redo().is_err_and(|e| e.contains("stop")));
                 assert!(r.get_applied_migrations().is_ok_and(|v| v == ["1"]));
                 assert!(crate::db::sql::execute_raw("INSERT INTO probe VALUES (1)").is_ok());

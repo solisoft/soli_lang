@@ -42,6 +42,20 @@ pub struct ServeOptions {
     pub inspect: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TestSelection {
+    Default,
+    Affected {
+        base: Option<String>,
+        explain: bool,
+    },
+    Preview {
+        base: Option<String>,
+        json: bool,
+        explain: bool,
+    },
+}
+
 /// What `soli test` runs hooks and test bodies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TestEngine {
@@ -68,6 +82,12 @@ pub enum CloudAction {
         to: Option<String>,
     },
     Releases,
+}
+
+#[derive(Clone, Copy)]
+pub enum CiProvider {
+    GitHub,
+    GitLab,
 }
 
 pub enum Command {
@@ -189,6 +209,7 @@ pub enum Command {
     Serve(ServeOptions),
     Test {
         paths: Vec<String>,
+        selection: TestSelection,
         /// `None` = user didn't pass `--jobs`; the runner picks a default
         /// once it knows whether the app needs a test server (apps with
         /// `app/controllers/` pay a per-worker subprocess-spawn cost that
@@ -433,7 +454,9 @@ pub enum Command {
         /// Rewrite the removed `[[ … ]]` raw strings as `"""…"""` first.
         migrate_raw_strings: bool,
     },
-    Init,
+    Init {
+        ci: Option<CiProvider>,
+    },
     Add {
         name: String,
         git: Option<String>,
@@ -642,6 +665,9 @@ pub enum DbMigrateAction {
     /// Roll back everything, then migrate up again.
     Reset,
     Status,
+    Verify {
+        json: bool,
+    },
     Generate {
         name: String,
     },
@@ -717,6 +743,8 @@ pub struct ProfileArgs {
     pub hz: u32,
     /// `--profile=alloc`: weigh bytes allocated instead of time.
     pub alloc: bool,
+    pub retained: bool,
+    pub max_cycles: Option<u64>,
 }
 
 impl Default for ProfileArgs {
@@ -725,6 +753,8 @@ impl Default for ProfileArgs {
             out: None,
             hz: solilang::debug::profiler::DEFAULT_HZ,
             alloc: false,
+            retained: false,
+            max_cycles: None,
         }
     }
 }
@@ -754,17 +784,26 @@ fn parse_profile_flag(args: &[String], i: &mut usize, profile: &mut Option<Profi
     match flag {
         "--profile" => {
             let alloc = match inline_value.as_deref() {
-                None | Some("cpu") => false,
+                None | Some("cpu" | "retained") => false,
                 Some("alloc") => true,
                 Some(kind) => {
                     eprintln!(
-                        "Unknown profile kind '{}': --profile=cpu (the default) or --profile=alloc",
+                        "Unknown profile kind '{}': --profile=cpu (the default) or --profile=alloc or --profile=retained",
                         kind
                     );
                     process::exit(64);
                 }
             };
-            profile.get_or_insert_with(ProfileArgs::default).alloc = alloc;
+            let profile = profile.get_or_insert_with(ProfileArgs::default);
+            profile.alloc = alloc;
+            profile.retained = inline_value.as_deref() == Some("retained");
+        }
+        "--profile-max-cycles" => {
+            let count = value_for(flag).parse::<u64>().unwrap_or_else(|_| {
+                eprintln!("--profile-max-cycles expects a non-negative integer");
+                process::exit(64);
+            });
+            profile.get_or_insert_with(ProfileArgs::default).max_cycles = Some(count);
         }
         "--profile-out" => {
             let out = value_for(flag);
@@ -787,7 +826,7 @@ fn parse_profile_flag(args: &[String], i: &mut usize, profile: &mut Option<Profi
         }
         other => {
             eprintln!(
-                "Unknown option: {} (profiler options: --profile[=cpu|alloc], --profile-out FILE, --profile-hz N)",
+                "Unknown option: {} (profiler options: --profile[=cpu|alloc|retained], --profile-out FILE, --profile-hz N)",
                 other
             );
             process::exit(64);
@@ -833,7 +872,7 @@ pub fn print_usage() {
     eprintln!();
     eprintln!("Usage: soli [options] [script.sl] [script arguments…]");
     eprintln!("       soli new <app_name>");
-    eprintln!("       soli init");
+    eprintln!("       soli init [--ci [github|gitlab]]");
     eprintln!("       soli add <name> --git <url> [--tag TAG] [--branch BRANCH] [--rev REV]");
     eprintln!("       soli add <name> --path <path>");
     eprintln!("       soli add <name> --version <version>");
@@ -867,10 +906,12 @@ pub fn print_usage() {
     eprintln!("       soli jobs retry <id> [folder]");
     eprintln!("       soli jobs cancel <id> [folder]");
     eprintln!("       soli worker [folder] [--workers N]");
-    eprintln!("       soli test [paths...] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--performance] [--fail-on-overfetch] [--fail-on-performance-budget] [--performance-report=json] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
+    eprintln!("       soli test --mutation --history [--report html] [--json]");
+    eprintln!("       soli test --mutation [--baseline REF] [--record] [--fail-on-regression] [--fail-on-new-survivors] [--watch [--dashboard]] [--changed [--base REF]] [--file PATH] [--limit N] [--jobs N] [--cache] [--report html] [--min-score PERCENT] [--dry-run | --suggest | --verify-suggestions | --export-suggestions | --apply-suggestions [--dry-run]] [--verify-improvement] [--target-score PERCENT] [--optimize-suggestions] [--budget 60s] [--resume] [--explain] [--json]");
+    eprintln!("       soli test [paths... | --affected [--base REF] [--explain] [--dry-run [--json]]] [--jobs N] [--coverage] [--coverage=FORMAT] [--coverage-min N] [--show-uncovered] [--no-coverage] [--fail-on-n1] [--performance] [--fail-on-overfetch] [--fail-on-performance-budget] [--performance-report=json] [--filter TEXT] [--only PATH] [--fail-fast] [--require-assertions] [--strict] [--max-pending N] [--engine vm] [--known-failures FILE] [--watch] [--browser] [--headed] [--profile]");
     eprintln!("       soli lint [paths...]");
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
-    eprintln!("       soli openapi --typescript SPEC.json | --check BASE.json CURRENT.json");
+    eprintln!("       soli openapi --soli SPEC.json | --typescript SPEC.json | --check BASE.json CURRENT.json");
     eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
     eprintln!(
         "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"
@@ -890,7 +931,7 @@ pub fn print_usage() {
     eprintln!("  soli db:schema:dump [--connection NAME] [--tenant KEY] [folder]");
     eprintln!("  soli db:schema:load [--connection NAME] [--tenant KEY] [folder]");
     eprintln!(
-        "  soli db:migrate <up|down|redo|reset|status> [--connection NAME] [--tenant KEY] [folder]"
+        "  soli db:migrate <up|down|redo|reset|status|verify> [--connection NAME] [--tenant KEY] [folder]"
     );
     eprintln!("  soli db:migrate generate <name> [folder]");
     eprintln!("  soli db:seed [folder] [file.sl]");
@@ -922,7 +963,45 @@ pub fn print_usage() {
     eprintln!(
         "  update [name]      Update a dependency (soli update = self-update to latest release; soli update 3.2.0 = that release)"
     );
+    eprintln!("  hooks install|status|uninstall [--pre-commit | --pre-push] [--json]  Manage repository Git hooks");
+    eprintln!(
+        "  ci --plan [--explain] [--json]    Preview checks, test files, thresholds and mutations"
+    );
+    eprintln!(
+        "  ci --plan --compare LEFT RIGHT    Compare test files, thresholds and mutation workload"
+    );
+    eprintln!(
+        "  ci --plan --recommend --budget 2m    Recommend a profile using recorded durations"
+    );
+    eprintln!("  ci --calibrate [--plan] [--profile NAME] [--samples N]    Record timings for adaptive CI");
+    eprintln!("  ci --adaptive --budget 2m [--fallback fail|project|fast|standard|strict]    Run a compatible profile");
+    eprintln!("  ci --plan --estimate    Estimate check times from local CI recordings");
+    eprintln!("  ci --profile fast|standard|strict|auto  Select CI checks configured in soli.toml");
+    eprintln!("  ci --fix --staged  Preview indexed sources or correct matching working files without staging");
+    eprintln!("  ci --fix --changed [--base REF]  Restrict edits to Git changes, including untracked files");
+    eprintln!("  ci --fix --only RULE  Restrict edits to format or idiom/prefer-includes (also with --dry-run or --diff)");
+    eprintln!("  ci --fix --diff [--json]  Preview a Git patch containing source code without writing files");
+    eprintln!("  ci --fix --dry-run [--json]  Preview corrections without writing files or running checks");
+    eprintln!(
+        "  ci --watch [--dashboard] [--base REF] [--json]  Rerun CI on changes with an optional local dashboard"
+    );
+    eprintln!("  ci --record [--watch]  Save coverage, timings and test outcomes locally");
+    eprintln!("  ci --bisect --good REF [--bad REF] [--coverage-min N | --test-max-ms N] [--explain] [--reproduce] [--json]  Locate a regression along first parents");
+    eprintln!("  ci --replay FILE [--verify-fix [--strict]] [--json]  Replay the regression and optionally check the local fix");
+    eprintln!("  ci --history [--json]  Review recorded runs, slowdowns and unstable tests");
+    eprintln!("  ci --report-dir DIR  Save report.json, soli.sarif and junit.xml from one CI run");
+    eprintln!("  ci [--fix] [--base REF] [--coverage-min N] [--baseline FILE] [--json | --format sarif | --format junit]  Check project and run affected tests");
     eprintln!("  verify [--changed] [--base REV] [--baseline FILE] [--coverage-min N] [--json]");
+    eprintln!("  inspect security [--summary] [--json]       Inventory local access controls and data protections");
+    eprintln!("  inspect tests [--summary | --file FILE | --changed [--base REF] | model NAME | route METHOD PATH] [--json]");
+    eprintln!("  inspect route METHOD PATH [--json]          Trace a literal route to its action, views and data");
+    eprintln!(
+        "  inspect model NAME [--json]                 Show model declarations and dependencies"
+    );
+    eprintln!("  inspect symbol FILE LINE COLUMN [--rename NAME] [--json]  Resolve a local binding or preview a rename");
+    eprintln!("  inspect app [--summary | --file PATH] [--json]  Map application symbols and relationships");
+    eprintln!("  impact --changed [--base REF] [--json]     Compare affected routes before and after Git changes");
+    eprintln!("  impact FILE [--json]                       Trace dependent symbols and routes");
     eprintln!("  context SYMBOL [--budget BYTES] [--json]    Local project evidence");
     eprintln!("  doctor --ai [--json]                        Advisory review");
     eprintln!("  explain CODE --json                         Structured diagnostic help");
@@ -1016,7 +1095,7 @@ pub fn print_usage() {
     eprintln!("  db:migrate           Database migration commands");
     eprintln!("  db:seed              Run database seed scripts (db/seeds.sl, db/seeds/*.sl, or a given file)");
     eprintln!("  routes [folder]      Print the app's route table (-g PATTERN to filter, --json for tooling)");
-    eprintln!("  perf                 Inspect the latest dev request [--route PATH] [--json] [--compare FILE] [--ci]");
+    eprintln!("  perf                 Inspect requests, traces and metrics [--trace FILE | --live PORT | --metrics FILE] [--json]");
     eprintln!("  i18n:export <locale> Write Soli's built-in validation messages to config/locales to edit");
     eprintln!("  i18n:missing <locale> List the translation keys a locale lacks (exit 1 when any)");
     eprintln!("  graph build [folder] Build a code graph in SolidB for agents (graph RAG); --dry-run for JSON");
@@ -1035,6 +1114,7 @@ pub fn print_usage() {
     eprintln!("  --vm            Run a script on the bytecode VM (the default and only engine)");
     eprintln!("  --no-native     Run typed numeric functions interpreted, not as native code");
     eprintln!("  --profile       Sample a script, -e or soli test; print the hottest functions");
+    eprintln!("  --profile=retained  Inspect surviving script instances and cycles (JSON). Use --profile-max-cycles N for CI");
     eprintln!("  --profile-out F Write the profile to F (*.json: speedscope; else folded stacks)");
     eprintln!("  --profile-hz N  Samples per second for --profile (default: 1000)");
     eprintln!("  -d              Daemonize server (creates soli.pid and soli.log)");
@@ -1051,6 +1131,14 @@ pub fn print_usage() {
     eprintln!("  --coverage=FORMAT    Also generate FORMAT reports: html, json, xml (comma-sep)");
     eprintln!("  --coverage-min N     Fail if coverage is below N% (default: no minimum)");
     eprintln!("  --show-uncovered     List every uncovered line and unreached route in the console report");
+    eprintln!(
+        "  --affected           Run tests linked to Git changes, falling back to the full suite"
+    );
+    eprintln!(
+        "  --dry-run [--json]   Preview --affected without starting the app or running tests"
+    );
+    eprintln!("  --base REF           Include commits since the merge base with REF (--affected)");
+    eprintln!("  --explain            Show why --affected chose each spec or kept the full suite");
     eprintln!("  --no-coverage        Skip coverage collection");
     eprintln!("  --browser            Run browser specs in a real headless Chrome");
     eprintln!("  --codegen=URL        Record a browser journey and print a Soli spec");
@@ -1068,7 +1156,7 @@ pub fn print_usage() {
         "  soli new my_app --eui         Same, plus the EUI widget catalogue and a component"
     );
     eprintln!("  soli new my_app --template https://github.com/user/template/archive/main.tar.gz  Create from custom template");
-    eprintln!("  soli init                     Create soli.toml in current directory");
+    eprintln!("  soli init [--ci [github|gitlab]]  Create soli.toml and optionally a CI workflow");
     eprintln!("  soli add math --git https://github.com/user/soli-math --tag v1.0.0");
     eprintln!("  soli add utils --path ../shared/utils");
     eprintln!("  soli remove math              Remove dependency");
@@ -1134,6 +1222,7 @@ pub fn print_usage() {
     eprintln!("  soli db:migrate down --to VERSION  Rollback everything newer than VERSION");
     eprintln!("  soli db:migrate redo          Rollback the last migration and re-run it");
     eprintln!("  soli db:migrate reset         Rollback everything, then migrate up");
+    eprintln!("  soli db:migrate verify [--json]  Check applied migration files and checksums");
     eprintln!("  soli db:migrate status        Show migration status");
     eprintln!("  soli db:migrate up --connection legacy  Migrate a named SQL connection");
     eprintln!("  soli db:migrate up --tenant acme      Migrate one tenant's database");
@@ -1638,7 +1727,7 @@ pub fn parse_args() -> Options {
             "db:migrate" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("db:migrate command requires an action (up, down, redo, reset, status, generate)");
+                    eprintln!("db:migrate command requires an action (up, down, redo, reset, status, verify, generate)");
                     print_usage();
                     process::exit(64);
                 }
@@ -1655,6 +1744,7 @@ pub fn parse_args() -> Options {
                     "redo" => DbMigrateAction::Redo,
                     "reset" => DbMigrateAction::Reset,
                     "status" => DbMigrateAction::Status,
+                    "verify" => DbMigrateAction::Verify { json: false },
                     "generate" => {
                         i += 1;
                         if i >= args.len() {
@@ -1668,7 +1758,7 @@ pub fn parse_args() -> Options {
                     }
                     _ => {
                         eprintln!(
-                            "Unknown db:migrate action: {} (valid: up, down, redo, reset, status, generate)",
+                            "Unknown db:migrate action: {} (valid: up, down, redo, reset, status, verify, generate)",
                             action_str
                         );
                         print_usage();
@@ -1682,6 +1772,10 @@ pub fn parse_args() -> Options {
                 let mut action = action;
                 while i < args.len() {
                     match args[i].as_str() {
+                        "--json" if matches!(action, DbMigrateAction::Verify { .. }) => {
+                            action = DbMigrateAction::Verify { json: true };
+                            i += 1;
+                        }
                         "--step" | "--to" | "--version" => {
                             let flag = args[i].clone();
                             i += 1;
@@ -1974,39 +2068,11 @@ pub fn parse_args() -> Options {
                 return options;
             }
             "perf" => {
-                let mut perf = super::perf::Options::default();
-                i += 1;
-                while i < args.len() {
-                    let flag = args[i].as_str();
-                    match flag {
-                        "--ci" => perf.ci = true,
-                        "--json" => perf.json = true,
-                        "--route" | "--compare" => {
-                            i += 1;
-                            let Some(value) =
-                                args.get(i).filter(|s| !s.is_empty() && !s.starts_with('-'))
-                            else {
-                                eprintln!("soli perf: {flag} needs a value");
-                                process::exit(64);
-                            };
-                            if flag == "--route" {
-                                perf.route = Some(value.clone());
-                            } else {
-                                perf.compare = Some(value.clone());
-                            }
-                        }
-                        "--help" | "-h" => {
-                            println!("soli perf [--route PATH|HANDLER] [--json] [--compare FILE] [--ci]\nInspect the newest matching request recorded by soli serve --dev. Compare a saved JSON report. --ci fails on HTTP errors, repeated reads or a query count increase.");
-                            process::exit(0);
-                        }
-                        _ => {
-                            eprintln!("Unknown option for perf: {flag}");
-                            process::exit(64);
-                        }
-                    }
-                    i += 1;
-                }
-                options.command = Command::Perf(perf);
+                options.command =
+                    Command::Perf(super::perf::parse(&args[i + 1..]).unwrap_or_else(|error| {
+                        eprintln!("soli perf: {error}");
+                        process::exit(64);
+                    }));
                 return options;
             }
             "agent" => {
@@ -2626,7 +2692,25 @@ pub fn parse_args() -> Options {
                 return options;
             }
             "init" => {
-                options.command = Command::Init;
+                let ci = match &args[i + 1..] {
+                    [] => None,
+                    [flag] if flag == "--ci" => Some(CiProvider::GitHub),
+                    [flag, provider] if flag == "--ci" && provider == "github" => {
+                        Some(CiProvider::GitHub)
+                    }
+                    [flag, provider] if flag == "--ci" && provider == "gitlab" => {
+                        Some(CiProvider::GitLab)
+                    }
+                    [flag] if flag == "--help" || flag == "-h" => {
+                        println!("soli init [--ci [github|gitlab]]\nCreate soli.toml. With --ci, add GitHub Actions (default) or GitLab CI and preserve existing files.");
+                        process::exit(0);
+                    }
+                    _ => {
+                        eprintln!("Usage: soli init [--ci [github|gitlab]]");
+                        process::exit(64);
+                    }
+                };
+                options.command = Command::Init { ci };
                 return options;
             }
             "add" => {
@@ -3244,6 +3328,11 @@ pub fn parse_args() -> Options {
             "test" => {
                 i += 1;
                 let mut paths: Vec<String> = Vec::new();
+                let mut affected = false;
+                let mut base = None;
+                let mut dry_run = false;
+                let mut json = false;
+                let mut explain = false;
                 let mut jobs: Option<usize> = None;
                 let mut coverage_formats: Vec<String> = vec!["console".to_string()];
                 let mut coverage_min: Option<f64> = None;
@@ -3380,6 +3469,25 @@ pub fn parse_args() -> Options {
                                     coverage_formats.push("console".to_string());
                                 }
                             }
+                            "--affected" => affected = true,
+                            flag if flag == "--base" || flag.starts_with("--base=") => {
+                                let value = if flag == "--base" {
+                                    i += 1;
+                                    args.get(i).map(String::as_str)
+                                } else {
+                                    flag.strip_prefix("--base=")
+                                };
+                                let Some(value) = value.filter(|v| {
+                                    base.is_none() && !v.is_empty() && !v.starts_with('-')
+                                }) else {
+                                    eprintln!("--base requires a single Git revision");
+                                    process::exit(64);
+                                };
+                                base = Some(value.to_owned());
+                            }
+                            "--dry-run" => dry_run = true,
+                            "--json" => json = true,
+                            "--explain" => explain = true,
                             "--no-coverage" => {
                                 no_coverage = true;
                             }
@@ -3466,6 +3574,10 @@ pub fn parse_args() -> Options {
                                 only.push(args[i].clone());
                             }
                             flag if flag.starts_with("--codegen=") => {
+                                if args.iter().any(|a| a == "--dry-run") {
+                                    eprintln!("--dry-run cannot be combined with --codegen");
+                                    process::exit(64);
+                                }
                                 let chrome =
                                     solilang::platform::browser::find_chrome().unwrap_or_default();
                                 let script=concat!(include_str!("../interpreter/builtins/browser/codegen.cjs"),
@@ -3529,7 +3641,15 @@ pub fn parse_args() -> Options {
                     }
                     i += 1;
                 }
-                if browser {
+                if json && !dry_run {
+                    eprintln!("soli test --json requires --dry-run");
+                    process::exit(64);
+                }
+                if dry_run && (!affected || watch || options.profile.is_some()) {
+                    eprintln!("--dry-run requires --affected and cannot be combined with --watch or --profile");
+                    process::exit(64);
+                }
+                if browser && !dry_run {
                     if let Err(e) =
                         solilang::interpreter::builtins::browser::configure(browser_options)
                     {
@@ -3537,12 +3657,35 @@ pub fn parse_args() -> Options {
                         process::exit(64);
                     }
                 }
+                if base.is_some() && !affected {
+                    eprintln!("--base requires --affected");
+                    process::exit(64);
+                }
+                if explain && !affected {
+                    eprintln!("--explain requires --affected");
+                    process::exit(64);
+                }
+                if affected && (!paths.is_empty() || filter.is_some() || !only.is_empty()) {
+                    eprintln!("--affected cannot be combined with paths, --filter or --only");
+                    process::exit(64);
+                }
                 if no_coverage && coverage_min.is_some() {
                     eprintln!("--coverage-min requires coverage; remove --no-coverage");
                     process::exit(64);
                 }
                 options.command = Command::Test {
                     paths,
+                    selection: if dry_run {
+                        TestSelection::Preview {
+                            base,
+                            json,
+                            explain,
+                        }
+                    } else if affected {
+                        TestSelection::Affected { base, explain }
+                    } else {
+                        TestSelection::Default
+                    },
                     jobs,
                     coverage_formats: if no_coverage {
                         vec![]

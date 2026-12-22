@@ -1384,6 +1384,7 @@ pub fn migrations_table_sql_d(d: Dialect) -> &'static str {
             "CREATE TABLE IF NOT EXISTS _migrations (\n\
              \tversion TEXT PRIMARY KEY,\n\
              \tname TEXT NOT NULL,\n\
+             \tchecksum VARCHAR(64),\n\
              \texecuted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()\n\
              )"
         }
@@ -1391,6 +1392,7 @@ pub fn migrations_table_sql_d(d: Dialect) -> &'static str {
             "CREATE TABLE IF NOT EXISTS `_migrations` (\n\
              \t`version` VARCHAR(64) PRIMARY KEY,\n\
              \t`name` VARCHAR(255) NOT NULL,\n\
+             \tchecksum VARCHAR(64),\n\
              \t`executed_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP\n\
              )"
         }
@@ -1398,6 +1400,7 @@ pub fn migrations_table_sql_d(d: Dialect) -> &'static str {
             "CREATE TABLE IF NOT EXISTS \"_migrations\" (\n\
              \t\"version\" TEXT PRIMARY KEY,\n\
              \t\"name\" TEXT NOT NULL,\n\
+             \tchecksum VARCHAR(64),\n\
              \t\"executed_at\" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP\n\
              )"
         }

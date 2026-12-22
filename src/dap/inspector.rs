@@ -16,6 +16,13 @@ use std::time::Duration;
 use super::{read_message, send_stopped, Adapter, Wire};
 use crate::debug::session::{self, Command, Event};
 
+static ADDRESS: std::sync::OnceLock<SocketAddr> = std::sync::OnceLock::new();
+
+/// Only the inspector started by this process can be used by the web console.
+pub(crate) fn inspector_address() -> Option<SocketAddr> {
+    ADDRESS.get().copied()
+}
+
 /// How long a connection may take to say something before it has attached.
 const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -53,22 +60,31 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
     {
         let current = current.clone();
         let stopped = stopped.clone();
+        let resume = commands.clone();
         std::thread::Builder::new()
             .name("soli-inspect-events".into())
             .spawn(move || {
                 for event in events {
-                    let wire = current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    let active = current.lock().unwrap_or_else(|e| e.into_inner());
+                    let wire = active.clone();
                     match event {
                         Event::Stopped {
                             reason,
                             description,
                         } => {
-                            stopped.store(true, Ordering::Release);
-                            if let Some(wire) = wire {
+                            // Serialize stop publication with disconnect. An event
+                            // queued as the socket closes must not strand a worker.
+                            if let Some(wire) = wire.filter(|_| session::client_connected()) {
+                                stopped.store(true, Ordering::Release);
+                                drop(active);
                                 send_stopped(&wire, reason, &description);
+                            } else {
+                                // ignored: the paused thread is gone, nothing to resume
+                                let _ = resume.send(Command::Continue);
                             }
                         }
                         Event::Output { text } => {
+                            drop(active);
                             if let Some(wire) = wire {
                                 wire.event(
                                     "output",
@@ -140,6 +156,7 @@ pub fn start_inspector(addr: &str, token: String) -> Result<SocketAddr, String> 
             }
         })
         .map_err(|e| e.to_string())?;
+    let _ = ADDRESS.set(bound);
     Ok(bound)
 }
 

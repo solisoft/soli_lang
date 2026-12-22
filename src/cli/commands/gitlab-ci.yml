@@ -1,0 +1,36 @@
+soli-checks:
+  stage: test
+  image: ubuntu:24.04
+  timeout: 30 minutes
+  variables:
+    GIT_DEPTH: "0"
+    SOLI_VERSION: "__SOLI_VERSION__"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+  before_script:
+    - apt-get update -qq
+    - apt-get install -y --no-install-recommends ca-certificates curl git jq
+  script:
+    - |
+      set -euo pipefail
+      RUNNER_TEMP=$(mktemp -d)
+      export RUNNER_TEMP
+      (
+        __INSTALL__
+      )
+      export PATH="$RUNNER_TEMP/soli-bin:$PATH"
+      soli install
+      export BASE_SHA="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
+      result=0
+      bash <<'SOLI_CHECKS' || result=$?
+      __CHECKS__
+      SOLI_CHECKS
+      mv -T "$RUNNER_TEMP/soli.sarif" soli.sarif
+      exit "$result"
+  artifacts:
+    when: always
+    paths:
+      - soli.sarif

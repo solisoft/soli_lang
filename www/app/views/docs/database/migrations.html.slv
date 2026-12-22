@@ -143,7 +143,7 @@ soli db:migrate reset</code></pre>
             </div>
             <p class="mt-3 text-gray-400"><code>redo</code> validates the history and replays only the last applied migration. Pending files stay pending. On a fresh database it does nothing. A <code>--to</code> target must have a file and an applied record on each connection where it occurs.</p>
             <p class="mt-3 text-gray-400">SQLite connections that point to the same file share one history. SQLite ignores ASCII letter case in the history table name.</p>
-            <p class="mt-3 text-gray-400">On SQLite and native PostgreSQL each migration and its history update share a transaction, including both halves of <code>redo</code>. The runner rechecks the version and recorded name under lock before executing the file. Retry the command if another runner changed that entry. Earlier migrations stay committed. Keep transaction control out of <code>db.execute</code>. Run commands such as PostgreSQL <code>CREATE INDEX CONCURRENTLY</code> separately. Other connections and external side effects are outside this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.</p>
+            <p class="mt-3 text-gray-400">On SQLite and native PostgreSQL each migration and its history update share a transaction, including both halves of <code>redo</code>. The runner rechecks the version, recorded name and available checksum under lock before executing the file. Retry the command if another runner changed that entry. Earlier migrations stay committed. Keep transaction control out of <code>db.execute</code>. Run commands such as PostgreSQL <code>CREATE INDEX CONCURRENTLY</code> separately. Other connections and external side effects are outside this transaction. MySQL, SoliDB, D1 and Hyperdrive do not offer this guarantee.</p>
         </div>
 
         <div class="p-4 rounded-xl bg-white/5 border border-white/10">
@@ -155,6 +155,11 @@ soli db:migrate reset</code></pre>
 <pre><code class="language-bash text-sm">soli db:migrate status</code></pre>
             </div>
             <p class="mt-3 text-gray-400">An applied version with no matching file appears as <code>up (missing file)</code>. Restore the original file before rolling it back.</p>
+            <h4 class="mt-5 font-semibold text-white">Verify migration files</h4>
+            <p class="mt-3 text-gray-400">When a migration runs, Soli records a SHA-256 checksum of the exact file bytes in <code>_migrations</code>. Comments, line endings and the connection declaration all count. The checksum covers the file itself. Changes to models or services loaded by the migration are outside this check.</p>
+            <p class="mt-3 text-gray-400">If the file changes, <code>up</code>, <code>down</code>, <code>redo</code> and <code>reset</code> stop before executing migration code in the selected scope. Restore the original file from the deployed revision and create a new migration for the change. To edit a local migration during development, roll it back before editing.</p>
+            <p class="mt-3 text-gray-400">Use <code>soli db:migrate verify --json</code> in CI to audit all selected versions without running migration code. The usual <code>--connection NAME</code> and <code>--tenant KEY</code> filters apply. Exit 0 allows <code>verified</code> and <code>pending</code> entries. Exit 1 means at least one entry is <code>modified</code>, <code>renamed</code>, <code>missing</code> or <code>unverified</code>. Exit 2 indicates a failure reading the inventory. Check <code>entries[].integrity</code> for each version.</p>
+            <p class="mt-3 text-gray-400">Older records without a checksum appear as <code>up (unverified)</code> in <code>status</code>. They still allow normal migrations. Soli leaves their checksum empty until the migration is applied again. SQL schema dumps preserve recorded checksums. Loading an older dump keeps those versions unverified.</p>
             <div class="rounded-lg bg-[#171412] p-3 mt-3 text-sm font-mono text-gray-300">
 <pre>  Database Migrations
 

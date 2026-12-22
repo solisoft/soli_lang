@@ -1735,6 +1735,11 @@ fn metrics_endpoint_serves_prometheus_text_to_loopback() {
         body.contains("# TYPE soli_http_requests_total counter"),
         "body was: {body}"
     );
+    assert!(body.contains("\nsoli_metrics_elapsed_seconds "));
+    #[cfg(unix)]
+    assert!(body.contains("\nsoli_process_cpu_seconds_total "));
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    assert!(body.contains("\nsoli_process_resident_memory_bytes "));
     let requests = body
         .lines()
         .find_map(|line| line.strip_prefix("soli_http_requests_total "))
@@ -2255,6 +2260,7 @@ end
         2,
         "{lines:#?}"
     );
+    assert!(has("soli.http.queue.duration:") >= 2, "{lines:#?}");
     assert_eq!(has("checkout.duration:"), 2, "{lines:#?}");
     assert!(
         lines
@@ -3558,6 +3564,11 @@ fn perf_inspects_the_selected_request_and_compares_a_saved_report(
             .args(args)
             .output()
     };
+    let trace = inspect(&["--trace", "dev", "--route", "home#work", "--json", "--ci"])?;
+    assert!(trace.status.success(), "{trace:?}");
+    let tree: serde_json::Value = serde_json::from_slice(&trace.stdout)?;
+    assert_eq!(tree["requests"][0]["handler"], "home#work");
+    assert_eq!(tree["requests"][0]["status"], 200);
     let result = inspect(&["--json", "--route", "/work"])?;
     assert!(result.status.success(), "{result:?}");
     let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
@@ -3750,4 +3761,642 @@ fn performance_reports_isolate_concurrent_requests_and_hide_request_data() {
             });
         }
     });
+}
+
+#[test]
+fn http_queue_timeout_skips_stale_work_and_exposes_saturation() {
+    let dir = tempfile::tempdir().unwrap();
+    let started = dir.path().join("started");
+    let executed = dir.path().join("executed");
+    let controller = format!(
+        r#"class QueueController < Controller
+  def ping(req)
+    return render_text("ok")
+  end
+  def slow(req)
+    barf("{}", "started")
+    sleep(1.0)
+    return render_text("finished")
+  end
+  def queued(req)
+    barf("{}", "executed")
+    return render_text("unexpected")
+  end
+end
+"#,
+        started.display(),
+        executed.display()
+    );
+    let server = serve_app_in(
+        dir.path(),
+        &[
+            (
+                "config/routes.sl",
+                r#"get("/ping", "queue#ping")
+get("/slow", "queue#slow")
+get("/queued", "queue#queued")
+"#,
+            ),
+            ("app/controllers/queue_controller.sl", &controller),
+        ],
+        &[
+            ("SOLI_COROUTINES", "0"),
+            ("SOLI_METRICS", "1"),
+            ("SOLI_HTTP_QUEUE_TIMEOUT_MS", "100"),
+        ],
+    );
+    let url = server.url("/slow");
+    let slow = thread::spawn(move || {
+        body_string(
+            ureq::get(&url)
+                .timeout(Duration::from_secs(5))
+                .call()
+                .unwrap(),
+        )
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "slow handler never started");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let get = |path| ureq::get(&server.url(path)).timeout(Duration::from_secs(3));
+    let response = get("/queued")
+        .call()
+        .unwrap_err()
+        .into_response()
+        .expect("HTTP response");
+    assert_eq!(response.status(), 503);
+    assert_eq!(response.header("Retry-After"), Some("1"));
+    assert_eq!(response.header("Cache-Control"), Some("no-store"));
+    assert_eq!(get("/_health").call().unwrap().status(), 200);
+    assert_eq!(get("/_ready").call().unwrap().status(), 200);
+    let metrics = body_string(get("/_metrics").call().unwrap());
+    assert!(metrics.contains("soli_http_queue_depth 1\n"));
+    assert!(metrics.contains("soli_http_queue_capacity 64\n"));
+    assert!(metrics.contains("soli_http_queue_rejections_total 1\n"));
+    assert_eq!(slow.join().unwrap(), "finished");
+    assert_eq!(body_string(get("/ping").call().unwrap()), "ok");
+    assert!(!executed.exists(), "a rejected handler ran after the 503");
+    let metrics = body_string(get("/_metrics").call().unwrap());
+    assert!(metrics.contains("soli_http_queue_depth 0\n"));
+    assert!(metrics.contains("soli_http_queue_duration_seconds_count 3\n"));
+}
+
+#[test]
+fn http_client_metrics_separate_attempts_from_calls_and_hide_destinations() {
+    let source = tempfile::tempdir().unwrap();
+    let upstream = serve_app_in(
+        source.path(),
+        &[
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/private-order\", \"home#busy\")\n",
+            ),
+            (
+                "app/controllers/home_controller.sl",
+                r#"class HomeController < Controller
+  def ping(req)
+    return render_text("pong")
+  end
+  def busy(req)
+    return {"status": 503, "body": "try again"}
+  end
+end
+"#,
+            ),
+        ],
+        &[],
+    );
+    let app = tempfile::tempdir().unwrap();
+    let controller = r#"class HomeController < Controller
+  def ping(req)
+    return render_text("pong")
+  end
+  def run(req)
+    CircuitBreaker.configure("private-circuit", {"threshold": 1})
+    let url = "ORIGIN/private-order?token=private-token"
+    let opts = {"resilience": {"attempts": 2, "base_delay": 0, "circuit": "private-circuit"}}
+    let first = HTTP.request("GET", url, opts)
+    let second = HTTP.request("GET", url, opts) rescue null
+    let bodies = HTTP.get_all(["ORIGIN/ping", "ORIGIN/ping"])
+    return render_text(str(first["status"]) + bodies[0])
+  end
+end
+"#
+    .replace("ORIGIN", &upstream.url(""));
+    let agent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    agent
+        .set_read_timeout(Some(Duration::from_millis(500)))
+        .unwrap();
+    let server = serve_app_in(
+        app.path(),
+        &[
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/run\", \"home#run\")\n",
+            ),
+            ("app/controllers/home_controller.sl", &controller),
+        ],
+        &[
+            (
+                "SOLI_HTTP_ALLOW_HOSTS",
+                &format!("127.0.0.1:{}", upstream.port),
+            ),
+            (
+                "SOLI_HTTP_DEPENDENCIES",
+                &format!("catalog={}", upstream.url("")),
+            ),
+            ("SOLI_STATSD", &agent.local_addr().unwrap().to_string()),
+            ("SOLI_METRICS", "1"),
+        ],
+    );
+    let get = |path| {
+        body_string(
+            ureq::get(&server.url(path))
+                .timeout(Duration::from_secs(5))
+                .call()
+                .unwrap(),
+        )
+    };
+    assert_eq!(get("/run"), "503pong");
+    let metrics = get("/_metrics");
+    for (phase, outcome, count) in [
+        ("attempt", "5xx", 2),
+        ("attempt", "2xx", 2),
+        ("request", "5xx", 1),
+        ("request", "circuit_open", 1),
+    ] {
+        let line = format!("soli_http_client_{phase}_duration_seconds_count{{dependency=\"catalog\",method=\"GET\",outcome=\"{outcome}\"}} {count}\n");
+        assert!(metrics.contains(&line), "missing {line}");
+    }
+    let mut packets = String::new();
+    let mut buf = [0; 65536];
+    while let Ok(n) = agent.recv(&mut buf) {
+        packets.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
+    assert!(packets.contains("soli.http.client.attempt.duration:"));
+    assert!(packets.contains("soli.http.client.request.duration:"));
+    assert!(packets.contains("dependency:catalog,method:GET,outcome:circuit_open"));
+    for secret in ["private-order", "private-token", "private-circuit"] {
+        assert!(!metrics.contains(secret) && !packets.contains(secret));
+    }
+}
+
+#[test]
+fn http_retention_rechecks_survivors_and_isolates_coroutines() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = &[
+        (
+            "config/routes.sl",
+            "get(\"/ping\", \"home#ping\")\nget(\"/loop\", \"home#cycle\")\n",
+        ),
+        (
+            "app/models/loop_item.sl",
+            r#"class LoopItem
+  link: Any
+
+  new()
+    @link = this
+  end
+end
+"#,
+        ),
+        (
+            "app/controllers/home_controller.sl",
+            r#"class HomeController < Controller
+  def ping(req)
+    return render_text("ok")
+  end
+
+  def cycle(req)
+    first = new LoopItem()
+    sleep(0.1)
+    second = new LoopItem()
+    return render_text("done")
+  end
+end
+"#,
+        ),
+    ];
+    let server = serve_app_in(
+        dir.path(),
+        files,
+        &[("SOLI_HTTP_RETENTION", "1"), ("SOLI_COROUTINES", "1")],
+    );
+    assert_eq!(status_of(&server, "/loop", None), 200);
+    let tasks: Vec<_> = (0..4)
+        .map(|_| {
+            let url = server.url("/loop");
+            thread::spawn(move || {
+                body_string(
+                    ureq::get(&url)
+                        .timeout(Duration::from_secs(5))
+                        .call()
+                        .unwrap(),
+                )
+            })
+        })
+        .collect();
+    for task in tasks {
+        assert_eq!(task.join().unwrap(), "done");
+    }
+    assert_eq!(status_of(&server, "/ping", None), 200);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while metric(&server, "soli_http_retention_survived_total") < 10 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(metric(&server, "soli_http_retention_cycles_total"), 10);
+    assert!(metric(&server, "soli_http_retention_survived_total") >= 10);
+    assert_eq!(metric(&server, "soli_http_retention_skipped_total"), 0);
+    let log = std::fs::read_to_string(dir.path().join("stderr.log")).unwrap();
+    assert!(
+        log.contains("HTTP retention cycle") && log.contains("LoopItem"),
+        "{log}"
+    );
+    let body = body_string(ureq::get(&server.url("/_metrics")).call().unwrap());
+    assert!(!body.contains("LoopItem"));
+}
+
+const WORKBENCH: &[&str] = &[
+    "debugger",
+    "database",
+    "runner",
+    "playground",
+    "requests",
+    "logs",
+    "overview",
+    "graph",
+    "impact",
+    "ci",
+    "mutations",
+    "performance",
+    "memory",
+    "security",
+    "api",
+    "migrations",
+];
+const WORKBENCH_APP: &[(&str, &str)] = &[
+    ("config/routes.sl", "get(\"/ping\", \"home#ping\")\n"),
+    (
+        "app/controllers/home_controller.sl",
+        HOME_CONTROLLER_WITH_PING,
+    ),
+];
+
+#[test]
+fn workbench_stays_out_of_production() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = serve_app_in(dir.path(), WORKBENCH_APP, &[]);
+    for name in WORKBENCH {
+        let path = format!("/__soli/{name}");
+        assert_eq!(status_of(&server, &path, None), 404, "{path}");
+        assert_eq!(
+            status_of(
+                &server,
+                &format!("{path}?data"),
+                Some(("X-Soli-Console", "1"))
+            ),
+            404,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn workbench_uses_dev_gate_and_served_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = serve_app_with_args(dir.path(), WORKBENCH_APP, &[], &["--dev"]);
+    for name in WORKBENCH {
+        let path = format!("/__soli/{name}");
+        let resp = ureq::get(&server.url(&path)).call().unwrap();
+        assert_eq!(resp.header("Cache-Control"), Some("no-store"));
+        let html = body_string(resp);
+        assert!(html.contains(&format!("href=\"{path}\" aria-current=\"page\"")));
+        assert!(html.contains("id=\"workbench\""));
+        assert_eq!(
+            status_of(&server, &path, Some(("Host", "untrusted.example"))),
+            404
+        );
+        assert_eq!(status_of(&server, &format!("{path}?data"), None), 403);
+    }
+    let data = |name: &str| -> serde_json::Value {
+        let resp = ureq::get(&server.url(&format!("/__soli/{name}?data")))
+            .set("X-Soli-Console", "1")
+            .call()
+            .unwrap();
+        serde_json::from_str(&body_string(resp)).unwrap()
+    };
+    assert_eq!(data("overview")["summary"]["files"], 2);
+    assert!(data("graph")["edges"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["edge_kind"] == "routes_to"));
+    assert_eq!(data("ci")["plan"]["dry_run"], true);
+    assert_eq!(data("security")["routes"][0]["route"], "GET /ping");
+    let spec: serde_json::Value = serde_json::from_str(&body_string(
+        ureq::get(&server.url("/openapi.json")).call().unwrap(),
+    ))
+    .unwrap();
+    assert!(spec["paths"]["/ping"]["get"].is_object());
+    assert_eq!(data("mutations")["history"]["scope"], "mutation_history");
+    assert!(data("memory").is_null());
+    let file = dir.path().join("soli-retained.json");
+    std::fs::write(&file, r#"{"created":7}"#).unwrap();
+    assert_eq!(data("memory")["created"], 7);
+    std::fs::write(&file, "invalid").unwrap();
+    assert!(data("memory")["error"].is_string());
+}
+
+#[test]
+fn workbench_actions_require_origin_and_explicit_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = serve_app_with_args(
+        dir.path(),
+        WORKBENCH_APP,
+        &[
+            ("SOLI_DEV_COLLECTIONS", "items,_soli_errors,bad-name"),
+            ("SOLI_DEV_DB_WRITE", "0"),
+        ],
+        &["--dev"],
+    );
+    let post = |name: &str, origin: &str, body: &str| match ureq::post(
+        &server.url(&format!("/__soli/{name}")),
+    )
+    .set("Origin", origin)
+    .set("X-Soli-Console", "1")
+    .set("Content-Type", "application/json")
+    .send_string(body)
+    {
+        Ok(r) => r.status(),
+        Err(ureq::Error::Status(s, _)) => s,
+        Err(e) => panic!("{e}"),
+    };
+    for name in ["database", "runner"] {
+        assert_eq!(post(name, "https://other.example", "{}"), 403);
+    }
+    let origin = server.url("");
+    assert_eq!(post("runner", &origin, r#"{"job":"unknown"}"#), 400);
+    assert_eq!(
+        post("runner", &origin, r#"{"job":"ci","args":["--fix"]}"#),
+        400
+    );
+    assert_eq!(
+        post(
+            "database",
+            &origin,
+            r#"{"collection":"_soli_errors","op":"list"}"#
+        ),
+        400
+    );
+    assert_eq!(
+        post(
+            "database",
+            &origin,
+            r#"{"collection":"items","op":"delete","key":"a"}"#
+        ),
+        400
+    );
+    let feed = body_string(
+        ureq::get(&server.url("/__soli/logs?data"))
+            .set("X-Soli-Console", "1")
+            .call()
+            .unwrap(),
+    );
+    assert!(feed.contains("/ping"), "{feed}");
+    assert!(!feed.contains("headers"));
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn workbench_database_pages_and_edits_documents() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}", dir.path().join("studio.sqlite").display());
+    let server = serve_app_with_args(
+        dir.path(),
+        WORKBENCH_APP,
+        &[
+            ("SOLI_DEV_COLLECTIONS", "items"),
+            ("SOLI_DEV_DB_WRITE", "1"),
+            ("DATABASE_URL", &url),
+            ("SOLI_DB_ADAPTER", "sqlite"),
+        ],
+        &["--dev"],
+    );
+    let request = |body: &str| {
+        let result = ureq::post(&server.url("/__soli/database"))
+            .set("Origin", &server.url(""))
+            .set("X-Soli-Console", "1")
+            .set("Content-Type", "application/json")
+            .send_string(body);
+        let response = match result {
+            Ok(r) => r,
+            Err(ureq::Error::Status(s, r)) => panic!(
+                "{s} {} {}",
+                body_string(r),
+                std::fs::read_to_string(dir.path().join("stderr.log")).unwrap()
+            ),
+            Err(e) => panic!("{e}"),
+        };
+        serde_json::from_str::<serde_json::Value>(&body_string(response)).unwrap()
+    };
+    let list = r#"{"collection":"items","op":"list"}"#;
+    request(
+        r#"{"collection":"items","op":"create","key":"one","fields":{"name":"first","value":2}}"#,
+    );
+    request(r#"{"collection":"items","op":"patch","key":"one","fields":{"name":"updated"}}"#);
+    let data = request(list);
+    assert_eq!(data["rows"][0]["name"], "updated", "{data}");
+    assert_eq!(data["rows"][0]["value"], 2);
+    assert_eq!(data["rows"][0]["_key"], "one");
+    request(r#"{"collection":"items","op":"delete","key":"one"}"#);
+    assert_eq!(request(list)["rows"], serde_json::json!([]));
+}
+
+#[test]
+fn workbench_runs_recorded_checks_only_on_explicit_post() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut files = WORKBENCH_APP.to_vec();
+    files.extend([("app/services/price.sl","def eligible(n: Int)\n  return n >= 10\nend\n"),("tests/price_spec.sl","describe(\"Price\") do\n  test(\"accepted\") do\n    assert_eq(eligible(12), true)\n  end\nend\n")]);
+    let server = serve_app_with_args(dir.path(), &files, &[], &["--dev"]);
+    assert_eq!(
+        status_of(
+            &server,
+            "/__soli/runner?data",
+            Some(("X-Soli-Console", "1"))
+        ),
+        200
+    );
+    assert!(!dir.path().join("tmp/soli-ci-history.json").exists());
+    let run = |job: &str| {
+        let response = ureq::post(&server.url("/__soli/runner"))
+            .set("Origin", &server.url(""))
+            .set("X-Soli-Console", "1")
+            .set("Content-Type", "application/json")
+            .send_string(&serde_json::json!({"job":job}).to_string())
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&body_string(response)).unwrap()
+    };
+    let ci = run("ci");
+    assert!(
+        ci["steps"].as_array().is_some_and(|steps| steps
+            .iter()
+            .any(|s| s["id"] == "test" && s["counts"]["tests"] == 1)),
+        "{ci}"
+    );
+    let mutations = run("mutations");
+    assert_eq!(mutations["scope"], "mutation", "{mutations}");
+    assert!(
+        mutations["mutations"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()),
+        "{mutations}"
+    );
+}
+
+#[test]
+fn web_debugger_authenticates_steps_and_resumes_on_close() {
+    use serde_json::{json, Value};
+    use tungstenite::{client::IntoClientRequest, Message};
+    let dir = tempfile::tempdir().unwrap();
+    let files = &[
+        (
+            "config/routes.sl",
+            "get(\"/ping\", \"home#ping\")\nget(\"/sum\", \"home#sum\")\n",
+        ),
+        (
+            "app/controllers/home_controller.sl",
+            r#"class HomeController < Controller
+  def ping(req)
+    {"status": 200, "body": "pong"}
+  end
+  def sum(req)
+    a = params["a"].to_i
+    b = params["b"].to_i
+    total = a + b
+    {"status": 200, "body": "total #{total}"}
+  end
+end
+"#,
+        ),
+    ];
+    let server = serve_app_with_args(
+        dir.path(),
+        files,
+        &[("SOLI_DEV_REPL_SECRET", "debug-test-token")],
+        &["--dev", "--inspect=127.0.0.1:0"],
+    );
+    let connect = |origin: &str| {
+        let mut req = format!("ws://127.0.0.1:{}/__soli/debugger/socket", server.port)
+            .into_client_request()
+            .unwrap();
+        if !origin.is_empty() {
+            req.headers_mut().insert("Origin", origin.parse().unwrap());
+        }
+        tungstenite::connect(req).map_err(Box::new)
+    };
+    assert!(connect("https://foreign.example").is_err());
+    assert!(connect("").is_err());
+    // A visitor a proxy on this machine relays is not this machine.
+    let mut relayed = format!("ws://127.0.0.1:{}/__soli/debugger/socket", server.port)
+        .into_client_request()
+        .unwrap();
+    let headers = relayed.headers_mut();
+    headers.insert("Origin", server.url("").parse().unwrap());
+    headers.insert("X-Forwarded-For", "203.0.113.7".parse().unwrap());
+    let refused = tungstenite::connect(relayed);
+    assert!(
+        matches!(&refused, Err(tungstenite::Error::Http(r)) if r.status() == 404),
+        "{refused:?}"
+    );
+    let open = |token: &str| {
+        let (mut socket, _) = connect(&server.url("")).unwrap();
+        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+        }
+        socket
+            .send(Message::Text(json!({"token":token}).to_string()))
+            .unwrap();
+        socket
+    };
+    let mut denied = open("no");
+    assert!(denied
+        .read()
+        .unwrap()
+        .into_text()
+        .unwrap()
+        .contains("Invalid dev token"));
+    let mut socket = open("debug-test-token");
+    fn read(
+        socket: &mut tungstenite::WebSocket<
+            tungstenite::stream::MaybeTlsStream<std::net::TcpStream>,
+        >,
+    ) -> Value {
+        loop {
+            if let Message::Text(text) = socket.read().unwrap() {
+                return serde_json::from_str(&text).unwrap();
+            }
+        }
+    }
+    let ready = read(&mut socket);
+    assert_eq!(ready["event"], "ready", "{ready}");
+    let file = "app/controllers/home_controller.sl";
+    assert!(
+        ready["files"].as_array().unwrap().iter().any(|f| f == file),
+        "{ready}"
+    );
+    macro_rules! call { ($cmd:literal,$args:expr) => {{
+        socket.send(Message::Text(json!({"seq":1,"command":$cmd,"arguments":$args}).to_string())).unwrap();
+        let response=read(&mut socket);
+        assert_eq!(response["success"],true,"{response}");
+        response["body"].clone()
+    }} }
+    assert!(call!("source", json!({"file":file}))["content"]
+        .as_str()
+        .unwrap()
+        .contains("total ="));
+    assert_eq!(
+        call!("setBreakpoints", json!({"file":file,"lines":[8]}))["breakpoints"][0]["verified"],
+        true
+    );
+    let url = server.url("/sum?a=2&b=3");
+    let response = thread::spawn(move || {
+        body_string(
+            ureq::get(&url)
+                .timeout(Duration::from_secs(18))
+                .call()
+                .unwrap(),
+        )
+    });
+    assert_eq!(read(&mut socket)["body"]["reason"], "breakpoint");
+    let stack = call!("stackTrace", json!({}));
+    let frame = &stack["stackFrames"][0];
+    assert_eq!(frame["line"], 8);
+    let scopes = call!("scopes", json!({"frameId":frame["id"]}));
+    let vars = call!(
+        "variables",
+        json!({"variablesReference":scopes["scopes"][0]["variablesReference"]})
+    );
+    assert!(
+        vars["variables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["name"] == "a" && v["value"] == "2"),
+        "{vars}"
+    );
+    socket
+        .send(Message::Text(json!({"seq":2,"command":"next"}).to_string()))
+        .unwrap();
+    let messages = [read(&mut socket), read(&mut socket)];
+    assert!(
+        messages.iter().any(|v| v["body"]["reason"] == "step"),
+        "{messages:?}"
+    );
+    assert_eq!(call!("stackTrace", json!({}))["stackFrames"][0]["line"], 9);
+    socket.close(None).unwrap();
+    drop(socket);
+    assert_eq!(response.join().unwrap(), "total 5");
 }

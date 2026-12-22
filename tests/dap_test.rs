@@ -462,3 +462,77 @@ fn conditional_breakpoints_hit_counts_and_logpoints() {
         );
     }
 }
+
+#[test]
+fn dap_captured_values_drive_conditions_watches_and_logpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("capture.sl");
+    std::fs::write(
+        &file,
+        r#"def make(base, password)
+  return fn(x) {
+    total = base + x
+    print(password == "")
+    return total
+  }
+end
+add = make(40, "private")
+print(add(1))
+print(add(2))
+"#,
+    )
+    .unwrap();
+    let mut client = Client::start();
+    let caps = client.request("initialize", json!({}));
+    assert_eq!(caps["supportsDelayedStackTraceLoading"], true);
+    client.request("launch", json!({"program":file}));
+    let set = client.request(
+        "setBreakpoints",
+        json!({"source":{"path":file},"breakpoints":[
+            {"line":3,"condition":"base + x == 42"},
+            {"line":4,"logMessage":"base was {base}"},
+            {"line":5,"hitCondition":"% 0"},
+            {"line":8,"condition":"x +"},
+            {"line":0}
+        ]}),
+    );
+    assert_eq!(set["breakpoints"].as_array().unwrap().len(), 5);
+    for i in 0..5 {
+        assert_eq!(set["breakpoints"][i]["verified"], i < 2, "{set}");
+    }
+    client.request("configurationDone", json!({}));
+    client.wait_event("stopped");
+    assert!(client.output.contains("base was 40"), "{}", client.output);
+    let stack = client.request("stackTrace", json!({"startFrame":1,"levels":1}));
+    assert_eq!(stack["totalFrames"], 2);
+    assert_eq!(stack["stackFrames"].as_array().unwrap().len(), 1);
+    assert_eq!(stack["stackFrames"][0]["id"], 0);
+    assert_eq!(stack["stackFrames"][0]["line"], 10);
+    let scopes = client.request("scopes", json!({"frameId":1}));
+    let captured = &scopes["scopes"][1];
+    assert_eq!(captured["name"], "Captured");
+    assert_eq!(captured["namedVariables"], 2);
+    let values = client.variables(&captured["variablesReference"]);
+    assert_eq!(values[0], ("base".into(), "40".into()));
+    assert!(values[1].1.contains("REDACTED"));
+    let watch = client.request("evaluate", json!({"expression":"base + x","frameId":1}));
+    assert_eq!(watch["result"], "42");
+    let array = client.request("evaluate", json!({"expression":"[base, x, {\"a\": 1}, 4]"}));
+    assert_eq!(array["indexedVariables"], 4);
+    let page=client.request("variables",json!({"variablesReference":array["variablesReference"],"start":1,"count":2,"filter":"indexed"}));
+    assert_eq!(page["variables"].as_array().unwrap().len(), 2);
+    assert_eq!(page["variables"][0]["name"], "[1]");
+    assert_eq!(page["variables"][0]["value"], "2");
+    assert_eq!(page["variables"][1]["namedVariables"], 1);
+    let empty = client.request(
+        "variables",
+        json!({"variablesReference":array["variablesReference"],"filter":"named"}),
+    );
+    assert_eq!(empty["variables"], json!([]));
+    client.request("next", json!({"threadId":1}));
+    client.wait_event("stopped");
+    client.request("scopes", json!({"frameId":1}));
+    assert!(client.variables(&captured["variablesReference"]).is_empty());
+    client.request("continue", json!({"threadId":1}));
+    client.wait_event("terminated");
+}

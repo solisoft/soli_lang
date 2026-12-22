@@ -391,7 +391,7 @@ async fn read(spec: &Spec, cancel: &tokio::sync::Notify, reader: &mut Reader) {
         Err(e) => return fail(reader, e),
     };
     let mut response = tokio::select! {
-        sent = tokio::time::timeout(idle, request.send()) => match sent {
+        sent = tokio::time::timeout(idle, request.send_measured(&spec.call.method, &spec.call.url)) => match sent {
             Ok(Ok(response)) => response,
             Ok(Err(e)) => return fail(reader, describe_request_error(&e)),
             Err(_) => return fail(reader, format!("no answer in {} s", idle.as_secs())),

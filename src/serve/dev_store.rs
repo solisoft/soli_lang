@@ -21,7 +21,7 @@ pub(crate) const CAP: usize = 64;
 
 /// Per application: a snapshot carries that request's queries, HTTP calls and
 /// timings, and the dev bar of one app must not list another's traffic.
-static STORE: TenantValue<VecDeque<(String, DevBarContext)>> =
+static STORE: TenantValue<VecDeque<(String, i64, DevBarContext)>> =
     TenantValue::new(|| VecDeque::with_capacity(CAP));
 
 /// Record a request's snapshot, evicting the oldest once at capacity.
@@ -30,7 +30,7 @@ pub fn put(id: String, ctx: DevBarContext) {
         if q.len() >= CAP {
             q.pop_front();
         }
-        q.push_back((id, ctx));
+        q.push_back((id, chrono::Utc::now().timestamp_millis(), ctx));
     });
 }
 
@@ -39,15 +39,33 @@ pub fn get(id: &str) -> Option<DevBarContext> {
     STORE.read(|q| {
         q.iter()
             .rev()
-            .find(|(rid, _)| rid == id)
-            .map(|(_, ctx)| ctx.clone())
+            .find(|(rid, _, _)| rid == id)
+            .map(|(_, _, ctx)| ctx.clone())
     })
 }
 
 /// Map every stored snapshot, oldest first, without cloning the snapshots.
 /// Feeds `GET /__solidev/requests`.
 pub fn map_all<T>(f: impl Fn(&str, &DevBarContext) -> T) -> Vec<T> {
-    STORE.read(|q| q.iter().map(|(id, ctx)| f(id, ctx)).collect())
+    STORE.read(|q| q.iter().map(|(id, _, ctx)| f(id, ctx)).collect())
+}
+
+/// Only request metadata is sent to the live feed. No raw payloads or headers.
+pub(super) fn events() -> serde_json::Value {
+    STORE.read(|q| {
+        let rows: Vec<_> = q
+            .iter()
+            .rev()
+            .map(|(id, at, ctx)| {
+                serde_json::json!({
+                    "id":id,"at":at,"method":ctx.method,"path":ctx.path,"route":ctx.route,
+                    "status":ctx.status,"elapsed_us":ctx.elapsed_us,"query_count":ctx.queries.len(),
+                    "warnings":ctx.warnings.len(),"outgoing":ctx.http_requests.len()
+                })
+            })
+            .collect();
+        serde_json::json!({"requests":rows,"capacity":CAP})
+    })
 }
 
 /// The raw wire fields of a captured request, enough to re-dispatch it through

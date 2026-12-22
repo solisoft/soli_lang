@@ -1306,6 +1306,27 @@ if [301, 302, 303, 307, 308].includes?(response["status"])
 end
 ```
 
+#### Deadlines, retries and circuit breakers
+
+On the native runtime, pass a `resilience` hash to `HTTP.request`. By default the client makes one attempt and uses no circuit. Put a literal header named `resilience` inside `headers`.
+
+```soli
+CircuitBreaker.configure("catalog", {"threshold": 3, "reset_after": 15})
+response = HTTP.request("GET", catalog_url, {
+  "timeout": 0.6,
+  "resilience": {"attempts": 3, "base_delay": 0.1, "deadline": 2, "circuit": "catalog"}
+})
+println(response["status"])
+```
+
+The outer `timeout` limits each attempt. The inner `deadline` limits the whole exchange in seconds (default 30), including URL screening, retry pauses and reading the final body. A deadline expiry raises. A remote write may still complete after a timeout.
+
+Set `attempts` to an integer from 1 to 5, including the first call. Values above 1 require GET or HEAD without a body. The client retries connection failures, timeouts before response headers and HTTP 408, 429, 502, 503 or 504. Other responses return immediately. Body read errors raise without retry.
+
+The first pause is random between half and all of `base_delay` seconds (default 0.1). The range doubles on each retry. Both time settings in `resilience` accept fractional seconds up to 86400. Only `base_delay` may be zero. A `Retry-After` delay or HTTP date sets the minimum pause. An invalid value or a pause that would consume the remaining budget returns the last HTTP response, or raises the last transport error.
+
+Use a stable `circuit` name per dependency. The existing process-wide `CircuitBreaker` counts one final outcome per call. Transport or body errors, deadline expiry, 408, 429 and all 5xx count as failures. Other HTTP responses clear the failure count. An open circuit raises before contacting the service. After the cooldown it admits one probe with retries disabled.
+
 ### HTTP.stream(method, url, options?, body?)
 
 Opens a request and answers as soon as its headers are in, with an object the

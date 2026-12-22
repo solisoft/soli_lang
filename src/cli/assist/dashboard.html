@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Soli CI · Local dashboard</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172e31;--muted:#586d70;--line:#dbe3e1;--teal:#007363;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+body{margin:0;color:var(--ink);background:#f4f7f6;font:15px/1.5 system-ui,sans-serif}
+header{background:#102e32;color:white}
+nav,main{max-width:1220px;margin:auto;padding:0 4%}
+nav,.row,.tabs,button{display:flex;align-items:center;gap:12px}
+nav{height:68px;font-size:19px;font-weight:650;letter-spacing:-.5px}
+nav small{padding-left:16px;border-left:1px solid #446063;font:14px system-ui;color:#cedeDC;letter-spacing:0}
+#live{margin-left:auto;font:13px var(--mono);letter-spacing:0;display:flex;align-items:center;gap:8px;color:#d9eeea}
+#live:before,.dot{content:"";width:9px;height:9px;border-radius:50%;background:currentColor;flex:none}
+#live:before{background:#66dfba}#live.off:before{background:#ffad7b}
+main{padding-top:36px;padding-bottom:50px;display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:26px}
+.panel,aside{background:white;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+aside{align-self:start;max-height:calc(100vh - 106px);overflow:auto}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,34px);line-height:1.25;letter-spacing:-1px}
+h2{font-size:16px;padding:18px 20px}
+.hero{padding:24px 26px}
+#subtitle,.sub{color:var(--muted);font-size:13px}
+#subtitle{margin-top:5px}
+.status{--tone:var(--teal);--wash:#def6ec;color:var(--tone)}
+.failed,.error{--tone:#b3372b;--wash:#ffebe6}
+.skipped,.warning,.incomplete{--tone:#945510;--wash:#fff2d6}
+.note,.info{--tone:#43658a;--wash:#eaf1ff}
+#mark{display:grid;place-items:center;width:52px;height:52px;background:var(--wash);border-radius:50%;font-size:27px;font-weight:700;flex:none}
+#mark,.badge,.icon{color:var(--tone);background:var(--wash)}
+.badge,.icon{border-radius:6px;padding:3px 8px;font:12px var(--mono)}
+#stages,.metrics{display:grid;grid-template-columns:repeat(4,1fr)}
+#stages{margin-top:25px;gap:12px;grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+.stage{border-top:4px solid var(--tone);padding-top:9px;font-weight:600;font-size:14px}
+.stage .sub{display:block;font:12px var(--mono);margin-top:3px}
+.metrics{border-top:1px solid var(--line);padding:19px 0}
+.metric{padding:0 22px;min-width:0}
+.metric+.metric{border-left:1px solid var(--line)}
+.metric strong{display:block;font-size:23px;letter-spacing:-.7px;font-variant-numeric:tabular-nums}
+.metric .sub{font-size:12px}
+progress{display:block;margin-top:8px;height:6px;width:100%;border:0;accent-color:var(--teal)}
+button,input{font:inherit;color:inherit}
+button{border:none;background:none;cursor:pointer;text-align:left}
+button:hover{background:#f2f7f5}
+:focus-visible{outline:2px solid #0c8b7c;outline-offset:-3px}
+.history{width:100%;padding:14px 20px;border-top:1px solid var(--line);font-size:14px}
+.history[aria-pressed=true]{background:#e8f5f0;box-shadow:inset 3px 0 var(--teal)}
+.history .sub{font:12px var(--mono)}
+.history .time{margin-left:auto;color:var(--muted);font:12px var(--mono)}
+#history:empty{padding:20px;color:var(--muted)}
+#history:empty:after{content:"Waiting for results…"}
+#latest{color:var(--teal);font-size:13px;margin-left:auto}
+.results{margin-top:22px}
+.tabs{padding:0 19px;border-bottom:1px solid var(--line)}
+.tabs button{padding:18px 4px 15px;gap:7px;border-bottom:3px solid transparent;font-size:14px;font-weight:600;color:var(--muted)}
+.tabs [aria-pressed=true]{color:var(--teal);border-color:var(--teal)}
+.count{font:12px var(--mono);border-radius:5px;background:#edf2f0;padding:2px 6px}
+input{width:min(36%,220px);margin-left:auto;padding:7px 10px;border:1px solid #cbd6d3;border-radius:7px;font-size:14px}
+.item{padding:15px 20px;align-items:flex-start;font-size:14px}
+.item+.item{border-top:1px solid #edf1ef}
+.item .sub{font:12px/1.6 var(--mono);margin-top:4px}
+.item div{overflow-wrap:anywhere;min-width:0}
+.item .ms{margin-left:auto;font:12px var(--mono);color:var(--muted);white-space:nowrap}
+.empty{text-align:center;color:var(--muted);padding:44px 15px}
+#reason{color:#99402c;padding-top:12px;overflow-wrap:anywhere}
+#reason:empty{display:none}
+#limit{padding:0 20px}
+#trends{padding:18px 20px}
+#trends h2{padding:0}
+#scope{margin-left:auto;font-size:12px}
+.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin:17px 0 8px}
+.plot{min-width:0}
+.plot strong{font-size:21px;letter-spacing:-.6px}
+.plot .row{flex-wrap:wrap;gap:8px}
+.plot svg{display:block;width:100%;height:88px;margin-top:8px;cursor:crosshair}
+.plot .badge{font-size:11px}
+#scrub{margin:0;width:100%;padding:0;accent-color:var(--teal);cursor:pointer}
+#point{font:12px/1.6 var(--mono);text-align:center;display:block;margin:4px 0}
+#ranking{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+#ranking .item{padding:10px 0}
+#ranking .badge{margin-left:auto;white-space:nowrap}
+#ranking .sub{font-size:12px}
+#ranking summary{font-weight:600;cursor:pointer;font-size:14px}
+#ranking summary span{margin-left:7px}
+#ranking details>p{margin:5px 0 3px}
+#plotsEmpty{padding:14px 0 0}
+@media(max-width:620px){.plots{grid-template-columns:1fr;gap:10px}#trends{padding:15px}#trends>.row{display:block}}
+[hidden]{display:none!important}
+@media(max-width:940px){main{grid-template-columns:1fr;padding-top:22px}aside{max-height:360px}.metric{padding:0 14px}}
+@media(max-width:580px){nav small{display:none}.metrics,#stages{grid-template-columns:1fr 1fr;row-gap:16px}.metric:nth-child(3){border:0}.hero{padding:19px 16px}.tabs{gap:7px;flex-wrap:wrap;padding:0 12px}.tabs input{width:100%;margin-bottom:12px}.item{padding:14px 12px;gap:8px}.item .ms{font-size:11px}#mark{height:38px;width:38px;font-size:20px}.row{gap:9px}.history{padding:12px 16px}}
+</style>
+<script src="dashboard.js" defer></script>
+</head>
+<body>
+<header><nav>
+<svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="#ffb167" stroke-width="3"><circle cx="16" cy="16" r="6" fill="#ffb167"/><path d="M16 0v5m0 22v5M0 16h5m22 0h5M5 5l3.5 3.5m15 15L27 27M5 27l3.5-3.5m15-15L27 5"/></svg>
+Soli CI <small>Local dashboard</small><span id="live" role="status">Connecting</span>
+</nav></header>
+<main>
+<section>
+<div class="panel">
+<div class="hero">
+<div class="row"><span id="mark" class="status">…</span>
+<div><h1 id="title">Running checks…</h1><p id="subtitle">Waiting for the first report</p></div>
+<button id="latest" hidden>Latest run ↗</button></div>
+<div id="reason"></div><div id="stages"></div>
+</div>
+<div class="metrics" id="metrics"></div>
+</div>
+<section id="trends" class="panel results" hidden aria-labelledby="trendsHeading">
+<div class="row"><h2 id="trendsHeading">Recorded trends</h2><p id="scope" class="sub"></p></div>
+<p id="plotsEmpty" class="sub" hidden>No successful run for the latest selection yet.</p>
+<div id="series">
+<div class="plots"><div id="coveragePlot" class="plot"></div><div id="timePlot" class="plot"></div></div>
+<input type="range" min="0" id="scrub" aria-label="Inspect comparable runs, oldest to newest">
+<output id="point" class="sub" for="scrub"></output>
+</div>
+<div id="ranking"></div>
+</section>
+<div class="panel results">
+<div class="tabs"><button id="diagnostics" aria-pressed="true">Diagnostics <span id="issues" class="count">0</span></button>
+<button id="tests" aria-pressed="false">Tests <span id="total" class="count">0</span></button>
+<input id="filter" type="search" aria-label="Filter results" placeholder="Filter results…"></div>
+<div id="items"></div><p id="limit" class="sub"></p>
+</div>
+</section>
+<aside><h2>Run history</h2><div id="history"></div></aside>
+</main>
+</body></html>

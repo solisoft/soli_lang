@@ -957,3 +957,73 @@ fn live_gradual_type_diagnostics_report_errors_and_honor_levels(
     );
     Ok(())
 }
+
+#[test]
+fn lexical_rename_definition_and_references_agree() {
+    let source = "def first(count: Int)\r\n  return count + 1\r\nend\r\ndef second(count: Int)\r\n  return count + 2\r\nend\r\n";
+    let uri = "file:///app/count.sl".parse().unwrap();
+    let table = symbols::build_symbol_table(source).unwrap();
+    for (line, column) in [(0, 11), (1, 10), (3, 12), (4, 10)] {
+        let pos = lsp_types::Position::new(line, column);
+        let req = request(&uri, source, pos, false, Some(&table));
+        let base = if line < 3 { 0 } else { 3 };
+        let edit = rename::rename_symbol(&req, "size", None, Vec::new)
+            .unwrap()
+            .unwrap();
+        let edits = &edit.changes.unwrap()[&uri];
+        assert_eq!(
+            edits
+                .iter()
+                .map(|edit| edit.range.start.line)
+                .collect::<Vec<_>>(),
+            [base, base + 1]
+        );
+        let refs = references::references_with_declaration(&req, None, false, Vec::new).unwrap();
+        assert_eq!(refs.len(), 1);
+        assert_eq!(refs[0].range, edits[1].range);
+        let Some(lsp_types::GotoDefinitionResponse::Scalar(def)) =
+            goto::goto_definition(source, pos, Some(&table), &uri, None)
+        else {
+            panic!("expected a local definition")
+        };
+        assert_eq!(def.range, edits[0].range);
+    }
+}
+
+#[test]
+fn lexical_rename_refuses_capture_both_ways_and_ignores_comments() {
+    let uri = "file:///app/vars.sl".parse().unwrap();
+    let source="def f(count, step)\n  get = fn(size) { count + size + step }\n  return get(external) # count\nend\n";
+    let req = request(&uri, source, lsp_types::Position::new(0, 7), false, None);
+    for name in ["size", "step", "external", "get"] {
+        assert_eq!(
+            rename::rename_symbol(&req, name, None, Vec::new),
+            Err(rename::Refusal::BindingConflict),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        rename::rename_symbol(&req, "return", None, Vec::new),
+        Err(rename::Refusal::NotAnIdentifier)
+    );
+    let comment = request(&uri, source, lsp_types::Position::new(2, 26), false, None);
+    assert_eq!(
+        rename::rename_symbol(&comment, "other", None, Vec::new),
+        Ok(None)
+    );
+    let edits = rename::rename_symbol(&req, "amount", None, Vec::new)
+        .unwrap()
+        .unwrap();
+    assert_eq!(edits.changes.unwrap()[&uri].len(), 2);
+}
+
+#[test]
+fn function_rename_cannot_capture_a_call() {
+    let source = "def total()\n  return 42\nend\ndef use_total(size)\n  return total() + size\nend";
+    let uri = "file:///app/total.sl".parse().unwrap();
+    let req = request(&uri, source, lsp_types::Position::new(0, 5), false, None);
+    assert_eq!(
+        rename::rename_symbol(&req, "size", None, Vec::new),
+        Err(rename::Refusal::BindingConflict)
+    );
+}

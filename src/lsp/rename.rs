@@ -10,6 +10,8 @@ use tower_lsp_server::ls_types::{TextEdit, WorkspaceEdit};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     NotAnIdentifier,
+    BindingConflict,
+    InvalidSource,
     /// Several classes declare a member with this name: `x.name` cannot be
     /// told apart, so renaming every one would rewrite the other classes'.
     AmbiguousMember(usize),
@@ -21,6 +23,8 @@ pub enum Refusal {
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Refusal::BindingConflict => write!(f,"rename would change a lexical binding or capture another reference"),
+            Refusal::InvalidSource => write!(f,"cannot resolve bindings until the file parses"),
             Refusal::NotAnIdentifier => write!(f, "not a valid Soli name"),
             Refusal::AmbiguousMember(count) => write!(
                 f,
@@ -44,8 +48,28 @@ pub fn rename_symbol(
     project: ProjectScope<'_>,
     texts: impl FnOnce() -> Vec<(PathBuf, String)>,
 ) -> Result<Option<WorkspaceEdit>, Refusal> {
-    if !is_identifier(new_name) {
+    if !crate::bindings::valid_identifier(new_name) {
         return Err(Refusal::NotAnIdentifier);
+    }
+    if !request.template {
+        let index = request.bindings().ok_or(Refusal::InvalidSource)?;
+        if let Some((start, binding)) = request.start().and_then(|s| index.at(s).map(|b| (s, b))) {
+            if !index.can_rename(request.source, start, new_name) {
+                return Err(Refusal::BindingConflict);
+            }
+            let edits = binding
+                .occurrences
+                .iter()
+                .map(|&pos| TextEdit {
+                    range: super::util::range_of(request.source, pos, pos + binding.name.len()),
+                    new_text: new_name.to_owned(),
+                })
+                .collect();
+            return Ok(Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(request.uri.clone(), edits)])),
+                ..Default::default()
+            }));
+        }
     }
     let Some((word, scope)) = word_and_scope(request, project) else {
         return Ok(None);
@@ -59,23 +83,35 @@ pub fn rename_symbol(
         if generated {
             return Err(Refusal::GeneratedSymbol);
         }
+        if new_name != word
+            && project.is_some_and(|(index, namespace)| {
+                if member {
+                    !index.members_named(new_name).is_empty()
+                } else {
+                    !index.top_level(new_name, namespace).is_empty()
+                }
+            })
+        {
+            return Err(Refusal::BindingConflict);
+        }
         if member && declarations > 1 {
             return Err(Refusal::AmbiguousMember(declarations));
         }
     }
-    let changes: HashMap<_, Vec<TextEdit>> = ranges_by_document(request, &word, scope, texts)
-        .into_iter()
-        .map(|(uri, ranges)| {
-            let edits = ranges
-                .into_iter()
-                .map(|range| TextEdit {
-                    range,
-                    new_text: new_name.to_string(),
-                })
-                .collect();
-            (uri, edits)
-        })
-        .collect();
+    let changes: HashMap<_, Vec<TextEdit>> =
+        ranges_by_document(request, &word, scope, Some(new_name), texts)?
+            .into_iter()
+            .map(|(uri, ranges)| {
+                let edits = ranges
+                    .into_iter()
+                    .map(|range| TextEdit {
+                        range,
+                        new_text: new_name.to_string(),
+                    })
+                    .collect();
+                (uri, edits)
+            })
+            .collect();
     if changes.is_empty() {
         return Ok(None);
     }
@@ -84,15 +120,6 @@ pub fn rename_symbol(
         change_annotations: None,
         document_changes: None,
     }))
-}
-
-/// A name the rename may write: letters, digits and `_`, not starting with a
-/// digit, optionally ending in `?` or `!` like `valid?` / `save!`.
-fn is_identifier(name: &str) -> bool {
-    let body = name.strip_suffix(['?', '!']).unwrap_or(name);
-    let mut chars = body.chars();
-    matches!(chars.next(), Some(c) if c.is_alphabetic() || c == '_')
-        && chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]

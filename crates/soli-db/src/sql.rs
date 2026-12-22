@@ -156,16 +156,33 @@ pub fn has_active_tx() -> bool {
 /// Repeat discovery under the migration transaction's lock. A concurrent
 /// runner may have changed the history while this process was waiting.
 pub fn check_migration_state(version: &str, expected: Option<&str>) -> Result<(), String> {
+    check_migration_checksum(version, expected, None)
+}
+
+pub fn check_migration_checksum(
+    version: &str,
+    expected: Option<&str>,
+    checksum: Option<&str>,
+) -> Result<(), String> {
     if !has_active_tx() {
         return Ok(());
     }
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    let differs = |current: Option<MigrationRecord>| {
+        current.as_ref().map(|m| m.name.as_str()) != expected
+            || checksum
+                .zip(current.as_ref().and_then(|m| m.checksum.as_deref()))
+                .is_some_and(|(file, stored)| file != stored)
+    };
+    #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+    let _ = checksum;
     let changed = match active_adapter()? {
         #[cfg(feature = "postgres")]
         Adapter::Postgres if !super::hyperdrive::routes() => {
-            super::postgres::migration_name(version)?.as_deref() != expected
+            differs(super::postgres::locked_migration(version)?)
         }
         #[cfg(feature = "sqlite")]
-        Adapter::Sqlite => super::sqlite::migration_name(version)?.as_deref() != expected,
+        Adapter::Sqlite => differs(super::sqlite::locked_migration(version)?),
         _ => false,
     };
     if changed {
@@ -767,13 +784,24 @@ pub fn dump_schema() -> Result<String, String> {
 
 pub fn load_schema(dump: &str) -> Result<(), String> {
     let versions = super::schema_dump::parse_versions(dump);
+    let checksums = super::schema_dump::parse_checksums(dump)?;
+    if checksums
+        .keys()
+        .any(|key| !versions.iter().any(|(version, _)| version == key))
+    {
+        return Err("migration checksum without a version".into());
+    }
     let body = super::schema_dump::sql_body(dump);
     if !body.trim().is_empty() {
         execute_raw(&body)?;
     }
-    ensure_migrations_table()?;
+    ensure_migration_checksums()?;
     for (version, name) in versions {
-        record_migration(&version, &name)?;
+        if let Some(sum) = checksums.get(&version) {
+            record_checked_migration(&version, &name, sum)?;
+        } else {
+            record_migration(&version, &name)?;
+        }
     }
     Ok(())
 }
@@ -796,6 +824,94 @@ pub fn ensure_migrations_table() -> Result<(), String> {
         super::sqlite::ensure_migrations_table(),
         super::d1::ensure_migrations_table()
     )
+}
+
+#[derive(Debug, Clone)]
+pub struct MigrationRecord {
+    pub version: String,
+    pub name: String,
+    pub checksum: Option<String>,
+}
+
+pub(crate) fn decode_migration_rows(
+    columns: &[String],
+    rows: &[Vec<serde_json::Value>],
+) -> Result<Vec<MigrationRecord>, String> {
+    rows.iter()
+        .map(|row| {
+            let text = |key: &str| -> Result<Option<String>, String> {
+                let Some(i) = columns.iter().position(|name| name == key) else {
+                    return Ok(None);
+                };
+                match row.get(i) {
+                    Some(serde_json::Value::Null) => Ok(None),
+                    Some(serde_json::Value::String(s)) => Ok(Some(s.clone())),
+                    _ => Err(format!("invalid migration {key}")),
+                }
+            };
+            Ok(MigrationRecord {
+                version: text("version")?.ok_or("missing migration version")?,
+                name: text("name")?.ok_or("missing migration name")?,
+                checksum: text("checksum")?,
+            })
+        })
+        .collect()
+}
+
+pub fn migration_history() -> Result<Vec<MigrationRecord>, String> {
+    route_sql!(
+        super::postgres::migration_history(),
+        super::mysql::migration_history(),
+        super::sqlite::migration_history(),
+        super::d1::migration_history()
+    )
+}
+
+// Migration metadata must always use the selected writer, even for SELECT.
+fn migration_query(
+    sql: &str,
+    params: &[super::sql_compile::SqlBind],
+) -> Result<Vec<serde_json::Value>, String> {
+    route_sql!(
+        super::postgres::query_raw(sql, params),
+        super::mysql::query_raw(sql, params),
+        super::sqlite::query_raw(sql, params),
+        super::d1::query_raw(sql, params)
+    )
+}
+
+/// Upgrade an old ledger only before a write. Never fill in historical
+/// checksums from today's files, which may have changed since deployment.
+pub fn ensure_migration_checksums() -> Result<(), String> {
+    use super::sql_compile::Dialect;
+    ensure_migrations_table()?;
+    let probe = match active_dialect()? {
+        Dialect::Postgres => "SELECT attname::text FROM pg_attribute WHERE attrelid = '_migrations'::regclass AND attname = 'checksum' AND NOT attisdropped",
+        Dialect::Mysql => "SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '_migrations' AND COLUMN_NAME = 'checksum'",
+        Dialect::Sqlite => "SELECT name FROM pragma_table_info('_migrations') WHERE name = 'checksum'",
+    };
+    if migration_query(probe, &[])?.is_empty() {
+        execute_ddl("ALTER TABLE _migrations ADD COLUMN checksum VARCHAR(64)")?;
+    }
+    Ok(())
+}
+
+pub fn record_checked_migration(version: &str, name: &str, checksum: &str) -> Result<(), String> {
+    use super::sql_compile::SqlBind::Text;
+    let sql = if is_postgres() {
+        "INSERT INTO _migrations (version, name, checksum) VALUES ($1, $2, $3)"
+    } else {
+        "INSERT INTO _migrations (version, name, checksum) VALUES (?, ?, ?)"
+    };
+    migration_query(
+        sql,
+        &[
+            Text(version.into()),
+            Text(name.into()),
+            Text(checksum.into()),
+        ],
+    )
+    .map(|_| ())
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {

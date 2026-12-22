@@ -415,6 +415,8 @@ impl LanguageServer for Backend {
                 if is_soli_code(&uri) {
                     if let Some(table) = symbols::build_symbol_table(&text) {
                         self.update_symbol_table(uri.clone(), table);
+                    } else {
+                        self.symbol_tables.lock().unwrap().remove(&uri);
                     }
                     self.index_buffer(&uri, &text);
                 }
@@ -557,9 +559,12 @@ impl LanguageServer for Backend {
             let files = project
                 .map(|(index, _)| index.source_files())
                 .unwrap_or_default();
-            references::find_references(&request, project, || {
-                references::project_texts(files, &open)
-            })
+            references::references_with_declaration(
+                &request,
+                project,
+                params.context.include_declaration,
+                || references::project_texts(files, &open),
+            )
         }))
     }
 

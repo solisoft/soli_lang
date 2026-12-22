@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Catching a 15 ms regression with Soli</title>
+  <desc id="desc">Mean request durations in milliseconds for three builds. Reference 2.10, regression 17.15 and fix 2.06. The comparison failed for the middle build.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#122b2b"/><stop offset="1" stop-color="#0a1119"/>
+    </linearGradient>
+    <linearGradient id="bar"><stop stop-color="#fc7749"/><stop offset="1" stop-color="#ffc16b"/></linearGradient>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#91dbc7" opacity=".16"/></pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <g transform="translate(60 50) scale(1.7)" fill="#ff9859" stroke="#ff9859" stroke-width="2" stroke-linecap="round">
+    <circle cx="14" cy="14" r="5"/><path d="M14 2v4M14 22v4M2 14h4M22 14h4M5.5 5.5l2.8 2.8M19.7 19.7l2.8 2.8M5.5 22.5l2.8-2.8M19.7 8.3l2.8-2.8"/>
+  </g>
+  <g font-family="DejaVu Sans, sans-serif" fill="#faf8ef">
+    <text x="125" y="84" font-size="29" font-weight="bold">Soli</text>
+    <text x="1135" y="83" text-anchor="end" font-family="monospace" font-size="22" letter-spacing="3" fill="#94d5c1">SOLI PERF / HTTP</text>
+    <text x="60" y="186" font-size="64" font-weight="bold" letter-spacing="-2">The 15 ms regression</text>
+    <text x="64" y="236" fill="#bbcfcc" font-size="25">One handler · 32 requests per build · Mean duration</text>
+    <g fill="#203b3d">
+      <rect x="268" y="302" width="663" height="34" rx="8"/>
+      <rect x="268" y="391" width="663" height="34" rx="8"/>
+      <rect x="268" y="480" width="663" height="34" rx="8"/>
+    </g>
+    <g fill="#7ce3bd">
+      <rect x="268" y="302" width="73.29" height="34" rx="8"/>
+      <rect x="268" y="391" width="598.44" height="34" rx="8" fill="url(#bar)"/>
+      <rect x="268" y="480" width="71.88" height="34" rx="8"/>
+    </g>
+    <g font-size="28">
+      <text x="64" y="329">Baseline</text><text x="64" y="418">Candidate</text><text x="64" y="507">Fixed</text>
+    </g>
+    <g font-family="monospace" font-size="32" font-weight="bold" text-anchor="end" fill="#7ce3bd">
+      <text x="1136" y="330">2.10 ms</text><text x="1136" y="419" fill="#ffb170">17.15 ms</text><text x="1136" y="508">2.06 ms</text>
+    </g>
+    <path d="M690 276V532" stroke="#ffc38d" stroke-width="2" stroke-dasharray="6 6"/>
+    <text x="690" y="572" text-anchor="middle" fill="#ffc38d" font-size="22">12.10 ms comparison threshold</text>
+  </g>
+</svg>

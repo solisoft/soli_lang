@@ -977,6 +977,13 @@ pub fn ensure_migrations_table() -> Result<(), String> {
 }
 
 pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
+    Ok(migration_history()?
+        .into_iter()
+        .map(|m| (m.version, m.name))
+        .collect())
+}
+
+pub(crate) fn migration_history() -> Result<Vec<super::sql::MigrationRecord>, String> {
     // Rollback scans configured connections even when they have no files.
     // Reading their history must not install a migrations table.
     if !table_exists("_migrations")? {
@@ -984,17 +991,10 @@ pub fn list_applied_migrations() -> Result<Vec<(String, String)>, String> {
     }
     let rows = exec(
         "list migrations",
-        "SELECT version, name FROM \"_migrations\" ORDER BY version",
+        "SELECT * FROM \"_migrations\" ORDER BY version",
         &[],
     )?;
-    Ok(rows
-        .rows
-        .into_iter()
-        .map(|row| {
-            let text = |i: usize| row.get(i).and_then(cell_text).unwrap_or_default();
-            (text(0), text(1))
-        })
-        .collect())
+    super::sql::decode_migration_rows(&rows.columns, &rows.rows)
 }
 
 pub fn record_migration(version: &str, name: &str) -> Result<(), String> {

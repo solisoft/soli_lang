@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. Read the first list before you upgrade: these changes can ask something of your application.
+Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. HTTP queues and calls to external services can be measured and limited. Read the first list before you upgrade: these changes can ask something of your application.
 
 ### Before you upgrade
 
@@ -34,6 +34,22 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Operator pages.** Opening the overview with one page's credentials no longer locks you out. Behind a trusted proxy, wrong guesses count against the visitor, not the proxy. (#1391) [Overview](https://soli.solisoft.net/docs/development-tools/observability#overview)
 - **Remote debugger.** An oversized message, or ten silent seconds before `attach`, closes the connection. (#1391) [Inspect](https://soli.solisoft.net/docs/development-tools/debugging#inspect)
 - **Dependencies.** `pasetors` 0.8.2 and `orion` 0.18.2 (RUSTSEC-2026-0705, RUSTSEC-2026-0710). Soli uses none of the affected code. (#1386) [Secure defaults](https://soli.solisoft.net/docs/security/defaults#on-by-default)
+
+### HTTP server
+
+- **Queue timeout.** Set `SOLI_HTTP_QUEUE_TIMEOUT_MS=250` to return 503 after 250 ms of waiting. The worker skips rejected requests. The limit is off by default. [Configure the queue](https://soli.solisoft.net/docs/getting-started/configuration#http-queue-timeout)
+- **Queue metrics.** Scrape `/_metrics` for occupied slots, capacity, queue wait times, queue rejections and worker response timeouts. [HTTP metrics](https://soli.solisoft.net/docs/development-tools/observability#metrics)
+- **Production diagnostics.** Run `soli perf --live 5011` to identify slow routes, queue pressure and failing dependencies. Compare saved scrapes with `--metrics after.prom --compare before.prom`. [Diagnose latency](https://soli.solisoft.net/docs/development-tools/debugging#production-latency)
+- **Request traces.** Use `soli perf --trace dev` or read a saved Chrome or OTLP JSON trace to link a handler to database fingerprints and HTTP dependencies. Overlapping spans count once in the request total. [Inspect a trace](https://soli.solisoft.net/docs/development-tools/debugging#trace-diagnosis)
+- **Release comparisons.** Compare successive `soli perf --live` windows against a saved JSON report with `--baseline`. CI can flag mean and p95 latency regressions for matching handlers and HTTP dependencies. [Compare releases](https://soli.solisoft.net/docs/development-tools/debugging#release-comparison)
+- **Process limits.** Track CPU usage and resident memory with `soli perf`. Use `--max-cpu-pct` and `--max-rss-mib` to enforce limits in CI. [Monitor CPU and memory](https://soli.solisoft.net/docs/development-tools/debugging#process-limits)
+- **HTTP retention.** Set `SOLI_HTTP_RETENTION=1` to recheck surviving instances across HTTP requests. Check for cycles with `soli perf --live 5011 --max-cycles 0 --ci`. [Check HTTP retention](https://soli.solisoft.net/docs/development-tools/debugging#http-retention)
+
+### Developer tools
+
+- **Developer console.** Open `/__soli/overview` under `--dev` for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add `--inspect` to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
+- **Function profiles.** Rank functions by sampled wall time or bytes allocated with `soli perf --profile run.json`. Compare saved profiles with `--compare before.json --ci`. [Compare function profiles](https://soli.solisoft.net/docs/development-tools/debugging#function-profiles)
+- **Retained instances.** Run a script with `--profile=retained` to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with `--profile-max-cycles 0`. [Find retained instances](https://soli.solisoft.net/docs/development-tools/debugging#retained-instances)
 
 ### Deploy, packages and tools
 
@@ -99,6 +115,11 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 - **Filters.** SoliDB keeps accents and operators inside quoted values. Postgres ranges skip values that are not numbers and compare large integers exactly. A row whose `type` names another model can be saved. (#1387) [Filter operators](https://soli.solisoft.net/docs/database/query-builder#filter-operators)
 - **Resources.** The write-ahead log of tenant SQLite databases is checkpointed as it grows. An unused `Solidb(host, db)` frees its state, and a worker retries the SoliDB driver after 10 seconds. (#1387) [Tenant databases](https://soli.solisoft.net/docs/database/models#tenant-owned)
 - **SoliDB 3.9 counters.** Start SoliDB with `--metrics` and use the HTTP transport to measure the documents scanned by profiled queries. Missing counters remain unknown. [Request performance](https://soli.solisoft.net/docs/testing#request-performance)
+
+### HTTP client
+
+- **Bounded retries.** Give `HTTP.request` a total deadline, retry transient failures on bodyless GET and HEAD requests and share a circuit breaker across workers. [HTTP resilience](https://soli.solisoft.net/docs/builtins/http#http-resilience)
+- **Outbound HTTP metrics.** Set `SOLI_HTTP_DEPENDENCIES` to compare time to response headers with the duration of a complete `HTTP.request` call, including retries. [Find slow dependencies](https://soli.solisoft.net/docs/development-tools/observability#http-dependencies)
 
 ### PDF, spreadsheets, mail and HTTP
 

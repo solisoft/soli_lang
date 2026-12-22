@@ -6,6 +6,7 @@ pub mod mobile;
 mod progress;
 mod publish;
 mod test_runner;
+pub(super) use test_runner::preview_report;
 
 pub use publish::run_publish;
 
@@ -18,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use crate::cli::args::{
-    print_usage, CloudAction, DbMigrateAction, DbSeedAction, EngineAction, EnvAction, JobsCommand,
-    Options, RunnerScript, VERSION,
+    print_usage, CiProvider, CloudAction, DbMigrateAction, DbSeedAction, EngineAction, EnvAction,
+    JobsCommand, Options, RunnerScript, VERSION,
 };
 
 #[cfg(unix)]
@@ -1324,6 +1325,60 @@ pub(crate) fn finish_profile() {
     }
 }
 
+pub(crate) fn finish_retained(args: &crate::cli::args::ProfileArgs) {
+    let Some(report) = solilang::debug::retained::finish() else {
+        eprintln!("Retention profile unavailable");
+        process::exit(1);
+    };
+    let path = args.out.as_deref().unwrap_or("soli-retained.json");
+    eprintln!(
+        "Instances: {} created, {} retained, {} in cycles",
+        report.created, report.retained, report.cyclic_instances
+    );
+    for site in report
+        .sites
+        .iter()
+        .filter(|s| s.retained > 0)
+        .take(PROFILE_TOP)
+    {
+        eprintln!(
+            "  {}/{} {} ({:?}:{})  direct={} closure={} indirect={} downstream={}",
+            site.retained,
+            site.created,
+            site.class,
+            site.file,
+            site.line,
+            site.direct_cycles,
+            site.closure_cycles,
+            site.indirect_cycles,
+            site.downstream
+        );
+    }
+    for path in &report.cycle_paths {
+        eprintln!("  Retention path  {}", path.join(" -> "));
+    }
+    if report.skipped > 0 {
+        eprintln!(
+            "Incomplete retention profile: {} checks skipped. Reduce the workload.",
+            report.skipped
+        );
+    }
+    if let Err(e) = serde_json::to_vec_pretty(&report)
+        .map_err(std::io::Error::other)
+        .and_then(|data| fs::write(path, data))
+    {
+        eprintln!("Could not write retention profile: {e}");
+        process::exit(1);
+    }
+    eprintln!("Retention profile written to {path}");
+    if let Some(limit) = args.max_cycles {
+        if report.skipped > 0 || report.cyclic_instances > limit {
+            eprintln!("Cannot satisfy the limit of {limit} cyclic instances");
+            process::exit(1);
+        }
+    }
+}
+
 pub fn run_file(path: &str, options: &Options) {
     let path = Path::new(path);
 
@@ -1414,6 +1469,7 @@ pub fn run_dap() {
         // there; no coverage, whose tracker would only slow stepping down.
         test_runner::run_test(
             &[path.to_string()],
+            crate::cli::args::TestSelection::Default,
             Some(1),
             &[],
             None,
@@ -2420,6 +2476,7 @@ pub fn run_deploy(folder: Option<&str>) {
 #[allow(clippy::too_many_arguments)]
 pub fn run_test(
     paths: &[String],
+    selection: crate::cli::args::TestSelection,
     jobs: Option<usize>,
     coverage_formats: &[String],
     coverage_min: Option<f64>,
@@ -2448,6 +2505,7 @@ pub fn run_test(
     }
     test_runner::run_test(
         paths,
+        selection,
         jobs,
         coverage_formats,
         coverage_min,
@@ -2531,31 +2589,102 @@ fn watch_tests(paths: &[String]) {
     }
 }
 
-pub fn run_init() {
-    use solilang::module::Package;
-
-    let toml_path = Path::new("soli.toml");
-    if toml_path.exists() {
-        eprintln!("soli.toml already exists in this directory");
+pub fn run_init(ci: Option<CiProvider>) {
+    if let Err(error) = init_project(ci) {
+        eprintln!("soli init: {error}");
         process::exit(1);
     }
+}
 
-    let name = env::current_dir()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
-        .unwrap_or_else(|| "my-package".to_string());
+fn ci_workflow(provider: CiProvider) -> (&'static Path, String) {
+    let (path, template) = match provider {
+        CiProvider::GitHub => (".github/workflows/soli.yml", include_str!("soli-ci.yml")),
+        CiProvider::GitLab => (".gitlab-ci.yml", include_str!("gitlab-ci.yml")),
+    };
+    // Embed the same Bash steps in both workflows at their YAML indentation.
+    let mut rendered = String::new();
+    for line in template.lines() {
+        let script = match line.trim_start() {
+            "__INSTALL__" => include_str!("ci-install.sh"),
+            "__CHECKS__" => include_str!("ci-checks.sh"),
+            _ => {
+                rendered.push_str(line);
+                rendered.push('\n');
+                continue;
+            }
+        };
+        let indent = &line[..line.len() - line.trim_start().len()];
+        for command in script.lines() {
+            rendered.push_str(indent);
+            rendered.push_str(command);
+            rendered.push('\n');
+        }
+    }
+    (
+        Path::new(path),
+        rendered.replace("__SOLI_VERSION__", env!("CARGO_PKG_VERSION")),
+    )
+}
 
-    let pkg = Package::new(&name);
-    let content = pkg.to_toml();
+fn init_project(ci: Option<CiProvider>) -> std::io::Result<()> {
+    use solilang::module::Package;
+    use std::io::{Error, ErrorKind, Write};
 
-    fs::write(toml_path, content).unwrap_or_else(|e| {
-        eprintln!("Error: Failed to write soli.toml: {}", e);
-        process::exit(1);
-    });
+    let manifest = Path::new("soli.toml");
+    let exists = manifest.try_exists()? || manifest.is_symlink();
+    if exists && (ci.is_none() || manifest.is_symlink() || !manifest.is_file()) {
+        return Err(Error::new(
+            ErrorKind::AlreadyExists,
+            "soli.toml already exists in this directory",
+        ));
+    }
+    let workflow = ci.map(ci_workflow);
+    if let Some((path, template)) = &workflow {
+        for dir in path
+            .ancestors()
+            .skip(1)
+            .filter(|d| !d.as_os_str().is_empty())
+        {
+            if dir.is_symlink() || (dir.try_exists()? && !dir.is_dir()) {
+                return Err(Error::other(format!(
+                    "expected a local directory at {}",
+                    dir.display()
+                )));
+            }
+        }
+        if path.is_symlink()
+            || (path.try_exists()? && (!path.is_file() || fs::read(path)? != template.as_bytes()))
+        {
+            return Err(Error::new(
+                ErrorKind::AlreadyExists,
+                format!("{} already exists with different contents", path.display()),
+            ));
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+    }
 
-    println!();
-    println!("  \x1b[32m\x1b[1m✓\x1b[0m Created soli.toml");
-    println!();
+    if !exists {
+        let name = env::current_dir()?
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "my-package".to_string());
+        File::create_new(manifest)?.write_all(Package::new(&name).to_toml().as_bytes())?;
+        println!("Created soli.toml");
+    }
+    if let Some((path, template)) = workflow {
+        if path.try_exists()? {
+            println!("{} is up to date", path.display());
+        } else {
+            File::create_new(path)?.write_all(template.as_bytes())?;
+            println!("Created {}", path.display());
+        }
+    }
+    if ci.is_some() && !Path::new("tests").is_dir() && !Path::new("app/features").is_dir() {
+        println!("Add a test with an assertion in tests/ before running CI.");
+    }
+    Ok(())
 }
 
 fn load_project_lock(path: &Path) -> solilang::module::lockfile::LockFile {
@@ -3339,7 +3468,7 @@ pub fn run_login(registry: Option<&str>, token: Option<&str>) {
 /// connection the command targets must hold one database per tenant —
 /// `--tenant` on any other connection would be silently ignored, so it is
 /// refused instead.
-fn select_cli_tenant(tenant: Option<&str>, connection: Option<&str>) {
+fn select_cli_tenant(tenant: Option<&str>, connection: Option<&str>, quiet: bool) {
     let Some(key) = tenant else {
         return;
     };
@@ -3358,6 +3487,7 @@ fn select_cli_tenant(tenant: Option<&str>, connection: Option<&str>) {
         .ok()
         .cloned();
     match target {
+        Some(spec) if solilang::db::tenancy::is_template(&spec) && quiet => {}
         Some(spec) if solilang::db::tenancy::is_template(&spec) => {
             println!();
             println!("  \x1b[1mTenant:\x1b[0m {key} (connection {})", spec.name);
@@ -3402,7 +3532,7 @@ pub fn run_db_schema(folder: &str, connection: Option<&str>, tenant: Option<&str
     // where every other db command works.
     solilang::serve::env_loader::load_env_files(std::path::Path::new(folder));
     solilang::db::init_from_app_path(std::path::Path::new(folder)).ok();
-    select_cli_tenant(tenant, connection);
+    select_cli_tenant(tenant, connection, false);
     let connection = tenant_connection(connection, tenant);
     let connection = connection.as_deref();
     let path = PathBuf::from(folder).join("db/schema.sql");
@@ -3477,7 +3607,7 @@ pub fn run_db_create_or_drop(
         eprintln!("  \x1b[31mError:\x1b[0m {}", e.message());
         process::exit(1);
     }
-    select_cli_tenant(tenant, connection);
+    select_cli_tenant(tenant, connection, false);
     let connection = tenant_connection(connection, tenant);
     let connection = connection.as_deref();
     if let Some(name) = connection {
@@ -3541,6 +3671,7 @@ pub fn run_db_migrate(
 ) {
     use solilang::migration::{DbConfig, MigrationRunner};
 
+    let json = matches!(action, DbMigrateAction::Verify { json: true });
     let app_path = Path::new(folder);
 
     if !app_path.exists() {
@@ -3570,17 +3701,19 @@ pub fn run_db_migrate(
             );
             process::exit(1);
         }
-        println!();
-        println!(
-            "  \x1b[1mConnection:\x1b[0m {} ({})",
-            name,
-            reg.connections
-                .get(name)
-                .map(|s| s.adapter.as_str())
-                .unwrap_or("?")
-        );
+        if !json {
+            println!();
+            println!(
+                "  \x1b[1mConnection:\x1b[0m {} ({})",
+                name,
+                reg.connections
+                    .get(name)
+                    .map(|s| s.adapter.as_str())
+                    .unwrap_or("?")
+            );
+        }
     }
-    select_cli_tenant(tenant, connection);
+    select_cli_tenant(tenant, connection, json);
 
     let run = || {
         let config = DbConfig::from_env(app_path);
@@ -3659,6 +3792,42 @@ pub fn run_db_migrate(
                         eprintln!("  \x1b[31mError:\x1b[0m {}", e);
                         process::exit(1);
                     }
+                }
+            }
+            DbMigrateAction::Verify { .. } => {
+                let runner =
+                    MigrationRunner::new(config, app_path).with_connection_filter(connection);
+                let checks = match runner.verify() {
+                    Ok(checks) => checks,
+                    Err(error) => {
+                        if json {
+                            println!(
+                                "{}",
+                                serde_json::json!({"schema":1,"status":"error","exit":2,"reason":"inventory_failed"})
+                            );
+                        }
+                        eprintln!("{error}");
+                        process::exit(2);
+                    }
+                };
+                let failures = checks.iter().filter(|row| !row.passes()).count();
+                let exit = if failures == 0 { 0 } else { 1 };
+                if json {
+                    println!(
+                        "{}",
+                        serde_json::json!({"schema":1,"status":if exit==0 {"ok"}else{"failed"},"exit":exit,"failures":failures,"entries":checks})
+                    );
+                } else {
+                    for row in &checks {
+                        println!(
+                            "  [{}] {}_{}.sl  {:?}",
+                            row.connection, row.version, row.name, row.integrity
+                        );
+                    }
+                    println!("{} migration(s) checked, {failures} issue(s)", checks.len());
+                }
+                if exit != 0 {
+                    process::exit(exit);
                 }
             }
             DbMigrateAction::Status => {

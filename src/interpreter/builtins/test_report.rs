@@ -57,6 +57,8 @@ pub enum TestStatus {
 
 #[derive(Clone, Debug)]
 pub struct TestRecord {
+    /// Successful assertions observed while this test ran.
+    pub assertions: u64,
     /// The spec file, as the run names it.
     pub file: String,
     /// The `describe` / `feature` names around the test, outermost first.
@@ -900,7 +902,28 @@ fn render_markdown(records: &[TestRecord], options: &ReportOptions) -> String {
     out
 }
 
-fn xml_escape(text: &str) -> String {
+/// Pass only test identities and outcomes to the CI parent. Failure messages,
+/// step text and skip reasons may include private application data.
+pub fn ci_cases() -> Vec<serde_json::Value> {
+    let Ok(mut records) = RECORDS.lock() else {
+        return Vec::new();
+    };
+    records.sort_by(|a, b| a.file.cmp(&b.file).then(a.index.cmp(&b.index)));
+    records
+        .iter()
+        .map(|record| {
+            let status = match record.status {
+                TestStatus::Passed => "passed",
+                TestStatus::Failed => "failed",
+                TestStatus::NotRun(_) => "skipped",
+            };
+            serde_json::json!({"file":record.file,"class":record.suites.join(" › "),
+            "name":record.name,"status":status,"ms":record.millis,"assertions":record.assertions})
+        })
+        .collect()
+}
+
+pub fn xml_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -910,6 +933,7 @@ fn xml_escape(text: &str) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
             // Not allowed in XML 1.0 at all.
+            '\u{fffe}' | '\u{ffff}' => {}
             c if (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r') => {}
             c => out.push(c),
         }
@@ -1018,6 +1042,7 @@ fn render_json(records: &[TestRecord]) -> String {
                 "status": status,
                 "reason": reason,
                 "message": record.message,
+                "assertions": record.assertions,
                 "ms": (record.millis * 1000.0).round() / 1000.0,
                 "feature": record.feature,
                 "edges": record.observed.iter().map(|o| serde_json::json!({
@@ -1115,6 +1140,7 @@ pub fn records_from_json(text: &str) -> Vec<TestRecord> {
                     _ => TestStatus::NotRun(reason),
                 },
                 message: text_of(&test["message"]),
+                assertions: test["assertions"].as_u64().unwrap_or_default(),
                 millis: test["ms"].as_f64().unwrap_or(0.0),
                 steps: test["steps"]
                     .as_array()

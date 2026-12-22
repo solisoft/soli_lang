@@ -111,23 +111,22 @@ the `debug()` page above.
 
 - **Breakpoints** on any line of the script or of a file it imports.
 - **Step over, into and out**, continue, and pause a running program.
-- **The call stack**, with each frame's line, and for each frame its
-  **Locals** and the program's **Globals** (builtins left out). Arrays, hashes
-  and objects expand; a name that looks like a secret (`password`, `token`…)
-  shows `[REDACTED]`.
-- **Evaluate** in the paused frame, from the debug console or on hover. It
-  runs real code in that frame's scope, so `total = 0` changes the variable.
+- **The call stack** shows the line and locals of each frame. **Captured**
+  lists the variables a closure reads from enclosing functions, even after
+  those functions have returned. **Globals** excludes builtins. The Variables
+  view masks names such as `password` and `token`. Editors can request pages
+  of stack frames, array elements, hash entries and object fields.
+- **Evaluate** from the console, a watch or a hover uses the selected frame.
+  Local bindings take precedence over captures and globals. Evaluation uses
+  a scratch VM. Reassigning a local changes the copy. Expressions still run
+  real code and may have side effects or reveal sensitive values.
 - **`debug()` is a breakpoint** while a debugger is attached: the program
   stops there and resumes after it.
 - What the program prints arrives in the editor's debug console.
 
 The launch configuration takes `program` (required), `cwd`, `stopOnEntry`,
-`engine` and `mode`. `engine` is `"tree"` (the default) or `"vm"`: the VM
-stops on the same statements, compiling stop markers and slot names in while
-a debugger is attached. Two differences there: `evaluate` reads the frame
-but an assignment does not reach the program, and a script's top-level
-variables are locals of its `<main>` frame (the VM keeps them in slots), not
-globals.
+`engine` and `mode`. Scripts and specs run on the VM. The legacy `"tree"`
+setting also selects the VM. Look for script variables in the `<main>` frame.
 
 `mode`:
 
@@ -139,14 +138,7 @@ globals.
   process the debugger does not reach. The session's exit code is the
   runner's: `1` when a spec fails.
 
-**Conditions, hit counts and logpoints.** A breakpoint can carry a
-`condition` (a Soli expression, evaluated in the frame: it stops only when
-truthy; one that raises stops and says why in the debug console), a
-`hitCondition` (`N` or `>= N` from the Nth pass, `== N`, `> N`, `% N` every
-Nth; passes are counted from when the file's breakpoints were last set), or a
-`logMessage` (a logpoint: it prints the message, with each `{expression}`
-evaluated, and does not stop). Editors set these from the breakpoint's
-context menu.
+**Conditions, hit counts and logpoints.** Set a condition such as `base + x == 42` inside a closure that captures `base`. Only truthy passes count toward the hit count. Use `N` or `>= N` from the Nth pass, `== N` for exactly that pass, `> N` for later passes or `% N` for every Nth pass. Replacing a file's breakpoints resets its counters. Invalid syntax and zero divisors are reported in the editor. A logpoint such as `base={base}, x={x}` prints values without pausing.
 
 **VS Code, Cursor**: the Soli extension declares the `soli` debug type. Run
 and Debug → "create a launch.json" offers "Debug this file", and snippets for
@@ -276,6 +268,102 @@ through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
 > `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;` — or publish one
 > started without `--dev`.
 
+## Developer console
+
+Run `SOLI_METRICS=1 soli serve . --dev` and open `/__soli/overview` from the Development sidebar. These sixteen pages require the dev diagnostics peer and Host checks. The operations overview stays at `/__soli/`. Use a trusted checkout and keep the dev server off public proxies.
+
+Use Ctrl K or ⌘ K to find a page, then the arrow keys and Enter to open it. Select a chart legend entry to inspect a file role, a column heading to sort, or Pause to freeze the performance chart.
+
+Start with project health, then select a route in `/__soli/graph` and follow its outgoing links to the handler. Review Git changes and dependents on both sides of HEAD in `/__soli/impact`. Inspect declared middleware and policies in `/__soli/security`. Static analysis cannot establish runtime authorization. Search `/__soli/api` and expand an operation to read its schema from `/openapi.json`.
+
+Preview checks in `/__soli/ci`. Run `soli ci --record` to populate history. For `/__soli/mutations`, run `soli test --mutation --suggest --record --json > soli-mutations.json` in the project root. Refresh to see survivors and suggested assertions. Keep local reports out of version control.
+
+Start `soli serve . --dev --inspect` and open `/__soli/debugger` on localhost. Paste the dev token printed in the terminal. Only one debugger can attach at a time, so disconnect your editor first. Keep the token private. Anyone attached can read source code and inspect request variables.
+
+Select a file and click the line number of an executable statement to set a breakpoint. Enter a local path and choose Send GET, or trigger the request in another tab. Pause stops at the next statement. Select a call frame to see its variables. Use Step over, Step in or Step out to follow execution, then Continue to finish the request. Detach or close the tab to resume and clear breakpoints.
+
+The browser lists up to 4,096 `.sl` files under `app/`, `lib/` and `config/`. The viewer accepts files up to 512 KiB and 10,000 lines. It does not evaluate arbitrary expressions.
+
+Open `/__soli/logs` for the latest 64 HTTP events in this app. Filter by method, path, handler, status or warnings. The feed refreshes every two seconds while visible. Pause to read an event or open it in `/__soli/requests` for timing, database queries, N+1 findings and outbound calls. Replaying a captured request uses its original credentials and may repeat writes. Confirm only on disposable data. Compare status, elapsed time and query count when the replay returns a request ID.
+
+Use `/__soli/playground` to select an operation from `/openapi.json`. Fill in path parameters, query string and an optional JSON body. Requests use the current browser session and application CSRF rules. Enter the session CSRF token for a protected write. The playground does not follow redirects and displays up to 64 KiB of the response as text.
+
+At `/__soli/runner`, confirm Run CI & tests or Run mutations on a trusted checkout. The runner invokes `soli ci --record --json` or `soli test --mutation --suggest --record --json`. It allows one console run at a time, with a five-minute timeout. Mutation suggestions appear in the run result. The separate mutations page reads a saved report. Use `/__soli/tests` to replay an individual scenario.
+
+Start with `SOLI_DEV_COLLECTIONS=orders,products soli serve . --dev` to browse those document collections at `/__soli/database`. No collections are enabled by default. Names start with a letter and contain only ASCII letters, digits and underscores. Each page contains up to 25 documents on the default connection. Filters search the current page. Only enable `SOLI_DEV_DB_WRITE=1` on a disposable development database. Create, merge and delete act directly on stored documents and bypass model validations and callbacks. Do not enable sensitive collections. Console action bodies are limited to 64 KiB.
+
+In `/__soli/performance`, visit application routes and select Set baseline to compare cumulative route means with subsequent three-second intervals in this tab. The screen reads `/_metrics` without supplying a bearer token. For protected metrics use the CLI. Set `SOLI_HTTP_RETENTION=1` for HTTP counters in `/__soli/memory`. Run `soli import.sl --profile=retained` with your own script to inspect cycle paths from `soli-retained.json` in the project root.
+
+Open `/__soli/migrations` and select Verify migrations to read the configured database history with `soli db:migrate verify --json`. This does not apply or roll back migrations. Read-only CLI checks time out after 15 seconds each. CLI output and each local JSON report are limited to 8 MiB. Report files must be regular files.
+
+## Diagnose production latency
+
+Use `soli perf --live 5011` on the server to compare two readings of `http://127.0.0.1:5011/_metrics` five seconds apart. Set `SOLI_METRICS=1` on the server for timings and supply the matching `SOLI_METRICS_TOKEN` in the CLI environment for a protected endpoint. The client ignores proxies and redirects. No dev server or request replay is needed.
+
+```bash
+soli perf --live 5011 --seconds 15 --slow-ms 400
+soli perf --metrics after.prom --compare before.prom --json --ci
+soli perf --metrics - < snapshot.prom
+```
+
+Save raw Soli Prometheus text from `/_metrics` for offline analysis (up to 32 MiB per file). A single file shows cumulative counts since process start. For an interval, capture the same running process twice, in order. Soli rejects detectable counter resets, disappeared series and incompatible histogram buckets. Queue occupancy always comes from the last reading. In multi-app mode the queue gauges describe the selected application while the counters and timings cover the process.
+
+The report ranks timings by mean duration. Each row describes a single phase, target, method and outcome. With at least 20 samples and histogram buckets, Soli shows the range containing the 95th percentile. A mean at or above 250 ms or a p95 bucket entirely above that threshold triggers a warning. Set a positive integer with `--slow-ms`. Queue occupancy of at least 80% also triggers a warning.
+
+For example, fast HTTP attempts alongside slow calls can indicate backoff or a slow body download. Compare both for the same dependency. Use `SOLI_HTTP_DEPENDENCIES` to name services. Aggregates cannot tie a specific dependency to one route. Check a trace to confirm the cause.
+
+Use `--json` for all timings and findings, including the evidence and suggested action. With `--ci`, handler panics, queue refusals, worker timeouts, route 5xx responses and final `HTTP.request` failures (5xx, 429, open circuits, deadlines, cancellations or errors) exit with status 1. An individual attempt may recover, so failed attempts and slow timings alone are advisory. Input errors exit with 1 and invalid flags with 64.
+
+## Check instance retention between HTTP requests
+
+Enable `SOLI_HTTP_RETENTION=1` when starting a server for a diagnostic run. It is off by default. Tracking costs CPU and memory on each worker. The counters cover all applications in the process. Health checks and metrics scrapes bypass application workers.
+
+```bash
+SOLI_HTTP_RETENTION=1 soli serve . --port 5011
+# In another terminal, with application traffic during each interval
+soli perf --live 5011 --seconds 30 --windows 4 --max-cycles 0 --ci --json
+```
+
+The JSON `retention` object shows how many HTTP requests completed cleanup, how many VM class instances they created and how many remained alive after cleanup. For a streaming response the worker finishes the stream block first. Each request keeps its own weak references while a coroutine is suspended.
+
+After the next HTTP completion on the same worker, Soli checks the previous survivors once more. If 8 instances remained after cleanup and 3 still exist at that next check, the second check adds 8 to `rechecked` and 3 to `survived`. The two checks can fall in different windows. A cache can keep objects alive, so survival alone cannot prove a leak.
+
+`cycles` counts instances in reference cycles within the same request, including paths through other tracked instances, arrays, hash values and closed VM captures. The first request with cycles logs up to five creation sites to server stderr. Metrics omit source paths and class names. Reproduce the issue with `--profile=retained` for a per-site report. References through instances created by earlier requests and native allocations are outside this check. Each request can inspect up to 8,192 graph nodes and 32,768 reference slots.
+
+Each request tracks up to 256 sites and at most 4,096 weak references at a time. If `skipped` is positive the counts are incomplete. Cycles and skipped checks produce warnings by default. With `--max-cycles N --ci`, each window must have at least one completed check, no skipped checks and at most N cyclic instances. For saved snapshots use `soli perf --metrics after.prom --compare before.prom --max-cycles 0 --ci`.
+
+## Monitor CPU and resident memory
+
+Use process limits to check a service under a known workload. The example allows up to one and a half CPU cores on average per interval and 512 MiB of resident memory at each interval’s end. With `--ci`, exceeding either limit or missing a requested measurement fails the check. Both limits are optional positive integers.
+
+```bash
+soli perf --live 5011 --seconds 30 --windows 4 --max-cpu-pct 150 --max-rss-mib 512 --ci
+soli perf --metrics after.prom --compare before.prom --json
+```
+
+In the JSON `process` object, `cpu_seconds` covers user and system time across all threads. For two scrapes, Soli divides the CPU time consumed between them by the server’s monotonic `interval_seconds` and multiplies by 100 to obtain `cpu_pct`. A single snapshot gives cumulative CPU time, so `--max-cpu-pct` requires an interval.
+
+`rss_bytes` is the latest resident set size. A negative `rss_delta_bytes` means the process used less resident memory at the end of the interval. These readings can miss short spikes. Growth alone does not establish a leak. The measurements include all applications in the process and cannot identify individual functions or allocations.
+
+CPU time is available on Unix. Resident memory is available on Linux, macOS and Windows when the OS exposes it. Unavailable fields are null and older servers can omit the entire process object.
+
+## Compare releases under live traffic
+
+Capture a reference while the stable version serves traffic. After deploying the candidate, compare five consecutive minutes against that fixed reference. Keep the workload and environment similar. A change in latency alone cannot identify its cause.
+
+```bash
+soli perf --live 5011 --seconds 60 --release v1 --json > stable.json
+soli perf --live 5011 --seconds 60 --windows 5 --release v2 --baseline stable.json --ci --json > rollout.jsonl
+```
+
+Use `--watch` instead of `--windows 5` to keep sampling. Each interval starts at the preceding interval’s last scrape. With `--json`, each line contains one report with a window number and `captured_unix_ms`. A detected restart within an interval stops collection. These reports measure request latency without sampling CPU stacks.
+
+Pass a single JSON report of up to 32 MiB to `--baseline`. Live reports and offline `--metrics` reports with `--compare` both measure intervals. Compare a cumulative report only with another cumulative report. Use `--release` to label each report with a version or revision.
+
+Soli matches named handlers and HTTP dependencies by phase, target, method and outcome. Calls and attempts are separate. By default, each side needs 30 samples. A regression requires an increase of at least 20% and 10 ms in the mean or p95. For p95 the lower bound of the current bucket must clear both thresholds against the upper bound of the reference bucket. Adjust these limits with `--min-samples`, `--regression-pct` and `--regression-ms` using positive integers.
+
+Check `comparison` for regressions and counts of new, missing and low-volume series. With a baseline, `--ci` also exits with status 1 if a regression occurs or no series qualifies. A finite run finishes all windows and remembers any failure. Continuous `--watch --ci` stops on the first failure.
+
 ## The query log
 
 Start `soli serve . --dev`, visit the page, then run `soli perf --route /orders` from the app root. Omit the route for the latest request or specify a handler such as `orders#index`. Soli reads the dev buffer without replaying requests. Phase timings can overlap. Nested views count once. Save a sample with `soli perf --route /orders --json > before.json`. After the next visit use `soli perf --route /orders --compare before.json --ci`. The file must match the HTTP method, path and status. CI fails on HTTP errors, N+1 groups, possible redundant reads or an increased query count. Timing changes are informational. Reports contain the request path and omit statements and binds.
@@ -351,6 +439,27 @@ and internal session-storage queries.
 **Zero production cost.** The executor never calls the logger there — the gate
 is a single relaxed atomic load — and `dev_queries()` always returns `[]`, so
 the debug-bar partial is safe to leave in your layout unconditionally.
+
+## Diagnose one request from a trace
+
+Use `soli perf --trace dev` from the app root to inspect the newest request captured by `soli serve --dev`. Select a path or a handler with `--route`. The command reads the dev buffer without replaying the request.
+
+```bash
+soli perf --trace dev --route orders#index
+soli perf --trace trace.json --json
+SOLI_HTTP_DEPENDENCIES='billing=https://api.example.com' soli perf --trace spans.json
+soli perf --trace - --trace-id 4bf92f3577b34da6a3ce929d0e0e4736 --json --ci < spans.json
+```
+
+Pass a Chrome `trace.json` downloaded from the flamegraph, or a Soli OTLP/HTTP JSON export with `resourceSpans`. Files and stdin accept up to 32 MiB. Use `--trace-id` to select one OTLP trace. Each server request has its own report, including downstream requests that share the same trace ID. Unlinked spans are counted separately.
+
+Start with the handler and the groups with the most wall time. Each group shows the number of spans, the time covered, and the length and start offset of the longest span, in microseconds. The terminal lists the top ten groups per request. Use `--json` for all groups and the suggested follow-up.
+
+For example, two 40 ms HTTP calls that overlap by 30 ms cover 50 ms. Soli merges overlaps within each group and again across all groups for `covered_us`. Adding the groups can overcount time. `outside_groups_us` includes application code and uninstrumented waits. It does not measure CPU time.
+
+Look up the hexadecimal part of a `sql:` or `sdbql:` fingerprint at `/__soli/slow_queries`. Older captures may identify only the query verb. Set `SOLI_HTTP_DEPENDENCIES` in the CLI environment to map HTTP origins to aliases. Unmapped destinations share `other`. The report omits raw SQL, URLs, exception text and binds. Treat the original trace files as sensitive.
+
+With `--ci`, a recorded HTTP request status of 400 or above or an OTLP error on a linked span exits with status 1. Downloaded Chrome traces lack the response status. Use `--trace dev` to also read it from the request history. An unsuccessful downstream HTTP response may have no error marker. Check the client metrics for its outcome.
 
 ## The flamegraph
 
@@ -482,6 +591,40 @@ To compare two versions, run `soli import.sl --profile=alloc` with the same inpu
 
 With no `--profile`, the hooks cost one relaxed atomic load per call and per
 statement, plus one per allocation, and `soli serve` never turns them on.
+
+### Find retained class instances
+
+Run a script that reproduces a suspected leak. After the script finishes, Soli checks weak references to instances constructed on the script thread. It prints the top 15 creation sites with surviving instances to stderr and writes all tracked sites to `soli-retained.json` by default. The script’s stdout stays available for its own results.
+
+```bash
+soli import.sl --profile=retained
+soli import.sl --profile=retained --profile-out objects.json --profile-max-cycles 0
+```
+
+Each site groups instances by class, source file and construction line. Compare `created` and `retained` with the same operation repeated more times. A surviving instance can belong to a cache or another long-lived owner. A rising count helps locate code to inspect.
+
+A field pointing back to its own instance contributes to `direct_cycles`. A field holding a VM closure that captures that instance directly contributes to `closure_cycles`. Each counter counts affected instances once. An instance with both kinds counts just once in `cyclic_instances`. Soli also follows other tracked instances, arrays, hash values and closed VM captures. At each creation site, `indirect_cycles` counts cyclic instances without either of the two short self-links. `downstream` counts noncyclic instances reachable from a cycle. The JSON `cycle_paths` shows up to eight example paths with snapshot-local IDs. Paths longer than 16 nodes end with an ellipsis. Check the constructor and later field assignments. For a stored callback, consider storing a method name or passing the callback per call.
+
+Use `--profile-max-cycles 0` to fail a check when any such cycle survives. A non-negative limit also makes incomplete reports fail. Soli tracks up to 4,096 sites and keeps at most 65,536 weak references, periodically dropping expired references. The script graph is bounded at 131,072 nodes and 524,288 inspected slots. If a limit is reached or a borrow prevents inspection, `skipped` records omissions and cycle counts are lower bounds.
+
+This mode covers scripts and `-e` on the main VM thread. It tracks instances initialized through the VM’s class field setup. The cycle check excludes native allocations, objects on other threads and cycles composed entirely of containers without a tracked instance. The JSON contains source paths and counts and omits field values. Use `--profile=alloc` separately to measure allocation volume.
+
+### Compare function profiles
+
+Use `soli perf --profile run.json` to rank functions from a saved Soli speedscope export. Use `--profile -` to read JSON from stdin. Each file accepts one sampled profile up to 32 MiB. Keep the original exports for comparisons. The terminal shows up to 20 functions, with regressions first. `--json` includes every sampled function.
+
+```bash
+soli import.sl --profile=alloc --profile-out before.json
+# After changing the code, repeat with identical input
+soli import.sl --profile=alloc --profile-out after.json
+soli perf --profile after.json --compare before.json --ci --json
+```
+
+For time, capture with `--profile --profile-out run.json`. Milliseconds include time spent waiting. Allocation profiles measure bytes allocated, including memory later freed. `self_cost` is the weight of stacks ending in the function. `inclusive` counts all stacks containing it, once per stack even in recursion. Parent and child totals overlap.
+
+Compare captures with the same workload name, units, inputs and runtime settings. Soli matches names by file and line. If a name is unique in that file in both runs, it can move between lines. Unmatched functions have no self delta. Their costs still contribute to the overall total.
+
+With `--compare`, `--ci` exits with status 1 if no functions match or if total cost or any matched function’s own cost rises by both 20% and 10 ms or 65,536 bytes. Set `--regression-pct` and either `--regression-ms` or `--regression-bytes` to change those thresholds. Repeat measurements to check sampling noise.
 
 ## The requests panel
 

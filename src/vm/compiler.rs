@@ -1135,12 +1135,10 @@ impl Compiler {
     }
 
     pub fn resolve_local(&self, name: &str) -> Option<u16> {
-        for (i, local) in self.locals.iter().enumerate().rev() {
-            if local.name == name && local.depth != -1 {
-                return Some(i as u16);
-            }
-        }
-        None
+        crate::bindings::nearest(&self.locals, name, |local| {
+            (local.depth != -1).then_some(local.name.as_str())
+        })
+        .map(|i| i as u16)
     }
 
     pub fn resolve_upvalue(&mut self, name: &str) -> Option<u16> {
@@ -1149,18 +1147,18 @@ impl Compiler {
             if let Some(local_idx) = enclosing.resolve_local(name) {
                 enclosing.locals[local_idx as usize].is_captured = true;
                 note_debug_name(&mut self.proto.debug_names.upvalues, name);
-                return Some(self.add_upvalue(local_idx, true));
+                return Some(self.add_upvalue(local_idx, true, name));
             }
             // Check upvalue in enclosing compiler (recursive)
             if let Some(upvalue_idx) = enclosing.resolve_upvalue(name) {
                 note_debug_name(&mut self.proto.debug_names.upvalues, name);
-                return Some(self.add_upvalue(upvalue_idx, false));
+                return Some(self.add_upvalue(upvalue_idx, false, name));
             }
         }
         None
     }
 
-    fn add_upvalue(&mut self, index: u16, is_local: bool) -> u16 {
+    fn add_upvalue(&mut self, index: u16, is_local: bool, name: &str) -> u16 {
         // Check if we already have this upvalue
         for (i, uv) in self.upvalues.iter().enumerate() {
             if uv.index == index && uv.is_local == is_local {
@@ -1172,6 +1170,9 @@ impl Compiler {
             return 0;
         };
         self.upvalues.push(UpvalueDescriptor { is_local, index });
+        if self.debugger {
+            self.proto.debug_names.capture_slots.push(name.into());
+        }
         idx
     }
 

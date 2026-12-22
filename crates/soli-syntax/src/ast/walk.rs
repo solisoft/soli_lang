@@ -42,7 +42,33 @@ struct Walker<'a> {
     on_expr: &'a mut dyn FnMut(&Expr),
 }
 
-impl Walker<'_> {
+impl Visitor for Walker<'_> {
+    fn stmt(&mut self, stmt: &Stmt) {
+        (self.on_stmt)(stmt);
+        self.stmt_children(stmt);
+    }
+
+    fn expr(&mut self, expr: &Expr) {
+        (self.on_expr)(expr);
+        self.expr_children(expr);
+    }
+}
+
+/// Override a node to introduce a lexical boundary, delegating ordinary
+/// recursion to the same traversal as the read-only walk functions.
+pub trait Visitor {
+    fn stmt(&mut self, stmt: &Stmt) {
+        self.stmt_children(stmt);
+    }
+    fn expr(&mut self, expr: &Expr) {
+        self.expr_children(expr);
+    }
+
+    fn function(&mut self, params: &[Parameter], body: &[Stmt]) {
+        self.params(params);
+        self.stmts(body);
+    }
+
     fn stmts(&mut self, stmts: &[Stmt]) {
         for stmt in stmts {
             self.stmt(stmt);
@@ -58,8 +84,7 @@ impl Walker<'_> {
     }
 
     fn method(&mut self, method: &MethodDecl) {
-        self.params(&method.params);
-        self.stmts(&method.body);
+        self.function(&method.params, &method.body);
     }
 
     fn class(&mut self, class: &ClassDecl) {
@@ -72,8 +97,7 @@ impl Walker<'_> {
             self.method(method);
         }
         if let Some(ctor) = &class.constructor {
-            self.params(&ctor.params);
-            self.stmts(&ctor.body);
+            self.function(&ctor.params, &ctor.body);
         }
         if let Some(block) = &class.static_block {
             self.stmts(block);
@@ -90,8 +114,7 @@ impl Walker<'_> {
         }
     }
 
-    fn stmt(&mut self, stmt: &Stmt) {
-        (self.on_stmt)(stmt);
+    fn stmt_children(&mut self, stmt: &Stmt) {
         match &stmt.kind {
             StmtKind::Expression(e) | StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => {
                 self.expr(e)
@@ -164,8 +187,7 @@ impl Walker<'_> {
                 }
             }
             StmtKind::Function(decl) => {
-                self.params(&decl.params);
-                self.stmts(&decl.body);
+                self.function(&decl.params, &decl.body);
             }
             StmtKind::Class(decl) => self.class(decl),
             StmtKind::Enum(decl) => {
@@ -187,8 +209,7 @@ impl Walker<'_> {
         }
     }
 
-    fn expr(&mut self, expr: &Expr) {
-        (self.on_expr)(expr);
+    fn expr_children(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::IntLiteral(_)
             | ExprKind::FloatLiteral(_)
@@ -260,8 +281,7 @@ impl Walker<'_> {
                 self.expr(value);
             }
             ExprKind::Lambda { params, body, .. } => {
-                self.params(params);
-                self.stmts(body);
+                self.function(params, body);
             }
             ExprKind::If {
                 condition,

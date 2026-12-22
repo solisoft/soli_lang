@@ -131,6 +131,7 @@ impl GenericBuilder {
         ProjectGraph {
             nodes: self.nodes,
             edges: self.edges,
+            parse_failures: Vec::new(),
             unresolved_calls: 0,
             resolved_imports: 0,
             file_hashes: self.file_hashes,

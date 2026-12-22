@@ -23,6 +23,7 @@ use crate::debug::session::{self, Command, Event};
 use crate::interpreter::executor::debugger;
 
 mod inspector;
+pub(crate) use inspector::inspector_address;
 pub use inspector::start_inspector;
 
 /// How long an inspection waits for the program's thread to answer.
@@ -171,6 +172,7 @@ impl Adapter {
                     "supportsConditionalBreakpoints": true,
                     "supportsHitConditionalBreakpoints": true,
                     "supportsLogPoints": true,
+                    "supportsDelayedStackTraceLoading":true,
                 });
                 self.wire.respond(request, Ok(capabilities));
                 self.wire.event("initialized", json!({}));
@@ -196,14 +198,23 @@ impl Adapter {
                 return None;
             }
             "threads" => Ok(json!({"threads": [{"id": THREAD_ID, "name": "main"}]})),
-            "stackTrace" => self.inspect(|_| Ok(debugger::stack_trace())),
+            "stackTrace" => {
+                let (start, levels) = page(args, "startFrame", "levels");
+                self.inspect(move |_| Ok(debugger::stack_page(start, levels)))
+            }
             "scopes" => {
                 let depth = args["frameId"].as_u64().unwrap_or(0) as usize;
                 self.inspect(move |_| Ok(debugger::scopes(depth)))
             }
             "variables" => {
                 let reference = args["variablesReference"].as_u64().unwrap_or(0) as usize;
-                self.inspect(move |_| Ok(debugger::variables(reference)))
+                let (start, count) = page(args, "start", "count");
+                let indexed = match args["filter"].as_str() {
+                    Some("indexed") => Some(true),
+                    Some("named") => Some(false),
+                    _ => None,
+                };
+                self.inspect(move |_| Ok(debugger::variable_page(reference, start, count, indexed)))
             }
             "evaluate" => {
                 let expression = args["expression"].as_str().unwrap_or_default().to_string();
@@ -363,6 +374,15 @@ impl Adapter {
     }
 }
 
+// An omitted or zero count requests all remaining entries in DAP.
+fn page(args: &Json, offset: &str, limit: &str) -> (usize, usize) {
+    let number = |key: &str| args[key].as_u64().and_then(|n| usize::try_from(n).ok());
+    (
+        number(offset).unwrap_or(0),
+        number(limit).filter(|&n| n > 0).unwrap_or(usize::MAX),
+    )
+}
+
 fn set_breakpoints(args: &Json) -> Json {
     let path = args["source"]["path"].as_str().unwrap_or_default();
     let text = |b: &Json, key: &str| {
@@ -371,26 +391,54 @@ fn set_breakpoints(args: &Json) -> Json {
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string)
     };
-    let specs: Vec<session::Breakpoint> = args["breakpoints"]
-        .as_array()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|b| {
-                    Some(session::Breakpoint {
-                        line: b["line"].as_u64()? as u32,
-                        condition: text(b, "condition"),
-                        hit_condition: text(b, "hitCondition"),
-                        log_message: text(b, "logMessage"),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let breakpoints: Vec<Json> = specs
-        .iter()
-        .map(|b| json!({"verified": true, "line": b.line}))
-        .collect();
+    let mut specs = Vec::new();
+    let mut breakpoints = Vec::new();
+    for b in args["breakpoints"].as_array().into_iter().flatten() {
+        let Some(line) = b["line"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0)
+        else {
+            breakpoints.push(json!({"verified":false,"message":"Expected a positive line number"}));
+            continue;
+        };
+        let spec = session::Breakpoint {
+            line,
+            condition: text(b, "condition"),
+            hit_condition: text(b, "hitCondition"),
+            log_message: text(b, "logMessage"),
+        };
+        let error = if path.is_empty() {
+            Some("Missing source path")
+        } else if spec
+            .hit_condition
+            .as_deref()
+            .is_some_and(|s| session::parse_hit_condition(s).is_none())
+        {
+            Some("Invalid hit count. Use N, == N, >= N, > N or % N with a nonzero divisor")
+        } else if spec.condition.as_deref().is_some_and(|source| {
+            crate::lexer::Scanner::new(source)
+                .scan_tokens()
+                .ok()
+                .and_then(|tokens| crate::parser::Parser::new(tokens).parse().ok())
+                .is_none_or(|program| program.statements.is_empty())
+        }) {
+            Some("Invalid Soli breakpoint condition")
+        } else if specs
+            .iter()
+            .any(|other: &session::Breakpoint| other.line == line)
+        {
+            Some("Only one breakpoint per line is supported")
+        } else {
+            None
+        };
+        if let Some(message) = error {
+            breakpoints.push(json!({"line":line,"verified":false,"message":message}));
+        } else {
+            specs.push(spec);
+            breakpoints.push(json!({"verified":true,"line":line}));
+        }
+    }
     session::set_breakpoint_specs(path, specs);
     json!({"breakpoints": breakpoints})
 }

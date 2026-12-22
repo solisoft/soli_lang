@@ -96,6 +96,9 @@ pub struct Metrics {
     pub vm_execution: Histogram,
     /// Wall time spent rendering templates (views + layouts + partials).
     pub template_render: Histogram,
+    pub http_queue_duration: Histogram,
+    pub http_queue_rejections_total: AtomicU64,
+    pub http_worker_timeouts_total: AtomicU64,
     /// Time spent inside all middleware of one request (from middleware_log).
     pub middleware: Histogram,
     /// Time spent in DB / SolidB queries of one request (from query_log).
@@ -122,6 +125,8 @@ pub struct Metrics {
     pub handler_panics_total: AtomicU64,
     /// `soli_http_request_duration_seconds{method,route,status_class}`.
     pub http_request_duration: Family,
+    http_client_attempt: Family,
+    http_client_request: Family,
     /// Every app-defined metric.
     pub app: Registry,
 }
@@ -147,6 +152,11 @@ const VM_EXECUTION: Builtin = Builtin {
     name: "soli.vm.execution.duration",
     prom_name: "soli_vm_execution_seconds",
     help: "Time spent executing bytecode in the VM (outermost runs), in seconds.",
+};
+const HTTP_QUEUE: Builtin = Builtin {
+    name: "soli.http.queue.duration",
+    prom_name: "soli_http_queue_duration_seconds",
+    help: "Time waiting for a worker for admitted HTTP requests, in seconds.",
 };
 const TEMPLATE_RENDER: Builtin = Builtin {
     name: "soli.template.render.duration",
@@ -176,11 +186,26 @@ impl Metrics {
             parsing: h(),
             vm_execution: h(),
             template_render: h(),
+            http_queue_duration: h(),
+            http_queue_rejections_total: AtomicU64::new(0),
+            http_worker_timeouts_total: AtomicU64::new(0),
             middleware: h(),
             db_query: h(),
             vm_handler_demotions_total: AtomicU64::new(0),
             vm_engine_divergences_total: AtomicU64::new(0),
             handler_panics_total: AtomicU64::new(0),
+            http_client_attempt: Family::new(
+                Kind::Histogram,
+                "soli.http.client.attempt.duration",
+                buckets.clone(),
+                MAX_REQUEST_SERIES,
+            ),
+            http_client_request: Family::new(
+                Kind::Histogram,
+                "soli.http.client.request.duration",
+                buckets.clone(),
+                MAX_REQUEST_SERIES,
+            ),
             http_request_duration: Family::new(
                 Kind::Histogram,
                 "soli.http.request.duration",
@@ -232,12 +257,31 @@ impl Metrics {
                 "Total number of HTTP requests handled.",
                 &self.http_requests_total,
             ),
+            histogram(&HTTP_QUEUE, &self.http_queue_duration),
+            counter("soli.http.queue.rejections", "soli_http_queue_rejections_total", "HTTP requests refused by the worker queue (503).", &self.http_queue_rejections_total),
+            counter("soli.http.worker.timeouts", "soli_http_worker_timeouts_total", "HTTP worker response timeouts (504).", &self.http_worker_timeouts_total),
             histogram(&LEXING, &self.lexing),
             histogram(&PARSING, &self.parsing),
             histogram(&VM_EXECUTION, &self.vm_execution),
             histogram(&TEMPLATE_RENDER, &self.template_render),
             histogram(&MIDDLEWARE, &self.middleware),
             histogram(&DB_QUERY, &self.db_query),
+            FamilySnapshot {
+                name: self.http_client_attempt.name.clone(),
+                prom_name: "soli_http_client_attempt_duration_seconds".into(),
+                help: Some("Outbound HTTP send attempts through response headers, in seconds."),
+                unit: Some("s"),
+                kind: Kind::Histogram,
+                series: self.http_client_attempt.snapshot(),
+            },
+            FamilySnapshot {
+                name: self.http_client_request.name.clone(),
+                prom_name: "soli_http_client_request_duration_seconds".into(),
+                help: Some("HTTP.request calls including retries, delays and final body read, in seconds."),
+                unit: Some("s"),
+                kind: Kind::Histogram,
+                series: self.http_client_request.snapshot(),
+            },
             FamilySnapshot {
                 name: self.http_request_duration.name.clone(),
                 prom_name: "soli_http_request_duration_seconds".to_string(),
@@ -340,6 +384,47 @@ impl Metrics {
         }
     }
 
+    pub fn record_http_queue(&self, elapsed: Duration) {
+        if metrics_enabled() {
+            let secs = elapsed.as_secs_f64();
+            self.http_queue_duration.observe(secs);
+            if let Some(sink) = statsd::sink() {
+                sink.send(statsd::format_line(
+                    HTTP_QUEUE.name,
+                    secs,
+                    StatsdType::Distribution,
+                    &[],
+                    &sink.global_tags,
+                ));
+            }
+        }
+    }
+
+    /// The dependency is a configured alias. Never pass request URLs, circuit
+    /// names, or error messages into a metric label.
+    pub fn record_http_client(
+        &self,
+        phase: ClientPhase,
+        dependency: &str,
+        method: &str,
+        outcome: &'static str,
+        elapsed: Duration,
+    ) {
+        if !metrics_enabled() {
+            return;
+        }
+        let family = match phase {
+            ClientPhase::Attempt => &self.http_client_attempt,
+            ClientPhase::Request => &self.http_client_request,
+        };
+        let labels = vec![
+            ("dependency".into(), dependency.to_owned()),
+            ("method".into(), http_method(method).into()),
+            ("outcome".into(), outcome.into()),
+        ];
+        self.record_distribution(family, &labels, elapsed);
+    }
+
     /// Record one served request: the per-route histogram, and the same
     /// sample to DogStatsD as `soli.http.request.duration` (a distribution).
     /// `route` is the matched `controller#action`, `None` when nothing matched.
@@ -354,14 +439,18 @@ impl Metrics {
             return;
         }
         let labels = request_labels(method, status, route);
+        self.record_distribution(&self.http_request_duration, &labels, elapsed);
+    }
+
+    fn record_distribution(&self, family: &Family, labels: &Labels, elapsed: Duration) {
         let secs = elapsed.as_secs_f64();
-        if self.http_request_duration.record(&labels, secs) == registry::Outcome::Recorded {
+        if family.record(labels, secs) == registry::Outcome::Recorded {
             if let Some(sink) = statsd::sink() {
                 sink.send(statsd::format_line(
-                    "soli.http.request.duration",
+                    &family.name,
                     secs,
                     StatsdType::Distribution,
-                    &labels,
+                    labels,
                     &sink.global_tags,
                 ));
             }
@@ -375,15 +464,25 @@ impl Default for Metrics {
     }
 }
 
-/// `method`, `route` and `status_class` labels, sorted. Methods outside the
-/// standard set become `OTHER` so a client cannot mint label values.
-pub fn request_labels(method: &str, status: u16, route: Option<&str>) -> Labels {
+#[derive(Clone, Copy)]
+pub enum ClientPhase {
+    Attempt,
+    Request,
+}
+
+fn http_method(method: &str) -> &'static str {
     const METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
-    let method = METHODS
+    METHODS
         .iter()
         .find(|m| m.eq_ignore_ascii_case(method))
         .copied()
-        .unwrap_or("OTHER");
+        .unwrap_or("OTHER")
+}
+
+/// `method`, `route` and `status_class` labels, sorted. Methods outside the
+/// standard set become `OTHER` so a client cannot mint label values.
+pub fn request_labels(method: &str, status: u16, route: Option<&str>) -> Labels {
+    let method = http_method(method);
     let status_class = match status {
         100..=599 => format!("{}xx", status / 100),
         _ => "other".to_string(),
@@ -582,7 +681,14 @@ checkout_time_count{plan=\"pro \\\"x\\\"\\nline\\\\\"} 3\n";
             .record(&request_labels("get", 404, Some("posts#show")), 0.02);
         m.http_request_duration
             .record(&request_labels("BREW", 200, None), 0.02);
+        m.http_queue_duration.observe(0.01);
+        m.http_queue_rejections_total
+            .fetch_add(3, Ordering::Relaxed);
+        m.http_worker_timeouts_total.fetch_add(1, Ordering::Relaxed);
         let text = m.render_prometheus();
+        assert!(text.contains("soli_http_queue_duration_seconds_count 1\n"));
+        assert!(text.contains("soli_http_queue_rejections_total 3\n"));
+        assert!(text.contains("soli_http_worker_timeouts_total 1\n"));
         assert!(
             text.contains("# TYPE soli_http_requests_total counter\nsoli_http_requests_total 2\n"),
             "{text}"

@@ -153,7 +153,7 @@ let scores = {"Alice" => 95, "Bob" => 87};
 ### String Interpolation
 ```soli
 let name = "Alice";
-let msg = "Hello \(name)!";
+let msg = "Hello #{name}!";
 ```
 
 ### Modules/Imports
@@ -363,7 +363,7 @@ post("/users", fn() {
 | Hash literal | `{"key": value}` or `{"key" => value}` |
 | Index | `arr[0]`, `hash["key"]` |
 | Pipeline | `value |> fn()` |
-| String interp | `"Hello \(name)"` |
+| String interp | `"Hello #{name}"` |
 | Import | `import "./file.sl"` |
 
 ## Execution

@@ -23,6 +23,11 @@
 //!
 //! Also provides helpers for working with HTTP responses.
 
+mod request;
+mod telemetry;
+pub use telemetry::dependency_name;
+use telemetry::MeasuredSend;
+
 use crate::interpreter::call_shape::CallShape;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1541,7 +1546,11 @@ fn extract_timeout(options: Option<&Value>) -> Result<Option<std::time::Duration
             secs
         ));
     }
-    Ok(Some(std::time::Duration::from_secs_f64(secs)))
+    std::time::Duration::try_from_secs_f64(secs)
+        .ok()
+        .filter(|d| !d.is_zero())
+        .map(Some)
+        .ok_or_else(|| "HTTP timeout is outside the supported range".to_string())
 }
 
 /// Apply an optional per-call timeout to a request builder, leaving it
@@ -1956,6 +1965,16 @@ pub(crate) async fn send_logged(
     url: &str,
     builder: reqwest::RequestBuilder,
 ) -> Result<reqwest::Response, String> {
+    send_logged_raw(method, url, builder)
+        .await
+        .map_err(|e| describe_request_error(&e))
+}
+
+async fn send_logged_raw(
+    method: &str,
+    url: &str,
+    builder: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, reqwest::Error> {
     let outbound = crate::serve::otel_propagation::OutboundCall::begin();
     // Either log enables timing capture — http_log for the queries panel,
     // span_log for the flamegraph. They share the same `start` instant.
@@ -1963,7 +1982,7 @@ pub(crate) async fn send_logged(
         || crate::serve::span_log::is_enabled();
     let start = logging.then(web_time::Instant::now);
     let sent = match with_trace_headers(builder, outbound.as_ref()) {
-        Ok(builder) => builder.send().await,
+        Ok(builder) => builder.send_measured(method, url).await,
         Err(e) => Err(e),
     };
     let span = outbound.and_then(|call| call.span);
@@ -1986,19 +2005,18 @@ pub(crate) async fn send_logged(
             // Cause chain included: "error sending request for url (…)" alone
             // never says whether it was DNS, TLS, a closed connection or a dead
             // reactor.
-            let msg = describe_request_error(&e);
             if let Some(s) = start {
                 crate::interpreter::builtins::http_log::record_call(
                     method.to_string(),
                     url.to_string(),
                     0,
                     s.elapsed().as_secs_f64() * 1000.0,
-                    Some(msg.clone()),
+                    Some(describe_request_error(&e)),
                     s,
                     span,
                 );
             }
-            Err(msg)
+            Err(e)
         }
     }
 }
@@ -2083,15 +2101,16 @@ pub fn register_http_class(env: &mut Environment) {
                     _ => Ok(spawn_http_future(
                         move || {
                             run_user_http_request_with(follow, move |client| async move {
-                                let resp =
-                                    opts.apply(client.get(&*url), &[]).send().await.map_err(
-                                        |e| {
-                                            format!(
-                                                "HTTP request failed: {}",
-                                                describe_request_error(&e)
-                                            )
-                                        },
-                                    )?;
+                                let resp = opts
+                                    .apply(client.get(&*url), &[])
+                                    .send_measured("GET", &url)
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
                                 let status = resp.status();
                                 if !status.is_success() {
                                     let body =
@@ -2173,7 +2192,7 @@ pub fn register_http_class(env: &mut Environment) {
                                     .collect();
                                 let resp = opts
                                     .apply(body.attach(client.post(&*url))?, &defaults)
-                                    .send()
+                                    .send_measured("POST", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2262,7 +2281,7 @@ pub fn register_http_class(env: &mut Environment) {
                                     .collect();
                                 let resp = opts
                                     .apply(body.attach(client.put(&*url))?, &defaults)
-                                    .send()
+                                    .send_measured("PUT", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2351,7 +2370,7 @@ pub fn register_http_class(env: &mut Environment) {
                                     .collect();
                                 let resp = opts
                                     .apply(body.attach(client.patch(&*url))?, &defaults)
-                                    .send()
+                                    .send_measured("PATCH", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2429,15 +2448,16 @@ pub fn register_http_class(env: &mut Environment) {
                     _ => Ok(spawn_http_future(
                         move || {
                             run_user_http_request_with(follow, move |client| async move {
-                                let resp =
-                                    opts.apply(client.delete(&*url), &[]).send().await.map_err(
-                                        |e| {
-                                            format!(
-                                                "HTTP request failed: {}",
-                                                describe_request_error(&e)
-                                            )
-                                        },
-                                    )?;
+                                let resp = opts
+                                    .apply(client.delete(&*url), &[])
+                                    .send_measured("DELETE", &url)
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
                                 let status = resp.status();
                                 if !status.is_success() {
                                     let body =
@@ -2505,15 +2525,16 @@ pub fn register_http_class(env: &mut Environment) {
                     _ => Ok(spawn_http_future(
                         move || {
                             run_user_http_request_with(follow, move |client| async move {
-                                let resp =
-                                    opts.apply(client.head(&*url), &[]).send().await.map_err(
-                                        |e| {
-                                            format!(
-                                                "HTTP request failed: {}",
-                                                describe_request_error(&e)
-                                            )
-                                        },
-                                    )?;
+                                let resp = opts
+                                    .apply(client.head(&*url), &[])
+                                    .send_measured("HEAD", &url)
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
                                 let status = resp.status();
                                 Ok(format!(
                                     "{} {}",
@@ -2642,7 +2663,7 @@ pub fn register_http_class(env: &mut Environment) {
                             run_user_http_request_with(follow, move |client| async move {
                                 let resp = opts
                                     .apply(client.get(&*url), &[("Accept", "application/json")])
-                                    .send()
+                                    .send_measured("GET", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2724,15 +2745,16 @@ pub fn register_http_class(env: &mut Environment) {
                     _ => Ok(spawn_http_future(
                         move || {
                             run_user_http_request_with(follow, move |client| async move {
-                                let resp =
-                                    opts.apply(client.get(&*url), &[]).send().await.map_err(
-                                        |e| {
-                                            format!(
-                                                "HTTP request failed: {}",
-                                                describe_request_error(&e)
-                                            )
-                                        },
-                                    )?;
+                                let resp = opts
+                                    .apply(client.get(&*url), &[])
+                                    .send_measured("GET", &url)
+                                    .await
+                                    .map_err(|e| {
+                                        format!(
+                                            "HTTP request failed: {}",
+                                            describe_request_error(&e)
+                                        )
+                                    })?;
                                 let status = resp.status();
                                 if !status.is_success() {
                                     let body =
@@ -2813,7 +2835,7 @@ pub fn register_http_class(env: &mut Environment) {
                                         client.post(&*url).body(json_body),
                                         &[("Content-Type", "application/json")],
                                     )
-                                    .send()
+                                    .send_measured("POST", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2901,7 +2923,7 @@ pub fn register_http_class(env: &mut Environment) {
                                         client.put(&*url).body(json_body),
                                         &[("Content-Type", "application/json")],
                                     )
-                                    .send()
+                                    .send_measured("PUT", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -2989,7 +3011,7 @@ pub fn register_http_class(env: &mut Environment) {
                                         client.patch(&*url).body(json_body),
                                         &[("Content-Type", "application/json")],
                                     )
-                                    .send()
+                                    .send_measured("PATCH", &url)
                                     .await
                                     .map_err(|e| {
                                         format!(
@@ -3047,7 +3069,10 @@ pub fn register_http_class(env: &mut Environment) {
                     }
                 };
 
-                validate_url_for_ssrf(&url)?;
+                let policy = request::Policy::parse(args.get(2), &method, args.get(3).is_some())?;
+                if policy.is_none() {
+                    validate_url_for_ssrf(&url)?;
+                }
 
                 // The 3rd arg is a flat headers hash. A `timeout` key (seconds) is
                 // pulled out as the per-call timeout rather than sent as a header,
@@ -3072,6 +3097,7 @@ pub fn register_http_class(env: &mut Environment) {
                                     | "multipart"
                                     | "follow_redirects"
                                     | "response"
+                                    | "resilience"
                             ) {
                                 continue;
                             }
@@ -3099,117 +3125,43 @@ pub fn register_http_class(env: &mut Environment) {
                     Some(other) => Some(OutgoingBody::Text(format!("{}", other))),
                 };
 
+                let call = request::FullRequest {
+                    method: method.to_string(),
+                    url: url.to_string(),
+                    headers: headers_vec,
+                    body: body_opt,
+                    timeout,
+                    follow,
+                    mode,
+                    policy,
+                };
                 match get_tokio_handle() {
                     Some(_) => {
-                        let client = user_http_client(follow).clone();
-                        let method_clone = method.clone();
-                        let body_opt_clone = body_opt.clone();
-                        let headers_vec_clone = headers_vec.clone();
-                        match block_on_user_http_local(async move {
-                            let mut request = match method_clone.as_str() {
-                                "GET" => client.get(&*url),
-                                "POST" => client.post(&*url),
-                                "PUT" => client.put(&*url),
-                                "DELETE" => client.delete(&*url),
-                                "PATCH" => client.patch(&*url),
-                                "HEAD" => client.head(&*url),
-                                _ => {
-                                    return Err(format!(
-                                        "Unsupported HTTP method: {}",
-                                        method_clone
-                                    ))
-                                }
-                            };
-
-                            for (key, value) in &headers_vec_clone {
-                                request = request.header(key.as_str(), value.as_str());
-                            }
-
-                            if let Some(body) = body_opt_clone {
-                                request = body.attach(request)?;
-                            }
-
-                            let request = apply_timeout(request, timeout);
-                            let resp = send_logged(&method_clone, &url, request).await?;
-
-                            let status = resp.status().as_u16();
-                            let status_text =
-                                resp.status().canonical_reason().unwrap_or("").to_string();
-
-                            let headers = response_headers_hash(header_map_pairs(resp.headers()));
-
-                            let body = read_response_body(resp, mode).await?;
-
-                            create_http_response(status, status_text, headers, body)
-                        }) {
-                            Ok(v) => Ok(v),
-                            Err(e) => Err(e),
-                        }
+                        let (status, headers, body) = block_on_user_http_local(call.execute(true))?;
+                        create_http_response(
+                            status.as_u16(),
+                            status.canonical_reason().unwrap_or("").to_string(),
+                            response_headers_hash(header_map_pairs(&headers)),
+                            body,
+                        )
                     }
-                    _ => {
-                        let method_clone = method.clone();
-                        let body_opt_clone = body_opt.clone();
-                        let headers_vec_clone = headers_vec.clone();
-                        Ok(spawn_http_future(
-                            move || {
-                                run_user_http_request_with(follow, move |client| async move {
-                                    let mut request = match method_clone.as_str() {
-                                        "GET" => client.get(&*url),
-                                        "POST" => client.post(&*url),
-                                        "PUT" => client.put(&*url),
-                                        "DELETE" => client.delete(&*url),
-                                        "PATCH" => client.patch(&*url),
-                                        "HEAD" => client.head(&*url),
-                                        _ => {
-                                            return Err(format!(
-                                                "Unsupported HTTP method: {}",
-                                                method_clone
-                                            ))
-                                        }
-                                    };
-
-                                    for (key, value) in &headers_vec_clone {
-                                        request = request.header(key.as_str(), value.as_str());
-                                    }
-
-                                    if let Some(body) = body_opt_clone {
-                                        request = body.attach(request)?;
-                                    }
-
-                                    let request = apply_timeout(request, timeout);
-                                    let resp = request.send().await.map_err(|e| {
-                                        format!(
-                                            "HTTP request failed: {}",
-                                            describe_request_error(&e)
-                                        )
-                                    })?;
-
-                                    let status = resp.status().as_u16();
-                                    let status_text =
-                                        resp.status().canonical_reason().unwrap_or("").to_string();
-
-                                    let headers_map =
-                                        response_headers_json(header_map_pairs(resp.headers()));
-
-                                    let body = read_response_body(resp, mode).await?.into_wire();
-
-                                    let result = serde_json::json!({
-                                        "status": status,
-                                        "status_text": status_text,
-                                        "headers": headers_map,
-                                        "body": body
-                                    });
-
-                                    Ok(result.to_string())
-                                })
-                            },
-                            if mode == ResponseMode::Binary {
-                                HttpFutureKind::FullResponseBytes
-                            } else {
-                                HttpFutureKind::FullResponse
-                            },
-                        ))
-                    }
+                    _ => Ok(spawn_http_future(
+                        move || {
+                            let (status, headers, body) = block_on_user_http(call.execute(false))?;
+                            Ok(serde_json::json!({
+                                "status": status.as_u16(),
+                                "status_text": status.canonical_reason().unwrap_or(""),
+                                "headers": response_headers_json(header_map_pairs(&headers)),
+                                "body": body.into_wire()
+                            })
+                            .to_string())
+                        },
+                        if mode == ResponseMode::Binary {
+                            HttpFutureKind::FullResponseBytes
+                        } else {
+                            HttpFutureKind::FullResponse
+                        },
+                    )),
                 }
             },
         )),
@@ -3690,7 +3642,7 @@ fn run_parallel_gets(urls: Vec<String>, opts: RequestOptions) -> Vec<Result<Resp
                         move |client| async move {
                             let resp = opts
                                 .apply(client.get(&url_for_call), &[])
-                                .send()
+                                .send_measured("GET", &url_for_call)
                                 .await
                                 .map_err(|e| {
                                     format!("Request failed: {}", describe_request_error(&e))
@@ -3780,7 +3732,7 @@ fn run_parallel_gets_json(urls: Vec<String>, opts: RequestOptions) -> Vec<Result
                                         client.get(&url_for_call),
                                         &[("Accept", "application/json")],
                                     )
-                                    .send()
+                                    .send_measured("GET", &url_for_call)
                                     .await
                                     .map_err(|e| {
                                         format!("Request failed: {}", describe_request_error(&e))
@@ -3937,7 +3889,7 @@ fn execute_request(config: RequestConfig) -> Result<HttpResponse, String> {
 
         let request = apply_timeout(request, config.timeout);
         let resp = request
-            .send()
+            .send_measured(&config.method, &config.url)
             .await
             .map_err(|e| format!("Request failed: {}", describe_request_error(&e)))?;
 

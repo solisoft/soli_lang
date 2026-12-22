@@ -20,8 +20,8 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::LazyLock;
 use std::sync::RwLock;
+use std::sync::{Arc, LazyLock};
 use web_time::{Duration, Instant};
 
 use soli_core::interpreter::environment::Environment;
@@ -42,6 +42,9 @@ enum State {
 }
 
 struct Circuit {
+    // Replaced at each trip, probe and reset. In-flight HTTP calls must
+    // never settle a later probe or a newly configured circuit.
+    generation: Arc<()>,
     /// Set by `configure()`. A configured circuit is never evicted: dropping it
     /// silently restored the default threshold, so an app that tunes its
     /// breakers at boot and uses per-tenant names lost that tuning at runtime
@@ -65,6 +68,7 @@ struct Circuit {
 impl Circuit {
     fn new() -> Self {
         Self {
+            generation: Arc::new(()),
             configured: false,
             threshold: DEFAULT_THRESHOLD,
             reset_after: Duration::from_secs(DEFAULT_RESET_AFTER_SECS),
@@ -93,6 +97,7 @@ impl Circuit {
                 // A probe is already out and still within its window.
                 Some(started) if started.elapsed() < self.reset_after => false,
                 _ => {
+                    self.generation = Arc::new(());
                     self.probe_started = Some(Instant::now());
                     true
                 }
@@ -126,6 +131,7 @@ impl Circuit {
             // for the threshold again (which is what the code used to do,
             // despite this comment).
             State::HalfOpen => {
+                self.generation = Arc::new(());
                 self.state = State::Open {
                     opened_at: Instant::now(),
                 };
@@ -133,6 +139,7 @@ impl Circuit {
             }
             State::Closed => {
                 if self.consecutive_failures >= self.threshold {
+                    self.generation = Arc::new(());
                     self.state = State::Open {
                         opened_at: Instant::now(),
                     };
@@ -157,7 +164,10 @@ fn with_circuit<R>(name: &str, f: impl FnOnce(&mut Circuit) -> R) -> R {
         // relying on. The old predicate reclaimed exactly the healthy ones
         // *including* configured ones, which is how boot-time tuning vanished.
         guard.retain(|_, c| {
-            c.configured || c.consecutive_failures > 0 || !matches!(c.state, State::Closed)
+            Arc::strong_count(&c.generation) > 1
+                || c.configured
+                || c.consecutive_failures > 0
+                || !matches!(c.state, State::Closed)
         });
         if guard.len() >= MAX_CIRCUITS {
             // Nothing reclaimable. Refuse to grow — every tracked circuit here
@@ -170,6 +180,54 @@ fn with_circuit<R>(name: &str, f: impl FnOnce(&mut Circuit) -> R) -> R {
     }
     let entry = guard.entry(name.to_string()).or_insert_with(Circuit::new);
     f(entry)
+}
+
+/// A single logical call, including any retries. No lock spans network I/O.
+pub struct CircuitPermit {
+    name: String,
+    generation: Arc<()>,
+    probe: bool,
+}
+
+impl CircuitPermit {
+    pub fn acquire(name: &str) -> Option<Self> {
+        with_circuit(name, |c| {
+            c.allow().then(|| Self {
+                name: name.to_owned(),
+                generation: c.generation.clone(),
+                probe: c.state == State::HalfOpen,
+            })
+        })
+    }
+
+    /// A recovering service receives only one probe. A trip by a concurrent
+    /// caller also stops retries that were sleeping during that trip.
+    pub fn can_retry(&self) -> bool {
+        !self.probe && with_circuit(&self.name, |c| Arc::ptr_eq(&self.generation, &c.generation))
+    }
+
+    /// Local input errors tell us nothing about the remote service.
+    pub fn cancel(self) {
+        if self.probe {
+            with_circuit(&self.name, |c| {
+                if Arc::ptr_eq(&self.generation, &c.generation) {
+                    c.probe_started = None;
+                }
+            });
+        }
+    }
+
+    pub fn finish(self, healthy: bool) {
+        with_circuit(&self.name, |c| {
+            if Arc::ptr_eq(&self.generation, &c.generation) {
+                if healthy {
+                    c.record_success();
+                } else {
+                    c.record_failure();
+                }
+            }
+        });
+    }
 }
 
 pub fn register_circuit_breaker_class(env: &mut Environment) {
@@ -340,6 +398,25 @@ mod tests {
 
     fn fresh(name: &str) {
         with_circuit(name, |c| *c = Circuit::new());
+    }
+
+    #[test]
+    fn late_http_outcomes_cannot_settle_a_probe_or_override_reset() {
+        let name = "http-late-outcome";
+        fresh(name);
+        with_circuit(name, |c| c.threshold = 1);
+        let late = CircuitPermit::acquire(name).unwrap();
+        CircuitPermit::acquire(name).unwrap().finish(false);
+        assert!(!late.can_retry());
+        assert!(CircuitPermit::acquire(name).is_none());
+        with_circuit(name, |c| c.state = State::HalfOpen);
+        let probe = CircuitPermit::acquire(name).unwrap();
+        assert!(!probe.can_retry());
+        late.finish(true);
+        assert!(CircuitPermit::acquire(name).is_none());
+        fresh(name);
+        probe.finish(false);
+        with_circuit(name, |c| assert_eq!(c.consecutive_failures, 0));
     }
 
     #[test]

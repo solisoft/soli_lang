@@ -246,7 +246,7 @@ configure(port: 3000, "localhost");  // Error: positional argument cannot follow
 ```soli
 fn connect(database: String = "sqlite", host: String = "localhost", port: Int = 5432, ssl: Bool = true) {
     let scheme = if ssl { "postgres+ssl" } else { "postgres" };
-    return scheme + "://\(host):\(port)/\(database)";
+    return scheme + "://#{host}:#{port}/#{database}";
 }
 
 // Only specify what changes

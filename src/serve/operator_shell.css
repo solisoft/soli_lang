@@ -264,6 +264,7 @@ html[data-sidebar="collapsed"] .sidebar {
 }
 
 .sections {
+  overflow-y: auto;
   padding: 12px 10px;
   display: flex;
   flex-direction: column;

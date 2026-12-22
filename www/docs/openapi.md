@@ -209,6 +209,30 @@ spec = JSON.parse(File.read("current.json"))
 assert_openapi_response(spec, "GET", "/customers", get("/customers"))
 ```
 
+### Call an external API from Soli
+
+Generate a Soli client from a local OpenAPI 3 JSON document. The generator runs offline. Supply the service base URL and any default headers when constructing the client. The example assumes an operation named `get_customer` with a path parameter named `id`.
+
+```bash
+soli openapi --soli current.json > client.sl
+```
+
+```soli
+import { SoliClient } from "./client"
+
+client = SoliClient.new("https://api.example.com/v1")
+customer = client.get_customer({"path": {"id": 42}})
+print(customer["name"])
+```
+
+Each operation needs a unique `operationId`. For IDs such as `get-customer` that cannot be used as Soli method names, call `client.invoke("get-customer", args)`. The same form works for IDs reserved by the client. Pass `path`, `query`, `header` and `body` in the argument hash. Use `client.prepare(operation_id, args)` to inspect the request without sending it. The prepared headers can contain credentials.
+
+Methods decode successful JSON responses and return `null` for empty responses. HTTP errors raise with the status and operation ID. Use `client.raw(operation_id, args)` to inspect the status, headers and body yourself. Requests use the normal `HTTP.request` network policy.
+
+The Soli generator supports scalar path and header parameters, form-style query parameters, query arrays and JSON request bodies. Arrays use repeated query keys by default and comma-separated values with `explode: false`. It checks required arguments and leaves schema validation to the service. Cookie parameters, multipart uploads and external references are outside this subset.
+
+Both generators and `--check` inherit path-level parameters. An operation overrides the matching name and location. Local JSON pointers can reference path items, parameters, request bodies and responses.
+
 ## Documenting an action
 
 Write a comment block directly above the action. It becomes the operation's

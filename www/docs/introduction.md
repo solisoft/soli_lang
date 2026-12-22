@@ -295,6 +295,8 @@ Soli ships with a built-in package manager, no separate tool needed:
 
 ```bash
 soli init                       # create soli.toml in the current directory
+soli init --ci                  # add a GitHub Actions workflow and keep an existing manifest
+soli init --ci gitlab           # generate .gitlab-ci.yml for GitLab CI/CD
 soli add utils --path ../shared/utils
 soli add soli-math --version 1.0.0
 soli install                    # install everything from soli.toml

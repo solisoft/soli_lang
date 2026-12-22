@@ -45,11 +45,31 @@ pub struct Request<'a> {
     pub table: Option<&'a SymbolTable>,
 }
 
+impl Request<'_> {
+    pub(super) fn bindings(&self) -> Option<std::borrow::Cow<'_, crate::bindings::Index>> {
+        if self.template {
+            return None;
+        }
+        match self.table {
+            Some(table) => Some(std::borrow::Cow::Borrowed(&table.bindings)),
+            None => crate::bindings::Index::parse(self.source).map(std::borrow::Cow::Owned),
+        }
+    }
+
+    pub(super) fn start(&self) -> Option<usize> {
+        word_bounds(self.source, position_to_offset(self.source, self.position)?)
+            .map(|(start, _)| start)
+    }
+}
+
 /// The word under the cursor, and where its occurrences live.
 pub fn word_and_scope(request: &Request<'_>, project: ProjectScope<'_>) -> Option<(String, Scope)> {
     let offset = position_to_offset(request.source, request.position)?;
     let (start, end) = word_bounds(request.source, offset)?;
     let word = request.source[start..end].to_string();
+    if !occurrences(request.source, &word, request.template).contains(&(start, end)) {
+        return None;
+    }
     let Some((index, namespace)) = project else {
         return Some((word, Scope::Document));
     };
@@ -192,35 +212,56 @@ fn is_template_path(path: &Path) -> bool {
 
 /// The range of every occurrence of `word` in the request's scope, grouped
 /// by document.
-pub fn ranges_by_document(
+pub(super) fn ranges_by_document(
     request: &Request<'_>,
     word: &str,
     scope: Scope,
+    rename: Option<&str>,
     texts: impl FnOnce() -> Vec<(PathBuf, String)>,
-) -> Vec<(Uri, Vec<Range>)> {
-    let ranges = |text: &str, template: bool| -> Vec<Range> {
-        occurrences(text, word, template)
-            .into_iter()
-            .map(|(start, end)| range_of(text, start, end))
-            .collect()
+) -> Result<Vec<(Uri, Vec<Range>)>, super::rename::Refusal> {
+    use super::rename::Refusal;
+    let mut documents = Vec::new();
+    let mut add = |uri: Uri, text: &str, template: bool| -> Result<(), Refusal> {
+        let mut found = occurrences(text, word, template);
+        if !template && !found.is_empty() {
+            let index = if &uri == request.uri && text == request.source {
+                request.bindings()
+            } else {
+                crate::bindings::Index::parse(text).map(std::borrow::Cow::Owned)
+            };
+            if let Some(index) = &index {
+                found.retain(|(start, _)| index.at(*start).is_none());
+            }
+            if let Some(new_name) = rename.filter(|_| !found.is_empty()) {
+                let index = index.ok_or(Refusal::InvalidSource)?;
+                let offsets = found.iter().map(|&(start, _)| start).collect::<Vec<_>>();
+                if !index.preserves_bindings(text, word, &offsets, new_name) {
+                    return Err(Refusal::BindingConflict);
+                }
+            }
+        }
+        if !found.is_empty() {
+            documents.push((
+                uri,
+                found
+                    .into_iter()
+                    .map(|(start, end)| range_of(text, start, end))
+                    .collect(),
+            ));
+        }
+        Ok(())
     };
-    let documents = match scope {
-        Scope::Document => vec![(
-            request.uri.clone(),
-            ranges(request.source, request.template),
-        )],
-        Scope::Project { .. } => texts()
-            .into_iter()
-            .filter_map(|(path, text)| {
-                let uri = Uri::from_file_path(&path)?;
-                Some((uri, ranges(&text, is_template_path(&path))))
-            })
-            .collect(),
-    };
-    documents
-        .into_iter()
-        .filter(|(_, found)| !found.is_empty())
-        .collect()
+    match scope {
+        Scope::Document => add(request.uri.clone(), request.source, request.template)?,
+        Scope::Project { .. } => {
+            for (path, text) in texts() {
+                if let Some(uri) = Uri::from_file_path(&path) {
+                    add(uri, &text, is_template_path(&path))?;
+                }
+            }
+        }
+    }
+    Ok(documents)
 }
 
 /// Every use of the identifier under the cursor: in its document for a local,
@@ -230,8 +271,36 @@ pub fn find_references(
     project: ProjectScope<'_>,
     texts: impl FnOnce() -> Vec<(PathBuf, String)>,
 ) -> Option<Vec<Location>> {
+    references_with_declaration(request, project, true, texts)
+}
+
+pub(super) fn references_with_declaration(
+    request: &Request<'_>,
+    project: ProjectScope<'_>,
+    include: bool,
+    texts: impl FnOnce() -> Vec<(PathBuf, String)>,
+) -> Option<Vec<Location>> {
+    let start = request.start()?;
+    if let Some(binding) = request
+        .bindings()
+        .as_ref()
+        .and_then(|index| index.at(start))
+    {
+        return Some(
+            binding
+                .occurrences
+                .iter()
+                .filter(|&&pos| include || pos != binding.declaration)
+                .map(|&pos| Location {
+                    uri: request.uri.clone(),
+                    range: range_of(request.source, pos, pos + binding.name.len()),
+                })
+                .collect(),
+        );
+    }
     let (word, scope) = word_and_scope(request, project)?;
-    let references: Vec<Location> = ranges_by_document(request, &word, scope, texts)
+    let references: Vec<Location> = ranges_by_document(request, &word, scope, None, texts)
+        .ok()?
         .into_iter()
         .flat_map(|(uri, found)| {
             found.into_iter().map(move |range| Location {

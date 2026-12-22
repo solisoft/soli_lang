@@ -139,6 +139,12 @@ pub(crate) fn stop_lock() -> std::sync::MutexGuard<'static, ()> {
 /// Forget every breakpoint (the editor went away).
 pub fn clear_breakpoints() {
     if let Some(session) = session() {
+        session.pause.store(false, Ordering::Release);
+        session
+            .hits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         session
             .breakpoints
             .lock()
@@ -245,16 +251,21 @@ pub fn count_hit(file: &str, line: u32) -> u64 {
     *count
 }
 
-/// Does hit number `hits` satisfy `condition` (see
-/// [`Breakpoint::hit_condition`])? A condition that does not parse never
-/// holds back the stop.
-pub fn hit_condition_holds(condition: &str, hits: u64) -> bool {
+pub(crate) fn parse_hit_condition(condition: &str) -> Option<(&str, u64)> {
     let condition = condition.trim();
     let (op, number) = ["==", ">=", ">", "%"]
         .iter()
         .find_map(|op| condition.strip_prefix(op).map(|rest| (*op, rest)))
         .unwrap_or((">=", condition));
-    let Ok(n) = number.trim().parse::<u64>() else {
+    let n = number.trim().parse::<u64>().ok()?;
+    (op != "%" || n != 0).then_some((op, n))
+}
+
+/// Does hit number `hits` satisfy `condition` (see
+/// [`Breakpoint::hit_condition`])? A condition that does not parse never
+/// holds back the stop.
+pub fn hit_condition_holds(condition: &str, hits: u64) -> bool {
+    let Some((op, n)) = parse_hit_condition(condition) else {
         return true;
     };
     match op {

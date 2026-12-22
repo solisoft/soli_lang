@@ -133,11 +133,11 @@ end
 For multi-line queries, use one of Soli's raw multiline string forms so you
 don't have to escape every `"`:
 
-- `[[ ... ]]` — Lua-style, raw (no escape processing). Best when the query
-  contains `"` and you don't want to think about escaping.
-- `""" ... """` — triple-quoted, raw, multiline. Best when the query contains
-  `]` characters (e.g. array literals in SDBQL).
+- `""" ... """` — triple-quoted, raw (no escape processing), multiline.
 - `r"..."` — raw, single-line only.
+
+`[[ ... ]]` is **not** a string any more (it was removed; `[[` opens a nested
+array). `soli fmt --migrate-raw-strings` rewrites old `[[ … ]]` strings.
 
 > **There is no `@"..."` syntax.** Don't write `db.query(@"...")` — it's a
 > parse error. The `@` prefix is reserved for `@sdbql{...}` model-side blocks
@@ -145,11 +145,11 @@ don't have to escape every `"`:
 
 ```soli
 def up(db)
-  db.query([[
+  db.query("""
     FOR p IN posts
       FILTER p.slug == null
       UPDATE p WITH { slug: SUBSTITUTE(LOWER(p.title), ' ', '-') } IN posts
-  ]])
+  """)
 end
 ```
 
@@ -264,7 +264,7 @@ from each spec — whatever your project convention is.)
 | Use `soli generate migration` for naming                    | Hand-pick a timestamp prefix                                        |
 | Write a real `down(db)` for every migration                 | Leave `# TODO` or `pass` in `down`                                  |
 | Use `db.query("...")` with a plain SDBQL string             | Use `@sdbql{...}` blocks here — that's the model-side DSL, not migrations |
-| Use `[[ ... ]]` or `""" ... """` for multi-line SDBQL       | Hand-escape `\"` across long queries — or invent `@"..."` (not a thing) |
+| Use `""" ... """` for multi-line SDBQL                     | Hand-escape `\"` across long queries — or write `@"..."` / `[[ … ]]` (not strings) |
 | Name indexes consistently (`idx_<field>`)                   | Use anonymous indexes or random names                                |
 | Split unrelated schema changes into separate migrations     | Bundle "create posts" + "seed demo data" into one file              |
 | Treat applied migrations as immutable                       | Edit a migration after it's been run anywhere                       |
