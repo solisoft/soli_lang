@@ -18,8 +18,29 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No changes since v3.8.0.</p>
+    </section>
+
+    <section id="v3-8-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.8.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-23</span></h2>
         <p class="text-gray-300 leading-relaxed mb-6">Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. HTTP queues and calls to external services can be measured and limited. Read the first list before you upgrade: these changes can ask something of your application.</p>
-        <h3 id="unreleased-upgrade" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Before you upgrade</h3>
+        <nav class="release-jump" aria-label="In version 3.8.0">
+            <a href="#v3-8-0-upgrade">Before you upgrade</a>
+            <a href="#v3-8-0-security">Security</a>
+            <a href="#v3-8-0-http">HTTP server</a>
+            <a href="#v3-8-0-dev-tools">Developer tools</a>
+            <a href="#v3-8-0-tools">Deploy, packages and tools</a>
+            <a href="#v3-8-0-language">Language</a>
+            <a href="#v3-8-0-views">Views and attachments</a>
+            <a href="#v3-8-0-server">Server, realtime and jobs</a>
+            <a href="#v3-8-0-data">Models and databases</a>
+            <a href="#v3-8-0-http-client">HTTP client</a>
+            <a href="#v3-8-0-builtins">PDF, spreadsheets, mail and HTTP</a>
+            <a href="#v3-8-0-edge">EUI and edge</a>
+            <a href="#v3-8-0-testing">Testing</a>
+            <a href="#v3-8-0-types">Type checking</a>
+        </nav>
+        <h3 id="v3-8-0-upgrade" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Before you upgrade</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Gzip request bodies.</strong> The default of <code>SOLI_MAX_INFLATED_BODY_SIZE</code> goes from 80 to 32 MiB. Set it if your application receives larger ones. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening">Request limits →</a></li>
             <li><strong class="text-white">Multipart files.</strong> Under <code>soli serve</code> and in jobs, a <code>{"path": …}</code> part must be inside the application root. Copy the file in, or pass <code>"bytes"</code>. <a class="text-cyan-400 hover:underline" href="/docs/builtins/http#section-request-bodies">Request bodies →</a></li>
@@ -32,7 +53,7 @@
             <li><strong class="text-white">Migrations and deploys.</strong> A failed migration stops <code>soli deploy</code> before any server is switched. It printed a warning and went live. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/deploy#local-mode">Local mode →</a></li>
             <li><strong class="text-white">Page cache.</strong> A page whose view reads the database, a file, the KV store or the time is rendered every time. The response cache kept its first render. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/controllers#response-cache">Response cache →</a></li>
         </ul>
-        <h3 id="unreleased-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
+        <h3 id="v3-8-0-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code>yield</code> in partials and components.</strong> It wrote the controller's <code>@content</code> as markup when no block was given, so stored text became HTML. It now writes only the <code>content</code> it was passed, escaped. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components →</a></li>
             <li><strong class="text-white">Cached components.</strong> <code>"cache": true</code> could serve one visitor's HTML to another. The key now follows the <code>@ivars</code> a component reads and the tenant; one that reads the request is not kept. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components →</a></li>
@@ -50,7 +71,7 @@
             <li><strong class="text-white">Remote debugger.</strong> An oversized message, or ten silent seconds before <code>attach</code>, closes the connection. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#inspect">Inspect →</a></li>
             <li><strong class="text-white">Dependencies.</strong> <code>pasetors</code> 0.8.2 and <code>orion</code> 0.18.2 (RUSTSEC-2026-0705, RUSTSEC-2026-0710). Soli uses none of the affected code. <a class="text-cyan-400 hover:underline" href="/docs/security/defaults#on-by-default">Secure defaults →</a></li>
         </ul>
-        <h3 id="unreleased-http" class="text-xl font-semibold text-white mb-4 scroll-mt-24">HTTP server</h3>
+        <h3 id="v3-8-0-http" class="text-xl font-semibold text-white mb-4 scroll-mt-24">HTTP server</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Queue timeout.</strong> Set <code>SOLI_HTTP_QUEUE_TIMEOUT_MS=250</code> to return 503 after 250 ms of waiting. The worker skips rejected requests. The limit is off by default. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#http-queue-timeout">Configure the queue →</a></li>
             <li><strong class="text-white">Queue metrics.</strong> Scrape <code>/_metrics</code> for occupied slots, capacity, queue wait times, queue rejections and worker response timeouts. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/observability#metrics">HTTP metrics →</a></li>
@@ -60,13 +81,13 @@
             <li><strong class="text-white">Process limits.</strong> Track CPU usage and resident memory with <code>soli perf</code>. Use <code>--max-cpu-pct</code> and <code>--max-rss-mib</code> to enforce limits in CI. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#process-limits">Monitor CPU and memory →</a></li>
             <li><strong class="text-white">HTTP retention.</strong> Set <code>SOLI_HTTP_RETENTION=1</code> to recheck surviving instances across HTTP requests. Check for cycles with <code>soli perf --live 5011 --max-cycles 0 --ci</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#http-retention">Check HTTP retention →</a></li>
         </ul>
-        <h3 id="unreleased-dev-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <h3 id="v3-8-0-dev-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Developer console.</strong> Open <code>/__soli/overview</code> under <code>--dev</code> for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add <code>--inspect</code> to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#developer-console">Developer console →</a></li>
             <li><strong class="text-white">Function profiles.</strong> Rank functions by sampled wall time or bytes allocated with <code>soli perf --profile run.json</code>. Compare saved profiles with <code>--compare before.json --ci</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#function-profiles">Compare function profiles →</a></li>
             <li><strong class="text-white">Retained instances.</strong> Run a script with <code>--profile=retained</code> to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with <code>--profile-max-cycles 0</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#retained-instances">Find retained instances →</a></li>
         </ul>
-        <h3 id="unreleased-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Deploy, packages and tools</h3>
+        <h3 id="v3-8-0-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Deploy, packages and tools</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code>soli deploy</code> keeps production's data.</strong> With <code>mode = "local"</code>, uploads, sessions, SQLite databases and the storage folders your configuration names are neither deleted nor overwritten. Files removed from the code still are. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/deploy#local-mode">Local mode →</a></li>
             <li><strong class="text-white"><code>soli env up</code> leaves your branch alone.</strong> The preview is a detached checkout. Commits made in it are kept on a <code>preview/…</code> branch by <code>soli env down</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/deploy#preview-environments">Preview environments →</a></li>
@@ -85,7 +106,7 @@
             <li><strong class="text-white">Overlapping CLI paths.</strong> <code class="text-cyan-400">check</code>, <code class="text-cyan-400">lint</code> and <code class="text-cyan-400">fmt</code> process a source only once when it is selected by multiple paths. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#section-type-check">Checking code →</a></li>
             <li><strong class="text-white">Check output failures.</strong> A closed output pipe now makes <code class="text-cyan-400">soli check</code> exit cleanly with status 1 instead of panicking. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#section-type-check">Checking code →</a></li>
         </ul>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <h3 id="v3-8-0-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Literals of any size.</strong> An array, hash or script with more than 65,536 constants silently read other values than its own. What cannot be numbered, such as more than 255 arguments, is a compile error. <a class="text-cyan-400 hover:underline" href="/docs/language/hashes#hash-literals">Hash literals →</a></li>
             <li><strong class="text-white"><code>fetch</code> with a block.</strong> <code>h.fetch("key") { |k| … }</code> calls the block. It returned it. <a class="text-cyan-400 hover:underline" href="/docs/language/hashes#method-get-fetch">Hash#fetch →</a></li>
@@ -97,14 +118,14 @@
             <li><strong class="text-white">URL port ordering.</strong> <code class="text-cyan-400">Url.build</code> normalizes the port against the final scheme regardless of key order. <a class="text-cyan-400 hover:underline" href="/docs/builtins/url#def-url-join-build">Url.build →</a></li>
             <li><strong class="text-white">Incomplete expressions.</strong> An unfinished call, array or grouping now reports the end of input instead of a misleading nesting error. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#section-type-check">Checking code →</a></li>
         </ul>
-        <h3 id="unreleased-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views and attachments</h3>
+        <h3 id="v3-8-0-views" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Views and attachments</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Component blocks in a layout.</strong> They write their own body. In production they wrote the whole page. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components →</a></li>
             <li><strong class="text-white">Named slots.</strong> A slot belongs to its component, and one left empty is empty instead of a 500. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components →</a></li>
             <li><strong class="text-white"><code>next</code>, <code>break</code> and nesting.</strong> Leaving a component block early keeps the page. Component blocks nest in <code>form_with</code>, <code>content_for</code> and slots. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/views#components">Components →</a></li>
             <li><strong class="text-white">Multiple selects.</strong> <code>f.select("tags", choices, {"multiple": true})</code> marks every value the record holds. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/forms#form-builder">Forms →</a></li>
         </ul>
-        <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server, realtime and jobs</h3>
+        <h3 id="v3-8-0-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server, realtime and jobs</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Scoped middleware.</strong> It runs in its declared order, and once. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/middleware#order">Order →</a></li>
             <li><strong class="text-white">Slow WebSocket clients.</strong> A client that stops reading no longer holds up a broadcast. It is disconnected after <code>SOLI_WS_SLOW_CLIENT_SECS</code> (10), or once 1,024 messages or 8 MB wait for it. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/websockets#slow-clients">Slow clients →</a></li>
@@ -120,7 +141,7 @@
             <li><strong class="text-white">Repeated encoding fields.</strong> Cached and fresh responses honor gzip preferences across repeated <code class="text-cyan-400">Accept-Encoding</code> fields. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/controllers#response-cache">Response cache →</a></li>
             <li><strong class="text-white">SoliDB cron claims.</strong> The scheduler skips a disabled or revised schedule even when its next run time still matches the poll snapshot. <a class="text-cyan-400 hover:underline" href="/docs/builtins/jobs#section-cron-api">Schedules →</a></li>
         </ul>
-        <h3 id="unreleased-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
+        <h3 id="v3-8-0-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Faster scope calls.</strong> A model scope no longer copies the worker's globals on every call. A route reading one record through a scope serves 22% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes →</a></li>
             <li><strong class="text-white">Cheaper reads on records.</strong> <code>record.nil?</code>, <code>present?</code>, <code>blank?</code> and unset columns no longer take a lock shared by all workers. Listing 100 records serves 7% more requests per second. <a class="text-cyan-400 hover:underline" href="/docs/database/advanced#scopes">Scopes →</a></li>
@@ -131,12 +152,12 @@
             <li><strong class="text-white">Resources.</strong> The write-ahead log of tenant SQLite databases is checkpointed as it grows. An unused <code>Solidb(host, db)</code> frees its state, and a worker retries the SoliDB driver after 10 seconds. <a class="text-cyan-400 hover:underline" href="/docs/database/models#tenant-owned">Tenant databases →</a></li>
             <li><strong class="text-white">SoliDB 3.9 counters.</strong> Start SoliDB with <code>--metrics</code> and use the HTTP transport to measure the documents scanned by profiled queries. Missing counters remain unknown. <a class="text-cyan-400 hover:underline" href="/docs/testing#request-performance">Request performance →</a></li>
         </ul>
-        <h3 id="unreleased-http-client" class="text-xl font-semibold text-white mb-4 scroll-mt-24">HTTP client</h3>
+        <h3 id="v3-8-0-http-client" class="text-xl font-semibold text-white mb-4 scroll-mt-24">HTTP client</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Bounded retries.</strong> Give <code>HTTP.request</code> a total deadline, retry transient failures on bodyless GET and HEAD requests and share a circuit breaker across workers. <a class="text-cyan-400 hover:underline" href="/docs/builtins/http#http-resilience">HTTP resilience →</a></li>
             <li><strong class="text-white">Outbound HTTP metrics.</strong> Set <code>SOLI_HTTP_DEPENDENCIES</code> to compare time to response headers with the duration of a complete <code>HTTP.request</code> call, including retries. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/observability#http-dependencies">Find slow dependencies →</a></li>
         </ul>
-        <h3 id="unreleased-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">PDF, spreadsheets, mail and HTTP</h3>
+        <h3 id="v3-8-0-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">PDF, spreadsheets, mail and HTTP</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">PDF.</strong> A file whose trees loop no longer stops the server or hangs it. <code>SOLI_PDF_MAX_INFLATED_BYTES</code> (256 MiB) limits what one may inflate to, encrypted files included. <a class="text-cyan-400 hover:underline" href="/docs/builtins/pdf#def-pdf-untrusted">Untrusted files →</a></li>
             <li><strong class="text-white">Spreadsheets.</strong> One call builds at most <code>SOLI_SPREADSHEET_MAX_CELLS</code> cells (ten million, blank ones included). <a class="text-cyan-400 hover:underline" href="/docs/builtins/spreadsheet#section-untrusted">Untrusted files →</a></li>
@@ -146,13 +167,13 @@
             <li><strong class="text-white">Language models.</strong> A call gives up after <code>SOLI_LLM_TIMEOUT_SECS</code> (600). It waited for ever. <a class="text-cyan-400 hover:underline" href="/docs/builtins/ai#section-config">Configuration →</a></li>
             <li><strong class="text-white">Text and XML.</strong> <code>html_unescape</code> decodes one level. <code>SOAP.call</code> keeps a body with backslashes intact. <code>Crypto.canonical_json</code> raises on a hash holding both <code>1</code> and <code>"1"</code>. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#def-html-unescape">html_unescape →</a></li>
         </ul>
-        <h3 id="unreleased-edge" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI and edge</h3>
+        <h3 id="v3-8-0-edge" class="text-xl font-semibold text-white mb-4 scroll-mt-24">EUI and edge</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Two EUI tabs.</strong> Closing one leaves the other working, and each has its own upload folder. <a class="text-cyan-400 hover:underline" href="/docs/eui/overview#a-socket-that-breaks">A socket that breaks →</a></li>
             <li><strong class="text-white">Edge LiveView.</strong> <code>connect</code> runs for every socket, and an instance is deleted two minutes after its last one closes. Keep in the database what must last. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/edge#liveview">LiveView →</a></li>
             <li><strong class="text-white">After a panic.</strong> Requests waiting in the queue are served instead of failing. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/edge#troubleshooting">Troubleshooting →</a></li>
         </ul>
-        <h3 id="unreleased-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
+        <h3 id="v3-8-0-testing" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Testing</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Each case of the language test matrix is its own test.</strong> The matrix of v3.3.2 now lists about 2,900 tests by name, one per case and place (script, spec, <code class="text-cyan-400">soli serve</code>, <code class="text-cyan-400">soli serve --dev</code>, views), so a failure says which case broke where, and one case can be run alone in every place. <a class="text-cyan-400 hover:underline" href="/docs/testing#section-coverage">Testing →</a></li>
             <li><strong class="text-white">A new construct of the language cannot ship without a test.</strong> The matrix reads the list of the language&rsquo;s constructs (expressions, statements, operators, patterns, keywords, template tags) from its own source, and the run fails on one no case uses, unless a list names it with the reason it cannot be run there. <a class="text-cyan-400 hover:underline" href="/docs/testing#section-coverage">Testing →</a></li>
@@ -167,7 +188,7 @@
             <li><strong class="text-white">Coverage failure cleanup.</strong> Failed coverage checks and report writes now go through the normal worker cleanup and failure diagnostics. <a class="text-cyan-400 hover:underline" href="/docs/testing#section-coverage">Coverage →</a></li>
             <li><strong class="text-white">Fractional coverage thresholds.</strong> The console keeps decimal minima and distinguishes a near miss from an exact match. <a class="text-cyan-400 hover:underline" href="/docs/testing#section-coverage">Coverage →</a></li>
         </ul>
-        <h3 id="unreleased-types" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Type checking</h3>
+        <h3 id="v3-8-0-types" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Type checking</h3>
         <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Indexed assignments.</strong> Compound assignments check the computed result against declared array and hash element types. Typed concatenations check both operands. <a class="text-cyan-400 hover:underline" href="/docs/language/variables-types#section-type-annotations">Type annotations →</a></li>
             <li><strong class="text-white">Nullable aliases.</strong> Strict mode keeps nullable results in inferred variables and follows combined guards into conditional branches. <a class="text-cyan-400 hover:underline" href="/docs/language/variables-types#section-type-annotations">Type annotations →</a></li>

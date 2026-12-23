@@ -3262,7 +3262,7 @@ that does not go through a model (`db.query`, `@sdbql{}`, a transaction handle's
 
 #### A value opens only in its own field
 
-From the version after 3.7.5, a stored value starts with `soli2:` and is sealed for its table and its
+From 3.8.0, a stored value starts with `soli2:` and is sealed for its table and its
 field (`users.ssn`). Copied in the database to another field or another table, it
 does not decrypt: the record then holds the stored text. Copied to another *row* of
 the same field, it still does.

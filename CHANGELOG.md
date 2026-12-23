@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-23
+
 Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. HTTP queues and calls to external services can be measured and limited. Read the first list before you upgrade: these changes can ask something of your application.
 
 ### Before you upgrade
