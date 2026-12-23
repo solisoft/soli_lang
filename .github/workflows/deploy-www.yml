@@ -34,10 +34,14 @@ concurrency:
 
 env:
   # The version the site runs on. It is tested here, then written as an exact pin
-  # (`soli_version = "=…"`) in the soli.toml that is deployed: the server's own
-  # `soli`, shared with other sites, switches to it. Moving it also moves the
+  # (`soli_version = "=…"`) in the soli.toml that is deployed. Moving it also moves the
   # SOLI_WWW_ARCHIVE_PIN repository variable.
-  SOLI_VERSION: "3.3.3"
+  SOLI_VERSION: "3.8.0"
+  # The site's own `soli` on the server, named by start_script in its app.infos
+  # too. The shared one (2.44.1, used by sites that pin nothing) rejects the
+  # [eui] section of this soli.toml and then ignores the pin. This one follows
+  # the pin, so a new SOLI_VERSION needs no change on the server.
+  SITE_SOLI: /home/rocky/.local/lib/soli-www/soli
 
 # The token only reads the repository: nothing here writes to it.
 permissions:
@@ -334,13 +338,11 @@ jobs:
       # previous pin. `-e` downloads the release when the server lacks it, so the
       # new slot does not spend its health-check time on that. `soli --version`
       # would not do: it ignores the pin.
-      # The server's `soli` must be recent enough to read this manifest: 2.44.1
-      # rejects its [eui] section and then ignores the pin.
       - name: Require the tested Soli version before sync
         if: steps.cfg.outputs.configured == 'true'
         run: |
           set -euo pipefail
-          resolved="$(ssh "$USER@$HOST" 'd="$(mktemp -d)" && trap "rm -rf \"$d\"" EXIT && cat > "$d/soli.toml" && cd "$d" && soli -e "print(1)" >/dev/null && soli which | head -1' < www/soli.toml)"
+          resolved="$(ssh "$USER@$HOST" "s='$SITE_SOLI'; "'d="$(mktemp -d)" && trap "rm -rf \"$d\"" EXIT && cat > "$d/soli.toml" && cd "$d" && "$s" -e "print(1)" >/dev/null && "$s" which | sed -n 1p' < www/soli.toml)"
           if [[ "$resolved" != "soli $SOLI_VERSION" ]]; then
             echo "::error::The server resolves '$resolved', not the tested Soli $SOLI_VERSION. Nothing synced."
             exit 1
@@ -366,7 +368,7 @@ jobs:
 
       - name: Migrations
         if: steps.cfg.outputs.configured == 'true'
-        run: ssh "$USER@$HOST" "set -e; cd '$SITES_DIR/$SITE_DIR' && soli db:migrate up"
+        run: ssh "$USER@$HOST" "set -e; cd '$SITES_DIR/$SITE_DIR' && '$SITE_SOLI' db:migrate up"
 
       # `soli-proxy deploy` rather than `touch restart.txt`: the command returns
       # an exit code and a reason. The trigger file is ignored in silence when

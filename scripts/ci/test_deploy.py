@@ -74,7 +74,8 @@ class ServerVersion(unittest.TestCase):
                           ("soli 3.3.3-rc1", False), ("", False)]:
             run = subprocess.run(
                 ["bash", "-c", 'ssh() { echo "$REPLY"; }\n' + body],
-                env=dict(os.environ, REPLY=reply, SOLI_VERSION="3.3.3", HOST="local", USER="ci"),
+                env=dict(os.environ, REPLY=reply, SOLI_VERSION="3.3.3", HOST="local", USER="ci",
+                         SITE_SOLI="soli"),
                 cwd=ROOT,
                 capture_output=True, timeout=10,
             )
