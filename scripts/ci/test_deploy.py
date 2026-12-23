@@ -70,14 +70,27 @@ class ServerVersion(unittest.TestCase):
         check = "- name: Require the tested Soli version before sync"
         self.assertLess(WWW.index(check), WWW.index("rsync -rlzv"))
         body = WWW.split(check, 1)[1].split("run: |", 1)[1].split("- name:", 1)[0]
-        for reply, ok in [("Soli 3.3.3", True), ("Soli 3.3.4", False),
-                          ("Soli 3.3.3-rc1", False), ("", False)]:
+        for reply, ok in [("soli 3.3.3", True), ("soli 3.3.4", False),
+                          ("soli 3.3.3-rc1", False), ("", False)]:
             run = subprocess.run(
                 ["bash", "-c", 'ssh() { echo "$REPLY"; }\n' + body],
                 env=dict(os.environ, REPLY=reply, SOLI_VERSION="3.3.3", HOST="local", USER="ci"),
+                cwd=ROOT,
                 capture_output=True, timeout=10,
             )
             self.assertEqual(run.returncode == 0, ok, reply)
+
+    def test_the_deployed_manifest_is_pinned_exactly(self):
+        step = "- name: Pin the tested Soli version"
+        self.assertLess(WWW.index(step), WWW.index("- name: Require the tested Soli version"))
+        body = WWW.split(step, 1)[1].split("run: |", 1)[1].split("\n\n", 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "www/soli.toml"
+            manifest.parent.mkdir()
+            manifest.write_text((ROOT / "www/soli.toml").read_text())
+            subprocess.run(["bash", "-c", body], cwd=tmp, check=True, timeout=10,
+                           env=dict(os.environ, SOLI_VERSION="9.8.7"))
+            self.assertIn('soli_version = "=9.8.7"\n', manifest.read_text())
 
 
 class Waivers(unittest.TestCase):
