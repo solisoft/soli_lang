@@ -2,6 +2,7 @@
 
 use crate::error::RuntimeError;
 use crate::interpreter::executor::{Interpreter, RuntimeResult};
+use crate::interpreter::replace::{check_literal, replace_regex};
 use crate::interpreter::value::{SoliStr, Value};
 use crate::span::Span;
 
@@ -769,7 +770,11 @@ impl Interpreter {
                         )))
                     }
                 };
-                Some(Ok(Value::String(text.replace(&**(from), to).into())))
+                Some(
+                    check_literal(text, from, to, usize::MAX, "replace")
+                        .map(|()| Value::String(text.replace(&**(from), to).into()))
+                        .map_err(|message| RuntimeError::General { message, span }),
+                )
             }
             _ => None,
         }
@@ -811,7 +816,7 @@ impl Interpreter {
             }
             "squeeze" => self.string_squeeze(text, arguments, span),
             "count" => self.string_count(text, arguments, span),
-            "gsub" | "replace_all" => self.string_gsub(text, arguments, span),
+            "gsub" | "replace_all" => self.string_gsub(text, method_name, arguments, span),
             "sub" => self.string_sub(text, arguments, span),
             "match" => self.string_match(text, arguments, span),
             "scan" => self.string_scan(text, arguments, span),
@@ -1101,7 +1106,13 @@ impl Interpreter {
         Ok(Value::Int(count))
     }
 
-    fn string_gsub(&self, s: &str, arguments: Vec<Value>, span: Span) -> RuntimeResult<Value> {
+    fn string_gsub(
+        &self,
+        s: &str,
+        name: &str,
+        arguments: Vec<Value>,
+        span: Span,
+    ) -> RuntimeResult<Value> {
         // Two required, an optional third limits the replacements. Report the
         // minimum: saying "expected 3" implies all three are required, and the
         // VM already reports 2.
@@ -1139,12 +1150,13 @@ impl Interpreter {
             };
             let re = crate::regex_cache::get_regex(pattern)
                 .map_err(|e| RuntimeError::type_error(e, span))?;
-            re.replacen(s, limit, &*replacement).to_string()
+            replace_regex(&re, s, limit, &replacement, name)
         } else {
             let re = crate::regex_cache::get_regex(pattern)
                 .map_err(|e| RuntimeError::type_error(e, span))?;
-            re.replace_all(s, &*replacement).to_string()
-        };
+            replace_regex(&re, s, 0, &replacement, name)
+        }
+        .map_err(|message| RuntimeError::General { message, span })?;
         Ok(Value::String(result.into()))
     }
 
@@ -1173,7 +1185,8 @@ impl Interpreter {
 
         let re = crate::regex_cache::get_regex(pattern)
             .map_err(|e| RuntimeError::type_error(e, span))?;
-        let result = re.replacen(s, 1, &*replacement).to_string();
+        let result = replace_regex(&re, s, 1, &replacement, "sub")
+            .map_err(|message| RuntimeError::General { message, span })?;
         Ok(Value::String(result.into()))
     }
 
@@ -1667,6 +1680,8 @@ impl Interpreter {
             Value::String(t) => t,
             _ => return Err(RuntimeError::type_error("replace expects string to", span)),
         };
+        check_literal(s, from, to, usize::MAX, "replace")
+            .map_err(|message| RuntimeError::General { message, span })?;
         Ok(Value::String(s.replace(&**(from), to).into()))
     }
 
@@ -1870,6 +1885,68 @@ mod tests {
             ] {
                 assert_eq!(result.ok(), expected.map(|s| Str(s.into())));
             }
+        }
+    }
+
+    /// Each replacement asks for 70 MB, over the 64 MiB default. The error is
+    /// not a type error: the arguments are valid.
+    #[test]
+    fn oversized_replacements_are_refused_on_both_dispatchers() {
+        use Value::{Int, String as Str};
+        let mut interpreter = super::Interpreter::new();
+        let vm = crate::vm::Vm::new();
+        let span = super::Span::default();
+        let text = SoliStr::from("a".repeat(1000));
+        let long = || Str("b".repeat(70_000).into());
+        let groups = || Str("$0".repeat(70_000).into());
+        for (method, args) in [
+            ("replace", vec![Str("a".into()), long()]),
+            ("gsub", vec![Str("a".into()), long()]),
+            ("gsub", vec![Str("a".into()), long(), Int(999)]),
+            ("gsub", vec![Str("[a]".into()), long()]),
+            ("gsub", vec![Str("[a]".into()), long(), Int(999)]),
+            ("replace_all", vec![Str("[a]".into()), long()]),
+            ("sub", vec![Str("a+".into()), groups()]),
+        ] {
+            for result in [
+                interpreter.call_string_method(&text, method, args.clone(), span),
+                vm.vm_call_string_method(&text, method, &args, span),
+            ] {
+                let Err(crate::error::RuntimeError::General { message, .. }) = result else {
+                    panic!("{method} was not refused with a general error");
+                };
+                assert!(
+                    message.starts_with(&format!("{method} would build a string over the ")),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    /// What the VM answered before the size check: a count of 0 replaces nothing
+    /// for a plain pattern and everything for a regex, `$0` is plain text in the
+    /// first case, and an empty pattern with a count inserts at the start.
+    #[test]
+    fn replacement_counts_keep_their_meaning_on_the_vm() {
+        use Value::{Int, String as Str};
+        let vm = crate::vm::Vm::new();
+        let span = super::Span::default();
+        for (pattern, to, limit, expected) in [
+            ("a", "b", 0, "aaa"),
+            ("[a]", "b", 0, "bbb"),
+            ("[a]", "b", 2, "bba"),
+            ("a", "<$0>", 1, "<$0>aa"),
+            ("[a]", "<$0>", 1, "<a>aa"),
+            ("", "-", 2, "--aaa"),
+            ("", "", i64::MAX, "aaa"),
+        ] {
+            let args = [Str(pattern.into()), Str(to.into()), Int(limit)];
+            let result = vm.vm_call_string_method(&SoliStr::from("aaa"), "gsub", &args, span);
+            assert_eq!(
+                result.ok(),
+                Some(Str(expected.into())),
+                "{pattern:?} {to:?} {limit}"
+            );
         }
     }
 

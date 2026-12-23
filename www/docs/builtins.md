@@ -3569,6 +3569,8 @@ Replaces the first match of a pattern.
 Regex.replace("[0-9]+", "a1b2c3", "X")  # "aXb2c3"
 ```
 
+Raises when the result would pass `SOLI_MAX_STRING_ALLOC_BYTES`, 64 MiB by default. See [Hardening](/docs/getting-started/configuration#hardening).
+
 ### Regex.replace_all(pattern, string, replacement)
 
 Replaces all matches of a pattern.
@@ -3584,6 +3586,8 @@ Replaces all matches of a pattern.
 ```soli
 Regex.replace_all("[0-9]+", "a1b2c3", "X")  # "aXbXcX"
 ```
+
+Raises when the result would pass `SOLI_MAX_STRING_ALLOC_BYTES`, 64 MiB by default. See [Hardening](/docs/getting-started/configuration#hardening).
 
 ### Regex.split(pattern, string)
 

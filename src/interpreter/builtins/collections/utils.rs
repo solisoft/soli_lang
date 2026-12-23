@@ -330,6 +330,13 @@ fn register_string_class(env: &mut Environment) {
                     (Value::String(from), Value::String(to)) => {
                         match this.borrow().fields.get("__value").cloned() {
                             Some(Value::String(s)) => {
+                                crate::interpreter::replace::check_literal(
+                                    &s,
+                                    from,
+                                    to,
+                                    usize::MAX,
+                                    "replace",
+                                )?;
                                 let mut inst = Instance::new(class_ref.clone());
                                 inst.set(
                                     "__value",

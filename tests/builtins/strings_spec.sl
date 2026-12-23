@@ -515,6 +515,29 @@ describe("replacing") do
     assert_eq("aaa".replace_all("a", "b", 2), "bba")
   end
 
+  # Each result would be 70 MB, over the default limit of 64 MiB.
+  test("a replacement over the string limit raises") do
+    text = "a" * 1000
+    long = "b" * 70000
+    calls = {
+      "replace": fn() { text.replace("a", long) },
+      "gsub": fn() { text.gsub("a", long) },
+      "replace_all": fn() { text.replace_all("[a]", long) },
+      "sub": fn() { text.sub("a+", "$0" * 70000) }
+    }
+    calls.each do |name, call|
+      message = ""
+      try
+        call()
+      catch e
+        message = str(e)
+      end
+      assert_contains(message, "#{name} would build a string over the")
+      assert_contains(message, "SOLI_MAX_STRING_ALLOC_BYTES")
+    end
+    assert_eq(text.gsub("[a]", "b").length, 1000)
+  end
+
   test("sub replaces the first match only") do
     assert_eq("hello hello".sub("hello", "hi"), "hi hello")
     assert_eq("abc".sub("x", "y"), "abc")
