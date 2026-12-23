@@ -89,6 +89,26 @@ describe("Regex.replace and Regex.replace_all") do
   test("no match leaves the string unchanged") do
     assert_eq(Regex.replace_all("\\d+", "abc", "X"), "abc")
   end
+
+  # Each result would be 70 MB, over the default limit of 64 MiB.
+  test("a replacement over the string limit raises") do
+    text = "a" * 1000
+    groups = "$0" * 70000
+    calls = {
+      "Regex.replace": fn() { Regex.replace("a+", text, groups) },
+      "Regex.replace_all": fn() { Regex.replace_all("a", text, groups) }
+    }
+    calls.each do |name, call|
+      message = ""
+      try
+        call()
+      catch e
+        message = str(e)
+      end
+      assert_contains(message, "#{name} would build a string over the")
+    end
+    assert_eq(Regex.replace("a+", text, "ok"), "ok")
+  end
 end
 
 describe("Regex.split") do

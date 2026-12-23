@@ -636,6 +636,8 @@ entities = "été·".html_entities();     # "&#233;t&#233;&#183;" (non-ASCII -> 
 
 # gsub and replace_all take an optional non-negative Int limit.
 "aaa".gsub("a", "b", 2) # "bba"
+# replace, gsub, replace_all and sub raise when the result would pass
+# SOLI_MAX_STRING_ALLOC_BYTES (64 MiB by default).
 
 # Truncation counts characters, suffix included (default "..."), and never cuts
 # a character in half

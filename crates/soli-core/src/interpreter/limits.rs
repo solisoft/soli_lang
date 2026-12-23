@@ -32,7 +32,8 @@ pub fn max_range_len() -> u64 {
     *LIMIT.get_or_init(|| env_u64("SOLI_MAX_RANGE_LEN", 16_777_216))
 }
 
-/// Maximum length in bytes of a string built by `"x" * n`.
+/// Maximum length in bytes of a string built by `"x" * n`, or by a replacement
+/// (`gsub`, `sub`, `replace`, ...: see [`super::replace`]).
 /// `SOLI_MAX_STRING_ALLOC_BYTES` overrides it.
 pub fn max_string_alloc_bytes() -> u64 {
     static LIMIT: OnceLock<u64> = OnceLock::new();

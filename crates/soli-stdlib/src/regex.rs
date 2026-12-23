@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use soli_core::interpreter::environment::Environment;
+use soli_core::interpreter::replace::replace_regex;
 use soli_core::interpreter::value::{Class, HashKey, HashPairs, NativeFunction, Value};
 use soli_core::regex_cache::get_safe_regex;
 
@@ -105,7 +106,7 @@ pub fn register_regex_class(env: &mut Environment) {
             |args| match (&args[0], &args[1], &args[2]) {
                 (Value::String(pattern), Value::String(s), Value::String(replacement)) => {
                     let re = get_safe_regex(pattern)?;
-                    let result = re.replace(s, replacement.as_ref());
+                    let result = replace_regex(&re, s, 1, replacement, "Regex.replace")?;
                     Ok(Value::String(result.to_string().into()))
                 }
                 _ => Err("Regex.replace requires (string, string, string)".to_string()),
@@ -122,7 +123,7 @@ pub fn register_regex_class(env: &mut Environment) {
             |args| match (&args[0], &args[1], &args[2]) {
                 (Value::String(pattern), Value::String(s), Value::String(replacement)) => {
                     let re = get_safe_regex(pattern)?;
-                    let result = re.replace_all(s, replacement.as_ref());
+                    let result = replace_regex(&re, s, 0, replacement, "Regex.replace_all")?;
                     Ok(Value::String(result.to_string().into()))
                 }
                 _ => Err("Regex.replace_all requires (string, string, string)".to_string()),

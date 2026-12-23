@@ -8,7 +8,7 @@ pub mod executor;
 
 pub use soli_core::interpreter::{
     call_shape, deadline, environment, hidden_class, inline_cache, jsonp, limits, mixin_registry,
-    small_map, symbol, taint, value, value_json, value_stringify,
+    replace, small_map, symbol, taint, value, value_json, value_stringify,
 };
 
 pub use environment::Environment;

@@ -11611,6 +11611,29 @@ val = [reader.read(true), reader.read(false)]
         assert!(r.is_ok());
     }
 
+    /// Compiled calls: `replace` with two arguments is answered by method id,
+    /// before `vm_call_string_method`. Each result would be 70 MB, over the
+    /// 64 MiB default.
+    #[test]
+    fn oversized_replacements_are_refused_in_compiled_code() {
+        for (method, call) in [
+            ("replace", r#"text.replace("a", long)"#),
+            ("gsub", r#"text.gsub("a", long)"#),
+            ("replace_all", r#"text.replace_all("[a]", long)"#),
+            ("sub", r#"text.sub("a+", "$0" * 70000)"#),
+        ] {
+            let source = format!(r#"text = "a" * 1000; long = "b" * 70000; x = {call};"#);
+            match compile_and_run(&source) {
+                Err(crate::error::RuntimeError::General { message, .. }) => assert!(
+                    message.starts_with(&format!("{method} would build a string over the ")),
+                    "{message}"
+                ),
+                Err(other) => panic!("{method} raised another error: {other}"),
+                Ok(_) => panic!("{method} was not refused"),
+            }
+        }
+    }
+
     #[test]
     fn test_vm_string_replace_gsub_sub() {
         assert_eq!(

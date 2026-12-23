@@ -105,7 +105,7 @@ println(result["end"])    # 6</code></pre>
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Replace the first match.</p>
+                <p class="text-gray-400 mb-3">Replace the first match. Raises when the result would pass <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening"><code>SOLI_MAX_STRING_ALLOC_BYTES</code></a>, 64&nbsp;MiB by default.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">Regex.replace(r"[0-9]+", "a1b2", "X")  # "aXb2"</code></pre>
             </div>
         </section>
@@ -118,7 +118,7 @@ println(result["end"])    # 6</code></pre>
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
                     </svg>
                 </a>
-                <p class="text-gray-400 mb-3">Replace all matches.</p>
+                <p class="text-gray-400 mb-3">Replace all matches. Raises when the result would pass <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening"><code>SOLI_MAX_STRING_ALLOC_BYTES</code></a>, 64&nbsp;MiB by default.</p>
                 <pre data-filename="Example"><code class="language-soli text-sm">Regex.replace_all(r"[0-9]+", "a1b2", "X")  # "aXbX"</code></pre>
             </div>
         </section>

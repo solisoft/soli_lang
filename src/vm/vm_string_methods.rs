@@ -7,6 +7,7 @@ use crate::error::RuntimeError;
 use crate::interpreter::executor::calls::string_methods::{
     char_index_of, char_len, insert_chars, substring,
 };
+use crate::interpreter::replace::{check_literal, prepend_repeated, replace_regex};
 use crate::interpreter::value::{SoliStr, Value};
 use crate::span::Span;
 
@@ -345,6 +346,8 @@ impl Vm {
                 check_arity(2, args.len(), span)?;
                 let from = expect_string(&args[0], "replace from", span)?;
                 let to = expect_string(&args[1], "replace to", span)?;
+                check_literal(s, from, to, usize::MAX, name)
+                    .map_err(|message| RuntimeError::General { message, span })?;
                 Ok(Value::String(s.replace(from, to)))
             }
             "gsub" | "replace_all" => {
@@ -366,9 +369,13 @@ impl Vm {
                             }
                         };
                         Ok(Value::String(
-                            replacen_str(s, pattern, replacement, limit).into(),
+                            replacen_str(s, pattern, replacement, limit, name)
+                                .map_err(|message| RuntimeError::General { message, span })?
+                                .into(),
                         ))
                     } else {
+                        check_literal(s, pattern, replacement, usize::MAX, name)
+                            .map_err(|message| RuntimeError::General { message, span })?;
                         Ok(Value::String(s.replace(pattern, replacement)))
                     }
                 } else {
@@ -385,11 +392,15 @@ impl Vm {
                             }
                         };
                         Ok(Value::String(
-                            re.replacen(s, limit, replacement).to_string().into(),
+                            replace_regex(&re, s, limit, replacement, name)
+                                .map_err(|message| RuntimeError::General { message, span })?
+                                .into(),
                         ))
                     } else {
                         Ok(Value::String(
-                            re.replace_all(s, replacement).to_string().into(),
+                            replace_regex(&re, s, 0, replacement, name)
+                                .map_err(|message| RuntimeError::General { message, span })?
+                                .into(),
                         ))
                     }
                 }
@@ -400,13 +411,17 @@ impl Vm {
                 let replacement = expect_string(&args[1], "sub replacement", span)?;
                 if !has_regex_metacharacters(pattern) {
                     Ok(Value::String(
-                        replacen_str(s, pattern, replacement, 1).into(),
+                        replacen_str(s, pattern, replacement, 1, name)
+                            .map_err(|message| RuntimeError::General { message, span })?
+                            .into(),
                     ))
                 } else {
                     let re = crate::regex_cache::get_regex(pattern)
                         .map_err(|e| RuntimeError::type_error(e, span))?;
                     Ok(Value::String(
-                        re.replacen(s, 1, replacement).to_string().into(),
+                        replace_regex(&re, s, 1, replacement, name)
+                            .map_err(|message| RuntimeError::General { message, span })?
+                            .into(),
                     ))
                 }
             }
@@ -808,8 +823,19 @@ fn has_regex_metacharacters(pattern: &str) -> bool {
     })
 }
 
-/// String replacen without regex.
-fn replacen_str(s: &str, pattern: &str, replacement: &str, limit: usize) -> String {
+/// String replacen without regex, held to the string allocation limit.
+fn replacen_str(
+    s: &str,
+    pattern: &str,
+    replacement: &str,
+    limit: usize,
+    what: &str,
+) -> Result<String, String> {
+    // The loop below finds an empty pattern at the start each time.
+    if pattern.is_empty() {
+        return prepend_repeated(s, replacement, limit, what);
+    }
+    check_literal(s, pattern, replacement, limit, what)?;
     let mut result = String::with_capacity(s.len());
     let mut remaining = s;
     let mut count = 0;
@@ -824,5 +850,5 @@ fn replacen_str(s: &str, pattern: &str, replacement: &str, limit: usize) -> Stri
         }
     }
     result.push_str(remaining);
-    result
+    Ok(result)
 }

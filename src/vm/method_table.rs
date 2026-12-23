@@ -114,6 +114,7 @@ use crate::error::RuntimeError;
 use crate::interpreter::executor::calls::string_methods::{
     chomp, downcase_string, identity_string, reuse_or_slice, split_to_values, upcase_string,
 };
+use crate::interpreter::replace::check_literal;
 use crate::interpreter::value::{
     hash_get_value, HashKey, HashPairs, SoliStr, StrKey, SymKey, Value,
 };
@@ -280,7 +281,11 @@ pub fn string_method_two_arg(
                     span,
                 )));
             };
-            Some(Ok(Value::String(s.replace(&**(from), to).into())))
+            Some(
+                check_literal(s, from, to, usize::MAX, "replace")
+                    .map(|()| Value::String(s.replace(&**(from), to).into()))
+                    .map_err(|message| RuntimeError::General { message, span }),
+            )
         }
         _ => None,
     }

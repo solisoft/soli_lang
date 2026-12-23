@@ -26,9 +26,45 @@ const REGEX_NEST_LIMIT: u32 = 10;
 /// about 50 kB: 100 kB refused `(\w+)@(\w+)`.
 const REGEX_SIZE_LIMIT: usize = 2_000_000;
 
+/// Longest pattern, in bytes, kept with the ordinary ones. An entry holds its
+/// pattern, and an application can build one from request data: 128 of them
+/// would keep 128 request bodies in memory.
+const LONG_PATTERN_BYTES: usize = 4096;
+
+/// Maximum number of cached patterns over [`LONG_PATTERN_BYTES`].
+const MAX_LONG_CACHE_SIZE: NonZero<usize> = NonZero::new(8).unwrap();
+
+/// Compiled patterns, most recently used kept. Long ones have a small cache of
+/// their own, so they neither pile up nor evict the ordinary ones.
+struct PatternCache {
+    ordinary: LruCache<String, Arc<Regex>>,
+    long: LruCache<String, Arc<Regex>>,
+}
+
+impl PatternCache {
+    fn new() -> Self {
+        Self {
+            ordinary: LruCache::new(MAX_CACHE_SIZE),
+            long: LruCache::new(MAX_LONG_CACHE_SIZE),
+        }
+    }
+
+    fn for_pattern(&mut self, pattern: &str) -> &mut LruCache<String, Arc<Regex>> {
+        if is_long(pattern) {
+            &mut self.long
+        } else {
+            &mut self.ordinary
+        }
+    }
+}
+
+fn is_long(pattern: &str) -> bool {
+    pattern.len() > LONG_PATTERN_BYTES
+}
+
 /// Shared cache: `Arc` so cache hits only clone a refcount, not recompile.
-static REGEX_CACHE: LazyLock<Mutex<LruCache<String, Arc<Regex>>>> =
-    LazyLock::new(|| Mutex::new(LruCache::new(MAX_CACHE_SIZE)));
+static REGEX_CACHE: LazyLock<Mutex<PatternCache>> =
+    LazyLock::new(|| Mutex::new(PatternCache::new()));
 
 /// Entries in each thread's front cache.
 const LOCAL_CACHE_SIZE: usize = 8;
@@ -54,6 +90,10 @@ fn local_get(pattern: &str) -> Option<Arc<Regex>> {
 }
 
 fn local_put(pattern: &str, re: &Arc<Regex>) {
+    // A long pattern stays out: every thread would hold its own copies.
+    if is_long(pattern) {
+        return;
+    }
     LOCAL_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= LOCAL_CACHE_SIZE {
@@ -70,19 +110,26 @@ fn local_put(pattern: &str, re: &Arc<Regex>) {
 /// cloned `Regex` starts with an empty matcher-cache pool, so every call paid
 /// to rebuild its lazy-DFA scratch space. Sharing one instance keeps it warm.
 fn get_cached(pattern: &str, err_prefix: &str) -> Result<Arc<Regex>, String> {
+    get_cached_in(&REGEX_CACHE, pattern, err_prefix)
+}
+
+fn get_cached_in(
+    shared: &Mutex<PatternCache>,
+    pattern: &str,
+    err_prefix: &str,
+) -> Result<Arc<Regex>, String> {
     if let Some(re) = local_get(pattern) {
         return Ok(re);
     }
 
-    // Shared cache hit — clone is refcount only.
-    {
-        let mut cache = REGEX_CACHE.lock().unwrap();
-        if let Some(re) = cache.get(pattern) {
-            let re = Arc::clone(re);
-            drop(cache);
-            local_put(pattern, &re);
-            return Ok(re);
-        }
+    // Shared cache hit — clone is refcount only, and the lock ends with it.
+    let hit = {
+        let mut cache = shared.lock().unwrap();
+        cache.for_pattern(pattern).get(pattern).cloned()
+    };
+    if let Some(re) = hit {
+        local_put(pattern, &re);
+        return Ok(re);
     }
 
     let re = RegexBuilder::new(pattern)
@@ -93,7 +140,8 @@ fn get_cached(pattern: &str, err_prefix: &str) -> Result<Arc<Regex>, String> {
     let arc = Arc::new(re);
 
     let arc = {
-        let mut cache = REGEX_CACHE.lock().unwrap();
+        let mut cache = shared.lock().unwrap();
+        let cache = cache.for_pattern(pattern);
         // Another thread may have inserted while we compiled; prefer the
         // cached entry so we don't thrash the LRU with duplicates.
         if let Some(existing) = cache.get(pattern) {
@@ -178,6 +226,74 @@ mod tests {
             err.starts_with("invalid regex:"),
             "expected nest-limit error, got: {err}"
         );
+    }
+
+    // ---------- long patterns ----------
+
+    /// A pattern of exactly `len` bytes that starts with `tag`.
+    fn pattern_of(tag: &str, len: usize) -> String {
+        format!("{tag}{}", "a".repeat(len - tag.len()))
+    }
+
+    fn sizes(shared: &Mutex<PatternCache>) -> Result<(usize, usize), String> {
+        let cache = shared.lock().map_err(|e| e.to_string())?;
+        Ok((cache.ordinary.len(), cache.long.len()))
+    }
+
+    #[test]
+    fn a_pattern_over_4096_bytes_goes_to_the_long_cache() -> Result<(), String> {
+        let shared = Mutex::new(PatternCache::new());
+        get_cached_in(&shared, &pattern_of("edge", 4096), "")?;
+        assert_eq!(sizes(&shared)?, (1, 0));
+        get_cached_in(&shared, &pattern_of("edge", 4097), "")?;
+        assert_eq!(sizes(&shared)?, (1, 1));
+        // Bytes, not characters: 2049 "é" are 4098 bytes.
+        get_cached_in(&shared, &"é".repeat(2049), "")?;
+        assert_eq!(sizes(&shared)?, (1, 2));
+        Ok(())
+    }
+
+    #[test]
+    fn long_patterns_evict_each_other_and_no_ordinary_one() -> Result<(), String> {
+        let shared = Mutex::new(PatternCache::new());
+        get_cached_in(&shared, "long_cache_neighbour", "")?;
+        let long = |i: usize| pattern_of(&format!("long_{i}_"), 5000);
+        for i in 0..=MAX_LONG_CACHE_SIZE.get() {
+            get_cached_in(&shared, &long(i), "")?;
+        }
+        assert_eq!(sizes(&shared)?, (1, MAX_LONG_CACHE_SIZE.get()));
+        let cache = shared.lock().map_err(|e| e.to_string())?;
+        assert!(cache.ordinary.contains("long_cache_neighbour"));
+        assert!(!cache.long.contains(&long(0)));
+        assert!(cache.long.contains(&long(1)));
+        Ok(())
+    }
+
+    /// The second call must find the first one's regex, and not in the
+    /// thread's own cache.
+    #[test]
+    fn a_long_pattern_is_compiled_once_and_kept_out_of_the_thread_cache() -> Result<(), String> {
+        let shared = Mutex::new(PatternCache::new());
+        let long = pattern_of("thread_", 5000);
+        let first = get_cached_in(&shared, &long, "")?;
+        assert!(local_get(&long).is_none());
+        let second = get_cached_in(&shared, &long, "")?;
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(local_get(&long).is_none());
+
+        let ordinary = get_cached_in(&shared, "thread_ordinary", "")?;
+        assert!(local_get("thread_ordinary").is_some_and(|re| Arc::ptr_eq(&re, &ordinary)));
+        Ok(())
+    }
+
+    #[test]
+    fn an_invalid_long_pattern_keeps_its_prefix_and_is_not_cached() -> Result<(), String> {
+        let shared = Mutex::new(PatternCache::new());
+        let invalid = pattern_of("[", 5000);
+        let refused = get_cached_in(&shared, &invalid, "invalid regex: ");
+        assert!(refused.is_err_and(|e| e.starts_with("invalid regex: ")));
+        assert_eq!(sizes(&shared)?, (0, 0));
+        Ok(())
     }
 
     // ---------- get_safe_regex ----------

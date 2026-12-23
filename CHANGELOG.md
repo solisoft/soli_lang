@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+String replacements are held to the limit that `"x" * n` already had, and very long regular expressions no longer fill the pattern cache.
+
+### Language
+
+- **Size of a replacement.** `replace`, `gsub`, `replace_all`, `sub`, `Regex.replace` and `Regex.replace_all` raise an error you can catch when their result would pass `SOLI_MAX_STRING_ALLOC_BYTES`, 64 MiB by default. `text.gsub("a", params["by"])` could ask for more memory than the machine has, which ends the process. Raise the variable if you build larger strings this way. [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
+- **Long regular expressions.** Compiled patterns over 4096 bytes have a cache of their own, of 8 entries. Up to 128 of them stayed in memory, and they pushed out the short ones. [Regex](https://soli.solisoft.net/docs/builtins/regex#def-regex-replace)
+
 ## [3.8.0] - 2026-12-23
 
 Security and reliability fixes from a full review of the Rust code, and faster model scopes and record reads. HTTP queues and calls to external services can be measured and limited. Read the first list before you upgrade: these changes can ask something of your application.

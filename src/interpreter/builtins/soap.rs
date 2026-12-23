@@ -608,6 +608,20 @@ mod tests {
         }
     }
 
+    /// The name of an element without a value is escaped, and its spaces
+    /// become `_`.
+    #[test]
+    fn the_name_of_a_null_element_is_escaped() {
+        for (name, expected) in [
+            ("name", "<name />"),
+            ("first name", "<first_name />"),
+            ("a<b>&", "<a&lt;b&gt;&amp; />"),
+            ("\"a'", "<&quot;a&apos; />"),
+        ] {
+            assert_eq!(value_to_xml(&Value::Null, name), expected);
+        }
+    }
+
     #[test]
     fn rejects_doctype_declarations() -> TestResult {
         let xml = r#"<?xml version="1.0"?>
