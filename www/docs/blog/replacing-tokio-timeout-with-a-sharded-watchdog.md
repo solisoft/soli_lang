@@ -1,22 +1,24 @@
-# Removing Tokio's global timer wheel from every HTTP request (+42% on `/json`, +61% on `/db`)
+# Removing Tokio's global timer wheel from every HTTP request
 
 When we profiled Soli 3.8.1 under load on a 32-core box, we expected the bytecode VM or the crossbeam worker queue to sit at the top of the flamegraph. Instead, `perf` pointed straight at Tokio's timer wheel mutex: every single HTTP request was registering and tearing down a 40-second timeout even though it finished in 0.3 ms.
 
-Replacing that per-request `tokio::time::timeout` with a 64-shard, 1-second `tokio::sync::watch` watchdog pushed a plain `cargo build --release` past our previous PGO release numbers:
+Replacing that per-request `tokio::time::timeout` with a 64-shard, 1-second `tokio::sync::watch` watchdog gave, in two rounds against 3.8.1, 17% to 42% more requests per second on the routes without a database. The database routes gained 51% and 61% in one round and lost in the other, when the shared machine was busy:
 
 <figure style="margin:1.5rem auto;max-width:1024px;">
-  <img src="/images/blog/replacing-tokio-timeout-with-a-sharded-watchdog.svg" width="1024" height="576" alt="Before: 16 Tokio worker threads contending on the global timer wheel mutex. After: one background task ticking every second across 64 watch shards, pushing /json to 576k req/s (+42%), /template to 599k (+36%), /db to 281k (+61%), and /db-template to 273k (+51%)." style="display:block;width:100%;height:auto;border-radius:12px;border:1px solid #30363d;background:#0b0d0f;">
-  <figcaption style="text-align:center;color:#8b949e;font-size:0.875rem;margin-top:0.5rem;">Moving the 40-second backstop off Tokio's global timer wheel cut p99 latency by 36–38% across all four benchmark routes.</figcaption>
+  <img src="/images/blog/replacing-tokio-timeout-with-a-sharded-watchdog.svg" width="1024" height="576" alt="Before: 16 Tokio worker threads contending on the global timer wheel mutex. After: one background task ticking every second across 64 watch shards. Gains over Soli 3.8.1 in rounds one and two: /json +42% and +25%, /template +36% and +17%, /db -50% and +61%, /db-template -22% and +51%; the host was busy during the database cells of round one." style="display:block;width:100%;height:auto;border-radius:12px;border:1px solid #30363d;background:#0b0d0f;">
+  <figcaption style="text-align:center;color:#8b949e;font-size:0.875rem;margin-top:0.5rem;">Moving the 40-second backstop off Tokio's global timer wheel, measured in two rounds on a shared host.</figcaption>
 </figure>
 
-| Route | Soli 3.8.1 (R1 / R2) | With sharded watchdog (R1 / R2) | Peak gain | p99 latency |
+| Route | Soli 3.8.1 (R1 / R2) | With sharded watchdog (R1 / R2) | Gain (R1 / R2) | p99, better round |
 |---|---:|---:|---:|---|
-| `/json` | 405k / 424k | **576,011** / 528,690 | **+42.2%** | 1.36 → 0.84 ms |
-| `/template` | 442k / 447k | **598,795** / 524,137 | **+35.6%** | 1.28 → 0.79 ms |
-| `/db` | 174k / 174k | 87k\* / **280,806** | **+61.4%** | 2.22 → 1.37 ms |
-| `/db-template` | 179k / 181k | 140k\* / **272,823** | **+51.1%** | 2.20 → 1.41 ms |
+| `/json` | 405k / 424k | 576k / 529k | **+42% / +25%** | 1.36 → 0.84 ms |
+| `/template` | 442k / 447k | 599k / 524k | **+36% / +17%** | 1.28 → 0.79 ms |
+| `/db` | 174k / 174k | 87k\* / 281k | **−50%\* / +61%** | 2.22 → 1.37 ms |
+| `/db-template` | 179k / 181k | 140k\* / 273k | **−22%\* / +51%** | 2.20 → 1.41 ms |
 
 *\*During Round 1's `/db` cells the shared host's load average spiked from 11 to 33 (p99 jumped to 11.96 ms). In Round 2 the watchdog build held 281k / 273k req/s at 1.37 / 1.41 ms p99, while Soli 3.8.1 ran immediately after at 174k / 181k (2.2 ms p99).*
+
+The two rounds are far apart, and one of them is unusable for the database routes. Read the direction, not the decimals: a quiet machine and more rounds would be needed to give each route one number.
 
 ## What we ruled out first
 
@@ -105,7 +107,7 @@ Each request computes its own monotonic `deadline = Instant::now() + timeout` an
 async fn wait_worker_deadline(timeout: Duration) {
     let deadline = Instant::now() + timeout;
     let mut rx = deadline_shard_rx();
-    let _ = rx.borrow_and_update();
+    rx.mark_unchanged(); // only a tick after this one counts
     loop {
         if Instant::now() >= deadline {
             return;
@@ -130,7 +132,7 @@ We ran both Codex and Claude Opus over the first version of the commit (`5780080
 
 1. **Tick count vs. elapsed time (Codex, P1):** the first draft incremented a tick counter (`tick += 1`) under `MissedTickBehavior::Skip`. If the runtime stalled for 30 seconds, `interval` skipped the missed ticks and incremented the counter only once — silently turning a 40-second timeout into a 70-second timeout. Checking `Instant::now() >= deadline` on every wakeup fixes it completely.
 2. **Runtime drop fallback (Claude Opus):** if the runtime that spawned the ticker is ever dropped (mainly in tests or embedded use), the first draft slept a full extra `timeout_secs`. Sleeping only `deadline.saturating_duration_since(Instant::now())` keeps the total wait exact.
-3. **Swallowed-error lint (Claude Opus):** `let _ = tx.send(tick);` tripped Soli's `lint_swallowed.py` ceiling (`src/serve` 116 vs 115). Using `tx.send_replace(elapsed)` handles the no-receivers case cleanly without discarding a `Result`.
+3. **Swallowed-error lint (Claude Opus):** `let _ = tx.send(tick);` tripped Soli's `lint_swallowed.py` ceiling (`src/serve` 116 vs 115). `tx.send_replace(elapsed)` handles the no-receivers case without discarding a `Result`. We did not run the lint again, though: the same commit had added `let _ = rx.borrow_and_update();`, the count stayed at 116, and CI failed on the release. `rx.mark_unchanged()`, which returns nothing, replaced it afterwards.
 4. **One code path in tests (both):** the first draft kept `tokio::time::timeout` under `#[cfg(test)]`, so unit tests never exercised the production watchdog. Removing the `cfg` split ensures tests run the exact code production runs.
 
 ## Takeaway

@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 576" width="1024" height="576" role="img" aria-label="Before: every request takes the lock of Tokio's global timer wheel. After: one task ticks 64 watch shards once a second. Requests per second of Soli 3.8.1 and of the watchdog, in two rounds." font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0b0d0f"/>
@@ -53,7 +53,7 @@
   <rect x="268" y="218" width="200" height="92" rx="10" fill="#2a1218" stroke="#f43f5e" stroke-width="2"/>
   <text x="368" y="248" fill="#fecdd3" font-size="13" font-weight="700" text-anchor="middle">Global Timer Wheel</text>
   <text x="368" y="270" fill="#fda4af" font-size="11" text-anchor="middle">RawMutex::lock_slow 2.45%</text>
-  <text x="368" y="288" fill="#fda4af" font-size="11" text-anchor="middle">clear_entry + reregister 1.81%</text>
+  <text x="368" y="288" fill="#fda4af" font-size="10" text-anchor="middle">clear_entry + reregister 1.81%</text>
   <text x="368" y="303" fill="#fb7185" font-size="10" text-anchor="middle">WordLock::lock_slow 0.93%</text>
 
   <!-- Right card: After -->
@@ -90,31 +90,30 @@
 
   <!-- Bottom benchmark card -->
   <rect x="48" y="374" width="928" height="162" rx="12" fill="#0f141b" stroke="#30363d" stroke-width="1.5"/>
-  <text x="72" y="404" fill="#e2e8f0" font-size="13" font-weight="700" letter-spacing="1">A/B PEAK THROUGHPUT · PLAIN RELEASE BUILD (NO PGO)</text>
-  <text x="952" y="404" fill="#64748b" font-size="11" text-anchor="end">32-core host · Soli 3.8.1 vs sharded watchdog</text>
+  <text x="72" y="400" fill="#e2e8f0" font-size="13" font-weight="700" letter-spacing="1">REQUESTS PER SECOND · TWO ROUNDS</text>
+  <text x="952" y="400" fill="#94a3b8" font-size="11" text-anchor="end">grey: Soli 3.8.1 · colour: watchdog, round 1 then 2 · * host busy</text>
 
-  <!-- Bars -->
-  <!-- /json -->
-  <text x="72" y="438" fill="#cbd5e1" font-size="13" font-weight="700">/json</text>
-  <rect x="190" y="424" width="446" height="10" rx="5" fill="#334155"/>
-  <rect x="190" y="436" width="634" height="12" rx="6" fill="url(#barNew)"/>
-  <text x="836" y="446" fill="#f8fafc" font-size="12" font-weight="700">576k (+42%)</text>
+  <text x="72" y="429" fill="#cbd5e1" font-size="13" font-weight="700">/json</text>
+  <rect x="190" y="414" width="397" height="5" rx="2.5" fill="#64748b"/>
+  <rect x="190" y="421" width="539" height="6" rx="3" fill="url(#barNew)"/>
+  <rect x="190" y="429" width="495" height="6" rx="3" fill="url(#barNew)"/>
+  <text x="741" y="429" fill="#f8fafc" font-size="12" font-weight="700">576k (+42%) / 529k (+25%)</text>
 
-  <!-- /template -->
-  <text x="72" y="468" fill="#cbd5e1" font-size="13" font-weight="700">/template</text>
-  <rect x="190" y="454" width="486" height="10" rx="5" fill="#334155"/>
-  <rect x="190" y="466" width="659" height="12" rx="6" fill="url(#barNew)"/>
-  <text x="860" y="476" fill="#f8fafc" font-size="12" font-weight="700">599k (+36%)</text>
+  <text x="72" y="459" fill="#cbd5e1" font-size="13" font-weight="700">/template</text>
+  <rect x="190" y="444" width="418" height="5" rx="2.5" fill="#64748b"/>
+  <rect x="190" y="451" width="560" height="6" rx="3" fill="url(#barNew)"/>
+  <rect x="190" y="459" width="490" height="6" rx="3" fill="url(#barNew)"/>
+  <text x="762" y="459" fill="#f8fafc" font-size="12" font-weight="700">599k (+36%) / 524k (+17%)</text>
 
-  <!-- /db -->
-  <text x="72" y="498" fill="#cbd5e1" font-size="13" font-weight="700">/db</text>
-  <rect x="190" y="484" width="191" height="10" rx="5" fill="#334155"/>
-  <rect x="190" y="496" width="309" height="12" rx="6" fill="url(#barNew)"/>
-  <text x="511" y="506" fill="#f8fafc" font-size="12" font-weight="700">281k (+61%)</text>
+  <text x="72" y="489" fill="#cbd5e1" font-size="13" font-weight="700">/db</text>
+  <rect x="190" y="474" width="163" height="5" rx="2.5" fill="#64748b"/>
+  <rect x="190" y="481" width="81" height="6" rx="3" fill="#f43f5e"/>
+  <rect x="190" y="489" width="263" height="6" rx="3" fill="url(#barNew)"/>
+  <text x="465" y="489" fill="#f8fafc" font-size="12" font-weight="700">87k* (−50%) / 281k (+61%)</text>
 
-  <!-- /db-template -->
-  <text x="72" y="528" fill="#cbd5e1" font-size="13" font-weight="700">/db-template</text>
-  <rect x="190" y="514" width="199" height="10" rx="5" fill="#334155"/>
-  <rect x="190" y="526" width="300" height="12" rx="6" fill="url(#barNew)"/>
-  <text x="502" y="536" fill="#f8fafc" font-size="12" font-weight="700">273k (+51%)</text>
+  <text x="72" y="519" fill="#cbd5e1" font-size="13" font-weight="700">/db-template</text>
+  <rect x="190" y="504" width="169" height="5" rx="2.5" fill="#64748b"/>
+  <rect x="190" y="511" width="131" height="6" rx="3" fill="#f43f5e"/>
+  <rect x="190" y="519" width="255" height="6" rx="3" fill="url(#barNew)"/>
+  <text x="457" y="519" fill="#f8fafc" font-size="12" font-weight="700">140k* (−22%) / 273k (+51%)</text>
 </svg>
