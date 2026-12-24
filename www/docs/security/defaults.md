@@ -41,7 +41,7 @@ These are **not** implied by `soli serve` without env. Treat them as required fo
 | `permit(...)` / `attr_accessible` | Mass assignment is not blocked on `Model.create(params)` unless you whitelist |
 | `sslmode=verify-full` | Default `prefer` still allows a cleartext fallback if the server offers none, and `require` encrypts without checking who answers. `verify-full` is the only mode that silences the startup warning for a remote host |
 | `SOLI_TRUST_PROXY=1` | Only behind a proxy that **strips** inbound `X-Forwarded-*` then sets its own. Pair it with `SOLI_TRUSTED_PROXIES`: the list is checked against the real TCP peer everywhere a forwarded header is read — including the CSRF Origin gate, WebSocket and live-reload upgrade origin checks, and the `--dev` same-origin check, which used to trust `X-Forwarded-Host` from any peer once trust proxy was on |
-| Reverse-proxy TLS | `soli serve` is HTTP. Terminate TLS at Caddy/nginx/ALB |
+| TLS | `soli serve` is plain HTTP until you terminate TLS at Caddy/nginx/ALB, or give it a certificate: [HTTPS without a proxy](../configuration.md#https-without-a-proxy) |
 | Rate limits on auth | `soli generate auth` includes per-IP throttling; other endpoints need `rate_limit` |
 
 ## Under `--dev`

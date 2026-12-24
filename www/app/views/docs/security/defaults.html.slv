@@ -56,7 +56,7 @@
             <li><strong class="text-white"><code class="text-cyan-400">permit(...)</code> / <code class="text-cyan-400">attr_accessible</code></strong> &mdash; <code>Model.create(params)</code> is not blocked unless you whitelist.</li>
             <li><strong class="text-white"><code class="text-cyan-400">sslmode=verify-full</code></strong> &mdash; default <code>prefer</code> still allows cleartext if the server offers none, and <code>require</code> encrypts without checking who answers. Only <code>verify-full</code> silences the startup warning for a remote host.</li>
             <li><strong class="text-white"><code class="text-cyan-400">SOLI_TRUST_PROXY=1</code></strong> &mdash; only behind a proxy that strips inbound <code>X-Forwarded-*</code> then sets its own. Pair it with <code class="text-cyan-400">SOLI_TRUSTED_PROXIES</code>: the list is checked against the real TCP peer everywhere a forwarded header is read &mdash; including the CSRF Origin gate, WebSocket and live-reload upgrade origin checks, and the <code>--dev</code> same-origin check, which used to trust <code>X-Forwarded-Host</code> from any peer once trust proxy was on.</li>
-            <li><strong class="text-white">Reverse-proxy TLS</strong> &mdash; <code>soli serve</code> is HTTP.</li>
+            <li><strong class="text-white">TLS</strong> &mdash; <code>soli serve</code> is plain HTTP until you terminate TLS at a reverse proxy, or give it a certificate: <a href="/docs/getting-started/configuration#https-without-a-proxy" class="text-cyan-400 hover:underline">HTTPS without a proxy</a>.</li>
         </ul>
     </section>
 
