@@ -2301,7 +2301,7 @@ insertion order, which is not stable enough to hash; use this whenever you hash 
 structured value.
 
 **Parameters:**
-- `value` (Any) - A JSON-shaped value (Hash, Array, String, Int, Float, Bool, null). Opaque values (functions, class instances, …) raise, and so does a hash with two keys JSON writes the same way (`1` and `"1"`).
+- `value` (Any) - A JSON-shaped value (Hash, Array, String, Int, Float, Bool, null). Opaque values (functions, class instances, …) raise, and so does a hash with two keys JSON writes the same way (`1` and `"1"`), and a value nested more than 512 levels deep.
 
 **Returns:** String - Deterministic JSON text.
 
@@ -7008,6 +7008,11 @@ Converts a Hash (including nested hashes and arrays) to XML.
 **Special keys:**
 - `@attr_name` - Creates an attribute on the element
 - `_text` - Sets the text content of the element
+
+**Names:** each key and `root_element` must be a valid XML name. Letters of any script are
+accepted (`prénom`, `住所`), with digits, `_`, `-`, `.` and `:` after the first character. A
+name such as `"first name"` or `"2nd"` raises `invalid XML element name`, or `attribute
+name` for an `@` key. A hash nested more than 64 levels deep raises too.
 
 **Example with attributes:**
 ```soli

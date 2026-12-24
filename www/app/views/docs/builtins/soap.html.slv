@@ -234,6 +234,7 @@ SOAP.parse("&lt;a&gt;&lt;b&gt;t&lt;c&gt;u&lt;/c&gt;&lt;/b&gt;&lt;/a&gt;")
                 </a>
                 <p class="text-gray-400 mb-3">Converts a Hash (including nested hashes and arrays)
 to XML string. Supports attributes with @ prefix and text content with _text key.</p>
+                <p class="text-gray-400 mb-3">Each key and <code class="text-amber-400">root_element</code> must be a valid XML name. Letters of any script are accepted (<code>prénom</code>, <code>住所</code>), with digits, <code>_</code>, <code>-</code>, <code>.</code> and <code>:</code> after the first character. A name such as <code>"first name"</code> or <code>"2nd"</code> raises <code>invalid XML element name</code>, or <code>attribute name</code> for an <code>@</code> key. A hash nested more than 64 levels deep raises too.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Parameters</h4>
                 <div class="text-sm text-gray-400 space-y-1">
                     <div><code class="text-amber-400">hash</code> : <code class="text-orange-400">Hash</code> - The hash to convert to XML</div>

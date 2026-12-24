@@ -298,7 +298,7 @@ user.reset_token_digest = Crypto.sha256(token)</code></pre>
                 <p class="text-gray-400 mb-3">Serializes a value to <strong>canonical JSON</strong> &mdash; object keys sorted lexicographically, recursively &mdash; so the same logical content always produces the same bytes, and therefore the same hash. Ordinary <code class="text-amber-400">.to_json</code> preserves insertion order, which is not stable enough to hash.</p>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Parameters</h4>
                 <div class="text-sm text-gray-400">
-                    <code class="text-amber-400">value</code> : <code class="text-orange-400">Any</code> - A JSON-shaped value. Opaque values (functions, instances, …) raise, and so does a hash with two keys JSON writes the same way (<code>1</code> and <code>"1"</code>).
+                    <code class="text-amber-400">value</code> : <code class="text-orange-400">Any</code> - A JSON-shaped value. Opaque values (functions, instances, …) raise, and so does a hash with two keys JSON writes the same way (<code>1</code> and <code>"1"</code>), and a value nested more than 512 levels deep.
                 </div>
                 <h4 class="text-sm font-semibold text-gray-300 mt-4 mb-2">Returns</h4>
                 <div class="text-sm text-gray-400"><code class="text-orange-400">String</code> - Deterministic JSON text.</div>

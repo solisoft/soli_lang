@@ -251,138 +251,43 @@ impl Vm {
         Some(Rc::new(VmClosure::new(closure.proto.clone(), upvalues)))
     }
 
+    /// The closure itself, or those an options hash holds (`validates("name",
+    /// {"if": fn})`): the two places a native that keeps one reads it from.
+    /// Nothing deeper is looked at. This runs on every native call made while
+    /// a closure over a live local exists: walking the argument made
+    /// `len(rows)` cost as much as `rows` is long. A closure left as it is
+    /// still reads and writes its variables while the native runs
+    /// ([`super::ambient`]).
     fn snapshot_escaping_value(&self, value: &mut crate::interpreter::value::Value) {
-        let mut seen = std::collections::HashSet::new();
-        if !self.has_open_upvalue_value(value, 0, &mut seen) {
-            return;
-        }
-        let mut memo = std::collections::HashMap::new();
-        if let Some(snapped) = self.clone_snapshotted_value(value, 0, &mut memo) {
-            *value = snapped;
-        }
-    }
-
-    fn has_open_upvalue_value(
-        &self,
-        value: &crate::interpreter::value::Value,
-        depth: usize,
-        seen: &mut std::collections::HashSet<usize>,
-    ) -> bool {
-        const MAX_SNAPSHOT_DEPTH: usize = 64;
-        if depth >= MAX_SNAPSHOT_DEPTH {
-            return false;
-        }
         use crate::interpreter::value::Value;
         match value {
-            Value::VmClosure(closure) => closure
-                .upvalues
-                .iter()
-                .any(|uv| matches!(*uv.borrow(), Upvalue::Open(_))),
-            Value::Hash(hash) => {
-                let ptr = Rc::as_ptr(hash) as usize;
-                if !seen.insert(ptr) {
-                    return false;
+            Value::VmClosure(closure) => {
+                if let Some(closed) = self.snapshot_closure_open_upvalues(closure) {
+                    *closure = closed;
                 }
-                let Ok(borrowed) = hash.try_borrow() else {
-                    return false;
-                };
-                let found = borrowed
-                    .values()
-                    .any(|v| self.has_open_upvalue_value(v, depth + 1, seen));
-                found
             }
-            Value::Array(items) => {
-                let ptr = Rc::as_ptr(items) as usize;
-                if !seen.insert(ptr) {
-                    return false;
-                }
-                let Ok(borrowed) = items.try_borrow() else {
-                    return false;
-                };
-                let found = borrowed
-                    .iter()
-                    .any(|v| self.has_open_upvalue_value(v, depth + 1, seen));
-                found
-            }
-            _ => false,
-        }
-    }
-
-    /// Build a copy containing closed upvalues without ever mutating
-    /// caller-owned containers in place.
-    fn clone_snapshotted_value(
-        &self,
-        value: &crate::interpreter::value::Value,
-        depth: usize,
-        memo: &mut std::collections::HashMap<usize, Option<crate::interpreter::value::Value>>,
-    ) -> Option<crate::interpreter::value::Value> {
-        const MAX_SNAPSHOT_DEPTH: usize = 64;
-        if depth >= MAX_SNAPSHOT_DEPTH {
-            return None;
-        }
-        use crate::interpreter::value::Value;
-        match value {
-            Value::VmClosure(closure) => self
-                .snapshot_closure_open_upvalues(closure)
-                .map(Value::VmClosure),
             Value::Hash(hash) => {
-                let ptr = Rc::as_ptr(hash) as usize;
-                if let Some(cached) = memo.get(&ptr) {
-                    return cached.clone();
-                }
-                // Insert sentinel before recursing so cycles terminate in O(V+E).
-                memo.insert(ptr, None);
-                let Ok(borrowed) = hash.try_borrow() else {
-                    return None;
+                let Ok(held) = hash.try_borrow() else {
+                    return;
                 };
-                let mut pairs = crate::interpreter::value::HashPairs::with_capacity(borrowed.len());
-                let mut changed = false;
-                for (k, v) in borrowed.iter() {
-                    if let Some(nv) = self.clone_snapshotted_value(v, depth + 1, memo) {
-                        pairs.insert(k.clone(), nv);
-                        changed = true;
-                    } else {
-                        pairs.insert(k.clone(), v.clone());
+                let closed = |value: &Value| match value {
+                    Value::VmClosure(closure) => self.snapshot_closure_open_upvalues(closure),
+                    _ => None,
+                };
+                if !held.values().any(|value| closed(value).is_some()) {
+                    return;
+                }
+                // The caller keeps its own hash, and its own closures.
+                let mut pairs = (*held).clone();
+                drop(held);
+                for value in pairs.values_mut() {
+                    if let Some(closure) = closed(value) {
+                        *value = Value::VmClosure(closure);
                     }
                 }
-                drop(borrowed);
-                let result = if changed {
-                    Some(Value::Hash(Rc::new(RefCell::new(pairs))))
-                } else {
-                    None
-                };
-                memo.insert(ptr, result.clone());
-                result
+                *value = Value::Hash(Rc::new(RefCell::new(pairs)));
             }
-            Value::Array(items) => {
-                let ptr = Rc::as_ptr(items) as usize;
-                if let Some(cached) = memo.get(&ptr) {
-                    return cached.clone();
-                }
-                memo.insert(ptr, None);
-                let Ok(borrowed) = items.try_borrow() else {
-                    return None;
-                };
-                let mut out = Vec::with_capacity(borrowed.len());
-                let mut changed = false;
-                for item in borrowed.iter() {
-                    if let Some(ni) = self.clone_snapshotted_value(item, depth + 1, memo) {
-                        out.push(ni);
-                        changed = true;
-                    } else {
-                        out.push(item.clone());
-                    }
-                }
-                drop(borrowed);
-                let result = if changed {
-                    Some(Value::Array(Rc::new(RefCell::new(out))))
-                } else {
-                    None
-                };
-                memo.insert(ptr, result.clone());
-                result
-            }
-            _ => None,
+            _ => {}
         }
     }
 }

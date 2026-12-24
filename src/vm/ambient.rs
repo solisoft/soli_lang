@@ -271,6 +271,24 @@ mod tests {
         Ok(())
     }
 
+    /// A list handed to a native is not copied: 3.8.1 closed the closures in
+    /// it over copies of their variables, so what they wrote was lost, and
+    /// every native call walked its whole argument to find them.
+    #[test]
+    fn a_closure_in_a_list_writes_the_variable_it_captured() -> Result<(), String> {
+        let result = run(r##"
+            def caller
+              total = 1
+              add = fn(v) { total = total + v }
+              elsewhere([add], 41)
+              total
+            end
+            result = caller()
+            "##)?;
+        assert_eq!(result.to_string(), "42");
+        Ok(())
+    }
+
     /// On a worker's stack: the 2 MiB libtest gives a test, which no Soli code
     /// runs on, ends before the frame limit in a debug build on Windows.
     #[test]

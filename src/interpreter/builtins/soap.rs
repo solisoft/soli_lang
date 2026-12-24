@@ -334,16 +334,22 @@ fn spawn_soap_future(url: String, headers: Vec<(String, String)>, envelope: Stri
 
     thread::spawn(move || {
         // SEC-007a + SEC-015a: route through the SSRF-aware reqwest client.
-        // Builds a private current-thread tokio runtime per call so the
-        // connect-time DNS lookup goes through `SsrfBlockingResolver`
-        // (closing the DNS-rebinding TOCTOU `ureq` couldn't cover) while
-        // preserving the existing redirect-disabled posture.
+        // One tokio runtime for every call: the connect-time DNS lookup goes
+        // through `SsrfBlockingResolver` (closing the DNS-rebinding TOCTOU
+        // `ureq` couldn't cover) while preserving the existing
+        // redirect-disabled posture.
         let client = get_user_http_client().clone();
         static FALLBACK_RT: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
             std::sync::OnceLock::new();
         let rt = match FALLBACK_RT.get_or_init(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
+            // tokio has no threaded runtime on wasm32, where this never runs.
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut builder = tokio::runtime::Builder::new_multi_thread();
+            #[cfg(not(target_arch = "wasm32"))]
+            builder.worker_threads(2);
+            #[cfg(target_arch = "wasm32")]
+            let mut builder = tokio::runtime::Builder::new_current_thread();
+            builder
                 .enable_all()
                 .build()
                 .map_err(|e| format!("Failed to build tokio runtime: {e}"))
@@ -443,15 +449,27 @@ fn proj_to_value(mut proj: crate::xml::Proj) -> Value {
 
 const MAX_SOAP_XML_DEPTH: usize = 64;
 
+/// `NameStartChar` of XML 1.0 (5th edition, §2.3).
+fn starts_xml_name(c: char) -> bool {
+    matches!(c,
+        ':' | '_' | 'A'..='Z' | 'a'..='z'
+        | '\u{C0}'..='\u{D6}' | '\u{D8}'..='\u{F6}' | '\u{F8}'..='\u{2FF}'
+        | '\u{370}'..='\u{37D}' | '\u{37F}'..='\u{1FFF}' | '\u{200C}'..='\u{200D}'
+        | '\u{2070}'..='\u{218F}' | '\u{2C00}'..='\u{2FEF}' | '\u{3001}'..='\u{D7FF}'
+        | '\u{F900}'..='\u{FDCF}' | '\u{FDF0}'..='\u{FFFD}' | '\u{10000}'..='\u{EFFFF}')
+}
+
+/// Whether `name` is a `Name` of XML 1.0: letters of any script, so
+/// `prénom` is one, as SOAP services outside English use them.
 fn is_valid_xml_name(name: &str) -> bool {
     let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !(first.is_ascii_alphabetic() || first == '_' || first == ':') {
-        return false;
-    }
-    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+    chars.next().is_some_and(starts_xml_name)
+        && chars.all(|c| {
+            starts_xml_name(c)
+                || matches!(c,
+                    '-' | '.' | '0'..='9' | '\u{B7}'
+                    | '\u{300}'..='\u{36F}' | '\u{203F}'..='\u{2040}')
+        })
 }
 
 fn validate_xml_name<'a>(name: &'a str, kind: &str) -> Result<&'a str, String> {
@@ -638,21 +656,49 @@ mod tests {
         }
     }
 
-    /// Valid XML element names succeed; invalid names (spaces, markup, quotes)
-    /// are rejected to prevent XML injection.
+    /// Valid XML element names succeed, accented ones included; invalid names
+    /// (spaces, markup, quotes) are rejected to prevent XML injection.
     #[test]
-    fn validates_xml_element_names() {
-        assert_eq!(value_to_xml(&Value::Null, "name").unwrap(), "<name />");
-        assert_eq!(
-            value_to_xml(&Value::Null, "soap:item_1.a-b").unwrap(),
-            "<soap:item_1.a-b />"
-        );
-        for bad in ["first name", "a<b>&", "\"a'", ""] {
+    fn validates_xml_element_names() -> TestResult {
+        for good in [
+            "name",
+            "soap:item_1.a-b",
+            "prénom",
+            "Straße",
+            "住所",
+            "e\u{301}",
+        ] {
+            assert_eq!(
+                value_to_xml(&Value::Null, good)?,
+                format!("<{good} />"),
+                "{good:?}"
+            );
+            // Valid here is what an XML parser reads.
+            parse_xml_to_value(&format!("<r><{good}>1</{good}></r>"))?;
+        }
+        for bad in [
+            "first name",
+            "a<b>&",
+            "\"a'",
+            "",
+            "1a",
+            "-a",
+            ".a",
+            "a/b",
+            "a=b",
+            "×",
+            "a÷",
+            "\u{301}e",
+            "a\u{a0}b",
+            "a\u{2028}b",
+            "a\u{0}",
+        ] {
             assert!(
                 value_to_xml(&Value::Null, bad).is_err(),
                 "expected {bad:?} to be rejected"
             );
         }
+        Ok(())
     }
 
     #[test]
