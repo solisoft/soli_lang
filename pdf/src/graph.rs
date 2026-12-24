@@ -14,7 +14,7 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
@@ -61,8 +61,8 @@ pub(crate) fn too_big(pass: &str, what: &str) -> PdfError {
 /// few kilobytes make gigabytes when they overlap: a thousand headers in one
 /// comment, all followed by the same array, or streams each inside the last.
 struct Room {
-    left: AtomicUsize,
-    exceeded: AtomicBool,
+    /// Bytes left, below zero once an object did not fit.
+    left: AtomicI64,
 }
 
 thread_local! {
@@ -75,24 +75,18 @@ impl Room {
     fn new(file: usize) -> Arc<Self> {
         Arc::new(Room {
             // An object may be read twice, and an update repeats some.
-            left: AtomicUsize::new(file.saturating_mul(4).saturating_add(64 * 1024)),
-            exceeded: AtomicBool::new(false),
+            left: AtomicI64::new(file as i64 * 4 + 64 * 1024),
         })
     }
 
     /// Whether `object` still fits.
     fn take(&self, object: &Object) -> bool {
-        let len = written_len(object);
-        let fits = self
-            .left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                left.checked_sub(len)
-            })
-            .is_ok();
-        if !fits {
-            self.exceeded.store(true, Ordering::Relaxed);
-        }
-        fits
+        let len = written_len(object) as i64;
+        self.left.fetch_sub(len, Ordering::Relaxed) >= len
+    }
+
+    fn exceeded(&self) -> bool {
+        self.left.load(Ordering::Relaxed) < 0
     }
 
     /// Run `read` where lopdf's filter finds this room.
@@ -265,7 +259,7 @@ pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
         _ => std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
     };
     let doc = room.during(threads, || parse(Some(set_aside)));
-    if room.exceeded.load(Ordering::Relaxed) {
+    if room.exceeded() {
         return Err(overlap());
     }
     let doc = doc?;
